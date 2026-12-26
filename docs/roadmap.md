@@ -387,8 +387,7 @@ that here.
 
 ### Light as in nature
 
-One ladder. Each step gives a better picture alone, and is the way back for cards that cannot do the next one. Today light goes from the lamp to a thing and into the eye; a
-second way exists only for the sky, one place with `scene.surroundings`, and dark corners.
+The ordinary renderer gets indirect light from the sky and one environment, with GTAO for dark corners. The separate path tracer already follows light between walls. Use it as a reference for steps 4 to 7.
 
 4. **Light from walls** (global illumination, [#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
@@ -415,9 +414,25 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
 
+#### Rendering work by example
+
+Use the same room and camera for each comparison. Measure time on the card and memory on Vulkan and WebGPU. Where a feature needs ray queries, show the cheaper path too.
+
+- [WebGPU SSGI](https://ssgi-webgpu-demo.vercel.app/) — gather one diffuse bounce from visible surfaces and filter it over time [#133](https://github.com/anything-that-has-blood/bloodbit/issues/133). Turn away from the red wall to show where screen space runs out.
+- [Kajiya](https://github.com/EmbarkStudios/kajiya) — draw the surfaces as usual and trace soft sun shadows and rough reflections [#134](https://github.com/anything-that-has-blood/bloodbit/issues/134). Move the blocker behind the camera.
+  - [Kajiya’s GI passes](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) — reuse indirect diffuse rays across frames and neighbouring pixels (ReSTIR GI) [#135](https://github.com/anything-that-has-blood/bloodbit/issues/135). The lamp samples in step 6 are for direct light.
+  - Keep several bounces in a world-space irradiance cache and gather fine detail near the surface [#136](https://github.com/anything-that-has-blood/bloodbit/issues/136). Close a door and check how soon the light goes away.
+  - Check how much light rough metals return with multiple scattering in GGX [#146](https://github.com/anything-that-has-blood/bloodbit/issues/146). Compare lens glare with bloom around a small lamp [#145](https://github.com/anything-that-has-blood/bloodbit/issues/145).
+- [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — bake diffuse light into lightmaps for fixed rooms [#137](https://github.com/anything-that-has-blood/bloodbit/issues/137). Blend local reflection probes on glazed tiles [#138](https://github.com/anything-that-has-blood/bloodbit/issues/138) and keep planar mirrors for puddles.
+  - Sweep a flashlight over coloured tiles. Check one moving bounce outside the beam [#139](https://github.com/anything-that-has-blood/bloodbit/issues/139) and shadowed beams in local fog [#140](https://github.com/anything-that-has-blood/bloodbit/issues/140). The sky and distant clouds stay in [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105).
+- [GTAO and SSAO](https://threejsdemos.com/demos/rendering/ssao) — compare the existing GTAO with a hemisphere kernel, show occlusion alone and turn both off [#141](https://github.com/anything-that-has-blood/bloodbit/issues/141).
+- [Shell fur](https://threejsdemos.com/demos/shaders/fur) — draw layers with instancing, wind and fewer layers at a distance [#142](https://github.com/anything-that-has-blood/bloodbit/issues/142). Hair made of strands stays in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
+- [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) — in the path tracer, sample area lights [#149](https://github.com/anything-that-has-blood/bloodbit/issues/149), scatter light in fog [#143](https://github.com/anything-that-has-blood/bloodbit/issues/143) and follow caustics through glass and water [#148](https://github.com/anything-that-has-blood/bloodbit/issues/148).
+  - Intersect rays directly with analytic shapes and their unions, intersections and cuts (CSG) [#144](https://github.com/anything-that-has-blood/bloodbit/issues/144). Test the inside of a hole as well as the outside.
+
 ### Sharp and smooth
 
-10. Fewer pixels, made as large as the window: done with FSR 1, a way of our own and DLSS, see [drawing.md](drawing.md). Open: DLSS on Windows.
+10. Fewer pixels, made as large as the window: done with FSR 1, a way of our own and DLSS, see [drawing.md](drawing.md). Open: DLSS on Windows [#147](https://github.com/anything-that-has-blood/bloodbit/issues/147).
 
 ### Worlds
 
