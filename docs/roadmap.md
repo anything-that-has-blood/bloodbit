@@ -81,6 +81,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | A camera that focuses, an eye that adapts, shadows where things touch | `BokehPass`, `AdaptiveToneMappingPass`, none | `Scene.focus`, `Scene.adaptation`, `Scene.contacts`; [studio](../examples/studio/studio.blood) |
 | Lacquer, cloth, drawn light in steps, lines round things | `MeshPhysicalMaterial`, `MeshToonMaterial`, `OutlinePass` | `Standard.coat`, `sheen`, `toon`, `Scene.outline` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
+| One diffuse bounce from visible surfaces at half resolution, filtered over time ([#133](https://github.com/anything-that-has-blood/bloodbit/issues/133)) | [WebGPU SSGI](https://ssgi-webgpu-demo.vercel.app/) | [bleed](../examples/bleed/bleed.blood), `Scene.indirect` |
 | Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
 | Particles that end, lie or bounce where they meet the scene, start others, are shapes, and are pulled or whirled; trails behind blades and rockets | none | `Particles.meets`, `then`, `shape`, `force`, `Scene.trail`; [forge](../examples/forge/forge.blood) |
 | Sprites, free or upright, many in one draw | `Sprite` | `Scene.sprite`, `Scene.sprites` |
@@ -341,6 +342,7 @@ Optional packages:
 - **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
 - **Ray tracing** and **light from walls** (5 and 4 below): caves that are dark by themselves, sun that comes in through a hole, lamps that colour the rock.
   Rays do not run the shader of its blocks yet (8 below).
+  Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
 - **Already in the engine, not yet in the game**: `scene.occlusion`, `app.share` for a picture of what the player built, `app.rumble` when a block breaks, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
@@ -387,13 +389,13 @@ that here.
 
 ### Light as in nature
 
-The ordinary renderer gets indirect light from the sky and one environment, with GTAO for dark corners. The separate path tracer already follows light between walls. Use it as a reference for steps 4 to 7.
+The ordinary renderer can add one bounce from visible walls to the sky and environment light. The separate path tracer already follows light between walls. Use it as a reference for steps 4 to 7.
 
 4. **Light from walls** (global illumination, [#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - First: the frame plan with motion, depth and normals. Later 5.
+   - [Bleed](../examples/bleed/bleed.blood) covers visible walls. Next, keep the colour when the wall leaves the picture.
    - Platforms: probes or screen space on all; rays where 5 works.
-   - Small step: a room with one coloured wall, with and without.
+   - Small step: turn away from the coloured wall in the same room and compare with the path tracer.
    - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
 5. **Ray queries for moving objects and raster shadows** ([#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)).
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
@@ -418,7 +420,6 @@ The ordinary renderer gets indirect light from the sky and one environment, with
 
 Use the same room and camera for each comparison. Measure time on the card and memory on Vulkan and WebGPU. Where a feature needs ray queries, show the cheaper path too.
 
-- [WebGPU SSGI](https://ssgi-webgpu-demo.vercel.app/) — gather one diffuse bounce from visible surfaces and filter it over time [#133](https://github.com/anything-that-has-blood/bloodbit/issues/133). Turn away from the red wall to show where screen space runs out.
 - [Kajiya](https://github.com/EmbarkStudios/kajiya) — draw the surfaces as usual and trace soft sun shadows and rough reflections [#134](https://github.com/anything-that-has-blood/bloodbit/issues/134). Move the blocker behind the camera.
   - [Kajiya’s GI passes](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) — reuse indirect diffuse rays across frames and neighbouring pixels (ReSTIR GI) [#135](https://github.com/anything-that-has-blood/bloodbit/issues/135). The lamp samples in step 6 are for direct light.
   - Keep several bounces in a world-space irradiance cache and gather fine detail near the surface [#136](https://github.com/anything-that-has-blood/bloodbit/issues/136). Close a door and check how soon the light goes away.

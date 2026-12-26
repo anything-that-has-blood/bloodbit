@@ -81,6 +81,11 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `uniform vec4 places[8];` is an array: `scene.give(material, "places", numbers)` with four numbers for each. `ivec4` and `mat4` have arrays too. `scene.give_node(node, geo.vec4(..))` gives four numbers to one node; the shader reads them in `vertex()` as `INSTANCE_CUSTOM`.
   A page and a finished game have only the shaders that are known after `start`. Name a later one there: `scene.shader_later(text)`; `tools/bit GAME` says which ones are missing.
   `render_mode stands_still` says that a corner stays in its place in the world, however `vertex()` comes to it: then motion blur does not smear it when the node is used for another place.
+- Set `app.scene.indirect = 4.0` for one diffuse bounce from opaque surfaces up to four metres away (screen-space global illumination, SSGI). Zero is off and costs no passes.
+  [Bleed](../examples/bleed/bleed.blood) compares direct light (**1**), the bounce (**2**) and path tracing (**3**, expensive). Right-drag to pan a wall out of sight.
+  Only visible surfaces in the solid pass give light. Hidden walls, transparent things and the later sampled lamps cannot contribute. The path tracer replaces this effect.
+  Eight rays per half-resolution pixel use the depth in the picture. Motion, depth and normals guide a running average with a weight of up to ten frames.
+  Fast changes can leave a short trail. Set `app.scene.filter_light = false` to skip reuse. Edges still guide the return to full size.
 - For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
   `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
   Move them in place so their indices stay the same. Clear the list to remove the passes. They add diffuse light to opaque surfaces. Shadows use the depth in the picture,

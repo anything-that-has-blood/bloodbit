@@ -1,5 +1,5 @@
 #ifdef IN_FRAGMENT
-// Keeps the large picture for the next one.
+// Keeps light and surface data for the next frame.
 layout(set = 0, binding = 0) uniform texture2D light;
 layout(set = 0, binding = 1) uniform texture2D facts;
 layout(location = 0) out vec4 kept_light;

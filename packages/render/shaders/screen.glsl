@@ -22,6 +22,8 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     vec4 screen_adapt;
     // The way to the sun, as the camera sees it, and the metres of the shadows of what touches.
     vec4 screen_contact;
+    // Reach in metres, frame number and whether the last bounce still applies.
+    vec4 screen_bounce;
 };
 
 #ifdef LARGE
