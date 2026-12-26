@@ -18,11 +18,13 @@ void main() {
     vec3 normal = mat3(screen_world) * normalize(texelFetch(normals, pixel, 0).xyz * 2.0 - 1.0);
     vec3 sum = vec3(0.0);
     float total = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    int radius = screen_bounce.w > 0.0 ? 3 : 1;
+    for (int y = -radius; y <= radius; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
             ivec2 at = clamp(pixel / 2 + ivec2(x,y), ivec2(0), textureSize(lights, 0) - 1);
             vec4 guide = texelFetch(guides, at, 0);
             float gap = (guide.w - depth) / (depth * 0.012);
+            if (radius > 1 && abs(gap) > 3.0) continue;
             vec2 delta = vec2(at * 2 - pixel);
             float weight = smoothstep(0.85, 0.99, dot(guide.xyz, normal)) / (1.0 + gap * gap + dot(delta, delta) * 0.15);
             sum += weight * texelFetch(lights, at, 0).rgb;

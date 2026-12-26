@@ -57,6 +57,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hero](https://anything-that-has-blood.github.io/bloodbit/hero/)**: a downloaded model with clips that mix and the dance of another figure, and a downloaded material ([code](../examples/hero/hero.blood))
 - **[bleed](https://anything-that-has-blood.github.io/bloodbit/bleed/)**: a red wall and a blue one light a white floor. Compare one bounce on screen with direct light and path tracing ([code](../examples/bleed/bleed.blood))
 - **[hybrid](https://anything-that-has-blood.github.io/bloodbit/hybrid/)**: a block behind the camera casts a shadow and appears in brushed metal. Compare shadow maps, Vulkan ray queries and path tracing ([code](../examples/hybrid/hybrid.blood)).
+- **[bounce](https://anything-that-has-blood.github.io/bloodbit/bounce/)**: move past a thin divider between red and blue walls. Compare diffuse ray reuse, path tracing and screen-space light ([code](../examples/bounce/bounce.blood)).
 - **[direct](https://anything-that-has-blood.github.io/bloodbit/direct/)**: 128 lamps in a still picture. May freeze slow devices ([code](../examples/direct/direct.blood))
 - **[relight](https://anything-that-has-blood.github.io/bloodbit/relight/)**: 128 moving lamps on the GPU. May freeze slow devices ([code](../examples/relight/relight.blood))
 - **[rays](https://anything-that-has-blood.github.io/bloodbit/rays/)**: mirrors, glass, a knight who walks and bounced light. May freeze slow devices ([code](../examples/rays/rays.blood))

@@ -86,6 +86,11 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   Only visible surfaces in the solid pass give light. Hidden walls, transparent things and the later sampled lamps cannot contribute. The path tracer replaces this effect.
   Eight rays per half-resolution pixel use the depth in the picture. Motion, depth and normals guide a running average with a weight of up to ten frames.
   Fast changes can leave a short trail. Set `app.scene.filter_light = false` to skip reuse. Edges still guide the return to full size.
+- With a positive `app.scene.indirect`, set `app.scene.diffuse_rays = true` to gather one bounce from surfaces outside the picture too (ReSTIR GI).
+  On Vulkan with ray queries, each 2×2 block tries two diffuse rays and keeps one weighted hit. It can reuse a previous hit and four nearby choices after checking depth, normals and visibility.
+  Set `app.scene.spatial_reuse = false` for temporal reuse alone. `app.scene.filter_light = false` skips history. Moving geometry and lighting changes restart accumulation, so expect more grain in motion.
+  WebGPU, cards without ray queries and scenes above the ray limits below keep the screen-space bounce. Full path tracing takes precedence.
+  In [bounce](../examples/bounce/bounce.blood), press **1** for temporal reuse, **2** for [neighbour sharing](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/queries/bounce.png), **3** for path tracing and **4** for screen space. Space moves past the divider.
 - For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
   `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
   Move them in place so their indices stay the same. Clear the list to remove the passes. They add diffuse light to opaque surfaces. Shadows use the depth in the picture,
