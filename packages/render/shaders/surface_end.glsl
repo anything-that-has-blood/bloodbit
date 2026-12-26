@@ -101,6 +101,11 @@ layout(location = 1) out vec4 painted_normal;
 layout(location = 2) out vec2 painted_motion;
 #ifdef SAMPLED_LIGHTS
 layout(location = 3) out vec4 painted_albedo;
+#ifdef HYBRID
+layout(location = 4) out vec4 painted_sun;
+layout(location = 5) out vec4 painted_glint;
+layout(location = 6) out vec4 painted_environment;
+#endif
 #endif
 #endif
 #endif
@@ -353,23 +358,45 @@ void main() {
 #endif
 #ifndef DEPTH_ONLY
     vec3 around = vec3(0.0);
+#ifdef HYBRID
+    painted_sun = vec4(0.0);
+    painted_glint = vec4(0.0);
+    painted_environment = vec4(0.0);
+#endif
 #ifdef UNSHADED
     painted_light = vec4(ALBEDO + EMISSION, ALPHA);
 #else
     ALBEDO = engine_tinted(ALBEDO, lit_place);
     LIGHT = engine_sun_way.xyz;
     LIGHT_COLOR = engine_sun_colour.rgb * PI;
+#ifdef HYBRID
+    ATTENUATION = engine_around_at.w < 0.0 ? engine_sunlight(lit_place, lit_normal) : 1.0;
+    vec3 before_sun = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
+    engine_shine();
+    painted_sun.rgb = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before_sun;
+#else
     ATTENUATION = engine_sunlight(lit_place, lit_normal);
     engine_shine();
+#endif
     for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
     vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
-    vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;
+    vec3 weight = engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;
+    vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * weight;
     if (TOON > 0.5) shine *= METALLIC;
+#ifdef HYBRID
+    float reflectivity = (TOON > 0.5 ? METALLIC : 1.0) * (1.0 - smoothstep(0.45, 0.75, ROUGHNESS));
+    painted_glint.rgb = weight * reflectivity;
+    painted_environment.rgb = shine * (1.0 - smoothstep(0.45, 0.75, ROUGHNESS));
+#endif
     if (engine_brightest(SHEEN) > 0.0) shine += SHEEN * engine_sky_matt(NORMAL) * (pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * AO);
     if (CLEARCOAT > 0.0) {
         float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - clamp(dot(engine_flat_normal, VIEW), 0.0, 1.0), 5.0));
         matt *= 1.0 - coat;
+#ifdef HYBRID
+        painted_glint.rgb *= 1.0 - coat;
+        painted_environment.rgb *= 1.0 - coat;
+#endif
         shine = shine * (1.0 - coat) + engine_sky_seen(reflect(-VIEW, engine_flat_normal), CLEARCOAT_ROUGHNESS) * coat * AO;
     }
     around = ALBEDO * matt + shine;
@@ -387,6 +414,11 @@ void main() {
 #else
     painted_light.rgb = mix(painted_light.rgb, fog.rgb, fog.a);
     around *= 1.0 - fog.a;
+#ifdef HYBRID
+    painted_sun.rgb *= 1.0 - fog.a;
+    painted_glint.rgb *= 1.0 - fog.a;
+    painted_environment.rgb *= 1.0 - fog.a;
+#endif
 #endif
 #endif
 #ifdef SOLID

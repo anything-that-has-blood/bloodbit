@@ -92,6 +92,11 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   so objects outside the view and hidden surfaces can leak light. Each pixel tries eight lamps and reconsiders the previous winner. Motion, depth and normals guide reuse.
   The filter averages up to twelve frames of weight and can lag rapid changes. Set `app.scene.filter_light = false` for raw samples and to clear history.
   [Relight](../examples/relight/relight.blood) switches with **1**. These lighting demos can freeze slower devices.
+- Set `app.scene.hybrid = true` for soft sun shadows and rough reflections on solid surfaces. The camera still draws your materials, glass and post effects as usual.
+  On Vulkan with ray queries, the rays share the mesh trees of the path tracer, including moving models. A reflection sees one hit with standard material fields and direct light.
+  Misses and very rough surfaces keep the environment. Moving reflections can look grainy. Set `app.scene.filter_light = false` to skip reuse between frames.
+  WebGPU, cards without queries and scenes over the mesh or copy limits below keep shadow maps and environment reflections. Full path tracing takes precedence.
+  In [hybrid](../examples/hybrid/hybrid.blood), compare [maps](pictures/hybrid.png) (1), [ray queries](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/queries/hybrid.png) (2) and the path tracer (3). Space moves the knight and the block behind the camera.
 - Set `app.scene.ray_tracing = true` to trace the whole picture on Vulkan or WebGPU. [Rays](../examples/rays/rays.blood) shows a mirror, glass and a shadow from outside the view.
   Drag to orbit, press **1** to toggle filtering, **2** to hide the overhead shade, **3** to let a ball roll or **4** to let a knight walk. Save work first on mobile or slower machines. Start at a small resolution.
   On native Vulkan, NRI ray-query support (tier 2 or higher) selects hardware acceleration automatically. WebGPU and other devices use a tree built in Blood.

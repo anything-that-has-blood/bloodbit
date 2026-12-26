@@ -18,6 +18,7 @@ struct Program {
     /// Paints the motion of each pixel too.
     moving: bool
     sampled: bool = false
+    hybrid: bool = false
     sifted: Sifted
     /// How the solid picture and the shadow are drawn; the records of the corners are missing.
     solid: gpu.PipelineShape
@@ -376,7 +377,8 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         if me.programs[index] is .None && me.still_cold(material.look, scene) || me.waits_for_pictures(material, scene) { continue }
         let moving = me.seat.view is .Some(view) && view.plan.has(.Motion) && !look.canvas && look.blend == .Solid
         let sampled = moving && me.seat.view is .Some(view) && view.plan.has(.Albedo)
-        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled) {
+        let hybrid = sampled && me.seat.view is .Some(view) && view.wish.hybrid
+        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled || old.hybrid != hybrid) {
             me.drop_program(index)
             for k in 0..std.num.min(i, me.skins.len()) { if scene.materials[k].look == material.look { me.drop_skin(k) } }
         }
@@ -813,10 +815,10 @@ pub fn Renderer.render(mut me: Renderer, mut scene: stage.Stage, across: u32, do
     let wish = me.ready_view(scene, width, height)?
     let moving = if me.seat.view is .Some(view) { view.plan.has(.Motion) } else { false }
     me.sweep(scene)
-    me.sync_coming(scene, wish.rays.copies > 0)?
-    if wish.rays.copies == 0 { me.sync_things(scene, moving)? }
+    me.sync_coming(scene, wish.traces())?
+    if !wish.traces() { me.sync_things(scene, moving)? }
     me.sync_pictures(scene)?
-    if wish.rays.copies == 0 { me.sync_lamps(scene)? }
+    if !wish.traces() { me.sync_lamps(scene)? }
     me.sync_around(scene)?
     me.drawn_calls = 0
     me.drawn_triangles = 0
@@ -833,9 +835,13 @@ pub fn Renderer.render(mut me: Renderer, mut scene: stage.Stage, across: u32, do
 /// Makes what the camera of the seat paints on, and says how it is painted.
 fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: u32) -> Wish needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let wish = wish_of(scene, me.quality)
+    if scene.effects.hybrid && !scene.ray_tracing && me.device.ray_queries {
+        let room = ray_room(scene, true)
+        if room.copies > 0 && room.copies <= MAX_COPIES && room.meshes <= MAX_MESH_ROWS { wish.rays = room; wish.hybrid = true }
+    }
     wish.hardware = me.device.ray_queries && wish.rays.copies > 0
-    if wish.rays.copies > 0 && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }
-    if wish.rays.copies > 0 && wish.growth.gathers() { wish.growth = .Sharpened }
+    if wish.traces() && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }
+    if wish.traces() && wish.growth.gathers() { wish.growth = .Sharpened }
     if wish.rays.meshes > MAX_MESH_ROWS || wish.rays.copies > MAX_COPIES { fail gpu.Error { message: "too much for ray tracing: at most 65,536 things, and 700,000 triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
     if me.seat.view is .Some(old) && wish.rays.copies > 0 && old.wish.hardware == wish.hardware && old.wish.rays.holds(wish.rays) { wish.rays = old.wish.rays }
     if me.texts.filters.len() < scene.filter_texts.len() { me.texts.filters = scene.filter_texts.clone() }
@@ -844,13 +850,26 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     wish
 }
 
+fn Renderer.prepare_rays(mut me: Renderer, mut view: View, scene: stage.Stage, seen: geo.Matrix) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let rays = std.mem.take(mut view.rays) ?? fail gpu.Error { message: "no ray data" }
+    me.mark("ray pictures")
+    me.sync_layers(mut rays, scene)?
+    rays.drop_bends(mut me.device, me.pictures)
+    rays.bring_meshes(mut me.device, scene)?
+    let bent = me.bend(mut rays, scene)?
+    rays.write(mut me.device, scene, seen, bent)
+    let rebind = std.mem.replace(mut rays.pictures.rebind, false)
+    view.rays = .Some(move rays)
+    if rebind { me.bind_rays(mut view)? }
+}
+
 /// Draws the stage for the camera of the seat.
 fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     let wish = me.ready_view(scene, across, down)?
     let (width, height) = if me.seat.view is .Some(view) { (view.width, view.height) } else { (1u32, 1u32) }
     me.sync_tint(scene)?
     me.sync_materials(scene)?
-    if wish.rays.copies > 0 {
+    if wish.traces() {
         let view = std.mem.take(mut me.seat.view) ?? fail gpu.Error { message: "no ray view" }
         let shown = view.picture(.Shown)
         if scene.covered {
@@ -862,16 +881,7 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
             me.seat.before = .Some(turned_over(me.seat.before ?? seen))
             me.write_screen(scene, projection, [width.to_f32(), height.to_f32(), across.to_f32(), down.to_f32()], [0.0, 0.0, 0.0, 0.0])
             me.seat.before = .Some(seen)
-            let rays = std.mem.take(mut view.rays) ?? fail gpu.Error { message: "no ray data" }
-            me.mark("ray pictures")
-            me.sync_layers(mut rays, scene)?
-            rays.drop_bends(mut me.device, me.pictures)
-            rays.bring_meshes(mut me.device, scene)?
-            let bent = me.bend(mut rays, scene)?
-            rays.write(mut me.device, scene, seen, bent)
-            let rebind = std.mem.replace(mut rays.pictures.rebind, false)
-            view.rays = .Some(move rays)
-            if rebind { me.bind_rays(mut view)? }
+            me.prepare_rays(mut view, scene, seen)?
             for i in 0..view.plan.parts.len() {
                 me.mark(view.plan.parts[i].name)
                 me.paint_whole(view, i)
@@ -892,6 +902,7 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
         me.seat.history = if scene.filter_light { scene.sampled_lights.len() } else { 0 }
     } else { me.seat.history = 0 }
     if scene.covered { me.device.pass([gpu.Paint { view: shown.view, clear: .Some([0.0, 0.0, 0.0, 1.0]) }], .None).end() } else {
+        if wish.hybrid { me.prepare_rays(mut view, scene, looks)? }
         let eye = scene.camera.place.origin
         let metres = if scene.camera.perspective { 2.0 * std.f32.tan(geo.radians(scene.camera.size) / 2.0) / height.to_f32() } else { scene.camera.size / height.to_f32() }
         let from_eye = Detail { metres, eye: .Some(eye) }
@@ -944,7 +955,9 @@ fn Renderer.draw_solid(mut me: Renderer, view: View, scene: stage.Stage, seen: S
     let first = again is .None
     let clears: Vec<(Image, [f32; 4])> = [(.Colour, [sky.r, sky.g, sky.b, 0.0]), (.Normal, [0.5, 0.5, 1.0, 0.0])]
     if view.plan.has(.Motion) { clears.push((.Motion, [0.0, 0.0, 0.0, 0.0])) }
-    if view.plan.has(.Albedo) { clears.push((.Albedo, [0.0, 0.0, 0.0, 0.0])) }
+    for target in [Image.Albedo, .Sunlight, .Glint, .Environment] {
+        if view.plan.has(target) { clears.push((target, [0.0, 0.0, 0.0, 0.0])) }
+    }
     let paints: Vec<gpu.Paint> = []
     for (image, clear) in clears { paints.push(gpu.Paint { view: view.picture(image).view, clear: if first { .Some(clear) } else { .None } }) }
     let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: view.picture(.Depth).view, clear: first }))

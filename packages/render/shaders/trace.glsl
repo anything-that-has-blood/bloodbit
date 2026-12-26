@@ -6,6 +6,7 @@ layout(set = 0, binding = 2) uniform texture2DArray pictures;
 layout(set = 0, binding = 3) uniform texture2DArray colours;
 layout(set = 0, binding = 4) uniform sampler tiled;
 layout(set = 0, binding = 5) uniform texture2D panorama;
+#ifndef HYBRID
 layout(location = 0) out vec4 light;
 // The normal folded into two numbers, the name of the copy, and how far it is: below zero for mirrors and glass.
 layout(location = 1) out vec4 guide;
@@ -13,6 +14,7 @@ layout(location = 1) out vec4 guide;
 layout(location = 2) out vec4 drift;
 // The colour of the surface. The light is without it, so that the filter smooths only light.
 layout(location = 3) out vec4 surface;
+#endif
 
 const int SIZES = 1024;
 const int COPIES = 1280;
@@ -341,6 +343,22 @@ Surface surface_at(int at, int triangle, vec2 bary, vec3 way, vec3 face, vec3 no
     return found;
 }
 
+Surface hit_surface(Hit hit, vec3 way, float width, out vec3 face, out bool inside) {
+    int at = COPIES + COPY * hit.copy;
+    int corners = corners_of(at, hit.triangle);
+    int normals = corners + 3 * int(rows[at+5].y);
+    vec3 a = rows[corners].xyz;
+    face = normalize(normal_to_world(at, cross(rows[corners+2].xyz - a, rows[corners+1].xyz - a)) * rows[at+9].y);
+    inside = dot(face, way) > 0.0;
+    if (inside) face = -face;
+    vec3 normal = normal_to_world(at, blend(unfolded(rows[normals].xy), unfolded(rows[normals+1].xy), unfolded(rows[normals+2].xy), hit.bary));
+    normal = dot(normal, normal) < 1e-8 ? face : normalize(normal);
+    if (dot(face, normal) < 0.0) normal = -normal;
+    if (dot(normal, way) >= 0.0) normal = face;
+    return surface_at(at, hit.triangle, hit.bary, way, face, normal, width);
+}
+
+#ifndef HYBRID
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float frames = rows[0].w;
@@ -371,20 +389,12 @@ void main() {
         }
         limit = 1e20;
         int at = COPIES + COPY * hit.copy;
-        int corners = corners_of(at, hit.triangle);
-        int normals = corners + 3 * int(rows[at+5].y);
         vec3 point = origin + hit.distance * way;
-        vec3 a = rows[corners].xyz;
-        vec3 face = normalize(normal_to_world(at, cross(rows[corners+2].xyz - a, rows[corners+1].xyz - a)) * rows[at+9].y);
-        bool inside = dot(face, way) > 0.0;
-        if (inside) face = -face;
-        vec3 normal = normal_to_world(at, blend(unfolded(rows[normals].xy), unfolded(rows[normals+1].xy), unfolded(rows[normals+2].xy), hit.bary));
-        normal = dot(normal, normal) < 1e-8 ? face : normalize(normal);
-        if (dot(face, normal) < 0.0) normal = -normal;
-        if (dot(normal, way) >= 0.0) normal = face;
+        vec3 face;
+        bool inside;
         width += spread * hit.distance;
-        Surface here = surface_at(at, hit.triangle, hit.bary, way, face, normal, width);
-        normal = here.normal;
+        Surface here = hit_surface(hit, way, width, face, inside);
+        vec3 normal = here.normal;
         int kind = int(rows[at+9].w);
         bool thin = (kind & THIN) != 0 || rows[at+11].w > 0.0;
         float bias = max(0.0003, 0.000002 * length(point));
@@ -408,7 +418,7 @@ void main() {
             guide = vec4(folded(normal), rows[at+9].z, clear || (here.metal > 0.5 && rough < 0.06) ? -far : far);
             vec4 place = vec4(to_mesh(at, vec4(point, 1.0)), 1.0);
             if ((kind & BENT) != 0) {
-                int old = corners + int(rows[at+5].z);
+                int old = corners_of(at, hit.triangle) + int(rows[at+5].z);
                 place.xyz = blend(rows[old].xyz, rows[old+1].xyz, rows[old+2].xyz, hit.bary);
             }
             vec4 before = screen_before * vec4(dot(rows[at+6], place), dot(rows[at+7], place), dot(rows[at+8], place), 1.0);
@@ -465,4 +475,5 @@ void main() {
     }
     light = vec4(min(result / surface.rgb, vec3(65000.0)), 1.0);
 }
+#endif
 #endif

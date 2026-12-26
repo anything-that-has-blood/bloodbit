@@ -7,6 +7,7 @@ namespace render
     Colour, Normal, Motion, Depth
     Traced, TraceGuide, OldTraceGuide, Drift, TraceColour
     TraceLight, OldTraceLight, Moments, OldMoments, SoftTraced, WideTraced
+    Sunlight, Glint, Environment
     Albedo, Reservoir, Estimate, Guide, OldReservoir, OldEstimate, OldGuide
     FlatDepth, FlatNormal, FlatLight, FlatMotion
     Occlusion, SoftOcclusion
@@ -69,6 +70,7 @@ pub struct Part {
     /// A look reads what the solid things left on the screen.
     pub looks_read: bool = false
     pub samples: u32 = 1
+    pub hybrid: bool = false
     pub hardware: bool = false
     /// The room for what rays find. No copies keep rasterisation.
     pub rays: RayRoom = RayRoom {}
@@ -96,6 +98,8 @@ pub struct Plan { pub parts: Vec<Part> = [], pub images: Vec<Image> = [] }
 
 fn image(image: Image) -> Read { .Image(image) }
 
+fn Wish.traces(wish: Wish) -> bool { wish.rays.copies > 0 && !wish.hybrid }
+
 /// The parts that lead to the picture, without those whose pictures nobody reads.
 pub fn Wish.plan(wish: Wish) -> Plan {
     let parts: Vec<Part> = []
@@ -103,8 +107,17 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.sun_shadow { parts.push(Part { name: "sun shadow", work: .SunShadow, paints: [.SunShadow] }); shadows.push(image(.SunShadow)) }
     if wish.lamp_shadows { parts.push(Part { name: "lamp shadows", work: .LampShadows, paints: [.LampShadow] }); shadows.push(image(.LampShadow)) }
     parts.push(Part { name: "solid", work: .Solid, reads: shadows.clone(), paints: [.Colour, .Normal, .Motion, .Depth] })
-    if (wish.sampled || wish.indirect) && wish.view == .Picture { parts[parts.len() - 1].paints.push(.Albedo) }
+    let hybrid = wish.hybrid && wish.hardware && wish.rays.copies > 0 && wish.view == .Picture
+    if (wish.sampled || wish.indirect || hybrid) && wish.view == .Picture { parts[parts.len() - 1].paints.push(.Albedo) }
     let many = if wish.samples > 1 { "MANY" } else { "" }
+    if hybrid {
+        for target in [Image.Sunlight, .Glint, .Environment] { parts[parts.len() - 1].paints.push(target) }
+        parts.push(Part { name: "ray queries", shader: "queries", define: many.clone(),
+            reads: [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama, .World, image(.Depth), image(.Normal), image(.Motion), image(.Sunlight), image(.Glint), image(.Environment), image(.Traced), image(.OldTraceGuide)],
+            paints: [.Estimate, .TraceGuide] })
+        parts.push(Part { name: "keep queries", shader: "keep", reads: [image(.Estimate), image(.TraceGuide)], paints: [.Traced, .OldTraceGuide] })
+        parts.push(Part { name: "resolve queries", shader: "resolve_queries", define: many.clone(), reads: [image(.Traced), image(.OldTraceGuide), image(.Normal), image(.Sunlight), .Numbers], paints: [.Colour], over: .Add })
+    }
     parts.push(Part { name: "flatten", shader: "flatten", define: many.clone(), reads: [image(.Depth), image(.Normal), image(.Colour)], paints: [.FlatDepth, .FlatNormal, .FlatLight] })
     parts.push(Part { name: "flatten motion", shader: "flatten_motion", define: many.clone(), reads: [image(.Depth), image(.Motion), .Numbers], paints: [.FlatMotion] })
     if wish.occlusion {
@@ -139,7 +152,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         light = .Gathered
     }
     let small = parts.len()
-    if wish.rays.copies > 0 && wish.view == .Picture {
+    if wish.traces() && wish.view == .Picture {
         parts.clear()
         parts.push(Part { name: "trace rays", shader: "trace", reads: [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama], paints: [.Estimate, .TraceGuide, .Drift, .TraceColour] })
         if wish.hardware {
@@ -206,7 +219,7 @@ const FILTERS: u32 = 4
 /// The filters of the game, one after another.
 fn filtered(mut parts: Vec<Part>, wish: Wish, from_: Image, texts: u32, first: u32) -> Image {
     let now = from_
-    let deep = wish.rays.copies == 0
+    let deep = !wish.traces()
     for i in 0..FILTERS {
         let text = (texts >> (i * 8)) & 255
         if text == 0 { continue }

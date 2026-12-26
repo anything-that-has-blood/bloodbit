@@ -82,6 +82,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Lacquer, cloth, drawn light in steps, lines round things | `MeshPhysicalMaterial`, `MeshToonMaterial`, `OutlinePass` | `Standard.coat`, `sheen`, `toon`, `Scene.outline` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | One diffuse bounce from visible surfaces at half resolution, filtered over time ([#133](https://github.com/anything-that-has-blood/bloodbit/issues/133)) | [WebGPU SSGI](https://ssgi-webgpu-demo.vercel.app/) | [bleed](../examples/bleed/bleed.blood), `Scene.indirect` |
+| Soft sun shadows and rough reflections on raster materials with Vulkan ray queries ([#134](https://github.com/anything-that-has-blood/bloodbit/issues/134)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [hybrid](../examples/hybrid/hybrid.blood), `Scene.hybrid` |
 | Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
 | Particles that end, lie or bounce where they meet the scene, start others, are shapes, and are pulled or whirled; trails behind blades and rockets | none | `Particles.meets`, `then`, `shape`, `force`, `Scene.trail`; [forge](../examples/forge/forge.blood) |
 | Sprites, free or upright, many in one draw | `Sprite` | `Scene.sprite`, `Scene.sprites` |
@@ -339,6 +340,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Camera framing** can fit a future overview of the island. Walking keeps the camera at eye level so it cannot back through walls.
+- **Hybrid shadows and reflections** need a way to keep only nearby chunks in the ray trees. Check the mesh budget and the cost of rebuilding trees when digging before turning them on for the island.
 - **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
 - **Ray tracing** and **light from walls** (5 and 4 below): caves that are dark by themselves, sun that comes in through a hole, lamps that colour the rock.
   Rays do not run the shader of its blocks yet (8 below).
@@ -420,8 +422,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 
 Use the same room and camera for each comparison. Measure time on the card and memory on Vulkan and WebGPU. Where a feature needs ray queries, show the cheaper path too.
 
-- [Kajiya](https://github.com/EmbarkStudios/kajiya) — draw the surfaces as usual and trace soft sun shadows and rough reflections [#134](https://github.com/anything-that-has-blood/bloodbit/issues/134). Move the blocker behind the camera.
-  - [Kajiya’s GI passes](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) — reuse indirect diffuse rays across frames and neighbouring pixels (ReSTIR GI) [#135](https://github.com/anything-that-has-blood/bloodbit/issues/135). The lamp samples in step 6 are for direct light.
+- [Kajiya’s GI passes](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) — reuse indirect diffuse rays across frames and neighbouring pixels (ReSTIR GI) [#135](https://github.com/anything-that-has-blood/bloodbit/issues/135). The lamp samples in step 6 are for direct light.
   - Keep several bounces in a world-space irradiance cache and gather fine detail near the surface [#136](https://github.com/anything-that-has-blood/bloodbit/issues/136). Close a door and check how soon the light goes away.
   - Check how much light rough metals return with multiple scattering in GGX [#146](https://github.com/anything-that-has-blood/bloodbit/issues/146). Compare lens glare with bloom around a small lamp [#145](https://github.com/anything-that-has-blood/bloodbit/issues/145).
 - [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — bake diffuse light into lightmaps for fixed rooms [#137](https://github.com/anything-that-has-blood/bloodbit/issues/137). Blend local reflection probes on glazed tiles [#138](https://github.com/anything-that-has-blood/bloodbit/issues/138) and keep planar mirrors for puddles.
