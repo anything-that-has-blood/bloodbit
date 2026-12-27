@@ -1,6 +1,6 @@
 """Turns a generated animal or person so that it looks exactly along +z of the game, and puts its middle on the axis: a body that stands a few degrees aside walks sideways like a crab.
   blender -b --factory-startup --python-exit-code 1 -P tools/models/straight.py -- fox.glb fox-straight.glb [--turn DEGREES]
-It looks for the turn at which the left half is most like the right one. Use it before the bones are made. `--turn` takes your own angle."""
+It looks for the turn at which the left half is most like the right one. Use it before the bones are made. `--turn` takes your own angle: -90 for one that looks along +x."""
 import argparse, math, os, sys
 import bpy, numpy as np
 from mathutils import Matrix
@@ -23,4 +23,6 @@ if args.turn is None: turn = min((unlike(d)[0], abs(d), d) for d in range(turn -
 spun = Matrix.Rotation(math.radians(turn), 4, "Z"); centre = (points.min(0) + points.max(0)) / 2; middle = float((np.array(spun.to_3x3()) @ centre)[0] + unlike(turn)[1])
 for o in objects:
     if o.parent is None: o.matrix_world = Matrix.Translation((-middle, 0, 0)) @ spun @ o.matrix_world
+for o in objects:
+    if o.type == "MESH" and not o.vertex_groups: bpy.ops.object.select_all(action="DESELECT"); o.select_set(True); bpy.context.view_layer.objects.active = o; bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"); bpy.ops.object.transform_apply()
 bpy.ops.export_scene.gltf(filepath=os.path.abspath(args.out), export_format="GLB"); print(f"STRAIGHT turned by {turn} degrees, moved by {-middle:.3f}")

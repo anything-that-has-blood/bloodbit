@@ -27,7 +27,7 @@ def beast(name, root):
     """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail."""
     low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; paws = lambda i: [j for j in below[i] if at[chain(j)[-1]][1] < low]
     trunk = next((j for j in below[root] if len(paws(chain(j)[-1])) == 2), None)
-    if len(paws(root)) != 2 or trunk is None: print("NO PERSON AND NO ANIMAL ON FOUR LEGS: the bones have numbers"); return name
+    if len(paws(root)) != 2 or trunk is None: return crawler(name, root)
     name[root] = "hips"; row = chain(trunk); shoulders = row[-1]
     for i, word in zip(row, ("spine", "chest") if len(row) < 3 else ("spine", *(f"spine{k}" for k in range(2, len(row))), "chest")): name[i] = word
     for end, top in (("hind", root), ("front", shoulders)):
@@ -39,6 +39,24 @@ def beast(name, root):
         if rest:
             row = chain(rest[0]); row_words = words if top == root else ("neck", *(f"neck{k}" for k in range(2, len(row))), "head") if len(row) > 1 else ("head",)
             for i, word in zip(row, row_words): name[i] = word
+    return name
+
+
+def crawler(name, root):
+    """A body on six legs or more, such as a spider: `leg1_upper.l` is in front. Each limb of it gets one more bone at its end, so that a foot can stand."""
+    global at, over
+    low = given[:, 1].min() + np.ptp(given[:, 1]) * .25; most = rig["skin"].argmax(1)
+    for i in range(len(at)):
+        own = given[most == i]
+        if below[i] or len(own) < 8: continue
+        far = (own - at[i]) @ (np.median(own, 0) - at[i]); end = own[far >= np.percentile(far, 97)].mean(0)
+        below[i].append(len(at)); below.append([]); name[len(at)] = f"{name[i]}_tip"; at = np.vstack([at, end]); over = np.append(over, i)
+    legs = [chain(i) for i in below[root] if len(chain(i)) > 2 and at[chain(i)[-1]][1] < low]
+    if len(legs) < 6: print("NO PERSON AND NO ANIMAL: the bones have numbers"); return name
+    name[root] = "body"
+    for side, own in (("l", [r for r in legs if at[r[-1]][0] > at[root][0]]), ("r", [r for r in legs if at[r[-1]][0] <= at[root][0]])):
+        for k, row in enumerate(sorted(own, key=lambda r: -at[r[-1]][2])):
+            for i, word in zip(row, ("upper", *(["lower"] if len(row) == 3 else [f"lower{n}" for n in range(1, len(row) - 1)]), "tip")): name[i] = f"leg{k + 1}_{word}.{side}"
     return name
 
 
@@ -83,7 +101,7 @@ def smooth(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
 def learned(points):
     from mathutils.kdtree import KDTree
     tree = KDTree(len(given)); [tree.insert(p, k) for k, p in enumerate(given)]; tree.balance()
-    return rig["skin"][[tree.find(p)[1] for p in points]].astype(float)
+    skin = rig["skin"][[tree.find(p)[1] for p in points]].astype(float); return np.pad(skin, ((0, 0), (0, len(at) - skin.shape[1])))
 
 
 def heat(points):

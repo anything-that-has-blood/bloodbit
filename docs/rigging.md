@@ -9,7 +9,8 @@ A mesh stands still until it has bones, and until each corner of its skin knows 
 | **A person with hands** | `rig` with `clean` | Clips of another figure, or motion capture | [limber](../examples/limber/limber.blood) |
 | **A person in the distance**, a statue, a robot | `tools/bit add --rig human`, takes seconds | Clips of another figure | [golem](../examples/golem/golem.blood) |
 | **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl`, needs no clips | [prowl](../examples/prowl/prowl.blood) |
-| **A creature with other bones**, on two to eight legs or more | `rig` with `learned`, or bones that you made | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
+| **A spider, a crab**, anything on six legs or more | `rig` with `learned` | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
+| **A jellyfish, a slime, a ghost**: no legs at all | `rig` with `learned` for its arms, or none | [A few lines of code](#without-legs) | [prowl](../examples/prowl/prowl.blood) |
 | **A coat, a skirt, a robe** | `skirted.py` | `scene.drape` | [keeper](../examples/keeper/keeper.blood) |
 
 ![Five moles with raised hands, and the bones drawn over them](pictures/limber.png)
@@ -104,6 +105,30 @@ Take the shape first. Take the model when you need toes, ears, a long tail or mo
 
 </details>
 
+## A spider
+
+```
+shape | spider      | spider-2    | 1024    | 40000 2048
+rig   | spider-rig  | spider-even | learned |
+```
+
+Between the two lines, `straight.py` turns the mesh to the front: our spider looked to the side, so it got `--turn -90`. Then `tools/bit add` as for the fox, without `--rig`, and the same `scene.prowl`. You get eight legs with a hip, a knee and an end each, named from the front to the back, `leg1_upper.l` to `leg4_tip.r`.
+
+**The picture**: from above at an angle, the legs spread like a star, "each leg with an upper part that goes up to a knee and a lower part that goes down to the ground". No hairs, no web.
+
+## Without legs
+
+![A jellyfish, a spider and two foxes](pictures/creatures.png)
+
+A jellyfish needs no clip. Its dome gets narrower and higher and wide again, each beat lifts it, and its arms swing after it:
+
+```
+app.scene.stretch_to(jelly, bloodbit.vec3(1.0 - closes * 0.13, 1.0 + closes * 0.16, 1.0 - closes * 0.13))
+app.scene.sway(jelly, "bone1", stiff: 1.2, drag: 5.0, heavy: 0.3)
+```
+
+`Beast.swims` in [prowl](../examples/prowl/prowl.blood) is all of it. A slime that hops and a ghost that floats work the same way, also as a mesh without any bones.
+
 ## A face, hands and a coat
 
 **Draw the hand and the head on their own**, each as large as the picture, and put them on. A high collar and a sleeve hide the joints.
@@ -136,7 +161,7 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 
 1. **Clips of another figure** first: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
 2. **Motion capture** when a walk must have weight.
-3. **A script** for hands and gestures.
+3. **[Words](poses.md)** for gestures, sitting, bowing, pointing: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip, also for animals.
 4. **`scene.prowl`** for everything on four and more legs.
 
 **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
@@ -161,11 +186,11 @@ app.scene.plant(hero, me.space)                     // a foot that stands does n
 | **[Clips of another figure](assets.md#clips-for-another-skeleton)**: `tools/bit add knight.glb --onto mole` | At once, many free sets, one style | Made for another body. Toy figures walk like toys. When a clip has no fingers, the hands get a calm pose |
 | **Motion capture**: a real person walked | Weight, hips and shoulders are right. The [collection of Carnegie Mellon](http://mocap.cs.cmu.edu) has thousands of takes, free also for games that are sold, but not to be sold as data | A take has a beginning and an end, and no fingers. `walked.py` cuts one round out of it |
 | **A calm stand**: `tools/models/standing.py` | Arms and hands hang, it breathes. A toy figure holds its arms far away from its body, and a person with that clip looks tense | One pose for everybody; it needs fingers |
-| **A script**: [show.py](../examples/limber/make/show.py) | Exact, small, easy to change. The best way for hands and gestures | Walking and fighting look stiff |
+| **[Key poses in words](poses.md)**: `bow.poses`, a few lines that an agent writes, looks at and corrects, as in [GenRA](https://arxiv.org/abs/2612.31658) | Any skeleton, at once, no other program, no card. The feet stay where they stand. Our fox sits down by eight lines | Good for what stands. Walking and fighting look stiff |
+| **A script** in Blender: [show.py](../examples/limber/make/show.py) | Each finger alone | More work than words |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
 | **From words**: models such as [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired man sits down" | We have not tried it. It needs an account for one of its parts |
-| **Key poses by an agent**, as in [GenRA](https://arxiv.org/abs/2612.31658): it reads the bones, writes a few poses, looks at pictures and corrects them | Any skeleton, words are enough | We used the idea by hand for `show.py`, not yet as a tool |
-| **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves | Shapes without limbs | Not tried. No limb to hold a thing or to stand on a step |
+| **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves | Shapes without limbs | Not tried: our jellyfish needed ten lines of code. No limb to hold a thing or to stand on a step |
 
 One round of a walk from a recording, as BVH or FBX:
 

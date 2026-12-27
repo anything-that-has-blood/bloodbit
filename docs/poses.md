@@ -1,0 +1,104 @@
+# Movement from words
+
+Write a few poses, get a clip. It works for a person, an animal and anything else with bones, and it needs no other program and no graphics card. Good for what stands and does something: bow, sit, point, wave, look round, get hit. For walking take [clips or `prowl`](rigging.md#movement).
+
+```
+# bow.poses
+clip Bow
+0    rest
+0.8  spine forward 28, head forward 10, upper_arm.l forward 20, hand.r at 0.02 0.6 0.09, fist.r 0.2
+1.5  same, head forward 14
+2.4  rest
+```
+
+```sh
+tools/bit add bow.poses --onto hero       # hero is a model with bones that is in the game
+```
+
+```
+app.scene.play(hero, "Bow", once: true)
+```
+
+It makes the clip and a picture, `.cache/look/hero.png`. The upper row looks from the front, the lower one from the side, at the times of your poses. **Look at it, change a number, run it again**: the clip with the same name is replaced. Two or three rounds are normal.
+
+![A fox stops, sits down and looks round](pictures/poses.png)
+
+## The words
+
+A line is a time in seconds, then orders with commas between them. Each line starts again from the first pose; `same` starts from the line before it, and a new number takes the place of the old one: after `spine forward 28`, `same, spine forward 32` means 32. Left and right, forward and back are those **of the figure**, not of the viewer.
+
+| Order | What it does |
+| --- | --- |
+| `upper_arm.r forward 80` | Turns the bone so that its far end goes that way, in degrees. Ways: `forward back left right up down`, and `out in` for away from the body and towards it. All that hangs on the bone comes along |
+| `head turn left 30` | Turns round the upright line, as when you say no |
+| `lower_arm.r twist 40` | Turns the bone round its own length |
+| `hand.r at 0.1 0.75 0.3` | The hand goes to this place and the arm bends for it: to the right, up, to the front. Numbers are parts of the height, 0 is the ground between the feet. Works for feet too |
+| `hand.r on belly` | The hand lies on this part of the body and goes along when the body bends: `belly chest mouth eyes ear head hip knee`. Persons only |
+| `move down 0.2` | Moves the whole body, in parts of the height. **The feet stay where they stand**, so the knees bend |
+| `fist.r 1` | Closes the hand: 0 as before, 1 a fist |
+| `same`, `rest` | The line before, the first pose |
+
+- **Bones** of a person have the same names here whatever the model calls them: `hips spine chest neck head`, and with `.l` or `.r`: `shoulder upper_arm lower_arm hand upper_leg lower_leg foot toes`. Without a side both move. Other creatures use their own names; a wrong name lists them all.
+- **The first pose** is the clip with "idle" in its name, or how the model rests. `clip Bow over Guard` starts from the clip Guard.
+- **One file, many clips**: each line `clip NAME` begins the next.
+
+### Places for a hand
+
+For a person who stands upright: how far to the right, up and to the front the **wrist** comes. The hand points on from the lower arm; `hand.r up 40` bends it. The left hand has the same numbers with a minus before the first one. These places belong to the world, not to the body: for a part of the body take `on`.
+
+| Where | `hand.r at` |
+| --- | --- |
+| Hangs beside the body | `0.15 0.45 0.02` |
+| Raised beside the head, to wave | `0.24 0.88 0.08` |
+| High over the head | `0.12 1.1 0.03` |
+| Stretched to the front, to the side | `0.12 0.8 0.4`, `0.5 0.8 0.0` |
+| On the ground before the feet | `0.06 0.06 0.25`, with `move down 0.3`, `move back 0.08`, `spine forward 58` |
+
+A body bends only so far: `spine` forward 60, back 20, turn 40; `head` 40 up and down, turn 70.
+
+<details>
+<summary>Four to start from: wave, get hit, pick up, cheer</summary>
+
+```
+clip Wave
+0    rest
+0.4  hand.r at 0.26 0.9 0.08, head right 8
+0.65 same, hand.r at 0.34 0.86 0.08
+0.9  same, hand.r at 0.24 0.9 0.08
+1.15 same, hand.r at 0.34 0.86 0.08
+1.4  same, hand.r at 0.26 0.9 0.08
+2.0  rest
+
+clip Hit
+0    rest
+0.15 spine forward 35, head forward 15, move back 0.05, move down 0.08, hand on belly
+0.7  same, spine forward 43
+1.6  rest
+
+clip Pick
+0    rest
+0.6  move down 0.3, move back 0.08, spine forward 58, head up 20, hand.r at 0.06 0.08 0.25
+0.8  same, fist.r 0.8
+1.5  hand.r at 0.08 0.65 0.22, fist.r 0.8, head down 15
+2.0  same
+
+clip Cheer
+0    rest
+0.25 move down 0.1, spine forward 15, fist 1, lower_arm forward 40
+0.55 hand.r at 0.16 1.1 0.03, hand.l at -0.16 1.1 0.03, fist 1, spine back 8, head up 15
+0.85 same, move down 0.06, hand.r at 0.18 0.95 0.08, hand.l at -0.18 0.95 0.08
+1.1  same, move down 0, hand.r at 0.16 1.1 0.03, hand.l at -0.16 1.1 0.03
+1.8  rest
+```
+
+</details>
+
+## Good to know
+
+- **A small language model on your own computer** can write these files too. We gave this page to one that fits on a card with 8 GB, and asked for six movements. Each took under two minutes, and it repaired its own mistakes from the error messages. Drinking and being out of breath came out well, a salute nearly, a punch and a shrug did not. A larger model, or your own eye on the picture, makes the difference.
+- **Few poses.** Begin, the main pose, a moment later the same with a small change, the way back. The movement between them is smooth, and it stops where it turns back.
+- **Quick there, slow back**: 0.3 to 0.8 seconds for the main movement. A small move the other way before it makes a jump or a blow strong.
+- **More than one part moves.** Who points also turns the head; who bows lets the arms hang.
+- **A hand that should be somewhere**: use `on` or `at`, not angles.
+- **To sit**: `move down` with `move back`, and the spine forward. An animal needs `hips up 40`, and its hind feet `at` a place more to the front. [fox.poses](../examples/prowl/make/fox.poses) is a whole one.
+

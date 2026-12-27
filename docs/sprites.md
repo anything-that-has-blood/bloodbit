@@ -62,6 +62,9 @@ sound smash smash-3 0.95
 song temple temple-1 0.8
 ```
 
+<details>
+<summary>What each line makes</summary>
+
 | Line | What it makes |
 | --- | --- |
 | `size FOLDER SCALE [outline]` | One size of all pictures. The numbers of all other lines are in units of the game, and `SCALE` is how many pixels a unit has. `outline` draws the outline new, see below |
@@ -76,14 +79,21 @@ song temple temple-1 0.8
 | `sound NAME TAKE LOUD [FROM TO]` | Cut where it begins to be heard, as loud as this, as Ogg Vorbis |
 | `song NAME TAKE LOUD` | Finds two moments that sound alike, so that the song goes round for ever |
 
+</details>
+
 **What keeps a character the same**: one first picture, one scale, one place for the feet, and one palette for all of its frames. The models drift a little, and these four take the drift away.
 
 ## Two sizes
 
 Make each size from the large pictures of the models, never the small one from the larger one.
 
+<details>
+<summary>What happens to the outline</summary>
+
 - **From about 50 pixels up** the outline of the drawing stays. Each pixel takes the colour that most of its square has.
 - **Below that** the outline is thinner than a pixel and falls apart into dots. With `outline` the tool drops it and draws a new one, one pixel wide, round the finished shape. Eyes stay, and inner lines become a darker colour.
+
+</details>
 
 The game counts in units and asks a table of pictures for `at * grain`, so its rules never know the size. In ruckus two players on a network can even see different ones.
 
@@ -95,6 +105,9 @@ me.screen.art(art.floor, at.scale(art.grain))
 
 ## What went wrong
 
+<details>
+<summary>Faults and the way out of each</summary>
+
 | Fault | Way out |
 | --- | --- |
 | The figure stands still in the video, or its legs melt | Give `move` the size 704 and not 512, and a first picture with smooth large shapes |
@@ -105,6 +118,8 @@ me.screen.art(art.floor, at.scale(art.grain))
 | A character looks the other way, or stands on its head | Say where the feet and the face are: "the feet are lower than the head", "the face points to the right as before" |
 | Green or teal parts of a character vanish | Choose other colours for it, or a blue ground |
 | A video fails when a game runs beside it | The card is full. Close the game |
+
+</details>
 
 ## Licences
 
