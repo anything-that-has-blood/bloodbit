@@ -127,6 +127,7 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 1. `sh tools/dlss.sh` tells the most important rules of [its licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), and `sh tools/dlss.sh accept` downloads it and builds NRI again. `sh tools/dlss.sh remove` takes it away.
    On Windows x64, run `tools\bloodbit.ps1 dlss` to see the licence link. After reading it, `tools\bloodbit.ps1 dlss accept` builds NRI with NGX using CMake and the Visual Studio C++ tools. `tools\bloodbit.ps1 dlss remove` rebuilds without it. Rebuild any games you packed before removal.
    On an RTX card, compare keys 6 and 7 in [wheel](../examples/wheel/wheel.blood) against 4 and 5 during motion, then resize and repeat. Check the packed game with and without `nvngx_dlss.dll` beside it. Windows hardware verification is still open.
+   The Linux Vulkan fallback keeps the wheel moving at [half scale](pictures/wheel/half.png), [after resizing](pictures/wheel/resized.png) and at [native scale](pictures/wheel/native.png). The renderer test checks which upscaler actually ran at each size.
 2. `tools/build.sh` and `tools/bit` put the library beside the program. A game finds it only there.
 3. A game that others get needs its own application number of NVIDIA: `APPLICATION_ID` in the sources of NRI. Now it is the one for trials.
 
