@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fog, near and high, with the glow of the sun and its beams | `Fog`, `FogExp2` | `Scene.fog`, `Fog.beams` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Local reflection probes with box projection, roughness filtering and blending at doorways ([#138](https://github.com/anything-that-has-blood/bloodbit/issues/138)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [gallery](../examples/gallery/gallery.blood), `Scene.probes` |
+| Shadowed sun and spotlight beams in bounded fog ([#140](https://github.com/anything-that-has-blood/bloodbit/issues/140)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra), [Path tracing](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [shafts](../examples/shafts/shafts.blood) |
 | One shadowed flashlight bounce in raster scenes ([#139](https://github.com/anything-that-has-blood/bloodbit/issues/139)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [flashlight](../examples/flashlight/flashlight.blood) |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
 | A camera that focuses, an eye that adapts, shadows where things touch | `BokehPass`, `AdaptiveToneMappingPass`, none | `Scene.focus`, `Scene.adaptation`, `Scene.contacts`; [studio](../examples/studio/studio.blood) |
@@ -355,6 +356,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
+- **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.
 - **A flashlight bounce** could light a mining lamp when Tarn has a directional torch. Its current torch shines in all directions.
 - **Baked lightmaps** suit a future fixed interior. Digging and the moving sun would invalidate a bake of the island.
 - **Camera framing** can fit a future overview of the island. Walking keeps the camera at eye level so it cannot back through walls.
@@ -441,7 +443,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 Use the same room and camera for each comparison. Measure time on the card and memory on Vulkan and WebGPU. Where a feature needs ray queries, show the cheaper path too.
 
 - [Kajiya](https://github.com/EmbarkStudios/kajiya) — check how much light rough metals return with multiple scattering in GGX [#146](https://github.com/anything-that-has-blood/bloodbit/issues/146). Compare lens glare with bloom around a small lamp [#145](https://github.com/anything-that-has-blood/bloodbit/issues/145).
-- [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — shine shadowed beams in local fog [#140](https://github.com/anything-that-has-blood/bloodbit/issues/140). The sky and distant clouds stay in [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105).
+- [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — sky and distant clouds [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105).
 - [GTAO and SSAO](https://threejsdemos.com/demos/rendering/ssao) — compare the existing GTAO with a hemisphere kernel, show occlusion alone and turn both off [#141](https://github.com/anything-that-has-blood/bloodbit/issues/141).
 - [Shell fur](https://threejsdemos.com/demos/shaders/fur) — draw layers with instancing, wind and fewer layers at a distance [#142](https://github.com/anything-that-has-blood/bloodbit/issues/142). Hair made of strands stays in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
 - [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) — in the path tracer, sample area lights [#149](https://github.com/anything-that-has-blood/bloodbit/issues/149), scatter light in fog [#143](https://github.com/anything-that-has-blood/bloodbit/issues/143) and follow caustics through glass and water [#148](https://github.com/anything-that-has-blood/bloodbit/issues/148).

@@ -70,6 +70,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun.
     vec4 engine_fog;
     vec4 engine_fog_shape;
+    vec4 engine_fog_centre;
+    vec4 engine_fog_extent;
     // The seconds of the scene.
     vec4 engine_moment;
     // Where the picture of the surroundings was taken, and half the size of the room; w: 0 without one, 1 far away, 2 in a room, -1 while it is taken.
@@ -106,6 +108,16 @@ vec3 engine_fog_colour(vec3 way) {
     return engine_fog.rgb + engine_sun_colour.rgb * glow;
 }
 
+vec2 engine_fog_span(vec3 eye, vec3 way, float far) {
+    vec3 extent = engine_fog_extent.xyz;
+    if (any(lessThanEqual(extent, vec3(0.0)))) return vec2(0.0, far);
+    vec3 delta = engine_fog_centre.xyz - eye;
+    vec3 ray = mix(way, vec3(0.0000001), lessThan(abs(way), vec3(0.0000001)));
+    vec3 a = (delta - extent) / ray, b = (delta + extent) / ray;
+    vec3 lo = min(a, b), hi = max(a, b);
+    float start = clamp(max(lo.x, max(lo.y, lo.z)), 0.0, far);
+    return vec2(start, max(0.0, min(far, min(hi.x, min(hi.y, hi.z))) - start));
+}
 float engine_fog_amount(float height, vec3 way, float far) {
     float metres = far;
     float thinner = engine_fog_shape.y;
@@ -120,5 +132,9 @@ float engine_fog_amount(float height, vec3 way, float far) {
 vec3 engine_sky_fog(vec3 sky, vec3 way) {
     if (engine_fog.w <= 0.0) return sky;
     float eye = INV_VIEW_MATRIX[3].y;
+    if (all(greaterThan(engine_fog_extent.xyz, vec3(0.0)))) {
+        vec2 span = engine_fog_span(INV_VIEW_MATRIX[3].xyz, way, 2000.0);
+        return mix(sky, engine_fog_colour(way), engine_fog_amount(eye + way.y * span.x, way, span.y));
+    }
     return mix(sky, engine_fog_colour(way), engine_fog_amount(eye, vec3(way.x, 0.0, way.z), 2000.0) * exp(-max(way.y, 0.0) * 9.0));
 }

@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- Slats cast shadows in local fog lit by sunlight and spotlights. See [shafts](../examples/shafts/shafts.blood).
 - A moving spotlight can bounce once from a coloured wall. See [flashlight](../examples/flashlight/flashlight.blood).
 
 - **Blood 0.0.25** builds the engine and its games: set `toolchain: "0.0.25"` in `workspace.blood` and run `blood pkg update`. A generic function of yours that calls `ecs.World.step` or `play_crowd` needs `std.Storable` on its part. `tools/bit` now builds its loader again when the version of Blood changes; before, a game ended with "undefined symbol".

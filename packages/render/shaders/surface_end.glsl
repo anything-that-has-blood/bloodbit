@@ -338,7 +338,9 @@ vec4 engine_fog_before(vec3 place) {
     vec3 way = mat3(INV_VIEW_MATRIX) * (place - from);
     float far = length(way);
     way /= max(far, 0.0001);
-    return vec4(engine_fog_colour(way), engine_fog_amount((INV_VIEW_MATRIX * vec4(from, 1.0)).y, way, far));
+    vec3 eye = (INV_VIEW_MATRIX * vec4(from, 1.0)).xyz;
+    vec2 span = engine_fog_span(eye, way, far);
+    return vec4(engine_fog_colour(way), engine_fog_amount(eye.y + way.y * span.x, way, span.y));
 }
 
 float engine_brightness(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }

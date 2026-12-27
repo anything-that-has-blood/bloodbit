@@ -30,6 +30,31 @@ float engine_compared(texture2D map, vec2 at, float depth) {
 #define engine_compared(map, at, depth) textureLod(sampler2DShadow(map, engine_shadow_compare), vec3(at, depth), 0.0)
 #endif
 
+vec3 engine_spots_in_air(vec3 world) {
+    vec3 point = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < int(engine_counts.x); i++) {
+        vec4 lamp = engine_lamps[i * 4];
+        vec4 more = engine_lamps[i * 4 + 3];
+        if (lamp.w < 1.5 || more.y < 0.0) continue;
+        vec4 way = engine_lamps[i * 4 + 1], light = engine_lamps[i * 4 + 2];
+        vec3 delta = lamp.xyz - point;
+        float d = length(delta);
+        if (d >= light.w || d < 0.05) continue;
+        float cone = clamp((dot(way.xyz, delta / d) - way.w) * more.x, 0.0, 1.0);
+        if (cone <= 0.0) continue;
+        int tile = int(more.y);
+        vec4 clip = engine_lamp_views[tile] * vec4(world, 1.0);
+        vec3 at = clip.xyz / clip.w;
+        if (clip.w <= 0.0 || max(abs(at.x), abs(at.y)) > 1.0) continue;
+        int side = int(engine_counts.y);
+        vec2 uv = clamp(at.xy * vec2(0.5, -0.5) + 0.5, 0.5 / engine_counts.z, 1.0 - 0.5 / engine_counts.z);
+        uv = (uv + vec2(tile % side, tile / side)) / float(side);
+        float fade = cone * (1.0 - pow(d / light.w, 4.0));
+        sum += light.rgb * (engine_compared(engine_lamp_map, uv, at.z) * fade * fade / max(0.25, d * d));
+    }
+    return sum;
+}
 // 1 where the sun shines on the air at a place of the world, 0 in a shadow.
 float engine_sun_in_air(vec3 world) {
     if (engine_sun_way.w < 0.5) return 1.0;
