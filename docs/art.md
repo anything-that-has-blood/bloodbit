@@ -32,7 +32,7 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | A crate, a door, a machine, a house | [Blender from a picture](blender.md) | [Found art](assets.md), or [parts](building.md) |
 | A creature, a person, a rock, food, a statue | [A mesh from a picture](meshes.md) | [Found art](assets.md) with clips |
 | Walls, ground, a sky with true light | [Found art](assets.md): scanned materials are hard to beat | |
-| Movements for a figure | [A sentence](rigging.md#a-movement-from-a-sentence), made on your card, or [clips from another figure](assets.md#clips-for-another-skeleton) | [Poses in words](poses.md) for gestures and animals, [motion capture](rigging.md#movement) |
+| Movements for a figure | [A sentence](rigging.md#a-movement-from-a-sentence) for a person or an animal, made on your card, or [clips from another figure](assets.md#clips-for-another-skeleton) | [Poses in words](poses.md) for gestures and animals, [motion capture](rigging.md#movement) |
 | Bones, and hands with fingers | [Bones for a mesh](rigging.md) | |
 | Sound effects | [Found or generated](foley.md) | [Numbers](foley.md#sounds-from-numbers) |
 | Music | [Generated](foley.md#songs) | [Found art](foley.md#find-them), or a musician |

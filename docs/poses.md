@@ -34,6 +34,7 @@ A line is a time in seconds, then orders with commas between them. Each line sta
 | `lower_arm.r twist 40` | Turns the bone round its own length |
 | `hand.r at 0.1 0.75 0.3` | The hand goes to this place and the arm bends for it: to the right, up, to the front. Numbers are parts of the height, 0 is the ground between the feet. Works for feet too |
 | `hand.r on belly` | The hand lies on this part of the body and goes along when the body bends: `belly chest mouth eyes ear head hip knee`. Persons only |
+| `hind_foot.l by 0.0 0.3 0.2` | The foot or hand goes this far away from where it is: to the right, up, to the front, in parts of the length of its own leg. `hips by 0 -0.4 0` moves the body the same way. So one file fits a fox and a horse |
 | `move down 0.2` | Moves the whole body, in parts of the height. **The feet stay where they stand**, so the knees bend |
 | `fist.r 1` | Closes the hand: 0 as before, 1 a fist |
 | `same`, `rest` | The line before, the first pose |
@@ -41,6 +42,17 @@ A line is a time in seconds, then orders with commas between them. Each line sta
 - **Bones** of a person have the same names here whatever the model calls them: `hips spine chest neck head`, and with `.l` or `.r`: `shoulder upper_arm lower_arm hand upper_leg lower_leg foot toes`. Without a side both move. Other creatures use their own names; a wrong name lists them all.
 - **The first pose** is the clip with "idle" in its name, or how the model rests. `clip Bow over Guard` starts from the clip Guard.
 - **One file, many clips**: each line `clip NAME` begins the next.
+
+### Over another clip
+
+`with` changes a clip while it moves. What you name is changed, all the rest stays. It closes the fists of a [clip from a sentence](rigging.md#a-movement-from-a-sentence):
+
+```
+clip fist with punch
+0 fist.r 1, fist.l 0.8
+```
+
+One pose is enough: it holds for the whole clip. With more poses, the change grows and goes away. Give the new clip its own name.
 
 ### Places for a hand
 

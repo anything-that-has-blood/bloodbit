@@ -176,7 +176,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
   that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
   `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes and holds a foot that stands, also while clips change and when the hero stops, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
-- Animals without clips: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`, lets two, four, six and more legs walk, trot and gallop by how far the node went (`Prowl`: `legs`, `high`, `lively`, `low`, `ground`).
+- Animals without clips: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`, lets two, four, six and more legs walk, trot and gallop by how far the node went (`Prowl`: `legs`, `high`, `lively`, `low`, `ground`, and `share`, which goes to 0 while a clip has the legs).
   `scene.trod(fox)` is true when a foot comes down.
 - Clothes: `scene.wear(hero, app.model("mage"), parts: ["Hat"], hides: ["Hair", "upperarm.l"])` puts parts of another model on a figure whose limbs have the same names. `hides` takes away what lies
   below: whole shapes by a word, or only the triangles that one limb moves. `scene.take_off(hat)` ends it. Bring only the parts into the game with `tools/bit add knight.glb --parts Helmet,Cape`.
@@ -192,7 +192,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.
 - Loose parts: `scene.sway(hero, "Cape1", clear: [("chest", 0.2)])` lets a limb and all that hangs on it swing, in each turn after the lines above. A `Sway` has `stiff`, `drag`, `heavy`,
   `widest`, `wind`, `clear` and `around` for whole limbs. A cape without bones gets them with `tools/bit add hero.glb --loose Cape`.
-- A coat, a skirt: `scene.drape(hero, ["coat1a", "coat2a", "coat3a"], around: [("thigh.l", "shin.l", 0.1)])` lets several rows of limbs swing together as one cloth, with the same `Sway`; `open: true` leaves the first and the last apart.
+- A coat, a skirt: `scene.drape(hero, ["coat1a", "coat2a", "coat3a"], around: [("thigh.l", "shin.l", 0.1)])` lets several rows of limbs swing together as one cloth, with the same `Sway`; `open: true` leaves the first and the last apart, `ground: .Some(0.0)` lets it lie on the ground when somebody sits.
 - Faces: `scene.face(hero, "smile", 0.8, 0.3)` moves a shape of the model (shape key, morph target) softly over 0.3 seconds, on top of the clips; 0 takes it away. `scene.faces(hero)`
   has the names. A mouth that speaks sets it in every turn with 0 seconds.
 - A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`. `blast: place, hard: 6.0` throws the limbs away from an explosion, each with a push of its own.

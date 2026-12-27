@@ -8,12 +8,39 @@ A mesh stands still until it has bones, and until each corner of its skin knows 
 | --- | --- | --- | --- |
 | **A person with hands** | `rig` with `clean` | [A sentence](#a-movement-from-a-sentence), or clips of another figure | [limber](../examples/limber/limber.blood), [mime](../examples/mime/mime.blood) |
 | **A person in the distance**, a statue, a robot | `tools/bit add --rig human`, takes seconds | Clips of another figure | [golem](../examples/golem/golem.blood) |
-| **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl`, needs no clips | [prowl](../examples/prowl/prowl.blood) |
+| **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl` walks without clips. [A sentence](#an-animal-from-a-sentence) for sitting, lying and eating | [prowl](../examples/prowl/prowl.blood) |
 | **A spider, a crab**, anything on six legs or more | `rig` with `learned` | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
 | **A jellyfish, a slime, a ghost**: no legs at all | `rig` with `learned` for its arms, or none | [A few lines of code](#without-legs) | [prowl](../examples/prowl/prowl.blood) |
 | **A coat, a skirt, a robe** | `skirted.py` | `scene.drape` | [keeper](../examples/keeper/keeper.blood) |
 
 ![Five moles with raised hands, and the bones drawn over them](pictures/limber.png)
+
+## All in one list
+
+From words to a figure that moves, on your own card, in about five minutes:
+
+```
+# baker.txt
+draw   | baker-1    | 11        | 1024x1024 | One whole cheerful baker, exact front view, A-pose ...
+draw   | baker-2    | 12        | 1024x1024 | One whole cheerful baker, exact front view, A-pose ...
+shape  | baker-mesh | baker-2   | 1024  | 60000 2048
+rig    | baker-rig  | baker-mesh | clean |
+say    | stand      | round     | 5     | A person stands still, relaxed, with hanging arms, and breathes calmly.
+say    | walk       | round     | 5     | A person walks forward, relaxed.
+say    | wave       | once      | 4     | A person waves with the right hand.
+figure | baker      | baker-rig | 1.75  | stand walk wave
+```
+
+```sh
+sh tools/models/models.sh make baker.txt made baker-1 baker-2   # the pictures. Stop, and show them to the developer
+sh tools/models/models.sh make baker.txt made                   # the rest, with the picture that they chose
+```
+
+`figure` puts all together as `made/baker.model`, 1.75 m high, with the three clips. Copy it into `assets/` of the game, with the `.txt` files beside it. `AUTHOR="Your name" LICENCE=CC0-1.0` before the command writes both down. For an animal leave out `rig` and write `figure | fox | fox-mesh | animal 0.65 | Lie Eat`: it turns the mesh to the front and makes the bones from its shape.
+
+![The picture of a baker, then the figure: he stands, walks, kneads and waves](pictures/baker.png)
+
+He kneads on a chair, because the sentence did not say "standing". Say such things.
 
 ## The picture decides
 
@@ -151,7 +178,7 @@ app.scene.sway(jelly, "bone1", stiff: 1.2, drag: 5.0, heavy: 0.3)
 app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a", "coat3a", "coat4a"], open: true, heavy: 0.6, around: [("upper_leg.l", "lower_leg.l", 0.12), ("upper_leg.r", "lower_leg.r", 0.12)])
 ```
 
-`rows` go round the body, here from the open front to the open front. Do not call `sway` for each row: then each one flies on its own and the coat tears. A coat like this has no small folds of its own, and it goes through things that nobody named. When coat and legs are grown together, `skirted.py` says so; then draw another picture with a coat that stands away from the legs.
+`rows` go round the body, here from the open front to the open front. Do not call `sway` for each row: then each one flies on its own and the coat tears. A coat like this has no small folds of its own, and it goes through things that nobody named. `ground: .Some(0.0)` lets the coat lie on the ground when she sits. When coat and legs are grown together, `skirted.py` says so; then draw another picture with a coat that stands away from the legs.
 
 **How fine?** `1536` in a line `shape` makes buttons and laces of a whole person real, and fits on 8 GB when nothing else uses the card. A head alone needed more memory than that and was good at `1024`.
 
@@ -161,15 +188,15 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 
 1. **[A sentence](#a-movement-from-a-sentence)** for a person, when you have a graphics card: "A tired person slowly sits down on the ground". It moves like a real one, and you need no set of clips.
 2. **Clips of another figure** without a card, or for the style of a toy: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
-3. **[Poses in words](poses.md)** when a hand must be at an exact place, when fingers matter, and for animals: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
-4. **`scene.prowl`** for everything on four and more legs.
+3. **[Poses in words](poses.md)** for fists and fingers, and for figures that are no person and no animal: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
+4. **`scene.prowl`** for everything on four and more legs, and [a sentence](#an-animal-from-a-sentence) for what an animal does when it rests.
 
 **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
 
 ### A movement from a sentence
 
 ```sh
-sh tools/models/models.sh get moves               # once, 9 GB, no account
+sh tools/models/models.sh get moves               # once, 9.5 GB, no account
 sh tools/models/models.sh make moves.txt made
 tools/bit add made/sit.glb --onto mole
 ```
@@ -183,12 +210,25 @@ say | hit  | once  | 3 2 | A person throws a strong punch with the right fist.
 
 ![The mole sits down, sneaks, walks wearily, punches, cheers and dances, each from one sentence](pictures/mime.png)
 
-Each line takes about 15 seconds. `round` cuts out one step that goes on for ever, `once` keeps the whole movement. [mime](../examples/mime/mime.blood) plays ten of them.
+Each line takes about 15 seconds. `round` cuts out one step that goes on for ever, `once` keeps the whole movement. [mime](../examples/mime/mime.blood) plays twelve of them.
 
 - **Begin with "A person"**, then say what the body does and how: slowly, tired, with the right hand. One thing in each sentence.
 - **Not right? Another try**: the second number after the seconds, `3 2`, gives another movement for the same words. Then change the words.
-- **Look at the hands.** Fingers hardly move, so a punch comes with an open hand. The hand also knows nothing of your figure: with a big nose or belly it goes through. [Poses in words](poses.md) can close the fist and put the hand at the right place.
-- **Persons only.** On an animal it does not work.
+- **Close the fists.** Fingers hardly move, so a punch comes with an open hand. Two lines of [poses over the clip](poses.md#over-another-clip) repair that.
+- **Look at the hands.** They know nothing of your figure: with a big nose or belly they go through.
+
+**A place that is fixed** stands in brackets at the end:
+
+```
+say | press | once | 4 | A person reaches out with the right hand and presses a button. [2 hand.r at 0.05 0.85 0.35]
+say | go    | once | 5 | A person walks forward and stops. [4.5 body at 0.5 1.5]
+say | getup | once | 4 | A person gets up from the ground and stands. [0 as sit, end as stand]
+```
+
+- `2 hand.r at 0.05 0.85 0.35`: after 2 seconds the hand is there, to the right, up and to the front in parts of the height. `hand.l`, `foot.r` and `foot.l` work too.
+- `4.5 body at 0.5 1.5`: the body arrives at this place, to the right and to the front.
+- `0 as sit`: it begins with the last pose of the line `sit`. `end as stand`: it ends with the first pose of `stand`. **Use this for clips that follow each other.** Without it, our old woman never got up from the ground.
+- The hand comes within about 5 cm. In the game, `scene.reach(hero, "hand.r", button, share)` brings it exactly there, also when your figure has shorter arms, see `Mime.touch` in [mime](../examples/mime/mime.blood).
 
 <details>
 <summary>What runs there, and how good it is</summary>
@@ -197,7 +237,37 @@ Each line takes about 15 seconds. `round` cuts out one step that goes on for eve
 - It reads sentences with a large language model that needs an account and about 17 GB on the card. We take [a small reader](https://huggingface.co/ubaada/kimodo-qwen3-0.6b-adapter) in its place, which learned to give the same answers. Together they need less than 3 GB, and no account.
 - We tried 13 sentences: walk, sneak, limp, a weary walk, stand, sit down, punch, shrug, cheer, drink, search, salute, dance. All did what the sentence said, most at the first try. The shrug was very small.
 - The feet stay on the ground, and the weight is right. Our poses in words and a small language model failed at the punch and the shrug.
-- It can also go through poses that you give it. We have not tried that.
+- With a fixed place it runs twice: first free, then with the arm bent to the place of the first run. So the rest of the body fits.
+
+</details>
+
+### An animal from a sentence
+
+```
+say | Lie | animal | 3 2 | a cat lies on the ground
+say | Eat | animal | 3 2 | a horse grazes
+```
+
+```sh
+tools/bit add made/Lie.poses --onto fox
+```
+
+![The fox sits, lies, eats and walks, each from one sentence](pictures/beast.png)
+
+- **Good for what an animal holds**: sit, lie, eat. It takes 5 seconds, and the clip goes round for ever. Make three tries and take the best.
+- **Not for the way there.** "Sits down" gives an animal that sits. `scene.play(fox, "Lie", fade: 0.7)` makes the way.
+- **Not for walking.** It walks and gallops, but `scene.prowl` is better: its feet stay on the ground.
+- **The result is [poses in words](poses.md)**, a text that you can read and change. It fits each animal that has its bones from `--rig animal`: a horse grazes, and our fox eats.
+
+`prowl` and a clip share the legs: `scene.prowl(fox, space, share: legs)`, with `legs` softly down to 0 while the fox lies, and up to 1 again. Without that the legs jump.
+
+<details>
+<summary>What runs there, and what else we looked at</summary>
+
+- [Kirin](https://github.com/briannlongzhao/kirin) learned from about 30,000 short videos of animals. It is free, also for a game that is sold, and needs less than 1 GB on the card.
+- We tried 12 sentences on the fox. Sit, lie, eat and graze were good at the first or second try, scratching was half good. Digging, jumping and shaking were not.
+- It must make ten seconds each time. When we asked for three, the animals stood still. The tool takes the best part.
+- [UniMate](https://github.com/Friedrich-M/UniMate) moves any skeleton from a sentence, but its model is not for games that are sold, so we did not try it.
 
 </details>
 
@@ -224,7 +294,8 @@ app.scene.plant(hero, me.space)                     // a foot that stands does n
 | **[Key poses in words](poses.md)**: `bow.poses`, a few lines that an agent writes, looks at and corrects, as in [GenRA](https://arxiv.org/abs/2612.31658) | Any skeleton, at once, no other program, no card. The feet stay where they stand. Our fox sits down by eight lines | Good for what stands. Walking and fighting look stiff |
 | **A script** in Blender: [show.py](../examples/limber/make/show.py) | Each finger alone | More work than words |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
-| **[A sentence](#a-movement-from-a-sentence)**: the `say` lines, with [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired person sits down", 15 seconds later it does. Weight and feet are right, walks too | Needs a graphics card. Persons only, fingers hardly move, and it does not know how thick your figure is |
+| **[A sentence](#a-movement-from-a-sentence)**: the `say` lines, with [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired person sits down", 15 seconds later it does. Weight and feet are right, walks too | Needs a graphics card. Fingers hardly move, and it does not know how thick your figure is |
+| **[A sentence for an animal](#an-animal-from-a-sentence)**, with [Kirin](https://github.com/briannlongzhao/kirin) | Sit, lie, eat in 5 seconds, for each animal with `--rig animal`, as a text that you can change | Needs a graphics card. Only poses that it holds |
 | **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves, from a sentence | No bones needed, 3 to 15 seconds, any shape. The wings of a dragon flapped well | Not for a game yet, see below |
 
 **Without bones, tried.** We gave the spider, the fox and the jellyfish to AnimateAnyMesh, with several sentences and three tries each:
