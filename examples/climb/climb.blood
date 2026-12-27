@@ -1,0 +1,201 @@
+/// Climb the tower. W, A, S, D or the left stick walk, Space or the lower button jumps, a drag or the right stick turns the camera.
+/// Each flag that you reach is the place where you come back after a fall. The best time stays for the next start.
+/// Shows: A platform game in 3D. A walker rides on lifts, pushes a crate, crosses a bridge that a boulder breaks, and comes back at the last flag.
+namespace climb
+
+const PACE: f32 = 5.5
+const JUMP: f32 = 1.55
+const WEIGHT: f32 = 60.0
+const DEEPEST_FALL: f32 = 5.5
+const LOOK_AHEAD: f32 = 0.3
+/// How fast a ball throws the climber back, in metres a second.
+const KNOCK: f32 = 9.0
+/// A jump still counts so many seconds after the edge.
+const LATE: f32 = 0.1
+const AT: str = "examples/climb/"
+
+@derive(Copy, Eq, std.Show) enum Stage { Before, Climbs, Top }
+
+@derive(Copy, bind.Pack) struct Best { seconds: f32 = 0.0, falls: u64 = 0 }
+
+@derive(Copy, std.Show) struct Tones { jump: bloodbit.Sound, land: bloodbit.Sound, fall: bloodbit.Sound, flag: bloodbit.Sound, crash: bloodbit.Sound }
+
+@derive(std.Show) struct Climb {
+    course: Course
+    walker: bump.Walker
+    figure: bloodbit.Node
+    look: bloodbit.Orbit = bloodbit.Orbit { distance: 8.5, turn: LOOK_AHEAD, lift: 0.42, nearest: 3.0, farthest: 14.0, lowest: 0.05 }
+    stage: Stage = .Before
+    flag: u64 = 0
+    falls: u64 = 0
+    time: f32 = 0.0
+    air: f32 = 0.0
+    knock: geo.Vec3 = geo.Vec3.ZERO
+    words: bloodbit.Control
+    panel: bloodbit.Control = bloodbit.Control {}
+    go: bloodbit.Control = bloodbit.Control {}
+    tones: Tones
+}
+
+fn angle_of(at: geo.Vec3) -> f32 { std.f32.atan2(-at.z, at.x) }
+
+fn clock(seconds: f32) -> str {
+    let whole = seconds.to_u64()
+    "${whole / 60}:${if whole % 60 < 10 { "0" } else { "" }}${whole % 60}"
+}
+
+fn Climb.tell(mut me: Climb, mut app: bloodbit.App, title: str, words: str, button: str) {
+    me.panel = app.menu.panel(.Middle, 0.0, 26.0)
+    app.menu.letters(app.menu.label(me.panel, title), 40, SUNNY)
+    app.menu.text(me.panel, words, 400.0)
+    me.go = app.menu.button(me.panel, button)
+    app.menu.size(me.go, 200.0, 42.0)
+    app.menu.open(me.panel, .Bottom, 0.25)
+    app.menu.focus(me.go)
+    app.hints(false)
+}
+
+/// From the foot of the tower, with all flags down.
+fn Climb.begin(mut me: Climb, mut app: bloodbit.App) {
+    app.menu.remove(me.panel)
+    me.panel = bloodbit.Control {}
+    app.hints(true, way: "Walk")
+    me.course.lower_flags(mut app.scene)
+    me.stage = .Climbs
+    me.flag = 0
+    me.falls = 0
+    me.time = 0.0
+    me.come_back(mut app.scene)
+    me.look = bloodbit.Orbit { target: me.walker.at, turn: angle_of(me.walker.at) + LOOK_AHEAD, ..me.look }
+}
+
+fn Climb.come_back(mut me: Climb, mut scene: bloodbit.Scene) {
+    let (along, high) = FLAGS[me.flag]
+    me.walker.at = spot(along, high + 0.05)
+    me.walker.speed = bloodbit.ZERO
+    me.knock = bloodbit.ZERO
+    me.air = 0.0
+    if me.flag == 0 { me.course.put_crate() }
+    if me.flag <= 2 { me.course.crossing.build(mut me.course.space, mut scene) }
+}
+
+/// Where the player wants to go, and where a ball throws the climber.
+fn Climb.wish(mut me: Climb, input: bloodbit.Input, seconds: f32) -> geo.Vec3 {
+    let way = input.way()
+    if me.course.ball_at(me.walker) is .Some(from_) {
+        if me.knock.length() < 1.0 { let way = me.walker.at.sub(from_); me.knock = bloodbit.vec3(way.x, 0.0, way.z).normalized().scale(KNOCK); me.walker.jump(0.4) }
+    }
+    me.knock = me.knock.scale(std.f32.exp(-seconds * 4.0))
+    let own = if me.stage == .Climbs { bloodbit.turned(bloodbit.UP, me.look.turn).apply(bloodbit.vec3(way.x, 0.0, -way.y)).scale(PACE) } else { bloodbit.ZERO }
+    own.add(me.knock)
+}
+
+fn Climb.move_on(mut me: Climb, mut app: bloodbit.App, wish: geo.Vec3, seconds: f32) {
+    if me.stage == .Climbs && app.input.did("jump") && me.air < LATE {
+        me.walker.ground = bump.Body.NONE
+        me.walker.speed.y = std.f32.sqrt(2.0 * me.walker.gravity * JUMP)
+        me.air = LATE
+        app.play(me.tones.jump)
+    }
+    me.walker.shove(mut me.course.space, wish, seconds)
+    me.walker.walk(me.course.space, wish, seconds)
+    if me.walker.stands() {
+        if me.air > 0.35 { app.play(me.tones.land) }
+        me.air = 0.0
+    } else { me.air += seconds }
+    if me.course.crossing.carry(mut me.course.space, me.walker.ground, me.walker.at, WEIGHT, seconds) { let _ = app.play(me.tones.crash) }
+}
+
+fn Climb.show(mut me: Climb, mut app: bloodbit.App, wish: geo.Vec3, before: f32, seconds: f32) {
+    me.course.show(mut app.scene)
+    app.scene.move_to(me.figure, me.walker.at)
+    if wish.length() > 0.1 && me.knock.length() < 1.0 {
+        app.scene.set_turn(me.figure, app.scene.turn(me.figure).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(seconds * 14.0, 0.0, 1.0)))
+    }
+    if me.air > LATE { app.scene.play(me.figure, "Jump_Idle") } else { app.scene.blend(me.figure, "Idle", "Running_A", bloodbit.clamp(wish.length() / PACE, 0.0, 1.0)) }
+    app.say(me.words, "${clock(me.time)}   Flag ${me.flag} of ${FLAGS.len() - 1}   Falls ${me.falls}")
+    let change = angle_of(me.walker.at) - before
+    if change > bloodbit.PI { change -= bloodbit.TAU }
+    if change < -bloodbit.PI { change += bloodbit.TAU }
+    me.look.turn += change
+    me.look.target = me.look.target.lerp(me.walker.at.add(.{ y: 1.3 }), 1.0 - std.f32.exp(-app.seconds * 10.0))
+    me.look.update(mut app)
+}
+
+fn Climb.on_top(me: Climb) -> bool { me.walker.stands() && me.walker.at.y > ROOF - 0.1 && me.walker.at.flat().length() < TOWER }
+
+fn Climb.win(mut me: Climb, mut app: bloodbit.App) {
+    me.stage = .Top
+    app.play(me.tones.flag)
+    app.scene.move_to(me.course.flags[me.flag].light, me.walker.at.add(.{ y: 2.0 }))
+    app.scene.burst(me.course.flags[me.flag].light, 160)
+    let best = app.saved<Best>("best") ?? Best {}
+    let first = best.seconds == 0.0 || me.time < best.seconds
+    if first { best = Best { seconds: me.time, falls: me.falls }; app.save("best", best) }
+    me.tell(mut app, "The top!", "Your time: ${clock(me.time)}, with ${me.falls} ${if me.falls == 1 { "fall" } else { "falls" }}.\n${if first { "That is your best time." } else { "Your best time: ${clock(best.seconds)}" }}", "Again")
+}
+
+impl bloodbit.Game for Climb {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Climb" } }
+
+    fn start(mut app: bloodbit.App) -> Climb {
+        app.font("${AT}letters.ttf")
+        app.menu.style(bloodbit.Style { words: 0xfff8ea, box: 0x17465a, clear: 0.12, button: 0x1c8a8a, mark: SUNNY, size: 18, corner: 10 })
+        let figure = app.model("${AT}climber.model")
+        for name in ["Spellbook", "Spellbook_open", "2H_Staff", "1H_Wand"] { if app.scene.find(figure, name) is .Some(part) { app.scene.show(part, false) } }
+        let sun = app.scene.sun(bloodbit.Light { colour: 0xfff0d6, energy: 2.0, reach: 70.0 })
+        app.scene.set_turn(sun, bloodbit.euler(-1.05, 0.7, 0.0))
+        app.scene.sky = .Some(bloodbit.Sky { top: 0x3f8fe0, horizon: 0xcfeaf7, ground: 0x35b6c9, energy: 0.9 })
+        app.scene.add(bloodbit.plane(900.0, 900.0), .{ at: bloodbit.vec3(0.0, -2.0, 0.0), colour: 0x2fb4c8, roughness: 0.25 })
+        for i in 0..11 {
+            let cloud = app.model("${AT}cloud-small.model")
+            app.scene.cast_shadow(cloud, false)
+            app.scene.size_to(cloud, 5.0 + (i % 3).to_f32() * 2.0)
+            app.scene.move_to(cloud, bloodbit.around(i.to_f32() * 2.4, 42.0 + (i % 4).to_f32() * 9.0, 6.0 + (i * 7 % 30).to_f32()))
+        }
+        app.scene.camera(angle: 58.0)
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.pause_menu()
+        let tones = Tones { jump: app.sound("${AT}jump.ogg"), land: app.sound("${AT}land.ogg"), fall: app.sound("${AT}fall.ogg"), flag: app.sound("${AT}coin.ogg"), crash: app.sound("${AT}break.ogg") }
+        let words = app.menu.label(app.menu.panel(.TopLeft), "")
+        let me = Climb { course: Course.new(mut app), walker: bump.Walker { height: 1.5, layers: SOLID | LOOSE, gravity: 20.0 }, figure, words, tones }
+        me.come_back(mut app.scene)
+        me.look.target = me.walker.at
+        me.look.turn = angle_of(me.walker.at) + LOOK_AHEAD
+        let best = app.saved<Best>("best") ?? Best {}
+        me.tell(mut app, "Climb", "Go round the tower to its roof. When you fall, you come back at the last flag.${if best.seconds > 0.0 { "\n\nYour best time: ${clock(best.seconds)}" } else { "" }}", "Start")
+        me
+    }
+
+    fn turn(mut me: Climb, mut app: bloodbit.App) {
+        let seconds = std.f32.min(app.seconds, 1.0 / 30.0)
+        if me.stage != .Climbs && app.clicked(me.go) { me.begin(mut app) }
+        if me.stage == .Climbs { me.time += app.seconds }
+        let before = angle_of(me.walker.at)
+        let wish = me.wish(app.input, seconds)
+        me.course.go(me.walker.ground, seconds)
+        me.course.roll_balls(mut app.scene, me.flag >= 3)
+        me.move_on(mut app, wish, seconds)
+        me.course.space.step(seconds)
+        for i in me.flag + 1..FLAGS.len() {
+            if me.course.flags[i].home.sub(me.walker.at).length() > ISLE { continue }
+            me.flag = i
+            me.course.raise_flag(mut app.scene, i)
+            app.play(me.tones.flag)
+        }
+        if me.walker.at.y < FLAGS[me.flag].1 - DEEPEST_FALL || me.walker.at.y < -1.5 {
+            me.falls += 1
+            app.play(me.tones.fall)
+            me.come_back(mut app.scene)
+        }
+        me.show(mut app, wish, before, seconds)
+        if me.stage == .Climbs && me.on_top() { me.win(mut app) }
+    }
+
+    fn promises(me: Climb, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.between("the climber stays near the tower", me.walker.at.flat().length(), 0.0, 60.0)
+        told.goal(me.stage == .Top, ROOF - me.walker.at.y)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Climb>() } }

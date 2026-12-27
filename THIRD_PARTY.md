@@ -56,6 +56,8 @@ These assets are in the examples:
 | Asset | Licence | Where |
 | --- | --- | --- |
 | Rogue, and clothes of the knight and the mage of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/outfit/*.model` |
+| Mage of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0), trees, a rock and a cloud of the [KayKit Medieval Hexagon Pack](https://github.com/KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0) by Kay Lousberg, sounds of the [Starter Kit 3D Platformer](https://github.com/KenneyNL/Starter-Kit-3D-Platformer) by Kenney | CC0 1.0 | `examples/climb/*.model`, `examples/climb/*.ogg` |
+| [Lilita One](https://fonts.google.com/specimen/Lilita+One) by Juan Montoreano | OFL 1.1 | `examples/climb/letters.ttf` |
 | Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model`, `examples/rays/knight.model`, `examples/hybrid/knight.model`, `examples/arrive/knight.model`, its movements in `examples/hoard/mole.model` |
 | A walk from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), take 35_01, created with funding from NSF EIA-0196217 | free, also in products, but not to be sold as data | the clip `Walk` in `examples/limber/*.model`, `examples/mime/mole.model`, `examples/hoard/mole.model` and `examples/keeper/keeper.model` |
 | [Treasure Chest](https://polyhaven.com/a/treasure_chest) by Rico Cilliers, Poly Haven | CC0 1.0 | `examples/hoard/chest-found.model` |

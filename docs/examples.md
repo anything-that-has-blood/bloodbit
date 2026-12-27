@@ -9,6 +9,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[ember](https://anything-that-has-blood.github.io/bloodbit/ember/)**: an old quarter where fire goes from house to house, walls fall in and a chimney falls on roofs ([code](../examples/ember/ember.blood))
 - **[ruckus](https://anything-that-has-blood.github.io/bloodbit/ruckus/)**: four fighters on floating roofs, for one to four players, also over a network; models on one computer made all pictures and sounds, in two sizes ([code](../examples/ruckus/ruckus.blood))
 - **[coins](https://anything-that-has-blood.github.io/bloodbit/coins/)**: a small game with keys, labels and an own shader ([code](../examples/coins/coins.blood))
+- **[climb](https://anything-that-has-blood.github.io/bloodbit/climb/)**: a platform game in 3D, up a tower over lifts, a bridge that breaks and rolling balls ([code](../examples/climb/climb.blood))
 - **[cave](https://anything-that-has-blood.github.io/bloodbit/cave/)**: a platform game of pixels, with light ([code](../examples/cave/cave.blood))
 - **[pinball](https://anything-that-has-blood.github.io/bloodbit/pinball/)**: a fast ball, bumpers and flippers ([code](../examples/pinball/pinball.blood))
 - **[breach](https://anything-that-has-blood.github.io/bloodbit/breach/)**: a house to shoot at; what loses its hold falls ([code](../examples/breach/breach.blood))

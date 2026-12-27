@@ -1,0 +1,153 @@
+/// A player that knows the way and presses the same keys as a person, so the tests show that the tower can be climbed.
+namespace climb
+
+/// The next place on the way.
+@derive(Copy) enum Goal { Spot(geo.Vec3), Lift(u64), Crate(f32), Box, Hub }
+
+struct Player { trial: bloodbit.Trial<Climb>, walks: bool = false, goal: u64 = 0, flag: u64 = 0 }
+
+fn on_slab(i: u64) -> Goal { .Spot(spot(SLABS[i].along, SLABS[i].high, SLABS[i].out)) }
+fn on_isle(i: u64) -> Goal { .Spot(spot(FLAGS[i].0, FLAGS[i].1)) }
+fn on_sinker(i: u64) -> Goal { .Spot(spot(SINKERS[i].0, SINKERS[i].1, SINKERS[i].2)) }
+
+/// A place on the slope, from 0 to 1, and to the right of its middle.
+fn on_ramp(part: f32, side: f32) -> Goal {
+    let (from_, to) = (spot(RAMP.0, RAMP_HIGH.0), spot(RAMP.1, RAMP_HIGH.1))
+    .Spot(from_.lerp(to, part).add(to.sub(from_).cross(bloodbit.UP).normalized().scale(side)))
+}
+
+/// From each flag to the next one, and from the last one to the roof.
+fn way_from(flag: u64) -> Vec<Goal> {
+    match flag {
+        0 => [on_slab(0), on_slab(1), on_slab(2), on_slab(3), on_slab(4), .Spot(spot(28.0, 5.9)), .Crate(34.0), .Box, on_slab(6), on_isle(1)]
+        1 => [.Lift(0), on_slab(7), .Lift(1), on_slab(8), .Lift(2), on_slab(9), on_slab(10), on_isle(2)]
+        2 => [.Spot(bridge_at(0.0)), .Spot(bridge_at(1.0)), on_slab(11), on_slab(12), on_isle(3)]
+        3 => [on_ramp(0.05, 0.0), on_ramp(0.25, 1.2), on_ramp(0.42, 1.0), on_ramp(0.55, -1.2), on_ramp(0.7, -1.2), on_ramp(0.95, 0.0), on_isle(4)]
+        _ => [on_sinker(0), on_sinker(1), on_sinker(2), on_slab(13), .Hub, on_slab(14), .Lift(3), .Spot(bloodbit.vec3(0.0, ROOF, 0.0))]
+    }
+}
+
+fn gap(a: geo.Vec3, b: geo.Vec3) -> f32 { bloodbit.vec3(a.x - b.x, 0.0, a.z - b.z).length() }
+
+fn Player.place(me: Player, goal: Goal) -> geo.Vec3 {
+    let game = me.trial.game
+    match goal {
+        .Spot(at) => at
+        .Lift(i) => game.course.space.at(game.course.ferries[i].body).add(.{ y: 0.3 })
+        .Box => game.course.space.at(game.course.crate.body).add(.{ y: CRATE * 0.5 })
+        .Hub => spot(CROSS.0, CROSS.1)
+        .Crate(along) => { let crate = game.course.space.at(game.course.crate.body); crate.add(spot(along, crate.y).sub(crate).normalized().scale(0.5)) }
+    }
+}
+
+fn Player.done(me: Player, goal: Goal) -> bool {
+    let game = me.trial.game
+    if !game.walker.stands() { return false }
+    match goal {
+        .Crate(along) => angle_of(game.course.space.at(game.course.crate.body)) * ROUND > along
+        .Lift(i) => game.walker.ground == game.course.ferries[i].body && gap(game.walker.at, me.place(goal)) < 0.5
+        _ => gap(game.walker.at, me.place(goal)) < 0.5 && (game.walker.at.y - me.place(goal).y).abs() < 1.0
+    }
+}
+
+/// Whether there is ground so many metres ahead, no higher than a jump and no more than `deep` below the feet.
+fn Player.ground(me: Player, way: geo.Vec3, far: f32, deep: f32) -> bool {
+    let from_ = me.trial.game.walker.at.add(way.scale(far)).add(.{ y: 1.4 })
+    me.trial.game.course.space.ray(from_, bloodbit.vec3(0.0, -1.4 - deep, 0.0), layers: SOLID | LOOSE) is .Some(_)
+}
+
+fn Player.rides(me: Player) -> bool {
+    for lift in me.trial.game.course.ferries { if lift.body == me.trial.game.walker.ground { return true } }
+    false
+}
+
+fn Player.walk(mut me: Player, yes: bool) needs { engine.Os } {
+    if yes == me.walks { me.trial.turn([]); return }
+    me.walks = yes
+    if yes { me.trial.down(.W) } else { me.trial.up(.W) }
+}
+
+/// One turn: look at the goal, walk to it, and jump at an edge when there is ground behind it, or before a step.
+fn Player.play(mut me: Player) needs { engine.Os } {
+    if me.trial.game.flag != me.flag { me.flag = me.trial.game.flag; me.goal = 0 }
+    let goals = way_from(me.flag)
+    if me.goal < goals.len() && me.done(goals[me.goal]) { me.goal += 1 }
+    let goal = goals[std.num.min(me.goal, goals.len() - 1)]
+    let at = me.place(goal)
+    let feet = me.trial.game.walker.at
+    let way = bloodbit.vec3(at.x - feet.x, 0.0, at.z - feet.z).normalized()
+    me.trial.game.look.turn = std.f32.atan2(-way.x, -way.z)
+    let far = gap(at, feet)
+    let high = at.y - feet.y > 1.45
+    if !me.trial.game.walker.stands() { me.walk(far > 0.25); return }
+    if high && me.flag != 3 && goal is .Spot(_) && me.goal > 0 && !me.rides() { me.goal = 0; return }
+    let crate = goal is .Crate(_)
+    let ahead = me.ground(way, 0.35, 0.6)
+    let step = !crate && me.trial.game.course.space.sweep(me.trial.game.walker.shape(), me.trial.game.walker.middle().add(.{ y: 0.4 }), way.scale(0.5), layers: SOLID | LOOSE) is .Some(_)
+    let lands = false
+    for i in 0..5 { lands = lands || me.ground(way, 1.6 + i.to_f32() * 0.4, 1.8) }
+    if far > 0.3 && !high && (step || !ahead && lands) { me.walk(true); me.trial.press(.Space); return }
+    me.walk(far > 0.3 && ahead)
+}
+
+fn climber() -> Player needs { engine.Os, std.sys.Env } {
+    let trial = bloodbit.trial<Climb>()
+    trial.wait(0.2)
+    trial.press(.Enter)
+    Player { trial: move trial }
+}
+
+test "a player climbs from the ground to the roof, and the best time stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let player = climber()
+        let broke = false
+        while player.trial.game.stage == .Climbs && player.trial.game.time < 240.0 {
+            player.play()
+            broke = broke || player.trial.game.course.crossing.broken
+        }
+        let time = player.trial.game.time
+        assert player.trial.game.stage == .Top && player.trial.game.flag == 4 && broke
+        assert (player.trial.app.saved<Best>("best") ?? Best {}).seconds == time
+        player.trial.press(.Enter)
+        assert player.trial.game.stage == .Climbs && player.trial.game.flag == 0 && player.trial.game.time < 0.1
+    }
+}
+
+test "who falls comes back at the last flag, and finds the bridge whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = climber().trial
+        trial.game.flag = 2
+        trial.game.course.crossing.broken = true
+        trial.game.walker.at = bloodbit.vec3(0.0, 5.0, 30.0)
+        trial.wait(0.1)
+        assert trial.game.falls == 1 && !trial.game.course.crossing.broken
+        assert gap(trial.game.walker.at, spot(FLAGS[2].0, 0.0)) < 0.1
+        assert (trial.game.walker.at.y - FLAGS[2].1).abs() < 0.1
+    }
+}
+
+test "a ball throws the climber down the slope" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = climber().trial
+        trial.game.flag = 3
+        let middle = spot(RAMP.0, RAMP_HIGH.0).lerp(spot(RAMP.1, RAMP_HIGH.1), 0.9)
+        trial.game.walker.at = middle.add(.{ y: 0.2 })
+        for _ in 0..600 { if trial.game.knock.length() < 1.0 { trial.turn([]) } }
+        assert trial.game.knock.length() > 1.0
+        trial.wait(0.5)
+        assert trial.game.walker.at.y < middle.y - 0.3
+    }
+}
+
+test "a slab sinks under the climber and comes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = climber().trial
+        trial.game.flag = 4
+        let home = trial.game.course.sinkers[0].home
+        trial.game.walker.at = home.add(.{ y: 0.05 })
+        trial.wait(1.5)
+        assert trial.game.course.space.at(trial.game.course.sinkers[0].part.body).y < home.y - 1.0
+        trial.wait(3.0)
+        assert (trial.game.course.space.at(trial.game.course.sinkers[0].part.body).y - home.y).abs() < 0.3
+    }
+}

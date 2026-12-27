@@ -37,6 +37,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Feature | Like in three.js | Where |
 | --- | --- | --- |
 | A whole third-person game: rockets, ragdolls, gems, levels, weapons to choose | Animated glTF models, particles and lights | [temple](../examples/temple/temple.blood) |
+| A platform game in 3D: lifts, a crate, a bridge that breaks, checkpoints, a test that plays it to the end | - | [climb](../examples/climb/climb.blood), `climb_tests.blood` |
 | Camera framing on narrow screens and pinch zoom | Camera distance and orthographic size | `Lens.fit`, `Orbit.fit`, [lane](../examples/lane/lane.blood), [wheel](../examples/wheel/wheel.blood) |
 | Box, sphere, plane, quad, cylinder, cone, torus, capsule | `BoxGeometry` and others | `bloodbit.box` ... |
 | Own meshes | `BufferGeometry` | `bloodbit.mesh`, `Mesh.corner`, `Mesh.triangle` |
