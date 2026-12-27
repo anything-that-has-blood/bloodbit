@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes a new game from the template: `sh tools/new.sh ../my-game`, or from a recipe: `sh tools/new.sh ../my-game shooter`.
-# The engine in it is the newest version. BLOODBIT_VERSION names another one, or a commit. BLOODBIT_FROM names another place to take bloodbit from, and then the newest commit there counts.
+# The engine in it is the newest commit of main, with the newest Blood. BLOODBIT_VERSION names a version or another commit. BLOODBIT_FROM names another place to take bloodbit from.
 set -e
 to="$1"
 kind="$2"
@@ -13,7 +13,6 @@ to=$(cd "$to" && pwd)
 git init -q "$to"
 git -C "$to" submodule add -q "$from" bloodbit
 version="$BLOODBIT_VERSION"
-[ -n "$version" ] || [ -n "$BLOODBIT_FROM" ] || version=$(git -C "$to/bloodbit" tag --list 'v[0-9]*' --sort=-version:refname | head -1)
 case "$version" in [0-9]*.*.*) version="v$version" ;; esac
 [ -z "$version" ] || git -C "$to/bloodbit" checkout -q "$version"
 # The template belongs to the engine that the game gets.

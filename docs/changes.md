@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- `tools/new.sh` gives a new game the newest commit of `main` and its version of Blood, not the last release. `BLOODBIT_VERSION=0.1.0 sh tools/new.sh ../my-game` takes a release.
 - **[climb](../examples/climb/climb.blood)**, a platform game in 3D: lifts, a crate to push, a bridge that breaks, rolling balls and flags where you come back. Its test climbs to the roof with the keys of a player.
 - Trace a spotlight through moving glass or waves and gather its light on a floor and in fog. See [focuslight](../examples/focuslight/focuslight.blood).
 - Return light lost between rough facets and check white metal and paint in a white furnace. See [furnace](../examples/furnace/furnace.blood).
