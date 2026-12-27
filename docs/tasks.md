@@ -106,6 +106,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 ## Look
 
+- **Decide where the art comes from** (art direction, style, assets, own, buy, free, generate, ai, artist, licence): the developer decides, and an agent asks first, see [art.md](art.md), one chest in three ways [hoard](../examples/hoard/hoard.blood)
 - **Shapes and materials** (mesh, model from code, texture, metal, glass, colour, procedural): `scene.box`, `scene.sphere`, `scene.add`, [shapes](../examples/shapes/shapes.blood), [materials](../examples/materials/materials.blood), a tree of nodes [tree](../examples/tree/tree.blood)
 - **Models, pictures, sounds and fonts from the internet** (asset, download, import, gltf, fbx, obj, sprite sheet, free): `tools/bit search`, `tools/bit add`, see [assets.md](assets.md)
 - **A figure that moves its limbs** (animation, skeleton, clip, rig, walk cycle, blend, attack animation): `scene.play`, `scene.stride`, see [assets.md](assets.md), [hero](../examples/hero/hero.blood), feet on the ground [trek](../examples/trek/trek.blood), a mesh without bones [golem](../examples/golem/golem.blood), faces [faces](../examples/faces/faces.blood), clothes [outfit](../examples/outfit/outfit.blood)
@@ -120,15 +121,19 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Light and shadow** (sun, lamp, night, torch, spot, day and night): `scene.sun`, [lights](../examples/lights/lights.blood), many lamps [relight](../examples/relight/relight.blood), [direct](../examples/direct/direct.blood), reflections [chrome](../examples/chrome/chrome.blood), path tracing [rays](../examples/rays/rays.blood)
 - **Fog, glow and other effects** (bloom, ambient occlusion, depth of field, motion blur, outline, toon, post processing, shader): [mist](../examples/mist/mist.blood), [studio](../examples/studio/studio.blood), [speed](../examples/speed/speed.blood), [comic](../examples/comic/comic.blood), old television [arcade](../examples/arcade/arcade.blood)
 - **Sharp 2D** (sprite, card game, puzzle, vector, parallax, drawing, cartoon): the package `drawn`, see [drawn.md](drawn.md), [stroll](../examples/stroll/stroll.blood)
-- **Sprites and sounds from words** (generate, ai, model, animated character, sprite sheet, consistent frames, two resolutions, local): `tools/models/models.sh` makes them on your card, `tools/bit sprites` turns them into pixels, see [sprites.md](sprites.md), [ruckus](../examples/ruckus/ruckus.blood)
+- **Sprites from words** (generate, ai, model, animated character, sprite sheet, consistent frames, two resolutions, local): `tools/models/models.sh` makes them on your card, `tools/bit sprites` turns them into pixels, see [sprites.md](sprites.md), [ruckus](../examples/ruckus/ruckus.blood)
+- **Flat cartoon people and animals from code** (flat sprite, picture book, outline, ink, vector figure, animal, herd, without files): the package `pen`, see [pen.md](pen.md), [pasture](../examples/pasture/pasture.blood)
+- **Build a 3D model** (blender, script, prop, furniture, machine, crate, door, lid that opens, text to 3d): a picture first, then a script that is compared with it, `tools/models/build.py`, see [blender.md](blender.md), [hoard](../examples/hoard/hoard.blood)
+- **A 3D model from a picture** (image to 3d, mesh, generate, trellis, creature, statue, character): `tools/models/models.sh`, then `tools/bit add NAME.glb --rig human`, see [meshes.md](meshes.md), [hoard](../examples/hoard/hoard.blood)
 - **A fighting game** (brawler, platform fighter, smash, versus, knockback, combo): [ruckus](../examples/ruckus/ruckus.blood), rules apart from the picture in [bout.blood](../examples/ruckus/bout.blood)
 - **Pixel art** (retro, sprite, 8 bit, tilemap, 2d light): the packages `pixel` and `flat`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), soft light [glow](../examples/glow/glow.blood)
 - **The look of old computers** (racing, road, 256 colours, chiptune, vga): the package `retro`, see [retro.md](retro.md), [drive](../examples/drive/drive.blood), [chick](../examples/chick/chick.blood)
 
 ## Sound
 
+- **Find or generate sounds and songs** (sfx, sound effect, freesound, music, theme, voice, generate, ai): `tools/bit search --kind sound`, `tools/models/models.sh`, see [foley.md](foley.md), [ruckus](../examples/ruckus/ruckus.blood)
 - **Sounds and music** (audio, sfx, song, footsteps, echo, volume, 3d sound): `app.sound`, `app.play`, `app.music`, see [sound.md](sound.md), [hark](../examples/hark/hark.blood), [bells](../examples/bells/bells.blood)
-- **Sounds from numbers, without files** (synthesize, beep, noise, footstep from code, tone): `app.sounds.make`, steps that fit the ground `scene.stepped`, [sounds.blood of adventure](../recipes/adventure/sounds.blood)
+- **Sounds from numbers, without files** (synthesize, beep, noise, footstep from code, tone): `app.sounds.make`, see [foley.md](foley.md#sounds-from-numbers), steps that fit the ground `scene.stepped`, [sounds.blood of adventure](../recipes/adventure/sounds.blood)
 
 ## Test, measure, bring to players
 

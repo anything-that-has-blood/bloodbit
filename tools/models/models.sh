@@ -1,6 +1,6 @@
 #!/bin/sh
-# Pictures, videos, sounds and songs from words, with models that run on this computer. docs/sprites.md has the whole way.
-#   sh tools/models/models.sh get [pictures|sounds]      fetches the programs and models once, about 60 GB, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
+# Pictures, videos, 3D models, sounds and songs from words, with models that run on this computer. docs/art.md tells which way is for what.
+#   sh tools/models/models.sh get [pictures|sounds|shapes]  fetches the programs and models once, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
 #   sh tools/models/models.sh make LIST FOLDER [NAME...] makes what LIST says and FOLDER does not have yet, or only these
 # It is no Blood: it only calls programs of others. They run without a network and see nothing but their own folder when `bwrap` is here.
 set -e
@@ -77,8 +77,25 @@ alone() { # FOLDER PROGRAM WORDS...: only FOLDER can be written, and there is no
     if ! command -v bwrap >/dev/null; then (cd "$where" && LD_LIBRARY_PATH="$libraries" "$@"); return; fi
     set -- --setenv LD_LIBRARY_PATH "$libraries" --chdir "$where" "$@"
     [ ! -d /nix ] || set -- --ro-bind /nix /nix "$@"
-    for one in lib lib64 bin; do set -- --symlink "usr/$one" "/$one" "$@"; done
+    for one in lib lib64 bin sbin; do set -- --symlink "usr/$one" "/$one" "$@"; done
     bwrap --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --ro-bind "$home" "$home" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
+}
+
+# A 3D model from one picture: the thing without its ground, its shape, then a file with triangles and pictures. `words` are the count of triangles and the side of the picture.
+learned() { # SCRIPT OUT IN: Python with the packages of `get shapes`, without a network
+    shapes=$(cd "$home/shapes" && pwd -P); detail=1024_cascade; [ "$size" != 512 ] || detail=512
+    script=$1; out=$2; shift 2
+    set -- "$shapes/venv/bin/python" "$tools/shapes/$script" "$out" "$@"
+    set -- env MODELS_HOME="$shapes" HF_HUB_OFFLINE=1 MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=1048576 KIND="$detail" SEED="$seed" FACES="${words%% *}" TEX="${words##* }" "$@"
+    if ! command -v bwrap >/dev/null; then "$@"; return; fi
+    for one in /nix /run/opengl-driver; do [ ! -d "$one" ] || set -- --ro-bind "$one" "$one" "$@"; done
+    for one in lib lib64 bin sbin; do set -- --symlink "usr/$one" "/$one" "$@"; done
+    bwrap --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --setenv HOME /tmp --bind "$shapes" "$shapes" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
+}
+shape() {
+    case $words in *" "*) ;; *) words="${words:-20000} 1024" ;; esac
+    work=$folder/$name; mkdir -p "$work/cut" "$work/shape" "$work/glb"
+    learned cut.py "$work/cut" "$folder/$from.png" && learned solid.py "$work/shape" "$work/cut/$from.png" && learned bake.py "$work/glb" "$work/shape/$from.pt" && mv "$work/glb/$from.glb" "$folder/$name.glb" && rm "$work/shape/$from.pt"
 }
 
 GREEN="Plain flat pure green background, no shadow, no text."
@@ -117,20 +134,20 @@ make() { # LIST FOLDER NAME...
         seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
         kind=$(echo $kind); began=$(date +%s)
-        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; *) result=$name.png ;; esac
+        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape) result=$name.glb ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in
             stand) "$tools/../bit" sprites stand "$folder/$from.png" "$folder/$name.png" "$size" ;;
             move|attack) mkdir -p "$folder/$name"; case $words in *background*) ;; *) words="$words $STILL" ;; esac; $kind > "$folder/$name/log" 2>&1 < /dev/null || { tail -5 "$folder/$name/log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            draw|change|sound|song) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, sound, song" >&2; exit 1 ;;
+            draw|change|sound|song|shape) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
     done 3< "$list"
 }
 
 case $1 in
-    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; '') get_pictures; get_sounds ;; *) echo "get pictures, or get sounds" >&2; exit 1 ;; esac ;;
+    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds or get shapes" >&2; exit 1 ;; esac ;;
     make) [ $# -ge 3 ] || { echo "make LIST FOLDER [NAME...]" >&2; exit 1; }; shift; make "$@" ;;
     *) sed -n '2,5s/^# *//p' "$0"; exit 1 ;;
 esac

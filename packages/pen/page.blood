@@ -1,0 +1,195 @@
+/// A sheet of paper with one figure: patches of flat paint in one line of ink, and lines of a pen.
+namespace pen
+
+/// Places of a pixel that are looked at, in each direction.
+const LOOKS: u64 = 3
+const NOBODY: u32 = 0
+
+/// Where a part of the figure is: all that comes after `page.on` is written in the measures of this part.
+@derive(Copy, std.Show) pub struct Spot {
+    pub at: geo.Vec2 = geo.Vec2 { x: 0.0, y: 0.0 }
+    pub turn: f32 = 0.0
+    pub size: f32 = 1.0
+    /// It looks to the other side.
+    pub flip: bool = false
+}
+
+/// The place of a point of this part on the page.
+pub fn Spot.put(me: Spot, at: geo.Vec2) -> geo.Vec2 { me.at.add(geo.vec2(if me.flip { -at.x } else { at.x }, at.y).scale(me.size).rotated(me.turn)) }
+
+@derive(Copy, std.Show) pub struct Patch {
+    /// A thin line of ink round it, for a part that lies over others. Without it two parts of one colour melt together.
+    pub edge: f32 = 0.0
+    /// The thick line round the whole figure goes round this too.
+    pub rim: bool = true
+}
+
+struct Part { lines: Vec<geo.Vec2>, colour: u32, patch: Patch, marks: Vec<(Vec<geo.Vec2>, u32)> = [] }
+
+pub struct Page {
+    pub size: geo.Vec2
+    /// The place of 0,0 on the page: the feet.
+    pub feet: geo.Vec2
+    pub rim: f32 = 2.4
+    pub ink: u32 = 0x33241c
+    spot: Spot = Spot {}
+    parts: Vec<Part> = []
+}
+
+/// The line round the whole figure: how wide, and in which colour.
+@derive(Copy, std.Show) pub struct Ink { pub rim: f32 = 2.4, pub ink: u32 = 0x33241c }
+
+/// An empty page. The numbers are those of the figure, for example centimetres.
+pub fn page(size: geo.Vec2, feet: geo.Vec2, ink: Ink = Ink {}) -> Page { Page { size, feet, rim: ink.rim, ink: ink.ink } }
+
+/// The next shapes belong to a part that is moved, turned or mirrored.
+pub fn Page.on(mut me: Page, spot: Spot = Spot {}) { me.spot = spot }
+
+fn Page.put(me: Page, outline: [Point]) -> Vec<Point> { [Point { at: me.spot.put(one.at), sharp: one.sharp } for one in outline] }
+
+/// A patch of flat paint. Later ones lie over earlier ones.
+pub fn Page.shape(mut me: Page, outline: [Point], colour: u32, patch: Patch = Patch {}) { let lines = curve(me.put(outline), true); me.parts.push(Part { lines, colour, patch }) }
+
+/// Another colour in the last shape: a belly, a spot. What goes over its edge is not seen.
+pub fn Page.mark(mut me: Page, outline: [Point], colour: u32) {
+    let lines = curve(me.put(outline), true)
+    if me.parts.len() > 0 { let last = me.parts.len() - 1; me.parts[last].marks.push((move lines, colour)) }
+}
+
+/// A line of the pen, which swells and runs out: a fold, a mouth, the edge of a leg.
+pub fn Page.line(mut me: Page, outline: [Point], wide: f32 = 1.6, colour: Option<u32> = Option.None) {
+    let lines = stroke(me.put(outline), wide * me.spot.size)
+    me.parts.push(Part { lines, colour: colour ?? me.ink, patch: Patch { rim: false } })
+}
+
+/// An eye with its light, or a closed one.
+pub fn Page.eye(mut me: Page, at: geo.Vec2, size: f32, closed: bool = false) {
+    if closed { me.line([Point { at: at.add(geo.vec2(-size, -size * 0.1)) }, Point { at: at.add(geo.vec2(0.0, size * 0.5)) }, Point { at: at.add(geo.vec2(size, -size * 0.1)) }], size * 0.5); return }
+    me.shape(oval(at, geo.vec2(size * 0.78, size)), 0x2a1c16, rim: false)
+    me.shape(oval(at.add(geo.vec2(size * 0.24, -size * 0.38)), geo.vec2(size * 0.27, size * 0.3)), 0xfff8ea, rim: false)
+}
+
+/// The large picture that a page is painted on before it becomes smooth. Each dot knows the part that it belongs to, so that marks stay inside, and each row how far it is painted.
+struct Paper { wide: u64, high: u64, dots: Vec<u32>, owner: Vec<u32>, first: Vec<u64>, last: Vec<u64> }
+
+fn paper(wide: u64, high: u64) -> Paper { Paper { wide, high, dots: [0 for _ in 0..wide * high], owner: [0 for _ in 0..wide * high], first: [wide for _ in 0..high], last: [0 for _ in 0..high] } }
+
+fn Paper.clear(mut me: Paper) {
+    for y in 0..me.high {
+        for dot in y * me.wide + std.num.min(me.first[y], me.last[y])..y * me.wide + me.last[y] { me.dots[dot] = 0; me.owner[dot] = NOBODY }
+        me.first[y] = me.wide
+        me.last[y] = 0
+    }
+}
+
+fn edge(at: f32, most: u64) -> u64 { geo.clamp(at, 0.0, most.to_f32()).to_u64() }
+
+fn Paper.span(mut me: Paper, y: u64, from_: f32, to: f32, colour: u32, as_: u32, within: u32 = NOBODY) {
+    let (first, last) = (edge(from_ + 0.5, me.wide), edge(to + 0.5, me.wide))
+    if first >= last { return }
+    me.first[y] = std.num.min(me.first[y], first)
+    me.last[y] = std.num.max(me.last[y], last)
+    for dot in y * me.wide + first..y * me.wide + last {
+        if within != NOBODY && me.owner[dot] != within { continue }
+        me.dots[dot] = 0xff000000 | colour
+        me.owner[dot] = as_
+    }
+}
+
+fn Paper.fill(mut me: Paper, lines: [geo.Vec2], colour: u32, as_: u32, within: u32 = NOBODY) {
+    if lines.len() < 3 { return }
+    let (low, high) = (f32.MAX, -f32.MAX)
+    for one in lines { low = std.f32.min(low, one.y); high = std.f32.max(high, one.y) }
+    let crossings: Vec<(f32, i32)> = []
+    for y in std.f32.max(low, 0.0).to_u64()..std.num.min(std.f32.max(high + 1.0, 0.0).to_u64(), me.high) {
+        let at = y.to_f32() + 0.5
+        crossings.clear()
+        for i in 0..lines.len() {
+            let (a, b) = (lines[i], lines[if i + 1 == lines.len() { 0 } else { i + 1 }])
+            if (a.y <= at) != (b.y <= at) { crossings.push((a.x + (at - a.y) / (b.y - a.y) * (b.x - a.x), if a.y <= at { 1 } else { -1 })) }
+        }
+        crossings.sort_by_key { one => one.0 }
+        let round: i32 = 0
+        for i in 0..crossings.len() {
+            round += crossings[i].1
+            if round == 0 || i + 1 == crossings.len() { continue }
+            me.span(y, crossings[i].0, crossings[i + 1].0, colour, as_, within)
+        }
+    }
+}
+
+/// A line of even width round an outline.
+fn Paper.round(mut me: Paper, lines: [geo.Vec2], half: f32, colour: u32, as_: u32) {
+    for i in 0..lines.len() {
+        let (a, b) = (lines[i], lines[if i + 1 == lines.len() { 0 } else { i + 1 }])
+        let way = b.sub(a).normalized()
+        let side = geo.vec2(-way.y, way.x).scale(half)
+        for y in edge(std.f32.min(a.y, b.y) - half, me.high)..edge(std.f32.max(a.y, b.y) + half + 1.0, me.high) {
+            let at = y.to_f32() + 0.5
+            let (low, high) = (f32.MAX, -f32.MAX)
+            for end in [a, b] {
+                let off = half * half - (at - end.y) * (at - end.y)
+                if off > 0.0 { low = std.f32.min(low, end.x - std.f32.sqrt(off)); high = std.f32.max(high, end.x + std.f32.sqrt(off)) }
+            }
+            for (from_, to) in [(a.add(side), b.add(side)), (a.sub(side), b.sub(side))] {
+                if (from_.y <= at) != (to.y <= at) { let x = from_.x + (at - from_.y) / (to.y - from_.y) * (to.x - from_.x); low = std.f32.min(low, x); high = std.f32.max(high, x) }
+            }
+            if low < high { me.span(y, low, high, colour, as_) }
+        }
+    }
+}
+
+/// The pixels of a row that have any paint.
+fn Paper.painted(me: Paper, y: u64) -> (u64, u64) {
+    let (first, last) = (me.wide, 0u64)
+    for row in y * LOOKS..(y + 1) * LOOKS { first = std.num.min(first, me.first[row]); last = std.num.max(last, me.last[row]) }
+    if last == 0 { (0, 0) } else { (first / LOOKS, std.num.min((last + LOOKS - 1) / LOOKS, me.wide / LOOKS)) }
+}
+
+fn Page.on_paper(me: Page, lines: [geo.Vec2], off: geo.Vec2, by: f32) -> Vec<geo.Vec2> { [one.add(me.feet).add(off).scale(by) for one in lines] }
+
+fn Page.paint(me: Page, mut paper: Paper, by: f32) {
+    // A bit lower than the figure, so that the line is thicker below, as a hand draws it.
+    let down = geo.vec2(me.rim * 0.12, me.rim * 0.2)
+    if me.rim > 0.0 { for part in me.parts { if part.patch.rim { let lines = me.on_paper(part.lines, down, by); paper.fill(lines, me.ink, 1); paper.round(lines, me.rim * by, me.ink, 1) } } }
+    for i in 0..me.parts.len() {
+        let part = me.parts[i]
+        let mine = i.to_u32() + 2
+        let lines = me.on_paper(part.lines, geo.Vec2.ZERO, by)
+        if part.patch.edge > 0.0 { paper.round(lines, part.patch.edge * by, me.ink, 1) }
+        paper.fill(lines, part.colour, mine)
+        for (mark, colour) in part.marks { paper.fill(me.on_paper(mark, geo.Vec2.ZERO, by), colour, mine, mine) }
+    }
+}
+
+@derive(Copy, std.Show) pub struct Rows { pub across: u32 = 0, pub grain: f32 = 1.0 }
+
+/// All pages beside each other, `across` in a row, with `grain` pixels for one unit. The pages have the size of the first one.
+/// `pixel.frames(picture, across, down)` takes it for large pixels and `board.frames(app, picture, across, down)` for sharp ones.
+pub fn sheet(pages: [Page], rows: Rows = Rows {}) -> bloodbit.Pixels {
+    let (across, grain) = (rows.across, rows.grain)
+    if pages.len() == 0 { return bloodbit.Pixels { width: 1, height: 1, bytes: [0, 0, 0, 0] } }
+    let columns = if across == 0 { pages.len() } else { across.to_u64() }
+    let (wide, high) = ((pages[0].size.x * grain + 0.5).to_u64(), (pages[0].size.y * grain + 0.5).to_u64())
+    let whole = columns * wide
+    let bytes: Vec<u8> = [0 for _ in 0..whole * high * ((pages.len() + columns - 1) / columns) * 4]
+    let paper = paper(wide * LOOKS, high * LOOKS)
+    for i in 0..pages.len() {
+        paper.clear()
+        pages[i].paint(mut paper, grain * LOOKS.to_f32())
+        for y in 0..high { let (first, last) = paper.painted(y); for x in first..last {
+            let (r, g, b, seen) = (0u32, 0u32, 0u32, 0u32)
+            for j in 0..LOOKS { for k in 0..LOOKS {
+                let dot = paper.dots[(y * LOOKS + j) * paper.wide + x * LOOKS + k]
+                if dot != 0 { r += dot >> 16 & 255; g += dot >> 8 & 255; b += dot & 255; seen += 1 }
+            } }
+            if seen == 0 { continue }
+            let at = ((i / columns * high + y) * whole + i % columns * wide + x) * 4
+            bytes[at] = (r / seen).to_u8()
+            bytes[at + 1] = (g / seen).to_u8()
+            bytes[at + 2] = (b / seen).to_u8()
+            bytes[at + 3] = (seen * 255 / (LOOKS * LOOKS).to_u32()).to_u8()
+        } }
+    }
+    bloodbit.Pixels { width: whole.to_u32(), height: (bytes.len() / 4 / whole).to_u32(), bytes }
+}

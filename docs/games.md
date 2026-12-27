@@ -25,12 +25,13 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
 ## The way of a game
 
 1. **Say what it is** in `AGENTS.md` of the game: what the player does, how one wins and loses, 2D or 3D, for which systems. The next agent begins there.
-2. **Ask before you build**: `tools/bit how WORDS`, for each part of the game, in your own words (`how enemy follows the player`, `how inventory`). It finds the ready part, its page and an example that has it.
+2. **Let the developer decide the art**: their own, found, generated or from code, for pictures, models and sounds. [Ask it once](art.md#agents-ask-first), write the answer into `AGENTS.md`, and use plain shapes until then.
+3. **Ask before you build**: `tools/bit how WORDS`, for each part of the game, in your own words (`how enemy follows the player`, `how inventory`). It finds the ready part, its page and an example that has it.
    No word at all lists every task ([tasks.md](tasks.md)). Then `tools/bit api NAME` for the exact form of a call, and `tools/bit code NAME` for one function or type of the engine, an example or your game.
-3. **Smallest whole game first**: move, one danger, win, lose, start again. Look at it. Then more.
-4. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
-5. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
-6. **Done** means that all of this is true:
+4. **Smallest whole game first**: move, one danger, win, lose, start again. Look at it. Then more.
+5. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
+6. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
+7. **Done** means that all of this is true:
    - `blood test` passes, and `tools/bit game bots 1000` finds no fault. They stop after 60 s of your time, so a large game plays fewer: that is good too, and `fast bots 1000` plays more. A session plays 60 s: `bots 200 for 300` for a longer game. When chance cannot win it, a file of steps or a test wins it.
    - `tools/bit game check` has no fault, in the menu and in the middle of the game.
    - Somebody who never saw it knows from the window alone what to do, and how to start again.
@@ -109,6 +110,7 @@ From `mayor`, a city with 60 free models that took many rounds:
 
 | The game has | Read |
 | --- | --- |
+| Pictures, models, sounds: who makes them, and how | [art.md](art.md) |
 | Models, pictures, fonts and sounds from outside | [assets.md](assets.md#in-a-game) |
 | Walls, steps, hits, weight in 3D | [bump.md](bump.md) |
 | Large pixels in 2D | [pixel.md](pixel.md) |

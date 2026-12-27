@@ -1,0 +1,118 @@
+/// Outlines, and how limbs and steps make new ones.
+namespace pen
+
+/// x goes to the right and y down. A curve goes softly through each point, or has a corner there.
+@derive(Copy, Eq, std.Show) pub struct Point { pub at: geo.Vec2, pub sharp: bool = false }
+
+/// An outline as text: `-46,-90 -34,-98 60,-76!`. A point with `!` is a corner. What is no point is left out.
+pub fn points(text: str) -> Vec<Point> {
+    let made: Vec<Point> = []
+    for word in text.split(" ") {
+        let comma = word.find(",") ?? continue
+        let sharp = word.ends_with("!")
+        let x = std.num.parse_f64(word[0..comma]) ?? continue
+        let y = std.num.parse_f64(word[comma + 1..if sharp { word.len() - 1 } else { word.len() }]) ?? continue
+        made.push(Point { at: geo.vec2(x.to_f32(), y.to_f32()), sharp })
+    }
+    made
+}
+
+/// The right half of something that has two equal sides, from the top to the foot, becomes the whole.
+pub fn both(half: [Point]) -> Vec<Point> {
+    let made = half.to_vec()
+    for i in 0..half.len() {
+        let one = half[half.len() - 1 - i]
+        if std.f32.abs(one.at.x) > 0.01 { made.push(Point { at: geo.vec2(-one.at.x, one.at.y), sharp: one.sharp }) }
+    }
+    made
+}
+
+/// An egg shape.
+pub fn oval(at: geo.Vec2, radius: geo.Vec2, turn: f32 = 0.0) -> Vec<Point> {
+    [Point { at: at.add(geo.vec2(geo.cos(i.to_f32() * 0.6283185) * radius.x, geo.sin(i.to_f32() * 0.6283185) * radius.y).rotated(turn)) } for i in 0..10u32]
+}
+
+/// A leg, an arm or a neck as one outline round its joints. z is half of its width there.
+pub fn limb(joints: [geo.Vec3]) -> Vec<Point> {
+    let (front, back): (Vec<Point>, Vec<Point>) = ([], [])
+    for i in 0..joints.len() {
+        let (one, before, after) = (joints[i], joints[if i == 0 { 0 } else { i - 1 }], joints[std.num.min(i + 1, joints.len() - 1)])
+        let way = geo.vec2(after.x - before.x, after.y - before.y).normalized()
+        let out = geo.vec2(way.y, -way.x).scale(one.z)
+        front.push(Point { at: geo.vec2(one.x, one.y).add(out) })
+        back.push(Point { at: geo.vec2(one.x, one.y).sub(out) })
+    }
+    back.reverse()
+    front.append_move(move back)
+    front
+}
+
+/// The knee between a hip and a foot, or the elbow between a shoulder and a hand. `side` 1 or -1 is where it bends to.
+pub fn bend(from_: geo.Vec2, to: geo.Vec2, upper: f32, lower: f32, side: f32) -> geo.Vec2 {
+    let way = to.sub(from_)
+    let far = geo.clamp(way.length(), std.f32.abs(upper - lower) + 0.01, (upper + lower) * 0.995)
+    let along = (upper * upper - lower * lower + far * far) / (2.0 * far)
+    let out = std.f32.sqrt(std.f32.max(upper * upper - along * along, 0.0)) * side
+    let one = way.normalized()
+    from_.add(one.scale(along)).add(geo.vec2(one.y, -one.x).scale(out))
+}
+
+/// Where a foot is in its step: `x` ahead of the place where it stands, `lift` over the ground, and how far it `hang`s.
+@derive(Copy, std.Show) pub struct Step { pub x: f32 = 0.0, pub lift: f32 = 0.0, pub hang: f32 = 0.0 }
+
+/// A foot in a walk or a run. `phase` 0 to 1 is one round, `ground` is the part of it on the ground. It goes back at an even speed there, so that it does not slide:
+/// the figure moves by `2 * stride / ground` in one round.
+pub fn step(phase: f32, stride: f32, high: f32, ground: f32 = 0.6) -> Step {
+    let p = phase - std.f32.floor(phase)
+    if p < ground { return Step { x: stride - 2.0 * stride * p / ground, hang: std.f32.max(p - ground + 0.1, 0.0) * 2.5 } }
+    let u = (p - ground) / (1.0 - ground)
+    Step { x: -stride + 2.0 * stride * u * u * (3.0 - 2.0 * u), lift: geo.sin(3.1415927 * u) * high, hang: 0.9 * geo.sin(3.1415927 * std.f32.min(u * 1.15 + 0.12, 1.0)) }
+}
+
+/// A colour that is darker, `tone` down to -1, or lighter, up to 1. Dark ones stay warm.
+pub fn shade(colour: u32, tone: f32) -> u32 {
+    let made: u32 = 0
+    for (at, dark, light) in [(16u32, 0.56f32, 255.0f32), (8, 0.44, 246.0), (0, 0.44, 226.0)] {
+        let one = (colour >> at & 255).to_f32()
+        let to = if tone < 0.0 { one * (1.0 + tone * (1.0 - dark)) } else { one + (light - one) * tone }
+        made |= geo.clamp(to + 0.5, 0.0, 255.0).to_u32() << at
+    }
+    made
+}
+
+fn near(outline: [Point], i: i64, closed: bool) -> Point { let count = outline.len().to_i64(); outline[(if closed { (i + count) % count } else { std.num.clamp(i, 0, count - 1) }).to_u64()] }
+fn lean(outline: [Point], i: i64, closed: bool) -> geo.Vec2 { if near(outline, i, closed).sharp { geo.Vec2.ZERO } else { near(outline, i + 1, closed).at.sub(near(outline, i - 1, closed).at).scale(1.0 / 6.0) } }
+
+/// The curve through these points in short straight pieces.
+fn curve(outline: [Point], closed: bool) -> Vec<geo.Vec2> {
+    let count = outline.len()
+    if count < 2 { return [one.at for one in outline] }
+    let made: Vec<geo.Vec2> = [outline[0].at]
+    for i in 0..(if closed { count } else { count - 1 }).to_i64() {
+        let (a, b) = (near(outline, i, closed).at, near(outline, i + 1, closed).at)
+        let (c, d) = (a.add(lean(outline, i, closed)), b.sub(lean(outline, i + 1, closed)))
+        for k in 1..PIECES + 1 {
+            let t = k.to_f32() / PIECES.to_f32()
+            let u = 1.0 - t
+            made.push(a.scale(u * u * u).add(c.scale(3.0 * u * u * t)).add(d.scale(3.0 * u * t * t)).add(b.scale(t * t * t)))
+        }
+    }
+    made
+}
+
+const PIECES: u32 = 7
+
+/// A line of a pen, which swells and runs out.
+fn stroke(outline: [Point], wide: f32) -> Vec<geo.Vec2> {
+    let line = curve(outline, false)
+    let (left, right): (Vec<geo.Vec2>, Vec<geo.Vec2>) = ([], [])
+    for i in 0..line.len() {
+        let way = line[std.num.min(i + 1, line.len() - 1)].sub(line[if i == 0 { 0 } else { i - 1 }]).normalized()
+        let half = wide * 0.5 * geo.sin(3.1415927 * (0.08 + 0.84 * i.to_f32() / std.num.max(line.len() - 1, 1).to_f32()))
+        left.push(line[i].add(geo.vec2(-way.y, way.x).scale(half)))
+        right.push(line[i].sub(geo.vec2(-way.y, way.x).scale(half)))
+    }
+    right.reverse()
+    left.append_move(move right)
+    left
+}

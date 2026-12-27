@@ -1,5 +1,7 @@
 # Models, pictures, sounds and fonts from other tools
 
+Found art is one of [four ways](art.md), and the developer decides which one it shall be. This page also brings in your own files and generated ones.
+
 `tools/bit search WORDS` finds assets on the platforms, with a list and one picture of the previews. `tools/bit add WHAT` brings one into the game: it
 downloads, checks and repairs it, and writes one form that loads fast into the folder `assets`. `tools/bit add --help` shows all words.
 

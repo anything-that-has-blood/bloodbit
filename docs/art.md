@@ -1,0 +1,49 @@
+# Where the art comes from
+
+Every game needs pictures, models and sounds, and there are four good ways to get them. **Which one is a decision of the developer, not of the agent**: it shapes the look, the licence, the time and the cost of the whole game.
+
+## Agents: ask first
+
+Before you make or download anything, ask the developer these questions, in one go, and offer your own suggestion with each:
+
+1. **Who makes the art?** They bring their own, you find free assets, you generate it with models on their computer, or you write it in code. Different answers for pictures, models and sounds are fine.
+2. **What shall it look like?** Two or three pictures or games as an example say more than any word.
+3. **Is generated art welcome?** Some developers, stores and players do not want it, and some stores ask you to declare it. Never mix it in silently.
+4. **Will the game be sold?** That decides which licences are possible.
+
+Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks again. Until there is an answer, use plain shapes and sounds from numbers: they cost nothing and nobody gets attached to them.
+
+## The four ways
+
+| Way | Good for | What to know | Read |
+| --- | --- | --- | --- |
+| **Own art** | A look that is yours alone | Any common file works. Agree on size, names and frames before the artist begins | [Bring files in](assets.md) |
+| **Found art** | A fast start, realistic materials, skies, everyday things | Free and often excellent, but others use it too, and pieces of different makers rarely fit together without work | [Find assets](assets.md) |
+| **Generated art** | Many things in one look, characters that nobody else has | Runs on your own computer. A graphics card with about 8 GB is enough. Someone must look at everything | The pages below |
+| **Art from code** | Flat figures, simple shapes, small sounds | No files, sharp in every size, easy to change. The look stays simple | [Flat figures](pen.md), [sounds](foley.md#sounds-from-numbers) |
+
+## What do you need?
+
+| I want | Best way | Also possible |
+| --- | --- | --- |
+| A character in pixel art that runs and fights | [Sprites from words](sprites.md) | A bought or drawn sheet with [`pixel.file`](pixel.md#pictures-from-files) |
+| Flat cartoon people and animals | [Flat figures from outlines](pen.md) | Drawn limbs with [`drawn.puppet`](drawn.md#figures-made-of-limbs) |
+| Backgrounds, tiles, icons, letters | [Sprites from words](sprites.md) | [Found art](assets.md#where-assets-come-from) |
+| A crate, a door, a machine, a house | [Blender from a picture](blender.md) | [Found art](assets.md), or [parts](building.md) |
+| A creature, a person, a rock, food, a statue | [A mesh from a picture](meshes.md) | [Found art](assets.md) with clips |
+| Walls, ground, a sky with true light | [Found art](assets.md): scanned materials are hard to beat | |
+| Movements for a figure | [Clips from another figure](assets.md#clips-for-another-skeleton) | |
+| Sound effects | [Found or generated](foley.md) | [Numbers](foley.md#sounds-from-numbers) |
+| Music | [Generated](foley.md#songs) | [Found art](foley.md#find-them), or a musician |
+
+[hoard](../examples/hoard/hoard.blood) shows three of these ways next to each other: the same treasure chest found, built and generated.
+
+## One look for everything
+
+This matters more than the quality of any single piece.
+
+- **Make one sample first.** One character and one thing, in the game, in its real size. Show it to the developer before you make the other fifty.
+- **Keep the words that worked.** The same sentence about the style in front of every prompt holds a set together. Store the prompts beside the game.
+- **Judge in the game**, from the distance of the player, in its light. A preview flatters everything.
+- **Fix the differences in one place**: one palette for sprites, one light and one tone for models, one loudness for sounds.
+- **Remember where each piece comes from.** `tools/bit add` writes author and licence down for you, also with `--author` and `--licence` for your own things.

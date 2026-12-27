@@ -12,6 +12,11 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - `app.hints(true, way: "Move", names: false)` takes the names of the keys away during a fight, and a phone keeps its stick and buttons. `app.hints(false)` takes both.
 - A finger can press the buttons that a game adds to its page in `web/head.html`. Only a mouse could before.
+- [Where the art comes from](art.md) is a new part of the documents: own art, found art, generated art and art from code, for pictures, models and sounds. The developer decides, and agents ask first.
+- The package `pen` draws flat people and animals from outlines in the code, with all frames of their movements. See [pen.md](pen.md) and [pasture](../examples/pasture/pasture.blood).
+- `tools/models/models.sh` also makes a 3D model from a picture, see [meshes.md](meshes.md). `tools/models/build.py` helps to build one in Blender after a picture, see [blender.md](blender.md). [hoard](../examples/hoard/hoard.blood) has the same chest in three ways.
+- `tools/bit add` reads the pictures of GLB files that have empty bytes behind them. It called them broken before, and the model became dark.
+- `Board.frames` cuts a sheet of the package `drawn` into its pictures.
 - The package `sprites` and `tools/models/models.sh` make the pictures, animations, letters, sounds and songs of a 2D game from words, with free models on your own graphics card, in as many sizes as you want. See [sprites.md](sprites.md) and [ruckus](../examples/ruckus/ruckus.blood).
 - [ruckus](../examples/ruckus/ruckus.blood) is a fight for two to four on one computer, against the computer, or over a network with a link that one player sends to the other. Its page connects two browsers without a server of its own.
 - An example can keep its files in folders of any name beside its code. Only `shared` came with a finished game before.

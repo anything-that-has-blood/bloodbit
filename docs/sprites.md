@@ -1,36 +1,34 @@
-# Sprites and sounds from models on your computer
+# Sprites from words
 
-A whole 2D game from words: characters with all their animations, a stage, effects, letters, sounds and songs. Free models make them on your own graphics card, and the package `sprites` turns them into hard pixels in as many sizes
-as you want. [ruckus](../examples/ruckus/ruckus.blood) is made this way: nothing in its picture is painted by code. The key 1 changes between its two sizes.
+Characters with all their animations, a stage, effects and letters for a 2D game, from nothing but words. Free models draw and move them on your own computer, and the package `sprites` turns the result into clean pixels, in as many
+sizes as you want. [ruckus](../examples/ruckus/ruckus.blood) is made this way: nothing in its picture is painted by code. [Is this the right way for your game?](art.md)
 
-You need Linux, a card with 8 GB, 32 GB of memory, and 60 GB on the disk. All was tried with an RTX 3070. The times on this page come from there.
+You need a graphics card with about 8 GB, and some room on the disk, because the models are large. A character with 18 movements and poses takes the computer well under an hour, and you a few minutes of looking. On Windows, WSL is the simplest way.
 
 ## The way
 
 ```sh
-sh tools/models/models.sh get                                             # once: the programs and models, with a check of each file
-sh tools/models/models.sh make examples/ruckus/words.txt made             # pictures, videos and sounds from words, into the folder made
-tools/bit sprites examples/ruckus/made.txt made                           # from there to the files of the game, in both sizes
+sh tools/models/models.sh get pictures                                    # once: brings the programs and models
+sh tools/models/models.sh make examples/ruckus/words.txt made             # pictures and videos from words, into the folder made
+tools/bit sprites examples/ruckus/made.txt made                           # from there to the files of the game
 ```
 
-Two lists are all that a game writes. **`words.txt`** says what the models make. **`made.txt`** says what the game takes from it. Keep both with the game: then everybody can make a character again, or add one.
-`make` does only what is not there yet, so stop it when you want. `make LIST FOLDER pip-run` makes one thing again: change its words, or write another seed behind the size, `704 7`. The same words and the same seed give the same character and movement again, but not the same bytes: a graphics card does not always round alike.
+You write two lists. **`words.txt`** says what the models make, and **`made.txt`** says what the game takes from it. Keep both with the game, so that anybody can change a character later or add one.
+`make` only makes what is not there yet, so you can stop it at any time. `make LIST FOLDER pip-run` makes one thing again: change its words first, or write another seed behind the size, `704 7`.
 
-| Step | Line in `words.txt` | Model | Time for one |
-| --- | --- | --- | --- |
-| 1. Draw a character, three times | `draw \| pip-2 \| SEED \| 1024x1024 \| words` | FLUX.2 klein 4B | 15 s |
-| 2. Choose one. It stands on a clean ground | `stand \| pip \| pip-2 \| 560 \|` | none | 1 s |
-| 3. It stands and runs, as videos | `move \| pip-run \| pip \| 704 \| words` | Wan 2.2 5B | 3 min |
-| 4. Large attacks, as videos | `attack \| pip-smash \| pip \| 512 \| words` | Wan 2.2 A14B with two LoRAs | 5 min |
-| 5. Poses: jump, guard, hurt, small attacks | `change \| pip-jump \| pip \| 768 \| words` | Qwen-Image-Edit 2511 | 1 min |
-| 6. Stage, things, letters | `draw \| stage-sky \| 1 \| 1536x864 \| words` | FLUX.2 klein 4B | 15 s |
-| 7. Effects | `draw` for the first moment, `move` for the rest | both | 3 min |
-| 8. Sounds, three takes each | `sound \| hit \| SECONDS \| \| words` | Stable Audio 3 small sfx | 6 s on the processor |
-| 9. Songs | `song \| temple \| SECONDS \| BEATS \| words` | ACE-Step 1.5 | 45 s |
+| Step | Line in `words.txt` |
+| --- | --- |
+| 1. Draw the character a few times | `draw \| pip-2 \| SEED \| 1024x1024 \| words` |
+| 2. **Choose one**, and put it on a clean ground | `stand \| pip \| pip-2 \| 560 \|` |
+| 3. It stands, walks, runs: a short video | `move \| pip-run \| pip \| 704 \| words` |
+| 4. Large attacks: a video by a stronger model | `attack \| pip-smash \| pip \| 512 \| words` |
+| 5. Single poses: jump, guard, hurt, quick hits | `change \| pip-jump \| pip \| 768 \| words` |
+| 6. Stage, things, letters | `draw \| stage-sky \| 1 \| 1536x864 \| words` |
+| 7. Effects | `draw` for the first moment, `move` for the rest |
 
-One fighter of ruckus has 2 `move`, 2 `attack` and 14 `change`: about 40 minutes of the card, and none of yours.
+**Step 2 belongs to the developer.** All later pictures come from the one that is chosen here. Show the drawings beside each other, small as in the game, and ask which one it shall be.
 
-**Look after step 1, before anything else.** All later pictures come from the one that you choose. Paste the three drawings beside each other and choose the one that still reads when it is small.
+The same file also makes [sounds and songs](foley.md) and [3D models](meshes.md).
 
 ## Words that work
 
@@ -41,8 +39,7 @@ One fighter of ruckus has 2 `move`, 2 `attack` and 14 `change`: about 40 minutes
 - **A video** wants the look first and then one movement: "runs fast on the spot like on a treadmill, the legs step in a steady fast cycle". Say that the character stays in the centre and keeps its look.
 - **An attack** says the start, the blow and the way back: "lifts his sword high behind his head, then makes a big step forward and cuts down very hard in one fast attack, then goes back to the first pose".
 - **A pose** is one sentence about the body: where the arms are, how the knees are, where it looks.
-- **Letters** come in rows of five to seven, with "wide empty gaps between the letters". A whole alphabet in one picture has faults. Titles such as "FIGHT!" come well as one word.
-- **A sound** says how often and how long: "one short dry hit". Without that you get a row of them.
+- **Letters** come in rows of five to seven, with "wide empty gaps between the letters". Titles such as "FIGHT!" come well as one word.
 
 ## The list of the game
 
@@ -100,17 +97,15 @@ me.screen.art(art.floor, at.scale(art.grain))
 
 | Fault | Way out |
 | --- | --- |
-| The figure stands still in the video, or its legs melt | Give the 5B model 704 x 704 and not 512, and a first picture with smooth large shapes |
-| The face or the sword changes in an attack | The 5B model cannot fight. Take `attack` |
+| The figure stands still in the video, or its legs melt | Give `move` the size 704 and not 512, and a first picture with smooth large shapes |
+| The face or the sword changes in an attack | `move` cannot fight. Take `attack` |
 | White splashes round a blow | The words against them are in `models.sh`: "splash, water, sparks, particles" |
-| klein cannot turn a character or give it a pose: it adds a second sword | Take `change` (Qwen) for each pose, also for a view from the front or from behind |
+| `draw` cannot turn a character or give it a pose: it adds a second sword | Take `change` for each pose, also for a view from the front or from behind |
 | A monster or an animal gets a shirt in a pose | Write "It wears nothing, only plain grey fur" in its `change` lines |
 | A character looks the other way, or stands on its head | Say where the feet and the face are: "the feet are lower than the head", "the face points to the right as before" |
 | Green or teal parts of a character vanish | Choose other colours for it, or a blue ground |
-| A sound comes late | `sound` cuts the silence away: the models leave up to 0.4 s before it |
 | A video fails when a game runs beside it | The card is full. Close the game |
 
 ## Licences
 
-What the models make may go into a game, also into one that is sold. FLUX.2 klein 4B, Qwen-Image-Edit and Wan 2.2 have the Apache licence 2.0, ACE-Step 1.5 has MIT. Stable Audio 3 has the Stability AI Community License: free as long as you earn less than
-one million dollars a year. Read them again before you sell something, because licences change. FLUX.2 klein 9B and dev are not for games that earn money, so they are not here. Do not ask for characters or for the style of somebody else.
+What these models make may go into a game that you sell; they have open licences. Look at them again before you publish, because licences change. The words must be your own too: no characters and no style of somebody else.

@@ -15,5 +15,6 @@ Write here what the next agent must know, and keep it true:
 
 - **What the player does, how one wins and loses**: a ball rolls on a floor. Nothing to win yet.
 - **2D or 3D, and for which systems**: 3D, for all.
+- **Art**: not decided. Ask the developer before you make or download anything: [own, found, generated or from code](bloodbit/docs/art.md#agents-ask-first).
 - **Decisions and their reasons**: none yet.
 - **Next**: decide what the game is.

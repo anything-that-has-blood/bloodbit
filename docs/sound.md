@@ -1,5 +1,7 @@
 # Sound
 
+How to play sounds. Where they come from is on the page [Get and make sounds](foley.md).
+
 Files (Ogg Vorbis, WAV) or numbers, heard from a node of the scene or everywhere. The example with all of this page is [`hark`](../examples/hark/hark.blood); it makes its sounds from numbers.
 
 ```blood

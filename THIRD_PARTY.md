@@ -24,6 +24,8 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [SDL](https://github.com/libsdl-org/SDL) | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | fetched by `tools/setup.sh` on macOS and by the iOS packer, included in each Apple build with its licence | not in this repository |
 | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | MIT | a changed copy of one of its templates; `tools/models/models.sh` fetches the program | `tools/models/attack.dgl`, in no game |
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) in the [version for small cards](https://github.com/IgorAherne/TRELLIS.2-stableprojectorz), [CuMesh](https://github.com/JeffreyXiang/CuMesh), [FlexGEMM](https://github.com/JeffreyXiang/FlexGEMM) | MIT | fetched by `tools/models/models.sh get shapes`; a small change for one of them is in `tools/models/shapes/flex_gemm.patch` | not in this repository, in no game |
+| [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) and [DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | MIT, DINOv3 License | models that TRELLIS.2 needs, fetched in the same way | not in this repository, in no game |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
@@ -50,7 +52,8 @@ These assets are in the examples:
 | Asset | Licence | Where |
 | --- | --- | --- |
 | Rogue, and clothes of the knight and the mage of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/outfit/*.model` |
-| Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model`, `examples/rays/knight.model`, `examples/hybrid/knight.model`, `examples/arrive/knight.model` |
+| Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model`, `examples/rays/knight.model`, `examples/hybrid/knight.model`, `examples/arrive/knight.model`, its movements in `examples/hoard/mole.model` |
+| [Treasure Chest](https://polyhaven.com/a/treasure_chest) by Rico Cilliers, Poly Haven | CC0 1.0 | `examples/hoard/chest-found.model` |
 | [Brick Wall 001](https://polyhaven.com/a/brick_wall_001) by Dimitrios Savva and Rob Tuytel, Poly Haven | CC0 1.0 | `examples/hero/bricks.material`, `examples/rays/bricks.material`, `examples/arrive/bricks.material` |
 
 The full texts for the two fonts are in `packages/engine/theme/LICENSES.txt`.
