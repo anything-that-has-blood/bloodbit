@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **F12 while you play** writes the folder `problems/GAME-DATE-TIME` for an agent: a replay, the last 10 seconds as pictures, the times of the frames and your words. `tools/bit GAME load problems/NAME` stands at that moment and says whether the scene is the same. `app.report_problem()` does it from a button, `Window.problems` keeps it in a finished game, and the game itself does not hear F12 any more unless `BLOODBIT_PROBLEMS=0`. See [problems.md](problems.md).
+- Tapes know when the window changed its size. The replay of a report had the old size before.
 - `app.hints(true, way: "Move", names: false)` takes the names of the keys away during a fight, and a phone keeps its stick and buttons. `app.hints(false)` takes both.
 - A finger can press the buttons that a game adds to its page in `web/head.html`. Only a mouse could before.
 - [Where the art comes from](art.md) is a new part of the documents: own art, found art, generated art and art from code, for pictures, models and sounds. The developer decides, and agents ask first.

@@ -1,0 +1,246 @@
+/// A key for what looks wrong: F12 writes a folder with the tape of the game so far, its pictures and its times, and asks what is wrong. An agent plays the tape again. See `docs/problems.md`.
+namespace bloodbit
+
+/// A small picture each so many seconds, and how many stay.
+const GLIMPSE_EACH: f64 = 0.5
+const GLIMPSES: u64 = 20
+/// The times of so many frames stay.
+const TIMES: u64 = 1800
+/// After so many turns the tape gets the number of the scene, so that a replay sees where it goes another way.
+const CHECKED_EACH: u64 = 600
+
+struct Glimpse { turn: u64, seconds: f64, width: u32, height: u32, bytes: Vec<u8> }
+
+@derive(Copy) struct Timed { turn: u64, took: Took }
+
+struct Problems {
+    may: bool = false
+    /// The game runs from its sources, so that `tools/bit` can play it.
+    home: bool = false
+    program: str = ""
+    version: str = ""
+    tape: Vec<str> = []
+    long: u64 = 0
+    /// The frame of the first turn on the tape. It moves on while the question stands there.
+    begins: u64 = 0
+    turn: u64 = 0
+    seconds: f64 = 0.0
+    since: f64 = 0.0
+    glimpses: std.VecDeque<Glimpse> = std.VecDeque.new<Glimpse>()
+    /// When the picture was taken that is still on its way.
+    taken: f64 = 0.0
+    times: std.VecDeque<Timed> = std.VecDeque.new<Timed>()
+    wanted: bool = false
+    open: bool = false
+    folder: str = ""
+    /// What the game must hear after the question.
+    late: Vec<window.Event> = []
+    fence: u64 = 0
+    focus: u64 = 0
+    layer: Control = Control {}
+    field: Control = Control {}
+    save: Control = Control {}
+    copy: Control = Control {}
+    skip: Control = Control {}
+}
+
+/// Writes the folder of a problem after this turn, as F12 does: for a button in a menu of the game.
+pub fn App.report_problem(mut app: App) { app.problem = true }
+
+/// The name of the program without its folder and its ending.
+fn program_name(path: str) -> str {
+    let folder = folder_of(path)
+    let name = if folder == "" { path.clone() } else { path[folder.len() + 1..path.len()].clone() }
+    if name.ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
+}
+
+fn App.problems_of(app: App, wish: Window, hidden: bool) -> Problems needs { std.sys.Process } {
+    let home = app.place.root == "." && !app.place.on_a_phone()
+    let wanted = app.place.variable("BLOODBIT_PROBLEMS")
+    let may = !(std.os.target() is .Wasm) && !app.place.on_a_phone() && wanted != "0" && (wanted != "" || !hidden && (home || wish.problems))
+    Problems { may, home, program: program_name(std.sys.Process.self_path() ?? "game"), version: wish.version.clone() }
+}
+
+/// Begins the tape. `begins` is the frame of its first turn.
+fn Problems.begin_with(mut me: Problems, start: str, begins: u64) {
+    me.tape = [start.clone()].to_vec()
+    me.long = start.len()
+    me.begins = begins
+    me.turn = 0
+    me.seconds = 0.0
+    me.glimpses = std.VecDeque.new<Glimpse>()
+    me.times = std.VecDeque.new<Timed>()
+}
+
+fn Problems.full(me: Problems) -> bool { me.long > LONGEST_TAPE }
+
+fn Problems.write_down(mut me: Problems, does: [str], frame: u64) {
+    me.turn = frame - std.num.min(me.begins, frame)
+    if me.full() { return }
+    let lines = std.text.join(["${me.turn} $one\n" for one in does], "")
+    me.long += lines.len()
+    me.tape.push(move lines)
+}
+
+/// Takes the key away from the game, and gives it what happened while the question stood there.
+fn Play.hear_problem<G>(mut play: Play<G>, move events: Vec<window.Event>) -> Vec<window.Event> {
+    let left = std.mem.take(mut play.problems.late)
+    for event in events {
+        if event is .Key { key, pressed, echo, .. } && key == Key.F12.number() { if pressed && !echo { play.problems.wanted = true } } else { left.push(event.clone()) }
+    }
+    left
+}
+
+/// After a turn: its times, and now and then the number of its scene. The turn that started the game again is on no tape.
+fn Play.note_time<G>(mut play: Play<G>, seconds: f64) {
+    if play.app.reports.waits != "" || play.app.menu.ui.screen.frames == play.problems.begins { return }
+    let turns = play.problems.turn + 1
+    play.problems.seconds += seconds
+    play.problems.since += seconds
+    play.problems.times.push_back(Timed { turn: turns, took: Took { frame: play.machine.took, work: play.machine.worked, wait: play.machine.held_up.to_f64() / 1000000.0 } })
+    while play.problems.times.len() > TIMES { let _ = play.problems.times.pop_front() }
+    if turns % CHECKED_EACH == 0 && !play.problems.full() { play.problems.tape.push("$turns scene ${play.app.scene.state()}\n") }
+    if play.problems.since < GLIMPSE_EACH { return }
+    play.problems.since = 0.0
+    play.problems.taken = play.problems.seconds
+    play.machine.glimpse = .Some(turns)
+}
+
+/// After a picture: keeps the small one that arrived, and writes the folder when somebody wants it.
+fn Play.watch_problems<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    if std.mem.take(mut play.machine.renderer.device.glance) is .Some(gpu.Glance { name, width, height, bytes }) {
+        play.problems.glimpses.push_back(Glimpse { turn: name, seconds: play.problems.taken, width, height, bytes: bytes.clone() })
+        while play.problems.glimpses.len() > GLIMPSES { let _ = play.problems.glimpses.pop_front() }
+    }
+    let wanted = std.mem.take(mut play.problems.wanted)
+    if !std.mem.take(mut play.app.problem) && !wanted || play.app.reports.waits != "" { return }
+    play.write_problem()?
+    if play.problems.folder != "" { play.open_problem() }
+}
+
+fn Play.write_problem<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let now = std.sys.Clock.wall()
+    let when = std.time.local(now) ?? std.time.utc(now)
+    let here = play.app.place.variable("PWD")
+    let above = if !play.problems.home { play.app.place.home.clone() } else if here == "" { "." } else { here }
+    let folder = "$above/problems/${play.problems.program}-${std.time.format_civil(when, "%Y%m%d-%H%M%S")}"
+    if there(folder) { folder = "$folder-${play.problems.turn + 1}" }
+    play.problems.folder = ""
+    let turns = play.problems.turn + 1
+    let tape = std.text.join(play.problems.tape, "")
+    if !play.problems.full() { tape.push("$turns scene ${play.app.scene.state()}\n") }
+    if !wrote("$folder/game.tape", std.bytes.of_str(tape)) { return }
+    play.problems.folder = folder.clone()
+    play.machine.look(mut play.app.menu.ui)?
+    host.save_shot("$folder/screenshot.png", mut play.app.menu.ui)
+    std.sys.Fs.make_dir_all("$folder/frames") ?? {}
+    for i in 0..play.problems.glimpses.len() {
+        let one = play.problems.glimpses.get(i) ?? break
+        host.save_pixels("$folder/frames/turn-${padded(one.turn)}.png", one.width, one.height, one.bytes, mut play.app.menu.ui)
+    }
+    let table = "turn,frame_ms,processor_ms,waiting_ms\n"
+    for i in 0..play.problems.times.len() { let one = play.problems.times.get(i) ?? break; table.push("${one.turn},${in_thousandths(one.took.frame)},${in_thousandths(one.took.work)},${in_thousandths(one.took.wait)}\n") }
+    put_file("$folder/times.csv", std.bytes.of_str(table))
+    put_file("$folder/state.md", std.bytes.of_str(play.problem_text(folder, turns)))
+    std.sys.Stdio.eprintln("The problem is in $folder")
+}
+
+/// 812 as 0000812, so that the names of files stand in their order.
+fn padded(number: u64) -> str { let digits = "$number"; let zeros = ""; for _ in digits.len..7 { zeros.push("0") }; "$zeros$digits" }
+
+fn in_thousandths(time: f64) -> str { "${std.f64.round(time * 1000.0) / 1000.0}" }
+
+/// The commit of the sources, with `-dirty` when files differ from it.
+fn commit() -> str needs { std.sys.Process } {
+    let command = std.sys.command("git")
+    command.args = ["describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"]
+    try { let out = std.sys.Process.run_status(command)?; if out.status == (.Code { code: 0 }) { out.stdout.trim() } else { "" } } catch { _ => "" }
+}
+
+/// What an agent reads first.
+fn Play.problem_text<G>(play: Play<G>, folder: str, turns: u64) -> str needs { std.sys.Process } {
+    let me = play.problems
+    let screen = play.app.menu.ui.screen
+    let meter = Meter {}
+    for i in 0..me.times.len() { let one = me.times.get(i) ?? break; meter.note(one.took) }
+    let now = meter.reading()
+    let text = "# A problem in ${me.program}\n\nThe words of the player are in `note.md`, when there are some.\n\n"
+    text.push("- When: turn $turns, ${in_thousandths(me.seconds)} s after the start\n")
+    if play.app.level() != "" { text.push("- Level: ${play.app.level()}\n") }
+    if me.version != "" { text.push("- Version: ${me.version}\n") }
+    if me.home { let made = commit(); if made != "" { text.push("- Commit: $made\n") } }
+    text.push("- System: ${play.app.system()}, ${screen.card}\n- Window: ${screen.size.x.to_u32()} x ${screen.size.y.to_u32()} pixels\n")
+    text.push("- Drawn: ${in_groups(play.machine.renderer.drawn_calls.to_u64())} draws, ${in_groups(play.machine.renderer.drawn_triangles)} triangles\n")
+    if me.full() { text.push("- The tape is full, so it ends before the problem. The pictures and the times are of the problem.\n") }
+    text.push("\n## Play it again\n\nIn the folder of the sources${if me.home { "" } else { ", with the code of the same version" }}:\n\n```\ntools/bit ${me.program} load $folder look see\ntools/bit ${me.program} at ${in_thousandths(std.f64.max(me.seconds - 3.0, 0.0))} look\n```\n\n")
+    text.push("In a game with bloodbit as a submodule it is `bloodbit/tools/bit`. `load` says whether the scene goes the same way as here. `when` and `who` find the turn and the line that did it.\n")
+    text.push("\n## The last seconds\n\n")
+    for (name, value) in now.lines() { if value != "" { text.push("- $name: $value\n") } }
+    if play.app.meter.told.len() > 0 { text.push("\n## What the game says\n\n"); for (name, value) in play.app.meter.told { text.push("- $name: $value\n") } }
+    if play.app.faults.len() > 0 { text.push("\n## Mistakes in its files\n\n"); for fault in play.app.faults { text.push("- $fault\n") } }
+    text.push("\n## Files\n\n- `game.tape`: the seed, the saves and all input, also what was typed\n- `screenshot.png`: the window at that moment\n- `frames`: the last ${GLIMPSES / 2} seconds, two pictures each second, named by the turn\n- `times.csv`: the last $TIMES frames in milliseconds\n")
+    text
+}
+
+fn Play.open_problem<G>(mut play: Play<G>) needs { window.Sdl } {
+    play.problems.open = true
+    play.problems.fence = play.app.menu.ui.hands.fence
+    play.problems.focus = play.app.menu.ui.hands.focus
+    play.app.was_caught = false
+    play.machine.catch_mouse(false)
+    let layer = play.app.menu.ui.new_canvas_layer()
+    play.app.menu.ui.canvas_layer_set_layer_(layer, QUESTIONS)
+    play.problems.layer = play.app.menu.put(Control {}, layer)
+    play.app.menu.ui.keep_keys_in(layer)
+    let panel = play.app.menu.panel_on(play.problems.layer, .Middle, 0.0, 22.0)
+    let title = play.app.menu.label(panel, play.app.own_word("problems.title", "What is wrong?"))
+    play.app.menu.big(title)
+    play.problems.field = play.app.menu.field(panel, play.app.own_word("problems.hint", "One line for the makers of the game"))
+    play.app.menu.size(play.problems.field, 420.0, 0.0)
+    let _ = play.app.menu.text(panel, play.problems.folder, 420.0)
+    let row = play.app.menu.row(panel)
+    play.problems.save = play.app.menu.button(row, play.app.own_word("problems.save", "Save"))
+    play.problems.copy = play.app.menu.button(row, play.app.own_word("problems.copy", "Save and copy for an agent"))
+    play.problems.skip = play.app.menu.button(row, play.app.own_word("problems.skip", "Without words"))
+    play.app.menu.focus(play.problems.field)
+}
+
+/// One frame of the question. The game stands still, and neither its turns nor its input go on the tape.
+fn Play.ask_problem<G>(mut play: Play<G>, events: [window.Event], seconds: f64) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    let skip = false
+    for event in events {
+        if event is .Key { key, pressed, .. } && key == Key.Escape.number() { if pressed { skip = true }; continue }
+        if event is .Size || event is .Seat { .. } { play.problems.late.push(event.clone()) }
+        let _ = play.machine.take_event(event, mut play.app.menu.ui)?
+    }
+    play.app.menu.signals = play.app.menu.ui.take_signals()
+    let copy = play.app.menu.clicked(play.problems.copy)
+    let save = copy || play.app.menu.clicked(play.problems.save) || play.app.menu.sent(play.problems.field) || play.app.menu.ui.closing is .Some(_)
+    if save { play.keep_note(copy) }
+    if save || skip || play.app.menu.clicked(play.problems.skip) { play.close_problem() }
+    play.app.menu.signals.clear()
+    play.app.menu.ui.turn(seconds)
+    play.begins += 1
+    play.problems.begins += 1
+    play.still = 0.0
+    let _ = play.paint(0.0)?
+    play.machine.end_work()
+    play.keep_shots()?
+    play.machine.tidy(mut play.app.menu.ui)
+    play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
+}
+
+fn Play.keep_note<G>(mut play: Play<G>, copy: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    let words = play.app.menu.words(play.problems.field).trim()
+    if words != "" { put_file("${play.problems.folder}/note.md", std.bytes.of_str("$words\n")) }
+    if copy { play.app.menu.ui.screen.copied = .Some("${if words == "" { "" } else { "$words\n\n" }}A problem in ${play.problems.program}: read ${play.problems.folder}/state.md") }
+}
+
+/// The game goes on as after a look at another window: no key is down, also on the tape.
+fn Play.close_problem<G>(mut play: Play<G>) {
+    play.problems.open = false
+    play.problems.late.insert(0, .Away) ?? {}
+    play.app.menu.ui.keep_keys_in(play.problems.fence)
+    play.app.menu.remove(play.problems.layer)
+    play.app.menu.ui.focus(if play.app.menu.ui.lives(play.problems.focus) { play.problems.focus } else { 0 })
+}

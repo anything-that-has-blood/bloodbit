@@ -40,6 +40,7 @@ pub fn Device.start(mut device: Device) needs { Nri } fails { Error } {
     check(Nri.begin(turn.draws), "the start of a frame")?
     device.restart_clock()
     device.hear()
+    device.take_picture(done)
 }
 
 fn Device.turn(device: Device) -> Turn { device.turns[device.frame % FRAMES] }
@@ -245,20 +246,51 @@ fn Device.send_with(mut device: Device, waits: [FenceUse], signals: [FenceUse]) 
 pub fn Device.read_back(mut device: Device, picture: Picture) -> Vec<u8> needs { Native, std.Unsafe } fails { Error } {
     let width = picture.shape.width
     let height = picture.shape.height
-    let row = (width * 4 + 255) / 256 * 256
+    let row = row_of(width)
     let raw: u64 = 0
     check(Nri.buffer(device.raw, READ_BACK, BufferDesc { usage: 0, size: row.to_u64() * height.to_u64() }, mut raw), "a buffer to read back")?
     device.start()?
-    let commands = device.turn().draws
-    let texture = picture.view.texture
-    let reading = Use { access: COPY_READS, layout: COPY_FROM, stages: COPYING }
-    sync(commands, [TextureSync { texture, before: picture.view.rest(), after: reading }], [])
-    Nri.copy_out(commands, raw, row, row * height, texture)
-    sync(commands, [TextureSync { texture, before: reading, after: picture.view.rest() }], [])
+    device.copy_out(picture, raw)
     device.send()?
     device.settle()
     let pixels: Vec<u8> = Vec.zeroed_u8((width * height * 4).to_u64())
     Nri.read_rows(raw, mut pixels, width * 4, row, height)
     Nri.free_buffer(raw)
     pixels
+}
+
+/// The bytes of a row of pixels in a buffer.
+fn row_of(width: u32) -> u32 { (width * 4 + 255) / 256 * 256 }
+
+fn Device.copy_out(device: Device, picture: Picture, raw: u64) needs { Native, std.Unsafe } {
+    let commands = device.turn().draws
+    let texture = picture.view.texture
+    let row = row_of(picture.shape.width)
+    let reading = Use { access: COPY_READS, layout: COPY_FROM, stages: COPYING }
+    sync(commands, [TextureSync { texture, before: picture.view.rest(), after: reading }], [])
+    Nri.copy_out(commands, raw, row, row * picture.shape.height, texture)
+    sync(commands, [TextureSync { texture, before: reading, after: picture.view.rest() }], [])
+}
+
+/// Asks for the pixels of a painted picture without a stop: `glance` has them some frames later. Only one is on its way at a time.
+pub fn Device.ask_picture(mut device: Device, picture: Picture, name: u64) needs { Native, std.Unsafe } fails { Error } {
+    if device.sent.since != 0 || std.os.target() is .Wasm { return }
+    let (width, height) = (picture.shape.width, picture.shape.height)
+    let room = row_of(width).to_u64() * height.to_u64()
+    let raw = device.sent.raw
+    if device.sent.room < room {
+        if raw != 0 { device.dig(.Buffer(raw)) }
+        check(Nri.buffer(device.raw, READ_BACK, BufferDesc { usage: 0, size: room }, mut raw), "a buffer to read back")?
+    }
+    device.sent = Sent { raw, room: std.num.max(room, device.sent.room), name, width, height, since: device.frame }
+    device.copy_out(picture, raw)
+}
+
+fn Device.take_picture(mut device: Device, done: u64) needs { Nri } {
+    let sent = device.sent
+    if sent.since == 0 || sent.since > done { return }
+    let bytes: Vec<u8> = Vec.zeroed_u8((sent.width * sent.height * 4).to_u64())
+    Nri.read_rows(sent.raw, mut bytes, sent.width * 4, row_of(sent.width), sent.height)
+    device.glance = .Some(Glance { name: sent.name, width: sent.width, height: sent.height, bytes: move bytes })
+    device.sent.since = 0
 }

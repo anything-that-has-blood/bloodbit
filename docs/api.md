@@ -257,6 +257,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 
 - Frames a second: `app.show_frames()` in `start`, or `BLOODBIT_METER=1`, shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
   the card, the draws and the triangles. `if app.debugs() { app.debug("Enemies", "12") }` adds a line of the game while the panel is open. All examples have it. For a finished game it is off.
+- A problem for an agent: F12 while you play writes a folder with a replay, pictures and your words, and `app.report_problem()` does the same from a button. `Window.problems` keeps it in a finished game: [problems](problems.md).
 
 ## Sound
 
