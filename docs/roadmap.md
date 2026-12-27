@@ -178,6 +178,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
 | Bones with fingers for a mesh from a picture, weights that are repaired, one round of a walk out of motion capture | (Blender, a website) | `rig` in `tools/models/models.sh`, `tools/models/walked.py`, [limber](../examples/limber/limber.blood), [rigging.md](rigging.md) |
 | Clips from a few poses in words, for any skeleton | (Cascadeur, a website) | `tools/bit add bow.poses --onto hero`, [poses.md](poses.md) |
+| Clips of a person from a sentence, by a free model on the own card (optional) | (none) | `say` in `tools/models/models.sh`, [mime](../examples/mime/mime.blood), [rigging.md](rigging.md#a-movement-from-a-sentence) |
 | Animals that walk without clips; feet that hold while clips change | Unity Animation Rigging, Unreal Control Rig | `scene.prowl`, `scene.plant`, [prowl](../examples/prowl/prowl.blood) |
 | A coat that swings and stays out of the legs; a face and hands from pictures of their own | (own code) | `scene.drape` with `around`, `tools/models/skirted.py`, `handed.py`, `headed.py`, [keeper](../examples/keeper/keeper.blood) |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |

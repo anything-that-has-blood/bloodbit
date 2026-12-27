@@ -1,6 +1,6 @@
 # Movement from words
 
-Write a few poses, get a clip. It works for a person, an animal and anything else with bones, and it needs no other program and no graphics card. Good for what stands and does something: bow, sit, point, wave, look round, get hit. For walking take [clips or `prowl`](rigging.md#movement).
+Write a few poses, get a clip. It works for a person, an animal and anything else with bones, and it needs no other program and no graphics card. Good for what stands and does something: bow, sit, point, wave, look round, get hit, and for hands that must be at an exact place. For walking, and when a person should move like a real one, take [a sentence, clips or `prowl`](rigging.md#movement).
 
 ```
 # bow.poses
@@ -95,7 +95,7 @@ clip Cheer
 
 ## Good to know
 
-- **A small language model on your own computer** can write these files too. We gave this page to one that fits on a card with 8 GB, and asked for six movements. Each took under two minutes, and it repaired its own mistakes from the error messages. Drinking and being out of breath came out well, a salute nearly, a punch and a shrug did not. A larger model, or your own eye on the picture, makes the difference.
+- **A small language model on your own computer** can write these files too. We gave this page to one that fits on a card with 8 GB, and asked for six movements. Each took under two minutes, and it repaired its own mistakes from the error messages. Drinking and being out of breath came out well, a salute nearly, a punch and a shrug did not. A larger model, or your own eye on the picture, makes the difference. For whole movements of a person a [model that learned from recorded people](rigging.md#a-movement-from-a-sentence) is much better, and it fits on the same card.
 - **Few poses.** Begin, the main pose, a moment later the same with a small change, the way back. The movement between them is smooth, and it stops where it turns back.
 - **Quick there, slow back**: 0.3 to 0.8 seconds for the main movement. A small move the other way before it makes a jump or a blow strong.
 - **More than one part moves.** Who points also turns the head; who bows lets the arms hang.

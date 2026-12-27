@@ -6,7 +6,7 @@ A mesh stands still until it has bones, and until each corner of its skin knows 
 
 | Your figure | Bones | Movement | See it |
 | --- | --- | --- | --- |
-| **A person with hands** | `rig` with `clean` | Clips of another figure, or motion capture | [limber](../examples/limber/limber.blood) |
+| **A person with hands** | `rig` with `clean` | [A sentence](#a-movement-from-a-sentence), or clips of another figure | [limber](../examples/limber/limber.blood), [mime](../examples/mime/mime.blood) |
 | **A person in the distance**, a statue, a robot | `tools/bit add --rig human`, takes seconds | Clips of another figure | [golem](../examples/golem/golem.blood) |
 | **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl`, needs no clips | [prowl](../examples/prowl/prowl.blood) |
 | **A spider, a crab**, anything on six legs or more | `rig` with `learned` | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
@@ -159,12 +159,47 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 
 ## Movement
 
-1. **Clips of another figure** first: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
-2. **Motion capture** when a walk must have weight.
-3. **[Words](poses.md)** for gestures, sitting, bowing, pointing: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip, also for animals.
+1. **[A sentence](#a-movement-from-a-sentence)** for a person, when you have a graphics card: "A tired person slowly sits down on the ground". It moves like a real one, and you need no set of clips.
+2. **Clips of another figure** without a card, or for the style of a toy: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
+3. **[Poses in words](poses.md)** when a hand must be at an exact place, when fingers matter, and for animals: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
 4. **`scene.prowl`** for everything on four and more legs.
 
 **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
+
+### A movement from a sentence
+
+```sh
+sh tools/models/models.sh get moves               # once, 9 GB, no account
+sh tools/models/models.sh make moves.txt made
+tools/bit add made/sit.glb --onto mole
+```
+
+```
+# moves.txt: say | name | round or once | seconds, try | the sentence
+say | walk | round | 5   | A person walks forward, relaxed.
+say | sit  | once  | 5   | A tired person slowly sits down on the ground.
+say | hit  | once  | 3 2 | A person throws a strong punch with the right fist.
+```
+
+![The mole sits down, sneaks, walks wearily, punches, cheers and dances, each from one sentence](pictures/mime.png)
+
+Each line takes about 15 seconds. `round` cuts out one step that goes on for ever, `once` keeps the whole movement. [mime](../examples/mime/mime.blood) plays ten of them.
+
+- **Begin with "A person"**, then say what the body does and how: slowly, tired, with the right hand. One thing in each sentence.
+- **Not right? Another try**: the second number after the seconds, `3 2`, gives another movement for the same words. Then change the words.
+- **Look at the hands.** Fingers hardly move, so a punch comes with an open hand. The hand also knows nothing of your figure: with a big nose or belly it goes through. [Poses in words](poses.md) can close the fist and put the hand at the right place.
+- **Persons only.** On an animal it does not work.
+
+<details>
+<summary>What runs there, and how good it is</summary>
+
+- [Kimodo](https://github.com/nv-tlabs/kimodo) by NVIDIA learned from many hours of recorded people. Its licence lets you use what it makes, also in a game that is sold.
+- It reads sentences with a large language model that needs an account and about 17 GB on the card. We take [a small reader](https://huggingface.co/ubaada/kimodo-qwen3-0.6b-adapter) in its place, which learned to give the same answers. Together they need less than 3 GB, and no account.
+- We tried 13 sentences: walk, sneak, limp, a weary walk, stand, sit down, punch, shrug, cheer, drink, search, salute, dance. All did what the sentence said, most at the first try. The shrug was very small.
+- The feet stay on the ground, and the weight is right. Our poses in words and a small language model failed at the punch and the shrug.
+- It can also go through poses that you give it. We have not tried that.
+
+</details>
 
 ### From one clip to the next
 
@@ -189,10 +224,21 @@ app.scene.plant(hero, me.space)                     // a foot that stands does n
 | **[Key poses in words](poses.md)**: `bow.poses`, a few lines that an agent writes, looks at and corrects, as in [GenRA](https://arxiv.org/abs/2612.31658) | Any skeleton, at once, no other program, no card. The feet stay where they stand. Our fox sits down by eight lines | Good for what stands. Walking and fighting look stiff |
 | **A script** in Blender: [show.py](../examples/limber/make/show.py) | Each finger alone | More work than words |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
-| **From words**: models such as [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired man sits down" | We have not tried it. It needs an account for one of its parts |
-| **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves | Shapes without limbs | Not tried: our jellyfish needed ten lines of code. No limb to hold a thing or to stand on a step |
+| **[A sentence](#a-movement-from-a-sentence)**: the `say` lines, with [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired person sits down", 15 seconds later it does. Weight and feet are right, walks too | Needs a graphics card. Persons only, fingers hardly move, and it does not know how thick your figure is |
+| **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves, from a sentence | No bones needed, 3 to 15 seconds, any shape. The wings of a dragon flapped well | Not for a game yet, see below |
 
-One round of a walk from a recording, as BVH or FBX:
+**Without bones, tried.** We gave the spider, the fox and the jellyfish to AnimateAnyMesh, with several sentences and three tries each:
+
+![The spider stands up in place of walking, the tail of the fox crumples, an arm of the jellyfish tears](pictures/anymesh.png)
+
+- "Walking" never became a walk: the spider stood up, the fox only moved its tail.
+- Thin parts crumple or tear: a tail, an arm.
+- It makes 16 pictures of the movement, which do not go round, and it stores each corner of each one. No bone can hold a thing or stand on a step.
+- Meshes with more than about 4,000 corners hardly moved.
+
+Bones, `scene.prowl` and [ten lines of code](#without-legs) are better for all three.
+
+One round of a walk from a recording, as BVH or FBX. With `--once` it keeps the whole take:
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P tools/models/walked.py -- 35_01.bvh walk.glb --name Walk

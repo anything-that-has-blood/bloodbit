@@ -124,7 +124,6 @@ Games need no code for it, and bots can test it with lost and late messages. [Ph
 `tools/bit make "a rusty robot, 1.8 m" --onto hero` asks a service or a local model, then does what agents fail at: size, front, ground, triangles, limbs, clips, body, and
 four pictures in the light of the game. One file holds the style of the game (colours, roughness, detail), and each new thing is measured against it.
 
-- Movement from words: [Kimodo](https://huggingface.co/nvidia/Kimodo-SOMA-SEED-v1.1) has open weights with a licence for commercial use, and Unreal 5.9 uses it too. It needs "clips on any skeleton" (#22).
 - A real place as a level: [Gaussian splats](https://www.cgchannel.com/2026/02/3d-gaussian-splats-are-being-added-to-the-gltf-standard/) come to glTF, and Unreal 5.9 reads them. They need a plain mesh for bodies and do not take the light of the game.
 - Services cost money and need a key. The credits must say what was generated, because [Steam asks for it](https://ai-game.dev/blog/steam-ai-generated-content-disclosure).
 
