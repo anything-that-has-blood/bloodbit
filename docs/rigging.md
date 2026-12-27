@@ -76,8 +76,9 @@ The bones are half of it. Stiff or borrowed movement makes a good rig look poor.
 
 | Way | For | Against |
 | --- | --- | --- |
-| **[Clips of another figure](assets.md#clips-for-another-skeleton)**: `tools/bit add knight.glb --onto mole` | At once, many free sets, one style | Made for another body. Toy figures walk like toys, and most have no fingers |
+| **[Clips of another figure](assets.md#clips-for-another-skeleton)**: `tools/bit add knight.glb --onto mole` | At once, many free sets, one style | Made for another body. Toy figures walk like toys. When a clip has no fingers, the hands get a calm pose |
 | **Motion capture**: a real person walked | Weight, hips and shoulders are right. The [collection of Carnegie Mellon](http://mocap.cs.cmu.edu) has thousands of takes, free also for games that are sold, but not to be sold as data | A take has a beginning and an end, and no fingers. `walked.py` cuts one round out of it |
+| **A calm stand**: `tools/models/standing.py` | Arms and hands hang, it breathes. A toy figure holds its arms far away from its body, and a person with that clip looks tense | One pose for everybody; it needs fingers |
 | **A script**: [show.py](../examples/limber/make/show.py) | Exact, small, easy to change. The best way for hands and gestures | Walking and fighting look stiff |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
 | **From words**: models such as [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired man sits down" | We have not tried it. It needs an account for one of its parts |
