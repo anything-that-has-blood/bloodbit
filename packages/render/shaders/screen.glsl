@@ -24,6 +24,7 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     vec4 screen_contact;
     // Reach in metres, frame number reuse of the last bounce, 0 for screen space, 1 for temporal rays, 2 to share.
     vec4 screen_bounce;
+    vec4 screen_kernel;
 };
 
 #ifdef LARGE

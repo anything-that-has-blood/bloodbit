@@ -7,10 +7,29 @@ layout(location = 0) out vec4 painted;
 
 const float HALF_TURN = 3.14159265;
 const int SLICES = 3;
-const int STEPS = 5;
 
 vec3 place_at(ivec2 pixel) { return screen_place((vec2(pixel) + 0.5) / screen_size.xy, texelFetch(depths, pixel, 0).r); }
 
+float hemisphere(vec3 place, vec3 normal, float turn) {
+    vec3 side = normalize(cross(abs(normal.y) > 0.9 ? vec3(1,0,0) : vec3(0,1,0), normal));
+    vec3 up = cross(normal, side);
+    float dark = 0.0;
+    for (int i = 0; i < int(screen_kernel.x); i++) {
+        float r = (float(i) + 0.5) / screen_kernel.x;
+        float angle = float(i) * 2.39996323 + turn * 6.2831853;
+        vec3 way = sqrt(r) * (cos(angle) * side + sin(angle) * up) + sqrt(1.0 - r) * normal;
+        float radius = 0.08 + 0.92 * fract(float(i) * 0.75487766 + turn);
+        vec3 sample_at = place + way * (screen_occlusion.x * radius);
+        vec4 clip = screen_projection * vec4(sample_at, 1.0);
+        if (clip.w <= 0.0) continue;
+        vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+        if (any(lessThan(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) continue;
+        vec3 hit = place_at(ivec2(uv * screen_size.xy));
+        if (hit.z > sample_at.z + 0.005 && dot(hit - place, normal) > 0.005)
+            dark += 1.0 - smoothstep(screen_occlusion.x * 0.5, screen_occlusion.x, length(hit - place));
+    }
+    return 1.0 - dark / screen_kernel.x;
+}
 void main() {
     ivec2 last = ivec2(screen_size.xy) - 1;
     ivec2 pixel = min(ivec2(gl_FragCoord.xy) * 2, last);
@@ -27,6 +46,8 @@ void main() {
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
     float turn = float((((cell.x + cell.y) & 3) << 2) + (cell.x & 3)) / 16.0;
     float push_ = float((cell.y - cell.x) & 3) / 4.0;
+    if (screen_kernel.y > 0.5) { painted = vec4(hemisphere(place, normal, turn)); return; }
+    int steps = max(1, int(screen_kernel.x + 3.0) / 6);
     float light = 0.0;
     for (int slice = 0; slice < SLICES; slice++) {
         float angle = (float(slice) + turn) * HALF_TURN / float(SLICES);
@@ -42,8 +63,8 @@ void main() {
         for (int side = 0; side < 2; side++) {
             float highest = cos(tilt + (side == 0 ? -0.5 : 0.5) * HALF_TURN);
             float lowest = highest;
-            for (int i = 0; i < STEPS; i++) {
-                float part = (float(i) + push_) / float(STEPS);
+            for (int i = 0; i < steps; i++) {
+                float part = (float(i) + push_) / float(steps);
                 ivec2 there = clamp(pixel + ivec2(round(way * (side == 0 ? -1.0 : 1.0) * (part * part * reach + 1.5))), ivec2(0), last);
                 vec3 to = place_at(there) - place;
                 float away = length(to);

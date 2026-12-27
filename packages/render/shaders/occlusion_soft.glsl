@@ -8,6 +8,7 @@ float away(ivec2 pixel) { return -screen_place(vec2(0.5), texelFetch(depths, min
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if (screen_kernel.z < 0.5) { painted = texelFetch(dark, pixel, 0); return; }
     ivec2 last = textureSize(dark, 0) - 1;
     float here = away(pixel);
     // What is a slope and not an edge.

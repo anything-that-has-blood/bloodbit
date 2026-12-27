@@ -52,6 +52,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects
+- **[corners](https://anything-that-has-blood.github.io/bloodbit/corners/)** Compare GTAO and hemisphere SSAO on a pile of blocks. ([code](../examples/corners/corners.blood))
 - **[shafts](https://anything-that-has-blood.github.io/bloodbit/shafts/)** Slats cast shadows in local fog lit by sunlight and spotlights. ([code](../examples/shafts/shafts.blood))
 - **[flashlight](https://anything-that-has-blood.github.io/bloodbit/flashlight/)** A moving spotlight can bounce once from a coloured wall. ([code](../examples/flashlight/flashlight.blood))
 

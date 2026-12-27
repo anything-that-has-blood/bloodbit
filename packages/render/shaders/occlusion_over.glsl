@@ -8,10 +8,14 @@ layout(location = 0) out vec4 painted;
 float away(ivec2 pixel) { return -screen_place(vec2(0.5), texelFetch(depths, pixel, 0).r).z; }
 
 void main() {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec2 position = gl_FragCoord.xy;
+#ifdef ALONE
+    position *= screen_size.xy / screen_size.zw;
+#endif
+    ivec2 pixel = ivec2(position);
     if (texelFetch(depths, pixel, 0).r <= 0.0) { painted = vec4(1.0); return; }
     float here = away(pixel);
-    vec2 at = gl_FragCoord.xy * 0.5 - 0.5;
+    vec2 at = position * 0.5 - 0.5;
     ivec2 first = ivec2(floor(at));
     vec2 part = at - vec2(first);
     ivec2 last = textureSize(dark, 0) - 1;
@@ -24,7 +28,11 @@ void main() {
         sum += texelFetch(dark, there, 0).r * weight;
         weights += weight;
     }
-    float open = pow(sum / weights, screen_occlusion.y);
+    float open = screen_occlusion.y > 0.0 ? pow(sum / weights, screen_occlusion.y) : 1.0;
+#ifdef ALONE
+    painted = vec4(vec3(open), 1.0);
+#else
     painted = vec4(vec3(1.0 - (1.0 - open) * texelFetch(lights, pixel, 0).a), 1.0);
+#endif
 }
 #endif
