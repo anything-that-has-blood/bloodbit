@@ -253,6 +253,12 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
         vec3 way = lamp.xyz;
         float reach = 1e20, fall = 1.0;
         if (colour.w >= 0.0) {
+            if (cone.w < -2.0) {
+                vec3 across = normalize(cross(cone.xyz, abs(cone.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0)));
+                float radius = (-2.0 - cone.w) * sqrt(random_value());
+                float angle = 6.2831853 * random_value();
+                way += radius * (cos(angle) * across + sin(angle) * cross(cone.xyz, across));
+            }
             way -= point;
             reach = length(way);
             if (reach >= colour.w || reach <= 0.0001) continue;
@@ -260,7 +266,9 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
             float ratio = reach / colour.w;
             float fade = 1.0 - ratio * ratio * ratio * ratio;
             fall = fade * fade / max(reach * reach, 0.0001);
-            if (dot(-way, cone.xyz) < cone.w) continue;
+            // The inverse area of a fixed-power emitter cancels the uniform area PDF.
+            if (cone.w < -2.0) fall *= max(0.0, dot(-way, cone.xyz));
+            else if (dot(-way, cone.xyz) < cone.w) continue;
         }
         vec3 value = colour.rgb * thrown(coat, n, eye, way) * fall;
         float weight = dot(value, vec3(0.2126, 0.7152, 0.0722));
