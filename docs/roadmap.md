@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fog, near and high, with the glow of the sun and its beams | `Fog`, `FogExp2` | `Scene.fog`, `Fog.beams` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Local reflection probes with box projection, roughness filtering and blending at doorways ([#138](https://github.com/anything-that-has-blood/bloodbit/issues/138)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [gallery](../examples/gallery/gallery.blood), `Scene.probes` |
+| Refracted caustics on diffuse surfaces and in fog ([#148](https://github.com/anything-that-has-blood/bloodbit/issues/148)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [focuslight](../examples/focuslight/focuslight.blood) |
 | Multiple scattering for direct and environment GGX lighting ([#146](https://github.com/anything-that-has-blood/bloodbit/issues/146)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [furnace](../examples/furnace/furnace.blood) |
 | Energy-normalized lens glare and conventional bloom ([#145](https://github.com/anything-that-has-blood/bloodbit/issues/145)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [glare](../examples/glare/glare.blood) |
 | Analytic ellipsoids, capped cylinders, boxes and two-shape CSG ([#144](https://github.com/anything-that-has-blood/bloodbit/issues/144)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [bore](../examples/bore/bore.blood) |
@@ -363,6 +364,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
+- **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
 - **Multiple scattering** changes the balance of sky light and shiny ore. Check Tarn’s material values before enabling it there.
 - **Lens glare** dims the source as it spreads. Keep the existing bloom on Tarn’s small glowing blocks until the cave lighting is retuned.
 - **Analytic solids** give exact curved edges on small assemblies. Tarn already cuts its terrain into editable triangle meshes.
@@ -457,7 +459,6 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 Use the same room and camera for each comparison. Measure time on the card and memory on Vulkan and WebGPU. Where a feature needs ray queries, show the cheaper path too.
 
 - [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — sky and distant clouds [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105).
-- [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) — in the path tracer, follow caustics through glass and water [#148](https://github.com/anything-that-has-blood/bloodbit/issues/148).
 
 ### Sharp and smooth
 

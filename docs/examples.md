@@ -52,6 +52,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects
+- **[focuslight](https://anything-that-has-blood.github.io/bloodbit/focuslight/)** Trace a spotlight through moving glass or waves and gather its light on a floor and in fog. ([code](../examples/focuslight/focuslight.blood))
 - **[furnace](https://anything-that-has-blood.github.io/bloodbit/furnace/)** Return light lost between rough facets and check white metal and paint in a white furnace. ([code](../examples/furnace/furnace.blood))
 - **[glare](https://anything-that-has-blood.github.io/bloodbit/glare/)** Compare a lens scattering profile with bloom at different exposures and spreads. ([code](../examples/glare/glare.blood))
 - **[bore](https://anything-that-has-blood.github.io/bloodbit/bore/)** Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. ([code](../examples/bore/bore.blood))

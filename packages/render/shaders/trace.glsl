@@ -259,13 +259,14 @@ Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
     return best;
 }
 
-float visibility(vec3 start, vec3 way, float limit) {
+float transmission(vec3 start, vec3 way, float limit, bool focused) {
     if (cast_ray(start, way, limit, DARK).copy >= 0) return 0.0;
     float open = 1.0;
     if (rows[3].w == 0.0) return open;
     for (int i = 0; i < 16; ++i) {
         Hit hit = cast_ray(start, way, limit, CLEAR);
         if (hit.copy < 0) break;
+        if (focused && (int(rows[COPIES + COPY * hit.copy + 9].w) & GLASSY) != 0) return 0.0;
         open *= 1.0 - cover(hit);
         if (open <= 0.0) return 0.0;
         start += way * (hit.distance + 0.0002);
@@ -273,6 +274,8 @@ float visibility(vec3 start, vec3 way, float limit) {
     }
     return open;
 }
+
+float visibility(vec3 start, vec3 way, float limit) { return transmission(start, way, limit, false); }
 
 vec2 folded(vec3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -324,7 +327,7 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     // Keep one weighted light and trace one shadow ray, even for hundreds of lamps.
     vec3 chosen = vec3(0.0), direction = vec3(0.0);
     float total = 0.0, distance = 0.0, target = 0.0;
-    bool shadow = false;
+    bool shadow = false, focused = false;
     int tries = min(8, count);
     for (int i = 0; i < tries; ++i) {
         int at = 8 + 3 * (count <= 8 ? i : int(random_value() * float(count)));
@@ -359,10 +362,11 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
             direction = way;
             distance = reach;
             shadow = lamp.w > 0.0;
+            focused = lamp.w > 1.0;
         }
     }
     if (target > 0.0) {
-        float open = shadow ? visibility(point, direction, distance) : 1.0;
+        float open = shadow ? transmission(point, direction, distance, focused) : 1.0;
         light_here += chosen * (open * total / target * float(count) / float(tries)) * exp(-medium(point, direction, distance).y);
     }
     return light_here;
@@ -469,6 +473,55 @@ Surface hit_surface(Hit hit, vec3 way, float width, out vec3 face, out bool insi
 }
 
 #ifndef HYBRID
+float reflection(float index, float cosine) {
+    float r = (index - 1.0) / (index + 1.0);
+    return mix(r*r, 1.0, pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0));
+}
+
+// Launch paths uniformly over the cone. Gather the same flux on a tangent plane or along a beam in air.
+vec3 caustic(int lamp, vec3 receiver, vec3 normal, bool air) {
+    vec3 sum = vec3(0.0);
+    vec4 source = rows[lamp], colour = rows[lamp+1], cone = rows[lamp+2];
+    float radius = source.w - 1.0;
+    vec3 side = normalize(cross(cone.xyz, abs(cone.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0)));
+    const int samples = 4;
+    for (int i = 0; i < samples; ++i) {
+        float z = 1.0 - (1.0 - cone.w) * (float(i) + random_value()) / float(samples);
+        float angle = 6.2831853 * random_value();
+        vec3 way = z * cone.xyz + sqrt(max(0.0, 1.0 - z*z)) * (cos(angle) * side + sin(angle) * cross(cone.xyz, side));
+        vec3 start = source.xyz, flux = colour.rgb;
+        float left = colour.w;
+        for (int leg = 0; leg < 3; ++leg) {
+            Hit hit = cast_ray(start, way, left, DARK | CLEAR);
+            if (leg > 0) {
+                vec3 delta = receiver - start;
+                float slope = dot(normal, way);
+                float t = air ? dot(delta, way) : (slope < -0.0001 ? dot(delta, normal) / slope : -1.0);
+                if (t > 0.0 && t <= hit.distance + 0.001) {
+                    vec3 offset = delta - way * t;
+                    float kernel = max(0.0, 1.0 - dot(offset, offset) / (radius * radius));
+                    float fall = 1.0 - pow(clamp((colour.w - left + t) / colour.w, 0.0, 1.0), 4.0);
+                    sum += flux * (kernel * fall * fall * exp(-medium(start, way, t).y));
+                }
+            }
+            if (hit.copy < 0 || leg == 2) break;
+            int at = COPIES + hit.copy * COPY;
+            if ((int(rows[at+9].w) & GLASSY) == 0) break;
+            vec3 face;
+            bool inside;
+            Surface glass = hit_surface(hit, way, 0.0, face, inside);
+            float index = abs(rows[at+9].y);
+            vec3 bent = refract(way, glass.normal, inside ? index : 1.0 / index);
+            if (dot(bent,bent) < 0.5) break;
+            flux *= mix(vec3(1.0), glass.paint, glass.alpha) * (1.0 - reflection(index, -dot(way, glass.normal))) * exp(-medium(start, way, hit.distance).y);
+            start += way * hit.distance - face * 0.0003;
+            left -= hit.distance;
+            way = bent;
+        }
+    }
+    return sum * (4.0 * (1.0 - cone.w) / (float(samples) * radius * radius));
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float frames = rows[0].w;
@@ -485,6 +538,7 @@ void main() {
     float width = length(beside - near), spread = perspective ? length(normalize(beside) - view_ray) : 0.0;
     vec3 energy = vec3(1.0), result = vec3(0.0);
     bool background = true, met = false;
+    int focused = int(rows[10 + 3 * int(rows[0].z)].w);
     int holes = 0;
     // The first choice between two ways: even over the neighbours and over the pictures, so it needs few of them.
     float choice = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + mod(frames, 1024.0) * 0.61803399);
@@ -500,6 +554,7 @@ void main() {
             float depth = -log(1.0 - random_value() * (1.0 - through));
             vec3 sample_at = origin + way * (span.x + depth / fog.w);
             result += energy * (1.0 - through) * direct_light(sample_at, way, -way, Coat(fog.rgb, vec3(0.0), -1.0));
+            if (focused > 0 && bounce == 0) result += energy * (1.0 - through) * fog.rgb * caustic(focused, sample_at, way, true) / 12.5663706;
             energy *= through;
         }
         if (hit.copy < 0) {
@@ -554,11 +609,16 @@ void main() {
         origin = point + face * bias;
         vec3 eye = -way;
         bool glass = (kind & GLASSY) != 0 && here.alpha < 1.0;
-        if (glass) { coat.matt = vec3(0.0); coat.base = vec3(0.04); }
+        float index = abs(rows[at+9].y);
+        if (glass) { coat.matt = vec3(0.0); coat.base = vec3(reflection(index, 1.0)); }
+        if (focused > 0 && !glass && matt > 0.0) {
+            result += energy * coat.matt * (1.0 - coat.base) * caustic(focused, point, normal, false);
+            focused = 0;
+        }
         if (!glass || !inside) result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat));
         if (glass) {
-            vec3 transmitted = refract(way, normal, inside ? 1.5 : 1.0 / 1.5);
-            float fresnel = 0.04 + 0.96 * pow(max(1.0 + dot(way, normal), 0.0), 5.0);
+            vec3 transmitted = refract(way, normal, inside ? index : 1.0 / index);
+            float fresnel = reflection(index, -dot(way, normal));
             if (dot(transmitted, transmitted) < 0.5 || choice < fresnel) {
                 way = reflect(way, normal);
             } else {
