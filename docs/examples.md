@@ -52,6 +52,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects
+- **[dust](https://anything-that-has-blood.github.io/bloodbit/dust/)** Trace absorption and single scattering through slats in a dusty room. ([code](../examples/dust/dust.blood))
 - **[plush](https://anything-that-has-blood.github.io/bloodbit/plush/)** Grow a windblown coat on a moving mesh and thin it at a distance. ([code](../examples/plush/plush.blood))
 - **[corners](https://anything-that-has-blood.github.io/bloodbit/corners/)** Compare GTAO and hemisphere SSAO on a pile of blocks. ([code](../examples/corners/corners.blood))
 - **[shafts](https://anything-that-has-blood.github.io/bloodbit/shafts/)** Slats cast shadows in local fog lit by sunlight and spotlights. ([code](../examples/shafts/shafts.blood))

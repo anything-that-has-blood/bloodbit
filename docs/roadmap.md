@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fog, near and high, with the glow of the sun and its beams | `Fog`, `FogExp2` | `Scene.fog`, `Fog.beams` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Local reflection probes with box projection, roughness filtering and blending at doorways ([#138](https://github.com/anything-that-has-blood/bloodbit/issues/138)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [gallery](../examples/gallery/gallery.blood), `Scene.probes` |
+| Path traced fog with shadow rays and absorption ([#143](https://github.com/anything-that-has-blood/bloodbit/issues/143)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [dust](../examples/dust/dust.blood) |
 | Instanced shell fur with wind and adjustable layers ([#142](https://github.com/anything-that-has-blood/bloodbit/issues/142)) | [Shell fur](https://threejsdemos.com/demos/shaders/fur) | [plush](../examples/plush/plush.blood) |
 | Hemisphere SSAO, GTAO and an occlusion-only view ([#141](https://github.com/anything-that-has-blood/bloodbit/issues/141)) | [SSAO](https://threejsdemos.com/demos/rendering/ssao) | [corners](../examples/corners/corners.blood) |
 | Shadowed sun and spotlight beams in bounded fog ([#140](https://github.com/anything-that-has-blood/bloodbit/issues/140)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra), [Path tracing](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [shafts](../examples/shafts/shafts.blood) |
@@ -358,6 +359,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
+- **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Individual strands stay in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.
@@ -448,7 +450,7 @@ Use the same room and camera for each comparison. Measure time on the card and m
 
 - [Kajiya](https://github.com/EmbarkStudios/kajiya) — check how much light rough metals return with multiple scattering in GGX [#146](https://github.com/anything-that-has-blood/bloodbit/issues/146). Compare lens glare with bloom around a small lamp [#145](https://github.com/anything-that-has-blood/bloodbit/issues/145).
 - [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) — sky and distant clouds [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105).
-- [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) — in the path tracer, sample area lights [#149](https://github.com/anything-that-has-blood/bloodbit/issues/149), scatter light in fog [#143](https://github.com/anything-that-has-blood/bloodbit/issues/143) and follow caustics through glass and water [#148](https://github.com/anything-that-has-blood/bloodbit/issues/148).
+- [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) — in the path tracer, sample area lights [#149](https://github.com/anything-that-has-blood/bloodbit/issues/149) and follow caustics through glass and water [#148](https://github.com/anything-that-has-blood/bloodbit/issues/148).
   - Intersect rays directly with analytic shapes and their unions, intersections and cuts (CSG) [#144](https://github.com/anything-that-has-blood/bloodbit/issues/144). Test the inside of a hole as well as the outside.
 
 ### Sharp and smooth

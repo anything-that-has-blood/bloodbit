@@ -211,6 +211,7 @@ vec3 shine_from(vec3 base, float to_half) { return base + (1.0 - base) * pow(cla
 
 // The part of the light from `way` that goes to the eye.
 vec3 thrown(Coat coat, vec3 n, vec3 eye, vec3 way) {
+    if (coat.rough < 0.0) return coat.matt * (1.0 / 12.5663706);
     float to_light = dot(n, way);
     if (to_light <= 0.0) return vec3(0.0);
     vec3 half_way = normalize(way + eye);
@@ -219,10 +220,26 @@ vec3 thrown(Coat coat, vec3 n, vec3 eye, vec3 way) {
     return (coat.matt * (1.0 - shine) + shine * (3.141592654 * mirrors)) * to_light;
 }
 
+// Entry and optical depth through a homogeneous box, or the whole view for unbounded fog.
+vec2 medium(vec3 start, vec3 way, float limit) {
+    int at = 8 + 3 * int(rows[0].z);
+    float density = rows[at].w;
+    if (density <= 0.0) return vec2(0.0);
+    vec3 extent = rows[at+2].xyz;
+    if (any(lessThanEqual(extent, vec3(0.0)))) return vec2(0.0, density * min(limit, rows[7].y));
+    vec3 centre = rows[at+1].xyz - start;
+    vec3 safe = mix(way, vec3(1e-12), lessThan(abs(way), vec3(1e-12)));
+    vec3 a = (centre - extent) / safe, b = (centre + extent) / safe;
+    vec3 lo = min(a, b), hi = max(a, b);
+    float enter = max(0.0, max(lo.x, max(lo.y, lo.z)));
+    float leave = min(limit, min(hi.x, min(hi.y, hi.z)));
+    return vec2(enter, density * max(0.0, leave - enter));
+}
+
 vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     vec3 light_here = vec3(0.0);
     vec3 sun = rows[2].rgb * thrown(coat, n, eye, rows[1].xyz);
-    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * (rows[1].w > 0.0 ? visibility(point, rows[1].xyz, 1e20) : 1.0);
+    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(point, rows[1].xyz, 1e20) : 1.0);
     int count = int(rows[0].z);
     if (count == 0) return light_here;
     // Keep one weighted light and trace one shadow ray, even for hundreds of lamps.
@@ -259,7 +276,7 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     }
     if (target > 0.0) {
         float open = shadow ? visibility(point, direction, distance) : 1.0;
-        light_here += chosen * (open * total / target * float(count) / float(tries));
+        light_here += chosen * (open * total / target * float(count) / float(tries)) * exp(-medium(point, direction, distance).y);
     }
     return light_here;
 }
@@ -383,6 +400,15 @@ void main() {
     surface = vec4(1.0);
     for (int bounce = 0; bounce < 6; ++bounce) {
         Hit hit = cast_ray(origin, way, limit, SEEN);
+        vec2 span = medium(origin, way, hit.distance);
+        if (span.y > 0.0) {
+            vec4 fog = rows[8 + 3 * int(rows[0].z)];
+            float through = exp(-span.y);
+            float depth = -log(1.0 - random_value() * (1.0 - through));
+            vec3 sample_at = origin + way * (span.x + depth / fog.w);
+            result += energy * (1.0 - through) * direct_light(sample_at, way, -way, Coat(fog.rgb, vec3(0.0), -1.0));
+            energy *= through;
+        }
         if (hit.copy < 0) {
             if (background || rows[4].w > 0.0) result += energy * sky(way, spread < 0.05, background);
             break;
