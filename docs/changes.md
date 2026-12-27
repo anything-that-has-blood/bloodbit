@@ -9,7 +9,9 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
-- **[siege](../examples/siege/siege.blood)**, a first-person shooter against a million zombies: it shows what all threads, `scene.repaint` and shaders do together, under ray traced light from a clouded sky.
+- **[siege](../examples/siege/siege.blood)**, a first-person shooter against a million zombies: it shows what all threads, `scene.repaint` and shaders do together, under ray traced light from a late sun.
+- A game with cases in the sandbox goes on between two calls of `tools/bit`. Before, each call played its whole tape again, because the sandbox writes `judged.txt`.
+- `tools/bit credits` names a pack once, also when many of its models are in the game.
 - The end of a level also takes away what `app.lay` showed in it. Before, the copies stayed in the picture of the next level.
 - A type of a game with its own `impl std.Show` keeps its words in `tools/bit`, which no longer adds a second one. Use it where a type holds a hundred thousand numbers, so that the tools stay fast.
 - `tools/new.sh` gives a new game the newest commit of `main` and its version of Blood, not the last release. `BLOODBIT_VERSION=0.1.0 sh tools/new.sh ../my-game` takes a release.

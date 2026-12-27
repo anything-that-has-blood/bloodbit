@@ -5,7 +5,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 ## Games
 
 - **[temple](https://anything-that-has-blood.github.io/bloodbit/temple/)**: Forgotten Temple, a mech in scanned ruins fights more and more aliens, takes their gems and chooses a new weapon at each level ([code](../examples/temple/temple.blood))
-- **[siege](https://anything-that-has-blood.github.io/bloodbit/siege/)**: Last Square, a few zombies come first, and after some minutes a million run between towers to one player; the tree of skills goes from a baseball bat over five guns to a laser, and each fall pays for it ([code](../examples/siege/siege.blood))
+- **[siege](https://anything-that-has-blood.github.io/bloodbit/siege/)**: Last Square, twenty waves of zombies run down a boulevard of palms to one player, a few in the first one and a million in the last; the tree of skills goes from a baseball bat over five guns to a laser, and each fall pays for it ([code](../examples/siege/siege.blood))
 - **[mayor](https://anything-that-has-blood.github.io/bloodbit/mayor/)**: a city to build with streets, zones, power and schools; towers grow, cars drive, at night there is light in the windows, and meteors, earthquakes, tornados and fires break it ([code](../examples/mayor/mayor.blood))
 - **[ember](https://anything-that-has-blood.github.io/bloodbit/ember/)**: an old quarter where fire goes from house to house, walls fall in and a chimney falls on roofs ([code](../examples/ember/ember.blood))
 - **[ruckus](https://anything-that-has-blood.github.io/bloodbit/ruckus/)**: four fighters on floating roofs, for one to four players, also over a network; models on one computer made all pictures and sounds, in two sizes ([code](../examples/ruckus/ruckus.blood))
