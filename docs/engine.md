@@ -45,7 +45,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
   documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
 - `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
-- `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.
+- `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
 - [The loop](games.md#the-loop): `tools/bit` to see, test and measure an example.
 
 ## Rules

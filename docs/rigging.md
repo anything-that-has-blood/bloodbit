@@ -208,7 +208,7 @@ say | sit  | once  | 5   | A tired person slowly sits down on the ground.
 say | hit  | once  | 3 2 | A person throws a strong punch with the right fist.
 ```
 
-![The mole sits down, sneaks, walks wearily, punches, cheers and dances, each from one sentence](pictures/mime.png)
+![The mole sits down, sneaks, walks wearily, punches, cheers and dances, each from one sentence](pictures/mime-acts.png)
 
 Each line takes about 15 seconds. `round` cuts out one step that goes on for ever, `once` keeps the whole movement. [mime](../examples/mime/mime.blood) plays twelve of them.
 
