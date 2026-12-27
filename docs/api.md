@@ -91,6 +91,14 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   Set `app.scene.spatial_reuse = false` for temporal reuse alone. `app.scene.filter_light = false` skips history. Moving geometry and lighting changes restart accumulation, so expect more grain in motion.
   WebGPU, cards without ray queries and scenes above the ray limits below keep the screen-space bounce. Full path tracing takes precedence.
   In [bounce](../examples/bounce/bounce.blood), press **1** for temporal reuse, **2** for [neighbour sharing](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/queries/bounce.png), **3** for path tracing and **4** for screen space. Space moves past the divider.
+- With `app.scene.indirect` above zero, set `app.scene.irradiance_cache = 4096` for several diffuse bounces on Vulkan with ray queries. This also enables diffuse rays.
+  The final gather traces the first bounce for detail. At each hit it checks for a visible sample on the same side of the surface in a half-metre world cell.
+  Each occupied slot gathers four rays per frame, including light stored on the last frame. Camera movement keeps the grid. Geometry, lighting or reach changes restart it. With `app.scene.filter_light = false` only the current frame contributes.
+  Zero disables the cache. Positive requests up to 4,096 use 4,096 slots, larger requests use 16,384. More slots reduce collisions. A missing sample contributes no extra light.
+  To keep one bounce, set the cache to zero and `app.scene.diffuse_rays = true`. Without ray queries the screen-space fallback only sees surfaces in the picture.
+  In [room](../examples/room/room.blood), compare **1** (one bounce), **2** ([4,096 slots](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/queries/room.png)), **3** (16,384), **4** (path tracing) and **5** (screen space). **M** moves the camera, **Space** closes the door and **L** switches the lamp.
+  At 960×540 on an RTX 3070 over 2,000 frames, the four cache passes averaged 0.052 ms with 384 KiB of textures and 0.065 ms with 1.5 MiB.
+  The whole frame on the card took 0.668 and 0.671 ms respectively, against 0.583 ms for one bounce. These figures apply to this room.
 - For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
   `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
   Move them in place so their indices stay the same. Clear the list to remove the passes. They add diffuse light to opaque surfaces. Shadows use the depth in the picture,

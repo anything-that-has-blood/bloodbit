@@ -17,6 +17,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `scene.indirect` sets how many metres light can bounce from visible walls on Vulkan and WebGPU. [Bleed](../examples/bleed/bleed.blood) shows the floor taking their colour.
 - `scene.hybrid` adds soft sun shadows and rough reflections to raster materials on Vulkan cards with ray queries. [Hybrid](../examples/hybrid/hybrid.blood) also shows the fallback on the web.
 - `scene.diffuse_rays` lets light bounce from hidden walls on Vulkan cards with ray queries. [Bounce](../examples/bounce/bounce.blood) shows how ReSTIR GI shares rays across frames and neighbouring pixels.
+- `scene.irradiance_cache` keeps later bounces of light in a sparse grid on Vulkan cards with ray queries. [Room](../examples/room/room.blood) compares two budgets with one bounce and path tracing.
 - A shader that a game makes after its start works on the desktop, and a page does not have it. `tools/bit GAME` tells it at once and with `check shaders`, `app.scene.shader_later(text)` names it in `start`, and a page without it leaves the thing out and goes on. It stopped before.
 - `tools/bit browser mayor click 98 435 wait 3 look as hit` plays a page with the steps of `tools/bit GAME`, also with a gamepad and at the size of a phone.
 - Shaders take arrays of numbers: `uniform vec4 places[8];`, given flat with `scene.give(material, "places", numbers)`. `ivec4` and `mat4` work too, and other types say what to do.

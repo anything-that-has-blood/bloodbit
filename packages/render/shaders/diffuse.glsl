@@ -5,6 +5,10 @@ layout(set = 0, binding = 9) uniform texture2D motions;
 layout(set = 0, binding = 10) uniform texture2D points;
 layout(set = 0, binding = 11) uniform texture2D lights;
 layout(set = 0, binding = 12) uniform texture2D guides;
+#ifdef CACHE
+layout(set = 0, binding = 13) uniform texture2D probes;
+layout(set = 0, binding = 14) uniform texture2D irradiance;
+#endif
 // Hit and sample count, incident radiance and weight, receiver normal, solid angle per unit area and depth.
 layout(location = 0) out vec4 point;
 layout(location = 1) out vec4 light;
@@ -48,6 +52,9 @@ void gather(inout Reservoir r, vec3 start, vec3 n) {
         Coat coat = Coat(here.paint * (1.0 - here.metal), vec3(0.0), 1.0);
         value += direct_light(place + face * max(0.0003, 0.000002 * length(place)), here.normal, -way, coat);
         value += rows[3].rgb * coat.matt * here.open;
+#ifdef CACHE
+        value += cached_light(probes, irradiance, place, here.normal) * coat.matt * here.open;
+#endif
     }
     value = min(value * here.alpha, vec3(12.0));
     float geometry = dot(face, -way) / max(0.0001, hit.distance * hit.distance);
