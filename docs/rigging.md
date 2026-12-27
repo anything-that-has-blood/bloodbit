@@ -38,18 +38,41 @@ tools/bit add walk.glb --onto mole
 
 The palms of a figure from a picture look to the viewer, but clips expect them to look down. The tool turns them; `skinned.py --keep-palms` leaves them.
 
+## A face, hands and a coat
+
+A picture of a whole person leaves about 60 pixels for a hand. In our second figure, the [keeper](../examples/keeper/keeper.blood), that gave a hand with three fingers and a face with white blocks for eyebrows. A sharper mesh did not help. **Draw the hand and the head on their own**, each as large as the picture, and put them on:
+
+![An old woman in a long green coat walks, and the coat swings](pictures/keeper.png)
+
+| Script in `tools/models` | What it does |
+| --- | --- |
+| `handed.py` | One hand for both arms, the other side as its mirror image, in the tone of the face. The sleeve hides the joint |
+| `headed.py` | A new head in the size of the old one. A high collar hides the joint |
+| `skirted.py` | 24 bones for a coat, a skirt or a robe that hangs free of the legs. It finds the cloth, its open front and a slit by itself |
+| `lighter.py` | Fewer triangles and smaller pictures for the game, with the bones kept |
+
+[join.sh](../examples/keeper/make/join.sh) runs them in order, and each file tells its own options. In the game, one line lets the rows of bones swing together and keeps them out of the legs:
+
+```
+app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a", "coat3a", "coat4a"], open: true, heavy: 0.6, around: [("upper_leg.l", "lower_leg.l", 0.12), ("upper_leg.r", "lower_leg.r", 0.12)])
+```
+
+`rows` go round the body, here from the open front to the open front. Do not call `sway` for each row: then each one flies on its own and the coat tears. A coat like this has no small folds of its own, and it goes through things that nobody named. When coat and legs are grown together, `skirted.py` says so; then draw another picture with a coat that stands away from the legs.
+
+**How fine?** `1536` in a line `shape` makes buttons and laces of a whole person real, and fits on 8 GB when nothing else uses the card. A head alone needed more memory than that and was good at `1024`.
+
 ## Before the bones
 
 The picture decides here too, and a new picture costs seconds.
 
-- **Count the fingers.** Our first mole had six on one hand, and we saw it only when it waved. Enlarge both hands in the picture and count, and count again on the mesh.
+- **Count the fingers.** Our first mole had six on one hand, and we saw it only when it waved. Enlarge both hands in the picture and count, and count again on the mesh, from the front and from behind: of our four pictures of a hand alone, one was right.
 - **Ask for spread fingers**: "exactly five digits: one thumb and four thick fingers, spread apart with clear gaps". Fingers that touch become one lump, and no bones part them again.
 - **Arms halfway down, legs apart**, nothing in the hands. A long coat has no legs for the bones.
 - **Look at the back.** The model invents it, and sometimes adds a spike or a strap.
 
 ## Movements
 
-The bones are half of it. Stiff or borrowed movement makes a good rig look poor.
+The bones are half of it. Stiff or borrowed movement makes a good rig look poor. **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
 
 | Way | For | Against |
 | --- | --- | --- |
@@ -58,6 +81,8 @@ The bones are half of it. Stiff or borrowed movement makes a good rig look poor.
 | **A script**: [show.py](../examples/limber/make/show.py) | Exact, small, easy to change. The best way for hands and gestures | Walking and fighting look stiff |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
 | **From words**: models such as [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired man sits down" | We have not tried it. It needs an account for one of its parts |
+| **Key poses by an agent**, as in [GenRA](https://arxiv.org/abs/2612.31658): it reads the bones, writes a few poses, looks at pictures and corrects them | Any skeleton, words are enough | We used the idea by hand for `show.py`, not yet as a tool |
+| **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves | Shapes without limbs | Not tried. No limb to hold a thing or to stand on a step |
 
 One round of a walk from a recording, as BVH or FBX:
 

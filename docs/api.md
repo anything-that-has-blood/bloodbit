@@ -188,7 +188,8 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.move_by` or a walker (it turns nothing). `scene.stepped(hero)` is true when a foot comes to the ground. `scene.mark(hero, "Slice", "hit", 0.4)` in `start` names a moment, and
   `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.
 - Loose parts: `scene.sway(hero, "Cape1", clear: [("chest", 0.2)])` lets a limb and all that hangs on it swing, in each turn after the lines above. A `Sway` has `stiff`, `drag`, `heavy`,
-  `widest`, `wind`. A cape without bones gets them with `tools/bit add hero.glb --loose Cape`.
+  `widest`, `wind`, `clear` and `around` for whole limbs. A cape without bones gets them with `tools/bit add hero.glb --loose Cape`.
+- A coat, a skirt: `scene.drape(hero, ["coat1a", "coat2a", "coat3a"], around: [("thigh.l", "shin.l", 0.1)])` lets several rows of limbs swing together as one cloth, with the same `Sway`; `open: true` leaves the first and the last apart.
 - Faces: `scene.face(hero, "smile", 0.8, 0.3)` moves a shape of the model (shape key, morph target) softly over 0.3 seconds, on top of the clips; 0 takes it away. `scene.faces(hero)`
   has the names. A mouth that speaks sets it in every turn with 0 seconds.
 - A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`. `blast: place, hard: 6.0` throws the limbs away from an explosion, each with a push of its own.

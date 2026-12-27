@@ -1,0 +1,137 @@
+/// Cloth that hangs round a character on several rows of limbs: a coat, a skirt, a robe.
+namespace bloodbit
+
+const DRAWS: u32 = 4
+/// How near two rows may come, as a part of how far apart they hang.
+const FOLD: f32 = 0.5
+/// How far cloth falls in towards the body, as a part of its length from the top down.
+const INWARD: f32 = 0.12
+
+/// The first limb of each row and what hangs on it, with the ends of its limbs in the clip.
+struct Hem { limbs: Vec<Node>, strands: Vec<Strand>, goals: Vec<geo.Vec3>, outs: Vec<geo.Vec3>, root: geo.Vec3, longs: Vec<f32> }
+
+/// Lets rows of limbs swing together as one cloth: `scene.drape(hero, ["coat1a", "coat2a", "coat3a"], heavy: 0.6, around: [("thigh.l", "shin.l", 0.1)])`.
+/// `rows` are the first limbs in their order round the body. With `open: true`, the first and the last of them are not joined, as in an open coat or a cape.
+/// Call it in each turn, after `play`, `stride` and `reach`. `tools/models/skirted.py` gives a mesh such limbs.
+pub fn Scene.drape(mut me: Scene, node: Node, rows: [str], how: Sway = Sway {}) {
+    let puppet = me.figure(node, "drape") ?? return
+    let (balls, rods) = me.kept_out(node, how)
+    let hems: Vec<Hem> = []
+    for name in rows {
+        let first = me.find(node, name) ?? { me.trouble("no limb \"$name\" to drape"); return }
+        hems.push(me.hem(puppet, first))
+    }
+    let middle = geo.Vec3.ZERO
+    for hem in hems { middle = middle.add(hem.root.over(hems.len().to_f32())) }
+    for i in 0..hems.len() { for goal in hems[i].goals { hems[i].outs.push(goal.sub(middle).with_y(0.0).normalized()) } }
+    let time = std.f32.min(me.lap, 0.1)
+    let count = std.f32.ceil(time / BEAT).to_u32()
+    let step = time / std.f32.max(count.to_f32(), 1.0)
+    let pull = (how.stiff * TAU) * (how.stiff * TAU)
+    let weight = geo.vec3(0.0, -9.81 * how.heavy, 0.0).add(how.wind)
+    let pairs = if how.open || hems.len() < 3 { std.num.max(hems.len(), 1) - 1 } else { hems.len() }
+    for k in 0..count {
+        let share = (k + 1).to_f32() / count.to_f32()
+        let old: Vec<Vec<geo.Vec3>> = []
+        for i in 0..hems.len() {
+            let last: Vec<geo.Vec3> = []
+            let gone = hems[i].strands[0].place.lerp(hems[i].root, share).sub(hems[i].root)
+            for j in 0..hems[i].strands.len() {
+                let now = hems[i].strands[j].now
+                last.push(now)
+                let speed = hems[i].strands[j].speed.add(hems[i].goals[j].add(gone).sub(now).scale(pull).add(weight).scale(step)).scale(std.f32.exp(-how.drag * step))
+                hems[i].strands[j].now = now.add(speed.scale(step))
+            }
+            old.push(last)
+        }
+        for _ in 0..DRAWS {
+            for i in 0..pairs { draw_together(mut hems, i, (i + 1) % hems.len()) }
+            for i in 0..hems.len() {
+                let root = hems[i].strands[0].place.lerp(hems[i].root, share)
+                hems[i].settle(root, how.widest, balls, rods)
+            }
+        }
+        if step > 0.0 { for i in 0..hems.len() { for j in 0..hems[i].strands.len() { hems[i].strands[j].speed = hems[i].strands[j].now.sub(old[i][j]).over(step) } } }
+    }
+    for hem in hems { me.hang(puppet, hem) }
+}
+
+/// Reads one row: puts it as the clip has it, and says where its ends are.
+fn Scene.hem(mut me: Scene, puppet: u64, first: Node) -> Hem {
+    let hem = Hem { limbs: [], strands: [], goals: [], outs: [], root: me.world_position(first), longs: [] }
+    let one = first
+    while me.alive(one) {
+        hem.limbs.push(one)
+        let next = Node.NONE
+        for child in me.children(one) { if next == Node.NONE && me.puppets[puppet].limbs.contains(child) { next = child } }
+        let own = me.turn(one)
+        let found: Option<Strand> = .None
+        for strand in me.puppets[puppet].strands { if strand.limb == one { found = .Some(strand) } }
+        let base = if found is .Some(strand) { if own == strand.set { strand.base } else { own } } else { own }
+        me.set_turn(one, base)
+        let below: Vec<Node> = if next == Node.NONE { [] } else { [next] }
+        let tip = if found is .Some(strand) { strand.tip } else { me.tip_of(one, below) }
+        let place = me.world_position(one)
+        let goal = me.world(one).apply(tip)
+        let strand = found ?? Strand { limb: one, base, set: own, tip, now: goal, speed: geo.Vec3.ZERO, place }
+        strand.base = base
+        hem.strands.push(strand)
+        hem.goals.push(goal)
+        hem.longs.push(goal.distance_to(place))
+        one = next
+    }
+    let whole: f32 = 0.0
+    for long in hem.longs { whole += long }
+    if hem.root.distance_to(hem.strands[0].place) > whole * 3.0 + 0.5 {
+        for j in 0..hem.strands.len() { hem.strands[j].now = hem.goals[j]; hem.strands[j].speed = geo.Vec3.ZERO }
+        hem.strands[0].place = hem.root
+    }
+    hem
+}
+
+/// Cloth does not stretch between two rows, and it folds only so far.
+fn draw_together(mut hems: Vec<Hem>, a: u64, b: u64) {
+    for j in 0..std.num.min(hems[a].strands.len(), hems[b].strands.len()) {
+        let wide = hems[a].goals[j].distance_to(hems[b].goals[j])
+        let way = hems[b].strands[j].now.sub(hems[a].strands[j].now)
+        let far = way.length()
+        if far < 0.00001 { continue }
+        let half = way.scale((far - geo.clamp(far, wide * FOLD, wide)) * 0.5 / far)
+        hems[a].strands[j].now = hems[a].strands[j].now.add(half)
+        hems[b].strands[j].now = hems[b].strands[j].now.sub(half)
+    }
+}
+
+/// Puts the ends of one row outside of the body, and each so far from the one above as its limb is long.
+fn Hem.settle(mut me: Hem, root: geo.Vec3, widest: f32, balls: [(geo.Vec3, f32)], rods: [Rod]) {
+    let (above, before) = (root, me.root)
+    let down: f32 = 0.0
+    for j in 0..me.strands.len() {
+        let new = me.strands[j].now
+        down += me.longs[j]
+        let within = new.sub(root).sub(me.goals[j].sub(me.root)).dot(me.outs[j]) + down * INWARD
+        if within < 0.0 { new = new.sub(me.outs[j].scale(within)) }
+        for (ball, radius) in balls { let away = new.sub(ball); if away.length() < radius { new = ball.add(away.normalized().scale(radius)) } }
+        for rod in rods { new = rod.outside(new, root) }
+        let (rest, way) = (me.goals[j].sub(before).normalized(), new.sub(above).normalized())
+        let angle = rest.angle_to(way)
+        if angle > widest { way = geo.Quat.IDENTITY.slerp(from_to(rest, way), widest / angle).apply(rest) }
+        me.strands[j].now = above.add(way.scale(me.longs[j]))
+        above = me.strands[j].now
+        before = me.goals[j]
+    }
+}
+
+/// Turns the limbs of a row to its ends and keeps them for the next turn.
+fn Scene.hang(mut me: Scene, puppet: u64, hem: Hem) {
+    for j in 0..hem.limbs.len() {
+        let strand = hem.strands[j]
+        let limb = hem.limbs[j]
+        let place = me.world_position(limb)
+        if hem.longs[j] > 0.0001 { me.swing(limb, from_to(me.world(limb).apply(strand.tip).sub(place), strand.now.sub(place))) }
+        strand.place = if j == 0 { hem.root } else { place }
+        strand.set = me.turn(limb)
+        me.puppets[puppet].strands.retain({ (old: Strand) -> bool => old.limb != limb })
+        me.puppets[puppet].strands.push(strand)
+    }
+}

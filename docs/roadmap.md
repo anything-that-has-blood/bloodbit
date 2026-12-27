@@ -175,6 +175,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
 | Bones with fingers for a mesh from a picture, weights that are repaired, one round of a walk out of motion capture | (Blender, a website) | `rig` in `tools/models/models.sh`, `tools/models/walked.py`, [limber](../examples/limber/limber.blood), [rigging.md](rigging.md) |
+| A coat that swings and stays out of the legs; a face and hands from pictures of their own | (own code) | `scene.drape` with `around`, `tools/models/skirted.py`, `handed.py`, `headed.py`, [keeper](../examples/keeper/keeper.blood) |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
 ## Made for agents

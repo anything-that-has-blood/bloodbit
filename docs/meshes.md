@@ -18,7 +18,7 @@ shape | mole   | mole-1 | 1024     | 30000 1024
 
 `make words.txt made` draws `mole-1.png`, takes the background away, and makes `mole.glb` of it. **Stop after the picture**, show a few to the developer, and make the mesh only of the one that is chosen. A picture of your own works as well: put it into the folder as a PNG.
 
-In the line `shape`, `1024` is how fine the model looks; `512` is much faster and enough for small things and for heads. The last two numbers are the triangles and the side of its pictures.
+In the line `shape`, `1024` is how fine the model looks; `512` is much faster and enough for small things. `1536` is for a whole person in fine detail; a head alone is too heavy for it on 8 GB. The last two numbers are the triangles and the side of its pictures.
 
 Then bring it in. A figure gets [a skeleton](assets.md#a-skeleton-for-a-mesh-without-one), and the movements of another figure. When its hands matter, take [the way with fingers](rigging.md):
 
@@ -39,7 +39,7 @@ The mesh follows the picture closely, faults included. A new picture costs secon
 - **Flat light, plain light grey ground, no shadow.** The light of the picture ends up in the colours of the model.
 - **Hair and fur lie close, clothes are simple.** Loose strands, shawls and thin straps become torn sheets.
 - **Each word asks for something.** Leave out what you do not want in place of writing "no tail".
-- **An important face needs a picture of its own**, of the head alone. In a picture of the whole person it has too few pixels.
+- **A face and hands need pictures of their own.** In a picture of the whole person they have too few pixels. [How to put them on](rigging.md#a-face-hands-and-a-coat).
 - **Let a tool or a weapon be a model of its own**, and [put it into the hand](assets.md#in-a-game) in the game.
 
 ## When it is not right

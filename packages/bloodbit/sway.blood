@@ -15,6 +15,25 @@ pub struct Sway {
     pub wind: geo.Vec3 = geo.Vec3.ZERO
     /// Limbs that it stays out of, as balls with these radii in metres: `clear: [("chest", 0.3), ("hips", 0.25)]`.
     pub clear: Vec<(str, f32)> = []
+    /// Whole limbs that it stays outside of, from one to the next with a radius in metres, such as the legs under a coat: `around: [("upper_leg.l", "lower_leg.l", 0.09)]`.
+    pub around: Vec<(str, str, f32)> = []
+    /// Only for `drape`: the first row and the last are not joined, as in an open coat or a cape.
+    pub open: bool = false
+}
+
+/// A round limb from one place to another.
+@derive(Copy) struct Rod { from_: geo.Vec3, to: geo.Vec3, radius: f32 }
+
+/// The place outside of the limb, on the side where the cloth hangs down from `root`: cloth before a leg stays before it, also when the leg comes through from behind.
+fn Rod.outside(me: Rod, at: geo.Vec3, root: geo.Vec3) -> geo.Vec3 {
+    let way = me.to.sub(me.from_)
+    let near = me.from_.add(way.scale(geo.clamp(at.sub(me.from_).dot(way) / std.f32.max(way.dot(way), 0.0001), 0.0, 1.0)))
+    let hung = root.sub(me.from_)
+    let side = hung.sub(way.scale(hung.dot(way) / std.f32.max(way.dot(way), 0.0001))).normalized()
+    let away = at.sub(near)
+    if away.length() >= me.radius { return at }
+    let out = away.dot(side)
+    at.add(side.scale(std.f32.sqrt(std.f32.max(me.radius * me.radius - away.dot(away) + out * out, 0.0)) - out))
 }
 
 const BEAT: f32 = 1.0 / 120.0
@@ -27,20 +46,36 @@ const BEAT: f32 = 1.0 / 120.0
 pub fn Scene.sway(mut me: Scene, node: Node, limb: str, how: Sway = Sway {}) {
     let puppet = me.figure(node, "sway") ?? return
     let first = me.find(node, limb) ?? { me.trouble("no limb \"$limb\" to swing"); return }
+    let (balls, rods) = me.kept_out(node, how)
+    for one in me.hanging(puppet, first) {
+        let next: Vec<Node> = []
+        for child in me.children(one) { if me.puppets[puppet].limbs.contains(child) { next.push(child) } }
+        me.swing_one(puppet, one, next, how, balls, rods)
+    }
+}
+
+/// What the swinging parts stay out of, where it is now.
+fn Scene.kept_out(mut me: Scene, node: Node, how: Sway) -> (Vec<(geo.Vec3, f32)>, Vec<Rod>) {
     let balls: Vec<(geo.Vec3, f32)> = []
     for (name, radius) in how.clear { if me.find(node, name) is .Some(one) { balls.push((me.world_position(one), radius)) } else { me.trouble("no limb \"$name\" to stay out of") } }
+    let rods: Vec<Rod> = []
+    for (from_, to, radius) in how.around { if me.find(node, from_) is .Some(one) { if me.find(node, to) is .Some(other) { rods.push(Rod { from_: me.world_position(one), to: me.world_position(other), radius }) } else { me.trouble("no limb \"$to\" to stay out of") } } else { me.trouble("no limb \"$from_\" to stay out of") } }
+    (balls, rods)
+}
+
+/// A limb and all that hangs on it, from the top down.
+fn Scene.hanging(me: Scene, puppet: u64, first: Node) -> Vec<Node> {
     let row: Vec<Node> = [first]
     let at: u64 = 0
     while at < row.len() {
         let one = row[at]
         at += 1
-        let next: Vec<Node> = []
-        for child in me.children(one) { if me.puppets[puppet].limbs.contains(child) { next.push(child); row.push(child) } }
-        me.swing_one(puppet, one, next, how, balls)
+        for child in me.children(one) { if me.puppets[puppet].limbs.contains(child) { row.push(child) } }
     }
+    row
 }
 
-fn Scene.swing_one(mut me: Scene, puppet: u64, limb: Node, next: [Node], how: Sway, balls: [(geo.Vec3, f32)]) {
+fn Scene.swing_one(mut me: Scene, puppet: u64, limb: Node, next: [Node], how: Sway, balls: [(geo.Vec3, f32)], rods: [Rod]) {
     let index = me.puppets[puppet].strands.len()
     for i in 0..index { if me.puppets[puppet].strands[i].limb == limb { index = i } }
     let own = me.turn(limb)
@@ -65,6 +100,7 @@ fn Scene.swing_one(mut me: Scene, puppet: u64, limb: Node, next: [Node], how: Sw
         strand.speed = strand.speed.add(goal.sub(place).add(root).sub(old).scale(pull).add(weight).scale(step)).scale(std.f32.exp(-how.drag * step))
         let new = old.add(strand.speed.scale(step))
         for (ball, radius) in balls { let away = new.sub(ball); if away.length() < radius { new = ball.add(away.normalized().scale(radius)) } }
+        for rod in rods { new = rod.outside(new, root) }
         let (rest, way) = (goal.sub(place).normalized(), new.sub(root).normalized())
         let angle = rest.angle_to(way)
         if angle > how.widest { way = geo.Quat.IDENTITY.slerp(from_to(rest, way), how.widest / angle).apply(rest) }

@@ -16,6 +16,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - The package `pen` draws flat people and animals from outlines in the code, with all frames of their movements. See [pen.md](pen.md) and [pasture](../examples/pasture/pasture.blood).
 - `tools/models/models.sh` also makes a 3D model from a picture, see [meshes.md](meshes.md). `tools/models/build.py` helps to build one in Blender after a picture, see [blender.md](blender.md). [hoard](../examples/hoard/hoard.blood) has the same chest in three ways.
 - `rig` in `tools/models/models.sh` gives a mesh bones, with fingers, and `tools/models/walked.py` cuts one round of a walk out of motion capture, see [rigging.md](rigging.md). [limber](../examples/limber/limber.blood) shows five ways side by side.
+- `scene.drape` lets the rows of a coat, a skirt or a robe swing together as one cloth, and `around` keeps it (and what `scene.sway` swings) outside of whole limbs: `around: [("upper_leg.l", "lower_leg.l", 0.12)]`. `tools/models` puts a hand and a head of their own on a figure and gives a coat its bones, see [rigging.md](rigging.md) and [keeper](../examples/keeper/keeper.blood).
+- Repaired: `tools/bit add walk.glb --onto hero` let a figure walk above the ground with crossed legs when the skeleton of the recording rests with its legs apart, as most recordings do. Add such clips again.
 - `tools/bit add walk.glb --onto hero` also takes a `.glb` that has only a clip and no mesh.
 - `tools/bit add` reads the pictures of GLB files that have empty bytes behind them. It called them broken before, and the model became dark.
 - `Board.frames` cuts a sheet of the package `drawn` into its pictures.

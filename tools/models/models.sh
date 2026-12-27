@@ -83,7 +83,7 @@ alone() { # FOLDER PROGRAM WORDS...: only FOLDER can be written, and there is no
 
 # A 3D model from one picture: the thing without its ground, its shape, then a file with triangles and pictures. `words` are the count of triangles and the side of the picture.
 learned() { # SCRIPT OUT IN: Python with the packages of `get shapes`, without a network
-    shapes=$(cd "$home/shapes" && pwd -P); detail=1024_cascade; [ "$size" != 512 ] || detail=512
+    shapes=$(cd "$home/shapes" && pwd -P); case $size in 512) detail=512 ;; 1536) detail=1536_cascade ;; *) detail=1024_cascade ;; esac
     script=$1; out=$2; shift 2
     set -- "$shapes/venv/bin/python" "$tools/shapes/$script" "$out" "$@"
     set -- env MODELS_HOME="$shapes" HF_HUB_OFFLINE=1 MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=1048576 KIND="$detail" SEED="$seed" FACES="${words%% *}" TEX="${words##* }" "$@"
@@ -107,7 +107,8 @@ rig() {
 
 GREEN="Plain flat pure green background, no shadow, no text."
 STILL="Flat plain green background, fixed camera."
-picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@"; }
+# The program sometimes crashes while it closes, after the picture is saved.
+picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@" || grep -q 'save result image 0 .*(success)' "$folder/$name.log"; }
 
 draw() { picture --diffusion-model "$home/klein.gguf" --vae "$home/vaef2.safetensors" --llm "$home/qwen4b.gguf" -W "${size%x*}" -H "${size#*x}" -p "$words" --seed "$from" -o "$name.png"; }
 change() {

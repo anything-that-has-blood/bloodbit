@@ -40,7 +40,7 @@ def names():
         side = "l" if at[arm][0] > at[root][0] else "r"; row = chain(arm); words = ("shoulder", "upper_arm", "lower_arm", "hand") if len(row) > 3 else ("upper_arm", "lower_arm", "hand")
         for i, word in zip(row, words): name[i] = f"{word}.{side}"
         hand = row[-1]; far = lambda a, b: float(np.linalg.norm(at[a] - at[b])); fingers = sorted(below[hand], key=lambda i: far(i, hand))
-        fingers = fingers[:1] + sorted(fingers[1:], key=lambda i: far(i, fingers[0])); words = ("thumb", "index", "middle", "ring", "little") if len(fingers) > 4 else ("thumb", "index", "middle", "little")
+        roots = np.array([at[i] for i in fingers[1:]]); row_of = np.linalg.svd(roots - roots.mean(0))[2][0] if len(roots) > 1 else np.zeros(3); row_of = row_of * (np.sign((at[chain(fingers[0])[-1]] - roots.mean(0)) @ row_of) or 1); fingers = fingers[:1] + sorted(fingers[1:], key=lambda i: -at[i] @ row_of); words = ("thumb", "index", "middle", "ring", "little") if len(fingers) > 4 else ("thumb", "index", "middle", "little")
         for finger, word in zip(fingers, words):
             for k, i in enumerate(chain(finger)): name[i] = f"{word}{k + 1}.{side}"
     return name
