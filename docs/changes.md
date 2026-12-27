@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- Grow a windblown coat on a moving mesh and thin it at a distance. See [plush](../examples/plush/plush.blood).
 - Compare GTAO and hemisphere SSAO on a pile of blocks. See [corners](../examples/corners/corners.blood).
 - Slats cast shadows in local fog lit by sunlight and spotlights. See [shafts](../examples/shafts/shafts.blood).
 - A moving spotlight can bounce once from a coloured wall. See [flashlight](../examples/flashlight/flashlight.blood).
