@@ -99,6 +99,16 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   In [room](../examples/room/room.blood), compare **1** (one bounce), **2** ([4,096 slots](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/queries/room.png)), **3** (16,384), **4** (path tracing) and **5** (screen space). **M** moves the camera, **Space** closes the door and **L** switches the lamp.
   At 960×540 on an RTX 3070 over 2,000 frames, the four cache passes averaged 0.052 ms with 384 KiB of textures and 0.065 ms with 1.5 MiB.
   The whole frame on the card took 0.668 and 0.671 ms respectively, against 0.583 ms for one bounce. These figures apply to this room.
+- For a fixed room, [bake indirect sunlight](../examples/atrium/bake/main.blood) offline with the optional `lightmap` package.
+  Start with `lightmap.Room { sun: direction, energy: 2.4, colour: 0xffffff }`. Use the same direction towards the sun, strength and colour in the game.
+  Add rectangles with `room.wall(origin, across, up, colour)` (perpendicular edges, facing across crossed with up) and blocks with `room.box(centre, size, colour)`.
+  Both sides stop rays. Give walls thickness where live shadows would leak at joins.
+  Save `room.bake(lightmap.Settings { density: 6, samples: 1536, bounces: 3 })?.write()` as a `.model`. Each face gets four texels of padding on each side.
+  A bad rectangle or an atlas over 4096 square gives `lightmap.Invalid`. The first UV set carries the lightmap, and vertex colours supply the paint.
+  Load with `app.model` on Vulkan and WebGPU. The glow texture adds only bounced light. Leave other indirect lighting off. Moving objects receive live lighting and cast shadows, but take no part in the bake.
+  Rebuild after changing the walls or sun. From the repository root run `. tools/env.sh`, `blood build atrium_bake.main --release -o dist/bake`, then `dist/bake`.
+  In [Atrium](../examples/atrium/atrium.blood), **Space** changes the roof, **L** switches the bake and **M** moves the ball.
+  At six texels per metre on a Ryzen 7 5700X, the [wide opening](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/atrium.png) took 11.5 seconds and the [narrow one](https://github.com/anything-that-has-blood/bloodbit/blob/main/docs/pictures/lightmaps/narrow.png) took 12.3 seconds. Each model is 364,316 bytes including its 256×256 atlas and mip levels.
 - For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
   `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
   Move them in place so their indices stay the same. Clear the list to remove the passes. They add diffuse light to opaque surfaces. Shadows use the depth in the picture,

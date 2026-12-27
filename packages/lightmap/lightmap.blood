@@ -1,0 +1,211 @@
+/// Offline diffuse interreflection between rectangular faces. The model still receives direct light at run time.
+namespace lightmap
+
+pub struct Invalid { pub message: str }
+
+@derive(Copy) pub struct Settings {
+    /// Texels per metre.
+    pub density: u32 = 8
+    /// Directions tried at each texel for each bounce.
+    pub samples: u32 = 128
+    pub bounces: u32 = 3
+}
+
+@derive(Copy) struct Wall { origin: geo.Vec3, across: geo.Vec3, up: geo.Vec3, colour: u32 }
+
+pub struct Room {
+    /// Direction towards the sun, as in Scene.sun with its target at the origin.
+    pub sun: geo.Vec3
+    pub energy: f32 = 1.0
+    pub colour: u32 = 0xffffff
+    walls: Vec<Wall> = []
+}
+
+/// A rectangle facing across crossed with up. Either side blocks a ray.
+pub fn Room.wall(mut room: Room, origin: geo.Vec3, across: geo.Vec3, up: geo.Vec3, colour: u32) {
+    room.walls.push(Wall { origin, across, up, colour })
+}
+
+/// A closed block with six separate charts.
+pub fn Room.box(mut room: Room, centre: geo.Vec3, size: geo.Vec3, colour: u32) {
+    let a = centre.sub(size.scale(0.5))
+    let b = a.add(size)
+    let x = geo.vec3(size.x, 0.0, 0.0)
+    let y = geo.vec3(0.0, size.y, 0.0)
+    let z = geo.vec3(0.0, 0.0, size.z)
+    for (u, v) in [(y, x), (x, z), (z, y)] {
+        room.wall(a, u, v, colour)
+        room.wall(b, v.neg(), u.neg(), colour)
+    }
+}
+
+const PAD: u64 = 4
+@derive(Copy) struct Chart {
+    wall: Wall
+    normal: geo.Vec3
+    u: geo.Vec3
+    v: geo.Vec3
+    paint: geo.Colour
+    width: u64
+    height: u64
+    left: u64 = 0
+    top: u64 = 0
+}
+
+fn charts(room: Room, density: u32) -> (Vec<Chart>, u64) fails { Invalid } {
+    let all: Vec<Chart> = []
+    for wall in room.walls {
+        let w = wall.across.length()
+        let h = wall.up.length()
+        if !(w > 0.0001 && h > 0.0001 && w * density.to_f32() <= 4088.0 && h * density.to_f32() <= 4088.0) || std.f32.abs(wall.across.dot(wall.up)) > w * h * 0.00001 {
+            fail Invalid { message: "each wall needs two perpendicular edges of positive length that fit the atlas" }
+        }
+        let width = std.f32.ceil(w * density.to_f32()).to_u64()
+        let height = std.f32.ceil(h * density.to_f32()).to_u64()
+        let chart = Chart { wall, normal: wall.across.cross(wall.up).normalized(), u: wall.across.over(w * w), v: wall.up.over(h * h), paint: geo.hex(wall.colour).to_linear(), width, height }
+        let i = all.len()
+        all.push(chart)
+        while i > 0 && all[i - 1].height < height { all[i] = all[i - 1]; i -= 1 }
+        all[i] = chart
+    }
+    let side: u64 = 16
+    while side <= 4096 {
+        let (x, y, row) = (0u64, 0u64, 0u64)
+        for i in 0..all.len() {
+            let w = all[i].width + 2 * PAD
+            let h = all[i].height + 2 * PAD
+            if x + w > side { x = 0; y += row; row = 0 }
+            if w > side || y + h > side { y = side + 1; break }
+            all[i].left = x + PAD
+            all[i].top = y + PAD
+            x += w
+            row = std.num.max(row, h)
+        }
+        if y <= side { return (move all, side) }
+        side *= 2
+    }
+    fail Invalid { message: "lightmap exceeds 4096 by 4096, lower the density or split the room" }
+}
+
+fn Chart.place(c: Chart, u: f32, v: f32) -> geo.Vec3 { c.wall.origin.add(c.wall.across.scale(u)).add(c.wall.up.scale(v)) }
+
+/// The nearest front face supplies light. The back of a wall absorbs it.
+fn trace(all: [Chart], from_: geo.Vec3, way: geo.Vec3, side: u64, shadow: bool) -> Option<u64> {
+    let near = std.f32.INFINITY
+    let found: Option<u64> = .None
+    for c in all {
+        let cosine = way.dot(c.normal)
+        if std.f32.abs(cosine) < 0.000001 { continue }
+        let offset = from_.sub(c.wall.origin)
+        let distance = -offset.dot(c.normal) / cosine
+        if distance <= 0.00001 || distance >= near { continue }
+        let hit = offset.add(way.scale(distance))
+        let u = hit.dot(c.u)
+        if u < 0.0 || u > 1.0 { continue }
+        let v = hit.dot(c.v)
+        if v < 0.0 || v > 1.0 { continue }
+        if shadow { return .Some(0) }
+        near = distance
+        if cosine >= 0.0 { found = .None; continue }
+        let x = std.num.min((u * c.width.to_f32()).to_u64(), c.width - 1)
+        let y = std.num.min((v * c.height.to_f32()).to_u64(), c.height - 1)
+        found = .Some((c.top + y) * side + c.left + x)
+    }
+    found
+}
+
+fn directions(count: u32) -> Vec<geo.Vec3> {
+    let ways: Vec<geo.Vec3> = []
+    for i in 0..count {
+        let r = (i.to_f32() + 0.5) / count.to_f32()
+        let angle = i.to_f32() * 2.3999632
+        ways.push(geo.vec3(geo.cos(angle) * std.f32.sqrt(r), geo.sin(angle) * std.f32.sqrt(r), std.f32.sqrt(1.0 - r)))
+    }
+    ways
+}
+
+/// The first pass finds sunlight for the next pass. Only later passes enter the atlas.
+fn bounce(all: [Chart], side: u64, sun: geo.Vec3, light: geo.Colour, ways: [geo.Vec3], previous: [geo.Colour], mut chance: geo.Chance) -> Vec<geo.Colour> {
+    let next: Vec<geo.Colour> = Vec.filled(side * side, geo.Colour.BLACK)
+    for c in all {
+        let right = c.wall.across.normalized()
+        let up = c.wall.up.normalized()
+        let direct = c.normal.dot(sun)
+        for y in 0..c.height { for x in 0..c.width {
+            let at = (c.top + y) * side + c.left + x
+            let p = c.place((x.to_f32() + 0.5) / c.width.to_f32(), (y.to_f32() + 0.5) / c.height.to_f32()).add(c.normal.scale(0.0001))
+            if previous.is_empty() {
+                if direct > 0.0 && trace(all, p, sun, side, true) is .None { next[at] = light.mul(c.paint).scale(direct) }
+                continue
+            }
+            let angle = chance.single() * 2.0 * geo.PI
+            let axis = right.scale(geo.cos(angle)).add(up.scale(geo.sin(angle)))
+            let other = c.normal.cross(axis)
+            let sum = geo.Colour.BLACK
+            for d in ways {
+                let way = axis.scale(d.x).add(other.scale(d.y)).add(c.normal.scale(d.z))
+                if trace(all, p, way, side, false) is .Some(hit) { sum = sum.add(previous[hit]) }
+            }
+            next[at] = sum.mul(c.paint).scale(1.0 / ways.len().to_f32())
+        } }
+    }
+    next
+}
+
+fn Chart.draw(c: Chart, mut mesh: stage.Mesh, side: u64) {
+    let first = mesh.corners()
+    for (u, v) in [(0.0f32, 0.0f32), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+        let uv = geo.vec2((c.left.to_f32() + u * c.width.to_f32()) / side.to_f32(), (c.top.to_f32() + v * c.height.to_f32()) / side.to_f32())
+        let _ = mesh.corner(stage.Corner { place: c.place(u, v), normal: c.normal, colour: geo.hex(c.wall.colour), uv })
+    }
+    mesh.triangle(first, first + 1, first + 2)
+    mesh.triangle(first, first + 2, first + 3)
+}
+
+fn atlas(all: [Chart], side: u64, light: [geo.Colour], energy: f32) -> assets.Sheet {
+    let pixels = Vec.zeroed_u8(side * side * 4)
+    for c in all {
+        for y in c.top - PAD..c.top + c.height + PAD { for x in c.left - PAD..c.left + c.width + PAD {
+            let row = std.num.min(std.num.max(y, c.top), c.top + c.height - 1)
+            let col = std.num.min(std.num.max(x, c.left), c.left + c.width - 1)
+            let colour = light[row * side + col].scale(1.0 / energy).to_shown().number()
+            let at = (y * side + x) * 4
+            pixels[at] = (colour >> 16).to_u8()
+            pixels[at + 1] = (colour >> 8).to_u8()
+            pixels[at + 2] = colour.to_u8()
+            pixels[at + 3] = 255
+        } }
+    }
+    let size = side.to_u32()
+    assets.Sheet { name: "indirect", width: size, height: size, packed: false, copies: stage.sheets(pixels, 4, size, size, stage.copies(size, size, true), false) }
+}
+
+/// Bake a model with vertex colours and an indirect-only glow texture. Write its bytes with Model.write.
+pub fn Room.bake(room: Room, settings: Settings = Settings {}) -> assets.Model fails { Invalid } {
+    if room.walls.is_empty() || room.sun.length_squared() <= 0.0 || room.energy < 0.0 || settings.density == 0 || settings.samples == 0 || settings.bounces == 0 {
+        fail Invalid { message: "a bake needs walls, a sun direction, nonnegative energy and positive density, samples and bounces" }
+    }
+    let (all, side) = charts(room, settings.density)?
+    let ways = directions(settings.samples)
+    let chance = geo.Chance.new(137)
+    let sun = room.sun.normalized()
+    let light = geo.hex(room.colour).to_linear().scale(room.energy)
+    let previous = bounce(all, side, sun, light, ways, [], mut chance)
+    let total: Vec<geo.Colour> = Vec.filled(side * side, geo.Colour.BLACK)
+    let energy = 1.0f32
+    for _ in 0..settings.bounces {
+        previous = bounce(all, side, sun, light, ways, previous, mut chance)
+        for i in 0..total.len() {
+            total[i] = total[i].add(previous[i])
+            energy = std.f32.max(energy, std.f32.max(total[i].r, std.f32.max(total[i].g, total[i].b)))
+        }
+    }
+    let mesh = stage.Mesh {}
+    for c in all { c.draw(mut mesh, side) }
+    assets.Model {
+        sheets: [atlas(all, side, total, energy)]
+        surfaces: [assets.Surface { emission: geo.Colour.WHITE, energy, glow: .Some(0), both_sides: true }]
+        bodies: [assets.Body { name: "room", mesh: move mesh, surface: 0 }]
+        limbs: [assets.Limb { name: "room", bodies: [0] }]
+    }
+}
