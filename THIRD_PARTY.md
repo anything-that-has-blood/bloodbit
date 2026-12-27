@@ -26,6 +26,8 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | MIT | a changed copy of one of its templates; `tools/models/models.sh` fetches the program | `tools/models/attack.dgl`, in no game |
 | [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) in the [version for small cards](https://github.com/IgorAherne/TRELLIS.2-stableprojectorz), [CuMesh](https://github.com/JeffreyXiang/CuMesh), [FlexGEMM](https://github.com/JeffreyXiang/FlexGEMM) | MIT | fetched by `tools/models/models.sh get shapes`; a small change for one of them is in `tools/models/shapes/flex_gemm.patch` | not in this repository, in no game |
 | [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) and [DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | MIT, DINOv3 License | models that TRELLIS.2 needs, fetched in the same way | not in this repository, in no game |
+| [SkinTokens](https://github.com/VAST-AI-Research/SkinTokens) and the settings of [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | MIT, Apache 2.0 | finds the bones for the `rig` lines, fetched in the same way | not in this repository, in no game |
+| [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
@@ -53,6 +55,7 @@ These assets are in the examples:
 | --- | --- | --- |
 | Rogue, and clothes of the knight and the mage of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/outfit/*.model` |
 | Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model`, `examples/rays/knight.model`, `examples/hybrid/knight.model`, `examples/arrive/knight.model`, its movements in `examples/hoard/mole.model` |
+| A walk from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), take 35_01, created with funding from NSF EIA-0196217 | free, also in products, but not to be sold as data | the clip `Walk` in `examples/limber/*.model` |
 | [Treasure Chest](https://polyhaven.com/a/treasure_chest) by Rico Cilliers, Poly Haven | CC0 1.0 | `examples/hoard/chest-found.model` |
 | [Brick Wall 001](https://polyhaven.com/a/brick_wall_001) by Dimitrios Savva and Rob Tuytel, Poly Haven | CC0 1.0 | `examples/hero/bricks.material`, `examples/rays/bricks.material`, `examples/arrive/bricks.material` |
 

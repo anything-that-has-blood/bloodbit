@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All that `models.sh make` needs for its `shape` lines, 30 GB, into the folder of the first word. After a failure run it again: it goes on where it stopped.
+# All that `models.sh make` needs for its `shape` and `rig` lines, 35 GB, into the folder of the first word. After a failure run it again: it goes on where it stopped.
 # ARCH is the generation of the NVIDIA card when `nvidia-smi` cannot tell it (8.6 RTX 30, 8.9 RTX 40, 12.0 RTX 50). GCC is a folder with gcc 14, when that of the system is newer.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1"/{models,src,wheels}; G=$(cd "$1" && pwd -P); cd "$G"
@@ -57,4 +57,10 @@ if [[ ! -d fork/MODELS/dinov3 ]]; then
   curl -fsSL -o dinov3.zip https://github.com/IgorAherne/TRELLIS.2-stableprojectorz/releases/download/extra-models/dinov3.zip
   venv/bin/python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" dinov3.zip fork/MODELS; rm dinov3.zip
 fi
+
+# The skeleton: SkinTokens looks for its models beside its own code.
+copy_of https://github.com/VAST-AI-Research/SkinTokens.git 273b691d35989d71cd17ff2895fdc735097b92d1 rig
+model VAST-AI/SkinTokens 79736cad0fd84de384d5eede659b4ebd24effe33 models/skintokens
+model Qwen/Qwen3-0.6B c1899de289a04d12100db370d81485cdf75e47ca models/qwen3-0.6b "*.safetensors"
+ln -sfn ../models/skintokens/experiments rig/experiments; mkdir -p rig/models; ln -sfn ../../models/qwen3-0.6b rig/models/Qwen3-0.6B
 touch ready

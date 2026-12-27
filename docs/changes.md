@@ -15,6 +15,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - [Where the art comes from](art.md) is a new part of the documents: own art, found art, generated art and art from code, for pictures, models and sounds. The developer decides, and agents ask first.
 - The package `pen` draws flat people and animals from outlines in the code, with all frames of their movements. See [pen.md](pen.md) and [pasture](../examples/pasture/pasture.blood).
 - `tools/models/models.sh` also makes a 3D model from a picture, see [meshes.md](meshes.md). `tools/models/build.py` helps to build one in Blender after a picture, see [blender.md](blender.md). [hoard](../examples/hoard/hoard.blood) has the same chest in three ways.
+- `rig` in `tools/models/models.sh` gives a mesh bones, with fingers, and `tools/models/walked.py` cuts one round of a walk out of motion capture, see [rigging.md](rigging.md). [limber](../examples/limber/limber.blood) shows five ways side by side.
+- `tools/bit add walk.glb --onto hero` also takes a `.glb` that has only a clip and no mesh.
 - `tools/bit add` reads the pictures of GLB files that have empty bytes behind them. It called them broken before, and the model became dark.
 - `Board.frames` cuts a sheet of the package `drawn` into its pictures.
 - The package `sprites` and `tools/models/models.sh` make the pictures, animations, letters, sounds and songs of a 2D game from words, with free models on your own graphics card, in as many sizes as you want. See [sprites.md](sprites.md) and [ruckus](../examples/ruckus/ruckus.blood).

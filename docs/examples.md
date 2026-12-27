@@ -40,6 +40,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[trek](https://anything-that-has-blood.github.io/bloodbit/trek/)**: a knight on steps, a slope and a hill, whose feet stay on the ground ([code](../examples/trek/trek.blood))
 - **[golem](https://anything-that-has-blood.github.io/bloodbit/golem/)**: a stone figure that came without bones and walks ([code](../examples/golem/golem.blood))
 - **[hoard](https://anything-that-has-blood.github.io/bloodbit/hoard/)**: the same treasure chest found, built in Blender and made from a picture, and a mole who looks into them ([code](../examples/hoard/hoard.blood))
+- **[limber](https://anything-that-has-blood.github.io/bloodbit/limber/)**: one mole with its bones made in five ways, who walks, raises its hands and bends each finger while you see the skeleton ([code](../examples/limber/limber.blood))
 - **[faces](https://anything-that-has-blood.github.io/bloodbit/faces/)**: robots that are angry, surprised and sad ([code](../examples/faces/faces.blood))
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))

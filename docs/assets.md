@@ -150,7 +150,7 @@ tools/bit add knight.glb --onto golem --clips Idle,Walking,Running
 - When the shape does not fit, nothing is written, and the message says why: "its legs are not apart", "its left arm touches the body", "it has no front left leg", "its feet point back".
 - **What moves a corner** is the nearest bone on a way through the body. So the hand next to the thigh stays free of the leg, and separate stones that touch hold together.
 - Tried with a bare figure, a man in a coat and a hat, a soldier in armour, a robot, a fox. Hips, knees and elbows came to 0-9 % of the height from where the maker had put them; legs that touch
-  each other up to the knee are the hardest. A long coat, a cape or a tool in the hand moves with the bone next to it. Fingers and a mouth get no bones.
+  each other up to the knee are the hardest. A long coat, a cape or a tool in the hand moves with the bone next to it. A mouth gets no bones, and fingers get them in [another way](rigging.md).
 - A model that has a skeleton gets the new one in its place, and loses its clips.
 
 `examples/golem` was made in this way.

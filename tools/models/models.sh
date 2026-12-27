@@ -98,6 +98,13 @@ shape() {
     learned cut.py "$work/cut" "$folder/$from.png" && learned solid.py "$work/shape" "$work/cut/$from.png" && learned bake.py "$work/glb" "$work/shape/$from.pt" && mv "$work/glb/$from.glb" "$folder/$name.glb" && rm "$work/shape/$from.pt"
 }
 
+# A skeleton with fingers for a mesh. `size` is the way of the weights, `words` the triangles of a new skin, or nothing to keep the old one.
+rig() {
+    work=$folder/$name; mkdir -p "$work"; rm -f "$work/$name.rig.npz"; cp "$folder/$from.glb" "$work/$name.glb"
+    [ -z "$words" ] || BLOODBIT_MODELS="$home" blender -b --factory-startup --python-exit-code 1 -P "$tools/evened.py" -- "$folder/$from.glb" "$work/$name.glb" --triangles $words || return 1
+    learned rig.py "$work" "$work/$name.glb" && blender -b --factory-startup --python-exit-code 1 -P "$tools/skinned.py" -- "$work/$name.glb" "$work/$name.rig.npz" "$folder/$name.glb" --weights "${size:-clean}"
+}
+
 GREEN="Plain flat pure green background, no shadow, no text."
 STILL="Flat plain green background, fixed camera."
 picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@"; }
@@ -134,13 +141,13 @@ make() { # LIST FOLDER NAME...
         seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
         kind=$(echo $kind); began=$(date +%s)
-        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape) result=$name.glb ;; *) result=$name.png ;; esac
+        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|rig) result=$name.glb ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in
             stand) "$tools/../bit" sprites stand "$folder/$from.png" "$folder/$name.png" "$size" ;;
             move|attack) mkdir -p "$folder/$name"; case $words in *background*) ;; *) words="$words $STILL" ;; esac; $kind > "$folder/$name/log" 2>&1 < /dev/null || { tail -5 "$folder/$name/log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            draw|change|sound|song|shape) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sound, song" >&2; exit 1 ;;
+            draw|change|sound|song|shape|rig) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, rig, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
     done 3< "$list"

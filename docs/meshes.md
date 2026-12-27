@@ -20,7 +20,7 @@ shape | mole   | mole-1 | 1024     | 30000 1024
 
 In the line `shape`, `1024` is how fine the model looks; `512` is much faster and enough for small things and for heads. The last two numbers are the triangles and the side of its pictures.
 
-Then bring it in. A figure gets [a skeleton](assets.md#a-skeleton-for-a-mesh-without-one), and the movements of another figure:
+Then bring it in. A figure gets [a skeleton](assets.md#a-skeleton-for-a-mesh-without-one), and the movements of another figure. When its hands matter, take [the way with fingers](rigging.md):
 
 ```sh
 tools/bit add made/mole.glb --height 1.3 --rig human --author "Your name" --licence CC0-1.0
@@ -49,7 +49,7 @@ The mesh follows the picture closely, faults included. A new picture costs secon
 | A leg or a tail too many | The picture hid it or doubled it. Draw another one |
 | Arms and body are one piece, `--rig` refuses | Arms farther out in the picture |
 | The colours do not fit the other models | The tool already brings them back to those of the picture. The rest is one tint in the game, the same for all |
-| It looks to the side | `tools/bit add ... --front +x`, or another direction |
+| It looks to the side | The tool turns it to the front when it knows the side of the picture. Otherwise `tools/bit add ... --front +x`, or another direction |
 | The back is empty or odd, or has a second lock | The model invented it. Say in the words what is there, turn it to the wall, or take another seed |
 | It is slow, or the memory is full | `512`, and close other programs that use the card |
 | Too heavy for the game | Fewer triangles: the fine detail lies in the pictures. 5,000 to 10,000 are enough for a figure in a crowd |

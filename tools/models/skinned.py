@@ -1,0 +1,142 @@
+"""Puts the skeleton that shapes/rig.py found into a model: names that `tools/bit add --onto` knows, fingers too, and at most four bones for a corner.
+  blender -b --factory-startup --python-exit-code 1 -P tools/models/skinned.py -- mole.glb mole.rig.npz mole-rigged.glb [--weights learned] [--keep-palms]
+`clean` takes the weights of the model that found the skeleton and repairs the places where they fail: fingers that pull each other, and the side of the trunk that goes up with the arm.
+`learned` keeps them as they came. `heat` lets Blender spread them from the bones, through a closed copy of the skin. docs/rigging.md compares them."""
+import argparse, math, os, sys
+import bpy, numpy as np
+from mathutils import Quaternion, Vector
+
+args = argparse.ArgumentParser(); args.add_argument("model"); args.add_argument("rig"); args.add_argument("out"); args.add_argument("--weights", choices=("clean", "learned", "heat"), default="clean"); args.add_argument("--keep-palms", action="store_true")
+args = args.parse_args(sys.argv[sys.argv.index("--") + 1:]); bpy.ops.wm.read_factory_settings(use_empty=True); scene = bpy.context.scene
+bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.model)); body = next(o for o in scene.objects if o.type == "MESH")
+bpy.context.view_layer.objects.active = body; body.select_set(True); bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"); bpy.ops.object.transform_apply()
+for other in [o for o in scene.objects if o != body]: bpy.data.objects.remove(other)
+
+rig = np.load(args.rig); given, seen = rig["given"], rig["vertices"]; size = np.ptp(given[:, 1]) / np.ptp(seen[:, 1])
+at = rig["joints"] * size + (given.min(0) + given.max(0)) / 2 - (seen.min(0) + seen.max(0)) / 2 * size; over = rig["parents"].astype(int)
+below = [[j for j in range(len(at)) if over[j] == i and i != j] for i in range(len(at))]
+
+
+def chain(i):
+    row = [i]
+    while len(below[row[-1]]) == 1: row.append(below[row[-1]][0])
+    return row
+
+
+def names():
+    """The bones of a person or of a creature that stands like one. Others keep numbers."""
+    name = {i: f"bone{i}" for i in range(len(at))}; root = next(i for i in range(len(at)) if over[i] < 0 or over[i] == i); legs = [i for i in below[root] if at[chain(i)[-1]][1] < at[root][1]]; back = [i for i in below[root] if i not in legs]
+    if len(legs) != 2 or len(back) != 1: print("NOT LIKE A PERSON: the bones have numbers"); return name
+    name[root] = "hips"
+    for leg in legs:
+        side = "l" if at[chain(leg)[-1]][0] > at[root][0] else "r"
+        for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes")): name[i] = f"{word}.{side}"
+    trunk = chain(back[0])
+    for i, word in zip(trunk, ("spine", "chest", "upper_chest", "top_chest")): name[i] = word
+    middle = min(below[trunk[-1]], key=lambda i: abs(at[chain(i)[-1]][0] - at[root][0]))
+    for i, word in zip(chain(middle), ("neck", "head")): name[i] = word
+    for arm in below[trunk[-1]]:
+        if arm == middle: continue
+        side = "l" if at[arm][0] > at[root][0] else "r"; row = chain(arm); words = ("shoulder", "upper_arm", "lower_arm", "hand") if len(row) > 3 else ("upper_arm", "lower_arm", "hand")
+        for i, word in zip(row, words): name[i] = f"{word}.{side}"
+        hand = row[-1]; far = lambda a, b: float(np.linalg.norm(at[a] - at[b])); fingers = sorted(below[hand], key=lambda i: far(i, hand))
+        fingers = fingers[:1] + sorted(fingers[1:], key=lambda i: far(i, fingers[0])); words = ("thumb", "index", "middle", "ring", "little") if len(fingers) > 4 else ("thumb", "index", "middle", "little")
+        for finger, word in zip(fingers, words):
+            for k, i in enumerate(chain(finger)): name[i] = f"{word}{k + 1}.{side}"
+    return name
+
+
+name = names(); place = [Vector((p[0], -p[2], p[1])) for p in at]
+frame = bpy.data.objects.new("rig", bpy.data.armatures.new("rig")); scene.collection.objects.link(frame); bpy.context.view_layer.objects.active = frame; bpy.ops.object.mode_set(mode="EDIT"); bones = {}
+for i in range(len(at)):
+    bone = bones[i] = frame.data.edit_bones.new(name[i]); bone.head = place[i]; ahead = [place[j] for j in below[i]]
+    bone.tail = sum(ahead, Vector()) / len(ahead) if ahead else place[i] + (place[i] - place[over[i]]) * .9
+    if (bone.tail - bone.head).length < 1e-4: bone.tail = bone.head + Vector((0, 0, .01))
+for i in range(len(at)):
+    if over[i] >= 0 and over[i] != i: bones[i].parent = bones[over[i]]
+bpy.ops.object.mode_set(mode="OBJECT")
+
+
+
+def smooth(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
+
+
+def learned(points):
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(given)); [tree.insert(p, k) for k, p in enumerate(given)]; tree.balance()
+    return rig["skin"][[tree.find(p)[1] for p in points]].astype(float)
+
+
+def heat(points):
+    """Blender needs one closed skin, not too small: a copy from cubes carries the weights to the real one."""
+    from mathutils.kdtree import KDTree
+    bpy.ops.object.select_all(action="DESELECT"); copy = body.copy(); copy.data = body.data.copy(); scene.collection.objects.link(copy); hull = frame.copy(); hull.data = frame.data.copy(); scene.collection.objects.link(hull)
+    for o in (copy, hull): o.scale = (10, 10, 10); o.select_set(True)
+    bpy.context.view_layer.objects.active = copy; bpy.ops.object.transform_apply(location=False, rotation=False)
+    cubes = copy.modifiers.new("closed", "REMESH"); cubes.mode = "VOXEL"; cubes.voxel_size = max(copy.dimensions) / 260; bpy.ops.object.modifier_apply(modifier="closed")
+    bpy.context.view_layer.objects.active = hull; bpy.ops.object.parent_set(type="ARMATURE_AUTO"); which = {name[i]: i for i in name}; names = [which[g.name] for g in copy.vertex_groups]; skin = np.zeros((len(copy.data.vertices), len(at))); tree = KDTree(len(skin))
+    for v in copy.data.vertices:
+        tree.insert((v.co.x / 10, v.co.z / 10, -v.co.y / 10), v.index)
+        for g in v.groups: skin[v.index, names[g.group]] = g.weight
+    if not skin.any(): raise SystemExit("Blender found no way from the bones to this skin")
+    tree.balance(); skin = skin[[tree.find(p)[1] for p in points]]
+    for o in (copy, hull): bpy.data.objects.remove(o)
+    return skin
+
+
+def along(points, path):
+    """Where a point is beside a path of bones: how far along, and how far away."""
+    best = np.full(len(points), np.inf); where = np.zeros(len(points)); start = 0
+    for k in range(len(path) - 1):
+        a, b = path[k], path[k + 1]; long = np.linalg.norm(b - a); t = (points - a) @ (b - a) / long; t = np.clip(t, -np.inf if k == 0 else 0, long); away = np.linalg.norm(points - a - t[:, None] * (b - a) / long, axis=1)
+        near = away < best; best[near] = away[near]; where[near] = start + t[near]; start += long
+    return where, best
+
+
+def clean(points):
+    skin = learned(points); number = {name[i]: i for i in name}; trunk = [number[n] for n in ("hips", "spine", "chest", "upper_chest") if n in number]
+    for side in ("l", "r"):
+        if f"upper_arm.{side}" not in number: continue
+        hand = number[f"hand.{side}"]; fingers = [f for f in (chain(i) for i in below[hand]) if len(f) == 3]; paths = [np.array([at[i] for i in f] + [at[f[2]] + (at[f[2]] - at[f[1]]) * 1.2]) for f in fingers]
+        if fingers:
+            all = [i for f in fingers for i in f] + [hand]; beside = [along(points, p) for p in paths]; mine = skin[:, all].sum(1) > .5; nearest = np.argmin([d for _, d in beside], axis=0)
+            for k, (f, path, (s, d)) in enumerate(zip(fingers, paths, beside)):
+                long = np.linalg.norm(np.diff(path, axis=0), axis=1); ends = np.cumsum(long); thick = np.median(d[mine & (nearest == k) & (s > ends[0])]); here = (nearest == k) & (mine | ((d < thick * 1.6) & (s > 0))); arm = skin[here][:, [i for i in range(len(at)) if i not in all]].copy()
+                on = smooth(s[here] / (thick * 1.2) + .5) * (1 - smooth((d[here] / thick - 1.5) / .9) * (s[here] < ends[0])); two = smooth((s[here] - ends[0]) / thick + .5); three = smooth((s[here] - ends[1]) / thick + .5)
+                arm *= (1 - on)[:, None] * mine[here][:, None]; rest = 1 - np.minimum(arm.sum(1), 1); row = np.zeros((here.sum(), len(at))); row[:, [i for i in range(len(at)) if i not in all]] = arm
+                row[:, hand] = np.maximum(rest - on, 0); row[:, f[0]] = on * (1 - two); row[:, f[1]] = on * two * (1 - three); row[:, f[2]] = on * two * three; skin[here] = row
+        top, elbow = at[number[f"upper_arm.{side}"]], at[number[f"lower_arm.{side}"]]; limb = [i for i in chain(number[f"upper_arm.{side}"])] + [i for f in fingers for i in f]
+        ahead = (elbow - top)[:2] / np.linalg.norm((elbow - top)[:2]); fold = ahead + (0, -1); fold /= np.linalg.norm(fold); out = np.array((-fold[1], fold[0])); out *= np.sign(out[0] * ahead[0]); soft = np.linalg.norm(elbow - top) * .35
+        body_side = smooth(.5 - (points - top)[:, :2] @ out / soft) * smooth((top[1] - points[:, 1]) / soft)
+        moved = skin[:, limb].sum(1) * body_side; skin[:, limb] *= (1 - body_side)[:, None]; heights = np.array([at[i][1] for i in trunk]); share = np.exp(-((points[:, 1:2] - heights - np.ptp(heights) / 8) / (np.ptp(heights) / 4)) ** 2) + 1e-9; skin[:, trunk] += moved[:, None] * share / share.sum(1, keepdims=True)
+    same = np.unique(np.round(points, 5), axis=0, return_inverse=True)[1].ravel(); lines = same[np.array([e.vertices for e in body.data.edges])]; one = np.zeros((same.max() + 1, len(at))); one[same] = skin; count = np.bincount(lines.ravel(), minlength=len(one))[:, None]
+    for _ in range(3):
+        total = np.zeros_like(one); np.add.at(total, lines[:, 0], one[lines[:, 1]]); np.add.at(total, lines[:, 1], one[lines[:, 0]]); one = np.where(count > 0, one * .5 + total / np.maximum(count, 1) * .5, one)
+    return one[same]
+
+
+points = np.array([(v.co.x, v.co.z, -v.co.y) for v in body.data.vertices]); skin = {"clean": clean, "learned": learned, "heat": heat}[args.weights](points); skin = np.where(skin < .04, 0, skin); groups = [body.vertex_groups.new(name=name[i]) for i in range(len(at))]
+for v, row in zip(body.data.vertices, skin):
+    best = [i for i in np.argsort(-row)[:4] if row[i] > 0]; whole = sum(row[i] for i in best)
+    for i in best: groups[i].add([v.index], float(row[i] / whole), "REPLACE")
+    if not best: groups[0].add([v.index], 1.0, "REPLACE")
+body.parent = frame; body.modifiers.new("rig", "ARMATURE").object = frame
+bpy.context.view_layer.objects.active = body; bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4); bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+
+
+def palms_down():
+    """A picture shows the palms to the viewer, clips expect them to the ground: half of the turn in the arm below the elbow, half in the wrist."""
+    head = {b.name: b.head_local.copy() for b in frame.data.bones}; bones = frame.pose.bones; most = 0
+    for side, way in (("l", 1), ("r", -1)):
+        if f"middle1.{side}" not in head or f"thumb2.{side}" not in head: return
+        hand = head[f"hand.{side}"]; ahead = (head[f"middle1.{side}"] - hand).normalized(); arm = (hand - head[f"lower_arm.{side}"]).normalized(); last = next(w for w in ("little1", "ring1", "middle1") if f"{w}.{side}" in head); palm = ahead.cross(head[f"index1.{side}"] - head[f"{last}.{side}"]) * way
+        flat = lambda v: (v - arm * v.dot(arm)).normalized(); palm, down = flat(palm), flat(Vector((0, 0, -1))); angle = math.atan2(palm.cross(down).dot(arm), palm.dot(down)); most = max(most, abs(angle))
+        for word in ("lower_arm", "hand"): bone = bones[f"{word}.{side}"]; rest = bone.bone.matrix_local.to_quaternion(); bone.rotation_mode = "QUATERNION"; bone.rotation_quaternion = rest.inverted() @ Quaternion(arm, angle / 2) @ rest
+    bpy.ops.object.select_all(action="DESELECT"); bpy.context.view_layer.objects.active = body; body.select_set(True); bpy.ops.object.modifier_apply(modifier=body.modifiers[0].name)
+    body.select_set(False); frame.select_set(True); bpy.context.view_layer.objects.active = frame; bpy.ops.object.mode_set(mode="POSE"); bpy.ops.pose.armature_apply(selected=False); bpy.ops.object.mode_set(mode="OBJECT")
+    body.modifiers.new("rig", "ARMATURE").object = frame; print(f"turned the palms down by {math.degrees(most):.0f} degrees")
+
+
+if not args.keep_palms: palms_down()
+bpy.ops.object.select_all(action="SELECT"); bpy.ops.export_scene.gltf(filepath=os.path.abspath(args.out), export_format="GLB", use_selection=True, export_animations=False)
+print("SKINNED", args.out, len(at), "bones:", " ".join(name[i] for i in range(len(at))))
