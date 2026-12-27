@@ -1,0 +1,100 @@
+/// Pictures and videos as a model makes them: a thing on a ground of one colour, green or blue.
+namespace sprites
+
+pub struct Trouble { pub message: str }
+
+/// One picture with `step` bytes for each pixel.
+struct Frame { wide: u64, high: u64, step: u64, bytes: Vec<u8>, blue: bool = false, limit: i32 = 48 }
+
+@derive(Copy, Eq) struct Tone { r: i32, g: i32, b: i32 }
+
+fn Tone.sum(one: Tone) -> i32 { one.r + one.g + one.b }
+fn Tone.apart(one: Tone, other: Tone) -> i32 {
+    let (r, g, b) = (one.r - other.r, one.g - other.g, one.b - other.b)
+    2 * r * r + 4 * g * g + 3 * b * b
+}
+/// How much of the ground is in a colour.
+fn Tone.leans(one: Tone, blue: bool) -> i32 { if blue { one.b - std.num.max(one.r, one.g) } else { one.g - std.num.max(one.r, one.b) } }
+fn Tone.number(one: Tone) -> u32 { one.r.to_u32() << 16 | one.g.to_u32() << 8 | one.b.to_u32() }
+
+@inline(always) fn Frame.at(frame: Frame, x: u64, y: u64) -> Tone {
+    let i = (y * frame.wide + x) * frame.step
+    Tone { r: frame.bytes[i].to_i32(), g: frame.bytes[i + 1].to_i32(), b: frame.bytes[i + 2].to_i32() }
+}
+/// The colour here, when the thing covers this place and not the ground.
+@inline(always) fn Frame.thing(frame: Frame, x: f32, y: f32) -> Option<Tone> {
+    if x < 0.0 || y < 0.0 || x >= frame.wide.to_f32() || y >= frame.high.to_f32() { return .None }
+    let one = frame.at(x.to_u64(), y.to_u64())
+    if one.leans(frame.blue) < frame.limit { .Some(one) } else { .None }
+}
+
+/// Learns the colour of the ground from the corners. A model never paints exactly the colour that it was asked for.
+fn grounded(move frame: Frame) -> Frame {
+    let sum = Tone { r: 0, g: 0, b: 0 }
+    for (x, y) in [(4u64, 4u64), (frame.wide - 5, 4), (4, frame.high - 5), (frame.wide - 5, frame.high - 5)] { let one = frame.at(x, y); sum = Tone { r: sum.r + one.r, g: sum.g + one.g, b: sum.b + one.b } }
+    let key = Tone { r: sum.r / 4, g: sum.g / 4, b: sum.b / 4 }
+    frame.blue = key.b > key.g
+    frame.limit = std.num.clamp(key.leans(frame.blue) * 42 / 100, 1, 48)
+    frame
+}
+
+fn picture(path: str) -> Frame needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "cannot read $path" }
+    let made = image.decode(bytes, image.Caps { max_pixels: 268435456 }) ?? fail Trouble { message: "$path is no picture" }
+    grounded(Frame { wide: made.w.to_u64(), high: made.h.to_u64(), step: 4, bytes: made.pixels.clone() })
+}
+
+/// For things without fine edges to the ground: green leaves on a green ground stay, as long as they are much darker than it.
+fn Frame.roomy(mut frame: Frame) { frame.limit = std.num.max(frame.limit, frame.at(4, 4).leans(frame.blue) * 6 / 10) }
+
+/// The frames of a video in one file of numbers (NumPy, frames x high x wide x 3 bytes), as the engine for the models writes them.
+fn numbers(path: str) -> Vec<Frame> needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "cannot read $path" }
+    let wrong = "$path is no video of bytes with three colours"
+    if bytes.len() < 12 || bytes[0] != 0x93 { fail Trouble { message: wrong } }
+    let head = 10 + bytes[8].to_u64() + bytes[9].to_u64() * 256
+    if head > bytes.len() { fail Trouble { message: wrong } }
+    let text = std.text.from_utf8(bytes[10..head].to_vec()) ?? fail Trouble { message: wrong }
+    let begin = text.find("(") ?? fail Trouble { message: wrong }
+    let end = text.find(")") ?? fail Trouble { message: wrong }
+    let shape: Vec<u64> = []
+    let inner = text[begin + 1..end].clone()
+    for part in inner.split(",") { if part.trim().len() > 0 { shape.push(std.num.parse_u64(part.trim()) ?? fail Trouble { message: wrong }) } }
+    if shape.len() != 4 || shape[3] != 3 || shape[0] * shape[1] * shape[2] * 3 != bytes.len() - head { fail Trouble { message: wrong } }
+    let size = shape[1] * shape[2] * 3
+    [grounded(Frame { wide: shape[2], high: shape[1], step: 3, bytes: bytes[head + i * size..head + (i + 1) * size].to_vec() }) for i in 0..shape[0]]
+}
+
+/// `NAME.png` is one picture; the folder `NAME` has the frames of a video, as pictures or in the file `frames.npy`.
+fn film(folder: str, name: str) -> Vec<Frame> needs { std.sys.Fs } fails { Trouble } {
+    let path = "$folder/$name"
+    if std.sys.Fs.exists("$path.png") ?? false { return [picture("$path.png")?] }
+    if std.sys.Fs.exists("$path/frames.npy") ?? false { return numbers("$path/frames.npy")? }
+    let names: Vec<str> = []
+    let found = std.sys.Fs.list(path) ?? fail Trouble { message: "there is no $path.png and no folder $path" }
+    for one in found { if one.name.ends_with(".png") { names.push(one.name.clone()) } }
+    if names.len() == 0 { fail Trouble { message: "the folder $path has no pictures" } }
+    names.sort()
+    let frames: Vec<Frame> = []
+    for one in names { frames.push(picture("$path/$one")?) }
+    frames
+}
+
+struct Bounds { left: f32, right: f32, top: f32, foot: f32 }
+
+/// Where the thing is. A few lost pixels do not count.
+fn Frame.bounds(frame: Frame) -> Bounds fails { Trouble } {
+    let across: Vec<u32> = [0 for _ in 0..frame.wide]
+    let down: Vec<u32> = [0 for _ in 0..frame.high]
+    for y in 0..frame.high { for x in 0..frame.wide { if frame.at(x, y).leans(frame.blue) < frame.limit { across[x] += 1; down[y] += 1 } } }
+    let (left, right) = ends(across) ?? fail Trouble { message: "nothing is on the ground of this picture" }
+    let (top, foot) = ends(down) ?? fail Trouble { message: "nothing is on the ground of this picture" }
+    Bounds { left: left.to_f32(), right: right.to_f32(), top: top.to_f32(), foot: foot.to_f32() }
+}
+
+fn ends(counts: [u32]) -> Option<(u64, u64)> {
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for i in 0..counts.len() { if counts[i] > 4 { if first is .None { first = .Some(i) }; last = i + 1 } }
+    .Some((first ?? return .None, last))
+}

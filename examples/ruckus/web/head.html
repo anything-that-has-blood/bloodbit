@@ -1,0 +1,94 @@
+<title>Bloodbit · ruckus</title>
+<style>
+    #online { position: fixed; top: 12px; left: 12px; z-index: 5; max-width: min(340px, calc(100vw - 24px)); font: 14px/1.4 system-ui, sans-serif; color: #fff; }
+    #online button { font: inherit; color: #fff; background: #1b1430e0; border: 1px solid #ffffff40; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+    #online div { background: #1b1430f0; border: 1px solid #ffffff40; border-radius: 8px; padding: 12px; margin-top: 6px; display: grid; gap: 8px; }
+    #online div[hidden] { display: none; }
+    #online p { margin: 0; }
+    #online textarea { box-sizing: border-box; width: 100%; height: 56px; font: 11px monospace; resize: none; border-radius: 4px; }
+</style>
+<script>
+    // The program round the game. Two windows of this browser find each other by themselves. Two computers connect with WebRTC: one player sends a link, the other one sends an answer back.
+    // No server of ours is between them. Only the button asks a public STUN server for the own address.
+    document.addEventListener("bloodbit", () => {
+        const STUN = [{ urls: "stun:stun.cloudflare.com:3478" }];
+        let say = null;
+        const begin = (seat, tell) => { say = tell; bloodbit.send(`peers seat ${seat} of 2`); };
+        const end = () => { if (say) bloodbit.send("peers alone"); say = null; };
+        bloodbit.onmessage = (line) => { if (line.startsWith("peers ")) say?.(line); };
+
+        const wire = new BroadcastChannel("bloodbit-ruckus");
+        const me = crypto.randomUUID();
+        let friend = null;
+        const send = (what, to, line) => wire.postMessage({ what, from: me, to, line });
+        const sit = (other, seat) => { friend = other; begin(seat, (line) => send("line", friend, line)); };
+        wire.onmessage = ({ data: { what, from, to, line } }) => {
+            if (what === "hello" && !say) { send("welcome", from); sit(from, 0); }
+            if (to !== me) return;
+            if (what === "welcome") { if (say) send("bye", from); else sit(from, 1); }
+            if (from !== friend) return;
+            if (what === "line") bloodbit.send(line);
+            if (what === "bye") { friend = null; end(); }
+        };
+        addEventListener("pagehide", () => { if (friend) send("bye", friend); });
+
+        const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+        const pack = async (text) => btoa(String.fromCharCode(...await through(new TextEncoder().encode(text), new CompressionStream("deflate-raw")))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+        const unpack = async (code) => new TextDecoder().decode(await through(Uint8Array.from(atob(code.trim().replaceAll("-", "+").replaceAll("_", "/")), (one) => one.charCodeAt(0)), new DecompressionStream("deflate-raw")));
+
+        const connect = (seat, told) => {
+            const line = new RTCPeerConnection({ iceServers: STUN });
+            const road = line.createDataChannel("peers", { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
+            road.onopen = () => { begin(seat, (text) => { if (road.readyState === "open") road.send(text); }); told("Connected. Have fun!"); };
+            road.onmessage = ({ data }) => bloodbit.send(data);
+            road.onclose = () => { end(); told("The other player is gone."); };
+            line.onconnectionstatechange = () => { if (line.connectionState === "failed") { line.close(); end(); told("No way between the two computers was found. Try another network."); } };
+            return line;
+        };
+        // The code has all addresses, so it is ready only when no more are found.
+        const code = async (line, description) => {
+            await line.setLocalDescription(description);
+            await Promise.race([new Promise((done) => { line.onicegatheringstatechange = () => { if (line.iceGatheringState === "complete") done(); }; }), new Promise((done) => setTimeout(done, 4000))]);
+            return pack(line.localDescription.sdp);
+        };
+
+        addEventListener("DOMContentLoaded", () => {
+            const box = document.createElement("section");
+            box.id = "online";
+            box.innerHTML = `<button type="button">Play online</button><div hidden><p></p><textarea readonly></textarea><button type="button">Copy</button><textarea placeholder="Paste the answer of the other player here"></textarea></div>`;
+            document.body.append(box);
+            const [open, copy] = box.querySelectorAll("button");
+            const [panel, words] = [box.querySelector("div"), box.querySelector("p")];
+            const [mine, theirs] = box.querySelectorAll("textarea");
+            for (const kind of ["keydown", "keyup", "pointerdown", "mousedown", "touchstart", "wheel"]) box.addEventListener(kind, (event) => event.stopPropagation());
+            const tell = (text, own, answer) => { words.textContent = text; mine.value = own ?? ""; mine.hidden = copy.hidden = !own; theirs.hidden = !answer; panel.hidden = false; };
+            const told = (text) => { tell(text); setTimeout(() => { panel.hidden = true; }, 3000); };
+            copy.onclick = async () => { mine.select(); await navigator.clipboard?.writeText(mine.value); copy.textContent = "Copied"; };
+            open.onclick = async () => {
+                open.blur();
+                if (!panel.hidden) { panel.hidden = true; return; }
+                tell("One moment ...");
+                const line = connect(0, told);
+                const offer = await code(line, await line.createOffer());
+                tell("1. Send this link to the other player. 2. Paste their answer below.", `${location.origin}${location.pathname}#join=${offer}`, true);
+                theirs.oninput = async () => {
+                    try { await line.setRemoteDescription({ type: "answer", sdp: await unpack(theirs.value) }); tell("Connecting ..."); } catch { words.textContent = "This is not a whole answer. Copy it again."; }
+                };
+            };
+            const join = async () => {
+                const offer = location.hash.match(/^#join=(.+)/)?.[1];
+                if (!offer) return false;
+                history.replaceState(null, "", location.pathname);
+                tell("One moment ...");
+                try {
+                    const line = connect(1, told);
+                    await line.setRemoteDescription({ type: "offer", sdp: await unpack(offer) });
+                    tell("Send this answer back to the player who invited you. The fight begins when they paste it.", await code(line, await line.createAnswer()));
+                } catch { tell("This link is not whole. Ask for it again."); }
+                return true;
+            };
+            addEventListener("hashchange", join);
+            join().then((joined) => { if (!joined) send("hello"); });
+        });
+    });
+</script>

@@ -40,7 +40,8 @@ The package knows none. It speaks through [messages](messages.md), and the progr
 Lines can come late, twice, in another order or not at all: each one has all that the others did not confirm. A line has about 100 to 300 letters, 60 times a second. A test plays 3,000 turns in which half of the lines are lost and
 the others take 8 to 15 turns.
 
-The page of `puck` connects two windows of one browser ([`web/head.html`](../examples/puck/web/head.html)): open it twice, side by side, because a page in a hidden tab stands still. Two programs on one computer:
+The page of `puck` connects two windows of one browser ([`web/head.html`](../examples/puck/web/head.html)): open it twice, side by side, because a page in a hidden tab stands still. The page of `ruckus` also connects two computers with WebRTC
+([`web/head.html`](../examples/ruckus/web/head.html)): one player sends a link, the other one sends an answer back, and no server of yours is needed. Two programs on one computer:
 
 ```sh
 mkfifo a b

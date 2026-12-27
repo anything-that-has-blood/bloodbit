@@ -1,0 +1,96 @@
+/// Sounds and songs as a model makes them become files of the game: cut, as loud as wanted, as Ogg Vorbis.
+namespace sprites
+
+/// So long is a step in which the loudness is measured.
+const BEAT: f32 = 0.01
+/// Below this part of the loudest step it is quiet.
+const QUIET: f32 = 0.12
+
+fn Work.take(me: Work, name: str) -> (Vec<f32>, u32, u32) needs { std.sys.Fs } fails { Trouble } {
+    let path = "${me.folder}/$name.wav"
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "cannot read $path" }
+    sound.numbers_of(bytes) ?? fail Trouble { message: "$path is no sound" }
+}
+
+fn Work.keep(mut me: Work, name: str, numbers: [f32], rate: u32, channels: u32, told: str) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let bytes = sound.vorbis_file(numbers, rate, channels, 4.0) ?? fail Trouble { message: "cannot write the sound $name" }
+    std.sys.Fs.make_dir_all("${me.home}/sounds")?
+    std.sys.Fs.write("${me.home}/sounds/$name.ogg", bytes)?
+    me.told.push("sounds/$name.ogg: $told, ${bytes.len() / 1024} KB")
+}
+
+/// The loudness of each step.
+fn steps_of(numbers: [f32], step: u64) -> Vec<f32> {
+    let made: Vec<f32> = []
+    for i in 0..numbers.len() / step { let sum: f32 = 0.0; for k in i * step..(i + 1) * step { sum += numbers[k] * numbers[k] }; made.push(std.f32.sqrt(sum / step.to_f32())) }
+    made
+}
+
+/// A sound begins when it is heard and not later, because a player hears each hundredth of a second between a key and its sound.
+fn Work.sound(mut me: Work, words: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let (all, rate, channels) = me.take(words[2])?
+    let wide = channels.to_u64()
+    let one: Vec<f32> = []
+    for i in 0..all.len() / wide { let sum: f32 = 0.0; for k in 0..wide { sum += all[i * wide + k] }; one.push(sum / wide.to_f32()) }
+    if words.len() > 5 { one = one[std.num.min(second(number(words, 4)?, rate), one.len())..std.num.min(second(number(words, 5)?, rate), one.len())].to_vec() }
+    let step = second(BEAT, rate)
+    let loud = steps_of(one, step)
+    let most: f32 = 0.0
+    for part in loud { most = std.f32.max(most, part) }
+    if most <= 0.0 { fail Trouble { message: "${words[2]} is silent" } }
+    let (first, last) = (loud.len(), 0u64)
+    for i in 0..loud.len() { if loud[i] > most * QUIET { first = std.num.min(first, i); last = i + 1 } }
+    let end = std.num.min((last + 6) * step, one.len())
+    one = one[first * step..end].to_vec()
+    let peak: f32 = 0.0
+    for part in one { peak = std.f32.max(peak, std.f32.abs(part)) }
+    let by = number(words, 3)? / peak
+    let (rise, fall) = (second(0.002, rate), std.num.min(second(0.06, rate), one.len()))
+    for i in 0..one.len() { one[i] *= by * std.f32.min(i.to_f32() / rise.to_f32(), 1.0) * std.f32.min((one.len() - i).to_f32() / fall.to_f32(), 1.0) }
+    me.keep(words[1], one, rate, 1, "${(one.len().to_f32() * 1000.0 / rate.to_f32()).to_u32()} ms, ${(first.to_f32() * BEAT * 1000.0).to_u32()} ms of silence before it are gone")?
+}
+
+fn second(count: f32, rate: u32) -> u64 { (count * rate.to_f32()).to_u64() }
+
+/// How long a piece of a song is that must sound the same at both ends of the round.
+const ALIKE: f32 = 4.0
+const STEP: f32 = 0.02
+
+/// A model writes a song with an end. For a game it must go on for ever, so this looks for two moments that sound the same, and the second one leads to the first.
+fn Work.song(mut me: Work, words: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let (all, rate, channels) = me.take(words[2])?
+    let wide = channels.to_u64()
+    let step = second(STEP, rate) * wide
+    let high: Vec<f32> = [0.0]
+    for i in 1..all.len() { high.push(all[i] - all[i - 1]) }
+    let (loud, sharp) = (steps_of(all, step), steps_of(high, step))
+    let length = (ALIKE / STEP).to_u64()
+    if loud.len() < length * 5 { fail Trouble { message: "${words[2]} is too short for a song: at least ${(ALIKE * 5.0).to_u32()} s" } }
+    let (best, from_, to) = (-1.0f32, 0u64, loud.len() - length)
+    let i: u64 = 25
+    while i < loud.len() / 4 {
+        for j in loud.len() * 6 / 10..loud.len() - length - 100 {
+            let score = alike(loud, i, j, length) + alike(sharp, i, j, length)
+            if score > best { best = score; from_ = i; to = j }
+        }
+        i += 5
+    }
+    let (first, last, fade) = (from_ * step, to * step, second(0.04, rate) * wide)
+    let made = all[first..last].to_vec()
+    // The last moment before the seam becomes the moment before the first one.
+    for k in 0..fade { let part = k.to_f32() / fade.to_f32(); made[made.len() - fade + k] = made[made.len() - fade + k] * (1.0 - part) + all[first - fade + k] * part }
+    let peak: f32 = 0.0
+    for one in made { peak = std.f32.max(peak, std.f32.abs(one)) }
+    for k in 0..made.len() { made[k] *= number(words, 3)? / peak }
+    me.keep(words[1], made, rate, channels, "goes round from ${(to.to_f32() * STEP).to_u32()} s to ${(from_.to_f32() * STEP).to_u32()} s, which are ${(best * 50.0).to_u32()}% alike")?
+}
+
+/// 1 when both pieces go up and down in the same way.
+fn alike(steps: [f32], i: u64, j: u64, count: u64) -> f32 {
+    let (a, b) = (0.0f32, 0.0f32)
+    for k in 0..count { a += steps[i + k]; b += steps[j + k] }
+    let (a, b) = (a / count.to_f32(), b / count.to_f32())
+    let (both, one, other) = (0.0f32, 0.0f32, 0.0f32)
+    for k in 0..count { let (x, y) = (steps[i + k] - a, steps[j + k] - b); both += x * y; one += x * x; other += y * y }
+    if one * other <= 0.0 { 0.0 } else { both / std.f32.sqrt(one * other) }
+}

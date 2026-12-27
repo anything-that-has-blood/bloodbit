@@ -23,6 +23,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [NRI](https://github.com/NVIDIA-RTX/NRI) | MIT | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
 | [SDL](https://github.com/libsdl-org/SDL) | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | fetched by `tools/setup.sh` on macOS and by the iOS packer, included in each Apple build with its licence | not in this repository |
+| [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | MIT | a changed copy of one of its templates; `tools/models/models.sh` fetches the program | `tools/models/attack.dgl`, in no game |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release

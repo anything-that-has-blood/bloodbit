@@ -1,0 +1,268 @@
+/// `tools/bit sprites stand FROM.png TO.png TALL` puts a character on a clean ground.
+/// `tools/bit sprites LIST FOLDER`: makes the sprites of a game from the pictures and videos in FOLDER, as LIST says. See docs/sprites.md.
+namespace sprites
+
+/// One size that the game can show: its folder beside the list, how large, and whether the outline is drawn new.
+struct Size { folder: str, scale: f32, redraw: bool }
+
+/// A picture of the game with rows of frames. `base` is the character that stands: all rows take their place, their size and their colours from it.
+struct Sheet { name: str, wide: u64, high: u64, feet_x: f32, feet_y: f32, tall: f32, colours: u64, base: str, rows: Vec<Vec<str>> = [] }
+
+struct Work { folder: str, home: str, sizes: Vec<Size> = [], told: Vec<str> = [] }
+
+fn number(words: [str], i: u64) -> f32 fails { Trouble } { (std.num.parse_f64(words[i]) ?? fail Trouble { message: "`${words[i]}` is no number in: ${said(words)}" }).to_f32() }
+fn said(words: [str]) -> str { std.text.join(words.to_vec(), " ") }
+
+const FORMS: str = "size FOLDER SCALE [outline]
+sheet NAME WIDE HIGH FEET_X FEET_Y TALL COLOURS BASE, and below it its rows:
+  loop VIDEO COUNT | clip VIDEO FIRST LAST COUNT | pick VIDEO FRAME... | still PICTURE...
+burst NAME SIDE COLOURS VIDEO FRAME...
+cut NAME WIDE COLOURS PICTURE [green]
+whole NAME WIDE HIGH COLOURS PICTURE
+letters NAME TALL COLOURS, and below it: glyphs LETTERS PICTURE
+sound NAME TAKE LOUD [FROM TO]
+song NAME TAKE LOUD"
+
+fn run(list: str, folder: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let text = std.sys.Fs.read_text(list) ?? fail Trouble { message: "cannot read $list" }
+    let work = Work { folder: folder.clone(), home: list[0..list.rfind("/") ?? 0].clone() }
+    if work.home == "" { work.home = "." }
+    let lines = [std.text.split_whitespace(line) for line in text.lines() if line.trim().len() > 0 && !line.starts_with("#")]
+    let i: u64 = 0
+    while i < lines.len() {
+        let words = lines[i].clone()
+        i += 1
+        let known = match words[0] { "size" => 3u64, "sheet" => 9, "burst" => 6, "cut" => 5, "whole" => 6, "letters" => 4, "sound" | "song" => 4, _ => 0 }
+        if known == 0 || words.len() < known { fail Trouble { message: "I do not know the line `${said(words)}`. These there are:\n$FORMS" } }
+        match words[0] {
+            "size" => { work.sizes.push(Size { folder: words[1].clone(), scale: number(words, 2)?, redraw: words.len() > 3 }) }
+            "sheet" => {
+                let sheet = Sheet { name: words[1].clone(), wide: number(words, 2)?.to_u64(), high: number(words, 3)?.to_u64(), feet_x: number(words, 4)?, feet_y: number(words, 5)?, tall: number(words, 6)?, colours: number(words, 7)?.to_u64(), base: words[8].clone() }
+                while i < lines.len() && (lines[i][0] == "loop" || lines[i][0] == "clip" || lines[i][0] == "pick" || lines[i][0] == "still") { sheet.rows.push(lines[i].clone()); i += 1 }
+                work.sheet(sheet)?
+            }
+            "burst" => { work.burst(words)? }
+            "cut" => { work.cut(words)? }
+            "whole" => { work.whole(words)? }
+            "sound" => { work.sound(words)? }
+            "song" => { work.song(words)? }
+            _ => {
+                let glyphs: Vec<Vec<str>> = []
+                while i < lines.len() && lines[i][0] == "glyphs" { glyphs.push(lines[i].clone()); i += 1 }
+                work.letters(words, glyphs)?
+            }
+        }
+    }
+    std.text.join(work.told, "\n")
+}
+
+fn Work.write(mut me: Work, size: Size, name: str, made: Tile) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let folder = "${me.home}/${size.folder}"
+    std.sys.Fs.make_dir_all(folder)?
+    let bytes = made.png()?
+    std.sys.Fs.write("$folder/$name.png", bytes)?
+    me.told.push("${size.folder}/$name.png: ${made.wide} x ${made.high}, ${bytes.len() / 1024} KB")
+}
+
+fn scaled(count: u64, scale: f32) -> u64 { (count.to_f32() * scale + 0.5).to_u64() }
+
+fn painted(size: Size, frame: Frame, part: Part, wide: u64, high: u64, tones: [Tone]) -> Tile { if size.redraw { redrawn(frame, part, wide, high, tones) } else { kept(frame, part, wide, high, tones) } }
+
+/// `count` frames from `first` on, spread evenly up to `last`.
+fn spread(first: u64, last: u64, count: u64) -> Vec<u64> { [first + ((last - first) * i + (count - 1) / 2) / std.num.max(count - 1, 1) for i in 0..count] }
+
+/// The frames that a line names from the word `first` on.
+fn chosen(words: [str], first: u64, count: u64) -> Vec<u64> fails { Trouble } {
+    let some: Vec<u64> = []
+    for i in first..words.len() { let one = number(words, i)?.to_u64(); if one >= count { fail Trouble { message: "there is no frame $one, only 0 to ${count - 1}, in: ${said(words)}" } }; some.push(one) }
+    some
+}
+
+/// The two frames that are most alike, with some movement between them: from the one to before the other the movement goes round.
+fn round_of(shapes: [Tile]) -> (u64, u64) {
+    let (best, from_, to) = (1e9f32, 0u64, shapes.len() - 1)
+    if shapes.len() < 16 { return (from_, to) }
+    for i in 2..shapes.len() - 12 {
+        for j in i + 12..std.num.min(shapes.len(), i + 31) {
+            let score = (shapes[i].differs(shapes[j]) + shapes[i - 1].differs(shapes[j - 1])) / (2.0 * shapes[i].differs(shapes[(i + j) / 2]) + 40.0)
+            if score < best { best = score; from_ = i; to = j }
+        }
+    }
+    (from_, to)
+}
+
+fn Work.sheet(mut me: Work, sheet: Sheet) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let base = film(me.folder, sheet.base)?[0].clone()
+    let box = base.bounds()?
+    let middle = (box.left + box.right) * 0.5 / base.wide.to_f32()
+    let foot = box.foot / base.high.to_f32()
+    let films: Vec<Vec<Frame>> = []
+    let picks: Vec<Vec<u64>> = []
+    let across: u64 = 1
+    for row in sheet.rows {
+        if row[0] == "still" {
+            let frames: Vec<Frame> = []
+            for name in row[1..row.len()] { frames.push(film(me.folder, name)?[0].clone()) }
+            picks.push([i for i in 0..frames.len()])
+            films.push(move frames)
+        } else {
+            let frames = film(me.folder, row[1])?
+            if row[0] == "clip" {
+                if row.len() < 5 || number(row, 3)?.to_u64() >= frames.len() { fail Trouble { message: "`${said(row)}` needs a first frame, a last one below ${frames.len()} and a count" } }
+                picks.push(spread(number(row, 2)?.to_u64(), number(row, 3)?.to_u64(), number(row, 4)?.to_u64()))
+            } else if row[0] == "pick" {
+                picks.push(chosen(row, 2, frames.len())?)
+            } else {
+                let count = if row.len() > 2 { number(row, 2)?.to_u64() } else { 8 }
+                let tones = [Tone { r: 128, g: 128, b: 128 }]
+                let unit = frames[0].wide.to_f32() / 64.0
+                let (from_, to) = round_of([kept(one, Part { left: 0.0, top: 0.0, unit }, 64, 64, tones) for one in frames])
+                me.told.push("  ${row[1]}: goes round from frame $from_ to $to")
+                picks.push([from_ + ((to - from_) * i + count / 2) / count for i in 0..count])
+            }
+            films.push(move frames)
+        }
+        across = std.num.max(across, picks[picks.len() - 1].len())
+    }
+    for size in me.sizes.clone() {
+        let tones = palette(base, sheet.colours, !size.redraw)?
+        let (wide, high) = (scaled(sheet.wide, size.scale), scaled(sheet.high, size.scale))
+        let made = tile(wide * across, high * films.len())
+        for r in 0..films.len() {
+            for k in 0..picks[r].len() {
+                let frame = films[r][picks[r][k]].clone()
+                // A picture that was changed by a model can stand a little higher or lower than the first one.
+                let by = frame.wide.to_f32() / base.wide.to_f32()
+                let unit = (box.foot - box.top) * by / (sheet.tall * size.scale)
+                let ground = foot * frame.high.to_f32()
+                if sheet.rows[r][0] == "still" { let low = frame.bounds()?.foot; if std.f32.abs(low - ground) < (box.foot - box.top) * by * 0.1 { ground = low } }
+                let part = Part { left: middle * frame.wide.to_f32() - sheet.feet_x * size.scale * unit, top: ground - sheet.feet_y * size.scale * unit, unit }
+                let one = painted(size, frame, part, wide, high, tones)
+                one.clean(if size.redraw { 6 } else { 12 })
+                made.paste(one, k * wide, r * high)
+            }
+        }
+        me.write(size, sheet.name, made)?
+    }
+}
+
+/// An effect: the whole square of a video becomes the frame, so it can grow and vanish.
+fn Work.burst(mut me: Work, words: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let frames = film(me.folder, words[4])?
+    let picks = chosen(words, 5, frames.len())?
+    for size in me.sizes.clone() {
+        let side = scaled(number(words, 2)?.to_u64(), size.scale)
+        let tones = palette(frames[picks[0]], number(words, 3)?.to_u64(), true)?
+        let made = tile(side * picks.len(), side)
+        for k in 0..picks.len() { made.paste(kept(frames[picks[k]], Part { left: 0.0, top: 0.0, unit: frames[0].wide.to_f32() / side.to_f32() }, side, side, tones), k * side, 0) }
+        me.write(size, words[1], made)?
+    }
+}
+
+/// A thing without its ground, so many pixels wide.
+fn Work.cut(mut me: Work, words: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let frame = film(me.folder, words[4])?[0].clone()
+    if words.len() > 5 { frame.roomy() }
+    let box = frame.bounds()?
+    for size in me.sizes.clone() {
+        let wide = scaled(number(words, 2)?.to_u64(), size.scale)
+        let unit = (box.right - box.left) / wide.to_f32()
+        let made = kept(frame, Part { left: box.left, top: box.top, unit }, wide, ((box.foot - box.top) / unit + 0.99).to_u64(), palette(frame, number(words, 3)?.to_u64(), true)?)
+        made.clean(6)
+        me.write(size, words[1], made)?
+    }
+}
+
+/// A picture without a ground, such as a sky. It keeps its shape, and what is too wide or too high is left out.
+fn Work.whole(mut me: Work, words: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let frame = film(me.folder, words[5])?[0].clone()
+    frame.limit = i32.MAX
+    for size in me.sizes.clone() {
+        let (wide, high) = (scaled(number(words, 2)?.to_u64(), size.scale), scaled(number(words, 3)?.to_u64(), size.scale))
+        let unit = std.f32.min(frame.wide.to_f32() / wide.to_f32(), frame.high.to_f32() / high.to_f32())
+        let part = Part { left: (frame.wide.to_f32() - wide.to_f32() * unit) * 0.5, top: (frame.high.to_f32() - high.to_f32() * unit) * 0.5, unit }
+        me.write(size, words[1], kept(frame, part, wide, high, palette(frame, number(words, 4)?.to_u64(), true)?))?
+    }
+}
+
+/// Where each letter of a row begins and ends: columns without anything are between them.
+fn columns(frame: Frame) -> Vec<(f32, f32)> {
+    let found: Vec<(f32, f32)> = []
+    let from_: Option<u64> = .None
+    for x in 0..frame.wide {
+        let count: u32 = 0
+        for y in 0..frame.high { if frame.at(x, y).leans(frame.blue) < frame.limit { count += 1 } }
+        if count > 2 { if from_ is .None { from_ = .Some(x) } } else if from_ is .Some(first) { if x - first > 10 { found.push((first.to_f32(), x.to_f32())) }; from_ = .None }
+    }
+    found
+}
+
+/// One row of letters in cells of the same size. A `_` is one that the model drew wrong and another picture has. Each letter is at the left of its cell, so that a game can measure them.
+fn Work.letters(mut me: Work, words: [str], glyphs: [Vec<str>]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let films: Vec<Frame> = []
+    for line in glyphs {
+        if line.len() < 3 { fail Trouble { message: "`${said(line)}` needs the letters and the picture" } }
+        let frame = film(me.folder, line[2])?[0].clone()
+        let found = columns(frame).len()
+        if found != line[1].len() { fail Trouble { message: "${line[2]} has $found letters, not the ${line[1].len()} of `${line[1]}`" } }
+        films.push(move frame)
+    }
+    for size in me.sizes.clone() {
+        let tall = number(words, 2)? * size.scale
+        let cells: Vec<Tile> = []
+        let wide: u64 = 1
+        for k in 0..films.len() {
+            let frame = films[k].clone()
+            let box = frame.bounds()?
+            let unit = (box.foot - box.top) / tall
+            let tones = palette(frame, number(words, 3)?.to_u64(), true)?
+            let found = columns(frame)
+            for n in 0..found.len() {
+                if glyphs[k][1][n..n + 1] == "_" { continue }
+                let (left, right) = found[n]
+                let one = kept(frame, Part { left, top: box.top, unit }, ((right - left) / unit + 0.7).to_u64(), (tall + 0.5).to_u64(), tones)
+                wide = std.num.max(wide, one.wide)
+                cells.push(move one)
+            }
+        }
+        let made = tile(wide * cells.len(), (tall + 0.5).to_u64())
+        for i in 0..cells.len() { made.paste(cells[i], i * wide, 0) }
+        me.write(size, words[1], made)?
+        me.told.push("  ${cells.len()} letters")
+    }
+}
+
+/// How large the square is on which a character stands, and where: with room for a sword on each side and for a jump above.
+const ROOM: u64 = 1024
+const STANDS: geo.Vec2 = geo.Vec2 { x: 471.0, y: 880.0 }
+
+/// `tools/bit sprites stand FROM.png TO.png TALL`: a character that a model drew somewhere stands on a clean green square, so high, the feet always at the same place.
+fn stand(words: [str]) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let frame = picture(words[1])?
+    // At its rim a drawn character is a little green.
+    frame.limit = std.num.max(frame.limit * 3 / 4, 1)
+    let box = frame.bounds()?
+    let unit = (box.foot - box.top) / number(words, 3)?
+    let made = tile(ROOM, ROOM)
+    for y in 0..ROOM {
+        for x in 0..ROOM {
+            let sum = Tone { r: 0, g: 0, b: 0 }
+            for (i, j) in [(0.25f32, 0.25f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let one = frame.thing((box.left + box.right) * 0.5 + (x.to_f32() + i - STANDS.x) * unit, box.foot + (y.to_f32() + j - STANDS.y) * unit) ?? Tone { r: 0, g: 192, b: 64 }
+                sum = Tone { r: sum.r + one.r, g: sum.g + one.g, b: sum.b + one.b }
+            }
+            made.put(x.to_i32(), y.to_i32(), FULL | (Tone { r: sum.r / 4, g: sum.g / 4, b: sum.b / 4 }).number())
+        }
+    }
+    std.sys.Fs.write(words[2], made.png()?)?
+    "${words[2]}: ${((box.right - box.left) / unit).to_u32()} x ${words[3]} on $ROOM x $ROOM"
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    if words.len() < 2 { std.sys.Stdio.eprintln("tools/bit sprites LIST FOLDER: LIST says what to make, FOLDER has the pictures and videos of the models. Lines of LIST:\n$FORMS\nSee docs/sprites.md"); return 1 }
+    try { std.sys.Stdio.write_out("${if words[0] == "stand" && words.len() > 3 { stand(words)? } else { run(words[0], words[1])? }}\n")?; 0 } catch {
+        Trouble { message } => { std.sys.Stdio.eprintln(message); 1 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${std.sys.IoError { path, kind }}"); 1 }
+    }
+}

@@ -1,0 +1,311 @@
+/// Four fighters on floating roofs. Hit the others until they fly far, and throw them out of the picture. Two to four play on one computer, over a network, or against the computer: left and right take a fighter, up and down change how many there are, J begins. The key 1 changes between large and small pixels.
+/// Shows: Pictures and sounds that models made on one computer, from words. Each sprite has two sizes, and the player changes between them in the middle of a fight. The rules know nothing of the pictures, so two players on a network can see different sizes.
+namespace ruckus
+
+const ACTIONS: [str; 4] = ["jump", "hit", "special", "guard"]
+const FOLDER: str = "examples/ruckus"
+const NAMES: [str; 4] = ["PIP", "GULP", "FANG", "EMBER"]
+const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXY!?1234567890%"
+const FRAMES: u32 = 8
+/// Where the feet are in the frame of a fighter, from its middle, in the units of the stage.
+const FEET: geo.Vec2 = geo.Vec2 { x: 3.0, y: -31.0 }
+const STANDS: [f32; 4] = [135.0, 205.0, 275.0, 345.0]
+
+/// All pictures in one size. `grain` is how many pixels a unit of the stage has.
+struct Pictures {
+    grain: f32
+    fighters: [pixel.Art; 4]
+    faces: [pixel.Art; 4]
+    sky: pixel.Art
+    far: pixel.Art
+    near: pixel.Art
+    floor: pixel.Art
+    ledge: pixel.Art
+    bell: pixel.Art
+    plate: pixel.Art
+    spark: pixel.Art
+    boom: pixel.Art
+    puff: pixel.Art
+    ball: pixel.Art
+    logo: pixel.Art
+    ready: pixel.Art
+    fight: pixel.Art
+    game: pixel.Art
+    wins: pixel.Art
+    letters: pixel.Art
+    /// How wide each letter is.
+    widths: Vec<f32>
+}
+
+fn pictures(mut app: bloodbit.App, folder: str, grain: f32) -> Pictures {
+    let letters = app.pixels("$FOLDER/$folder/abc.png") ?? bloodbit.Pixels { width: 1, height: 1, bytes: [0, 0, 0, 0] }
+    Pictures {
+        grain
+        fighters: [pixel.file(mut app, "$FOLDER/$folder/pip.png", FRAMES, 14), pixel.file(mut app, "$FOLDER/$folder/gulp.png", FRAMES, 14), pixel.file(mut app, "$FOLDER/$folder/fang.png", FRAMES, 14), pixel.file(mut app, "$FOLDER/$folder/ember.png", FRAMES, 14)]
+        faces: [pixel.file(mut app, "$FOLDER/$folder/face-pip.png"), pixel.file(mut app, "$FOLDER/$folder/face-gulp.png"), pixel.file(mut app, "$FOLDER/$folder/face-fang.png"), pixel.file(mut app, "$FOLDER/$folder/face-ember.png")]
+        sky: pixel.file(mut app, "$FOLDER/$folder/sky.png"), far: pixel.file(mut app, "$FOLDER/$folder/far.png"), near: pixel.file(mut app, "$FOLDER/$folder/near.png"), floor: pixel.file(mut app, "$FOLDER/$folder/floor.png"), ledge: pixel.file(mut app, "$FOLDER/$folder/ledge.png"), bell: pixel.file(mut app, "$FOLDER/$folder/bell.png"), plate: pixel.file(mut app, "$FOLDER/$folder/plate.png")
+        spark: pixel.file(mut app, "$FOLDER/$folder/spark.png", 6), boom: pixel.file(mut app, "$FOLDER/$folder/boom.png", 8), puff: pixel.file(mut app, "$FOLDER/$folder/puff.png", 6), ball: pixel.file(mut app, "$FOLDER/$folder/ball.png", 6)
+        logo: pixel.file(mut app, "$FOLDER/$folder/logo.png"), ready: pixel.file(mut app, "$FOLDER/$folder/ready.png"), fight: pixel.file(mut app, "$FOLDER/$folder/fight.png"), game: pixel.file(mut app, "$FOLDER/$folder/game.png"), wins: pixel.file(mut app, "$FOLDER/$folder/wins.png")
+        widths: widths(letters), letters: pixel.frames(letters, LETTERS.len().to_u32())
+    }
+}
+
+fn widths(row: bloodbit.Pixels) -> Vec<f32> {
+    let cell = row.width.to_u64() / LETTERS.len()
+    let found: Vec<f32> = []
+    for i in 0..LETTERS.len() {
+        let most: u64 = 0
+        for y in 0..row.height.to_u64() { for x in 0..cell { if row.bytes[((y * row.width.to_u64()) + i * cell + x) * 4 + 3] > 127 { most = std.num.max(most, x + 1) } } }
+        found.push(most.to_f32())
+    }
+    found
+}
+
+struct Sounds { hit: bloodbit.Sound, smash: bloodbit.Sound, slash: bloodbit.Sound, whoosh: bloodbit.Sound, jump: bloodbit.Sound, land: bloodbit.Sound, guard: bloodbit.Sound, fireball: bloodbit.Sound, burn: bloodbit.Sound, bite: bloodbit.Sound, rope: bloodbit.Sound, belly: bloodbit.Sound, roll: bloodbit.Sound, out: bloodbit.Sound, bell: bloodbit.Sound, cheer: bloodbit.Sound, tick: bloodbit.Sound, choose: bloodbit.Sound, gong: bloodbit.Sound, hurt: bloodbit.Sound, voices: [bloodbit.Sound; 4], menu: bloodbit.Sound, temple: bloodbit.Sound }
+
+struct Ruckus {
+    screen: pixel.Screen
+    large: Pictures
+    small: Pictures
+    sounds: Sounds
+    /// The fight on this computer, and the one with others over a network.
+    bout: Bout = Bout {}
+    match_: peers.Match<Bout>
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    fine: bool = true
+    /// What was heard already: a turn that is played again makes no second sound.
+    heard: Vec<(u32, What, u32)> = []
+    sway: f32 = 0.0
+    news: bloodbit.Control
+    panel: bloodbit.Control
+    told: str = ""
+    chooses: bool = true
+}
+
+fn Ruckus.now(me: Ruckus) -> Bout { if me.match_.alone { me.bout.clone() } else { me.match_.now.clone() } }
+
+/// The place of a unit of the stage in the picture.
+fn Pictures.at(me: Pictures, at: geo.Vec2) -> geo.Vec2 { at.scale(me.grain) }
+
+fn row_of(act: Act) -> u32 { match act { .Idle => 0, .Run => 1, .Jump => 2, .Fall => 3, .Jab => 4, .Up => 5, .Low => 6, .Air => 7, .Smash => 8, .Special => 9, .Guard => 10, .Hurt => 11, .Fly => 12, .Win => 13, .Gone => 0 } }
+
+/// The frame of a fighter. An attack has its hit in the picture at the turns in which the rules hit.
+fn frame_of(one: Fighter, turn: u32) -> u32 {
+    let column: u32 = match one.act {
+        .Idle => turn / 7 % FRAMES
+        .Run => one.since / 4 % FRAMES
+        .Jab | .Up | .Low | .Air => if move_of(one.kind, one.act) is .Some(blow) { if one.since + 1 < blow.first || one.since > blow.last + 5 { 0 } else { 1 } } else { 0 }
+        .Smash | .Special => if move_of(one.kind, one.act) is .Some(blow) {
+            if one.since < blow.first { one.since * 3 / blow.first } else if one.since <= blow.last { 3 + (one.since - blow.first) * 2 / (blow.last - blow.first + 1) } else { std.num.min(5 + (one.since - blow.last) * 3 / std.num.max(blow.length - blow.last, 1), 7) }
+        } else { 0 }
+        _ => 0
+    }
+    row_of(one.act) * FRAMES + column
+}
+
+fn paint_fighter(mut screen: pixel.Screen, art: Pictures, one: Fighter, turn: u32) {
+    let off = geo.vec2(FEET.x * one.side, FEET.y)
+    let at = one.at.add(off)
+    let paint: Option<u32> = if one.freeze > 0 && (one.act == .Hurt || one.act == .Fly) && one.freeze % 4 > 1 { .Some(0xffffff) } else { .None }
+    let alpha: f32 = if one.safe > 0 && turn / 4 % 2 == 0 { 0.45 } else { 1.0 }
+    let turned: f32 = if one.act == .Fly { one.since.to_f32() * 0.22 * one.side } else { 0.0 }
+    let frame = frame_of(one, turn)
+    // What is fast leaves a trace.
+    if one.speed.length() > 4.0 && one.freeze == 0 { for k in 1..4 { screen.art(art.fighters[one.kind.to_u64()], art.at(at.sub(one.speed.scale(k.to_f32() * 1.6))), frame: frame, flip: one.side < 0.0, turn: turned, alpha: 0.32 - k.to_f32() * 0.08) } }
+    screen.art(art.fighters[one.kind.to_u64()], art.at(at), frame: frame, flip: one.side < 0.0, turn: turned, alpha: alpha, paint: paint)
+}
+
+/// Words in the letters of the game, with their middle here.
+fn say(mut screen: pixel.Screen, art: Pictures, words: str, at: geo.Vec2) {
+    let long: f32 = 0.0
+    let places: Vec<(u32, f32)> = []
+    for i in 0..words.len() {
+        let which = LETTERS.find(words[i..i + 1]) ?? { long += art.letters.width.to_f32() * 0.4; continue }
+        places.push((which.to_u32(), long))
+        long += art.widths[which] + art.grain * 0.5
+    }
+    let left = art.at(at).sub(geo.vec2(long * 0.5, 0.0))
+    for (which, x) in places { screen.art(art.letters, left.add(geo.vec2(x + art.letters.width.to_f32() * 0.5, 0.0)), frame: which) }
+}
+
+fn Ruckus.stage(mut me: Ruckus, art: Pictures, bell: f32, ledges: u64) {
+    let middle = geo.vec2(WIDE * 0.5, TALL * 0.5)
+    me.screen.art(art.sky, art.at(middle))
+    me.screen.art(art.far, geo.vec2(art.at(middle).x - me.sway * art.grain * 0.25, art.at(geo.vec2(0.0, TALL)).y - art.far.height.to_f32() * 0.5))
+    me.screen.art(art.near, geo.vec2(art.at(middle).x - me.sway * art.grain * 0.6, art.at(geo.vec2(0.0, TALL + 14.0)).y - art.near.height.to_f32() * 0.5))
+    let hang = art.at(geo.vec2(WIDE * 0.5, 0.0))
+    me.screen.art(art.bell, hang.add(geo.vec2(-geo.sin(bell) * art.bell.height.to_f32() * 0.5, geo.cos(bell) * art.bell.height.to_f32() * 0.5)), turn: bell)
+    for i in 0..ledges {
+        let on = LEDGES[i]
+        let what = if i == 0 { art.floor } else { art.ledge }
+        me.screen.art(what, art.at(geo.vec2((on.left + on.right) * 0.5, on.top - 1.0)).add(geo.vec2(0.0, what.height.to_f32() * 0.5)))
+    }
+}
+
+/// The picture of something that happened, by its age.
+fn paint_news(mut screen: pixel.Screen, art: Pictures, one: News, age: u32) {
+    let at = art.at(one.at)
+    match one.what {
+        .Touch | .Bite | .Block => { if one.what != .Bite && age < 12 { screen.art(art.spark, at, frame: age / 2, size: 0.6) } }
+        .Blow => { if age < 18 { screen.art(art.spark, at, frame: age / 3, size: 1.3, turn: one.born.to_f32()) } }
+        .Burn => { if age < 24 { screen.art(art.boom, at, frame: age / 3, size: 0.6) } }
+        .Out => { if age < 48 { screen.art(art.boom, at, frame: age / 6, size: 2.2) } }
+        .Slam => { if age < 24 { for side in [-1.0f32, 1.0] { screen.art(art.puff, art.at(one.at.add(geo.vec2(side * (12.0 + age.to_f32() * 1.2), -9.0))), frame: age / 4, flip: side < 0.0, size: 1.3) } } }
+        .Hop | .Land | .Roll => { if age < 18 { screen.art(art.puff, art.at(one.at.add(geo.vec2(0.0, -6.0))), frame: age / 3, size: 0.7) } }
+        .Enter => { if age < 18 { screen.art(art.spark, art.at(one.at.add(geo.vec2(0.0, -20.0))), frame: age / 3, size: 1.6) } }
+        _ => {}
+    }
+}
+
+fn Ruckus.paint(mut me: Ruckus, art: Pictures, now: Bout) {
+    me.screen.clear(0)
+    let bell: f32 = 0.0
+    for one in now.news { let age = (now.turn - one.born).to_f32(); if one.what == .Out || one.what == .Gong { bell = geo.sin(age * 0.17) * 0.3 * (1.0 - age / MEMORY.to_f32()) } }
+    me.stage(art, bell, if now.phase == .Choose { 1 } else { LEDGES.len })
+    let floor = LEDGES[0].top
+    if now.phase == .Choose {
+        me.screen.art(art.logo, art.at(geo.vec2(WIDE * 0.5, 74.0 + geo.sin(now.turn.to_f32() * 0.05) * 3.0)))
+        for i in 0..now.count.to_u64() {
+            let seat = now.seats[i]
+            let at = geo.vec2(STANDS[i] + (4 - now.count).to_f32() * 35.0, floor)
+            paint_fighter(mut me.screen, art, Fighter { kind: seat.kind, at, act: if seat.ready { Act.Win } else { Act.Idle }, side: if i < 2 { 1.0 } else { -1.0 } }, now.turn + i.to_u32() * 9)
+            say(mut me.screen, art, if seat.here { "P${i + 1}" } else { "CPU" }, at.add(geo.vec2(0.0, -72.0)))
+            say(mut me.screen, art, NAMES[seat.kind.to_u64()], at.add(geo.vec2(0.0, 20.0)))
+        }
+        return
+    }
+    for one in now.fighters { if one.plays() { paint_fighter(mut me.screen, art, one, now.turn) } }
+    for one in now.shots { me.screen.art(art.ball, art.at(one.at), frame: now.turn / 3 % 6, flip: one.speed.x < 0.0) }
+    for one in now.news { paint_news(mut me.screen, art, one, now.turn - one.born) }
+    me.screen.over()
+    for i in 0..now.fighters.len() {
+        let one = now.fighters[i]
+        if one.plays() && one.act != .Fly { say(mut me.screen, art, if now.seats[i].here { "P${i + 1}" } else { "CPU" }, geo.vec2(one.at.x, one.at.y - FIGHTERS[one.kind.to_u64()].tall - 16.0)) }
+        let x = WIDE * 0.5 + (i.to_f32() - (now.fighters.len() - 1).to_f32() * 0.5) * 108.0
+        if one.lives > 0 {
+            me.screen.art(art.plate, art.at(geo.vec2(x, 27.0)))
+            for life in 0..one.lives { me.screen.art(art.faces[one.kind.to_u64()], art.at(if life == 0 { geo.vec2(x - 22.0, 27.0) } else { geo.vec2(x - 10.0 + life.to_f32() * 17.0, 17.0) }), size: if life == 0 { 1.0 } else { 0.5 }) }
+            say(mut me.screen, art, "${one.harm}%", geo.vec2(x + 15.0, 36.0))
+        }
+    }
+    let middle = art.at(geo.vec2(WIDE * 0.5, 92.0))
+    if now.phase == .Fight && now.clock < READY { me.screen.art(if now.clock < READY * 2 / 3 { art.ready } else { art.fight }, middle, size: 1.0 + 0.6 * bloodbit.clamp(1.0 - (now.clock % 100).to_f32() / 10.0, 0.0, 1.0)) }
+    if now.phase == .Over {
+        if now.clock < 80 { me.screen.art(art.game, middle) } else {
+            say(mut me.screen, art, NAMES[now.fighters[now.won.to_u64()].kind.to_u64()], geo.vec2(WIDE * 0.5, 60.0))
+            me.screen.art(art.wins, middle)
+        }
+    }
+}
+
+fn Ruckus.sound(mut me: Ruckus, mut app: bloodbit.App, now: Bout, one: News) {
+    let kind = now.seats[std.num.min(one.who.to_u64(), 3)].kind.to_u64()
+    let pitch: f32 = 0.94 + (one.born % 7).to_f32() * 0.02
+    let s = me.sounds
+    let _ = match one.what {
+        .Hop => { app.play(s.jump, volume: 0.35, pitch: pitch) }
+        .Land => { app.play(s.land, volume: 0.3, pitch: pitch) }
+        .Swing => { if one.born % 3 == 0 { app.play(s.voices[kind], volume: 0.5, pitch: pitch) }; app.play(if kind == 0 || kind == 3 { s.slash } else { s.whoosh }, volume: 0.5, pitch: pitch) }
+        .Bite => { app.play(s.bite, volume: 0.6, pitch: pitch) }
+        .Touch => { app.play(s.hit, volume: 0.7, pitch: pitch) }
+        .Blow => { me.screen.shake(4.0); app.rumble(0.7, 0.4, 0.2); app.play(s.hurt, volume: 0.5, pitch: [1.0f32, 0.6, 1.4, 1.25][kind]); app.play(s.smash, pitch: pitch) }
+        .Block => { app.play(s.guard, volume: 0.7, pitch: pitch) }
+        .Rope => { app.play(s.rope, volume: 0.8) }
+        .Throw => { app.play(s.fireball, volume: 0.8); app.play(s.voices[kind], volume: 0.5) }
+        .Burn => { app.play(s.burn, volume: 0.8, pitch: pitch) }
+        .Slam => { me.screen.shake(3.0); app.play(s.belly) }
+        .Roll => { app.play(s.roll, volume: 0.8) }
+        .Out => { me.screen.shake(8.0); app.rumble(1.0, 1.0, 0.4); app.play(s.bell, volume: 0.6); app.play(s.out) }
+        .Enter => { app.play(s.voices[kind], volume: 0.7) }
+        .Move => { app.play(s.tick, volume: 0.6) }
+        .Choose => { app.play(s.choose, volume: 0.7); app.play(s.voices[kind], volume: 0.7) }
+        .Gong => { app.play(s.gong) }
+        .Cheer => { app.play(s.cheer) }
+    }
+}
+
+fn axis(less: bool, more: bool) -> f32 { (if more { 1.0f32 } else { 0.0 }) - (if less { 1.0f32 } else { 0.0 }) }
+
+/// The second player on the keyboard: the arrows, Enter, J, K and L.
+fn second(app: bloodbit.App) -> peers.Hand {
+    let held: u32 = 0
+    if app.input.held(.Enter) || app.input.held(.Shift) { held |= 1 << JUMP }
+    if app.input.held(.J) { held |= 1 << HIT }
+    if app.input.held(.K) { held |= 1 << SPECIAL }
+    if app.input.held(.L) { held |= 1 << GUARD }
+    peers.aimed(geo.vec2(axis(app.input.held(.Left), app.input.held(.Right)), axis(app.input.held(.Down), app.input.held(.Up))), held)
+}
+
+/// What the players at this computer do, one hand for each seat.
+fn hands(app: bloodbit.App) -> Vec<peers.Hand> {
+    let all: Vec<peers.Hand> = []
+    for seat in 0..MOST.to_u32() {
+        let held: u32 = 0
+        for i in 0..ACTIONS.len { if app.input.does(ACTIONS[i], seat) { held |= 1 << i.to_u32() } }
+        all.push(peers.aimed(app.input.way(seat), held))
+    }
+    if app.chosen("pair") {
+        let held: u32 = 0
+        if app.input.held(.Space) { held |= 1 << JUMP }
+        if app.input.held(.F) { held |= 1 << HIT }
+        if app.input.held(.G) { held |= 1 << SPECIAL }
+        if app.input.held(.H) { held |= 1 << GUARD }
+        all[0] = peers.aimed(geo.vec2(axis(app.input.held(.A), app.input.held(.D)), axis(app.input.held(.S), app.input.held(.W))), held)
+        all[1] = second(app)
+    }
+    all
+}
+
+impl bloodbit.Game for Ruckus {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Ruckus", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Ruckus {
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.action("hit", "Hit", keys: [.J, .F], pad: [.West])
+        app.action("special", "Special", keys: [.K, .G], pad: [.East])
+        app.action("guard", "Guard", keys: [.L, .H], pad: [.RightShoulder])
+        app.action("size", "Pixels", keys: [.One], pad: [.Back])
+        app.hints(true, way: "Move")
+        app.option("fine", "Large sprites (64 pixels)")
+        app.option("pair", "Two players on the keyboard", false)
+        app.pause_menu()
+        app.sounds.set_effects(bloodbit.Group {}, [.Limiter { ceiling: -1.0 }])
+        let sounds = Sounds { hit: app.sound("$FOLDER/sounds/hit.ogg"), smash: app.sound("$FOLDER/sounds/smash.ogg"), slash: app.sound("$FOLDER/sounds/slash.ogg"), whoosh: app.sound("$FOLDER/sounds/whoosh.ogg"), jump: app.sound("$FOLDER/sounds/jump.ogg"), land: app.sound("$FOLDER/sounds/land.ogg"), guard: app.sound("$FOLDER/sounds/guard.ogg"), fireball: app.sound("$FOLDER/sounds/fireball.ogg"), burn: app.sound("$FOLDER/sounds/burn.ogg"), bite: app.sound("$FOLDER/sounds/bite.ogg"), rope: app.sound("$FOLDER/sounds/rope.ogg"), belly: app.sound("$FOLDER/sounds/belly.ogg"), roll: app.sound("$FOLDER/sounds/roll.ogg"), out: app.sound("$FOLDER/sounds/out.ogg"), bell: app.sound("$FOLDER/sounds/bell.ogg"), cheer: app.sound("$FOLDER/sounds/cheer.ogg"), tick: app.sound("$FOLDER/sounds/move.ogg"), choose: app.sound("$FOLDER/sounds/choose.ogg"), gong: app.sound("$FOLDER/sounds/gong.ogg"), hurt: app.sound("$FOLDER/sounds/hurt.ogg"), voices: [app.sound("$FOLDER/sounds/pip.ogg"), app.sound("$FOLDER/sounds/gulp.ogg"), app.sound("$FOLDER/sounds/fang.ogg"), app.sound("$FOLDER/sounds/ember.ogg")], menu: app.sound("$FOLDER/sounds/menu.ogg"), temple: app.sound("$FOLDER/sounds/temple.ogg") }
+        let panel = app.menu.panel(.TopRight)
+        let news = app.menu.label(panel, "")
+        app.menu.show(panel, false)
+        let first = Bout { all_here: true }
+        Ruckus { large: pictures(mut app, "large", 4.0 / 3.0), small: pictures(mut app, "small", 2.0 / 3.0), sounds, screen: pixel.screen(mut app, 640, 360), match_: peers.begin(first), news, panel }
+    }
+
+    fn turn(mut me: Ruckus, mut app: bloodbit.App) {
+        if app.input.did("size") { app.choose("fine", !app.chosen("fine")) }
+        let all = hands(app)
+        if me.match_.alone {
+            for line in app.messages() { me.match_.hear(line) }
+            for _ in 0..me.beat.steps(app.seconds) { peers.Rules.step<Bout>(mut me.bout, all) }
+        } else { me.match_.play(mut app, all[0]) }
+        let now = me.now()
+        for one in now.news {
+            let mark = (one.born, one.what, one.who)
+            if now.turn > one.born + 12 || me.heard.any(|old| old == mark) { continue }
+            me.heard.push(mark)
+            me.sound(mut app, now, one)
+        }
+        me.heard.retain({ (old: (u32, What, u32)) -> bool => old.0 + MEMORY > now.turn && old.0 <= now.turn })
+        app.music([if now.phase == .Choose { me.sounds.menu } else { me.sounds.temple }], volume: 0.4, tempo: if now.phase == .Choose { 110.0 } else { 150.0 })
+        let middle = geo.vec2(WIDE * 0.5, 0.0)
+        for one in now.fighters { if one.plays() { middle.x += (one.at.x - WIDE * 0.5) / now.fighters.len().to_f32() } }
+        me.sway = geo.mix(me.sway, (middle.x - WIDE * 0.5) * 0.4, 0.06)
+        me.fine = app.chosen("fine")
+        me.screen.resize(if me.fine { 640 } else { 320 }, if me.fine { 360 } else { 180 })
+        me.paint(if me.fine { me.large } else { me.small }, now)
+        me.screen.show(mut app)
+        // The names of the keys would cover the fight.
+        if me.chooses != (now.phase == .Choose) { me.chooses = !me.chooses; app.hints(me.chooses, way: "Move") }
+        let told = if me.match_.apart is .Some(turn) { "The games differ since turn $turn" } else if me.match_.waits { "Waiting for the other player" } else if !me.match_.alone { "Online: you are P${me.match_.seat + 1}" } else { "" }
+        if told != me.told { app.menu.show(me.panel, told.len() > 0); app.menu.say(me.news, told); me.told = told }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Ruckus>() } }

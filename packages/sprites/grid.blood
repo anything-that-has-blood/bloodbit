@@ -1,0 +1,175 @@
+/// From many smooth pixels to a few hard ones.
+namespace sprites
+
+const INK: u32 = 0xff1a1420
+const CLEAR: u32 = 0
+const FULL: u32 = 0xff000000
+/// A pixel of a sprite looks at so many places of the picture, in each direction.
+const LOOKS: u64 = 10
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+/// A picture of the game: 0 is clear, all else has alpha 255.
+struct Tile { wide: u64, high: u64, dots: Vec<u32> }
+
+fn tile(wide: u64, high: u64) -> Tile { Tile { wide, high, dots: [CLEAR for _ in 0..wide * high] } }
+fn Tile.at(one: Tile, x: i32, y: i32) -> u32 { if x < 0 || y < 0 || x >= one.wide.to_i32() || y >= one.high.to_i32() { CLEAR } else { one.dots[y.to_u64() * one.wide + x.to_u64()] } }
+fn Tile.put(mut one: Tile, x: i32, y: i32, dot: u32) { one.dots[y.to_u64() * one.wide + x.to_u64()] = dot }
+fn Tile.paste(mut one: Tile, other: Tile, left: u64, top: u64) { for y in 0..other.high { for x in 0..other.wide { one.dots[(top + y) * one.wide + left + x] = other.dots[y * other.wide + x] } } }
+
+/// Which part of a picture becomes a tile: `unit` pixels of the picture are one of the tile, and `left` and `top` are its corner.
+@derive(Copy) struct Part { left: f32, top: f32, unit: f32 }
+
+fn dark(one: Tone) -> bool { one.sum() < 105 }
+fn skin(one: Tone) -> bool { one.r > 190 && one.g > 130 && one.b > 90 && one.r > one.b + 35 }
+
+/// The colours of a thing: first those that are farthest apart, then the middle of all that is near to each. With `lines` off the outline does not count.
+fn palette(frame: Frame, count: u64, lines: bool) -> Vec<Tone> fails { Trouble } {
+    let box = frame.bounds()?
+    let body: Vec<Tone> = []
+    let y = box.top
+    while y < box.foot { let x = box.left; while x < box.right { if frame.thing(x, y) is .Some(one) { if lines || !dark(one) { body.push(one) } }; x += 3.0 }; y += 3.0 }
+    if body.len() == 0 { fail Trouble { message: "this picture has no colours" } }
+    let tones: Vec<Tone> = [body[0]]
+    while tones.len() < count {
+        let (best, most) = (body[0], -1i32)
+        for one in body { let near = i32.MAX; for tone in tones { near = std.num.min(near, tone.apart(one)) }; if near > most { most = near; best = one } }
+        if most <= 0 { break }
+        tones.push(best)
+    }
+    for _ in 0..12 {
+        let sums: Vec<[i64; 4]> = [[0i64; 4] for _ in tones]
+        for one in body { let i = nearest(tones, one); sums[i][0] += one.r.to_i64(); sums[i][1] += one.g.to_i64(); sums[i][2] += one.b.to_i64(); sums[i][3] += 1 }
+        for i in 0..tones.len() { let (r, g, b, n) = (sums[i][0], sums[i][1], sums[i][2], sums[i][3]); if n > 0 { tones[i] = Tone { r: (r / n).to_i32(), g: (g / n).to_i32(), b: (b / n).to_i32() } } }
+    }
+    tones
+}
+
+fn nearest(tones: [Tone], one: Tone) -> u64 {
+    let (best, near) = (0u64, i32.MAX)
+    for i in 0..tones.len() { let far = tones[i].apart(one); if far < near { near = far; best = i } }
+    best
+}
+
+/// Each pixel takes the colour that most of its square has. The outline of the picture stays.
+fn kept(frame: Frame, part: Part, wide: u64, high: u64, tones: [Tone]) -> Tile {
+    let made = tile(wide, high)
+    for y in 0..high {
+        for x in 0..wide {
+            let votes: Vec<f32> = [0.0 for _ in tones]
+            let (empty, all) = (0.0f32, 0.0f32)
+            for j in 0..LOOKS {
+                for i in 0..LOOKS {
+                    let weight: f32 = if i > 0 && j > 0 && i + 1 < LOOKS && j + 1 < LOOKS { 1.5 } else { 0.7 }
+                    all += weight
+                    match frame.thing(part.left + (x.to_f32() + (i.to_f32() + 0.5) / LOOKS.to_f32()) * part.unit, part.top + (y.to_f32() + (j.to_f32() + 0.5) / LOOKS.to_f32()) * part.unit) {
+                        .Some(one) => { let k = nearest(tones, one); votes[k] += weight * if dark(tones[k]) { 1.35 } else { 1.0 } }
+                        .None => { empty += weight }
+                    }
+                }
+            }
+            if empty > all * 0.5 { continue }
+            let best: u64 = 0
+            for k in 0..votes.len() { if votes[k] > votes[best] { best = k } }
+            made.put(x.to_i32(), y.to_i32(), FULL | tones[best].number())
+        }
+    }
+    made
+}
+
+@derive(Copy) struct Cell { on: bool = false, tone: u64 = 0, dark: f32 = 0.0 }
+
+fn on_at(cells: [Cell], wide: u64, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < wide.to_i32() && y.to_u64() * wide + x.to_u64() < cells.len() && cells[y.to_u64() * wide + x.to_u64()].on }
+
+/// For small sprites. A line of the picture is thinner than a pixel here, so it is dropped, and a new one is drawn round the shape, one pixel wide.
+fn redrawn(frame: Frame, part: Part, wide: u64, high: u64, tones: [Tone]) -> Tile {
+    let cells: Vec<Cell> = [Cell {} for _ in 0..wide * high]
+    for y in 0..high {
+        for x in 0..wide {
+            let votes: Vec<u32> = [0 for _ in tones]
+            let (on, lines) = (0u32, 0u32)
+            for j in 0..LOOKS {
+                for i in 0..LOOKS {
+                    if frame.thing(part.left + (x.to_f32() + (i.to_f32() + 0.5) / LOOKS.to_f32()) * part.unit, part.top + (y.to_f32() + (j.to_f32() + 0.5) / LOOKS.to_f32()) * part.unit) is .Some(one) { on += 1; if dark(one) { lines += 1 } else { votes[nearest(tones, one)] += 1 } }
+                }
+            }
+            if on * 100 < (LOOKS * LOOKS).to_u32() * 42 { continue }
+            let best: u64 = 0
+            for k in 0..votes.len() { if votes[k] > votes[best] { best = k } }
+            cells[y * wide + x] = Cell { on: true, tone: best, dark: lines.to_f32() / on.to_f32() }
+        }
+    }
+    let shades = [shade(tones, i) for i in 0..tones.len()]
+    let made = tile(wide, high)
+    let eyes: u32 = 0
+    let head: i32 = 0
+    for i in 0..cells.len() { if cells[i].on { head = (i / wide).to_i32(); break } }
+    for y in 0..high.to_i32() {
+        for x in 0..wide.to_i32() {
+            let cell = cells[y.to_u64() * wide + x.to_u64()]
+            let round: u32 = 0
+            for (a, b) in SIDES { if on_at(cells, wide, x + a, y + b) { round += 1 } }
+            if !cell.on { if round > 0 { made.put(x, y, INK) }; continue }
+            let deep = round == 4
+            let dot = FULL | tones[cell.tone].number()
+            if cell.dark > 0.72 { dot = INK }
+            else if skin(tones[cell.tone]) && deep && cell.dark > 0.2 && y < head + high.to_i32() / 4 && eyes < 2 { dot = INK; eyes += 1 }
+            else if deep && cell.dark > 0.34 { dot = shades[cell.tone] }
+            made.put(x, y, dot)
+        }
+    }
+    made.calm()
+    made
+}
+
+/// The darker neighbour of a colour, from the palette when it has one.
+fn shade(tones: [Tone], i: u64) -> u32 {
+    let one = tones[i]
+    let want = Tone { r: one.r * 6 / 10, g: one.g * 6 / 10, b: one.b * 6 / 10 }
+    let (best, near) = (want, 9000i32)
+    for other in tones { if other.sum() < one.sum() - 25 && other.apart(want) < near { near = other.apart(want); best = other } }
+    FULL | best.number()
+}
+
+/// A pixel that has no neighbour of its colour takes the one that most of them have.
+fn Tile.calm(mut one: Tile) {
+    let old = Tile { wide: one.wide, high: one.high, dots: one.dots.clone() }
+    for y in 1..one.high.to_i32() - 1 {
+        for x in 1..one.wide.to_i32() - 1 {
+            let dot = old.at(x, y)
+            if dot == CLEAR || dot == INK { continue }
+            let near = [old.at(x + a, y + b) for (a, b) in SIDES]
+            if near.contains(dot) { continue }
+            for i in 0..3u64 { if near[i] != CLEAR && near[i] != INK && near[i + 1..4].to_vec().contains(near[i]) { one.put(x, y, near[i]); break } }
+        }
+    }
+}
+
+/// Takes away parts that hang in the air alone and are smaller than this.
+fn Tile.clean(mut one: Tile, least: u64) {
+    let seen: Vec<bool> = [false for _ in one.dots]
+    for start in 0..one.dots.len() {
+        if one.dots[start] == CLEAR || seen[start] { continue }
+        let part: Vec<u64> = [start]
+        seen[start] = true
+        let k: u64 = 0
+        while k < part.len() {
+            let (x, y) = ((part[k] % one.wide).to_i32(), (part[k] / one.wide).to_i32())
+            for b in -1i32..2 { for a in -1i32..2 { if one.at(x + a, y + b) != CLEAR { let next = (y + b).to_u64() * one.wide + (x + a).to_u64(); if !seen[next] { seen[next] = true; part.push(next) } } } }
+            k += 1
+        }
+        if part.len() < least { for at in part { one.dots[at] = CLEAR } }
+    }
+}
+
+/// How many pixels only one of two shapes has.
+fn Tile.differs(one: Tile, other: Tile) -> f32 {
+    let count: u32 = 0
+    for i in 0..one.dots.len() { if (one.dots[i] == CLEAR) != (other.dots[i] == CLEAR) { count += 1 } }
+    count.to_f32()
+}
+
+fn Tile.png(one: Tile) -> Vec<u8> fails { Trouble } {
+    let made = image.Image { w: one.wide.to_u32(), h: one.high.to_u32(), pixels: [] }
+    for dot in one.dots { made.pixels.push((dot >> 16 & 255).to_u8()); made.pixels.push((dot >> 8 & 255).to_u8()); made.pixels.push((dot & 255).to_u8()); made.pixels.push((dot >> 24).to_u8()) }
+    image.png_encode(made) ?? fail Trouble { message: "cannot write a picture of ${one.wide} x ${one.high}" }
+}

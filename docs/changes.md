@@ -10,6 +10,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- The package `sprites` and `tools/models/models.sh` make the pictures, animations, letters, sounds and songs of a 2D game from words, with free models on your own graphics card, in as many sizes as you want. See [sprites.md](sprites.md) and [ruckus](../examples/ruckus/ruckus.blood).
+- [ruckus](../examples/ruckus/ruckus.blood) is a fight for two to four on one computer, against the computer, or over a network with a link that one player sends to the other. Its page connects two browsers without a server of its own.
+- An example can keep its files in folders of any name beside its code. Only `shared` came with a finished game before.
 - The package `wreck` lets any model fall down and burn: walls end at a plane that sinks, towers fall over, fire goes to the neighbours, and rubble stays. See [wreck.md](wreck.md) and [ember](../examples/ember/ember.blood).
 - `scene.indirect` sets how many metres light can bounce from visible walls on Vulkan and WebGPU. [Bleed](../examples/bleed/bleed.blood) shows the floor taking their colour.
 - `scene.hybrid` adds soft sun shadows and rough reflections to raster materials on Vulkan cards with ray queries. [Hybrid](../examples/hybrid/hybrid.blood) also shows the fallback on the web.

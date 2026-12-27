@@ -1,0 +1,121 @@
+namespace ruckus
+
+/// A fight that has begun, with these fighters and this many people.
+fn begun(kinds: [u32], people: u64) -> Bout {
+    let bout = Bout { count: kinds.len().to_u32() }
+    for i in 0..kinds.len() { bout.seats[i].kind = kinds[i]; bout.seats[i].here = i < people; bout.seats[i].ready = true }
+    let hands: Vec<peers.Hand> = [peers.Hand {} for _ in 0..people]
+    for _ in 0..READY + 5 { bout.step(hands) }
+    bout
+}
+
+fn does(mut bout: Bout, hand: peers.Hand, turns: u32) { for _ in 0..turns { bout.step([hand, peers.Hand {}]) } }
+
+test "four that the computer plays end each match, and the same start gives the same end" {
+    provide { std.sys.Host } {
+        for seed in 0..12u32 {
+            let one = begun([0, 1, 2, 3], 0)
+            one.dice = seed * 977 + 5
+            let other = one.clone()
+            let turns: u32 = 0
+            while one.phase == .Fight && turns < 60 * 60 * 6 { one.step([]); other.step([]); turns += 1 }
+            assert one.phase == .Over && "$one" == "$other"
+            std.sys.Stdio.eprintln("seed ${seed}: fighter ${one.fighters[one.won.to_u64()].kind} won after ${turns / 60} s")
+        }
+    }
+}
+
+test "each attack hits somebody near, and the harm makes the next one push farther" {
+    provide { std.sys.Host } {
+        for kind in 0..KINDS {
+            for (held, x, y) in [(HIT, 0i32, 0i32), (HIT, 127, 0), (HIT, 0, 127), (HIT, 0, -127), (SPECIAL, 0, 0)] {
+                let bout = begun([kind, 1], 2)
+                bout.fighters[0].at.x = 200.0
+                bout.fighters[1].at.x = if y > 0 { 206.0 } else { 232.0 }
+                bout.step([peers.Hand { x, y }, peers.Hand {}])
+                does(mut bout, peers.Hand { x, y, held: 1 << held }, 1)
+                does(mut bout, peers.Hand {}, 60)
+                if bout.fighters[1].harm == 0 { std.sys.Stdio.eprintln("no hit: fighter $kind, button $held, stick $x $y") }
+                assert bout.fighters[1].harm > 0
+            }
+        }
+        let near = begun([0, 1], 2)
+        near.hurt(1, 0, 10, geo.vec2(1.0, -0.5), 3.0, 5.0)
+        let first = near.fighters[1].speed.length()
+        near.fighters[1].harm = 120
+        near.hurt(1, 0, 10, geo.vec2(1.0, -0.5), 3.0, 5.0)
+        assert near.fighters[1].speed.length() > first * 2.0
+    }
+}
+
+test "a guard takes the blow" {
+    let bout = begun([0, 1], 2)
+    bout.fighters[0].at.x = 200.0
+    bout.fighters[1].at.x = 230.0
+    for _ in 0..5 { bout.step([peers.Hand {}, peers.Hand { held: 1 << GUARD }]) }
+    bout.step([peers.Hand { held: 1 << HIT }, peers.Hand { held: 1 << GUARD }])
+    for _ in 0..30 { bout.step([peers.Hand {}, peers.Hand { held: 1 << GUARD }]) }
+    assert bout.fighters[1].harm == 0 && bout.fighters[1].shield < 60.0
+}
+
+test "who falls loses a life and returns, and the third time the match is over" {
+    let bout = begun([2, 3], 2)
+    for turn in 0..3u32 {
+        bout.fighters[1].at = geo.vec2(20.0, 150.0)
+        bout.fighters[1].ledge = -1
+        does(mut bout, peers.Hand {}, 90)
+        assert bout.fighters[1].lives == 2 - turn
+        does(mut bout, peers.Hand {}, 200)
+    }
+    assert bout.phase == .Over && bout.won == 0
+    does(mut bout, peers.Hand {}, PAUSE)
+    assert bout.phase == .Choose
+}
+
+test "a jump reaches the small roofs, and down goes through them" {
+    let bout = begun([0, 1], 2)
+    bout.fighters[0].at.x = 150.0
+    does(mut bout, peers.Hand { held: 1 << JUMP }, 60)
+    assert bout.fighters[0].ledge == 1
+    does(mut bout, peers.Hand { y: -127 }, 40)
+    does(mut bout, peers.Hand {}, 20)
+    assert bout.fighters[0].ledge == 0
+}
+
+test "a person chooses a fighter and joins" {
+    let bout = Bout {}
+    bout.step([peers.Hand { x: 127 }])
+    bout.step([peers.Hand {}])
+    assert bout.seats[0].kind == 1
+    bout.step([peers.Hand {}, peers.Hand { held: 1 << HIT }])
+    assert bout.seats[1].here && !bout.seats[1].ready
+    bout.step([peers.Hand { held: 1 << HIT }, peers.Hand {}])
+    bout.step([peers.Hand {}, peers.Hand { held: 1 << HIT }])
+    assert bout.phase == .Fight && bout.fighters.len() == 2 && bout.fighters[0].kind == 1
+}
+
+test "two games over a slow network stay the same, also when their sprites have different sizes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (one, other) = (bloodbit.trial<Ruckus>(), bloodbit.trial<Ruckus>())
+        other.app.choose("fine", false)
+        let to_one: Vec<str> = []
+        let to_other: Vec<str> = []
+        one.turn([.Message("peers seat 0 of 2")])
+        other.turn([.Message("peers seat 1 of 2")])
+        for turn in 0..1500u64 {
+            // Both take their fighter, then they hit and run. Lines stay on the way for 8 turns, and each fifth one is lost.
+            let key = if turn % 90 < 45 { bloodbit.Key.J } else { bloodbit.Key.D }
+            let near: Vec<window.Event> = if turn % 45 == 30 { [.Key { key: key.number(), pressed: true, echo: false, held: window.Held {} }] } else if turn % 45 == 40 { [.Key { key: key.number(), pressed: false, echo: false, held: window.Held {} }] } else { [] }
+            let far = if turn % 2 == 0 { near.clone() } else { [] }
+            if to_one.len() > 8 { near.push(.Message(to_one.remove(0) ?? "")) }
+            if to_other.len() > 8 { far.push(.Message(to_other.remove(0) ?? "")) }
+            one.turn(near)
+            other.turn(far)
+            for line in one.app.posted() { to_other.push(if turn % 5 == 0 { "" } else { line.clone() }) }
+            for line in other.app.posted() { to_one.push(if turn % 5 == 2 { "" } else { line.clone() }) }
+        }
+        assert one.game.match_.apart is .None && other.game.match_.apart is .None
+        assert !one.game.match_.alone && one.game.match_.turn > 1300 && one.game.match_.again > 0
+        assert one.game.match_.now.phase == .Fight && one.game.fine && !other.game.fine
+    }
+}
