@@ -30,7 +30,7 @@ if [ -n "$kind" ]; then
             "${kind}_tests.blood") name=game_tests.blood ;;
         esac
         case "$name" in
-            *.blood) sed -e "s#^namespace $kind\$#namespace game#" -e "s#name: \"$kind\"#name: \"game\"#" -e "s#\"$kind\\.main\"#\"game.main\"#" -e "s#recipes/$kind/#assets/#g" "$file" > "$to/game/$name" ;;
+            *.blood) sed -e "s#^namespace $kind\$#namespace game#" -e "s#name: \"$kind\"#name: \"game\"#" -e "s#\"$kind\\.main\"#\"game.main\"#" -e "s#recipes/$kind/#assets/#g" -e "s#tools/bit $kind\\.#bloodbit/tools/bit game.#g" "$file" > "$to/game/$name" ;;
             *.txt) [ "$name" = CREDITS.txt ] || [ -f "${file%.txt}" ] && folder=assets || folder=game; mkdir -p "$to/$folder"; cp "$file" "$to/$folder/$name" ;;
             *) mkdir -p "$to/assets"; cp "$file" "$to/assets/$name" ;;
         esac

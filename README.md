@@ -36,7 +36,7 @@ There are [more than 60 others](https://anything-that-has-blood.github.io/bloodb
 | **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day and needs](docs/folk.md), [quests and dialogue](docs/story.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
 | **2D** | [pixel art, tile maps, 2D light](docs/pixel.md), [flat figures from outlines](docs/pen.md), [sprites, atlases, parallax](docs/drawn.md), [levels from Tiled and LDtk](docs/building.md#levels-from-tiled-and-ldtk) |
 | **Sound and menus** | [3D sound, echo, music in layers](docs/sound.md), [menus](docs/menus.md), keys, gamepad and touch, [languages, subtitles, screen reader](docs/people.md) |
-| **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), search and download of free assets with one command, [sprites](docs/sprites.md), [models](docs/meshes.md) and [sounds](docs/foley.md) from words on your own computer, and [how to choose](docs/art.md) |
+| **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), search and download of free assets with one command, [a sandbox](docs/sandbox.md) to look at each one and to try each mechanic alone, [sprites](docs/sprites.md), [models](docs/meshes.md) and [sounds](docs/foley.md) from words on your own computer, and [how to choose](docs/art.md) |
 | **For agents** | [play, look, measure and test with one command](docs/games.md#the-loop), hot reload, [F12 gives a problem to an agent](docs/problems.md), [record and replay, time travel](docs/judge.md#time-back-to-the-cause-several-ways-old-tapes), [bots that play your game](docs/games.md#the-loop) |
 
 [The roadmap](docs/roadmap.md#have) has the whole list, and also what is missing.

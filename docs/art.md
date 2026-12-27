@@ -47,4 +47,4 @@ This matters more than the quality of any single piece.
 - **Keep the words that worked.** The same sentence about the style in front of every prompt holds a set together. Store the prompts beside the game.
 - **Judge in the game**, from the distance of the player, in its light. A preview flatters everything.
 - **Fix the differences in one place**: one palette for sprites, one light and one tone for models, one loudness for sounds.
-- **Remember where each piece comes from.** `tools/bit add` writes author and licence down for you, also with `--author` and `--licence` for your own things.
+- **Remember where each piece comes from.** `tools/bit add` writes author and licence down for you, also with `--author` and `--licence` for your own things. `--made` says how a thing came to life: which model, which words, which script. See [the way of an asset](sandbox.md#the-way-of-an-asset).

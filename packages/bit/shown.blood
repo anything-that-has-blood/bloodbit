@@ -1,0 +1,222 @@
+/// `tools/bit assets` and `tools/bit judged`: what goes into a game, and what a person said of it in the sandbox (`packages/sandbox`).
+namespace bit
+
+/// The sandbox reads this list, one asset in each line: path, licence, who names it, what it is, how it came to life, its frames.
+const ASSET_LIST: str = ".cache/sandbox/assets.txt"
+const VERDICTS: str = "judged.txt"
+const KINDS: [str; 9] = [".model", ".material", ".picture", ".png", ".jpg", ".webp", ".ogg", ".wav", ".hdr"]
+
+struct Asset { path: str, bytes: u64, licence: str = "", used: str = "", about: str = "", made: str = "", frames: str = "" }
+
+/// The panel of the sandbox is narrow, so it names only the house of an address: `downloaded from polyhaven.com, by Ada`.
+fn narrow(made: str) -> str {
+    let address = between(made, "downloaded from https://", ", by ") ?? return made.clone()
+    made.replace("https://$address", address.split("/")[0])
+}
+
+/// More than so many assets get one line each, and fewer ones also tell what they are.
+const TOLD_IN_FULL: u64 = 12
+
+/// The words beside an asset, or those of the nearest folder above it (`about.txt`). `tools/bit add` and `tools/bit describe` write them.
+fn Workshop.word_of(me: Workshop, path: str, key: str) -> str needs { std.sys.Fs } {
+    let own = "$path.txt"
+    let folder = path.clone()
+    while true {
+        let word = (between("\n${std.sys.Fs.read_text("${me.root}/$own") ?? ""}\n", "\n$key: ", "\n") ?? "").replace("\t", " ").trim().clone()
+        if word != "" { return word }
+        folder = folder[0..folder.rfind("/") ?? return ""].clone()
+        own = "$folder/about.txt"
+    }
+    ""
+}
+
+/// How it came to life. What has an address was downloaded there.
+fn Workshop.story_of(me: Workshop, path: str) -> str needs { std.sys.Fs } {
+    let (made, author, address) = (me.word_of(path, "made"), me.word_of(path, "author"), me.word_of(path, "address"))
+    let by = if author == "" { "" } else { ", by $author" }
+    if made != "" { "$made$by" } else if address != "" { "downloaded from $address$by" } else { "" }
+}
+
+fn is_asset(name: str) -> bool { for ending in KINDS { if name.ends_with(ending) { return true } }; false }
+
+pub fn Game.sandboxed(me: Game) -> bool { me.name == "sandbox" || me.cased }
+
+fn Workshop.about_of(me: Workshop, path: str) -> str needs { std.sys.Fs } {
+    let about = me.word_of(path, "about")
+    if about != "" { return about }
+    let title = me.word_of(path, "title")
+    let names = path.split("/")
+    if names[names.len() - 1].starts_with("$title.") { "" } else { title }
+}
+
+/// The files below a folder that are no part of the engine: assets, and the code that can name them. `shared` has only pieces of models.
+fn Workshop.gather(me: Workshop, folder: str, mut found: Vec<Asset>, mut code: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for one in std.sys.Fs.list("${me.root}/$folder")? {
+        let path = if folder == "" { one.name.clone() } else { "$folder/${one.name}" }
+        if left_out(one.name) || of_engine("$path/") || one.name == "shared" || one.name == "vendor" || one.name == "tools" { continue }
+        if one.kind == .Dir { me.gather(path, mut found, mut code)?; continue }
+        if one.kind != .File { continue }
+        if is_asset(one.name) { found.push(Asset { path, bytes: std.sys.Fs.stat("${me.root}/$path")?.len, licence: me.word_of(path, "licence"), about: me.about_of(path), made: me.story_of(path), frames: me.word_of(path, "frames") }) }
+        else if one.name.ends_with(".toml") || one.name.ends_with(".blood") && !one.name.ends_with("_tests.blood") { code.push((path, std.sys.Fs.read_text("${me.root}/$path") ?? "")) }
+    }
+}
+
+/// How the code of a game can say this file: with its whole path, or by its name alone when it lies in `assets`.
+fn names_of(path: str) -> Vec<str> {
+    let all: Vec<str> = ["\"$path\""]
+    if path.starts_with("assets/") { let bare = path[7..path.len()]; all.push("\"${bare[0..bare.rfind(".") ?? bare.len()]}\"") }
+    all
+}
+
+/// The first place where the code says one of the names.
+fn place_in(code: [(str, str)], names: [str]) -> str {
+    for (file, text) in code { for name in names { if (try text.find(name)) is .Ok(at) { let line = std.text.split(text[0..at].clone(), "\n").len(); return "$file:$line" } } }
+    ""
+}
+
+fn Workshop.assets(me: Workshop) -> (Vec<Asset>, Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<Asset> = []
+    let code: Vec<(str, str)> = []
+    me.gather("", mut found, mut code)?
+    code.sort_by({ (a: (str, str), b: (str, str)) -> std.Ordering => if a.0.ends_with(CASES) == b.0.ends_with(CASES) { a.0.cmp(b.0) } else if b.0.ends_with(CASES) { .Less } else { .Greater } })
+    for one in mut found { one.used = place_in(code, names_of(one.path)) }
+    found.sort_by({ (a: Asset, b: Asset) -> std.Ordering => a.path.cmp(b.path) })
+    (move found, move code)
+}
+
+/// Writes the list for the sandbox, and gives its text. Its first line names the program. The cases of a game show only what lies beside it, if there is something.
+fn Workshop.keep_asset_list(me: Workshop, game: Game) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (found, _) = me.assets()?
+    let own = found.any({ (one: Asset) -> bool => game.cased && one.path.starts_with("${game.folder}/") })
+    let text = "program\t${game.name}\n${std.text.join([("${one.path}\t${one.licence}\t${one.used}\t${one.about}\t${narrow(one.made)}\t${one.frames}\n") for one in found if !own || one.path.starts_with("${game.folder}/")], "")}"
+    std.sys.Fs.make_dir_all("${me.root}/.cache/sandbox")?
+    put("${me.root}/$ASSET_LIST", text)?
+    text
+}
+
+/// The assets that a line of code asks for by a whole name: `app.model("fox")` and `"examples/hero/knight.model"`.
+fn files_asked_in(line: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let quoted = line.split("\"")
+    for i in 0..quoted.len() {
+        if i % 2 == 0 || quoted[i] == "" || quoted[i].contains("$") || quoted[i].contains("*") || quoted[i].contains(" ") { continue }
+        if is_asset(quoted[i]) && quoted[i].contains("/") { all.push(quoted[i].clone()) }
+        for (call, ending) in [("app.model(", "model"), ("app.material(", "material")] { if quoted[i - 1].ends_with(call) && !quoted[i].contains(".") { all.push("assets/${quoted[i]}.$ending") } }
+    }
+    all
+}
+
+fn assets(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    let work = Workshop.find()?
+    let word = std.text.join(words.to_vec(), " ")
+    let (found, code) = work.assets()?
+    let lines: Vec<str> = []
+    let stories: Vec<str> = []
+    let bytes: u64 = 0
+    for one in found {
+        if if word == "unused" { one.used != "" } else if word == "unknown" { one.made != "" && one.licence != "" } else { !one.path.contains(word) } { continue }
+        bytes += one.bytes
+        lines.push("${one.path}  ${(one.bytes + 1023) / 1024} kB  ${if one.licence == "" { "no licence known" } else { one.licence }}  ${if one.used == "" { "no code names it in full" } else { one.used }}")
+        stories.push("${if one.about == "" { "" } else { "\n    what: ${one.about}" }}\n    made: ${if one.made == "" { "nobody knows. `tools/bit describe ${one.path} --made WORDS`" } else { one.made }}${if one.frames == "" { "" } else { "\n    frames: ${one.frames}" }}")
+    }
+    let count = lines.len()
+    if count <= TOLD_IN_FULL { for i in 0..count { lines[i] = "${lines[i]}${stories[i]}" } }
+    let missing: Vec<str> = []
+    for (file, text) in code {
+        let rows = text.lines()
+        for i in 0..rows.len() { if rows[i].trim().starts_with("//") { continue }; for path in files_asked_in(rows[i]) { if !std.sys.Fs.exists("${work.root}/$path")? { missing.push("not there: $path, asked for in $file:${i + 1}") } } }
+    }
+    let head: Vec<str> = ["$count assets, ${bytes / 1024} kB. `tools/bit 'sandbox#PATH' look` shows one, `tools/bit sandbox open` all of them to a person"]
+    head.append_move(move missing)
+    head.append_move(move lines)
+    tell(std.text.join(head, "\n"), true)
+    0
+}
+
+/// The last verdict for each thing: is it good, its address, the words of the person.
+fn verdicts_in(text: str) -> Vec<(bool, str, str)> {
+    let all: Vec<(bool, str, str)> = []
+    for line in text.lines() {
+        let words = line.trim().split(" ")
+        if words.len() < 2 || words[0] != "good" && words[0] != "change" { continue }
+        let mine = subject_of(words[1])
+        all.retain({ (old: (bool, str, str)) -> bool => subject_of(old.1) != mine })
+        all.push((words[0] == "good", words[1].clone(), std.text.join(words[2..words.len()].to_vec(), " ")))
+    }
+    all
+}
+
+/// The thing of an address with its clip, without the place of the camera and the other knobs: the same rule as in `packages/sandbox/sandbox.blood`.
+fn subject_of(address: str) -> str {
+    let parts = address.split("?")
+    if parts.len() > 1 { for one in parts[1].split("&") { if one.starts_with("clip=") { return "${parts[0]} $one" } } }
+    parts[0].clone()
+}
+
+fn told_verdicts(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    if words.len() > 1 || words.len() == 1 && words[0] != "all" { fail Trouble { message: "tools/bit judged | judged all" } }
+    let work = Workshop.find()?
+    let lines: Vec<str> = []
+    let good: u64 = 0
+    for (fine, address, said) in verdicts_in(std.sys.Fs.read_text("${work.root}/$VERDICTS") ?? "") {
+        if fine { good += 1 }
+        if !fine || words.len() == 1 { lines.push("${if fine { "good" } else { "change" }}: ${if said == "" { "no words" } else { said }}\n    tools/bit '$address' look") }
+    }
+    lines.push(if lines.is_empty() && good == 0 { "nobody judged anything yet: `tools/bit sandbox open`" } else { "$good good" })
+    tell(std.text.join(lines, "\n"), true)
+    0
+}
+
+/// The cases of a game have no `main`, because a package can have only one: a copy of the sources gets it.
+fn Live.build_window(me: Live, program: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let copy = Live { window: true, tree: "${me.folder}/window", ..me.clone() }
+    std.sys.Fs.make_dir_all(copy.tree)?
+    let versions = Versions.read("", me.work.game_folders())
+    copy_folder(me.work.root, copy.tree, "", true, mut versions)?
+    copy.prepare()?
+    copy.blood_in(copy.tree, ["build", "live.main", "--dev", "-o", program.clone()])?
+}
+
+/// Opens a window for a person and leaves it open. What the person says in the sandbox goes into `judged.txt`.
+fn Live.open_window(me: Live, address: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Trouble, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(me.above)?
+    let program = "${me.above}/${me.game.name}-window${if std.os.target() is .Windows { ".exe" } else { "" }}"
+    let (fine, said) = if me.game.cased { me.build_window(program)? } else { me.blood_in(me.work.root, ["build", "${me.game.name}.main", "--dev", "-o", program.clone()])? }
+    if !fine { fail Trouble { message: shortened(said) } }
+    me.bring_libraries()?
+    let command = std.sys.command(program)
+    command.cwd = me.work.root.clone()
+    if me.game.sandboxed() { command.args = if address == "" { [] } else { [address.clone()] } }
+    let variables: Vec<str> = if me.game.sandboxed() { ["BLOODBIT_MESSAGES=1"] } else { [] }
+    for one in std.sys.Env.vars() { variables.push("${one.0}=${one.1}") }
+    command.env = .Some(move variables)
+    let log = "${me.above}/${me.game.name}-window.log"
+    std.sys.Fs.write(log, [])?
+    let told = if me.game.sandboxed() { "${me.work.root}/$VERDICTS" } else { log.clone() }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: told, append: true }, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: false, detached: true })?
+    let pid: u64 = match std.sys.IoChild.detach(move child) {
+        .Ok(number) => number.to_u64(),
+        .Err(kept) => { let std.sys.IoDetachError { child, .. } = move kept; std.sys.IoChild.abort(move child); fail Trouble { message: "the window does not open" } }
+    }
+    for _ in 0..30u32 { if alive(pid) { std.sys.Clock.sleep(std.time.millis(100)) } }
+    if !alive(pid) { fail Trouble { message: "the window closed at once:\n${std.sys.Fs.read_text(log) ?? ""}" } }
+    "the window of ${me.game.name} is open${if me.game.sandboxed() { "; `tools/bit judged` tells what the person said there" } else { "" }}"
+}
+
+test "the last verdict counts, for each clip alone" {
+    let all = verdicts_in("change sandbox#a.model?clip=Walk&at=0.4 too stiff\ngood sandbox#a.model?clip=Run\ngood sandbox#a.model?view=1,2&clip=Walk\nnoise\nchange game.cases#door?view=1 it is slow")
+    assert all.len() == 3 && all[0].0 && all[1].0 && all[1].1.contains("Walk")
+    assert !all[2].0 && all[2].2 == "it is slow"
+}
+
+test "the panel gets the house of an address" {
+    assert narrow("downloaded from https://polyhaven.com/a/chest, by Ada") == "downloaded from polyhaven.com, by Ada"
+    assert narrow("drawn by Ada") == "drawn by Ada"
+}
+
+test "the code names an asset by its path, or by its name in the folder assets" {
+    let code = [("game/game.blood", "a\nlet fox = app.model(\"fox\")\n\"art/tree.model\"")]
+    assert place_in(code, names_of("assets/fox.model")) == "game/game.blood:2"
+    assert place_in(code, names_of("art/tree.model")) == "game/game.blood:3" && place_in(code, names_of("art/fox.model")) == ""
+    assert files_asked_in("let a = app.model(\"fox\"); app.texture(\"art/x.png\"); say(\"b.png $$c\")") == ["assets/fox.model", "art/x.png"]
+}

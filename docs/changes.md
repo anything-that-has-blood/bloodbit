@@ -12,6 +12,11 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **F12 while you play** writes the folder `problems/GAME-DATE-TIME` for an agent: a replay, the last 10 seconds as pictures, the times of the frames and your words. `tools/bit GAME load problems/NAME` stands at that moment and says whether the scene is the same. `app.report_problem()` does it from a button, `Window.problems` keeps it in a finished game, and the game itself does not hear F12 any more unless `BLOODBIT_PROBLEMS=0`. See [problems.md](problems.md).
 - Tapes know when the window changed its size. The replay of a report had the old size before.
+- [The sandbox](sandbox.md): `tools/bit sandbox open` shows each model, clip, sprite, sound, material and sky of a game alone, key by key and frame by frame. A game puts its mechanics there as cases with knobs, in `cases.blood`. A person says "Good" or "Change it", and `tools/bit judged` tells an agent with the exact address.
+- `tools/bit assets` lists what goes into a game: size, licence, who uses it, missing files, `unused` and `unknown`. `tools/bit describe`, and `--about`, `--made` and `--frames` of `tools/bit add`, write what an asset is and how it came to life.
+- `scene.keys(node, clip)` gives the times of the keys of a clip, `scene.bones(node)` its bones, `app.copy_words(words)` puts words on the clipboard, `menu.gap(control, points)` sets the room between the parts of a row or a column.
+- A picture that `app.texture` reads during the game no longer shows an older one whose place it took.
+- In `tools/bit GAME "PART WORDS"` the whole line belongs to the package, also words that are steps.
 - `app.hints(true, way: "Move", names: false)` takes the names of the keys away during a fight, and a phone keeps its stick and buttons. `app.hints(false)` takes both.
 - A finger can press the buttons that a game adds to its page in `web/head.html`. Only a mouse could before.
 - [Where the art comes from](art.md) is a new part of the documents: own art, found art, generated art and art from code, for pictures, models and sounds. The developer decides, and agents ask first.

@@ -30,11 +30,13 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
    No word at all lists every task ([tasks.md](tasks.md)). Then `tools/bit api NAME` for the exact form of a call, and `tools/bit code NAME` for one function or type of the engine, an example or your game.
 4. **Smallest whole game first**: move, one danger, win, lose, start again. Look at it. Then more.
 5. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
-6. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
-7. **Done** means that all of this is true:
+6. **Look at each asset and each mechanic alone**, in [the sandbox](sandbox.md): a case for the door, the stairs, the jump, the hit. Let the developer judge there: `tools/bit game.cases open`, then `tools/bit judged`.
+7. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
+8. **Done** means that all of this is true:
    - `blood test` passes, and `tools/bit game bots 1000` finds no fault. They stop after 60 s of your time, so a large game plays fewer: that is good too, and `fast bots 1000` plays more. A session plays 60 s: `bots 200 for 300` for a longer game. When chance cannot win it, a file of steps or a test wins it.
    - `tools/bit game check` has no fault, in the menu and in the middle of the game.
    - Somebody who never saw it knows from the window alone what to do, and how to start again.
+   - `tools/bit assets` names no missing file, `tools/bit assets unknown` is empty, and `tools/bit judged` has nothing left to change.
    - You looked at a picture of the start, the middle, the end, and `resize 780 1688 phone`.
    - A game for the web is played on its page too, with the same steps: [the page](#play-the-page-too).
 
@@ -77,6 +79,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
   A fault that is wanted gets a line in `check.txt` beside the game: the part and a name, such as `flicker water`. The test of the check is a game full of
   faults: `tools/bit faulty checks/faulty/test.txt`.
 - **After you built a level: `tools/bit GAME places`** names what floats, what sticks in something else and what has a strange size; `places plan` is the level as letters, `places reach walker coins` what nobody can reach ([judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached)).
+- **When one asset or one mechanic is wrong**: look at it alone, at the exact key or frame: [the sandbox](sandbox.md#agents-when-to-use-it).
 - **When a value is wrong: `tools/bit GAME when lives < 0`** goes to the first turn where it is, and `who lives` names the line that wrote it. `fork hold Right 1 or do jump` tries several ways from one moment, and `tapes` tells what your change does to all saved tapes ([judge.md](judge.md#time-back-to-the-cause-several-ways-old-tapes)).
 - **When the user says that something is wrong: ask for F12.** While a person plays, it writes the folder `problems/GAME-DATE-TIME` with a replay, pictures and their words. Read its `state.md`, then `tools/bit GAME load problems/NAME look` stands at that moment ([problems.md](problems.md)).
 - **Before you say that it feels good: `tools/bit GAME feel`** measures the controls, the jump and the camera, and `feel hit health` tells which hits have no sound and no movement ([judge.md](judge.md)).
@@ -112,6 +115,7 @@ From `mayor`, a city with 60 free models that took many rounds:
 | The game has | Read |
 | --- | --- |
 | Pictures, models, sounds: who makes them, and how | [art.md](art.md) |
+| Assets and mechanics to look at alone, and to judge | [sandbox.md](sandbox.md) |
 | Models, pictures, fonts and sounds from outside | [assets.md](assets.md#in-a-game) |
 | Walls, steps, hits, weight in 3D | [bump.md](bump.md) |
 | Large pixels in 2D | [pixel.md](pixel.md) |

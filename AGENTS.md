@@ -2,8 +2,10 @@
 
 A 3D and 2D game engine in Blood. `examples/cube/cube.blood` is a whole program.
 
-**The rule of the design: agents make games with this engine, and agents work on it. No editor, no tool windows. An agent must see the
+**The rule of the design: agents make games with this engine, and agents work on it. No editor. An agent must see the
 result of a change fast, as text and as a picture.** Menus for the players of a game stay possible, but they are not a focus.
+
+**One window is for people: [the sandbox](docs/sandbox.md).** There a person looks at one asset or one piece of the rules alone and judges it, because the taste of a person decides what is good. It changes no file: agents do that.
 
 ## Which work is it?
 
@@ -23,5 +25,6 @@ Decide this first, then read the whole page of that work before you change a fil
 - **`tools/bit api WORD`**: the exact form of what a game can call, from the code, with fields and words. [docs/api.md](docs/api.md) is the same as a page by topic.
 - **`tools/bit code NAME`**: one function or type with its callers, not a whole file. `code FILE` is an outline, `code FILE:LINE` the part round a line.
 - **`tools/bit GAME [STEP...]`**: builds, plays, looks, measures: `tools/bit coins hold Right 1 look ball see`. [The loop](docs/games.md#the-loop) has the ways to use it, `tools/bit` alone all steps.
+- **You add, make, change or debug an asset or a mechanic: [use the sandbox](docs/sandbox.md#agents-when-to-use-it).** Each asset says what it is and how it came to life (`tools/bit describe`), each mechanic that a person sees or feels gets a case, and `tools/bit judged` tells what the person wants changed.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood guide` explains the language and `blood map --sig 'bloodbit.*'` lists an API.
 - Almost no comments; `///` says what a thing is for. Short, full words. "Colour", not "color".

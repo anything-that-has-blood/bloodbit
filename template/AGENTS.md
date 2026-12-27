@@ -7,6 +7,7 @@ A game made with bloodbit, an engine in Blood. The game is in `game`, the engine
 - `bloodbit/tools/bit how WORDS`: the ready part for a task, with its page and an example. Ask it before you build anything yourself.
 - `bloodbit/tools/bit game look`: builds the game and shows a picture. `bloodbit/tools/bit` alone lists all steps.
 - F12 while a person plays writes `problems/NAME` with a replay, pictures and their words: `bloodbit/tools/bit game load problems/NAME look`. [How](bloodbit/docs/problems.md).
+- **Assets and mechanics: [the sandbox](bloodbit/docs/sandbox.md#agents-when-to-use-it).** `bloodbit/tools/bit sandbox open` shows each asset alone to a person, `game.cases open` also the cases of the game (`game/cases.blood`), and `bloodbit/tools/bit judged` tells what the person wants changed. Look there first when an asset or a mechanic is wrong. Each new asset says what it is and how it came to life (`bloodbit/tools/bit describe`), and each new mechanic gets a case.
 - `. bloodbit/tools/env.sh; blood test game`: the tests of the rules.
 - **When the engine lacks a feature, or something in it is broken or half there: tell the user, and suggest a pull request to [bloodbit](https://github.com/anything-that-has-blood/bloodbit).** [How](bloodbit/docs/games.md#when-the-engine-lacks-something). Change nothing inside of `bloodbit` before the user says yes.
 

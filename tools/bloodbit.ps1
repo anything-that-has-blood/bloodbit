@@ -122,7 +122,7 @@ function Start-Assets([string[]]$words) {
 }
 
 function Start-Bit([string[]]$words) {
-    if ($words.Count -gt 0 -and $words[0] -in "add", "search", "credits", "licences") { Start-Assets $words; return }
+    if ($words.Count -gt 0 -and $words[0] -in "add", "search", "describe", "credits", "licences") { Start-Assets $words; return }
     if ($words.Count -gt 0 -and $words[0] -eq "update") { Start-Script "update.sh" @($words | Select-Object -Skip 1); return }
     $bit = "$tools\bit.exe"
     $newest = Get-ChildItem -Recurse -File "$root\packages\bit" | Sort-Object LastWriteTime | Select-Object -Last 1

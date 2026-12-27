@@ -184,6 +184,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Clips on top: `scene.play(hero, "Breathe", part: "chest", adds: true)` adds what the clip changes to all others; `scene.gaze(hero, place, 1.0, "chest")` aims with the upper body.
 - Motion matching: `scene.steps(hero, speed)` in the place of `stride` looks 10 times in a second for the moment of all clips that fits best to the feet and to the way, also back and to the sides.
   `scene.stepping(hero)` names the clip. `examples/outfit` has all of this.
+- `scene.keys(hero, "Walk")` gives the times of the keys of a clip and `scene.bones(hero)` its bones as nodes: [the sandbox](sandbox.md) steps through a clip with them.
 - What a clip does: `scene.play(hero, "Dodge", once: true, travels: true)` keeps the figure over its node, and `scene.moved(hero)` is the way that the clip went in this turn, for
   `scene.move_by` or a walker (it turns nothing). `scene.stepped(hero)` is true when a foot comes to the ground. `scene.mark(hero, "Slice", "hit", 0.4)` in `start` names a moment, and
   `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.
@@ -241,6 +242,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 
 - One line: `app.label("Score")` (at 16, 12), `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
 - More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner` (`menu.anchor(panel, .Bottom)` moves it, for example when a phone turns; `menu.columns(grid, 1)` does the same for a grid), in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
+- `app.copy_words("...")` puts words on the clipboard. `menu.gap(row, 4)` sets the room between the parts of a row, a column or a list.
   `menu.slider`, `menu.bar` (with a colour), `menu.field`, `menu.picture` (a file), `menu.image` (from `Pixels`; `menu.repaint` changes it). Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
 - Look: `menu.style(bloodbit.Style { box: 0x2f1d12, mark: 0xe9a13b, font: "assets/pirata.ttf" })` for all menus, or for one panel. Charts (`menu.chart`, `menu.plot`), values over time (`bloodbit.History`) and large tables (`menu.table`, `menu.fill`) are there too. More to all of this: [menus.md](menus.md).
 - More parts: `menu.list(panel, 300.0, 250.0)` scrolls, `menu.text(panel, words, 330.0)` breaks lines, earlier in a narrower window, `menu.drawing` and `menu.draw` show shapes (`Stroke`), `app.sign(node, 2.0)` is a column over a node.

@@ -1,0 +1,169 @@
+/// The room of a picture: whole, or as a sprite that plays its frames. `tools/bit describe PICTURE --frames "8x3 idle, run, jump"` tells how it is divided, and the knobs try it.
+namespace sandbox
+
+const ALL: str = "all"
+const MOST: f32 = 64.0
+const PACE: f32 = 12.0
+
+/// How a picture is divided into frames.
+@derive(Eq) struct Grid { columns: u32 = 1, rows: u32 = 1, names: Vec<str> = [] }
+
+struct Sheet {
+    grid: Grid = Grid {}
+    wide: u32 = 0
+    high: u32 = 0
+    pixels: Option<bloodbit.Pixels> = Option.None
+    texture: bloodbit.Texture = bloodbit.Texture.NONE
+    material: bloodbit.Material = bloodbit.Material.NONE
+    /// What the quad and the slider were made for.
+    laid: str = ""
+    played: str = ""
+    frames: Vec<u32> = []
+}
+
+fn sheet_text(sharp: bool) -> str {
+    "shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+uniform sampler2D picture : source_color, ${if sharp { "filter_nearest" } else { "filter_linear" }}, repeat_disable;
+uniform vec2 grid;
+uniform vec3 frames;
+vec4 part(float number, vec2 at) {
+    vec2 cell = vec2(mod(number, grid.x), floor(number / grid.x + 0.001));
+    return texture(picture, (cell + clamp(at, vec2(0.002), vec2(0.998))) / grid);
+}
+void fragment() {
+    vec4 now = part(frames.x, UV);
+    vec4 old = part(frames.y, UV);
+    old.a *= frames.z * (1.0 - now.a);
+    float both = now.a + old.a;
+    ALBEDO = (now.rgb * now.a + old.rgb * old.a) / max(both, 0.0001);
+    ALPHA = both;
+}
+"
+}
+
+/// `8x3 idle, run, jump`: the count across and down, and a name for each row that is a clip of its own.
+fn Grid.read(words: str) -> Grid {
+    let text = words.trim().clone()
+    let end = text.find(" ") ?? text.len()
+    let counts = text[0..end].clone().split("x")
+    if counts.len() != 2 { return Grid {} }
+    let made = Grid { columns: std.num.max(number_of(counts[0], 1.0).to_u32(), 1), rows: std.num.max(number_of(counts[1], 1.0).to_u32(), 1) }
+    for one in text[end..text.len()].clone().split(",") { if one.trim() != "" { made.names.push(one.trim().clone()) } }
+    made
+}
+
+/// The clips that a person can choose. Rows without names are most often one clip that goes on in the next row.
+fn Grid.clips(me: Grid) -> Vec<str> {
+    if me.rows == 1 { return [ALL.clone()] }
+    let rows: Vec<str> = [if i < me.names.len() { me.names[i].clone() } else { "row ${i + 1}" } for i in 0..me.rows.to_u64()]
+    if me.names.is_empty() { rows.insert(0, ALL.clone()) ?? {} } else { rows.push(ALL.clone()) }
+    rows
+}
+
+/// The frames of a clip, without the empty ones at the end of each row.
+fn Grid.frames(me: Grid, clip: str, pixels: Option<bloodbit.Pixels>) -> Vec<u32> {
+    let clips = me.clips()
+    let made: Vec<u32> = []
+    for row in 0..me.rows {
+        if clip != ALL && clips[row.to_u64() + if me.names.is_empty() { 1u64 } else { 0 }] != clip { continue }
+        let count = me.columns
+        if pixels is .Some(all) { while count > 1 && is_empty(all, me, count - 1, row) { count -= 1 } }
+        for i in 0..count { made.push(row * me.columns + i) }
+    }
+    if made.is_empty() { [0] } else { made }
+}
+
+fn is_empty(all: bloodbit.Pixels, grid: Grid, column: u32, row: u32) -> bool {
+    let (wide, high) = (all.width / grid.columns, all.height / grid.rows)
+    for y in row * high..(row + 1) * high { for x in column * wide..(column + 1) * wide { if all.bytes[((y * all.width + x) * 4 + 3).to_u64()] > 0 { return false } } }
+    true
+}
+
+/// Reads the width and the height of a picture that `tools/bit add` made: they stand behind its name.
+fn size_in(bytes: [u8]) -> Option<(u32, u32)> {
+    if bytes.len < 28 { return .None }
+    let at = 20 + std.bytes.load_u32_le(bytes, 16).to_u64()
+    if at + 8 > bytes.len { return .None }
+    .Some((std.bytes.load_u32_le(bytes, at), std.bytes.load_u32_le(bytes, at + 4)))
+}
+
+fn sized(width: u32, height: u32) -> geo.Vec2 { let most = std.num.max(std.num.max(width, height), 1).to_f32(); geo.vec2(width.to_f32() / most * 2.0, height.to_f32() / most * 2.0) }
+
+fn Sandbox.meet_picture(mut me: Sandbox, mut app: bloodbit.App) {
+    let path = me.case.clone()
+    if path.ends_with(".picture") {
+        let bytes = app.bytes(path) ?? return
+        let (wide, high) = size_in(bytes) ?? (1u32, 1u32)
+        me.room.sheet.wide = wide
+        me.room.sheet.high = high
+    } else {
+        let all = app.pixels(path) ?? return
+        me.room.sheet.wide = all.width
+        me.room.sheet.high = all.height
+        me.room.sheet.pixels = .Some(move all)
+    }
+    for one in me.assets { if one.path == path { me.room.sheet.grid = Grid.read(one.frames) } }
+    me.room.sheet.texture = app.texture(path)
+    me.room.ready = true
+}
+
+fn Sandbox.turn_picture(mut me: Sandbox, mut app: bloodbit.App) {
+    if !me.room.ready { me.meet_picture(mut app); if !me.room.ready { return } }
+    let grid = me.room.sheet.grid.clone()
+    grid.columns = std.f32.round(me.number(mut app, "columns", grid.columns.to_f32(), 1.0, MOST)).to_u32()
+    grid.rows = std.f32.round(me.number(mut app, "rows", grid.rows.to_f32(), 1.0, MOST)).to_u32()
+    let sharp = me.yes(mut app, "sharp", !me.case.ends_with(".picture"))
+    let whole = me.yes(mut app, "whole picture") || grid.columns * grid.rows == 1
+    me.lay_picture(mut app, if whole { Grid {} } else { grid.clone() }, sharp)
+    if whole { app.scene.give(me.room.sheet.material, "frames", [0.0, 0.0, 0.0]); return }
+    let old = me.yes(mut app, "frame before")
+    let divided = "${grid.columns} ${grid.rows}"
+    if !me.room.sheet.played.starts_with("$divided ") { me.drop_knob(mut app, "clip") }
+    let clip = if grid.rows > 1 { me.choice(mut app, "clip", grid.clips()) } else { ALL.clone() }
+    if me.room.sheet.played != "$divided $clip" {
+        me.room.sheet.played = "$divided $clip"
+        me.room.sheet.frames = grid.frames(clip, me.room.sheet.pixels)
+        me.drop_knob(mut app, "frame")
+    }
+    let count = me.room.sheet.frames.len()
+    let pace = me.number(mut app, "frames a second", PACE, 1.0, 60.0)
+    if me.press(mut app, "one frame back") { me.still = true; me.room.at = std.f32.floor(me.room.at) + (count - 1).to_f32() }
+    if me.press(mut app, "one frame on") { me.still = true; me.room.at = std.f32.floor(me.room.at) + 1.0 }
+    let fresh = me.find("frame") is .None
+    let chosen = me.number(mut app, "frame", 0.0, 0.0, (count - 1).to_f32())
+    if me.turned("frame") || fresh { me.room.at = chosen } else { me.room.at += pace * app.seconds }
+    me.room.at %= count.to_f32()
+    let now = me.room.at.to_u64()
+    me.put(mut app, "frame", now.to_f32())
+    app.scene.give(me.room.sheet.material, "frames", [me.room.sheet.frames[now].to_f32(), me.room.sheet.frames[(now + count - 1) % count].to_f32(), if old { 0.35 } else { 0.0 }])
+}
+
+/// The quad has the shape of one frame.
+fn Sandbox.lay_picture(mut me: Sandbox, mut app: bloodbit.App, grid: Grid, sharp: bool) {
+    let laid = "${grid.columns} ${grid.rows} $sharp"
+    if me.room.sheet.laid == laid { return }
+    me.room.sheet.laid = laid
+    if app.scene.alive(me.room.node) { app.scene.remove(me.room.node); app.scene.free_material(me.room.sheet.material) }
+    let (wide, high) = (me.room.sheet.wide / grid.columns, me.room.sheet.high / grid.rows)
+    me.room.facts = "${me.room.sheet.wide} x ${me.room.sheet.high} pixels${if grid.columns * grid.rows > 1 { ", frames of $wide x $high" } else { "" }}"
+    let material = app.scene.shader(sheet_text(sharp))
+    app.scene.give_texture(material, "picture", me.room.sheet.texture)
+    app.scene.give(material, "grid", [grid.columns.to_f32(), grid.rows.to_f32()])
+    me.room.sheet.material = material
+    let size = sized(wide, high)
+    me.room.node = app.scene.quad(size.x, size.y, material: material)
+}
+
+test "a sheet has clips by its rows, and empty frames at the end of a row do not play" {
+    let named = Grid.read("4x2 idle, run")
+    assert named.columns == 4 && named.rows == 2 && named.clips() == ["idle", "run", ALL]
+    assert named.frames("run", .None) == [4u32, 5, 6, 7]
+    let bytes: Vec<u8> = Vec.filled(4 * 2 * 4, 0u8)
+    for cell in [0u64, 1, 4, 5, 6] { bytes[cell * 4 + 3] = 255 }
+    let pixels: Option<bloodbit.Pixels> = .Some(bloodbit.Pixels { width: 4, height: 2, bytes })
+    assert named.frames("idle", pixels) == [0u32, 1] && named.frames(ALL, pixels) == [0u32, 1, 4, 5, 6]
+    let plain = Grid.read("5x5")
+    assert plain.clips()[0] == ALL && plain.clips().len() == 6 && plain.frames(ALL, .None).len() == 25 && plain.frames("row 2", .None)[0] == 5
+    assert Grid.read("") == Grid {} && Grid.read("nonsense here") == Grid {}
+}

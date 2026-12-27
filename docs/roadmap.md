@@ -2,8 +2,8 @@
 
 The conditions for version 1.0 are in [release.md](release.md).
 
-**The rule of the design: agents make games with this engine, and agents work on the engine. It has no editor and no tool
-windows. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
+**The rule of the design: agents make games with this engine, and agents work on the engine. It has no editor. One
+window is for people: [the sandbox](sandbox.md), where a person judges one asset or one mechanic alone and changes no file. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
 players of a game stay possible, but they are not a focus.
 
 **Each game decides where it runs, not the engine.** The engine has all options, for native programs and for the web, and says what each one costs:
@@ -115,6 +115,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Feel in numbers: turns from a key to an answer, speed and stop, the curve of a jump, presses too early and too late, when the camera loses the player, hits without a sound or a movement; each value can be a limit in a test | (none) | `tools/bit GAME feel`, [judge.md](judge.md), [court](../examples/court/test.txt) |
+| A room for one thing alone: each model, clip, sprite, sound, material and sky of a game, and cases of its rules with knobs; keys and frames one by one, an address for each moment, the verdict of a person for the agent, and for each asset what it is and how it came to life | (Storybook, for web pages) | `tools/bit sandbox open`, `tools/bit judged`, `tools/bit assets`, package `sandbox`, [sandbox.md](sandbox.md), [adventure](../recipes/adventure/cases.blood) |
 | Ears: what clips, what covers what, what begins too late, which change and which action has no sound, a picture of the loudness; limits in a test | (none) | `tools/bit GAME hear all`, [judge.md](judge.md#ears-what-a-player-heard), [coins](../examples/coins/test.txt) |
 | Places in words: a thing on another one, beside it or down on the ground, places by chance with a distance; what floats, sticks, has a strange size or cannot be reached; the level as letters | (none) | `Scene.put_on`, `Scene.put_beside`, `bloodbit.spots`, `tools/bit GAME places`, [judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached), [lane](../examples/lane/lane.blood) |
 | A key for a problem: F12 writes a folder with the replay, the last 10 seconds as pictures, the times of the frames and the words of the player; the replay says from which turn on it is another game | (none) | F12, `app.report_problem`, `tools/bit GAME load`, [problems.md](problems.md) |
@@ -475,6 +476,6 @@ Factories for assets, worlds with proof, characters that think, and a video mode
 
 ## Not planned
 
-- An editor, or any window of a tool.
+- An editor, or any window that changes files. [The sandbox](sandbox.md) only shows and asks.
 - Virtual reality, node-based materials.
 - The many old and special loaders and materials of three.js.

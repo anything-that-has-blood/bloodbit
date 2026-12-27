@@ -22,7 +22,7 @@ tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that yo
 | a sound | `assets/bell.ogg` | `app.sound("assets/bell.ogg")` |
 | a font | `assets/pacifico.ttf` | `app.font("pacifico")`, for all words on the window |
 
-Beside each file lies one with `.txt` at the end: title, author, licence, address, and what was changed. `assets/CREDITS.txt` holds all of them, and
+Beside each file lies one with `.txt` at the end: title, author, licence, address, what was changed, what it is (`--about`) and how it came to life (`--made`). `tools/bit describe PATH` writes the last two for a file that is there already, see [the way of an asset](sandbox.md#the-way-of-an-asset). `assets/CREDITS.txt` holds all of them, and
 `tools/bit pack` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
 
 ## In a game
@@ -32,6 +32,7 @@ Beside each file lies one with `.txt` at the end: title, author, licence, addres
   an https address, the page of an asset, `font:Pacifico`, and files that you have. For Kenney, itch.io and others a person downloads the file first.
   It answers with the size in metres, the clips, the names of the limbs, the licence, what it changed, and a picture in `.cache/look`.
   Look at it: a wrong front needs `--front`, a wrong size `--height`. `tools/bit add --help` shows all words, [formats](#formats) all kinds of files.
+- Then look at it alone, clip by clip: `tools/bit 'sandbox#assets/fox.model' look`, see [the sandbox](sandbox.md).
 - `tools/bit add dance.fbx --onto hero` gives the clips of one figure to another one, whatever its skeleton is.
 - `tools/bit add statue.obj --rig human` (or `animal`) makes a skeleton for a mesh that has none, and paints four poses.
 - `let fox = app.model("fox")` shows it. In `start` the model is whole. For that the engine runs `start` a second time when a game asks for models.

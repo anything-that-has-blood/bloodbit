@@ -8,7 +8,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
    Then `tools/bit code NAME` for the code that comes nearest. Follow its way.
 2. **Choose the place.** Useful for nearly every game: `bloodbit`. For one kind of game: an [optional package](packages.md). For one game: into that game, not here.
 3. **Write the call first**, as a game would say it, in an example. Then make it work. [The loop](games.md#the-loop) of `tools/bit` shows an example as it shows a game.
-4. **Test it** without mocks: `bloodbit.trial` for rules, a file of steps for `tools/bit`, a picture that you looked at. Try the web too ([four systems](#four-systems)).
+4. **Test it** without mocks: `bloodbit.trial` for rules, a file of steps for `tools/bit`, a picture that you looked at. An asset or a mechanic also stands alone in [the sandbox](sandbox.md). Try the web too ([four systems](#four-systems)).
 5. **Make it known**: [the rules](#rules) say which documents change in the same commit.
 6. **`sh tools/push.sh`** brings it to `main`. The work is done when it says `pushed`.
 
@@ -107,6 +107,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](voxel.md). `examples/tarn` is a whole game of blocks with it.
 `peers` is optional too: two or more computers in one game, which send only what the players press, see [`docs/peers.md`](peers.md) and `examples/puck`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
+`sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
