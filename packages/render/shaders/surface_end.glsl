@@ -278,20 +278,41 @@ void engine_lamp(int number) {
     engine_shine();
 }
 
-vec3 engine_sky_seen(vec3 way, float rough) {
-    vec3 world = mat3(INV_VIEW_MATRIX) * way;
-    if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
-    if (engine_around_at.w > 1.5) {
-        // The place on the wall that the surface sees, seen from the middle of the room.
-        vec3 from = (INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz - engine_around_at.xyz;
-        vec3 walls = (engine_around_room.xyz * sign(world) - from) / (world + vec3(equal(world, vec3(0.0))) * 0.0001);
-        world = from + world * max(min(walls.x, min(walls.y, walls.z)), 0.0);
-    }
-    return engine_around_seen(world, rough);
+vec3 engine_room_way(vec3 from, vec3 room, vec3 way) {
+    vec3 ray = mix(way, vec3(0.000001), lessThan(abs(way), vec3(0.000001)));
+    vec3 walls = (room * sign(ray) - from) / ray;
+    return from + way * max(min(walls.x, min(walls.y, walls.z)), 0.0);
 }
 
-// The light from everywhere on a matt surface.
-vec3 engine_sky_matt(vec3 normal) { return engine_around_at.w < 0.5 ? engine_sky_seen(normal, 1.0) : engine_around_light(5, mat3(INV_VIEW_MATRIX) * normal); }
+vec3 engine_sky_seen(vec3 way, float rough) {
+    vec3 world = mat3(INV_VIEW_MATRIX) * way;
+    vec3 point = (INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz;
+    if (engine_around_room.w > 0.0) {
+        vec3 light = vec3(0.0);
+        float total = 0.0;
+        for (int i = 0; i < int(engine_around_room.w); i++) {
+            vec4 centre = engine_probes[2 * i];
+            vec3 room = engine_probes[2 * i + 1].xyz;
+            vec3 from = point - centre.xyz;
+            vec3 inside = room - abs(from);
+            float edge = min(inside.x, min(inside.y, inside.z));
+            if (edge < 0.0) continue;
+            float weight = max(0.00001, smoothstep(0.0, 1.0, edge));
+            light += weight * engine_around_seen(engine_room_way(from, room, world), rough, centre.w);
+            total += weight;
+        }
+        if (total > 0.0) return light / total;
+    }
+    if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
+    if (engine_around_at.w > 1.5) world = engine_room_way(point - engine_around_at.xyz, engine_around_room.xyz, world);
+    return engine_around_seen(world, rough, 0.0);
+}
+
+// A local reflection never supplies diffuse light.
+vec3 engine_sky_matt(vec3 normal) {
+    vec3 world = mat3(INV_VIEW_MATRIX) * normal;
+    return engine_around_at.w < 0.5 ? engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, 1.0) : engine_around_light(5, world, 0.0);
+}
 
 // Turns the normal by a picture whose green part points up; the ways of the picture on the surface come from the neighbour pixels.
 vec3 engine_bump(vec3 normal, vec3 texel, vec2 at, float much) {

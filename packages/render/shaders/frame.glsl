@@ -75,6 +75,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // Where the picture of the surroundings was taken, and half the size of the room; w: 0 without one, 1 far away, 2 in a room, -1 while it is taken.
     vec4 engine_around_at;
     vec4 engine_around_room;
+    vec4 engine_probes[8];
     // How many rows of copies lie before those of the last picture.
     uvec4 engine_half;
 };
@@ -85,16 +86,17 @@ layout(set = 0, binding = 5) uniform sampler engine_tint_sampler;
 layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
 layout(set = 0, binding = 7) uniform texture2D engine_around;
 
-vec3 engine_around_light(int tile, vec3 way) {
+vec3 engine_around_light(int tile, vec3 way, float row) {
     vec3 place = ENGINE_AROUND_TILES[tile];
-    return textureLod(sampler2D(engine_around, engine_tint_sampler), (place.xy + engine_pixel_of(way, place.z)) / ENGINE_AROUND_SIZE, 0.0).rgb;
+    vec2 pixel = place.xy + engine_pixel_of(way, place.z) + vec2(0.0, row * ENGINE_AROUND_SIZE.y);
+    return textureLod(sampler2D(engine_around, engine_tint_sampler), pixel / vec2(textureSize(engine_around, 0)), 0.0).rgb;
 }
 
 // The surroundings as a surface with this roughness sees them.
-vec3 engine_around_seen(vec3 way, float rough) {
+vec3 engine_around_seen(vec3 way, float rough, float row) {
     float level = clamp(rough, 0.0, 1.0) * 4.0;
     int tile = int(min(level, 3.0));
-    return mix(engine_around_light(tile, way), engine_around_light(tile + 1, way), level - float(tile));
+    return mix(engine_around_light(tile, way, row), engine_around_light(tile + 1, way, row), level - float(tile));
 }
 
 // The colour of the fog in a way of the world, and how much of it lies over so many metres from a height.

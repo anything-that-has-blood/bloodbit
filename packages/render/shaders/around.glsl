@@ -78,13 +78,14 @@ vec3 seen(vec3 way, int tile) {
 
 void main() {
     int tile = -1;
+    vec2 local = vec2(gl_FragCoord.x, mod(gl_FragCoord.y, ENGINE_AROUND_SIZE.y));
     for (int i = 0; i < 6; i++) {
-        vec2 at = gl_FragCoord.xy - ENGINE_AROUND_TILES[i].xy;
+        vec2 at = local - ENGINE_AROUND_TILES[i].xy;
         if (at.x >= 0.0 && at.y >= 0.0 && at.x < ENGINE_AROUND_TILES[i].z && at.y < ENGINE_AROUND_TILES[i].z) tile = i;
     }
     painted = vec4(0.0);
     if (tile < 0) return;
-    vec2 pixel = gl_FragCoord.xy - ENGINE_AROUND_TILES[tile].xy;
+    vec2 pixel = local - ENGINE_AROUND_TILES[tile].xy;
     if (tile == 0) { painted = texelFetch(sharp, ivec2(pixel), 0); return; }
     vec3 normal = engine_way_at(pixel, ENGINE_AROUND_TILES[tile].z);
     vec3 side = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normal));

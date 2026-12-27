@@ -51,6 +51,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[lights](https://anything-that-has-blood.github.io/bloodbit/lights/)**: sun, point and spot lights with shadows ([code](../examples/lights/lights.blood))
 - **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once ([code](../examples/city/city.blood))
 - **[chrome](https://anything-that-has-blood.github.io/bloodbit/chrome/)**: metal, smooth and rough, that shows the room around it ([code](../examples/chrome/chrome.blood))
+- **[gallery](https://anything-that-has-blood.github.io/bloodbit/gallery/)** lets you walk from a warm room into a blue one and see the two reflections meet on glazed tiles ([code](../examples/gallery/gallery.blood)).
 - **[mist](https://anything-that-has-blood.github.io/bloodbit/mist/)**: fog, glow (bloom) and dark corners (ambient occlusion) ([code](../examples/mist/mist.blood))
 - **[sparks](https://anything-that-has-blood.github.io/bloodbit/sparks/)**: fire, smoke and fireflies from particles, trees from sprites ([code](../examples/sparks/sparks.blood))
 - **[speed](https://anything-that-has-blood.github.io/bloodbit/speed/)**: motion blur, and views of what the renderer knows ([code](../examples/speed/speed.blood))
