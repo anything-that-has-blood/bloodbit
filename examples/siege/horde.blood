@@ -1,0 +1,423 @@
+/// A million zombies. Each herd is a wedge of the land and one job for a thread: it moves its zombies and writes where they are into eight bytes for each, which is all that the card needs.
+namespace siege
+
+const HERDS: u64 = 64
+const HERD: u64 = 15625
+const AVENUES: u64 = 8
+/// So near to the player one also comes that nobody called.
+const NOTICES: f32 = 30.0
+/// Each avenue sends its herds from this second of a life on: first those before the player, at last those behind.
+const OPENS: [f32; 8] = [0.0, 12.0, 22.0, 32.0, 40.0, 35.0, 25.0, 15.0]
+/// The number of those who come grows by the factor e in so many seconds.
+const GROWS: f32 = 9.0
+/// So many of a herd wait in the street, the others on the hills.
+const FIRST: u64 = 12
+const WIDE: f32 = 8.5
+const SQUARE: f32 = 35.0
+const GATE: f32 = 122.0
+const RIM: f32 = 630.0
+const RISE: f32 = 165.0
+/// Nearer than this a zombie is a mesh, and nearer than `FINE` a fine one.
+const MESHED: f32 = 42.0
+const FINE: f32 = 13.0
+/// Bullets and rockets reach so far.
+const SHOT: f32 = 100.0
+const CELL_SIZE: f32 = 0.72
+const LAND_CELLS: u64 = 512
+const CROWD_CELLS: u64 = 256
+
+@derive(Copy) struct Close { herd: u32, index: u32, at: geo.Vec3, face: f32, phase: f32, act: u32, seed: u32, away: f32 }
+
+/// What all herds know of the moment.
+struct Hunt { eye: geo.Vec3 = geo.Vec3.ZERO, seconds: f32 = 0.0, haste: f32 = 1.0, called: u32 = 0, turn: u32 = 0, whole: bool = true, crowd: Vec<u64> = [] }
+
+struct Herd {
+    number: u64
+    avenue: geo.Vec3
+    x: Vec<f32> = [], z: Vec<f32> = [], face: Vec<f32> = [], phase: Vec<f32> = [], pace: Vec<f32> = [], act: Vec<u8> = [], seed: Vec<u8> = []
+    bytes: Vec<u8> = []
+    /// A copy of `bytes` for the card.
+    sent: Vec<u8> = []
+    taken: Vec<u64> = []
+    hunt: Hunt = Hunt {}
+    close: Vec<Close> = []
+    bites: u32 = 0
+}
+
+impl bloodbit.Job for Herd { fn work(mut me: Herd) { me.advance() } }
+
+/// The tools read a game as text: a sum stands here for all the places.
+impl std.Show for Herd {
+    fn show(me: Herd, mut out: str) {
+        let sum = 0.0f32
+        for i in 0..me.x.len() { sum += me.x[i] + me.z[i] }
+        out.push("Herd { number: ${me.number}, zombies: ${me.x.len()}, close: ${me.close.len()}, bites: ${me.bites}, places: $sum }")
+    }
+}
+
+struct Horde {
+    herds: Vec<Herd> = [], away: Vec<bloodbit.Away<Herd>> = []
+    nodes: Vec<bloodbit.Node> = [], looks: Vec<bloodbit.Material> = [], states: Vec<bloodbit.Texture> = []
+    fine: bloodbit.Stamp, coarse: bloodbit.Stamp, cycles: Vec<Cycle>
+    crowd: Vec<u64> = [], turns: u32 = 0
+}
+
+/// How many of a herd come after so many seconds: a few first, and all of them after some minutes. The others wait on the hills.
+fn called(number: u64, time: f32) -> u32 {
+    let since = time - OPENS[number / AVENUES % 8]
+    if since < 0.0 { return 0 }
+    let avenue = 4.0 + 8.0 * (std.f32.exp(std.f32.min(since / GROWS, 14.0)) - 1.0)
+    let share = (avenue + (AVENUES - 1 - number % AVENUES).to_f32()) / AVENUES.to_f32()
+    std.f32.min(share, HERD.to_f32()).to_u32()
+}
+
+/// The land is a bowl, so that the player sees the horde come down from all sides.
+fn height(radius: f32) -> f32 {
+    if radius <= GATE { return 0.0 }
+    let part = (radius - GATE) / (RIM - GATE)
+    RISE * part * std.f32.sqrt(part)
+}
+
+fn ground(at: geo.Vec3) -> f32 { height(at.with_y(0.0).length()) }
+
+fn way_at(angle: f32) -> geo.Vec3 { geo.vec3(bloodbit.sin(angle), 0.0, bloodbit.cos(angle)) }
+
+fn Herd.new(number: u64, mut chance: geo.Chance) -> Herd {
+    let me = Herd { number, avenue: way_at(geo.TAU * (number / AVENUES).to_f32() / AVENUES.to_f32()), bytes: Vec.zeroed_u8(256 * 62 * 8), taken: Vec.filled(LAND_CELLS * LAND_CELLS / 64, 0) }
+    for i in 0..HERD {
+        me.x.push(0.0)
+        me.z.push(0.0)
+        me.face.push(0.0)
+        me.phase.push(chance.single())
+        me.pace.push(0.0)
+        me.act.push(0)
+        me.seed.push(chance.below(256).to_u8())
+        let radius = if i < FIRST { 48.0 + 70.0 * ((i * AVENUES + number % AVENUES).to_f32() / (FIRST * AVENUES).to_f32()) } else { std.f32.sqrt(geo.mix(GATE * GATE, RIM * RIM, (i.to_f32() + chance.single()) / HERD.to_f32())) }
+        me.place(i, mut chance, radius)
+    }
+    me
+}
+
+/// A zombie comes over the land at this distance from the square.
+fn Herd.place(mut me: Herd, i: u64, mut chance: geo.Chance, radius: f32) {
+    let wedge = geo.TAU / HERDS.to_f32()
+    let at = if radius > GATE { way_at((me.number.to_f32() - 3.5 + chance.single() - 0.5) * wedge).scale(radius) } else { me.avenue.scale(radius).add(geo.vec3(me.avenue.z, 0.0, -me.avenue.x).scale((chance.single() * 2.0 - 1.0) * WIDE)) }
+    me.x[i] = at.x
+    me.z[i] = at.z
+    let runs = chance.single() < 0.8
+    me.act[i] = if runs { RUN.to_u8() } else { WALK.to_u8() }
+    me.pace[i] = if runs { 3.6 + chance.single() * 1.5 } else { 1.5 + chance.single() * 0.9 }
+    me.face[i] = std.f32.atan2(at.x, at.z)
+    me.write(i)
+}
+
+fn Herd.write(mut me: Herd, i: u64) {
+    let to = i * 8
+    let x = ((me.x[i] + 655.36) * 50.0).to_u32()
+    let z = ((me.z[i] + 655.36) * 50.0).to_u32()
+    me.bytes[to] = (x >> 8).to_u8()
+    me.bytes[to + 1] = (x & 255).to_u8()
+    me.bytes[to + 2] = (z >> 8).to_u8()
+    me.bytes[to + 3] = (z & 255).to_u8()
+    me.bytes[to + 4] = (((me.face[i] / geo.TAU + 2.0) * 256.0).to_u32() & 255).to_u8()
+    me.bytes[to + 5] = (me.phase[i] * 255.0).to_u8()
+    me.bytes[to + 6] = me.act[i] + 1
+    me.bytes[to + 7] = me.seed[i]
+}
+
+fn land_cell(x: f32, z: f32) -> u64 { ((x + 720.0) / CELL_SIZE).to_u64() % LAND_CELLS * LAND_CELLS + ((z + 720.0) / CELL_SIZE).to_u64() % LAND_CELLS }
+
+/// The cell in the map of the square that all herds share, when it lies there.
+fn crowd_cell(x: f32, z: f32) -> Option<u64> {
+    let half = CROWD_CELLS.to_f32() * CELL_SIZE * 0.5
+    if x <= -half || z <= -half { return .None }
+    let (across, along) = (((x + half) / CELL_SIZE).to_u64(), ((z + half) / CELL_SIZE).to_u64())
+    if across < CROWD_CELLS && along < CROWD_CELLS { .Some(across * CROWD_CELLS + along) } else { .None }
+}
+
+fn is_taken(map: [u64], cell: u64) -> bool { map[cell / 64] >> (cell % 64) & 1 == 1 }
+fn take(mut map: Vec<u64>, cell: u64) { map[cell / 64] = map[cell / 64] | 1u64 << (cell % 64) }
+
+fn Herd.free(me: Herd, x: f32, z: f32) -> bool {
+    if is_taken(me.taken, land_cell(x, z)) { return false }
+    if crowd_cell(x, z) is .Some(cell) { !is_taken(me.hunt.crowd, cell) } else { true }
+}
+
+/// Which way a zombie wants to go: down to the end of its avenue, along it, and in the square to the player.
+fn Herd.wish(me: Herd, x: f32, z: f32) -> (f32, f32) {
+    let (ax, az) = (me.avenue.x, me.avenue.z)
+    let along = x * ax + z * az
+    let aside = x * az - z * ax
+    let (to_x, to_z) = if along < SQUARE { (me.hunt.eye.x - x, me.hunt.eye.z - z) }
+        else if along < GATE + 1.0 { if std.f32.abs(aside) > WIDE { let back = if aside > 0.0 { -1.0f32 } else { 1.0 }; (az * back, -ax * back) } else { (-ax, -az) } }
+        else { let lane = geo.clamp(aside * 0.25, -WIDE + 1.0, WIDE - 1.0); (ax * GATE + az * lane - x, az * GATE - ax * lane - z) }
+    let long = std.f32.sqrt(to_x * to_x + to_z * to_z) + 0.001
+    (to_x / long, to_z / long)
+}
+
+fn Herd.advance(mut me: Herd) {
+    me.close.clear()
+    me.bites = 0
+    for i in 0..me.taken.len() { me.taken[i] = 0 }
+    for i in 0..me.x.len() { take(mut me.taken, land_cell(me.x[i], me.z[i])) }
+    let (ex, ez) = (me.hunt.eye.x, me.hunt.eye.z)
+    let called = me.hunt.called.to_u64()
+    for i in 0..me.x.len() {
+        let (x, z) = (me.x[i], me.z[i])
+        let square = (x - ex) * (x - ex) + (z - ez) * (z - ez)
+        let far = square > 150.0 * 150.0
+        if far && !me.hunt.whole && (i.to_u32() + me.hunt.turn) % 4 != 0 { continue }
+        let seconds = if far && !me.hunt.whole { me.hunt.seconds * 4.0 } else { me.hunt.seconds }
+        if i >= called && square > NOTICES * NOTICES { me.wait(i, seconds) } else if square > 2.2 { me.step(i, seconds) }
+        if square < 4.0 { me.bites += 1; me.phase[i] = part_of_one(me.phase[i] + seconds) }
+        me.write(i)
+        if square < SHOT * SHOT {
+            let at = geo.vec3(me.x[i], 0.0, me.z[i])
+            me.close.push(Close { herd: me.number.to_u32(), index: i.to_u32(), at: at.with_y(ground(at)), face: me.face[i], phase: me.phase[i], act: if square < 4.6 { ATTACK.to_u32() } else { me.act[i].to_u32() }, seed: me.seed[i].to_u32(), away: std.f32.sqrt(square) })
+        }
+    }
+    me.sent = me.bytes.clone()
+}
+
+fn part_of_one(number: f32) -> f32 { number - std.f32.floor(number) }
+
+/// Walks in a small ring where it stands, until the horde calls it.
+fn Herd.wait(mut me: Herd, i: u64, seconds: f32) {
+    let side = if me.seed[i] % 2 == 0 { 1.0f32 } else { -1.0 }
+    me.act[i] = WALK.to_u8()
+    me.face[i] = me.face[i] + seconds * 0.55 * side
+    if std.f32.abs(me.face[i]) > geo.TAU { me.face[i] -= geo.TAU * side }
+    me.x[i] -= bloodbit.sin(me.face[i]) * seconds * 0.9
+    me.z[i] -= bloodbit.cos(me.face[i]) * seconds * 0.9
+    me.phase[i] = part_of_one(me.phase[i] + seconds * 0.9 / 1.9)
+}
+
+/// Goes ahead when the cell there is free, else past the one who stands there.
+fn Herd.step(mut me: Herd, i: u64, seconds: f32) {
+    let (x, z) = (me.x[i], me.z[i])
+    let (wx, wz) = me.wish(x, z)
+    let far = me.pace[i] * me.hunt.haste * seconds
+    me.act[i] = if me.pace[i] > 3.0 { RUN.to_u8() } else { WALK.to_u8() }
+    let own = land_cell(x, z)
+    let side = if me.seed[i] % 2 == 0 { 1.0f32 } else { -1.0 }
+    let pace = 0.25f32
+    for (ahead, aside) in [(1.0f32, 0.0f32), (0.35, 0.8 * side)] {
+        let nx = x + (wx * ahead + wz * aside) * far
+        let nz = z + (wz * ahead - wx * aside) * far
+        if land_cell(nx, nz) != own && !me.free(nx, nz) { continue }
+        me.x[i] = nx
+        me.z[i] = nz
+        take(mut me.taken, land_cell(nx, nz))
+        pace = 1.0
+        break
+    }
+    let goal = std.f32.atan2(-wx, -wz)
+    me.face[i] = goal - geo.angle_between(me.face[i], goal) * std.f32.max(0.0, 1.0 - seconds * 6.0)
+    let long = if me.act[i] == RUN.to_u8() { 3.4f32 } else { 1.9 }
+    me.phase[i] = part_of_one(me.phase[i] + far * pace / long)
+}
+
+fn Horde.new(mut app: bloodbit.App, figure: Figure, dress: bloodbit.Texture) -> Horde {
+    let frames = app.scene.texture(figure.frames.clone())
+    let sheet = app.scene.texture(figure.sheet.clone())
+    let skin = app.scene.shader("$HEADER$DRESS$NEAR")
+    app.scene.give_texture(skin, "frames", frames)
+    app.scene.give_texture(skin, "picture", dress)
+    app.scene.give(skin, "corners", [figure.corners.to_f32()])
+    let fine = app.scene.geometry(figure.fine.clone())
+    let coarse = app.scene.geometry(figure.coarse.clone())
+    let me = Horde { fine: app.scene.stamp_of(fine, skin), coarse: app.scene.stamp_of(coarse, skin), cycles: figure.cycles.clone(), crowd: Vec.filled(CROWD_CELLS * CROWD_CELLS / 64, 0) }
+    for i in 0..HERDS {
+        let state = app.scene.texture(bloodbit.Pixels { width: 512, height: 62, bytes: Vec.zeroed_u8(512 * 62 * 4), single: true })
+        let look = app.scene.shader("$HEADER$DRESS$FAR")
+        app.scene.give_texture(look, "state", state)
+        app.scene.give_texture(look, "sheet", sheet)
+        me.states.push(state)
+        me.looks.push(look)
+        let node = if i == 0 { app.scene.add(cards(), material: look, shadow: false) } else { app.scene.another(me.nodes[0]) }
+        app.scene.set_material(node, look)
+        me.nodes.push(node)
+    }
+    me
+}
+
+/// One card for each zombie of a herd. Their places come from the picture `state`, so here all corners of a card lie in one point: rays go past it, and all points together say how wide the land is.
+fn cards() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    for i in 0..HERD.to_u32() {
+        let part = i.to_f32() / (HERD - 1).to_f32()
+        let place = geo.vec3((part * 2.0 - 1.0) * RIM * 1.05, part * RISE * 1.2, (part * 2.0 - 1.0) * RIM * 1.05)
+        for (u, v) in [(0.0f32, 1.0f32), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0)] { let _ = mesh.corner(stage.Corner { place, uv: geo.vec2(u, v), uv2: geo.vec2(i.to_f32(), 0.0) }) }
+        for k in [0u32, 1, 2, 0, 2, 3] { mesh.indices.push(i * 4 + k) }
+    }
+    mesh
+}
+
+fn Horde.begin(mut me: Horde, mut app: bloodbit.App, eye: geo.Vec3) {
+    me.herds = [Herd.new(i, mut app.chance) for i in 0..HERDS]
+    for herd in mut me.herds { herd.hunt = Hunt { eye, crowd: me.crowd.clone() }; herd.advance() }
+    me.taught(mut app, eye)
+}
+
+fn Horde.send(mut me: Horde, mut app: bloodbit.App, eye: geo.Vec3, seconds: f32, time: f32, whole: bool) {
+    me.turns += 1
+    for i in 0..me.crowd.len() { me.crowd[i] = 0 }
+    for herd in me.herds { for one in herd.close { if crowd_cell(one.at.x, one.at.z) is .Some(cell) { take(mut me.crowd, cell) } } }
+    for herd in mut me.herds {
+        herd.hunt = Hunt { eye, seconds, haste: 1.0 + time * 0.004, called: called(herd.number, time), turn: me.turns, whole, crowd: me.crowd.clone() }
+    }
+    while !me.herds.is_empty() { let herd = me.herds.pop() ?? return; me.away.push(app.beside(move herd, now: true, name: "the herds")) }
+}
+
+fn Horde.home(mut me: Horde, mut app: bloodbit.App, eye: geo.Vec3) {
+    if me.away.is_empty() { return }
+    for away in std.mem.take(mut me.away) { if move app.back(away) is .Some(back) { let (herd, _) = move back; me.herds.push(move herd) } }
+    me.taught(mut app, eye)
+}
+
+/// Gives the card the places of all zombies.
+fn Horde.taught(mut me: Horde, mut app: bloodbit.App, eye: geo.Vec3) {
+    for i in 0..me.herds.len() {
+        let at = me.herds[i].number
+        app.scene.repaint(me.states[at], std.mem.take(mut me.herds[i].sent))
+        app.scene.give(me.looks[at], "eye", [eye.x, eye.y, eye.z, MESHED])
+    }
+}
+
+/// How many come, of all.
+fn running(time: f32) -> u64 { let sum = 0u64; for number in 0..HERDS { sum += called(number, time).to_u64() }; sum }
+
+fn Horde.bites(me: Horde) -> u32 { let sum = 0u32; for herd in me.herds { sum += herd.bites }; sum }
+
+/// The near ones, as meshes in the pose of their moment.
+fn Horde.paint(me: Horde, mut sheet: bloodbit.Sheet, eye: geo.Vec3, look: geo.Vec3) {
+    for herd in me.herds {
+        for one in herd.close {
+            if one.away >= MESHED || one.at.sub(eye).dot(look) < -3.0 { continue }
+            let stamp = if one.away < FINE { me.fine } else { me.coarse }
+            sheet.lay(stamp, geo.placed(one.at, geo.Quat.turned(geo.Vec3.UP, one.face), geo.Vec3.ONE.scale(size_of(one.seed))), geo.Colour.WHITE, me.pose(one.act.to_u64(), one.phase, one.seed, 0))
+        }
+    }
+}
+
+fn size_of(seed: u32) -> f32 { 0.92 + (seed % 16).to_f32() * 0.011 }
+
+/// The two frames and the part between them, and which parts of the body are gone.
+fn Horde.pose(me: Horde, act: u64, phase: f32, seed: u32, gone: u32) -> geo.Vec4 {
+    let cycle = me.cycles[act]
+    let falls = act >= FALL_BACK
+    let at = geo.clamp(phase, 0.0, 0.9999) * (if falls { cycle.frames - 1 } else { cycle.frames }).to_f32()
+    let from_ = at.to_u32()
+    let next = if falls { std.num.min(from_ + 1, cycle.frames - 1) } else { (from_ + 1) % cycle.frames }
+    geo.vec4((cycle.first + from_).to_f32(), (cycle.first + next).to_f32(), at - from_.to_f32(), (gone + 16384 * seed).to_f32())
+}
+
+const HEADER: str = "shader_type spatial;\nrender_mode cull_disabled;\nvarying float seed;\n"
+
+/// Shirts and trousers differ, and the far cards have the same colours as the meshes.
+const DRESS: str = "vec3 dressed(vec3 paint, float high) {
+    float a = fract(seed * 0.618 + 0.13), b = fract(seed * 0.387 + 0.51), c = fract(seed * 0.731);
+    vec3 shirt = mix(mix(vec3(1.25, 0.8, 0.7), vec3(0.75, 0.95, 1.3), a), vec3(1.25, 1.2, 0.95), b);
+    vec3 trousers = mix(mix(vec3(0.7, 0.85, 1.35), vec3(1.2, 0.95, 0.75), b), vec3(0.75), c);
+    return paint * mix(trousers, shirt, smoothstep(0.42, 0.52, high)) * (1.15 + 0.5 * c);
+}
+"
+
+const NEAR: str = "uniform sampler2D frames : filter_nearest;
+uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic;
+uniform float corners;
+varying float high;
+varying float torn;
+vec4 row(int frame, int half) {
+    int at = (frame * int(corners) + int(UV2.x + 0.5)) * 2 + half;
+    return floor(texelFetch(frames, ivec2(at % 2048, at / 2048), 0) * 255.0 + 0.5);
+}
+vec3 place_in(vec4 a, vec4 b) { return vec3(a.x * 256.0 + a.y, a.z * 256.0 + a.w, b.x * 256.0 + b.y) / 65535.0 * 8.0 - 4.0; }
+void vertex() {
+    int from = int(INSTANCE_CUSTOM.x + 0.5), next = int(INSTANCE_CUSTOM.y + 0.5);
+    vec4 b = row(from, 1);
+    VERTEX = mix(place_in(row(from, 0), b), place_in(row(next, 0), row(next, 1)), INSTANCE_CUSTOM.z);
+    vec2 fold = b.zw / 127.5 - 1.0;
+    vec3 normal = vec3(fold, 1.0 - abs(fold.x) - abs(fold.y));
+    float under = max(-normal.z, 0.0);
+    normal.x += normal.x >= 0.0 ? -under : under;
+    normal.y += normal.y >= 0.0 ? -under : under;
+    NORMAL = normalize(normal);
+    seed = floor(INSTANCE_CUSTOM.w / 16384.0);
+    high = floor(UV2.y + 0.5) > 5.5 && floor(UV2.y + 0.5) < 8.5 || UV2.y > 12.5 || abs(UV2.y - 5.0) < 0.4 ? 0.0 : 1.0;
+    int gone = int(INSTANCE_CUSTOM.w - seed * 16384.0 + 0.5);
+    torn = gone > 0 ? 1.0 : 0.0;
+    if ((gone >> int(UV2.y + 0.5)) % 2 == 1) VERTEX = vec3(0.0, -20.0, 0.0);
+}
+void fragment() {
+    vec3 paint = dressed(texture(picture, UV).rgb, high);
+    bool flesh = !FRONT_FACING && torn > 0.5;
+    ALBEDO = flesh ? vec3(0.16, 0.008, 0.008) : FRONT_FACING ? paint : paint * 0.25;
+    ROUGHNESS = flesh ? 0.35 : 0.85;
+}
+"
+
+const FAR: str = "uniform sampler2D state : filter_nearest;
+uniform sampler2D sheet : source_color, filter_linear_mipmap;
+uniform vec4 eye;
+varying float high;
+varying float thin;
+void vertex() {
+    int at = int(UV2.x + 0.5);
+    vec4 a = floor(texelFetch(state, ivec2(at % 256 * 2, at / 256), 0) * 255.0 + 0.5);
+    vec4 b = floor(texelFetch(state, ivec2(at % 256 * 2 + 1, at / 256), 0) * 255.0 + 0.5);
+    vec3 foot = vec3((a.x * 256.0 + a.y) * 0.02 - 655.36, 0.0, (a.z * 256.0 + a.w) * 0.02 - 655.36);
+    float radius = length(foot.xz);
+    float part = max(0.0, (radius - 122.0) / 508.0);
+    foot.y = 165.0 * part * sqrt(part) + INSTANCE_CUSTOM.x * 0.0;
+    vec3 way = eye.xyz - foot;
+    float away = length(way.xz);
+    vec2 to = way.xz / max(away, 0.001);
+    seed = b.w;
+    float size = 2.1 * (0.92 + mod(seed, 16.0) * 0.011);
+    thin = clamp((away - 50.0) / 200.0, 0.0, 1.0);
+    float turn = b.x / 256.0 - atan(-to.x, -to.y) / 6.2831853;
+    float side = mod(floor(turn * 8.0 + 0.5), 8.0);
+    float moment = floor(b.y / 255.0 * 7.99) + (b.z > 1.5 ? 8.0 : 0.0);
+    high = 1.0 - UV.y;
+    VERTEX = foot + vec3(to.y, 0.0, -to.x) * (UV.x - 0.5) * size + vec3(0.0, (1.0 - UV.y) * size - 0.04, 0.0);
+    if (b.z < 0.5 || away < eye.w) VERTEX = vec3(0.0, -50.0, 0.0);
+    NORMAL = normalize(vec3(to.x, 0.9, to.y) + vec3(to.y, 0.0, -to.x) * (UV.x - 0.5) * 1.6);
+    UV = (vec2(moment, side) + UV) / vec2(16.0, 8.0);
+}
+void fragment() {
+    vec4 paint = texture(sheet, UV);
+    if (paint.a < mix(0.4, 0.2, thin)) discard;
+    ALBEDO = dressed(paint.rgb, high) * mix(1.0, 0.6, thin);
+    ROUGHNESS = 0.95;
+}
+"
+
+/// Takes a zombie away and lets another one come over the rim of the land. False when it fell already in this turn.
+fn Horde.fell(mut me: Horde, mut chance: geo.Chance, one: Close) -> bool {
+    let i = one.index.to_u64()
+    for herd in mut me.herds {
+        if herd.number != one.herd.to_u64() { continue }
+        let (dx, dz) = (herd.x[i] - one.at.x, herd.z[i] - one.at.z)
+        if dx * dx + dz * dz > 0.01 { return false }
+        let radius = RIM - chance.single() * 25.0
+        herd.place(i, mut chance, radius)
+        herd.close.retain { other => other.index != one.index }
+        return true
+    }
+    false
+}
+
+/// Whom something meets that flies.
+fn Horde.meets(me: Horde, at: geo.Vec3) -> bool {
+    for herd in me.herds { for one in herd.close { if at.y < one.at.y + 2.0 && std.f32.abs(one.at.x - at.x) < 0.6 && std.f32.abs(one.at.z - at.z) < 0.6 { return true } } }
+    false
+}
+
+/// All round a place, the nearest first.
+fn Horde.within(me: Horde, at: geo.Vec3, radius: f32) -> Vec<Close> {
+    let found: Vec<Close> = []
+    for herd in me.herds { for one in herd.close { if one.at.sub(at).length_squared() < radius * radius { found.push(one) } } }
+    found.sort_by { a, b => if a.at.sub(at).length_squared() < b.at.sub(at).length_squared() { std.Ordering.Less } else { std.Ordering.Greater } }
+    found
+}

@@ -1,0 +1,262 @@
+/// The zombie in the forms that a crowd needs, all made from one model while the game starts: its corners in each frame of its clips, and small pictures of it for far away.
+namespace siege
+
+struct Cycle { frames: u32, first: u32, seconds: f32 }
+
+const CYCLES: [(str, u32); 5] = [("Walk_InPlace", 24), ("Run_InPlace", 20), ("Attack", 14), ("FallingBack", 20), ("FallingForward", 18)]
+const WALK: u64 = 0
+const RUN: u64 = 1
+const ATTACK: u64 = 2
+const FALL_BACK: u64 = 3
+const FALL_FORWARD: u64 = 4
+const PARTS: u64 = 14
+const HEAD: u32 = 4
+const LIMBS: [u32; 6] = [1, 2, 10, 11, 12, 4]
+
+/// How wide the picture of the frames is. Two pixels hold a corner: its place in 16 bits for each way, and its normal.
+const ACROSS: u32 = 2048
+/// The far pictures: a row for each side of the zombie, a column for each moment of walking and running.
+const CELL: u32 = 64
+const SIDES: u32 = 8
+const MOMENTS: u32 = 8
+const CELL_METRES: f32 = 2.1
+
+struct Figure {
+    corners: u32 = 0
+    cycles: Vec<Cycle> = []
+    frames: bloodbit.Pixels
+    sheet: bloodbit.Pixels
+    fine: stage.Mesh
+    coarse: stage.Mesh
+    parts: Vec<stage.Mesh> = []
+    middles: Vec<geo.Vec3> = []
+}
+
+struct Moment { places: Vec<geo.Vec3>, normals: Vec<geo.Vec3> }
+
+fn Figure.of(model: assets.Model) -> Figure {
+    if model.bodies.is_empty() { return Figure { frames: blank(), sheet: blank(), fine: bloodbit.mesh(), coarse: bloodbit.mesh() } }
+    let hung = bodies_of(model)
+    let moments: Vec<Moment> = []
+    let cycles: Vec<Cycle> = []
+    for (name, frames) in CYCLES {
+        let clip = model.clips.find_index({ (one: assets.Clip) -> bool => one.name == name }) ?? 0
+        cycles.push(Cycle { frames, first: moments.len().to_u32(), seconds: model.clips[clip].length })
+        let steps = if name.starts_with("Falling") { frames - 1 } else { frames }
+        for i in 0..frames { moments.push(moment(model, hung, model.clips[clip], model.clips[clip].length * i.to_f32() / steps.to_f32())) }
+    }
+    let corners = moments[0].places.len().to_u32()
+    let rest = moment(model, hung, assets.Clip {}, 0.0)
+    let parts = [part_of(model, hung, rest, i) for i in 0..hung.len()]
+    Figure {
+        corners, frames: frames_of(moments), sheet: sheet_of(model, hung, moments, cycles)
+        fine: whole(model, hung, rest, false), coarse: whole(model, hung, rest, true)
+        middles: [middle_of(model, hung, rest, i) for i in 0..hung.len()], parts, cycles
+    }
+}
+
+/// While the file is not read yet.
+fn blank() -> bloodbit.Pixels { bloodbit.Pixels { width: 1, height: 1, bytes: [0, 0, 0, 0] } }
+
+/// The bodies with bones, and the skeleton of each.
+fn bodies_of(model: assets.Model) -> Vec<(u64, u64)> {
+    let hung: Vec<(u64, u64)> = []
+    for limb in model.limbs { if limb.skeleton is .Some(skeleton) { for body in limb.bodies { hung.push((body.to_u64(), skeleton.to_u64())) } } }
+    hung.sort_by { a, b => std.Ord.cmp(a.0, b.0) }
+    hung
+}
+
+fn moment(model: assets.Model, hung: [(u64, u64)], clip: assets.Clip, time: f32) -> Moment {
+    let stands = model.rests()
+    clip.pose(time, mut stands)
+    let places = model.places(stands)
+    let made = Moment { places: [], normals: [] }
+    for (body, skeleton) in hung {
+        let bones = [places[model.skeletons[skeleton].bones[k].to_u64()].mul(model.skeletons[skeleton].rest[k]) for k in 0..model.skeletons[skeleton].bones.len()]
+        let mesh = model.bodies[body].mesh
+        for i in 0..mesh.corners() {
+            let (which, shares) = bones_of(mesh.custom(i))
+            let at = geo.Vec3.ZERO
+            let normal = geo.Vec3.ZERO
+            for k in 0..4 {
+                if shares[k] <= 0.0 { continue }
+                at = at.add(bones[which[k]].apply(mesh.place(i)).scale(shares[k]))
+                normal = normal.add(bones[which[k]].basis.apply(mesh.normal(i)).scale(shares[k]))
+            }
+            made.places.push(at)
+            made.normals.push(normal.normalized())
+        }
+    }
+    made
+}
+
+fn bones_of(packed: geo.Vec4) -> ([u64; 4], [f32; 4]) {
+    let (a, b, c, d) = (packed.x.to_u64(), packed.y.to_u64(), packed.z.to_u64(), packed.w.to_u64())
+    ([a % 1024, a / 1024, b % 1024, b / 1024], [(c % 256).to_f32() / 255.0, (c / 256).to_f32() / 255.0, (d % 256).to_f32() / 255.0, (d / 256).to_f32() / 255.0])
+}
+
+/// A place between -4 and 4 metres in 16 bits for each way.
+fn frames_of(moments: [Moment]) -> bloodbit.Pixels {
+    let count = moments.len() * moments[0].places.len() * 2
+    let height = (count.to_u32() + ACROSS - 1) / ACROSS
+    let bytes: Vec<u8> = Vec.with_capacity((ACROSS * height).to_u64() * 4)
+    for one in moments {
+        for i in 0..one.places.len() {
+            let (p, n) = (one.places[i], one.normals[i])
+            for number in [p.x, p.y] { push_sixteen(mut bytes, (number + 4.0) / 8.0) }
+            push_sixteen(mut bytes, (p.z + 4.0) / 8.0)
+            let (nx, ny) = folded(n)
+            for number in [nx, ny] { bytes.push((geo.clamp(number * 0.5 + 0.5, 0.0, 1.0) * 255.0).to_u8()) }
+        }
+    }
+    while bytes.len() < (ACROSS * height).to_u64() * 4 { bytes.push(0) }
+    bloodbit.Pixels { width: ACROSS, height, bytes, single: true }
+}
+
+/// A direction in two numbers: a ball pressed to an octahedron and folded flat.
+fn folded(n: geo.Vec3) -> (f32, f32) {
+    let sum = std.f32.abs(n.x) + std.f32.abs(n.y) + std.f32.abs(n.z) + 0.00001
+    let (x, y) = (n.x / sum, n.y / sum)
+    if n.z >= 0.0 { return (x, y) }
+    ((1.0 - std.f32.abs(y)) * (if x >= 0.0 { 1.0 } else { -1.0 }), (1.0 - std.f32.abs(x)) * (if y >= 0.0 { 1.0 } else { -1.0 }))
+}
+
+fn push_sixteen(mut bytes: Vec<u8>, part: f32) {
+    let number = (geo.clamp(part, 0.0, 1.0) * 65535.0).to_u32()
+    bytes.push((number / 256).to_u8())
+    bytes.push((number % 256).to_u8())
+}
+
+/// The corners know their number and the part of the body to which they belong; the card finds their place in `frames`.
+fn whole(model: assets.Model, hung: [(u64, u64)], rest: Moment, coarse: bool) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    for part in 0..hung.len() {
+        let first = mesh.corners()
+        let body = model.bodies[hung[part].0].mesh
+        for i in 0..body.corners() {
+            let uv = body.uvs(i)
+            let number = first + i
+            mesh.push(rest.places[number.to_u64()], rest.normals[number.to_u64()], 0xffffffff, geo.vec4(uv.x, uv.y, number.to_f32(), part.to_f32()), geo.Vec4.ZERO)
+        }
+        for index in triangles_of(body, coarse) { mesh.indices.push(index + first) }
+    }
+    mesh
+}
+
+fn triangles_of(mesh: stage.Mesh, coarse: bool) -> Vec<u32> {
+    let (first, count) = if coarse && mesh.levels.len() > 0 { let level = mesh.levels[mesh.levels.len() - 1]; (level.1.to_u64(), level.2.to_u64()) } else { (0u64, mesh.full().to_u64()) }
+    [mesh.indices[i] for i in first..first + count]
+}
+
+fn first_corner(model: assets.Model, hung: [(u64, u64)], part: u64) -> u64 {
+    let sum = 0u64
+    for i in 0..part { sum += model.bodies[hung[i].0].mesh.corners().to_u64() }
+    sum
+}
+
+fn middle_of(model: assets.Model, hung: [(u64, u64)], rest: Moment, part: u64) -> geo.Vec3 {
+    let first = first_corner(model, hung, part)
+    let count = model.bodies[hung[part].0].mesh.corners().to_u64()
+    let sum = geo.Vec3.ZERO
+    for i in first..first + count { sum = sum.add(rest.places[i]) }
+    sum.scale(1.0 / count.to_f32())
+}
+
+/// One part of the body round its own middle, to fly away.
+fn part_of(model: assets.Model, hung: [(u64, u64)], rest: Moment, part: u64) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let first = first_corner(model, hung, part)
+    let middle = middle_of(model, hung, rest, part)
+    let body = model.bodies[hung[part].0].mesh
+    for i in 0..body.corners() {
+        let uv = body.uvs(i)
+        let at = first + i.to_u64()
+        mesh.push(rest.places[at].sub(middle), rest.normals[at], 0xffffffff, geo.vec4(uv.x, uv.y, 0.0, 0.0), geo.Vec4.ZERO)
+    }
+    for index in triangles_of(body, false) { mesh.indices.push(index) }
+    mesh
+}
+
+struct Paint { width: u64, height: u64, bytes: Vec<u8> }
+
+fn paint_of(model: assets.Model) -> Paint {
+    let sheet = model.sheets[model.surfaces[0].picture.unwrap_or(0).to_u64()]
+    let level = std.num.min(2u64, sheet.copies.len() - 1)
+    let (width, height) = (sheet.width.to_u64() >> level, sheet.height.to_u64() >> level)
+    Paint { width, height, bytes: if sheet.packed { stage.unpacked(sheet.copies[level], width, height) } else { sheet.copies[level].clone() } }
+}
+
+fn Paint.at(me: Paint, u: f32, v: f32) -> geo.Vec3 {
+    let x = ((u - std.f32.floor(u)) * me.width.to_f32()).to_u64() % me.width
+    let y = ((v - std.f32.floor(v)) * me.height.to_f32()).to_u64() % me.height
+    let i = (y * me.width + x) * 4
+    geo.vec3(me.bytes[i].to_f32(), me.bytes[i + 1].to_f32(), me.bytes[i + 2].to_f32())
+}
+
+fn sheet_of(model: assets.Model, hung: [(u64, u64)], moments: [Moment], cycles: [Cycle]) -> bloodbit.Pixels {
+    let width = (CELL * MOMENTS * 2).to_u64()
+    let height = (CELL * SIDES).to_u64()
+    let bytes: Vec<u8> = Vec.filled(width * height * 4, 0)
+    for i in 0..width * height { bytes[i * 4] = 74; bytes[i * 4 + 1] = 70; bytes[i * 4 + 2] = 58 }
+    let paint = paint_of(model)
+    for side in 0..SIDES {
+        let angle = geo.TAU * side.to_f32() / SIDES.to_f32()
+        let turn = geo.Basis.turned(geo.Vec3.UP, angle)
+        for column in 0..MOMENTS * 2 {
+            let cycle = cycles[(column / MOMENTS).to_u64()]
+            let now = cycle.first + column % MOMENTS * cycle.frames / MOMENTS
+            let depths: Vec<f32> = Vec.filled((CELL * CELL).to_u64(), std.f32.NEG_INFINITY)
+            let first = 0u64
+            for (body, _) in hung {
+                let mesh = model.bodies[body].mesh
+                let list = triangles_of(mesh, false)
+                for t in 0..list.len() / 3 {
+                    let ids = [list[t * 3], list[t * 3 + 1], list[t * 3 + 2]]
+                    let corners = [seen(turn, moments[now.to_u64()], first + ids[k].to_u64(), mesh.uvs(ids[k])) for k in 0..3]
+                    fill(corners, paint, mut depths, mut bytes, (column * CELL).to_u64(), (side * CELL).to_u64(), width)
+                }
+                first += mesh.corners().to_u64()
+            }
+        }
+    }
+    bloodbit.Pixels { width: width.to_u32(), height: height.to_u32(), bytes }
+}
+
+/// A corner in the pixels of a cell: from the front, which is the way of -z.
+@derive(Copy) struct Seen { x: f32, y: f32, near: f32, light: f32, u: f32, v: f32 }
+
+fn seen(turn: geo.Basis, moment: Moment, i: u64, uvs: geo.Vec4) -> Seen {
+    let at = turn.apply(moment.places[i])
+    let scale = CELL.to_f32() / CELL_METRES
+    Seen { x: CELL.to_f32() * 0.5 - at.x * scale, y: CELL.to_f32() - 1.5 - at.y * scale, near: -at.z, light: 0.86 + moment.normals[i].y * 0.3, u: uvs.x, v: uvs.y }
+}
+
+fn fill(corners: [Seen], paint: Paint, mut depths: Vec<f32>, mut bytes: Vec<u8>, left: u64, top: u64, width: u64) {
+    let (a, b, c) = (corners[0], corners[1], corners[2])
+    let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    if std.f32.abs(area) < 0.0001 { return }
+    let edge = CELL.to_f32() - 1.0
+    let from_x = geo.clamp(std.f32.floor(std.f32.min(a.x, std.f32.min(b.x, c.x))), 0.0, edge).to_u64()
+    let to_x = geo.clamp(std.f32.ceil(std.f32.max(a.x, std.f32.max(b.x, c.x))), 0.0, edge).to_u64()
+    let from_y = geo.clamp(std.f32.floor(std.f32.min(a.y, std.f32.min(b.y, c.y))), 0.0, edge).to_u64()
+    let to_y = geo.clamp(std.f32.ceil(std.f32.max(a.y, std.f32.max(b.y, c.y))), 0.0, edge).to_u64()
+    for y in from_y..=to_y {
+        for x in from_x..=to_x {
+            let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let q = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / area
+            let r = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / area
+            let p = 1.0 - q - r
+            if p < -0.001 || q < -0.001 || r < -0.001 { continue }
+            let near = a.near * p + b.near * q + c.near * r
+            let cell = y * CELL.to_u64() + x
+            if near <= depths[cell] { continue }
+            depths[cell] = near
+            let colour = paint.at(a.u * p + b.u * q + c.u * r, a.v * p + b.v * q + c.v * r).scale(a.light * p + b.light * q + c.light * r)
+            let to = ((top + y) * width + left + x) * 4
+            bytes[to] = geo.clamp(colour.x, 0.0, 255.0).to_u8()
+            bytes[to + 1] = geo.clamp(colour.y, 0.0, 255.0).to_u8()
+            bytes[to + 2] = geo.clamp(colour.z, 0.0, 255.0).to_u8()
+            bytes[to + 3] = 255
+        }
+    }
+}

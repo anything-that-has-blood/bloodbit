@@ -1,0 +1,156 @@
+/// What is left of a zombie: its parts fly away, bodies fall with the clip of the model, blood sprays and stays on the ground.
+namespace siege
+
+const MOST_PIECES: u64 = 1800
+const MOST_FALLEN: u64 = 700
+const MOST_STAINS: u64 = 1200
+
+@derive(Copy) struct Piece { part: u32, at: geo.Vec3, way: geo.Vec3, axis: geo.Vec3, angle: f32 = 0.0, spin: f32, left: f32 = 9.0 }
+@derive(Copy) struct Fallen { at: geo.Vec3, face: f32, act: u32, seed: u32, gone: u32, age: f32 = 0.0, push: geo.Vec3 = geo.Vec3.ZERO }
+@derive(Copy) struct Stain { at: geo.Vec3, size: f32, turn: f32, age: f32 = 0.0 }
+
+struct Gore {
+    parts: Vec<bloodbit.Stamp>, middles: Vec<geo.Vec3>, puddle: bloodbit.Stamp, spray: bloodbit.Node, mist: bloodbit.Node
+    pieces: Vec<Piece> = [], fallen: Vec<Fallen> = [], stains: Vec<Stain> = [], next: [u64; 3] = [0, 0, 0]
+}
+
+fn Gore.new(mut app: bloodbit.App, figure: Figure, dress: bloodbit.Texture) -> Gore {
+    let skin = app.scene.shader(PIECE)
+    app.scene.give_texture(skin, "picture", dress)
+    let parts: Vec<bloodbit.Stamp> = []
+    for part in figure.parts { let shape = app.scene.geometry(part.clone()); parts.push(app.scene.stamp_of(shape, skin)) }
+    let flat = bloodbit.mesh()
+    flat.quad(geo.vec3(-1.0, 0.0, 1.0), geo.vec3(-1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, 1.0))
+    let shape = app.scene.geometry(flat)
+    let puddle = app.scene.stamp_of(shape, app.scene.shader(PUDDLE))
+    puddle.shadow = false
+    let spray = app.scene.particles(rate: 0.0, life: 0.75, speed: 4.6, differ: 0.6, angle: 1.5, pull: .{ y: -11.0 }, size: 0.055, size_end: 0.03, colour: 0x8a0a10, colour_end: 0x4d0508, alpha: 1.0, alpha_end: 0.8, stretch: 0.12)
+    let mist = app.scene.particles(rate: 0.0, life: 0.45, speed: 1.2, differ: 0.5, angle: 3.1, drag: 2.0, size: 0.3, size_end: 0.85, colour: 0x7a0c10, colour_end: 0x5a0a0c, alpha: 0.5, soft: 0.3)
+    Gore { parts, middles: figure.middles.clone(), puddle, spray, mist }
+}
+
+/// Puts a thing into a list that holds so many: the oldest one goes.
+fn keep<T: std.Copy>(mut list: Vec<T>, mut next: u64, most: u64, move one: T) {
+    if list.len() < most { list.push(move one); return }
+    list[next % most] = move one
+    next = (next + 1) % most
+}
+
+fn Gore.throw(mut me: Gore, mut chance: geo.Chance, one: Close, part: u32, push: geo.Vec3, wild: f32) {
+    let turn = geo.Quat.turned(geo.Vec3.UP, one.face)
+    let at = one.at.add(turn.apply(me.middles[part.to_u64()]))
+    let way = push.add(geo.vec3(chance.single() - 0.5, 0.25 + chance.single() * 0.8, chance.single() - 0.5).scale(wild))
+    let axis = geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5).normalized()
+    keep(mut me.pieces, mut me.next[0], MOST_PIECES, Piece { part, at, way, axis, angle: one.face, spin: 4.0 + chance.single() * 12.0 })
+}
+
+fn Gore.bleed(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3, drops: u32) {
+    app.scene.move_to(me.spray, at)
+    app.scene.burst(me.spray, drops)
+    app.scene.move_to(me.mist, at)
+    app.scene.burst(me.mist, 2)
+}
+
+fn Gore.stain(mut me: Gore, mut chance: geo.Chance, at: geo.Vec3, size: f32) {
+    let place = at.add(geo.vec3(chance.single() - 0.5, 0.0, chance.single() - 0.5))
+    keep(mut me.stains, mut me.next[2], MOST_STAINS, Stain { at: place.with_y(ground(place) + 0.012 + chance.single() * 0.01), size: size * (0.6 + chance.single() * 0.7), turn: chance.single() * geo.TAU })
+}
+
+/// A bullet: a limb or the head comes off, and the rest falls.
+fn Gore.shot(mut me: Gore, mut app: bloodbit.App, one: Close, way: geo.Vec3, high: f32) {
+    let gone = 0u32
+    let first = if high > 1.5 { HEAD } else { LIMBS[app.chance.below(LIMBS.len().to_i32()).to_u64()] }
+    for part in outer(first) {
+        gone = gone | 1u32 << part
+        me.throw(mut app.chance, one, part, way.with_y(0.0).scale(2.5), 5.0)
+    }
+    let ahead = geo.Quat.turned(geo.Vec3.UP, one.face).apply(geo.Vec3.FORWARD).dot(way) < 0.0
+    keep(mut me.fallen, mut me.next[1], MOST_FALLEN, Fallen { at: one.at, face: one.face, act: (if ahead && app.chance.single() < 0.75 { FALL_BACK } else { FALL_FORWARD }).to_u32(), seed: one.seed, gone, push: way.with_y(0.0).scale(1.6) })
+    me.bleed(mut app, one.at.add(.{ y: high }), 16)
+    me.stain(mut app.chance, one.at, 0.8)
+}
+
+/// The part and all that hangs on it.
+fn outer(part: u32) -> Vec<u32> { match part { 3 => [3, 1, 2], 1 => [1, 2], 10 => [10, 11, 12], 11 => [11, 12], _ => [part] } }
+
+/// A blast: near ones come apart, far ones lose what they hold out.
+fn Gore.burst(mut me: Gore, mut app: bloodbit.App, one: Close, from_: geo.Vec3, share: f32, rich: bool) {
+    let away = one.at.sub(from_).with_y(0.0)
+    let push = away.normalized().scale(4.0 + 9.0 * share).add(.{ y: 2.0 + 6.0 * share })
+    if rich {
+        for part in 0..PARTS.to_u32() { me.throw(mut app.chance, one, part, push, 6.0) }
+        me.bleed(mut app, one.at.add(.{ y: 1.1 }), 10)
+    } else {
+        for part in [HEAD, 3, 9, 7] { me.throw(mut app.chance, one, part, push, 6.0) }
+    }
+    if app.chance.single() < 0.5 { me.stain(mut app.chance, one.at, 1.2) }
+}
+
+fn Gore.advance(mut me: Gore, seconds: f32) {
+    for one in mut me.pieces {
+        one.left -= seconds
+        if one.spin == 0.0 || one.left <= 0.0 { continue }
+        one.way.y -= 15.0 * seconds
+        one.at = one.at.add(one.way.scale(seconds))
+        one.angle += one.spin * seconds
+        let floor = ground(one.at) + 0.08
+        if one.at.y > floor { continue }
+        one.at.y = floor
+        one.way = geo.vec3(one.way.x * 0.5, one.way.y * -0.32, one.way.z * 0.5)
+        one.spin *= 0.5
+        if one.way.length_squared() < 0.5 { one.spin = 0.0 }
+    }
+    for one in mut me.fallen {
+        one.age += seconds
+        one.at = one.at.add(one.push.scale(seconds))
+        one.push = one.push.scale(1.0 - std.f32.min(1.0, seconds * 3.0))
+    }
+    for one in mut me.stains { one.age += seconds }
+}
+
+fn Gore.paint(me: Gore, horde: Horde, mut sheet: bloodbit.Sheet, eye: geo.Vec3, look: geo.Vec3) {
+    for one in me.pieces {
+        if one.left <= 0.0 || one.at.sub(eye).dot(look) < -1.0 { continue }
+        sheet.put(me.parts[one.part.to_u64()], at: one.at.sub(.{ y: std.f32.max(0.0, 1.0 - one.left) * 0.4 }), turn: geo.Quat.turned(one.axis, one.angle))
+    }
+    for one in me.fallen {
+        let gap = one.at.sub(eye)
+        if one.age > 14.0 || gap.dot(look) < -2.0 { continue }
+        let at = one.at.sub(.{ y: std.f32.max(0.0, one.age - 12.0) * 0.3 })
+        let phase = one.age / horde.cycles[one.act.to_u64()].seconds * 1.35
+        sheet.lay(if gap.length_squared() < FINE * FINE { horde.fine } else { horde.coarse }, geo.placed(at, geo.Quat.turned(geo.Vec3.UP, one.face), geo.Vec3.ONE.scale(size_of(one.seed))), geo.Colour.WHITE, horde.pose(one.act.to_u64(), phase, one.seed, one.gone))
+    }
+    for one in me.stains {
+        if one.at.sub(eye).dot(look) < -2.0 { continue }
+        sheet.put(me.puddle, at: one.at, turn: geo.Quat.turned(geo.Vec3.UP, one.turn), size: geo.Vec3.ONE.scale(one.size * (0.35 + 0.65 * std.f32.min(1.0, one.age * 1.5))))
+    }
+}
+
+const PIECE: str = "shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic;
+void fragment() {
+    vec3 paint = texture(picture, UV).rgb;
+    ALBEDO = FRONT_FACING ? paint * vec3(1.15, 0.8, 0.75) : vec3(0.2, 0.01, 0.01);
+    ROUGHNESS = FRONT_FACING ? 0.7 : 0.3;
+}
+"
+
+const PUDDLE: str = "shader_type spatial;
+render_mode cull_disabled;
+varying vec2 at;
+varying vec2 middle;
+void vertex() { at = VERTEX.xz; middle = MODEL_MATRIX[3].xz; }
+void fragment() {
+    float turn = atan(at.y, at.x);
+    float dice = fract(sin(dot(middle, vec2(12.99, 78.23))) * 437.58) * 6.28;
+    float rim = 0.62 + 0.13 * sin(turn * 3.0 + dice) + 0.1 * sin(turn * 7.0 - dice * 2.0) + 0.07 * sin(turn * 13.0 + dice * 3.0);
+    float far = length(at);
+    vec2 drop = fract(at * 3.5 + dice) - 0.5;
+    bool drops = length(drop) < 0.16 && far < 0.95 && fract(sin(dot(floor(at * 3.5 + dice), vec2(41.3, 17.7))) * 91.7) > 0.45;
+    if (far > rim && !drops) discard;
+    ALBEDO = mix(vec3(0.16, 0.004, 0.006), vec3(0.09, 0.002, 0.004), smoothstep(0.2, 0.7, far));
+    ROUGHNESS = 0.55;
+    SPECULAR = 0.12;
+}
+"
