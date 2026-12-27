@@ -121,6 +121,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Light bouncing around a room** (multiple bounces, world-space irradiance cache, final gather): `scene.indirect`, `scene.irradiance_cache`, [room](../examples/room/room.blood), [api.md](api.md)
 - **Bake light into a static room** (lightmaps, indirect sunlight, colour bleeding, offline global illumination): `lightmap.Room.bake`, [atrium](../examples/atrium/atrium.blood), [api.md](api.md)
 - **Reflect different rooms on shiny tiles** (local reflection probes, glossy metal, box projection, environment maps): `scene.probes`, [gallery](../examples/gallery/gallery.blood), [api.md](api.md)
+- **Cut a hole in a block with rays** (analytic surfaces, quadrics, constructive solid geometry, CSG), `stage.Solid`, [bore](../examples/bore/bore.blood), [api.md](api.md)
 - **Cast a soft shadow from a ceiling panel** (area light, penumbra), `Light.radius`, [panel](../examples/panel/panel.blood), [api.md](api.md)
 - **Trace shafts of light through dust** (path tracing, fog, scattering), `scene.fog`, [dust](../examples/dust/dust.blood), [api.md](api.md)
 - **Grow fur on a moving mesh** (shells, hair, wind), `fur.Coat`, [plush](../examples/plush/plush.blood), [api.md](api.md)

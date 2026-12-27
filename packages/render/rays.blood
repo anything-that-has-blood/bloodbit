@@ -1,6 +1,26 @@
 /// What rays find: one tree of triangles for each mesh, and one small tree over all copies. A thing that moves changes only its copies.
 /// Each box points past its whole subtree, so a ray needs no stack. `trace.glsl` reads the same rows.
 namespace render
+/// Ten pairs of solids fit between the last of 320 lamps and the texture sizes.
+const SOLIDS: u64 = 10
+
+fn put_solids(mut header: Vec<f32>, scene: stage.Stage, placed: [Placed]) {
+    let count = header.len() - 5
+    for group in placed {
+        if !group.analytic { continue }
+        let solid = scene.meshes[group.mesh.to_u64()].solid ?? continue
+        let how: f32 = match solid.operation { .Union => 0.0, .Intersection => 1.0, .Cut => 2.0 }
+        for copy in group.first..group.first + group.count {
+            header[count] += 1.0
+            row(mut header, geo.vec3(copy.to_f32(), group.mask.to_f32(), how), 0.0)
+            for part in [solid.first, solid.second] {
+                row(mut header, part.centre, match part.kind { .Ellipsoid => 0.0, .Box => 1.0, .Cylinder => 2.0 })
+                row(mut header, part.extent, 0.0)
+            }
+        }
+    }
+}
+
 
 /// The lights come first, then the sizes of the pictures, the copies, the tree over them, and the meshes.
 const RAY_SIZES: u64 = 1024
@@ -56,6 +76,7 @@ fn RayRoom.holds(room: RayRoom, less: RayRoom) -> bool { room.meshes >= less.mes
 
 /// The copies of a thing, and what they were made from.
 @derive(Copy) struct Placed {
+    analytic: bool = false
     thing: u32
     version: u32
     mesh: u32
@@ -72,7 +93,7 @@ fn RayRoom.holds(room: RayRoom, less: RayRoom) -> bool { room.meshes >= less.mes
 }
 
 fn Placed.same(a: Placed, b: Placed) -> bool {
-    a.version == b.version && a.mesh == b.mesh && a.mesh_version == b.mesh_version && a.material == b.material && a.material_version == b.material_version && a.mask == b.mask && a.bent == b.bent
+    a.analytic == b.analytic && a.version == b.version && a.mesh == b.mesh && a.mesh_version == b.mesh_version && a.material == b.material && a.material_version == b.material_version && a.mask == b.mask && a.bent == b.bent
 }
 
 struct RayScene {
@@ -357,9 +378,9 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, b
         let emission = glow.scale(glow.a)
         put(mut rays.copies, at, [b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z])
         put(mut rays.copies, at + 12, [paint.r, paint.g, paint.b, metal, emission.r, emission.g, emission.b, rough])
-        put(mut rays.copies, at + 20, [(first + i * step).to_f32(), mesh.triangles.to_f32(), mesh.end.to_f32(), if turned == 0.0 { 0.0 } else { placed.mask.to_f32() }])
+        put(mut rays.copies, at + 20, [(first + i * step).to_f32(), mesh.triangles.to_f32(), mesh.end.to_f32(), if turned == 0.0 || placed.analytic { 0.0 } else { placed.mask.to_f32() }])
         let name = 1 + (placed.thing.to_u64() * 131 + i) % 2039
-        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -1.0 } else { 1.0 }, name.to_f32(), kind.to_f32()])
+        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -1.0 } else if turned == 0.0 { 0.0 } else { 1.0 }, name.to_f32(), kind.to_f32()])
         put(mut rays.copies, at + 40, layers)
         put(mut rays.copies, at + 44, [repeat.x, repeat.y, depth, if layers[0] > 0.0 { cutoff } else { 0.0 }])
         for j in 0..12u64 {
@@ -450,6 +471,7 @@ fn RayScene.sync_meshes(mut rays: RayScene, mut device: gpu.Device, scene: stage
 /// Brings the copies that changed. True when the world is another one than on the last picture, also when only `bent` models moved.
 fn RayScene.sync_copies(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage, bent: bool) -> bool needs { gpu.Native, std.Unsafe } {
     let now: Vec<Placed> = []
+    let remaining = SOLIDS
     let total: u64 = 0
     for i in 0..scene.things.len() {
         let thing = scene.things[i]
@@ -457,7 +479,9 @@ fn RayScene.sync_copies(mut rays: RayScene, mut device: gpu.Device, scene: stage
         if !thing.shown || count == 0 || !traceable(scene, thing) { continue }
         let look = scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]
         let dark = if !thing.shadow || !look.shadow { 0u32 } else if look.blend == .Over || material_number(scene.materials[thing.material.to_u64()].numbers, "cutoff", 0.0) > 0.0 { CLEAR } else { DARK }
-        now.push(Placed { thing: i.to_u32(), version: thing.version, mesh: thing.mesh, mesh_version: scene.meshes[thing.mesh.to_u64()].version, material: thing.material, material_version: scene.materials[thing.material.to_u64()].version, mask: dark | (if thing.seen { SEEN } else { 0 }), first: total, count, bent: if rays.bent[i] is .Some(own) { own.first } else { 0 } })
+        let analytic = count <= remaining && scene.meshes[thing.mesh.to_u64()].solid is .Some(_) && rays.bent[i] is .None
+        if analytic { remaining -= count }
+        now.push(Placed { analytic, thing: i.to_u32(), version: thing.version, mesh: thing.mesh, mesh_version: scene.meshes[thing.mesh.to_u64()].version, material: thing.material, material_version: scene.materials[thing.material.to_u64()].version, mask: dark | (if thing.seen { SEEN } else { 0 }), first: total, count, bent: if rays.bent[i] is .Some(own) { own.first } else { 0 } })
         total += count
     }
     let old = std.mem.take(mut rays.placed)
@@ -556,6 +580,7 @@ fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage
     rays.lighting = move lighting
     let header: Vec<f32> = [rays.room.tree().to_f32(), rays.tree_end.to_f32(), ((rays.lighting.len() - 40) / 12).to_f32(), rays.frames.to_f32()]
     for value in rays.lighting { header.push(value) }
+    put_solids(mut header, scene, rays.placed.view_of())
     let glass = false
     for placed in rays.placed { if placed.mask & CLEAR != 0 { glass = true } }
     header[4 + QUIET] = std.num.min(rays.quiet, 1).to_f32()

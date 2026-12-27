@@ -94,6 +94,7 @@ float cut_out(float alpha, int kind, float least) {
 float cover(Hit hit) {
     int at = COPIES + COPY * hit.copy;
     float alpha = rows[at+9].x, layer = rows[at+10].x;
+    if (hit.triangle < 0) return alpha;
     if (layer == 0.0) return min(alpha, 1.0);
     int corners = corners_of(at, hit.triangle);
     vec2 uv = snapped(at, layer, place_on_picture(at, corners + 3 * int(rows[at+5].y), hit.bary));
@@ -104,7 +105,7 @@ float cover(Hit hit) {
 #ifdef HARDWARE_RAYS
 layout(set = 0, binding = 6) uniform accelerationStructureEXT world;
 
-Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
+Hit cast_triangles(vec3 origin, vec3 way, float limit, int mask) {
     if (limit <= 0.0001) return Hit(-1, 0, limit, vec2(0.0));
     rayQueryEXT query;
     rayQueryInitializeEXT(query, world, mask == DARK ? gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsOpaqueEXT, uint(mask), origin, 0.0001, way, limit);
@@ -159,7 +160,7 @@ void cast_mesh(int copy, vec3 origin, vec3 way, bool any, inout Hit best) {
     }
 }
 
-Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
+Hit cast_triangles(vec3 origin, vec3 way, float limit, int mask) {
     Hit best = Hit(-1, 0, limit, vec2(0.0));
     vec3 inv = inverse_way(way);
     int start = int(rows[0].x);
@@ -179,6 +180,84 @@ Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
     return best;
 }
 #endif
+
+vec2 folded(vec3 n);
+
+vec2 solid_span(int at, vec3 origin, vec3 way) {
+    vec3 size = rows[at+1].xyz;
+    vec2 empty = vec2(1e30, -1e30);
+    if (any(lessThanEqual(size, vec3(0.0)))) return empty;
+    vec3 p = (origin - rows[at].xyz) / size, d = way / size;
+    int kind = int(rows[at].w);
+    vec3 safe = mix(d, vec3(1e-18), lessThan(abs(d), vec3(1e-18)));
+    vec3 a = (-1.0 - p) / safe, b = (1.0 - p) / safe;
+    vec3 lo = min(a, b), hi = max(a, b);
+    if (kind == 1) return vec2(max(lo.x, max(lo.y, lo.z)), min(hi.x, min(hi.y, hi.z)));
+    if (kind == 2) { p.z = 0.0; d.z = 0.0; }
+    float aa = dot(d,d), half_b = dot(p,d), c = dot(p,p) - 1.0;
+    if (aa < 1e-24) return c <= 0.0 ? vec2(lo.z, hi.z) : empty;
+    float discriminant = half_b * half_b - aa * c;
+    if (discriminant < 0.0) return empty;
+    vec2 span = (-half_b + vec2(-1.0, 1.0) * sqrt(discriminant)) / aa;
+    return kind == 2 ? vec2(max(span.x, lo.z), min(span.y, hi.z)) : span;
+}
+
+vec3 solid_normal(int at, vec3 point) {
+    vec3 size = rows[at+1].xyz, p = (point - rows[at].xyz) / size;
+    int kind = int(rows[at].w);
+    vec3 extent = abs(p);
+    if (kind == 1) {
+        if (extent.x >= max(extent.y, extent.z)) return vec3(sign(p.x),0,0);
+        if (extent.y >= extent.z) return vec3(0,sign(p.y),0);
+        return vec3(0,0,sign(p.z));
+    }
+    if (kind == 2) {
+        if (extent.z > length(p.xy)) return vec3(0,0,sign(p.z));
+        p.z = 0.0;
+    }
+    return p / size;
+}
+
+void solid_interval(vec2 span, int front, int back, inout float distance, inout int side) {
+    if (span.x > span.y) return;
+    bool entering = span.x > 0.0001;
+    float t = entering ? span.x : span.y;
+    if (t <= 0.0001 || t >= distance) return;
+    distance = t;
+    side = entering ? front : back;
+}
+
+Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
+    Hit best = cast_triangles(origin, way, limit, mask);
+    int base = 8 + 3 * int(rows[0].z);
+    int count = int(rows[base+1].w);
+    for (int i = 0; i < count; ++i) {
+        int at = base + 3 + 5 * i;
+        if ((int(rows[at].y) & mask) == 0) continue;
+        int copy = int(rows[at].x), operation = int(rows[at].z);
+        int place = COPIES + COPY * copy;
+        if (rows[place+9].y == 0.0) continue;
+        vec3 p = to_mesh(place, vec4(origin,1)), d = to_mesh(place, vec4(way,0));
+        vec2 a = solid_span(at+1, p, d), b = solid_span(at+3, p, d);
+        int side = 0;
+        float t = best.distance;
+        if (a.x > a.y || b.x > b.y || a.y < b.x || b.y < a.x) {
+            if (operation != 1) solid_interval(a, 1, 1, t, side);
+            if (operation == 0) solid_interval(b, 2, 2, t, side);
+        } else if (operation == 0) {
+            solid_interval(vec2(min(a.x,b.x), max(a.y,b.y)), a.x <= b.x ? 1 : 2, a.y >= b.y ? 1 : 2, t, side);
+        } else if (operation == 1) {
+            solid_interval(vec2(max(a.x,b.x), min(a.y,b.y)), a.x >= b.x ? 1 : 2, a.y <= b.y ? 1 : 2, t, side);
+        } else {
+            if (a.x < b.x) solid_interval(vec2(a.x,b.x), 1, -2, t, side);
+            if (b.y < a.y) solid_interval(vec2(b.y,a.y), -2, 1, t, side);
+        }
+        if (side == 0) continue;
+        vec3 normal = solid_normal(at + (side == 1 ? 1 : 3), p + t*d);
+        best = Hit(copy, -1, t, folded(normal_to_world(place, side < 0 ? -normal : normal)));
+    }
+    return best;
+}
 
 float visibility(vec3 start, vec3 way, float limit) {
     if (cast_ray(start, way, limit, DARK).copy >= 0) return 0.0;
@@ -370,6 +449,12 @@ Surface surface_at(int at, int triangle, vec2 bary, vec3 way, vec3 face, vec3 no
 
 Surface hit_surface(Hit hit, vec3 way, float width, out vec3 face, out bool inside) {
     int at = COPIES + COPY * hit.copy;
+    if (hit.triangle < 0) {
+        face = unfolded(hit.bary);
+        inside = dot(face, way) > 0.0;
+        if (inside) face = -face;
+        return Surface(rows[at+3].rgb, rows[at+9].x, rows[at+4].rgb, rows[at+4].w, rows[at+3].w, 1.0, face);
+    }
     int corners = corners_of(at, hit.triangle);
     int normals = corners + 3 * int(rows[at+5].y);
     vec3 a = rows[corners].xyz;
