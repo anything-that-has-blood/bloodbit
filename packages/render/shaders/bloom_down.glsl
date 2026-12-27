@@ -14,6 +14,10 @@ void main() {
     vec2 at = gl_FragCoord.xy * 2.0 * pixel;
     vec3 inner = vec3(0.0), corners = vec3(0.0);
 #ifdef FIRST
+    if (screen_bloom.y < 0.0) {
+        painted = vec4(seen(at), 1.0);
+        return;
+    }
     for (int i = 0; i < 4; i++) inner += calm(seen(at + (vec2(i % 2, i / 2) * 2.0 - 1.0) * pixel));
     inner *= 0.25;
     vec3 colour = inner / max(1.0 - max(inner.r, max(inner.g, inner.b)), 0.0001);

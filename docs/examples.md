@@ -52,6 +52,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects
+- **[glare](https://anything-that-has-blood.github.io/bloodbit/glare/)** Compare a lens scattering profile with bloom at different exposures and spreads. ([code](../examples/glare/glare.blood))
 - **[bore](https://anything-that-has-blood.github.io/bloodbit/bore/)** Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. ([code](../examples/bore/bore.blood))
 - **[panel](https://anything-that-has-blood.github.io/bloodbit/panel/)** Change a round ceiling light at fixed power and move a block through its penumbra. ([code](../examples/panel/panel.blood))
 - **[dust](https://anything-that-has-blood.github.io/bloodbit/dust/)** Trace absorption and single scattering through slats in a dusty room. ([code](../examples/dust/dust.blood))

@@ -10,6 +10,14 @@ void main() {
     vec2 pixel = 1.0 / vec2(textureSize(wider, 0));
     vec3 sum = vec3(0.0);
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += textureLod(sampler2D(wider, smooth_sampler), at + vec2(x, y) * pixel, 0.0).rgb * float((2 - abs(x)) * (2 - abs(y))) / 16.0;
-    painted = vec4(mix(texelFetch(glow, ivec2(gl_FragCoord.xy), 0).rgb, sum, 0.35 + 0.6 * screen_bloom.z), 1.0);
+    float wider_part = 0.35 + 0.6 * screen_bloom.z;
+    if (screen_bloom.y < 0.0) {
+        // A Moffat profile with beta 1.5 has fraction s/sqrt(s*s+r*r) outside radius r.
+        float s = exp2(5.0 * clamp(screen_bloom.z, 0.0, 1.0)) * picture_size.y / 540.0;
+        float outer = picture_size.y / float(textureSize(glow, 0).y);
+        float inner = outer < 2.5 ? 0.0 : outer * 0.5;
+        wider_part = sqrt((s*s + inner*inner) / (s*s + outer*outer));
+    }
+    painted = vec4(mix(texelFetch(glow, ivec2(gl_FragCoord.xy), 0).rgb, sum, wider_part), 1.0);
 }
 #endif

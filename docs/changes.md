@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- Compare a lens scattering profile with bloom at different exposures and spreads. See [glare](../examples/glare/glare.blood).
 - Windows developers can opt into DLSS with `tools\bloodbit.ps1 dlss accept`. The build and game package include only the super resolution runtime. See [drawing](drawing.md#fewer-pixels).
 - Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. See [bore](../examples/bore/bore.blood).
 - Change a round ceiling light at fixed power and move a block through its penumbra. See [panel](../examples/panel/panel.blood).

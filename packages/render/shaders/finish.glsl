@@ -32,7 +32,8 @@ vec3 filmic(vec3 light) { return light * (2.51 * light + 0.03) / (light * (2.43 
 void main() {
     vec3 seen = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
 #ifdef BLOOM
-    seen += textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / picture_size, 0.0).rgb * screen_bloom.x;
+    vec3 glow = textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / picture_size, 0.0).rgb;
+    seen = screen_bloom.y < 0.0 ? mix(seen, glow, clamp(screen_bloom.x, 0.0, 1.0)) : seen + glow * screen_bloom.x;
 #endif
 #ifdef ADAPTED
     seen *= exp(texelFetch(level, ivec2(0), 0).r);
