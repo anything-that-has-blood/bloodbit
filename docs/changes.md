@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- `app.hints(true, way: "Move", names: false)` takes the names of the keys away during a fight, and a phone keeps its stick and buttons. `app.hints(false)` takes both.
+- A finger can press the buttons that a game adds to its page in `web/head.html`. Only a mouse could before.
 - The package `sprites` and `tools/models/models.sh` make the pictures, animations, letters, sounds and songs of a 2D game from words, with free models on your own graphics card, in as many sizes as you want. See [sprites.md](sprites.md) and [ruckus](../examples/ruckus/ruckus.blood).
 - [ruckus](../examples/ruckus/ruckus.blood) is a fight for two to four on one computer, against the computer, or over a network with a link that one player sends to the other. Its page connects two browsers without a server of its own.
 - An example can keep its files in folders of any name beside its code. Only `shared` came with a finished game before.

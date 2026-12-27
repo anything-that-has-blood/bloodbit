@@ -387,7 +387,7 @@ export function windowCalls({ memory, canvas }) {
     for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) canvas.addEventListener(kind, onFinger, { passive: false });
     for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, startSound, { capture: true });
     // Safari sends a mouse after each finger, which would be a second tap.
-    for (const kind of ["touchstart", "touchmove", "touchend"]) addEventListener(kind, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
+    for (const kind of ["touchstart", "touchmove", "touchend"]) addEventListener(kind, (event) => { if (event.cancelable && event.target === canvas) event.preventDefault(); }, { passive: false });
     document.addEventListener("visibilitychange", () => (document.hidden ? dropSound() : comeBack()));
     addEventListener("pagehide", dropSound);
     addEventListener("pageshow", comeBack);
