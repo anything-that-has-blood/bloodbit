@@ -52,6 +52,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects
+- **[flashlight](https://anything-that-has-blood.github.io/bloodbit/flashlight/)** A moving spotlight can bounce once from a coloured wall. ([code](../examples/flashlight/flashlight.blood))
 
 - **[materials](https://anything-that-has-blood.github.io/bloodbit/materials/)**: roughness, metal, textures, glass ([code](../examples/materials/materials.blood))
 - **[lights](https://anything-that-has-blood.github.io/bloodbit/lights/)**: sun, point and spot lights with shadows ([code](../examples/lights/lights.blood))

@@ -57,6 +57,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   Read a corner with `mesh.place(i)`, `normal`, `light`, `uvs` and `custom`, not from `numbers`: the scene gives a mesh a smaller `stage.Form` when nothing is lost.
 
 ## app.scene
+- `scene.spot(at: .., to: .., bounce: 4.0)` returns light up to four metres from a lit surface. The first enabled spot casts four rays per frame using `scene.cast`. The first hit contributes its node tint and base material colour, without texture detail. Metals return less light. Each sample needs a free lamp and a shadow view. Set `bounce` to zero for direct light alone. Full path tracing skips this approximation. See [flashlight](../examples/flashlight/flashlight.blood).
 
 - Shapes: `scene.box(x, y, z)`, `scene.sphere(radius)`, `scene.cylinder(radius, height)`, `scene.cone(radius, height)`, `scene.capsule(radius, height)`,
   `scene.torus(radius, pipe)`, `scene.plane(width, depth)` lies, `scene.quad(width, height)` stands. Each gives a `Node` and takes the labels of `Thing`: where it is
