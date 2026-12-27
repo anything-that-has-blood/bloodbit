@@ -175,7 +175,9 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.keep_model` and `scene.model`.
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
   that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
-  `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
+  `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes and holds a foot that stands, also while clips change and when the hero stops, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
+- Animals without clips: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`, lets two, four, six and more legs walk, trot and gallop by how far the node went (`Prowl`: `legs`, `high`, `lively`, `low`, `ground`).
+  `scene.trod(fox)` is true when a foot comes down.
 - Clothes: `scene.wear(hero, app.model("mage"), parts: ["Hat"], hides: ["Hair", "upperarm.l"])` puts parts of another model on a figure whose limbs have the same names. `hides` takes away what lies
   below: whole shapes by a word, or only the triangles that one limb moves. `scene.take_off(hat)` ends it. Bring only the parts into the game with `tools/bit add knight.glb --parts Helmet,Cape`.
 - States as text: `app.content("hero")` reads a `Book<State>` from `assets/hero.toml`, with a clip for each state and rules like `go = [{ to = "sits", when = "tired and speed < 0.2" }]`.
@@ -282,7 +284,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
 the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys (`press` is one turn with the key and one more that lets it go, the step `press` of `tools/bit` has only one turn), `trial.hold_all([.Shift, .W], 1.0)` are several keys at once, `trial.down(.Right)` and `trial.up(.Right)` keep a key over several calls, `trial.act("jump")` is an action, also one of the mouse, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). A function of a test that plays needs `{ std.sys.Host, std.tasks.Tasks }`, and the test provides `{ std.sys.Host, std.tasks.PoolTasks }`. For pictures, the state as text and the time of a frame use `tools/bit`, and
-`tools/bit GAME check` looks for clips that carry a body away from its node, flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
+`tools/bit GAME check` looks for clips that carry a body away from its node, feet that slide and limbs that jump (`motion`), flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
 
 **Promises** are rules that hold after each turn. The game says them once, and `tools/bit`, tapes and `trial` ask for them after each turn:
 

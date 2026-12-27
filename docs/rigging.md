@@ -1,22 +1,42 @@
-# Bones for a mesh
+# Bones and movement for a mesh
 
-A mesh stands still until it has a skeleton, and until each corner of its skin knows which bones move it. Those two steps are called rigging. We tried five ways on the same mole, and [limber](../examples/limber/limber.blood) shows them side by side: the moles walk, raise their hands, bend one finger after the other, make a fist and wave, and you see their bones. [Other ways to art](art.md).
+A mesh stands still until it has bones, and until each corner of its skin knows which bones move it. Everything here runs on your own computer, on a graphics card with about 8 GB, and most of it needs no card at all. These are our recommendations; the art is your decision. [Other ways to art](art.md).
+
+## What do you have?
+
+| Your figure | Bones | Movement | See it |
+| --- | --- | --- | --- |
+| **A person with hands** | `rig` with `clean` | Clips of another figure, or motion capture | [limber](../examples/limber/limber.blood) |
+| **A person in the distance**, a statue, a robot | `tools/bit add --rig human`, takes seconds | Clips of another figure | [golem](../examples/golem/golem.blood) |
+| **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl`, needs no clips | [prowl](../examples/prowl/prowl.blood) |
+| **A creature with other bones**, on two to eight legs or more | `rig` with `learned`, or bones that you made | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
+| **A coat, a skirt, a robe** | `skirted.py` | `scene.drape` | [keeper](../examples/keeper/keeper.blood) |
 
 ![Five moles with raised hands, and the bones drawn over them](pictures/limber.png)
 
-## Which way?
+## The picture decides
 
-| Way | Time | For | Against | Mole |
-| --- | --- | --- | --- | --- |
-| **By its shape**: `tools/bit add --rig human` | Seconds | Needs no graphics card, no Blender, nothing to install. Also for [animals](assets.md#a-skeleton-for-a-mesh-without-one) | 21 bones, no fingers. The sides of a wide body go up with the arms | 1 |
-| **By a model**, weights as they come | Under a minute | Finds 52 bones, all fingers too, at the right places | The skin tears: fingers pull each other, a fingertip stayed behind, the shirt stands out like a wing | 2 |
-| **By a model, then repaired** | Under a minute | Each finger moves alone, the shirt stays down, no detail is lost. **Our choice for a person with hands** | The repair knows persons only: two arms, two legs | 3 |
-| **Heat from the bones**: Blender spreads the weights | Under a minute | Clean fingers. Works with any skeleton, also one that you made by hand | It knows distance, not clothes: the shirt gets dents under the arms | 4 |
-| **New triangles first**, then as 3 | About a minute more | Even rings round arms and fingers, half the triangles, one closed skin | Thin parts lose detail, and small dark spots can stay where cloth lies on cloth | 5 |
+A new picture costs seconds, a repair costs hours. Make five or six and choose.
 
-**What surprised us**: a generated mesh has untidy triangles, but they were not the fault. With good weights the old skin bends as well as the new one and looks better. So repair the weights first, and make new triangles only when the figure must become much lighter.
+- **A person**: from the front, arms halfway down, legs apart, nothing in the hands. **Count the fingers** in the picture and again on the mesh.
+- **An animal**: from the side and a little from the front, **all four legs apart, the tail away from the legs, the head in line with the body**. Ask for "clean simple shapes with smooth surfaces" and "no whiskers".
+- **Small things get their own picture.** In a picture of a whole person a hand has about 60 pixels.
+- **Look at the mesh from all sides** before you go on, the head from near.
 
-## The way we recommend
+<details>
+<summary>What went wrong with our pictures</summary>
+
+- **Count the fingers.** Our first mole had six on one hand, and we saw it only when it waved. Enlarge both hands in the picture and count, and count again on the mesh, from the front and from behind: of our four pictures of a hand alone, one was right.
+- **Ask for spread fingers**: "exactly five digits: one thumb and four thick fingers, spread apart with clear gaps". Fingers that touch become one lump, and no bones part them again.
+- **Arms halfway down, legs apart**, nothing in the hands. A long coat has no legs for the bones.
+- **Look at the back.** The model invents it, and sometimes adds a spike or a strap.
+- **A flat face.** Our second fox looked to the viewer. The picture was lovely, but from the front nobody sees how long a muzzle is, so the model made a flat one, turned to the side, and its whiskers became wires. The third picture showed the muzzle from the side, and the head was right.
+- **Loose fur on the chest** tears when a leg goes forward. A smooth chest bends.
+- **It stands a few degrees aside**, and then it walks like a crab. `tools/models/straight.py` measures that and turns it. Do this before the bones.
+
+</details>
+
+## A person
 
 You need [the same card](meshes.md) as for a mesh from a picture, and Blender.
 
@@ -29,20 +49,69 @@ shape | mole      | mole-1 | 1024  | 60000 2048
 rig   | mole-rig  | mole   | clean |
 ```
 
-`clean` is the repaired way, `learned` and `heat` are the others. A number after the last line, such as `30000`, asks for new triangles first. Any mesh works, also one that you found or built: put it into the folder as a GLB that looks to the front, along +z. Then bring it in, and give it clips:
+Any mesh works, also one that you found or built: put it into the folder as a GLB that looks to the front, along +z. Then bring it in, and give it clips:
 
 ```sh
 tools/bit add made/mole-rig.glb --name mole --height 1.3 --author "Your name" --licence CC0-1.0
 tools/bit add walk.glb --onto mole
 ```
 
-The palms of a figure from a picture look to the viewer, but clips expect them to look down. The tool turns them; `skinned.py --keep-palms` leaves them.
+<details>
+<summary>Five ways to the bones of the same mole, compared</summary>
+
+| Way | Time | For | Against | Mole |
+| --- | --- | --- | --- | --- |
+| **By its shape**: `tools/bit add --rig human` | Seconds | Needs no graphics card, no Blender, nothing to install. Also for [animals](assets.md#a-skeleton-for-a-mesh-without-one) | 21 bones, no fingers. The sides of a wide body go up with the arms | 1 |
+| **By a model**, weights as they come | Under a minute | Finds 52 bones, all fingers too, at the right places | The skin tears: fingers pull each other, a fingertip stayed behind, the shirt stands out like a wing | 2 |
+| **By a model, then repaired** | Under a minute | Each finger moves alone, the shirt stays down, no detail is lost. **Our choice for a person with hands** | The repair knows persons only: two arms, two legs | 3 |
+| **Heat from the bones**: Blender spreads the weights | Under a minute | Clean fingers. Works with any skeleton, also one that you made by hand | It knows distance, not clothes: the shirt gets dents under the arms | 4 |
+| **New triangles first**, then as 3 | About a minute more | Even rings round arms and fingers, half the triangles, one closed skin | Thin parts lose detail, and small dark spots can stay where cloth lies on cloth | 5 |
+
+**What surprised us**: a generated mesh has untidy triangles, but they were not the fault. With good weights the old skin bends as well as the new one and looks better. So repair the weights first, and make new triangles only when the figure must become much lighter.
+
+`clean` is way 3, `learned` way 2 and `heat` way 4. A number after the last line, such as `30000`, asks for new triangles first. The palms of a figure from a picture look to the viewer, but clips expect them to look down. The tool turns them; `skinned.py --keep-palms` leaves them.
+
+</details>
+
+## An animal
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/models/straight.py -- made/fox.glb made/fox-straight.glb
+tools/bit add made/fox-straight.glb --name fox --rig animal --height 0.65 --author "Your name" --licence CC0-1.0
+```
+
+```
+app.scene.move_to(fox, walker.at)
+app.scene.prowl(fox, space)
+app.scene.sway(fox, "tail1", stiff: 2.4, drag: 9.0, widest: 0.35)
+```
+
+`prowl` looks at how far the animal went. Slow ones walk, faster ones trot, then they gallop, and each foot stays where it stands until it steps, on stones and slopes too. `scene.trod(fox)` is true when a foot comes down, for a sound or some dust.
+
+![A fox and a small one run over a meadow](pictures/prowl.png)
+
+<details>
+<summary>Bones from the shape or from the model?</summary>
+
+We gave the same foxes both and let them walk side by side. In [prowl](../examples/prowl/prowl.blood) you see the winner; press B for its bones.
+
+| | For | Against |
+| --- | --- | --- |
+| **By its shape**: `--rig animal` | Seconds, no card. Always the same 20 bones with the same names, so the same code fits each animal. The skin stays smooth in a gallop | Three bones for a leg, three for the tail, no ears, four legs only |
+| **By a model**: `rig` with `learned` | Finds paws, ears, more tail, and also creatures that are no animal at all | Each picture gives other bones. One fox was good. In the next one the shoulder sat deep in the chest and was far too short: the elbow swelled in each step and pulled the chest along. Neck and head were one bone |
+
+Take the shape first. Take the model when you need toes, ears, a long tail or more legs, draw the bones, and look at the shoulders before you go on. Then names of the bones can differ, and `prowl` finds the legs by itself: they are the ends that are near the ground. When it takes a wrong one, name them: `scene.prowl(crab, space, legs: ["foot1", "foot2"])`.
+
+</details>
 
 ## A face, hands and a coat
 
-A picture of a whole person leaves about 60 pixels for a hand. In our second figure, the [keeper](../examples/keeper/keeper.blood), that gave a hand with three fingers and a face with white blocks for eyebrows. A sharper mesh did not help. **Draw the hand and the head on their own**, each as large as the picture, and put them on:
+**Draw the hand and the head on their own**, each as large as the picture, and put them on. A high collar and a sleeve hide the joints.
 
 ![An old woman in a long green coat walks, and the coat swings](pictures/keeper.png)
+
+<details>
+<summary>The scripts, and one line for the coat</summary>
 
 | Script in `tools/models` | What it does |
 | --- | --- |
@@ -61,18 +130,31 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 
 **How fine?** `1536` in a line `shape` makes buttons and laces of a whole person real, and fits on 8 GB when nothing else uses the card. A head alone needed more memory than that and was good at `1024`.
 
-## Before the bones
+</details>
 
-The picture decides here too, and a new picture costs seconds.
+## Movement
 
-- **Count the fingers.** Our first mole had six on one hand, and we saw it only when it waved. Enlarge both hands in the picture and count, and count again on the mesh, from the front and from behind: of our four pictures of a hand alone, one was right.
-- **Ask for spread fingers**: "exactly five digits: one thumb and four thick fingers, spread apart with clear gaps". Fingers that touch become one lump, and no bones part them again.
-- **Arms halfway down, legs apart**, nothing in the hands. A long coat has no legs for the bones.
-- **Look at the back.** The model invents it, and sometimes adds a spike or a strap.
+1. **Clips of another figure** first: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
+2. **Motion capture** when a walk must have weight.
+3. **A script** for hands and gestures.
+4. **`scene.prowl`** for everything on four and more legs.
 
-## Movements
+**Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
 
-The bones are half of it. Stiff or borrowed movement makes a good rig look poor. **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
+### From one clip to the next
+
+Three lines take away most of what looks cheap:
+
+```
+me.pace = me.pace.lerp(wish, app.seconds * 7.0)     // a person slows down before they stop
+app.scene.stride(hero, me.pace)                     // the clips follow the speed
+app.scene.plant(hero, me.space)                     // a foot that stands does not slide
+```
+
+`plant` holds a foot at its place while the clips change, and lifts one that a clip pulls along the floor. When the new pose is too far away, one foot takes a small step, and then the other. `tools/bit GAME check motion` finds feet that slide and limbs that jump.
+
+<details>
+<summary>All ways to movement, compared</summary>
 
 | Way | For | Against |
 | --- | --- | --- |
@@ -93,16 +175,18 @@ blender -b --factory-startup --python-exit-code 1 -P tools/models/walked.py -- 3
 
 It looks for two moments that are alike, about one second apart, and closes the small gap between them, so that the clip goes round for ever.
 
-## Also possible
-
-- **One good body for all**: make one figure with clean bones, and dress it for each role with [`scene.wear`](assets.md#bones-for-a-cape). The best way for a game with many people of one size, because each clip fits all of them.
-- **A website such as Mixamo**, or Rigify in Blender: you set the joints by hand and see at once when one is wrong. Good for a single important figure.
+</details>
 
 ## Look at it
 
 - **Raise both arms** and look at the armpits and the sides of the body. **Make a fist** and look between the fingers. A walk alone hides most faults.
 - **Draw the bones**: `scene.find(node, "hand.l")` gives a limb, `scene.world_position` its place, and `scene.sketch.line` a line that is seen through the body. `limber` does it in a few lines.
 - **Move a limb from the game**: `scene.turn_by(limb, ...)` comes on top of the clip.
+
+## Also possible
+
+- **One good body for all**: make one figure with clean bones, and dress it for each role with [`scene.wear`](assets.md#bones-for-a-cape). The best way for a game with many people of one size, because each clip fits all of them.
+- **A website such as Mixamo**, or Rigify in Blender: you set the joints by hand and see at once when one is wrong. Good for a single important figure.
 
 ## Licences
 

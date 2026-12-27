@@ -1,0 +1,257 @@
+/// Animals and creatures that walk without a clip, on two, four, six or more legs. Each foot stands still on the ground until the body has moved on, then it steps.
+namespace bloodbit
+
+const GRAVITY: f32 = 9.81
+
+/// How a creature walks. The first values fit a fox, a horse and a spider.
+@derive(std.Show) pub struct Prowl {
+    /// The last limbs of its legs, such as `["foot1", "foot2"]`. Empty finds them: ends of limbs that are near the ground.
+    pub legs: Vec<str> = []
+    /// How high it lifts its feet, as a part of the length of its legs.
+    pub high: f32 = 0.16
+    /// How much its body goes up and down and bends when it runs: 0 for a machine, 1 for an animal.
+    pub lively: f32 = 1.0
+    /// How low it carries its body, as a part of the length of its legs.
+    pub low: f32 = 0.04
+    /// False while it jumps or falls: the feet hang below the body and hold on to nothing.
+    pub ground: bool = true
+}
+
+/// One leg: its limbs from the top down, the two that bend it, and where its foot is.
+@derive(papers.Kept) struct Shank {
+    limbs: Vec<u32>, knee: u32, ankle: u32, flat: bool, tip: geo.Vec3, home: geo.Vec3, row: u32 = 0, left: bool = false
+    /// How far the ankle is from the foot, where the leg begins, and how long it is when it is straight.
+    heel: geo.Vec3 = geo.Vec3.ZERO, top: geo.Vec3 = geo.Vec3.ZERO, reach: f32 = 1.0
+    from_: geo.Vec3 = geo.Vec3.ZERO, spot: geo.Vec3 = geo.Vec3.ZERO, up: geo.Vec3 = geo.Vec3.UP
+    /// How far the step is, from 0 to 1. Below 0 the foot stands.
+    step: f32 = -1.0, takes: f32 = 0.3
+    /// How high the ground is where the foot belongs now.
+    ground: f32 = 0.0
+}
+
+/// What a creature that walks by itself did in the last turn.
+@derive(papers.Kept) struct Treading { asked: Vec<str>, shanks: Vec<Shank> = [], hips: u32 = 0, long: f32 = 1.0, phase: f32 = 0.0, place: geo.Vec3 = geo.Vec3.ZERO, turn: geo.Quat = geo.Quat.IDENTITY, speed: geo.Vec3 = geo.Vec3.ZERO, spin: f32 = 0.0, lift: f32 = 0.0, tilt: geo.Quat = geo.Quat.IDENTITY, goes: bool = false }
+
+fn part_of(value: f32) -> f32 { value - std.f32.floor(value) }
+fn eased(value: f32) -> f32 { let t = clamp(value, 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// Walks a creature that the game moves: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`. It looks at how far the node went, so it needs no speed.
+/// Its feet stay where they stand, on steps and slopes too. A clip that plays gives the pose of the rest, and `sway` can let a tail swing after it.
+pub fn Scene.prowl(mut me: Scene, node: Node, space: bump.Space, how: Prowl = Prowl {}) {
+    let puppet = me.figure(node, "prowl") ?? return
+    let (place, turn) = (me.world_position(node), me.world_turn(node))
+    let old = std.mem.replace(mut me.puppets[puppet].treading, Option.None)
+    let me_now = if old is .Some(old) { if old.asked == how.legs { old } else { me.new_treading(puppet, how) } } else { me.new_treading(puppet, how) }
+    if me_now.shanks.is_empty() { me.puppets[puppet].treading = .Some(move me_now); return }
+    let long = me_now.long * me.world(node).basis.y.length()
+    let begins = me_now.shanks[0].takes < 0.0 || me_now.place.distance_to(place) > long * 3.0
+    if begins {
+        me_now.speed = geo.Vec3.ZERO
+        me_now.spin = 0.0
+        for i in 0..me_now.shanks.len() { me_now.shanks[i].step = -1.0; me_now.shanks[i].takes = 0.3; let (spot, up) = me.footfall(space, me.world(node).apply(me_now.shanks[i].home), place.y, long); me_now.shanks[i].spot = spot.add(.{ y: me_now.shanks[i].home.y }); me_now.shanks[i].up = up }
+    } else if me.lap > 0.0 {
+        let soft = 1.0 - std.f32.exp(-me.lap * 12.0)
+        me_now.speed = me_now.speed.lerp(place.sub(me_now.place).over(me.lap).with_y(0.0), soft)
+        let ahead = me_now.turn.inverse().mul(turn).apply(geo.Vec3.FORWARD)
+        me_now.spin = mix(me_now.spin, std.f32.atan2(-ahead.x, -ahead.z) / me.lap, soft)
+    }
+    me_now.place = place
+    me_now.turn = turn
+    let quick = me_now.speed.length() / std.f32.sqrt(GRAVITY * long)
+    me.take_steps(node, space, how, mut me_now, long, quick)
+    if me.puppets[puppet].players.is_empty() { me.pose(puppet) }
+    me.carry(puppet, how, mut me_now, long, quick)
+    for shank in me_now.shanks { me.set_foot(node, puppet, shank) }
+    me.puppets[puppet].treading = .Some(move me_now)
+}
+
+/// True in the turn in which a foot of a creature comes down, for a sound or some dust.
+pub fn Scene.trod(me: Scene, node: Node) -> bool {
+    let puppet = me.puppet_of(node) ?? return false
+    if me.puppets[puppet].treading is .Some(now) { for shank in now.shanks { if shank.step == -2.0 { return true } } }
+    false
+}
+
+/// The ground at a place, and how it leans there.
+fn Scene.footfall(me: Scene, space: bump.Space, at: geo.Vec3, floor: f32, long: f32) -> (geo.Vec3, geo.Vec3) {
+    if space.ray(geo.vec3(at.x, floor + long * 0.8, at.z), geo.vec3(0.0, -long * 1.6, 0.0)) is .Some(hit) { (hit.at, hit.normal) } else { (at.with_y(floor), geo.Vec3.UP) }
+}
+
+/// When in a round a leg begins its step, and which part of the round a foot stands. Slow animals walk, faster ones trot, then they gallop.
+fn beat(shank: Shank, count: u64, quick: f32) -> (f32, f32) {
+    let (trot, run) = (eased((quick - 0.55) / 0.3), eased((quick - 1.6) / 0.4))
+    if count == 4 {
+        let (walks, trots, gallops): (f32, f32, f32) = if shank.row == 1 { if shank.left { (0.0, 0.0, 0.0) } else { (0.5, 0.5, 0.12) } } else if shank.left { (0.25, 0.5, 0.5) } else { (0.75, 1.0, 0.62) }
+        return (mix(mix(walks, trots, trot), gallops, run), mix(mix(0.68, 0.5, trot), 0.36, run))
+    }
+    let side: u32 = if shank.left { 0 } else { 1 }
+    (((shank.row + side) % 2).to_f32() * 0.5 + if count > 4 { shank.row.to_f32() * 0.04 } else { 0.0 }, mix(0.64, 0.5, trot))
+}
+
+fn Scene.take_steps(mut me: Scene, node: Node, space: bump.Space, how: Prowl, mut now: Treading, long: f32, quick: f32) {
+    let to = me.world(node)
+    let speed = now.speed.length()
+    let count = now.shanks.len()
+    let moves = quick > 0.04
+    let beat_long = std.f32.sqrt(long / GRAVITY)
+    let round = if moves { clamp(2.3 * long * std.f32.pow(quick, 0.6) / speed, beat_long * 1.6, beat_long * 5.5) } else { beat_long * 4.0 }
+    if moves && !now.goes { now.phase = 0.999 }
+    now.goes = moves
+    let before = now.phase
+    if moves { now.phase = part_of(now.phase + me.lap / round) }
+    let flying: u64 = 0
+    for shank in now.shanks { if shank.step >= 0.0 { flying += 1 } }
+    let (worst, most) = (count, long * 0.12)
+    for i in 0..count {
+        let gone = to.apply(now.shanks[i].home).sub(now.shanks[i].spot).with_y(0.0).length()
+        if now.shanks[i].step < 0.0 && gone > most { worst = i; most = gone }
+    }
+    for i in 0..count {
+        let shank = now.shanks[i].clone()
+        if shank.step < 0.0 { shank.step = -1.0 }
+        let home = to.apply(shank.home)
+        if !how.ground {
+            shank.step = -1.0
+            shank.up = geo.Vec3.UP
+            shank.spot = shank.spot.lerp(home.add(.{ y: -long * 0.1 }), 1.0 - std.f32.exp(-me.lap * 14.0))
+            now.shanks[i] = move shank
+            continue
+        }
+        let (offset, stands) = beat(shank, count, quick)
+        let (was, is_) = (part_of(before - offset), part_of(now.phase - offset))
+        shank.ground = me.footfall(space, home, now.place.y, long).0.y
+        let gone = home.sub(shank.spot).with_y(0.0).length()
+        let full = stands > 0.55 && flying >= std.num.max(count / 2, 1)
+        let due = moves && !full && now.phase != before && (is_ < was || is_ < 0.2 && gone > long * 0.25)
+        let hip = to.apply(shank.top.add(.{ y: -now.long * (how.low + 0.03 * std.f32.min(quick, 1.5)) })).add(.{ y: now.lift })
+        let behind = home.sub(shank.spot).dot(now.speed) > 0.0
+        let strained = behind && !full && hip.distance_to(shank.spot.add(to.basis.apply(shank.heel))) > shank.reach * me.world(node).basis.y.length() * 0.985
+        let far = strained || gone > long * if full { 1.1 } else { 0.75 }
+        if shank.step < 0.0 && (due || far || !moves && i == worst && flying < std.num.max(count / 2, 1)) {
+            shank.step = 0.0
+            shank.from_ = shank.spot
+            shank.takes = if moves { round * (1.0 - stands) } else { beat_long * 1.5 }
+            flying += 1
+        }
+        if shank.step >= 0.0 {
+            shank.step += me.lap / std.f32.max(shank.takes, 0.01)
+            let left = std.f32.max(1.0 - shank.step, 0.0) * shank.takes + if moves { round * stands * 0.5 } else { 0.0 }
+            let spin = geo.Quat.turned(geo.Vec3.UP, now.spin * left)
+            let goal = now.place.add(now.speed.scale(left)).add(spin.apply(home.sub(now.place)))
+            let (ground, up) = me.footfall(space, goal, now.place.y, long)
+            let goal = ground.add(.{ y: shank.home.y })
+            let along = eased(shank.step)
+            let high = std.f32.sin(clamp(std.f32.pow(std.f32.max(shank.step, 0.0), 0.8), 0.0, 1.0) * PI) * long * how.high * (0.7 + 0.5 * std.f32.min(quick, 1.6))
+            shank.up = shank.up.lerp(up, along).normalized()
+            shank.spot = shank.from_.lerp(goal, along).add(.{ y: high })
+            if shank.step >= 1.0 { shank.step = -2.0; shank.spot = goal; shank.up = up }
+        }
+        now.shanks[i] = move shank
+    }
+}
+
+/// Puts the body over its feet: as high as they stand, leaning with the slope, up and down in the beat.
+fn Scene.carry(mut me: Scene, puppet: u64, how: Prowl, mut now: Treading, long: f32, quick: f32) {
+    let (up, rows, sides, wide, broad): (f32, f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0, 0.0)
+    let count = now.shanks.len().to_f32()
+    let middle = geo.Vec3.ZERO
+    for shank in now.shanks { middle = middle.add(shank.home.over(count)) }
+    for shank in now.shanks {
+        let high = shank.ground - now.place.y
+        let at = shank.home.sub(middle)
+        up += high / count
+        rows += high * at.z
+        wide += at.z * at.z
+        sides += high * at.x
+        broad += at.x * at.x
+    }
+    if !how.ground { up = 0.0; rows = 0.0; sides = 0.0 }
+    let soft = 1.0 - std.f32.exp(-me.lap * 9.0)
+    let run = eased((quick - 1.6) / 0.4)
+    now.lift = mix(now.lift, up, soft)
+    let lean = geo.Quat.turned(geo.Vec3.RIGHT, -std.f32.atan(rows / std.f32.max(wide, 0.0001))).mul(geo.Quat.turned(geo.Vec3.BACK, std.f32.atan(sides / std.f32.max(broad, 0.0001))))
+    now.tilt = now.tilt.slerp(lean, soft)
+    let limb = me.puppets[puppet].limbs[now.hips.to_u64()]
+    if !me.alive(limb) { return }
+    let strong = how.lively * std.f32.min(quick, 1.8)
+    let bob = mix(std.f32.sin(now.phase * TAU * 2.0) * 0.02, std.f32.sin(now.phase * TAU) * 0.05, run) * strong * long
+    let own = now.turn
+    me.swing(limb, own.mul(now.tilt).mul(geo.Quat.turned(geo.Vec3.RIGHT, std.f32.sin(now.phase * TAU + 0.8) * 0.07 * run * how.lively)).mul(own.inverse()))
+    let above = me.world(me.parent(limb))
+    me.move_by(limb, above.basis.inverse().apply(geo.vec3(0.0, now.lift + bob - long * (how.low + 0.03 * std.f32.min(quick, 1.5)), 0.0)))
+    if run > 0.0 { if me.find(me.puppets[puppet].node, "spine") is .Some(spine) { me.swing(spine, own.mul(geo.Quat.turned(geo.Vec3.RIGHT, std.f32.sin(now.phase * TAU) * 0.16 * run * how.lively)).mul(own.inverse())) } }
+}
+
+/// Bends one leg so that its foot comes to its place. What is below the ankle of an animal turns only half as far as the leg.
+fn Scene.set_foot(mut me: Scene, node: Node, puppet: u64, shank: Shank) {
+    let nodes: Vec<Node> = []
+    for one in shank.limbs { nodes.push(me.puppets[puppet].limbs[one.to_u64()]) }
+    let (top, knee, ankle) = (nodes[0], nodes[shank.knee.to_u64()], nodes[shank.ankle.to_u64()])
+    let end = nodes[nodes.len() - 1]
+    let (hip, heel, turn, sole) = (me.world_position(top), me.world_position(ankle), me.world_turn(ankle), me.world_turn(end))
+    let tip = me.world(ankle).apply(shank.tip)
+    let leans = from_to(geo.Vec3.UP, shank.up)
+    if shank.flat {
+        me.bend_at(top, knee, ankle, shank.spot)
+        me.set_turn(ankle, me.world_turn(me.parent(ankle)).inverse().mul(leans).mul(turn).normalized())
+        return
+    }
+    let swings = if shank.step >= 0.0 { std.f32.sin(clamp(shank.step, 0.0, 1.0) * PI) * 0.7 } else { 0.0 }
+    let half = geo.Quat.turned(me.world_turn(node).apply(geo.Vec3.RIGHT), -swings).mul(geo.Quat.IDENTITY.slerp(from_to(tip.sub(hip), shank.spot.sub(hip)), 0.5))
+    me.bend_at(top, knee, ankle, shank.spot.sub(half.apply(tip.sub(heel))))
+    me.set_turn(ankle, me.world_turn(me.parent(ankle)).inverse().mul(half).mul(turn).normalized())
+    if end != ankle { me.set_turn(end, me.world_turn(me.parent(end)).inverse().mul(leans).mul(sole).normalized()) }
+}
+
+/// Finds the legs from how the figure rests.
+fn Scene.new_treading(mut me: Scene, puppet: u64, how: Prowl) -> Treading {
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let limbs = me.kits[kit].model.limbs.clone()
+    let places = me.kits[kit].model.places(me.kits[kit].model.rests())
+    let bones: Vec<bool> = Vec.filled(limbs.len(), false)
+    for skeleton in me.kits[kit].model.skeletons { for bone in skeleton.bones { bones[bone.to_u64()] = true } }
+    let below: Vec<u32> = Vec.filled(limbs.len(), 0)
+    for i in 1..limbs.len() { if bones[i] { if limbs[i].parent is .Some(over) { below[over.to_u64()] += 1 } } }
+    let ends: Vec<u64> = []
+    let high: f32 = 0.0
+    for i in 0..limbs.len() { if bones[i] { high = std.f32.max(high, places[i].origin.y) } }
+    for i in 1..limbs.len() {
+        let name = limbs[i].name.lower()
+        if how.legs.is_empty() { if bones[i] && below[i] == 0 && places[i].origin.y < high * 0.25 && !name.contains("tail") && !name.contains("hand") { ends.push(i) } } else if how.legs.contains(limbs[i].name) { ends.push(i) }
+    }
+    let now = Treading { asked: how.legs.clone() }
+    let shared: Vec<u32> = []
+    for end in ends {
+        let line: Vec<u32> = [end.to_u32()]
+        let at = limbs[end].parent
+        while at is .Some(one) { if !bones[one.to_u64()] || below[one.to_u64()] > 1 { break }; line.push(one); at = limbs[one.to_u64()].parent }
+        line.reverse()
+        let over: Vec<u32> = []
+        while at is .Some(one) { over.push(one); at = limbs[one.to_u64()].parent }
+        let top = places[line[0].to_u64()].origin
+        while line.len() > 3 && places[line[line.len() - 2].to_u64()].origin.y < top.y * 0.12 { line.truncate(line.len() - 1) }
+        if line.len() < 3 { continue }
+        let last = line.len() - 1
+        let end_at = places[line[last].to_u64()].origin
+        let flat = end_at.y < top.y * 0.12 && line.len() == 3
+        let hangs = end_at.y >= top.y * 0.12
+        let ankle = if flat || hangs { last } else { last - 1 }
+        let foot = if hangs { end_at.with_y(0.0) } else { end_at }
+        let (knee, best): (u64, f32) = (1, -1.0)
+        for k in 1..ankle { let at = places[line[k].to_u64()].origin; let least = std.f32.min(at.distance_to(top), at.distance_to(places[line[ankle].to_u64()].origin)); if least > best { best = least; knee = k } }
+        if ankle < 2 { continue }
+        let (bend, heel) = (places[line[knee].to_u64()].origin, places[line[ankle].to_u64()].origin)
+        if now.shanks.is_empty() { shared = over } else { shared.retain({ (one: u32) -> bool => over.contains(one) }) }
+        now.shanks.push(Shank { limbs: line.clone(), knee: knee.to_u32(), ankle: ankle.to_u32(), flat, tip: places[line[ankle].to_u64()].inverse().apply(foot), home: foot, left: foot.x < 0.0, takes: -1.0, heel: heel.sub(foot), top, reach: top.distance_to(bend) + bend.distance_to(heel) })
+        now.long = if now.shanks.len() == 1 { top.y } else { std.f32.max(now.long, top.y) }
+        now.long = std.f32.max(now.long, top.distance_to(foot) * 0.6)
+    }
+    if now.shanks.len() < 2 { me.trouble("the model has no two legs to walk on; name their last limbs: scene.prowl(node, space, legs: [\"...\"])"); now.shanks.clear(); return now }
+    for i in 0..now.shanks.len() {
+        let row: u32 = 0
+        for other in now.shanks { if other.left == now.shanks[i].left && other.home.z < now.shanks[i].home.z { row += 1 } }
+        now.shanks[i].row = row
+    }
+    if shared.len() > 0 { now.hips = shared[0] }
+    now
+}

@@ -42,6 +42,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[hoard](https://anything-that-has-blood.github.io/bloodbit/hoard/)**: the same treasure chest found, built in Blender and made from a picture, and a mole who looks into them ([code](../examples/hoard/hoard.blood))
 - **[limber](https://anything-that-has-blood.github.io/bloodbit/limber/)**: one mole with its bones made in five ways, who walks, raises its hands and bends each finger while you see the skeleton ([code](../examples/limber/limber.blood))
 - **[keeper](https://anything-that-has-blood.github.io/bloodbit/keeper/)**: an old lighthouse keeper from three pictures, with fingers, a face and a long coat that swings round her legs ([code](../examples/keeper/keeper.blood))
+- **[prowl](https://anything-that-has-blood.github.io/bloodbit/prowl/)**: a fox and a small one, made from one picture, that walk, trot and gallop over stones without a single clip ([code](../examples/prowl/prowl.blood))
 - **[faces](https://anything-that-has-blood.github.io/bloodbit/faces/)**: robots that are angry, surprised and sad ([code](../examples/faces/faces.blood))
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))

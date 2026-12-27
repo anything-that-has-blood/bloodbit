@@ -135,7 +135,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
-| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, clips that carry a body away from its node, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
+| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, clips that carry a body away from its node, feet that slide, limbs that jump, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
 | A wrong use of the engine is told once, with the name of the thing and the repair: a removed node, a freed texture, a number that is none, a wrong name of an action, a clip or a uniform, no camera | (warnings of Three.js) | `packages/bloodbit/faults.blood` |
 | Files that are damaged, a window that changes all the time, a lost card with words and a code of its own | (none) | `tools/broken.sh`, `tools/shake.sh` |
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
@@ -177,6 +177,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
 | Bones with fingers for a mesh from a picture, weights that are repaired, one round of a walk out of motion capture | (Blender, a website) | `rig` in `tools/models/models.sh`, `tools/models/walked.py`, [limber](../examples/limber/limber.blood), [rigging.md](rigging.md) |
+| Animals that walk without clips; feet that hold while clips change | Unity Animation Rigging, Unreal Control Rig | `scene.prowl`, `scene.plant`, [prowl](../examples/prowl/prowl.blood) |
 | A coat that swings and stays out of the legs; a face and hands from pictures of their own | (own code) | `scene.drape` with `around`, `tools/models/skirted.py`, `handed.py`, `headed.py`, [keeper](../examples/keeper/keeper.blood) |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
@@ -208,7 +209,7 @@ contains nothing of them, and the engine measures while the game sets the limits
 `tools/bit search` and `tools/bit add` find an asset, download it, check it, repair it and write the form of the engine; [`docs/assets.md`](assets.md) has the
 formats, the platforms with their terms, and what is repaired. Still missing:
 
-1. **Clips for another animal**: `--onto` knows persons only.
+1. **Clips for another animal**: `--onto` knows persons only. `scene.prowl` walks without clips; sitting, eating and jumping still need some.
 2. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows without a computer with Windows

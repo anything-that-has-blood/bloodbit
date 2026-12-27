@@ -23,10 +23,29 @@ def chain(i):
     return row
 
 
+def beast(name, root):
+    """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail."""
+    low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; paws = lambda i: [j for j in below[i] if at[chain(j)[-1]][1] < low]
+    trunk = next((j for j in below[root] if len(paws(chain(j)[-1])) == 2), None)
+    if len(paws(root)) != 2 or trunk is None: print("NO PERSON AND NO ANIMAL ON FOUR LEGS: the bones have numbers"); return name
+    name[root] = "hips"; row = chain(trunk); shoulders = row[-1]
+    for i, word in zip(row, ("spine", "chest") if len(row) < 3 else ("spine", *(f"spine{k}" for k in range(2, len(row))), "chest")): name[i] = word
+    for end, top in (("hind", root), ("front", shoulders)):
+        for leg in paws(top):
+            side = "l" if at[leg][0] > at[root][0] else "r"
+            for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{end}_{word}.{side}"
+    for top, words in ((shoulders, ("neck", "head")), (root, tuple(f"tail{k}" for k in range(1, 20)))):
+        rest = [j for j in below[top] if j not in paws(top) and j != trunk]
+        if rest:
+            row = chain(rest[0]); row_words = words if top == root else ("neck", *(f"neck{k}" for k in range(2, len(row))), "head") if len(row) > 1 else ("head",)
+            for i, word in zip(row, row_words): name[i] = word
+    return name
+
+
 def names():
     """The bones of a person or of a creature that stands like one. Others keep numbers."""
     name = {i: f"bone{i}" for i in range(len(at))}; root = next(i for i in range(len(at)) if over[i] < 0 or over[i] == i); legs = [i for i in below[root] if at[chain(i)[-1]][1] < at[root][1]]; back = [i for i in below[root] if i not in legs]
-    if len(legs) != 2 or len(back) != 1: print("NOT LIKE A PERSON: the bones have numbers"); return name
+    if len(legs) != 2 or len(back) != 1: return beast(name, root)
     name[root] = "hips"
     for leg in legs:
         side = "l" if at[chain(leg)[-1]][0] > at[root][0] else "r"
