@@ -8,7 +8,7 @@
 # On macOS: brew install cmake ninja
 set -e
 cd "$(dirname "$0")/.."
-BLOOD=0.0.23
+BLOOD=0.0.25
 GLSLANG=16.7.0
 export PATH="$HOME/.blood/bin:$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 need() {
@@ -19,7 +19,7 @@ need() {
 need curl git
 mkdir -p .tools
 if ! command -v blood >/dev/null; then
-    sh tools/fetch.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3 .tools/install-blood.sh
+    sh tools/fetch.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3 .tools/install-blood.sh
     sh .tools/install-blood.sh --version $BLOOD
 fi
 if [ ! -x .tools/glslang/bin/glslang ] && ! command -v glslang >/dev/null; then
