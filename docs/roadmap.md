@@ -458,7 +458,7 @@ Use the same room and camera for each comparison. Measure time on the card and m
 
 ### Sharp and smooth
 
-10. Fewer pixels, made as large as the window: done with FSR 1, a way of our own and DLSS, see [drawing.md](drawing.md). Open: DLSS on Windows [#147](https://github.com/anything-that-has-blood/bloodbit/issues/147).
+10. Fewer pixels, made as large as the window: done with FSR 1, a way of our own and DLSS, see [drawing.md](drawing.md). Check the opt-in Windows DLSS build and resize on RTX hardware [#147](https://github.com/anything-that-has-blood/bloodbit/issues/147).
 
 ### Worlds
 

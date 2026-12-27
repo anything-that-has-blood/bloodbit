@@ -8,19 +8,42 @@ function New-WorkFolder {
     $folder
 }
 
-function Build-Nri {
+function Build-Nri([switch]$Dlss) {
     $to = "$root\packages\gpu\vendor\nri"
     $work = New-WorkFolder
     git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
     $formats = "$work\src\Source\VK\SwapChainVK.hpp"
     (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;") | Set-Content -NoNewline $formats
-    cmake -S "$work\src" -B "$work\build" -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_D3D11_SUPPORT=OFF -DNRI_ENABLE_D3D12_SUPPORT=OFF; Stop-OnFailure "cmake for NRI"
+    $ngx = "OFF"
+    if ($Dlss) {
+        $ngx = "ON"
+        $upscaler = "$work\src\Source\Shared\UpscalerInterface.hpp"
+        (Get-Content -Raw $upscaler).Replace(" && deviceDesc.tiers.rayTracing)", ")") | Set-Content -NoNewline $upscaler
+        Add-Content -Encoding ASCII -Path "$work\src\CMakeLists.txt" -Value @'
+
+# Blood links the static library without CMake's transitive dependencies.
+add_custom_command(TARGET NRI_Shared POST_BUILD
+    COMMAND "${CMAKE_AR}" /NOLOGO "/OUT:${CMAKE_BINARY_DIR}/combined.lib" "$<TARGET_FILE:NRI_Shared>" "${NGX_LIB}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_BINARY_DIR}/combined.lib" "$<TARGET_FILE:NRI_Shared>"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${DLSS_SR_DLL}" "${CMAKE_BINARY_DIR}/nvngx_dlss.dll"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${ngx_SOURCE_DIR}/LICENSE.txt" "${CMAKE_BINARY_DIR}/LICENSE-DLSS.txt"
+    VERBATIM)
+'@
+    }
+    cmake -S "$work\src" -B "$work\build" "-DNRI_ENABLE_NGX_SDK=$ngx" -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_D3D11_SUPPORT=OFF -DNRI_ENABLE_D3D12_SUPPORT=OFF; Stop-OnFailure "cmake for NRI"
     cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building NRI"
     New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\Extensions" | Out-Null
     Copy-Item "$work\src\Include\*.h" "$to\include"
     Copy-Item "$work\src\Include\Extensions\*.h" "$to\include\Extensions"
     Copy-Item "$work\src\LICENSE.txt" $to
     Get-ChildItem -Recurse -Path "$work\src\_Bin", "$work\build" -Filter "NRI*.lib" | Copy-Item -Destination "$to\lib"
+    if ($Dlss) {
+        Copy-Item "$work\build\LICENSE-DLSS.txt" $to
+        Copy-Item "$work\build\nvngx_dlss.dll" "$to\lib"
+        Remove-Item "$root\packages\gpu\vendor\key" -ErrorAction SilentlyContinue
+    } else {
+        Remove-Item "$to\lib\nvngx_dlss.dll", "$to\LICENSE-DLSS.txt", "$root\dist\nvngx_dlss.dll", "$root\dist\live\*\nvngx_dlss.dll" -ErrorAction SilentlyContinue
+    }
 }
 
 function Build-Sdl {

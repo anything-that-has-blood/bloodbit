@@ -1,6 +1,7 @@
 # The commands of bloodbit on Windows, in PowerShell:
 #   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and the ready C libraries NRI (graphics) and SDL (window, input, loudspeaker)
 #   tools\bloodbit.ps1 setup blood      gets only Blood and glslang, which is enough for `bit add` and the like: no C++ compiler
+#   tools\bloodbit.ps1 dlss             shows how to opt into the NVIDIA library
 #   tools\bloodbit.ps1 new ..\my-game  makes a new game; a word behind it such as shooter begins with a recipe
 #   tools\bloodbit.ps1 build cube       builds an example to dist
 #   tools\bloodbit.ps1 run cube         builds it and opens it
@@ -14,7 +15,7 @@
 # (CMake 3.30 too when the C libraries have to be built here, see tools/ready.sh)
 #   winget install Git.Git LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
-    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check", "bit", "new")][string]$Do,
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check", "bit", "new", "dlss")][string]$Do,
     [Parameter(Position = 1)][string]$Name = "",
     [switch]$Release,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Steps = @()
@@ -86,6 +87,8 @@ function Build-Program {
     New-Item -ItemType Directory -Force -Path "dist" | Out-Null
     $speed = if ($Release) { "--release" } else { "--dev" }
     blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
+    $runtime = "$root\packages\gpu\vendor\nri\lib\nvngx_dlss.dll"
+    if (Test-Path $runtime) { Copy-Item $runtime "dist" -Force }
 }
 
 function Build-Newer([string]$package, [string[]]$from, [string]$to) {
@@ -141,6 +144,17 @@ try {
     Set-Tools
     switch ($Do) {
         "setup" { Install-All }
+        "dlss" {
+            . "$PSScriptRoot\parts.ps1"
+            switch ($Name) {
+                "accept" { Build-Nri -Dlss }
+                "remove" { Build-Nri }
+                default {
+                    Write-Host "NVIDIA DLSS is optional. Read https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt"
+                    Write-Host "If you accept that licence, run tools\bloodbit.ps1 dlss accept. To rebuild without it, run tools\bloodbit.ps1 dlss remove."
+                }
+            }
+        }
         "new" { New-Game }
         "build" { Build-Program }
         "run" { Build-Program; if (-not $env:BLOODBIT_METER) { $env:BLOODBIT_METER = "1" }; & ".\dist\$Name.exe"; exit $LASTEXITCODE }

@@ -62,6 +62,7 @@ case "$1" in
         echo "The ready tools/bit is there." >&2
         ;;
     pack)
+        [ ! -f packages/gpu/vendor/nri/LICENSE-DLSS.txt ] || { echo "Remove DLSS before making shared libraries." >&2; exit 1; }
         mkdir -p dist/ready
         tar czf "dist/ready/$(name parts $system)" packages/gpu/vendor/nri packages/window/vendor/sdl
         cp $bit "dist/ready/$(name bit $system)"
