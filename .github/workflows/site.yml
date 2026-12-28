@@ -2,6 +2,7 @@ name: site
 
 # Each push to `main` puts the examples that it changes online at https://anything-that-has-blood.github.io/bloodbit. It builds a page again only when `tools/page-version.sh` says that something in it changed.
 # GitHub Pages has the site. The release `site` keeps all its files, because a run builds only the pages that changed.
+# `sh tools/site.sh` is the fast way: it builds the pages on a computer and starts this with `from`, which only puts them online. The run of the push then finds nothing more to build.
 # All pages again: `gh workflow run site.yml -f all=true`.
 on:
   push:
@@ -13,33 +14,44 @@ on:
         description: Build all pages, not only those that changed
         type: boolean
         default: false
+      from:
+        description: The branch of tools/site.sh, whose pages are built already
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
-concurrency: site
+# Pages that are built already do not wait for a run that builds. Only the last job goes one after the other.
+concurrency: site${{ inputs.from && '-from-' }}${{ inputs.from }}
 
 jobs:
   plan:
+    if: inputs.from == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       names: ${{ steps.plan.outputs.names }}
       parts: ${{ steps.plan.outputs.parts }}
+      online: ${{ steps.plan.outputs.online }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
       - id: plan
         env:
           ALL: ${{ inputs.all }}
         run: |
           names=
+          seen=
           for name in $(ls examples); do
             online=$(curl -sf "https://anything-that-has-blood.github.io/bloodbit/$name/game/version.txt") || online=
+            seen="$seen $name:$online"
             [ "$ALL" != true ] && [ "$online" = "$(sh tools/page-version.sh "$name")" ] || names="$names $name"
           done
           count=$(echo $names | wc -w)
           echo "To build:${names:- nothing}"
           echo "names=${names# }" >> "$GITHUB_OUTPUT"
+          echo "online=${seen# }" >> "$GITHUB_OUTPUT"
           echo "parts=$(seq 0 $((count < 6 ? count - 1 : 5)) | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   pages:
@@ -53,6 +65,7 @@ jobs:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
@@ -112,6 +125,7 @@ jobs:
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency: site-online
     permissions:
       contents: write
       pages: write
@@ -123,7 +137,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with:
+          ref: ${{ inputs.from || github.sha }}
+      - if: inputs.from == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pages-*
           merge-multiple: true
@@ -132,10 +150,29 @@ jobs:
       - name: Put the new pages into the site
         env:
           NAMES: ${{ needs.plan.outputs.names }}
+          ONLINE: ${{ needs.plan.outputs.online }}
+          FROM: ${{ inputs.from }}
         run: |
+          mkdir -p dist
           gh release download site -p site.zip -D dist
           unzip -q dist/site.zip -d dist/site
           rm dist/site.zip
+          if [ -n "$FROM" ]; then
+            gh release download site -p "$FROM.zip" -D dist
+            unzip -q "dist/$FROM.zip" -d dist
+            rm "dist/$FROM.zip"
+            NAMES=$(ls dist | sed -n 's/-web$//p')
+          else
+            fresh=
+            for name in $NAMES; do
+              there=$(cat "dist/site/$name/game/version.txt" 2>/dev/null) || there=
+              case " $ONLINE " in
+                *" $name:$there "*) fresh="$fresh $name" ;;
+                *) echo "$name went online while this built it: it stays" ;;
+              esac
+            done
+            NAMES=$fresh
+          fi
           tools/bit site $NAMES
           badge() { printf '{"schemaVersion":1,"label":"%s","message":"%s","color":"blue"}\n' "$1" "$2" > "dist/site/$1.json"; }
           badge tests "$(git grep -hE '^(pub |priv )?test "' -- '*.blood' | wc -l)"
@@ -148,3 +185,21 @@ jobs:
           path: dist/site
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deployment
+
+  clean:
+    needs: online
+    if: ${{ always() && inputs.from != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FROM: ${{ inputs.from }}
+    steps:
+      - name: Throw away the branch and the file of tools/site.sh
+        run: |
+          case "$FROM" in site-from-*) ;; *) echo "$FROM is no branch of tools/site.sh"; exit 1 ;; esac
+          gh release delete-asset site "$FROM.zip" --yes
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$FROM"
