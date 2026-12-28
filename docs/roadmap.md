@@ -201,7 +201,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 What works is in the table above. Open:
 
 - **What new agents found** ([newcomers.md](newcomers.md)). Faults first: two agents in one folder close each other's game ([#126](https://github.com/anything-that-has-blood/bloodbit/issues/126)), `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
-  Then: figures and steps without a key ([#124](https://github.com/anything-that-has-blood/bloodbit/issues/124)), a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
+  Then: a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.

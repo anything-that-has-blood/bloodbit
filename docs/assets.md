@@ -56,7 +56,9 @@ It asks one thing after the other, only over https, and calls itself `asset-tool
 | [Google Fonts](https://fonts.google.com) | `font:FAMILY` | no | OFL, Apache 2.0 or UFL | the files of its [repository](https://github.com/google/fonts) |
 | [Sketchfab](https://sketchfab.com) | `search`, `sketchfab:UID` | `SKETCHFAB_TOKEN` for the download | Creative Commons, each its own | [Download API](https://sketchfab.com/developers/download-api): show author and licence |
 | [Freesound](https://freesound.org) | `search --kind sound`, `freesound:NUMBER` | `FREESOUND_TOKEN` | CC0, CC BY, CC BY-NC | [API](https://freesound.org/docs/api/terms_of_use.html): free only for things that earn no money. It gives the listening copy |
-| GitHub and other addresses | `https://...` | no | say it with `--licence` | for example the packs of [KayKit](https://github.com/KayKit-Game-Assets) (CC0) and the [samples of Khronos](https://github.com/KhronosGroup/glTF-Sample-Assets) |
+| [KayKit](https://github.com/KayKit-Game-Assets) | `search`, `kaykit:Knight` | no | CC0 | two packs of [figures](#figures-with-clips), read from GitHub |
+| [Samples of Khronos](https://github.com/KhronosGroup/glTF-Sample-Assets) | `search`, `khronos:Fox` | no | CC BY 4.0 | three [figures](#figures-with-clips), read from GitHub |
+| GitHub and other addresses | `https://...` | no | say it with `--licence` | for example the other models of KayKit and Khronos |
 | [Kenney](https://kenney.nl/support) | file | no | CC0 | no interface for programs |
 | [Quaternius](https://quaternius.com/faq.html) | file | no | CC0, newer packs QAL | no interface for programs |
 | [Poly Pizza](https://poly.pizza) | file | for its API | CC0 or CC BY | it has an API with a key, but its page stands behind a check for people, so its terms were not read |
@@ -65,6 +67,28 @@ It asks one thing after the other, only over https, and calls itself `asset-tool
 | Mixamo, Fab | file | yes | terms of Adobe and Epic | no public interface known |
 
 Keys come only from the environment. curl reads them itself, so they are in no file and in no list of processes.
+
+## Figures with clips
+
+`search` knows the figures of three collections on GitHub by heart, with their triangles, licences and clips. It asks nobody for them, and no key is needed:
+
+```sh
+tools/bit search adventurer character animated --kind model --licence cc0
+tools/bit search skeleton taunt --from kaykit          # a word can also be a clip
+tools/bit add kaykit:Knight --height 1.8 --clips Idle,Walking_A,Running_A,Jump,1H_Melee
+```
+
+| Figures | Clips |
+| --- | --- |
+| `kaykit:Knight`, `Barbarian`, `Mage`, `Rogue`, `Rogue_Hooded` | 76: stand, walk, run, jump, dodge, fight with one or two hands, shoot, cast, block, fall, sit, lie |
+| `kaykit:Skeleton_Minion`, `Skeleton_Warrior`, `Skeleton_Rogue`, `Skeleton_Mage` | 95: the same, and wake up, rise from the ground, taunt |
+| `khronos:Fox` | Survey, Walk, Run |
+| `khronos:CesiumMan` (it carries the logo of Cesium) | a walk without a name |
+| `khronos:RiggedFigure` | one without a name: it bends and moves its arms |
+
+A figure of KayKit holds all its weapons at once. `app.scene.find(knight, "2H_Sword")` gives one of them, `app.scene.show(sword, false)` hides it, and `tools/bit add` names them all.
+
+Each address names one commit, so the file stays the one that was read. The list is `packages/bring/figures.blood`: a new figure gets a line there after somebody read its file and its licence.
 
 ## Formats
 

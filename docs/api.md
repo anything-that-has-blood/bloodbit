@@ -280,6 +280,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - `let hit = app.sound("hit.ogg")` in `start`, `app.play(hit)` later. `Playback` has volume, pitch, a place or a node, repeats.
 - `app.play` gives a `Voice`: `app.sounds.stop(voice)`, `app.sounds.pause(voice, true)`, `app.sounds.playing(voice)`, `app.sounds.change(voice, how)`.
 - `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code.
+- `let steps = app.sounds.steps(.Stone)` in `start` (also `.Grass`, `.Wood`) are the steps of a person, without a file: `if app.scene.stepped(hero) { me.steps.play(mut app, from: hero) }`.
 - Music in layers that follows the game on the bar (`app.music`, `app.layer`, `app.beat`), one of several sounds (`bloodbit.variants`), walls (`app.muffle`), echo (`app.sounds.zone`), quiet music while somebody speaks (`app.sounds.hush`): [sound.md](sound.md), `examples/hark`.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.
 

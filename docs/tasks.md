@@ -120,6 +120,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 - **Decide where the art comes from** (art direction, style, assets, own, buy, free, generate, ai, artist, licence): the developer decides, and an agent asks first, see [art.md](art.md), one chest in three ways [hoard](../examples/hoard/hoard.blood)
 - **Shapes and materials** (mesh, model from code, texture, metal, glass, colour, procedural): `scene.box`, `scene.sphere`, `scene.add`, [shapes](../examples/shapes/shapes.blood), [materials](../examples/materials/materials.blood), a tree of nodes [tree](../examples/tree/tree.blood)
+- **A figure that walks and fights, free and without an account** (character, adventurer, knight, skeleton, humanoid, animated, rigged, clips, cc0): `tools/bit search knight --from kaykit`, `tools/bit add kaykit:Knight`, see [assets.md](assets.md#figures-with-clips)
 - **Models, pictures, sounds and fonts from the internet** (asset, download, import, gltf, fbx, obj, sprite sheet, free): `tools/bit search`, `tools/bit add`, see [assets.md](assets.md)
 - **See what goes into the game** (asset browser, library, gallery, viewer, preview, model viewer, storybook, unused files, missing files, where does it come from, origin, prompt): `tools/bit sandbox open`, `tools/bit assets`, `tools/bit describe`, see [sandbox.md](sandbox.md)
 - **Step through an animation** (key by key, keyframe, frame by frame, sprite sheet, onion skin, slow motion, pose, scrub): `tools/bit 'sandbox#PATH?clip=Walk&at=0.4' look`, `scene.keys`, see [sandbox.md](sandbox.md)
@@ -168,6 +169,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 - **Find or generate sounds and songs** (sfx, sound effect, freesound, music, theme, voice, generate, ai): `tools/bit search --kind sound`, `tools/models/models.sh`, see [foley.md](foley.md), [ruckus](../examples/ruckus/ruckus.blood)
 - **Sounds and music** (audio, sfx, song, footsteps, echo, volume, 3d sound): `app.sound`, `app.play`, `app.music`, see [sound.md](sound.md), [hark](../examples/hark/hark.blood), [bells](../examples/bells/bells.blood)
+- **Steps on grass, stone and wood** (footsteps, footstep sound, walking sound, surface, ground): `app.sounds.steps(.Stone)` with `scene.stepped`, see [foley.md](foley.md#sounds-from-numbers), [tarn](../examples/tarn/sounds.blood), [adventure](../recipes/adventure/sounds.blood)
 - **Sounds from numbers, without files** (synthesize, beep, noise, footstep from code, tone): `app.sounds.make`, see [foley.md](foley.md#sounds-from-numbers), steps that fit the ground `scene.stepped`, [sounds.blood of adventure](../recipes/adventure/sounds.blood)
 - **A song or an effect from code** (synthesizer, compose, beat, drums, bass, soundtrack, impact, riser, loudness, lufs, master): the package `audio` of Blood, see [foley.md](foley.md#songs-and-effects-from-code)
 

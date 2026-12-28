@@ -25,6 +25,7 @@ app.layer(1, if danger { 1.0 } else { 0.0 })                // from the next bar
 ## Many a little different
 
 `let steps = bloodbit.variants([one, two, three])` in `start`, then `me.steps.play(mut app, volume: 0.5)`. It never takes the same one twice in a row, and changes pitch and volume a little.
+`app.sounds.steps(.Grass)`, `.Stone` or `.Wood` gives five steps in this form, [from numbers](foley.md#sounds-from-numbers).
 Its dice are its own, so sounds change nothing in the game and tapes stay the same.
 
 ## What lies between

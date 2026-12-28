@@ -50,14 +50,23 @@ Name the instruments, the mood and the speed, and say "instrumental". Ask for ab
 
 ## Sounds from numbers
 
-For a beep, a step or a click no file is needed, and it is the right start for every new game:
+Steps on grass, stone and wood are ready, five of each, without a file, a key or a licence:
+
+```blood
+let steps = app.sounds.steps(.Stone)                 // in `start`; also .Grass and .Wood
+if app.scene.stepped(hero) { me.steps.play(mut app, from: hero) }
+```
+
+`tools/bit adventure.cases#steps open` plays them one ground after the other.
+
+For a beep or a click no file is needed, and it is the right start for every new game:
 
 ```blood
 let jump = pixel.blip(220.0, 640.0, 0.12)            // from low to high in a tenth of a second
 app.play(app.sounds.make(jump), volume: 0.6)
 ```
 
-[hark](../examples/hark/hark.blood) and [the recipe adventure](../recipes/adventure/sounds.blood) build steps, wind and bells this way.
+[hark](../examples/hark/hark.blood) and [the recipe adventure](../recipes/adventure/sounds.blood) build wind, bells and small tunes this way.
 
 ## Songs and effects from code
 
