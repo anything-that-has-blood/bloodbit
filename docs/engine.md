@@ -51,7 +51,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `tools/bit web cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.
 - `sh tools/site.sh NAMES`: the fast way to the site. It builds these pages here and puts them online in some minutes, without a test. `sh tools/push.sh site` does it for the changed examples
   before its checks, and pushes then as always. Both are only for a person who wants to see a page soon; the push alone is enough.
-- The CI tests each push on Linux, Windows and macOS (`check.yml`, and `check-macos.yml` alone because a free Mac can be missing; `again.yml` then starts the run again), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
+- The CI tests each push on Linux, Windows and macOS (`check.yml`, on Linux with the tests in a job of their own, and `check-macos.yml` alone because a free Mac can be missing; `again.yml` then starts the run again), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
