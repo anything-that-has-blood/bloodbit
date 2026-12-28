@@ -28,5 +28,6 @@ Decide this first, then read the whole page of that work before you change a fil
 - **You add, make, change or debug an asset or a mechanic: [use the sandbox](docs/sandbox.md#agents-when-to-use-it).** Each asset says what it is and how it came to life (`tools/bit describe`), each mechanic that a person sees or feels gets a case, and `tools/bit judged` tells what the person wants changed.
 - **A model that must be built: offer code (the package `build`) before Blender**, see [the choice](docs/art.md#code-before-blender).
 - **Before you write Blood, read [its skill](.claude/skills/blood/SKILL.md).** For an error of the compiler or a trap, search `references/errors.md` and `references/traps.md` beside it.
+- **You bring the engine to another version of Blood: update its skill in the same commit**, with `sh tools/skill.sh`. [All steps](docs/engine.md#a-new-version-of-blood).
 - `. tools/env.sh` puts `blood` on the PATH; then `blood guide` explains the language and `blood map --sig 'bloodbit.*'` lists an API.
 - Almost no comments; `///` says what a thing is for. Short, full words. "Colour", not "color".
