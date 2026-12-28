@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -285,8 +285,126 @@ static int seat_of(SDL_JoystickID which) {
     return -1;
 }
 
+// Wheels, pedals, flight sticks and throttles: all that has axes and buttons and is no gamepad. Nobody opens them before the game asks.
+enum { GEARS = 8, AXES = 16, FIRST_OF_CROSS = 100 };
+typedef struct {
+    SDL_Joystick* open;
+    uint32_t moved, met;
+    float rests[AXES];
+    uint8_t crosses[4];
+} Gear;
+static Gear gears[GEARS];
+static SDL_JoystickID coming[GEARS];
+static int coming_count;
+static bool gear_wanted;
+
+static int gear_of(SDL_JoystickID which) {
+    for (int i = 0; i < GEARS; i++) if (gears[i].open && SDL_GetJoystickID(gears[i].open) == which) return i;
+    return -1;
+}
+
+static bool is_gear(SDL_JoystickID which) {
+    const SDL_JoystickType type = SDL_GetJoystickTypeForID(which);
+    return type == SDL_JOYSTICK_TYPE_WHEEL || type == SDL_JOYSTICK_TYPE_FLIGHT_STICK || type == SDL_JOYSTICK_TYPE_THROTTLE || !SDL_IsGamepad(which);
+}
+
+static float part_of(Sint16 value) { return value < 0 ? value / 32768.0f : value / 32767.0f; }
+
+// Where an axis stood before somebody touched it: a pedal rests at an end.
+static bool rest_of(int gear, int axis, Happening* to) {
+    Gear* one = &gears[gear];
+    Sint16 value;
+    if (!SDL_GetJoystickAxisInitialState(one->open, axis, &value)) return false;
+    if (one->met >> axis & 1 && one->rests[axis] == part_of(value)) return false;
+    one->met |= 1u << axis, one->rests[axis] = part_of(value);
+    *to = (Happening){.kind = AXIS, .key = gear, .button = axis, .echo = 1, .x = one->rests[axis]};
+    return true;
+}
+
+static int32_t take_gear(SDL_JoystickID which, Happening* to) {
+    int free = 0;
+    while (free < GEARS && gears[free].open) free++;
+    if (free == GEARS || gear_of(which) >= 0 || !is_gear(which)) return 0;
+    for (int i = 0; i < SEATS; i++) {
+        if (!seats[i] || SDL_GetGamepadID(seats[i]) != which) continue;
+        SDL_CloseGamepad(seats[i]), seats[i] = NULL;
+        waiting[waiting_count++] = (Happening){.kind = SEAT, .key = i};
+    }
+    SDL_Joystick* open = SDL_OpenJoystick(which);
+    if (!open) return 0;
+    gears[free] = (Gear){.open = open};
+    const SDL_JoystickType type = SDL_GetJoystickType(open);
+    const char* name = SDL_GetJoystickName(open);
+    SDL_snprintf(typed, sizeof(typed), "%04x:%04x %s", SDL_GetJoystickVendor(open), SDL_GetJoystickProduct(open), name ? name : "");
+    memset(to, 0, sizeof(*to));
+    to->kind = GEAR, to->pressed = 1, to->key = free, to->buttons = (uint32_t)SDL_max(SDL_GetNumJoystickAxes(open), 0), to->button = type == SDL_JOYSTICK_TYPE_WHEEL ? 1 : type == SDL_JOYSTICK_TYPE_FLIGHT_STICK ? 2 : type == SDL_JOYSTICK_TYPE_THROTTLE ? 3 : 0;
+    for (int axis = 0; axis < SDL_min(SDL_GetNumJoystickAxes(open), AXES); axis++) if (rest_of(free, axis, &waiting[waiting_count])) waiting_count++;
+    return 1;
+}
+
+uint32_t window_gear(uint32_t yes) {
+    gear_wanted = yes;
+    coming_count = 0;
+    for (int i = 0; i < GEARS; i++) if (gears[i].open) SDL_CloseJoystick(gears[i].open), gears[i] = (Gear){0};
+    if (!yes) return 0;
+    int count = 0;
+    SDL_JoystickID* all = SDL_GetJoysticks(&count);
+    for (int i = 0; i < count && coming_count < GEARS; i++) if (is_gear(all[i])) coming[coming_count++] = all[i];
+    SDL_free(all);
+    return 1;
+}
+
+// A wheel can tell its place a thousand times in a second. The game hears the last one of each turn.
+static int32_t next_axis(Happening* to) {
+    for (int i = 0; gear_wanted && i < GEARS; i++) {
+        if (!gears[i].open || !gears[i].moved) continue;
+        int axis = 0;
+        while (!(gears[i].moved >> axis & 1)) axis++;
+        if (rest_of(i, axis, to)) return 1;
+        gears[i].moved &= ~(1u << axis);
+        *to = (Happening){.kind = AXIS, .key = i, .button = axis, .x = part_of(SDL_GetJoystickAxis(gears[i].open, axis))};
+        return 1;
+    }
+    return 0;
+}
+
+static bool happened_on_gear(const SDL_Event* event, Happening* made) {
+    if (!gear_wanted) return false;
+    if (event->type == SDL_EVENT_JOYSTICK_ADDED) {
+        if (coming_count < GEARS) coming[coming_count++] = event->jdevice.which;
+        return false;
+    }
+    if (event->type < SDL_EVENT_JOYSTICK_AXIS_MOTION || event->type > SDL_EVENT_JOYSTICK_REMOVED) return false;
+    const int gear = gear_of(event->jdevice.which);
+    if (gear < 0) return false;
+    *made = (Happening){.key = gear};
+    switch (event->type) {
+        case SDL_EVENT_JOYSTICK_REMOVED:
+            made->kind = GEAR;
+            SDL_CloseJoystick(gears[gear].open), gears[gear] = (Gear){0};
+            return true;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        case SDL_EVENT_JOYSTICK_BUTTON_UP:
+            made->kind = KNOB, made->button = event->jbutton.button, made->pressed = event->jbutton.down;
+            return true;
+        case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+            if (event->jaxis.axis < AXES) gears[gear].moved |= 1u << event->jaxis.axis;
+            return false;
+        case SDL_EVENT_JOYSTICK_HAT_MOTION: {
+            if (event->jhat.hat >= SDL_arraysize(gears[gear].crosses)) return false;
+            static const uint8_t ways[] = {SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT};
+            uint8_t* cross = &gears[gear].crosses[event->jhat.hat];
+            const uint8_t changed = *cross ^ event->jhat.value;
+            *cross = event->jhat.value;
+            for (int i = 0; i < 4; i++) if (changed & ways[i]) waiting[waiting_count++] = (Happening){.kind = KNOB, .key = gear, .button = FIRST_OF_CROSS + event->jhat.hat * 4u + i, .pressed = (*cross & ways[i]) != 0};
+            return false;
+        }
+        default: return false;
+    }
+}
+
 static int take_seat(SDL_JoystickID which) {
-    if (seat_of(which) >= 0) return -1;
+    if (seat_of(which) >= 0 || (gear_wanted && is_gear(which))) return -1;
     for (int i = 0; i < SEATS; i++) if (!seats[i]) return (seats[i] = SDL_OpenGamepad(which)) ? i : -1;
     return -1;
 }
@@ -377,7 +495,7 @@ static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
             made->kind = STICK, made->button = event->gaxis.axis, seat = seat_of(event->gaxis.which);
-            made->x = event->gaxis.value < 0 ? event->gaxis.value / 32768.0f : event->gaxis.value / 32767.0f;
+            made->x = part_of(event->gaxis.value);
             break;
     }
     made->key = seat;
@@ -572,11 +690,16 @@ int32_t window_next(Happening* to) {
             return 1;
         }
 #endif
+        while (coming_count > 0) {
+            const SDL_JoystickID first = coming[0];
+            memmove(coming, coming + 1, sizeof(coming[0]) * (size_t)--coming_count);
+            if (take_gear(first, to)) return 1;
+        }
         SDL_Event event;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-        if (!SDL_PollEvent(&event)) return next_sense(to);
+        if (!SDL_PollEvent(&event)) return next_axis(to) || next_sense(to);
 #else
-        if (!SDL_PollEvent(&event)) return 0;
+        if (!SDL_PollEvent(&event)) return next_axis(to);
 #endif
         Happening made;
         memset(&made, 0, sizeof(made));
@@ -642,7 +765,7 @@ int32_t window_next(Happening* to) {
                 break;
             default:
                 memset(&made, 0, sizeof(made));
-                if (!happened_on_pad(&event, &made)) continue;
+                if (!happened_on_pad(&event, &made) && !happened_on_gear(&event, &made)) continue;
                 *to = made;
                 return 1;
         }

@@ -1,0 +1,157 @@
+namespace bloodbit
+
+/// A box that a wheel steers and two pedals move.
+struct Cart { box: Node, at: geo.Vec2 = geo.Vec2 {}, throttle: f32 = 0.0 }
+
+impl Game for Cart {
+    fn start(mut app: App) -> Cart {
+        app.lever("steer", "Steer")
+        app.lever("gas", "Gas")
+        app.lever("brake", "Brake")
+        app.lever("throttle")
+        Cart { box: app.scene.box(1.0, 1.0, 1.0) }
+    }
+    fn turn(mut me: Cart, mut app: App) {
+        let speed = app.input.lever("gas") - app.input.lever("brake")
+        me.at = me.at.add(geo.vec2(app.input.lever("steer"), speed).scale(app.seconds))
+        me.throttle = app.input.lever("throttle")
+        app.scene.move_to(me.box, geo.vec3(me.at.x, 0.0, -me.at.y))
+    }
+}
+
+/// The turns of a game with what SDL tells in them.
+fn Trial.play_on<G: Game>(mut me: Trial<G>, turns: u32) needs { engine.Os, window.Sdl } {
+    let window = window.Window { system: .X11, display: 0, surface: 0 }
+    for _ in 0..turns {
+        let events: Vec<window.Event> = []
+        while window.next() is .Some(event) { events.push(event) }
+        me.turn(events)
+    }
+}
+
+test "a wheel with two pedals that only SDL has steers a box, and nothing jumps when somebody pulls it out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe, window.Sdl, window.Pretence } {
+        assert window.Pretence.begin(window.GAMEPADS)
+        let made = window.Pretended { kind: 2, axes: 3, buttons: 4, crosses: 1 }
+        let id = window.Pretence.attach(mut made)
+        let wheel = window.Pretence.hold(id)
+        for pedal in [1i32, 2] { assert window.Pretence.tilt(wheel, pedal, -32768) }
+        window.Pretence.update()
+        window.gear(true)
+        let trial = trial<Cart>()
+        trial.play_on(10)
+        assert trial.app.input.gear_here() && !trial.app.input.pad_here()
+        assert trial.game.at == geo.Vec2.ZERO
+
+        assert window.Pretence.tilt(wheel, 0, 16384) && window.Pretence.tilt(wheel, 1, 32767)
+        trial.play_on(60)
+        assert std.f32.abs(trial.game.at.x - 0.5) < 0.02 && std.f32.abs(trial.game.at.y - 1.0) < 0.02
+        assert trial.app.scene.position(trial.game.box).x == trial.game.at.x
+        assert window.Pretence.tilt(wheel, 0, 0) && window.Pretence.tilt(wheel, 1, -32768) && window.Pretence.tilt(wheel, 2, 32767)
+        trial.play_on(60)
+        assert std.f32.abs(trial.game.at.y) < 0.04
+
+        assert window.Pretence.tilt(wheel, 0, -32768)
+        trial.play_on(1)
+        window.Pretence.let_go(wheel)
+        assert window.Pretence.detach(id)
+        trial.play_on(2)
+        let there = trial.game.at
+        trial.play_on(30)
+        assert trial.game.at == there && !trial.app.input.gear_here()
+        window.gear(false)
+        window.Pretence.end(window.GAMEPADS)
+    }
+}
+
+fn wheel(gear: u32, kind: window.GearKind, name: str, rests: [f32]) -> Vec<window.Event> {
+    let events: Vec<window.Event> = [.Gear { gear, kind, name: name.clone(), axes: rests.len().to_u32() }]
+    for i in 0..rests.len() { events.push(.Axis { gear, axis: i.to_u32(), value: rests[i], rests: true }) }
+    events
+}
+
+fn axis_to(gear: u32, axis: u32, value: f32) -> window.Event { .Axis { gear, axis, value, rests: false } }
+
+test "a pedal rests at any end or in the middle, and a wheel and pedals may be two things" {
+    let input = Input {}
+    for name in ["steer", "gas"] { input.gears.levers.push(Lever { name: name.clone(), rest: if name == "gas" { .End } else { .Middle }, pad: .None, less: "", more: "" }) }
+    input.bind("", Means {})
+    for (rest, half, down) in [(-1.0f32, 0.0f32, 1.0f32), (1.0, 0.0, -1.0), (0.0, 0.5, 1.0)] {
+        for event in wheel(0, .Wheel, "wheel", [0.0, 0.0, rest, 1.0]) { input.feel_gear(event) }
+        assert input.lever("gas") == 0.0
+        input.feel_gear(axis_to(0, 2, half))
+        assert std.f32.abs(input.lever("gas") - 0.485) < 0.01
+        input.feel_gear(axis_to(0, 2, down))
+        assert input.lever("gas") == 1.0
+    }
+    for event in wheel(1, .Other, "USB pedals", [1.0, 1.0]) { input.feel_gear(event) }
+    input.feel_gear(axis_to(0, 0, -0.25))
+    assert input.lever("steer") == -0.25 && input.lever("steer", 1) == 0.0
+    input.feel_gear(.GearGone(0))
+    assert input.lever("steer") == 0.0 && input.lever("gas") == 0.0 && input.gear_here()
+}
+
+test "an unknown thing whose first axis rests at an end does not steer, and one that counts wrong harms nothing" {
+    let input = Input {}
+    input.gears.levers.push(Lever { name: "steer", rest: .Middle, pad: .None, less: "", more: "" })
+    input.bind("", Means {})
+    for event in wheel(0, .Other, "0000:0000 Box", [1.0, 0.0]) { input.feel_gear(event) }
+    assert input.lever("steer") == 0.0
+    for event in wheel(0, .Other, "0000:0000 Box", [0.0, 0.0]) { input.feel_gear(event) }
+    input.feel_gear(axis_to(0, 0, 1.0))
+    assert input.lever("steer") == 1.0
+    input.feel_gear(axis_to(0, 99, 1.0))
+    input.feel_gear(axis_to(9, 0, -1.0))
+    input.feel_gear(.GearGone(7))
+    assert input.lever("steer") == 1.0
+    assert input.lever("rudder") == 0.0
+}
+
+test "a throttle stays where keys and its axis leave it, also when somebody pulls it out" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Cart>()
+        trial.turn(wheel(0, .Throttle, "throttle", [0.0, 0.0, 0.0]))
+        assert std.f32.abs(trial.game.throttle - 0.485) < 0.01
+        trial.turn([axis_to(0, 2, -1.0)])
+        assert trial.game.throttle == 1.0
+        trial.turn([.GearGone(0)])
+        trial.hold(.Control, 0.5)
+        let left = trial.game.throttle
+        assert std.f32.abs(left - 0.7) < 0.02
+        trial.turn(wheel(0, .Throttle, "throttle", [0.0, 0.0, 1.0]))
+        trial.wait(0.1)
+        assert trial.game.throttle == left
+        trial.turn([axis_to(0, 2, 0.98)])
+        assert trial.game.throttle == 0.0
+    }
+}
+
+test "keys, a gamepad and a phone move the same levers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Cart>()
+        trial.hold_all([.A, .W], 1.0)
+        assert std.f32.abs(trial.game.at.x + 1.0) < 0.02 && std.f32.abs(trial.game.at.y - 1.0) < 0.02
+        trial.turn([.Seat { seat: 0, here: true }, .Stick { seat: 0, axis: 0, value: 1.0 }, .Stick { seat: 0, axis: 4, value: 0.5 }])
+        assert trial.app.input.lever("steer") == 1.0 && trial.app.input.lever("brake") == 0.5
+        trial.turn([.Stick { seat: 0, axis: 0, value: 0.0 }, .Stick { seat: 0, axis: 4, value: 0.0 }])
+        trial.fingers()
+        trial.turn([.Pad { seat: 0, button: 0, pressed: true }])
+        assert trial.app.input.lever("gas") == 1.0
+    }
+}
+
+test "a test pulls each lever of the game by its name, exactly as far as it says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Cart>()
+        trial.hold(.Shift, 0.5)
+        let there = trial.game.throttle
+        trial.pull("gas", 0.5, 1.0)
+        assert std.f32.abs(trial.game.at.y - 0.5) < 0.001 && trial.game.throttle == there
+        trial.pull("steer", -1.0, 0.5)
+        assert std.f32.abs(trial.game.at.x + 0.5) < 0.001
+        trial.pull("throttle", 0.25, 0.1)
+        trial.wait(1.0)
+        assert trial.game.throttle == 0.25 && std.f32.abs(trial.game.at.y - 0.5) < 0.001
+        assert trial.app.pulled("flaps", 1.0).len() == 0
+    }
+}

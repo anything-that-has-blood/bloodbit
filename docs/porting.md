@@ -51,9 +51,11 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_rumble` | Shakes the pad of a seat: heavy motor, light motor, seconds |
 | `window_glass` | A stick and buttons on a screen that is touched. 0 where nobody touches |
 | `window_sense` | Starts and stops `TILT` and `SWING`. 0 without the sensors |
+| `window_gear` | Starts and stops `GEAR`, `AXIS` and `KNOB`: steering wheels, pedals, flight sticks and throttles. 0 without them |
 | `window_heat` | 0 to 6, the numbers of Android; from 3 on the system makes the game slower, and the engine paints less. May say 0 |
 | `window_pace` | How many pictures a second come, for a screen that can change its own number. May do nothing |
 | `window_rest` | Waits so many seconds, and ends at once when something happens |
+| `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks` | Only for tests: gamepads and wheels that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
 | `window_languages` | What the player reads, the best first: `de-DE en` |
 | `window_tell` | Words for a screen reader. May do nothing |
 | `window_ask` | Asks the system: a page (0), share (1), a review (2), remind (3), forget (4), send a file (5). 0 where it cannot |
@@ -64,7 +66,7 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_sound` | Puts sound behind what waits. Comes from the thread of the mixer |
 | `window_silence` | Closes the loudspeaker and what is left of the library |
 
-What `window_next` tells, with the numbers in `sdl.c`: 1 the end, 2 a key, 3 a button of the mouse, 4 a movement, 5 letters, 6 another size, 7 the player looks away or the system stops the game, 8 a button of a pad, 9 a stick or a trigger, 10 a pad came or went, 11 two fingers, 12 tilt, 13 a turn of the phone.
+What `window_next` tells, with the numbers in `sdl.c`: 1 the end, 2 a key, 3 a button of the mouse, 4 a movement, 5 letters, 6 another size, 7 the player looks away or the system stops the game, 8 a button of a pad, 9 a stick or a trigger, 10 a pad came or went, 11 two fingers, 12 tilt, 13 a turn of the phone, 14 a wheel, pedals, a flight stick or a throttle came or went, 15 one of its axes, 16 one of its buttons.
 
 - **A console needs 1, 6 to 10 only.** Buttons and sticks have the numbers of SDL, keys those of Godot. Four seats.
 - **Sleep:** 7 must come before the system stops the program, and the game must get one more turn after it: there it saves. `window_next` in `sdl.c` shows how, for phones.

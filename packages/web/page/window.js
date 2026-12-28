@@ -39,6 +39,17 @@ const FILLER = " ".repeat(32);
 const PINCH = 11;
 const TILT = 12;
 const SWING = 13;
+const GEAR = 14;
+const AXIS = 15;
+const KNOB = 16;
+/// A browser does not say what a thing is. Only its name tells it, as the numbers of `window.GearKind`.
+const GEAR_KINDS = [[/wheel|racing|driving/i, 1], [/throttle|quadrant/i, 3], [/stick|flight|hotas|yoke/i, 2]];
+const MOST_GEAR_AXES = 16;
+const FIRST_OF_CROSS = 100;
+/// The eighths of a turn in which up, down, left and right of a cross count.
+const CROSS = [[7, 0, 1], [3, 4, 5], [5, 6, 7], [1, 2, 3]];
+/// An axis that goes from 0 beyond this at once was at its end before. The browser did not know it.
+const LEAP = 0.5;
 /// Less than this comes from no hand: a part of the weight, and radians.
 const STILL_TILT = 0.004;
 const STILL_SWING = 0.0005;
@@ -123,6 +134,60 @@ function padWatcher(waiting) {
     return () => {
         const pads = document.hasFocus() ? navigator.getGamepads?.() ?? [] : [];
         for (let seat = 0; seat < SEATS; seat++) lookAt(pads[seat]?.mapping === "standard" ? pads[seat] : null, seat);
+    };
+}
+
+/// Wheels, pedals, flight sticks and throttles, as `window_gear` in `packages/window/sdl.c` tells them: all that the browser does not know as a gamepad.
+function gearWatcher(waiting) {
+    const gears = new Map();
+    let wanted = false;
+    const come = (pad) => {
+        const [, maker = "0000", model = "0000"] = /Vendor: (\w{4}) Product: (\w{4})/.exec(pad.id) ?? /^(\w{4})-(\w{4})-/.exec(pad.id) ?? [];
+        const [, kind = 0] = GEAR_KINDS.find(([words]) => words.test(pad.id)) ?? [];
+        const axes = [...pad.axes.slice(0, MOST_GEAR_AXES)];
+        waiting.push({ kind: GEAR, key: pad.index, pressed: 1, button: kind, buttons: axes.length, text: `${maker}:${model} ${pad.id.replace(/\s*\(.*\)$|^\w{4}-\w{4}-/, "")}` });
+        axes.forEach((x, button) => { if (Math.abs(x) <= 1) waiting.push({ kind: AXIS, key: pad.index, button, x, echo: 1 }); });
+        gears.set(pad.index, { axes, unsure: new Set(axes.keys().filter((i) => axes[i] === 0)), crosses: new Set(axes.keys().filter((i) => Math.abs(axes[i]) > 1)), buttons: pad.buttons.map(({ pressed }) => pressed) });
+    };
+    const eighth = (value) => (Math.abs(value) > 1 ? -1 : Math.round((value + 1) * 3.5));
+    const moved = (key, old, button, x) => {
+        const before = old.axes[button];
+        old.axes[button] = x;
+        if (Math.abs(x) > 1) old.crosses.add(button);
+        if (old.crosses.has(button)) {
+            CROSS.forEach((eighths, i) => {
+                const pressed = eighths.includes(eighth(x));
+                if (pressed !== eighths.includes(eighth(before))) waiting.push({ kind: KNOB, key, button: FIRST_OF_CROSS + i, pressed: Number(pressed) });
+            });
+            return;
+        }
+        if (old.unsure.delete(button) && Math.abs(x) > LEAP) waiting.push({ kind: AXIS, key, button, x: Math.sign(x), echo: 1 });
+        waiting.push({ kind: AXIS, key, button, x });
+    };
+    return {
+        want(yes) {
+            wanted = Boolean(yes);
+            gears.clear();
+            return Number(wanted);
+        },
+        look() {
+            if (!wanted || !document.hasFocus()) return;
+            const here = [...(navigator.getGamepads?.() ?? [])].filter((pad) => pad && pad.mapping !== "standard");
+            for (const key of gears.keys()) {
+                if (here.some(({ index }) => index === key)) continue;
+                gears.delete(key);
+                waiting.push({ kind: GEAR, key, pressed: 0 });
+            }
+            for (const pad of here) {
+                if (!gears.has(pad.index)) come(pad);
+                const old = gears.get(pad.index);
+                old.axes.forEach((value, i) => { if (value !== pad.axes[i]) moved(pad.index, old, i, pad.axes[i]); });
+                pad.buttons.forEach(({ pressed }, button) => {
+                    if (pressed !== (old.buttons[button] ?? false)) waiting.push({ kind: KNOB, key: pad.index, button, pressed: Number(pressed) });
+                    old.buttons[button] = pressed;
+                });
+            }
+        },
     };
 }
 
@@ -245,6 +310,7 @@ export function windowCalls({ memory, canvas }) {
     const waiting = [];
     const watchPads = padWatcher(waiting);
     const phone = phoneWatcher(waiting);
+    const gear = gearWatcher(waiting);
     const layGlass = makeGlass(waiting, canvas);
     let watched = false;
     let typed = "";
@@ -441,11 +507,12 @@ export function windowCalls({ memory, canvas }) {
             if (!watched) {
                 watchPads();
                 phone.look();
+                gear.look();
             }
             const next = waiting.shift();
             watched = Boolean(next);
             if (!next) return 0;
-            if (next.kind === TEXT) typed = next.text;
+            if (next.text !== undefined) typed = next.text;
             memory.write(to, HAPPENING, next);
             return 1;
         },
@@ -461,6 +528,7 @@ export function windowCalls({ memory, canvas }) {
         },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
+        window_gear: (yes) => gear.want(yes),
         // A browser tells no heat, and it chooses the pace itself.
         window_heat: () => 0,
         window_pace() {},

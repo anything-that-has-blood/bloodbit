@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- `app.lever("steer")` and `app.input.lever("steer")`: a game asks for `steer`, `gas`, `brake`, `clutch`, `handbrake`, `roll`, `pitch`, `yaw` or `throttle`, and a steering wheel, pedals, a flight stick, a throttle, a gamepad, keys or fingers pull it. `tools/bit GAME lever steer -0.5 for 1` does it for an agent.
+
 ### What your game must do
 
 - **Blood 0.0.25** builds the engine: set `toolchain: "0.0.25"` in `workspace.blood` and run `blood pkg update`. A generic function that calls `ecs.World.step` or `play_crowd` needs `std.Storable` on its part.

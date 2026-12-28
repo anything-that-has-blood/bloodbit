@@ -1,0 +1,241 @@
+/// Wheels, pedals, flight sticks and throttles, by names: how far the player pulls a lever, with one of them, a gamepad, keys or fingers.
+namespace bloodbit
+
+/// Where a lever goes when nobody touches it: a wheel to the middle, a pedal to its end, and a throttle stays where it is.
+@derive(Copy, Eq, std.Show) pub enum Rest { Middle, End, Stays }
+
+/// What of a gamepad does the same as a lever. `Across` counts to the right, `Along` to the player, and `Triggers` is the right one less the left one.
+@derive(Copy, Eq, std.Show) pub enum PadLever { LeftAcross, LeftAlong, RightAcross, RightAlong, LeftTrigger, RightTrigger, Triggers }
+
+/// What pulls a lever beside a wheel or a stick: keys for less and for more, and a part of a gamepad.
+pub struct Pulls { pub less: Vec<Key> = [], pub more: Vec<Key> = [], pub pad: Option<PadLever> = Option.None, pub rest: Option<Rest> = Option.None }
+
+struct Lever {
+    name: str
+    rest: Rest
+    pad: Option<PadLever>
+    /// The names of the actions with its keys.
+    less: str
+    more: str
+    /// For one that stays: where it is, and whether the player touched it already.
+    at: f32 = 0.0
+    touched: bool = false
+}
+
+/// How an axis of a wheel or a stick pulls a lever.
+struct Reach {
+    lever: str
+    axis: u32
+    /// Turned round.
+    back: bool = false
+    /// The end where a pedal rests: -1, 1, or 0 for the middle. Without one it is where the axis stood when it came.
+    from_: Option<f32> = Option.None
+    /// So much round the rest is nothing.
+    dead: f32 = 0.0
+    /// 0 is even, and 1 is gentle near the rest.
+    curve: f32 = 0.0
+    /// The part of the axis that is already the whole lever.
+    whole: f32 = 1.0
+    /// A guess for a thing that does not say what it is.
+    unsure: bool = false
+}
+
+@derive(Copy) struct Axis { value: f32 = 0.0, rest: f32 = 0.0, known: bool = false }
+
+struct Gear { number: u32, kind: window.GearKind, name: str, axes: Vec<Axis> = [], reaches: Vec<Reach> = [], seat: u32 = 0 }
+
+struct Gears { levers: Vec<Lever> = [], here: Vec<Gear> = [] }
+
+const MOST_AXES: u32 = 16
+/// A pedal that rests farther out than this rests at its end.
+const AT_AN_END: f32 = 0.5
+/// How much of its way a throttle goes in a second, by a key.
+const THROTTLE_SPEED: f32 = 0.6
+
+fn usual_pulls(name: str) -> Pulls {
+    match name {
+        "steer" | "roll" => Pulls { less: [.A, .Left], more: [.D, .Right], pad: .Some(.LeftAcross) }
+        "pitch" => Pulls { less: [.W, .Up], more: [.S, .Down], pad: .Some(.LeftAlong) }
+        "yaw" => Pulls { less: [.Q], more: [.E], pad: .Some(.RightAcross) }
+        "gas" => Pulls { more: [.W, .Up], pad: .Some(.RightTrigger), rest: .Some(.End) }
+        "brake" => Pulls { more: [.S, .Down], pad: .Some(.LeftTrigger), rest: .Some(.End) }
+        "clutch" => Pulls { more: [.Shift], rest: .Some(.End) }
+        "handbrake" => Pulls { more: [.Space], rest: .Some(.End) }
+        "throttle" => Pulls { less: [.Control, .PageDown], more: [.Shift, .PageUp], pad: .Some(.Triggers), rest: .Some(.Stays) }
+        _ => Pulls {}
+    }
+}
+
+/// The name of a thing with one axis for each lever of the game, for tests and agents.
+const FOR_TESTS: str = "levers"
+const NUMBER_FOR_TESTS: u32 = 99
+
+/// What the axes of a thing are, before the player says it. Most wheels and sticks have this order.
+fn usual_reaches(kind: window.GearKind, name: str, axes: u32) -> Vec<Reach> {
+    let pedals = if axes == 3 { [("gas", 1u32), ("brake", 2)].to_vec() } else { [("clutch", 1u32), ("gas", 2), ("brake", 3)].to_vec() }
+    let found: Vec<(str, u32)> = match kind {
+        .Wheel => { let all: Vec<(str, u32)> = [("steer", 0), ("roll", 0)]; for one in move pedals { all.push(move one) }; all }
+        .Stick => [("steer", 0), ("roll", 0), ("pitch", 1), ("yaw", 2), ("throttle", 3)]
+        .Throttle => [("throttle", if axes > 2 { 2 } else { 0 })]
+        .Other => if has_word(name, ["rudder"]) { [("yaw", 2)] } else if has_word(name, ["pedal"]) { [] } else { [("steer", 0), ("roll", 0), ("pitch", 1)] }
+    }
+    [Reach { lever: one.0.clone(), axis: one.1, dead: if kind == .Wheel && one.1 == 0 { 0.0 } else { 0.03 }, unsure: kind == .Other } for one in found]
+}
+
+/// Gives the game a lever, in `start`: `app.lever("steer", "Steer")`. Then `app.input.lever("steer")` is from -1 to 1. A wheel, pedals, a flight stick or a throttle moves it as far as it goes, and so do keys, a gamepad, the
+/// tilt of a phone after `app.tilts()` and fingers. `steer`, `gas`, `brake`, `clutch`, `handbrake`, `roll`, `pitch`, `yaw` and `throttle` know their keys and their axes. Another name says them: `app.lever("flaps", "Flaps", less: [.F], more: [.R], rest: .Some(.Stays))`.
+pub fn App.lever(mut app: App, name: str, words: str = "", move pulls: Pulls = Pulls {}) {
+    let usual = usual_pulls(name)
+    let rest = pulls.rest ?? usual.rest ?? .Middle
+    let less = if pulls.less.len() > 0 { pulls.less.clone() } else { usual.less.clone() }
+    let more = if pulls.more.len() > 0 { pulls.more.clone() } else { usual.more.clone() }
+    let pad = if pulls.pad is .Some(_) { pulls.pad } else { usual.pad }
+    let made = Lever { name: name.clone(), rest, pad, less: "$name less", more: if rest == .End { name.clone() } else { "$name more" } }
+    if rest == .End { app.action(name, words, keys: more) } else if words == "" || pad is .Some(.LeftAcross) | .Some(.LeftAlong) {
+        app.input.bind(made.less, keys: less)
+        app.input.bind(made.more, keys: more)
+        if words != "" && app.hints.look.way == "" { app.hints.look.way = words.clone(); app.hints.stale = true; app.lay_touch() }
+    } else {
+        app.action(made.less, "$words -", keys: less)
+        app.action(made.more, "$words +", keys: more)
+    }
+    app.input.gears.levers.retain({ (one: Lever) -> bool => one.name != name })
+    app.input.gears.levers.push(move made)
+    app.wants_gear = .Some(true)
+}
+
+/// How far the player pulls a lever of `app.lever`: from -1 to 1 for one that rests in the middle, such as `steer`, and from 0 to 1 for a pedal and a throttle. `steer`, `roll` and `yaw` count to the right, and `pitch` to the player, which lifts the nose.
+pub fn Input.lever(me: Input, name: str, seat: u32 = 0) -> f32 {
+    for one in me.gears.levers {
+        if one.name != name { continue }
+        if one.rest == .Stays { return one.at }
+        let most = me.gears.pull(one, seat)
+        for other in [me.pad_pull(one.pad, seat), me.key_pull(one, seat)] { if std.f32.abs(other) > std.f32.abs(most) { most = other } }
+        return most
+    }
+    me.miss(name)
+    0.0
+}
+
+/// Whether a wheel, pedals, a flight stick or a throttle is there.
+pub fn Input.gear_here(me: Input) -> bool { me.gears.here.len() > 0 }
+
+fn Input.pad_pull(me: Input, pad: Option<PadLever>, seat: u32) -> f32 {
+    let tilt = if seat == 0 { me.tilt() } else { geo.Vec2.ZERO }
+    match pad ?? return 0.0 {
+        .LeftAcross => geo.clamp(me.stick(.Left, seat).x + tilt.x, -1.0, 1.0)
+        .LeftAlong => geo.clamp(-me.stick(.Left, seat).y - tilt.y, -1.0, 1.0)
+        .RightAcross => me.stick(.Right, seat).x
+        .RightAlong => -me.stick(.Right, seat).y
+        .LeftTrigger => me.trigger(.Left, seat)
+        .RightTrigger => me.trigger(.Right, seat)
+        .Triggers => me.trigger(.Right, seat) - me.trigger(.Left, seat)
+    }
+}
+
+fn Input.key_pull(me: Input, lever: Lever, seat: u32) -> f32 { both(lever.rest != .End && me.does(lever.less, seat), me.does(lever.more, seat)) }
+
+/// The strongest of all things that pull the lever.
+fn Gears.pull(me: Gears, lever: Lever, seat: u32) -> f32 {
+    let most: f32 = 0.0
+    for gear in me.here {
+        if gear.seat != seat { continue }
+        for reach in gear.reaches {
+            if reach.lever != lever.name || reach.axis.to_u64() >= gear.axes.len() { continue }
+            let now = reach.pull(gear.axes[reach.axis.to_u64()], lever.rest)
+            if std.f32.abs(now) > std.f32.abs(most) { most = now }
+        }
+    }
+    most
+}
+
+fn Reach.pull(me: Reach, axis: Axis, rest: Rest) -> f32 {
+    if !axis.known { return 0.0 }
+    let side: f32 = if me.back { -1.0 } else { 1.0 }
+    let end = if std.f32.abs(axis.rest) > AT_AN_END { if axis.rest > 0.0 { 1.0f32 } else { -1.0 } } else { 0.0 }
+    let from_ = me.from_ ?? end
+    let far = match rest {
+        .Middle => if me.unsure && end != 0.0 { 0.0 } else { axis.value * side }
+        .End => if from_ != 0.0 { std.f32.abs(axis.value - from_) * 0.5 } else { std.f32.max(axis.value * side, 0.0) }
+        // The far end of a throttle is less than its near end.
+        .Stays => 0.5 - axis.value * side * 0.5
+    }
+    let much = geo.clamp((std.f32.abs(far) - me.dead) / std.f32.max(me.whole - me.dead, 0.01), 0.0, 1.0)
+    let bent = much * (1.0 - me.curve) + much * much * much * me.curve
+    if far < 0.0 { -bent } else { bent }
+}
+
+/// Keys and triggers move a lever that stays.
+fn App.hold_levers(mut app: App) {
+    for i in 0..app.input.gears.levers.len() {
+        if app.input.gears.levers[i].rest != .Stays { continue }
+        let push = app.input.pad_pull(app.input.gears.levers[i].pad, 0) + app.input.key_pull(app.input.gears.levers[i], 0)
+        if push == 0.0 { continue }
+        app.input.gears.levers[i].at = geo.clamp(app.input.gears.levers[i].at + push * THROTTLE_SPEED * app.seconds, 0.0, 1.0)
+        app.input.gears.levers[i].touched = true
+    }
+}
+
+/// Notes what a wheel, pedals or a stick did.
+fn Input.feel_gear(mut me: Input, event: window.Event) {
+    match event {
+        .Gear { gear, kind, name, axes } => {
+            me.gears.here.retain({ (one: Gear) -> bool => one.number != gear })
+            let count = std.num.min(axes, MOST_AXES)
+            if name == FOR_TESTS { me.gears.here.push(Gear { number: gear, kind, name: name.clone(), axes: Vec.filled(count.to_u64(), Axis {}), reaches: [Reach { lever: me.gears.levers[i].name.clone(), axis: i.to_u32() } for i in 0..me.gears.levers.len()] }); return }
+            me.gears.here.push(Gear { number: gear, kind, name: name.clone(), axes: Vec.filled(count.to_u64(), Axis {}), reaches: usual_reaches(kind, name, count) })
+        }
+        .GearGone(gear) => me.gears.here.retain({ (one: Gear) -> bool => one.number != gear })
+        .Axis { gear, axis, value, rests } => {
+            for i in 0..me.gears.here.len() {
+                let at = axis.to_u64()
+                if me.gears.here[i].number != gear || at >= me.gears.here[i].axes.len() { continue }
+                me.gears.here[i].axes[at] = Axis { value, rest: if rests { value } else { me.gears.here[i].axes[at].rest }, known: true }
+                me.gears.take_up(i, axis, rests)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A throttle follows its axis from the first movement on. Until somebody touches the lever it also goes where the axis stands.
+fn Gears.take_up(mut me: Gears, number: u64, axis: u32, rests: bool) {
+    for i in 0..me.levers.len() {
+        if me.levers[i].rest != .Stays || rests && me.levers[i].touched { continue }
+        for k in 0..me.here[number].reaches.len() {
+            if me.here[number].reaches[k].axis != axis || me.here[number].reaches[k].lever != me.levers[i].name { continue }
+            me.levers[i].at = me.here[number].reaches[k].pull(me.here[number].axes[axis.to_u64()], .Stays)
+            if !rests { me.levers[i].touched = true }
+        }
+    }
+}
+
+/// The place of an axis that pulls a lever so far.
+fn Lever.axis(me: Lever, much: f32) -> f32 { match me.rest { .Middle => much, .End => much * 2.0 - 1.0, .Stays => 1.0 - much * 2.0 } }
+
+/// What the window tells when somebody pulls a lever of the game so far with a wheel, a pedal or a throttle: the events for a test. None for a name that no `app.lever` has.
+pub fn App.pulled(app: App, name: str, much: f32) -> Vec<window.Event> {
+    let events: Vec<window.Event> = []
+    let levers = app.input.gears.levers.clone()
+    if !app.input.gears.here.any(|one| one.number == NUMBER_FOR_TESTS) {
+        events.push(.Gear { gear: NUMBER_FOR_TESTS, kind: .Other, name: FOR_TESTS, axes: levers.len().to_u32() })
+        for i in 0..levers.len() { events.push(.Axis { gear: NUMBER_FOR_TESTS, axis: i.to_u32(), value: levers[i].axis(levers[i].at), rests: true }) }
+    }
+    for i in 0..levers.len() { if levers[i].name == name { events.push(.Axis { gear: NUMBER_FOR_TESTS, axis: i.to_u32(), value: levers[i].axis(much), rests: false }); return events } }
+    []
+}
+
+/// The player pulls a lever so far for so long with a wheel, a pedal or a throttle: `trial.pull("steer", -0.5, 2.0)`. Then all but a throttle goes back. A name that no `app.lever` has ends the test.
+pub fn Trial.pull<G: Game>(mut me: Trial<G>, name: str, much: f32, seconds: f64) needs { engine.Os } {
+    let events = me.app.pulled(name, much)
+    assert events.len() > 0
+    me.turn(events)
+    me.wait(seconds - 1.0 / 60.0)
+    if me.app.goes_back(name) { me.turn(me.app.pulled(name, 0.0)) }
+}
+
+/// Whether a lever goes back by itself. A throttle stays.
+pub fn App.goes_back(app: App, name: str) -> bool { app.input.gears.levers.any(|one| one.name == name && one.rest != .Stays) }
+
+/// The names of the levers of the game.
+pub fn App.lever_names(app: App) -> Vec<str> { [one.name.clone() for one in app.input.gears.levers] }
