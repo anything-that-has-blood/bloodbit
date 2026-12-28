@@ -63,6 +63,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - A flat camera shows the fine triangles of near things, and the shadows of the sun reach the edge of its picture.
 - `app.texture` during a game does not show an older picture. `Scene.fall` works for skeletons from Rigify.
 - A `uniform sampler2D` in a shader of a game can have a name that the engine also uses, such as `light`.
+- A computer without a graphics card paints a picture with many small things faster: **forest** needs about half the time.
 - A light that is no number stays in its own pixel. A subtitle on a narrow phone stands above the stick.
 - `tools/bit` goes on with the tape of a game that has cases in the sandbox, and a tape knows when the window changed its size.
 

@@ -80,6 +80,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_probes[8];
     // How many rows of copies lie before those of the last picture.
     uvec4 engine_half;
+    // What rough facets give back, for `engine_returned`. It is there only with `engine_moment.y`.
+    vec4 engine_furnace[81];
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;

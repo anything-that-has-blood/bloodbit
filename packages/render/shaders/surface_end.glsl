@@ -211,27 +211,12 @@ void engine_toon() {
     SPECULAR_LIGHT += light * (1.0 - ROUGHNESS) * smoothstep(size, size + fwidth(spot) * 1.5 + 0.0005, spot) * step(0.0001, lit) * mix(vec3(0.2), ALBEDO, METALLIC);
 }
 
-// Integral of engine_mirrors and its Schlick grazing term over the hemisphere.
-// Rows step through roughness, columns through sqrt(N.V), both in eighths.
-const vec2 engine_furnace[81] = vec2[81](
-    vec2(1.00000, 1.00000), vec2(1.00000, 0.92428), vec2(1.00000, 0.72420), vec2(1.00000, 0.46872), vec2(1.00000, 0.23730), vec2(1.00000, 0.08403), vec2(1.00000, 0.01603), vec2(1.00000, 0.00071), vec2(1.00000, 0.00000),
-    vec2(1.00000, 0.78073), vec2(0.88704, 0.71526), vec2(0.96303, 0.66378), vec2(0.99207, 0.45501), vec2(0.99747, 0.23466), vec2(0.99893, 0.08408), vec2(0.99946, 0.01629), vec2(0.99972, 0.00076), vec2(1.00000, 0.00000),
-    vec2(1.00000, 0.50974), vec2(0.94281, 0.48723), vec2(0.88599, 0.43163), vec2(0.91822, 0.34240), vec2(0.96184, 0.20354), vec2(0.98254, 0.08090), vec2(0.99053, 0.01770), vec2(0.99401, 0.00115), vec2(0.99578, 0.00000),
-    vec2(1.00000, 0.31377), vec2(0.96490, 0.30096), vec2(0.91151, 0.26382), vec2(0.87681, 0.20770), vec2(0.88830, 0.13662), vec2(0.92182, 0.06477), vec2(0.94943, 0.01797), vec2(0.96619, 0.00188), vec2(0.97560, 0.00001),
-    vec2(1.00000, 0.19258), vec2(0.97003, 0.18329), vec2(0.92314, 0.15787), vec2(0.86877, 0.12172), vec2(0.84020, 0.08083), vec2(0.84328, 0.04223), vec2(0.86632, 0.01455), vec2(0.89338, 0.00228), vec2(0.91581, 0.00003),
-    vec2(1.00000, 0.12250), vec2(0.96749, 0.11505), vec2(0.91317, 0.09644), vec2(0.84998, 0.07220), vec2(0.79936, 0.04705), vec2(0.76968, 0.02518), vec2(0.76308, 0.00975), vec2(0.77449, 0.00202), vec2(0.79560, 0.00004),
-    vec2(1.00000, 0.08286), vec2(0.96031, 0.07630), vec2(0.88908, 0.06167), vec2(0.81299, 0.04437), vec2(0.74446, 0.02795), vec2(0.68985, 0.01478), vec2(0.65227, 0.00597), vec2(0.63197, 0.00144), vec2(0.62689, 0.00005),
-    vec2(1.00000, 0.06033), vec2(0.94983, 0.05403), vec2(0.85816, 0.04166), vec2(0.76305, 0.02850), vec2(0.67491, 0.01714), vec2(0.59916, 0.00878), vec2(0.53716, 0.00355), vec2(0.48852, 0.00092), vec2(0.45207, 0.00004),
-    vec2(1.00000, 0.04727), vec2(0.93685, 0.04082), vec2(0.82305, 0.02969), vec2(0.70564, 0.01912), vec2(0.59764, 0.01088), vec2(0.50400, 0.00533), vec2(0.42532, 0.00211), vec2(0.36027, 0.00056), vec2(0.30685, 0.00003)
-);
-const float engine_average[9] = float[9](1.000000, 0.999052, 0.987263, 0.951509, 0.882343, 0.780220, 0.656070, 0.527055, 0.408853);
-
 vec2 engine_returned(float roughness, float cosine) {
     vec2 grid = clamp(vec2(sqrt(max(cosine, 0.0)), roughness), 0.0, 1.0) * 8.0;
     ivec2 cell = min(ivec2(grid), ivec2(7));
     vec2 f = grid - vec2(cell);
     int at = 9 * cell.y + cell.x;
-    return mix(mix(engine_furnace[at], engine_furnace[at+1], f.x), mix(engine_furnace[at+9], engine_furnace[at+10], f.x), f.y);
+    return mix(mix(engine_furnace[at].xy, engine_furnace[at+1].xy, f.x), mix(engine_furnace[at+9].xy, engine_furnace[at+10].xy, f.x), f.y);
 }
 
 // Sum repeated reflections between facets. The remaining energy may reach the diffuse base.
@@ -239,7 +224,7 @@ vec3 engine_facets(vec3 base, float roughness, float cosine, out vec3 extra, out
     vec2 reflected = engine_returned(roughness, cosine);
     float r = clamp(roughness, 0.0, 1.0) * 8.0;
     int i = min(int(r), 7);
-    float average = mix(engine_average[i], engine_average[i+1], r - float(i));
+    float average = mix(engine_furnace[i].z, engine_furnace[i+1].z, r - float(i));
     vec3 fresnel = base + (1.0 - base) / 21.0;
     missing = 1.0 - average;
     extra = (1.0 - reflected.x) * fresnel * fresnel * average / (1.0 - fresnel * missing);
