@@ -27,6 +27,9 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     vec4 screen_kernel;
 };
 
+// The motion of a pixel that nobody knows: as from outside the picture. The number in `surface_end.glsl` is the same.
+#define ENGINE_UNSEEN 64.0
+
 #ifdef LARGE
 #define picture_size screen_size.zw
 #else

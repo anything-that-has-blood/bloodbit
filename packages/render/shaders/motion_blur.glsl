@@ -5,7 +5,14 @@ layout(set = 0, binding = 1) uniform texture2D motions;
 layout(set = 0, binding = 2) uniform sampler smooth_sampler;
 layout(location = 0) out vec4 painted;
 
-vec2 pixels_at(vec2 at) { return textureLod(sampler2D(motions, smooth_sampler), at, 0.0).rg * picture_size * screen_tone.z; }
+vec2 pixels_at(vec2 at) {
+    vec2 way = textureLod(sampler2D(motions, smooth_sampler), at, 0.0).rg;
+    if (max(abs(way.x), abs(way.y)) > 0.25) {
+        way = texelFetch(motions, clamp(ivec2(at * screen_size.xy), ivec2(0), ivec2(screen_size.xy) - 1), 0).rg;
+        if (way.x > 0.5 * ENGINE_UNSEEN) way = vec2(0.0);
+    }
+    return way * picture_size * screen_tone.z;
+}
 
 void main() {
     vec2 at = gl_FragCoord.xy / picture_size;

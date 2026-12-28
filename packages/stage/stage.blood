@@ -8,8 +8,12 @@ pub struct Thing {
     pub mesh: u32
     pub material: u32
     pub instances: Vec<f32> = []
-    /// How far each copy went since the last picture, three numbers for each, for motion that does not trust their order. Empty: the copy with the same number is the same one.
+    /// How far each copy went since the last picture, three numbers for each. Empty: only the order of `steady` copies tells it.
     pub went: Vec<f32> = []
+    /// The copy with the same number is the same one as in the last picture, so its way is known.
+    pub steady: bool = false
+    /// The copies of the version before this one, when they are not steady.
+    before: Vec<f32> = []
     pub shown: bool = true
     pub shadow: bool = true
     /// False for small or many things that rays need not find: then the tree of the rays need not be built again when they change.
@@ -457,7 +461,7 @@ pub fn Stage.still(mut me: Stage, move mesh: Mesh, material: u32) -> u32 {
     let instances: Vec<f32> = []
     push_instance(mut instances, geo.Transform.IDENTITY, geo.Colour.WHITE, geo.Vec4 {})
     let made = me.mesh(move mesh)
-    me.thing(Thing { mesh: made, material, instances })
+    me.thing(Thing { mesh: made, material, instances, steady: true })
 }
 
 /// Takes a thing away together with its mesh.
@@ -505,8 +509,7 @@ pub fn Stage.show(mut me: Stage, thing: u32, shown: bool) { me.things[thing.to_u
 pub fn Stage.set_instances(mut me: Stage, thing: u32, move instances: Vec<f32>) {
     let at = thing.to_u64()
     if me.things[at].instances.len() == 0 && instances.len() == 0 { return }
-    me.things[at].instances = move instances
-    me.all_copies_changed(thing)
+    me.trade_instances(thing, mut instances)
 }
 
 /// Something else than single copies changed.
@@ -576,8 +579,59 @@ fn Stage.all_or_some(mut me: Stage, thing: u32, copies: [u32], count: u64) {
 
 /// Like `set_instances`, and gives the old numbers back, so that their memory is used again.
 pub fn Stage.trade_instances(mut me: Stage, thing: u32, mut instances: Vec<f32>) {
-    std.mem.swap(mut me.things[thing.to_u64()].instances, mut instances)
+    let at = thing.to_u64()
+    std.mem.swap(mut me.things[at].instances, mut instances)
+    if !me.things[at].steady { std.mem.swap(mut me.things[at].before, mut instances) }
     me.all_copies_changed(thing)
+}
+
+/// Where each copy was on the picture that showed the version `seen`. A copy that is not steady, did not tell its way and stands at a new place gets zeros: nobody knows which one it was.
+pub fn Thing.earlier(thing: Thing, seen: u32) -> Vec<f32> {
+    let rows = thing.instances.clone()
+    let count = rows.len() / INSTANCE
+    if thing.went.len() == count * 3 {
+        for i in 0..count { for k in 0..3u64 { rows[i * INSTANCE + k * 4 + 3] -= thing.went[i * 3 + k] } }
+        return rows
+    }
+    let known = if seen + 1 == thing.version { stood(thing.before, thing.instances) } else { Vec.filled(count, false) }
+    for i in 0..count { if !known[i] { for k in 0..12u64 { rows[i * INSTANCE + k] = 0.0 } } }
+    rows
+}
+
+fn same_place(a: [f32], i: u64, b: [f32], k: u64) -> bool {
+    for n in 0..12u64 { if a[i * INSTANCE + n] != b[k * INSTANCE + n] { return false } }
+    true
+}
+
+@overflow(wrap) fn mixed_place(rows: [f32], i: u64) -> u64 {
+    let sum: u64 = 14695981039346656037
+    for n in 0..12u64 { sum = (sum ^ std.f32.to_bits(rows[i * INSTANCE + n]).to_u64()) * 1099511628211 }
+    sum ^ (sum >> 29)
+}
+
+/// For each copy whether one stood at its very place before, whatever its number was.
+fn stood(before: [f32], now: [f32]) -> Vec<bool> {
+    let (old, count) = (before.len() / INSTANCE, now.len() / INSTANCE)
+    let found: Vec<bool> = [i < old && same_place(now, i, before, i) for i in 0..count]
+    if !found.contains(false) || old == 0 { return found }
+    let room: u64 = 16
+    while room < old * 2 { room *= 2 }
+    let table: Vec<u32> = Vec.filled(room, 0)
+    for i in 0..old {
+        if i < count && found[i] { continue }
+        let at = mixed_place(before, i) % room
+        while table[at] != 0 { at = (at + 1) % room }
+        table[at] = i.to_u32() + 1
+    }
+    for i in 0..count {
+        if found[i] { continue }
+        let at = mixed_place(now, i) % room
+        while table[at] != 0 && !found[i] {
+            found[i] = same_place(now, i, before, table[at].to_u64() - 1)
+            at = (at + 1) % room
+        }
+    }
+    found
 }
 
 /// Says how far each copy went since the last picture, and gives the old numbers back.

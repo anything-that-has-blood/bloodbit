@@ -119,6 +119,7 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 
 - Thin lines that move, or that are much thinner than a pixel of the small picture, can get gaps or flicker a little.
 - A moving picture is softer than a still one, and then often only a little better than `.Sharpened`. Things that a look moves in `vertex()` by the clock have no motion of their own, and glass and smoke have none at all: they gather fewer pictures.
+- The copies of a `Sheet` have a motion when their stamp is `steady` or when they tell their way (`went`), see [api.md](api.md#menus). Of the others the renderer knows only those that stand still: it looks for a copy at the very same place in the picture before (0.6 ms for 10,000 that move). A copy whose way nobody knows takes nothing from old pictures: no ghosts, but rough edges.
 - In a browser the pictures on things are less sharp than on Vulkan, because WebGPU cannot shift their levels.
 - `tools/bit` paints 40 pictures of the same moment before a look, so the look shows a still picture.
 

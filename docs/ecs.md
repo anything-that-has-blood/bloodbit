@@ -46,6 +46,7 @@ impl bloodbit.Crowd<Fish.Part> for Sea {
 
 `draw` writes the numbers of each copy straight into the memory that goes to the card. One part makes one draw call for each stamp.
 Clear materials are sorted by part, not by entity.
+When entities rarely go, give the stamp `steady: true`: then `.Gathered` and motion blur know how each copy moves. When many go and come, tell it with `went`, because the last entity of a part takes the place of one that went.
 
 ## How it works
 

@@ -1,5 +1,6 @@
 
 #ifdef IN_VERTEX
+#define ENGINE_UNSEEN 64.0
 layout(location = 0) in vec3 given_place;
 layout(location = 1) in vec3 given_normal;
 layout(location = 2) in vec4 given_colour;
@@ -75,6 +76,7 @@ void main() {
 #ifdef MOTION
     seen_now = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
     if (POSITION.w != 0.0) seen_before = seen_now = vec4(0.0, 0.0, 0.0, 1.0);
+    else if (old_model[0] == vec4(0.0) && old_model[1] == vec4(0.0) && old_model[2] == vec4(0.0)) seen_before = vec4(seen_now.xy - 2.0 * ENGINE_UNSEEN * seen_now.w, seen_now.zw);
 #endif
     gl_Position.y = -gl_Position.y;
 }

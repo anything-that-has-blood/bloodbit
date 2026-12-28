@@ -16,6 +16,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Pack a finished game again.** On new cards of Intel with Linux (Mesa) blending gave black and white spots, and on Wayland a game could stop while nobody saw its window.
 - **Bring these models again** with `tools/bit add`: clips with `--onto` from recordings that rest with the legs apart (crossed legs, a walk above the ground), models with scaled nodes (levels of detail too early or too late), and GLB files whose pictures were dark.
 - **The key F12** belongs to [problems](problems.md) now: the game does not hear it unless `BLOODBIT_PROBLEMS=0`.
+- **A crowd that moves** in a `Sheet` and keeps the number of each copy needs `steady: true` in its stamp. Before, the engine took each order as steady, and one that changed left ghosts with `.Gathered` (the setting "Middle"). Without it there are no ghosts, but rough edges in motion.
 - **`Scene.shake`** moves a flat camera by a part of what it sees, and does not turn it any more.
 - **A shader that reads `MODEL_MATRIX`** in `fragment()` or `light()` gets a message. It read a random number before.
 - **A shader made after the start** is not in a page. Name it with `app.scene.shader_later(text)` in `start`; `tools/bit GAME check shaders` finds it.
@@ -25,7 +26,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
 - **Light**: `scene.indirect`, `scene.hybrid`, `scene.diffuse_rays`, `scene.irradiance_cache`, `scene.probes`, the package `lightmap`, a bounce of a flashlight, area lights, caustics, path traced fog, analytic solids, `scene.multiple_scattering`, lens glare, `Fog.beams`, fur. [api.md](api.md) has each one with its example.
-- **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).
+- **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. Stamps that come and go tell their way (`went`) for smooth edges with `.Gathered`. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).
 - **Materials**: `Scene.text_of`, `shader_of`, `set_shader`, `texts_of`, `give_like`, `material_of` and `numbers_of` read the look of a thing and make another one from it.
 - **Particles**: `Particles.upright` and `near`; pictures of a sheet go over softly.
 - **Figures**: `scene.prowl` lets animals walk without a clip, and `share` mixes it with one; `scene.trod`, `scene.keys`, `scene.bones`. `scene.plant` holds a foot that stands, `scene.play` fades softly at both ends. `scene.drape` swings a coat as one cloth, with `around` and `ground`. `Scene.fall` takes a `blast`.
