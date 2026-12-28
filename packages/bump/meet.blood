@@ -95,18 +95,28 @@ fn Space.join_pairs(mut space: Space, stirred: Stirred, move new: Vec<Beside>) {
 /// It has a weight, so that `step` moves it.
 fn Space.falls(space: Space, mover: u32) -> bool { space.movers[mover.to_u64()].light > 0.0 }
 
+/// How far each quick body can come in the next step, by its way and by its turn, and the most of all. 0 for all others.
+struct Rushes { of: Vec<f32>, most: f32 = 0.0 }
+
+fn Space.rushes(space: Space, seconds: f32) -> Rushes {
+    let rushes = Rushes { of: [if mover.quick && !mover.asleep { (mover.motion.speed.length() + mover.motion.spin.length() * mover.long) * seconds } else { 0.0 } for mover in space.movers] }
+    for one in rushes.of { rushes.most = more(rushes.most, one) }
+    rushes
+}
+
 /// The contacts of the step before that must be found again, sorted by their names.
 struct Before { contacts: Vec<Contact> = [], keys: Vec<Key> = [] }
 
-fn Space.find_contacts(mut space: Space) {
+fn Space.find_contacts(mut space: Space, seconds: f32) {
     space.find_pairs()
     let before = space.keep_resting()
     let resting = space.contacts.len()
     let tied = space.tied()
+    let rushes = space.rushes(seconds)
     let all = std.mem.take(mut space.contacts)
     all.reserve(before.contacts.len() + 16)
     let parts: Vec<u32> = []
-    for i in 1..space.movers.len() { if space.moves(i) { space.meet_around(i, tied, mut parts, mut all) } }
+    for i in 1..space.movers.len() { if space.moves(i) { space.meet_around(i, tied, rushes, mut parts, mut all) } }
     for i in resting..all.len() { all[i].recall(before, space.movers) }
     space.contacts = move all
     space.name_contacts(resting)
@@ -142,21 +152,35 @@ fn Space.keep_resting(mut space: Space) -> Before {
 
 const AWAKE: u32 = 0x8000_0000
 
-/// All contacts of a body that moves; those with another one that moves come only once.
-fn Space.meet_around(space: Space, i: u64, tied: Vec<u64>, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+/// All contacts of a body that moves; those with another one that moves come only once. A quick one looks farther than the pairs go.
+fn Space.meet_around(space: Space, i: u64, tied: Vec<u64>, rushes: Rushes, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+    if !space.movers[i].quick {
+        for at in space.starts[i].to_u64()..space.starts[i + 1].to_u64() { space.meet_near(i, space.pairs[at].item, tied, rushes, mut parts, mut new) }
+        return
+    }
+    let (low, high) = space.rooms[space.movers[i].held.to_u64()]
+    let wide = SOON + rushes.of[i] + rushes.most
+    let room = geo.vec3(wide, wide, wide)
+    let around: Vec<u32> = []
+    space.tree.near(low.back(room), high.add(room), { item => around.push(item) })
+    std.slice.sort_u32(mut around)
+    for item in around { if item != space.movers[i].held { space.meet_near(i, item, tied, rushes, mut parts, mut new) } }
+}
+
+@inline(always)
+fn Space.meet_near(space: Space, i: u64, item: u32, tied: Vec<u64>, rushes: Rushes, mut parts: Vec<u32>, mut new: Vec<Contact>) {
     let mover = space.movers[i].held
     let held = space.held[mover.to_u64()]
     let (low, high) = space.rooms[mover.to_u64()]
-    let room = geo.vec3(SOON, SOON, SOON)
-    for at in space.starts[i].to_u64()..space.starts[i + 1].to_u64() {
-        let item = space.pairs[at].item
-        let (other_low, other_high) = space.rooms[item.to_u64()]
-        if !low.under(other_high.add(room)) || !other_low.back(room).under(high) { continue }
-        let other = space.held[item.to_u64()].mover
-        if other.to_u64() < i && space.moves(other.to_u64()) { continue }
-        if (held.layer & space.held[item.to_u64()].meets) == 0 || (space.held[item.to_u64()].layer & held.meets) == 0 || holds_two(tied, i.to_u32(), other) { continue }
-        space.meet(std.num.min(item, mover), std.num.max(item, mover), mut parts, mut new)
-    }
+    let other = space.held[item.to_u64()].mover
+    let soon = SOON + rushes.of[i] + rushes.of[other.to_u64()]
+    let room = geo.vec3(soon, soon, soon)
+    let (other_low, other_high) = space.rooms[item.to_u64()]
+    if !low.under(other_high.add(room)) || !other_low.back(room).under(high) { return }
+    let second = space.movers[other.to_u64()]
+    if space.moves(other.to_u64()) && (if space.movers[i].quick == second.quick { other.to_u64() < i } else { second.quick }) { return }
+    if (held.layer & space.held[item.to_u64()].meets) == 0 || (space.held[item.to_u64()].layer & held.meets) == 0 || holds_two(tied, i.to_u32(), other) { return }
+    space.meet(std.num.min(item, mover), std.num.max(item, mover), soon, mut parts, mut new)
 }
 
 /// Sorts the names of the contacts from this one on in between those that rest.
@@ -217,33 +241,33 @@ fn sideways(normal: geo.Vec3) -> (geo.Vec3, geo.Vec3) {
 }
 
 /// Adds a contact for each two parts of two bodies that are near.
-fn Space.meet(space: Space, first: u32, last: u32, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+fn Space.meet(space: Space, first: u32, last: u32, soon: f32, mut parts: Vec<u32>, mut new: Vec<Contact>) {
     let one = space.held[first.to_u64()]
     let other = space.held[last.to_u64()]
     let blank = Contact { pair: (first.to_u64() << 32) | last.to_u64(), piece: 0, one: one.mover, other: other.mover, grip: std.f32.sqrt(one.grip * other.grip), bounce: std.f32.max(one.bounce, other.bounce) }
     let a = one.shape.core(one.at.sub(other.at), one.turn)
     let b = other.shape.core(geo.Vec3.ZERO, other.turn)
     if a is .Some(core_a) {
-        if b is .Some(core_b) { if press(core_a, core_b, space.solids) is .Some(found) { space.note(blank, found, other.at, mut new) }; return }
-        space.meet_parts(blank, core_a, other, false, 0, mut parts, mut new)
+        if b is .Some(core_b) { if press(core_a, core_b, space.solids, soon) is .Some(found) { space.note(blank, found, other.at, mut new) }; return }
+        space.meet_parts(blank, core_a, other, false, 0, soon, mut parts, mut new)
         return
     }
-    if b is .Some(core_b) { space.meet_parts(blank, core_b.moved(other.at.sub(one.at)), one, true, 0, mut parts, mut new); return }
+    if b is .Some(core_b) { space.meet_parts(blank, core_b.moved(other.at.sub(one.at)), one, true, 0, soon, mut parts, mut new); return }
     let group_one = one.shape is .Group { .. }
     if !group_one && !(other.shape is .Group { .. }) { return }
     let asks = if group_one { one } else { other }
     let hears = if group_one { other } else { one }
     let index = asks.shape.many() ?? return
-    for k in 0..space.solids[index].cores.len() { space.meet_parts(blank, space.solids[index].cores[k].turned(asks.turn).moved(asks.at.sub(hears.at)), hears, !group_one, k, mut parts, mut new) }
+    for k in 0..space.solids[index].cores.len() { space.meet_parts(blank, space.solids[index].cores[k].turned(asks.turn).moved(asks.at.sub(hears.at)), hears, !group_one, k, soon, mut parts, mut new) }
 }
 
 /// `core` counts from the place of `held`, whose parts it meets. `turned` when `core` is of the second body of the contact.
-fn Space.meet_parts(space: Space, blank: Contact, core: Core, held: Held, turned: bool, k: u64, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+fn Space.meet_parts(space: Space, blank: Contact, core: Core, held: Held, turned: bool, k: u64, soon: f32, mut parts: Vec<u32>, mut new: Vec<Contact>) {
     let index = held.shape.many() ?? return
     let solid = space.solids[index]
     let here = core.turned(held.turn.inverse())
     let (middle, half) = here.room(space.solids)
-    let room = half.add(geo.vec3(SOON, SOON, SOON))
+    let room = half.add(geo.vec3(soon, soon, soon))
     parts.clear()
     solid.near(middle.sub(room), middle.add(room), { item => parts.push(item) })
     std.slice.sort_u32(mut parts)
@@ -253,7 +277,7 @@ fn Space.meet_parts(space: Space, blank: Contact, core: Core, held: Held, turned
     for flat in [true, false] {
         for item in parts {
             let part = solid.part(item)
-            let found = press(here, part, space.solids, up) ?? continue
+            let found = press(here, part, space.solids, soon, up) ?? continue
             if triangles {
                 let face = part.x.cross(part.y).normalized()
                 if (std.f32.abs(face.dot(found.normal)) > 0.9999) != flat { continue }
