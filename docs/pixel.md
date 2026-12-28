@@ -60,6 +60,7 @@ screen.over()                                                             // fro
 screen.whole = false                                                      // always fills the window; else a small rim stays where that makes all pixels equal and sharp
 screen.show(mut app)                                                      // the last call of a turn; `pixel.sheet(320, 180)` is a picture without a window
 
+screen.seen(at)                                                           // the colour there; a game whose rules ask it calls `screen.asks()` in `start`, because bots do not paint otherwise
 screen.mouse(app)                                                         // the place of the world below the mouse or the finger
 let dust = pixel.Dust {}                                                  // `burst`, `turn` and `paint`: sparks, smoke, crumbs
 let hop = app.sounds.make(pixel.blip(300.0, 700.0, 0.12))                 // a short sound: from, to, seconds, wave, volume
@@ -235,6 +236,7 @@ game plays: `app.sounds.live(numbers)` in each turn, with as many numbers as `ap
 - A light first finds how far each of its rays comes, and then a pixel only looks at its own ray. So many walls cost little.
 - Soft light is made of radiance cascades, in the form that Freeman, Sannikov and Margel wrote about in 2025 ([arXiv 2505.02041](https://arxiv.org/abs/2505.02041)). Long rays are
   put together from short ones, and the light comes back from far to near: far away many ways and few places, near few ways and many places. No ray looks for a wall.
+- Nobody looks at the game of a bot, so there `pixel` paints nothing (`screen.blind` is true, from `app.unseen`). On an AMD Ryzen 7 5700X with other work beside it, `tools/bit cave bots 1000` plays 20,600 turns in a second in place of 660, and `fast bots 1000` plays 165,000 in place of 3,700 to 4,400. `tools/bit cave same` compares the game with and without its pictures. `retro` still paints its own `Canvas` and `Screen` then.
 - The processor paints, and the card gets one small picture for each frame. The scene of `bloodbit` stays there: models and pixels can be in one game.
 - The same input gives the same state, so `tools/bit`, tapes and `bloodbit.trial` work as in other games.
 

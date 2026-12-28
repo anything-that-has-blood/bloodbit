@@ -331,6 +331,7 @@ the shortest that wins: `load bots-won`, 26.1 s
 - A goal tells them more: `told.goal(me.found == COINS, (COINS - me.found).to_f32())` in `promises`, with how much is missing. The first half of the sessions plays by chance alone and shows
   how hard the game is for somebody who does not know it. When nobody won, the other half goes on from the best moments. `load bots-near` is the best one when still nobody won: look there for a gate
   that never opens. It is no proof that nobody can win.
+- Nobody looks at their pictures: `app.unseen` is true, and `pixel` paints nothing. A game that paints by itself can ask it too, but its rules must not. The step `same` plays the input once in this way and once with all pictures, so it finds rules that depend on a picture.
 - `load bots-still` is a session in which the scene stopped to move for 10 s.
 - `expect bots.won = 1` and `expect bots.faults = 0` after `bots` are limits in a test, see [`examples/coins/test.txt`](../examples/coins/test.txt).
 - They play up to 60 s of your time. The same seed gives the same sessions when that is enough for all. For a large game use `tools/bit GAME fast bots 100 for 20`.
