@@ -1,0 +1,144 @@
+/// The figure from a file on the bodies of a fight: the bodies move its bones, or its clips say where the bodies are.
+namespace fray
+
+/// The bones that go on where each limb ends, so that its way is known.
+const NEXT: [str; 14] = ["", "", "", "lower_arm.r", "hand.r", "middle1.r", "lower_arm.l", "hand.l", "lower_leg.r", "foot.r", "", "lower_leg.l", "foot.l", ""]
+const FINGERS: [str; 5] = ["thumb", "index", "middle", "ring", "little"]
+
+pub struct Suit {
+    pub node: bloodbit.Node
+    pub sword: bloodbit.Node
+    pub shield: bloodbit.Node
+    bones: Vec<bloodbit.Node> = []
+    /// For each limb: the turn of its bone seen from its body, when it stands as the file has it.
+    rests: Vec<geo.Quat> = []
+    /// Where the hips of the file are, and bones between two limbs with the limb below them and above them.
+    hips: geo.Vec3 = geo.Vec3.ZERO
+    between: Vec<(bloodbit.Node, geo.Quat, u64, u64)> = []
+    fingers: Vec<(bloodbit.Node, geo.Quat)> = []
+    /// Limbs that came off, with the node that shows them.
+    pieces: Vec<(u64, bloodbit.Node)> = []
+    off: [bool; 14] = [false; 14]
+}
+
+/// Reads `teal.model` or `rust.model` with its shield and the wood from this folder.
+pub fn Suit.new(mut app: bloodbit.App, folder: str, team: u32) -> Suit {
+    let name = if team == 0 { "teal" } else { "rust" }
+    let node = app.model("$folder/$name.model")
+    let front = app.scene.material(picture: app.texture("$folder/shield-$name.png"), roughness: 0.78)
+    let wood = app.material("$folder/planks.material")
+    let sword = sword(mut app.scene)
+    let shield = shield(mut app.scene, front, wood)
+    let suit = Suit { node, sword, shield }
+    suit.measure(mut app.scene)
+    for one in [node, sword, shield] { app.scene.stainable(one) }
+    suit
+}
+
+fn Suit.measure(mut me: Suit, mut scene: bloodbit.Scene) {
+    let names = names()
+    for i in 0..LIMBS {
+        let bone = scene.find(me.node, names[i]) ?? return
+        let rest = geo.Quat.IDENTITY
+        if NEXT[i] != "" {
+            let end = scene.find(me.node, NEXT[i])
+            let to = if end is .Some(next) { scene.world_position(next) } else { scene.world_position(bone).add(rest_way(scene, bone)) }
+            rest = least_turn(geo.Vec3.DOWN, to.sub(scene.world_position(bone)).normalized())
+        }
+        me.bones.push(bone)
+        me.rests.push(rest.inverse().mul(scene.world_turn(bone)))
+    }
+    me.hips = scene.world_position(me.bones[HIPS])
+    for (name, over, below) in [("spine", HIPS, CHEST), ("spine1", HIPS, CHEST), ("spine2", HIPS, CHEST), ("neck", CHEST, HEAD)] {
+        if scene.find(me.node, name) is .Some(bone) { me.between.push((bone, scene.world_turn(bone), over, below)) }
+    }
+    for (side, hand, sign) in [("r", HAND_R, 1.0f32), ("l", FORE_L, -1.0)] {
+        let palm = scene.find(me.node, "hand.$side") ?? continue
+        let turn = scene.world_turn(me.bones[hand]).mul(me.rests[hand].inverse())
+        for finger in FINGERS { for k in 1..=3u32 {
+            let bone = scene.find(me.node, "$finger$k.$side") ?? continue
+            let bend = if finger == "thumb" { 0.35f32 } else if k == 1 { 1.25 } else { 1.45 }
+            let axis = if finger == "thumb" { geo.vec3(0.0, sign, -sign * 0.5).normalized() } else { geo.Vec3.FORWARD.scale(sign) }
+            turned_by(mut scene, bone, geo.Quat.turned(turn.apply(axis), bend))
+            me.fingers.push((bone, scene.turn(bone)))
+        } }
+        let _ = palm
+    }
+}
+
+fn rest_way(scene: bloodbit.Scene, bone: bloodbit.Node) -> geo.Vec3 { scene.world_position(bone).sub(scene.world_position(scene.parent(bone))) }
+
+fn turned_by(mut scene: bloodbit.Scene, node: bloodbit.Node, by: geo.Quat) { set_world_turn(mut scene, node, by.mul(scene.world_turn(node))) }
+
+fn set_world_turn(mut scene: bloodbit.Scene, node: bloodbit.Node, turn: geo.Quat) { scene.set_turn(node, scene.world_turn(scene.parent(node)).inverse().mul(turn).normalized()) }
+
+/// Closes the hands, over any clip.
+pub fn Suit.grip(me: Suit, mut scene: bloodbit.Scene) { for (bone, turn) in me.fingers { scene.set_turn(bone, turn) } }
+
+/// The bones go where these bodies are: the middle and the turn of each limb.
+pub fn Suit.wear(me: Suit, mut scene: bloodbit.Scene, ats: [geo.Vec3], turns: [geo.Quat]) {
+    if me.bones.is_empty() { return }
+    let all = limbs()
+    let hips = ats[HIPS].add(turns[HIPS].apply(me.hips.sub(all[HIPS].middle)))
+    scene.move_to(me.node, hips.with_y(0.0))
+    scene.move_to(me.bones[HIPS], scene.world(scene.parent(me.bones[HIPS])).inverse().apply(hips))
+    set_world_turn(mut scene, me.bones[HIPS], turns[HIPS].mul(me.rests[HIPS]))
+    for (bone, rest, over, below) in me.between { set_world_turn(mut scene, bone, turns[over].slerp(turns[below], 0.5).mul(rest)); if below == CHEST { set_world_turn(mut scene, me.bones[CHEST], turns[CHEST].mul(me.rests[CHEST])) } }
+    for i in 1..LIMBS { if !me.off[i] { set_world_turn(mut scene, me.bones[i], turns[i].mul(me.rests[i])) } }
+    for (limb, node) in me.pieces {
+        scene.move_to(node, ats[limb].add(turns[limb].apply(all[limb].joint.sub(all[limb].middle))))
+        scene.set_turn(node, turns[limb].mul(me.rests[limb]))
+    }
+}
+
+/// The bone of a limb.
+pub fn Suit.bone(me: Suit, limb: u64) -> bloodbit.Node { if me.bones.is_empty() { me.node } else { me.bones[limb] } }
+
+/// Where the clip has the limb now: the middle of its body and its turn.
+pub fn Suit.body(me: Suit, scene: bloodbit.Scene, limb: u64) -> (geo.Vec3, geo.Quat) {
+    if me.bones.is_empty() { return (limbs()[limb].middle, geo.Quat.IDENTITY) }
+    let turn = scene.world_turn(me.bones[limb]).mul(me.rests[limb].inverse())
+    let one = limbs()[limb]
+    let from_ = if limb == HIPS { me.hips } else { one.joint }
+    (scene.world_position(me.bones[limb]).add(turn.apply(one.middle.sub(from_))), turn)
+}
+
+fn Suit.all_bones(me: Suit) -> Vec<bloodbit.Node> { let made = me.bones.clone(); for (bone, _, _, _) in me.between { made.push(bone) }; made }
+
+/// The turns of all bones now, each seen from the one over it.
+pub fn Suit.turns(me: Suit, scene: bloodbit.Scene) -> Vec<geo.Quat> { [scene.turn(bone) for bone in me.all_bones()] }
+
+pub fn Suit.set_turns(me: Suit, mut scene: bloodbit.Scene, turns: [geo.Quat]) { let bones = me.all_bones(); for i in 0..std.num.min(bones.len(), turns.len) { scene.set_turn(bones[i], turns[i]) } }
+
+/// Takes the pose back to a part of the way from the last turn to this one: there the blade touched something.
+pub fn Suit.go_back(me: Suit, mut scene: bloodbit.Scene, before: [geo.Quat], share: f32) {
+    let bones = me.all_bones()
+    for i in 0..std.num.min(bones.len(), before.len) { scene.set_turn(bones[i], before[i].slerp(scene.turn(bones[i]), share)) }
+}
+
+/// Takes a limb off, and blood shoots out of both wounds. The physics moves the piece from now on.
+pub fn Suit.sever(mut me: Suit, mut scene: bloodbit.Scene, mut gore: Gore, limb: u64) {
+    if me.bones.is_empty() || me.off[limb] { return }
+    let all = limbs()
+    let stump = me.bones[all[limb].over]
+    let bone = me.bones[limb]
+    let turn = scene.world_turn(bone).mul(me.rests[limb].inverse())
+    let way = turn.apply(all[limb].middle.sub(all[limb].joint)).normalized()
+    let at = scene.world_position(bone)
+    let back = scene.world_turn(stump).inverse()
+    gore.spurt(stump, back.apply(at.sub(scene.world_position(stump))), back.apply(way), if limb == HEAD { 1.0 } else { 0.75 })
+    let piece = scene.sever(me.node, names()[limb])
+    gore.spurt(piece, geo.Vec3.ZERO, scene.world_turn(piece).inverse().apply(way.neg()), 0.3)
+    me.pieces.push((limb, piece))
+    for i in 0..LIMBS { if i == limb || me.off[all[i].over] && all[i].over != HIPS { me.off[i] = true } }
+}
+
+/// The node that shows this limb now: the figure, or a piece of it.
+pub fn Suit.shows(me: Suit, limb: u64) -> bloodbit.Node {
+    let one = limb
+    while me.off[one] {
+        for (at, node) in me.pieces { if at == one { return node } }
+        one = limbs()[one].over
+    }
+    me.node
+}

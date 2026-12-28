@@ -1,0 +1,121 @@
+/// What a sword fight shows, however its fighters move: the two figures, the camera, bars, sounds, sparks, blood, shaking, rumble, and the end.
+namespace fray
+
+/// Tags of bodies: 100 for each side, then the limb or one of these.
+pub const SWORD: u64 = 20
+pub const SHIELD_TAG: u64 = 21
+
+@derive(Copy, Eq, std.Show) pub enum Deed { Clash, Block, Parry, Cut, Blow, Sever, Bash, Scrape, Thump, Step, Fall }
+/// `side` is who got it. `way` is how the thing that hit moved. `hard` goes from 0 for a touch to 1 for the hardest.
+@derive(Copy, std.Show) pub struct Event { pub deed: Deed, pub side: u32, pub limb: u64 = 0, pub at: geo.Vec3, pub way: geo.Vec3, pub hard: f32 }
+
+/// One fighter as the show must know it. `fast` is the speed of the tip of the blade.
+@derive(Copy) pub struct Seat { pub life: f32, pub breath: f32 = 1.0, pub bleeds: f32 = 0.0, pub middle: geo.Vec3, pub yaw: f32 = 0.0, pub fast: f32 = 0.0 }
+
+pub struct Show {
+    pub suits: Vec<Suit>
+    pub board: Board
+    pub noises: Noises
+    pub gore: Gore
+    pub view: bloodbit.Follow = bloodbit.Follow { lift: 0.2, turn: 0.45, nearest: 3.1, soft: 0.12 }
+    pub over: bool = false
+    pub won: bool = false
+    since: f32 = 0.0
+    slow: f32 = 0.0
+    dripped: f32 = 0.0
+    loud: [bool; 2] = [false, false]
+    open: [u64; 2] = [CHEST, CHEST]
+    pooled: [bool; 2] = [false, false]
+}
+
+pub fn Show.new(mut app: bloodbit.App, folder: str, title: str, breath: bool = false) -> Show {
+    app.hints(true, way: "Walk")
+    app.pause_menu(title: title.clone())
+    app.catch_mouse(true)
+    yard(mut app, folder)
+    app.scene.camera(at: .{ x: 2.0, y: 2.0, z: 5.0 }, to: .{ y: 1.0 }, angle: 48.0)
+    Show { suits: [Suit.new(mut app, folder, 0), Suit.new(mut app, folder, 1)], board: Board.new(mut app, breath), noises: Noises.new(mut app), gore: Gore.new(mut app) }
+}
+
+/// The node of a body with this tag.
+fn Show.node_of(me: Show, tag: u64) -> bloodbit.Node {
+    let suit = me.suits[tag / 100]
+    if tag % 100 == SWORD { suit.sword } else if tag % 100 == SHIELD_TAG { suit.shield } else { suit.shows(tag % 100) }
+}
+
+/// Makes one event seen, heard and felt.
+pub fn Show.tell(mut me: Show, mut app: bloodbit.App, event: Event) {
+    let hard = event.hard
+    let side = event.side.to_u64()
+    let own = event.side == 0
+    let from_ = me.suits[side].bone(CHEST)
+    match event.deed {
+        .Clash => { let _ = me.noises.ring.play(mut app, from: from_, volume: 0.25 + hard * 0.75); me.board.spark(mut app.scene, event.at, event.way.neg(), hard); jolt(mut app, hard * 0.4, 0.2, hard) }
+        .Block => { let _ = me.noises.knock.play(mut app, from: from_, volume: 0.3 + hard * 0.7); me.board.spark(mut app.scene, event.at, event.way.neg(), hard * 0.6); jolt(mut app, hard * 0.5, hard * 0.6, hard * 0.5) }
+        .Parry => { let _ = app.play(me.noises.parry, bloodbit.Playback { from: from_ }); me.board.spark(mut app.scene, event.at, event.way.neg(), 1.0); jolt(mut app, 0.5, 0.5, 1.0); me.slow = 0.25 }
+        .Cut => { let _ = me.noises.cut.play(mut app, from: from_, volume: 0.45 + hard * 0.55); me.slash(mut app, event); jolt(mut app, 0.15 + hard * 0.5, if own { 0.9 } else { 0.4 }, 0.6) }
+        .Blow => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.4 + hard * 0.6); me.board.dust(mut app.scene, event.at, hard); jolt(mut app, 0.1 + hard * 0.3, if own { 0.7 } else { 0.3 }, 0.3) }
+        .Bash => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.5 + hard * 0.5); me.board.dust(mut app.scene, event.at, hard); jolt(mut app, 0.2, 0.6, 0.3) }
+        .Sever => {
+            let _ = app.play(me.noises.sever, bloodbit.Playback { from: from_ })
+            me.suits[side].sever(mut app.scene, mut me.gore, event.limb)
+            me.slash(mut app, event)
+            jolt(mut app, 0.6, 1.0, 0.8)
+            me.slow = 0.55
+        }
+        .Scrape => { let _ = me.noises.scrape.play(mut app, from: from_, volume: 0.2 + hard * 0.5) }
+        .Thump => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.2 + hard * 0.5, pitch: 0.8); me.board.dust(mut app.scene, event.at, hard) }
+        .Step => { let _ = me.noises.step.play(mut app, from: from_, volume: 0.3); me.gore.tread(side * 2 + (if event.limb == FOOT_L { 1 } else { 0 }), event.at, event.way) }
+        .Fall => { let _ = app.play(me.noises.fall, bloodbit.Playback { from: from_ }) }
+    }
+}
+
+fn jolt(mut app: bloodbit.App, shake: f32, heavy: f32, light: f32) {
+    app.scene.shake(app.scene.eye, shake * 0.45)
+    app.rumble(heavy, light, 0.09 + shake * 0.16)
+}
+
+/// Blood flies the way of the blade, and it stays on the wound and on the blade.
+fn Show.slash(mut me: Show, mut app: bloodbit.App, event: Event) {
+    let side = event.side.to_u64()
+    let much = if event.deed == .Sever { 1.0 } else { event.hard }
+    me.gore.cut(mut app, event.at, event.way, much)
+    app.scene.stain(me.suits[side].shows(event.limb), event.at, 0.07 + much * 0.1)
+    app.scene.stain(me.suits[1 - side].sword, event.at, 0.06 + much * 0.12)
+    me.open[side] = if event.deed == .Sever { limbs()[event.limb].over } else { event.limb }
+}
+
+/// The rest of a turn, after the fight moved and its events were told. `space` has the bodies that blood falls on.
+pub fn Show.turn(mut me: Show, mut app: bloodbit.App, space: bump.Space, seats: [Seat; 2]) {
+    me.dripped += app.seconds
+    let drips = me.dripped > 0.05
+    if drips { me.dripped = 0.0 }
+    for i in 0..2 {
+        let seat = seats[i]
+        if seat.fast > 9.0 && !me.loud[i] { let _ = me.noises.whoosh.play(mut app, from: me.suits[i].sword, volume: geo.clamp(seat.fast / 26.0, 0.25, 0.9), pitch: 0.8 + seat.fast * 0.02) }
+        me.loud[i] = if me.loud[i] { seat.fast > 5.0 } else { seat.fast > 9.0 }
+        if drips && app.chance.single() < seat.bleeds * 0.28 { me.gore.drip(mut app, me.suits[i].body(app.scene, me.open[i]).0) }
+        if seat.life <= 0.0 && !me.pooled[i] && seat.middle.y < 0.45 { me.pooled[i] = true; me.gore.pool(mut app.chance, seat.middle, 0.95) }
+    }
+    me.gore.advance(mut app, space)
+    for k in 0..me.gore.splashes.len() { let one = me.gore.splashes[k]; app.scene.stain(me.node_of(one.tag), one.at, one.size) }
+    me.board.paint(mut app, seats[0].life, seats[1].life, seats[0].breath)
+    me.slow = std.f32.max(0.0, me.slow - app.seconds / std.f32.max(app.speed, 0.05))
+    app.speed = if me.slow > 0.0 { 0.3 } else { 1.0 }
+    me.view.turn += geo.angle_between(me.view.turn, seats[0].yaw + 0.42) * (1.0 - std.f32.exp(-app.seconds * 3.0))
+    me.view.frame(mut app, [seats[0].middle, seats[1].middle], 0.95)
+    if !me.over && (seats[0].life <= 0.0 || seats[1].life <= 0.0) { me.over = true; me.won = seats[0].life > 0.0 }
+    if me.over { me.finish(mut app) }
+    if app.clicked(me.board.again) { app.start_again() }
+}
+
+fn Show.finish(mut me: Show, mut app: bloodbit.App) {
+    let before = me.since
+    me.since += app.seconds
+    if before < 1.2 && me.since >= 1.2 {
+        let _ = app.play(if me.won { me.noises.won } else { me.noises.lost })
+        app.catch_mouse(false)
+        app.hints(false)
+        me.board.finish(mut app, me.won)
+    }
+}
