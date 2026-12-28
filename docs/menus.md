@@ -53,6 +53,7 @@ After `menu.icon("coin", "assets/coin.png")` the words `"12 [coin]"` show the pi
 `menu.icon_image` takes the picture from numbers.
 
 Styles inside a line: `"[b]bold[/] and [#fc4]gold[/]"`. The colour has one letter each for red, green and blue, as in CSS, and `[/]` ends the last style. Labels, buttons and hints know them.
+Bold letters are thicker and stand as far from each other as the others, so bold words are a little wider.
 `menu.spell(label, 12)` shows only the first 12 letters, and `menu.count_letters(label)` says how many there are, for words that come one by one.
 
 Latin, Greek, Cyrillic, Hebrew and Arabic letters are always there. Arabic letters are joined, and lines run from right to left where they must. For Chinese, Japanese or

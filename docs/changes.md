@@ -64,6 +64,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Repaired
 
+- Bold words (`"[b]...[/]"`) no longer touch, and lines break by their true width. They are a little wider, so look at narrow buttons and panels with bold words.
 - `app.pause_menu()` also pauses when a caught mouse gets away. A finger can press the buttons of `web/head.html`.
 - The end of a level takes away what `app.lay` showed. `Scene.stretch_to` does not bend the ways of particles.
 - A flat camera shows the fine triangles of near things, and the shadows of the sun reach the edge of its picture.
