@@ -31,6 +31,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [Kimodo](https://github.com/nv-tlabs/kimodo), its [model](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), [Qwen3 Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) and [the adapter between them](https://huggingface.co/ubaada/kimodo-qwen3-0.6b-adapter) | Apache 2.0, NVIDIA Open Model License for the model | makes movements for the `say` lines, fetched by `tools/models/models.sh get moves`. NVIDIA claims no rights in what it makes | not in this repository, in no game; clips made with it are in `examples/mime/mole.model` and `examples/keeper/keeper.model` |
 | [Kirin](https://github.com/briannlongzhao/kirin), its [model](https://huggingface.co/briannlongzhao/kirin) and [DistilBERT](https://huggingface.co/distilbert/distilbert-base-uncased) | MIT, Apache 2.0 | makes poses of animals for the `say` lines, fetched in the same way | not in this repository, in no game; two clips made with it are in `examples/prowl/fox.model` |
 | [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
+| [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.25/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
@@ -82,7 +83,7 @@ It applies to these works:
 - AMD FidelityFX Super Resolution 1: Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
 - three.js: Copyright © 2010-2025 three.js authors
 - NRI: Copyright (c) 2021, NVIDIA CORPORATION. All rights reserved.
-- Blood packages `image`, `svg`, `xml`, `color`: Copyright (c) 2026 Anomaly
+- Blood packages `image`, `svg`, `xml`, `color`, and the skill of Blood: Copyright (c) 2026 Anomaly
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

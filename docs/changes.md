@@ -12,6 +12,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `Scene.words` has `pixels`: how high a line is in its picture. The usual 64 is right for names over heads, and 400 keeps a title sharp.
 - How to make [a film of a game](film.md) with sharp frames, and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - Models from code: the package `build` has `bevelled` (cut or round edges, with a colour of their own), `uneven`, `softened`, `coloured`, `Solid.widths` for horns and tails, and `Clay`: balls, limbs, blocks and rings that melt into one skin. See [building.md](building.md#worn-edges) and [whittle](../examples/whittle/whittle.blood).
+- **[The skill of Blood](../.claude/skills/blood/SKILL.md)** comes with the engine, in the version that the engine uses: how to write the language, its errors and its traps, for agents. Add its line from `template/AGENTS.md` to the `AGENTS.md` of your game.
 - **[siege](../examples/siege/siege.blood)**, a first-person shooter against a million zombies: it shows what all threads, `scene.repaint` and shaders do together, under ray traced light from a late sun.
 - A game with cases in the sandbox goes on between two calls of `tools/bit`. Before, each call played its whole tape again, because the sandbox writes `judged.txt`.
 - `tools/bit credits` names a pack once, also when many of its models are in the game.
