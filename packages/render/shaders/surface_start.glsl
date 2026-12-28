@@ -1,6 +1,6 @@
 // What a look reads and sets. The names are those of Godot's shading language.
 vec3 VERTEX, NORMAL, TANGENT = vec3(1.0, 0.0, 0.0), BINORMAL = vec3(0.0, 0.0, 1.0), VIEW;
-vec4 COLOR, CUSTOM0, INSTANCE_CUSTOM, POSITION, FRAGCOORD;
+vec4 COLOR, CUSTOM0, CUSTOM1, CUSTOM2, CUSTOM3, INSTANCE_CUSTOM, POSITION, FRAGCOORD;
 vec2 UV, UV2, SCREEN_UV, POINT_COORD;
 mat4 MODEL_MATRIX, MODELVIEW_MATRIX;
 mat3 MODEL_NORMAL_MATRIX;
@@ -93,8 +93,13 @@ vec3 OLD_VERTEX;
 #define dFdy(x) (x)
 #endif
 #ifdef MOTION
-#define FIRST_VARYING 7
+#define PLACE_AT 7
 #else
-#define FIRST_VARYING 5
+#define PLACE_AT 5
+#endif
+#ifdef KNOWS_PLACE
+#define FIRST_VARYING PLACE_AT + 3
+#else
+#define FIRST_VARYING PLACE_AT
 #endif
 

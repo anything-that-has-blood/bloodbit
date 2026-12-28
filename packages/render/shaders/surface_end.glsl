@@ -8,6 +8,12 @@ layout(location = 3) in vec2 given_uv;
 layout(location = 4) in vec2 given_uv2;
 layout(location = 5) in vec4 given_custom;
 layout(location = 6) in uint given_row;
+#ifdef RICH
+layout(location = 7) in vec4 given_tangent;
+layout(location = 8) in vec4 given_custom1;
+layout(location = 9) in vec4 given_custom2;
+layout(location = 10) in vec4 given_custom3;
+#endif
 layout(std430, set = 0, binding = 8) readonly buffer EngineRows { vec4 engine_rows[]; };
 
 layout(location = 0) out vec3 seen_normal;
@@ -20,6 +26,13 @@ layout(location = 5) out vec4 seen_now;
 layout(location = 6) out vec4 seen_before;
 #endif
 
+#ifdef KNOWS_PLACE
+// The three rows of the place of the copy.
+layout(location = PLACE_AT) flat out vec4 seen_row_x;
+layout(location = PLACE_AT + 1) flat out vec4 seen_row_y;
+layout(location = PLACE_AT + 2) flat out vec4 seen_row_z;
+#endif
+
 mat4 model_at(uint row) { return transpose(mat4(engine_rows[row * 5u], engine_rows[row * 5u + 1u], engine_rows[row * 5u + 2u], vec4(0.0, 0.0, 0.0, 1.0))); }
 
 void main() {
@@ -30,10 +43,22 @@ void main() {
     UV = given_uv;
     UV2 = given_uv2;
     CUSTOM0 = given_custom;
+#ifdef RICH
+    TANGENT = given_tangent.xyz;
+    BINORMAL = cross(NORMAL, TANGENT) * given_tangent.w;
+    CUSTOM1 = given_custom1;
+    CUSTOM2 = given_custom2;
+    CUSTOM3 = given_custom3;
+#endif
     INSTANCE_CUSTOM = engine_rows[row * 5u + 4u];
     INSTANCE_ID = gl_InstanceIndex;
     VERTEX_ID = gl_VertexIndex;
     MODEL_MATRIX = model_at(row);
+#ifdef KNOWS_PLACE
+    seen_row_x = engine_rows[row * 5u];
+    seen_row_y = engine_rows[row * 5u + 1u];
+    seen_row_z = engine_rows[row * 5u + 2u];
+#endif
     MODELVIEW_MATRIX = VIEW_MATRIX * MODEL_MATRIX;
     NODE_POSITION_WORLD = MODEL_MATRIX[3].xyz;
     vec3 engine_stretch = max(vec3(dot(MODEL_MATRIX[0], MODEL_MATRIX[0]), dot(MODEL_MATRIX[1], MODEL_MATRIX[1]), dot(MODEL_MATRIX[2], MODEL_MATRIX[2])), vec3(1e-12));
@@ -41,6 +66,10 @@ void main() {
 #ifdef WORLD_COORDS
     VERTEX = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     NORMAL = mat3(MODEL_MATRIX) * (NORMAL / engine_stretch);
+#ifdef RICH
+    TANGENT = normalize(mat3(MODEL_MATRIX) * TANGENT + vec3(0.0, 1e-9, 0.0));
+    BINORMAL = normalize(mat3(MODEL_MATRIX) * BINORMAL + vec3(0.0, 1e-9, 0.0));
+#endif
 #endif
     POSITION = vec4(0.0);
 #ifdef TELLS_OLD
@@ -98,6 +127,11 @@ layout(location = 1) in vec4 seen_colour;
 layout(location = 2) in vec4 seen_uvs;
 layout(location = 3) in vec3 seen_place;
 layout(location = 4) flat in vec4 seen_custom;
+#ifdef KNOWS_PLACE
+layout(location = PLACE_AT) flat in vec4 seen_row_x;
+layout(location = PLACE_AT + 1) flat in vec4 seen_row_y;
+layout(location = PLACE_AT + 2) flat in vec4 seen_row_z;
+#endif
 #ifdef MOTION
 layout(location = 5) in vec4 seen_now;
 layout(location = 6) in vec4 seen_before;
@@ -334,7 +368,9 @@ void engine_light() {
     matt += (LIGHT_COLOR * (ATTENUATION / PI) - matt) * BACKLIGHT;
 #endif
     DIFFUSE_LIGHT += matt;
+#ifndef NO_GLINT
     SPECULAR_LIGHT += mirrored;
+#endif
 }
 
 void engine_shine() {
@@ -359,7 +395,7 @@ void engine_lamp(int number) {
         if (away >= colour.w) return;
         LIGHT = to / max(away, 0.0001);
         float rim = 1.0 - pow(away / colour.w, 4.0);
-        ATTENUATION = rim * rim / max(away * away, 0.0001);
+        ATTENUATION = rim * rim / max(more.w == 2.0 ? away * away : pow(max(away, 0.0001), more.w), 0.0001);
         if (place.w > 1.5) {
             float cone = clamp((dot(way.xyz, LIGHT) - way.w) * more.x, 0.0, 1.0);
             ATTENUATION *= cone * cone;
@@ -451,6 +487,10 @@ void main() {
     INSTANCE_CUSTOM = seen_custom;
     FRAGCOORD = gl_FragCoord;
     SCREEN_UV = gl_FragCoord.xy / VIEWPORT_SIZE;
+#ifdef KNOWS_PLACE
+    MODEL_MATRIX = transpose(mat4(seen_row_x, seen_row_y, seen_row_z, vec4(0.0, 0.0, 0.0, 1.0)));
+    MODELVIEW_MATRIX = VIEW_MATRIX * MODEL_MATRIX;
+#endif
     take_varyings();
 #ifdef MOVED_LIGHT
     LIGHT_VERTEX = seen_place;

@@ -26,6 +26,16 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 - The map can have up to 8192 heights on a side on most cards. Each height costs 12 bytes on the card and about 20 in memory.
 - For a body without a picture: `space.land(heights, across, cell)` in [`bump`](bump.md) is the shape alone, and `space.form` changes a part of it.
 
+## Mountains that water wore
+
+```blood
+let worn = geo.wear(field.across, field.cell, rock, first, hard)      // needs `std.tasks.Tasks`; `rock`: where mountains stand, `first`: rough heights such as noise, `hard`: 1.0 or some more
+field.numbers[place] = worn.heights[place]                            // `worn.beds[place]` is 1 where water comes together: gravel, scree, a stream
+```
+
+From each place the water runs to the lowest neighbour, and the more water comes together, the flatter it cuts its bed. So valleys reach far into the rock, and sharp ridges stay where two of them meet.
+`geo.Wear` holds the steepest slope (`talus`), the rounds and the height that stays (`lower`). The ground round a mountain has the height 0, so add your hills after it. It does this once, before the land is shown.
+
 ## How it works
 
 - One flat square of 32 x 32 is drawn many times (a "CDLOD" of Filip Strugar): small near the eye, and twice as wide with each step away. The card reads the heights from a picture and lifts the corners.
@@ -40,4 +50,4 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 - No caves and no overhangs: one height for each place. Put a mesh there, or use [`voxel`](voxel.md).
 - All of the map is in memory. For a larger land, or one without an end, take `land.Tiles`: [land that loads in parts](worlds.md#land-that-loads-in-parts).
 - Of a material only the colours and the normals count, with one roughness for each paint.
-- It makes no rivers, no wear by rain, and no grass; it has the heights for them.
+- It makes no rivers and no grass; it has the heights for them.

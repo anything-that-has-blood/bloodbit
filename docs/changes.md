@@ -126,7 +126,6 @@ Before version 1.0 the second number grows when a changed name can break a game,
   - Old saves and tapes load as before. Bodies round their moves in another way, so a pile that falls can lie differently than before: tapes that count on it, and numbers of a state in a test, need a new recording.
 - **A shader that takes a place of the world** as a number gets it from `app.scene.picture_middle()` when the camera goes farther than 4096 m from the middle ([worlds.md](worlds.md#shaders)).
 - **`Scene.shake`** moves a flat camera by a part of what it sees, and does not turn it any more.
-- **A shader that reads `MODEL_MATRIX`** in `fragment()` or `light()` gets a message. It read a random number before.
 - **A shader made after the start** is not in a page. Name it with `app.scene.shader_later(text)` in `start`; `tools/bit GAME check shaders` finds it.
 - Add the line of [the skill of Blood](../.claude/skills/blood/SKILL.md) from `template/AGENTS.md` to the `AGENTS.md` of your game.
 
@@ -140,6 +139,13 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Rays** are cheap where few of many things change: one that moves between 50,000 takes 0.01 ms in place of 110 ms without ray queries, for example in a browser.
 - **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. Stamps that come and go tell their way (`went`) for smooth edges with `.Gathered`. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).
 - **Materials**: `Scene.text_of`, `shader_of`, `set_shader`, `texts_of`, `give_like`, `material_of` and `numbers_of` read the look of a thing and make another one from it.
+- **Shaders** read `MODEL_MATRIX` and `MODELVIEW_MATRIX` in `fragment()` and `light()` too, take arrays of each type of number (`uniform vec2 lamps[8];` takes 16 numbers), know `specular_disabled`,
+  and read `TANGENT`, `BINORMAL` and `CUSTOM1` to `CUSTOM3` of a mesh in the form `Rich`.
+  A shader without `global uniform season` can use the name `season` for a thing of its own.
+- **Mountains that water wore**: `geo.wear` cuts valleys and ridges into rough heights, each mountain on a core of its own: a map of 4097 x 4097 places in seconds, see [land.md](land.md#mountains-that-water-wore).
+- **Colours as in Godot**: `Tone.Hable` is its tone Filmic, `Scene.contrast` and `Scene.saturation` change the finished picture, and `Light.falls` says how fast the light of a lamp ends.
+- **A studio with lamps**: a `stage.Studio` has its own lamps, sky, background, effects and filters, so a second world with its own light needs no second stage.
+- **Pictures with 16 or 32 bits** for each colour (`Half1`, `Whole16`) go to the card as a tool made them.
 - **Shaders** that move corners in `vertex()` tell where they were with [`OLD_VERTEX` and `OLD_TIME`](drawing.md#the-old-place-of-a-corner). With `.Gathered` such things stay sharp then.
 - **Many sheets**: `app.lay` can show many sheets in one turn. All of them count for the shadows, and a sheet whose stamps are known already costs only its own copies.
 - **Particles**: `Particles.upright` and `near`; pictures of a sheet go over softly.
@@ -176,6 +182,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ### Repaired
 
 - A pile of bodies that is saved and read goes to sleep in the same step as the first one, also when a body lay turned.
+- A menu whose picture came back with another size showed parts of other pictures, or stopped the graphics card.
+- A shader of a finished game that reads a picture inside a choice (`a ? texture(...) : b`) could be refused by a card.
+- `scene.occlusion` painted a side black when its normal looked away from the camera, for example in a model whose normals are turned inside out.
 - Bold words (`"[b]...[/]"`) no longer touch, and lines break by their true width. They are a little wider, so look at narrow buttons and panels with bold words.
 - `app.pause_menu()` also pauses when a caught mouse gets away. A finger can press the buttons of `web/head.html`.
 - The end of a level takes away what `app.lay` showed. `Scene.stretch_to` does not bend the ways of particles.
