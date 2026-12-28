@@ -46,6 +46,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Skip what is too easy** (start at a later wave, best wave, checkpoint of waves, next wave early, pacing): [siege](../examples/siege/waves.blood)
 - **Build a base against waves** (tower defense, sandbags, barbed wire that slows, guard tower to climb, sentry gun, turret, defences that break): [siege](../examples/siege/base.blood)
 - **Body parts that come off** (gore, dismember, limbs, blood, headshot): [siege](../examples/siege/gore.blood)
+- **Bodies, shells, blood or debris that stay** (corpses, gore, decals, litter, no limit, nothing vanishes): `bloodbit.pile`, see [api.md](api.md), [siege](../examples/siege/gore.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)

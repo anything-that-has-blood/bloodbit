@@ -1,14 +1,17 @@
 /// What is left of a zombie: its parts fly away, bodies fall with the clip of the model, blood sprays and stays on the ground.
 namespace siege
 
-const MOST_PIECES: u64 = 1800
-const MOST_FALLEN: u64 = 700
-const MOST_STAINS: u64 = 1600
+/// A body lies still after so many seconds, and a stain has its size.
+const FALLS: f32 = 2.5
+const SPREADS: f32 = 0.67
+/// More stains than this on one spot look the same.
+const SOAKED: u32 = 3
+const SPOT: f32 = 0.4
 /// So many wounds in one turn bleed richly. The others of a minigun lie behind them.
 const RICH: u32 = 10
 
-@derive(Copy) struct Piece { kind: u32, part: u32, at: geo.Vec3, way: geo.Vec3, axis: geo.Vec3, angle: f32 = 0.0, spin: f32, left: f32 = 9.0, wet: bool = true }
-@derive(Copy) struct Fallen { at: geo.Vec3, face: f32, act: u32, seed: u32, gone: u32, age: f32 = 0.0, push: geo.Vec3 = geo.Vec3.ZERO }
+@derive(Copy) struct Piece { kind: u32, part: u32, at: geo.Vec3, way: geo.Vec3, axis: geo.Vec3, angle: f32 = 0.0, spin: f32, wet: bool = true, went: geo.Vec3 = geo.Vec3.ZERO }
+@derive(Copy) struct Fallen { at: geo.Vec3, face: f32, act: u32, seed: u32, gone: u32, age: f32 = 0.0, push: geo.Vec3 = geo.Vec3.ZERO, went: geo.Vec3 = geo.Vec3.ZERO }
 @derive(Copy) struct Stain { at: geo.Vec3, size: f32, turn: f32, age: f32 = 0.0 }
 
 struct Gore {
@@ -18,45 +21,64 @@ struct Gore {
     wound: bloodbit.Node, jet: bloodbit.Node
     /// So many wounds of this turn bled richly.
     rich: u32 = 0
-    pieces: Vec<Piece> = [], fallen: Vec<Fallen> = [], stains: Vec<Stain> = [], next: [u64; 3] = [0, 0, 0]
+    /// What still moves. When it lies still it goes to the piles, which have no limit.
+    pieces: Vec<Piece> = [], fallen: Vec<Fallen> = [], stains: Vec<Stain> = []
+    bodies: Vec<Vec<bloodbit.Pile>>, rests: Vec<Vec<bloodbit.Pile>>, pool: bloodbit.Pile
+    soaked: std.Map<(i32, i32), u32> = std.Map.new()
 }
 
 fn Gore.new(mut app: bloodbit.App, figures: [Figure], dresses: [bloodbit.Texture]) -> Gore {
     let parts: Vec<Vec<bloodbit.Stamp>> = []
+    let bodies: Vec<Vec<bloodbit.Pile>> = []
     for i in 0..figures.len() {
         let skin = app.scene.shader(PIECE)
         app.scene.give_texture(skin, "picture", dresses[i])
         let own: Vec<bloodbit.Stamp> = []
-        for part in figures[i].parts { let shape = app.scene.geometry(part.clone()); own.push(app.scene.stamp_of(shape, skin)) }
+        for part in figures[i].parts { let shape = app.scene.geometry(part.clone()); own.push(small(app.scene.stamp_of(shape, skin))) }
         parts.push(own)
+        let still = app.scene.shader("$HEADER$DRESS$LYING")
+        app.scene.give_texture(still, "picture", dresses[i])
+        let both: Vec<bloodbit.Pile> = []
+        for lies in figures[i].lying { let shape = app.scene.geometry(lies.clone()); both.push(bloodbit.pile(small(app.scene.stamp_of(shape, still)))) }
+        bodies.push(both)
     }
     let flat = bloodbit.mesh()
     flat.quad(geo.vec3(-1.0, 0.0, 1.0), geo.vec3(-1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, 1.0))
     let shape = app.scene.geometry(flat)
-    let puddle = app.scene.stamp_of(shape, app.scene.shader(PUDDLE))
+    let puddle = small(app.scene.stamp_of(shape, app.scene.shader(PUDDLE)))
     puddle.shadow = false
     let spray = app.scene.particles(rate: 0.0, life: 0.75, speed: 4.6, differ: 0.6, angle: 1.5, pull: .{ y: -11.0 }, size: 0.055, size_end: 0.03, colour: 0x8a0a10, colour_end: 0x4d0508, alpha: 1.0, alpha_end: 0.8, stretch: 0.12)
     let mist = app.scene.particles(rate: 0.0, life: 0.45, speed: 1.2, differ: 0.5, angle: 3.1, drag: 2.0, size: 0.35, size_end: 1.25, colour: 0x8a0c12, colour_end: 0x5a0a0c, alpha: 0.55, soft: 0.3)
     let wound = app.scene.group()
     let jet = app.scene.particles(parent: wound, turn: .{ x: geo.PI * -0.5 }, rate: 0.0, life: 0.9, speed: 7.5, differ: 0.75, angle: 0.42, drag: 0.6, pull: .{ y: -11.0 }, size: 0.085, size_end: 0.035, colour: 0x9c0a12, colour_end: 0x4d0508, alpha: 1.0, alpha_end: 0.9, stretch: 0.09)
-    Gore { parts, middles: [one.middles.clone() for one in figures], heads: [one.head for one in figures], necks: [one.neck for one in figures], puddle, spray, mist, wound, jet }
+    let rests = [[bloodbit.pile(part) for part in own] for own in parts]
+    Gore { bodies, rests, pool: bloodbit.pile(puddle), parts, middles: [one.middles.clone() for one in figures], heads: [one.head for one in figures], necks: [one.neck for one in figures], puddle, spray, mist, wound, jet }
 }
 
 fn Gore.is_head(me: Gore, one: Close, high: f32) -> bool { high > me.necks[kind_of(one.seed)] * size_of(one.seed) }
 
-/// Puts a thing into a list that holds so many: the oldest one goes.
-fn keep<T: std.Copy>(mut list: Vec<T>, mut next: u64, most: u64, move one: T) {
-    if list.len() < most { list.push(move one); return }
-    list[next % most] = move one
-    next = (next + 1) % most
+/// There are so many of these that the light which goes from wall to wall leaves them out.
+fn small(stamp: bloodbit.Stamp) -> bloodbit.Stamp { bloodbit.Stamp { traced: false, ..stamp } }
+
+fn Gore.clear(mut me: Gore) {
+    me.pieces.clear()
+    me.fallen.clear()
+    me.stains.clear()
+    me.soaked.clear()
+    me.pool.clear()
+    for own in mut me.bodies { for pile in mut own { pile.clear() } }
+    for own in mut me.rests { for pile in mut own { pile.clear() } }
 }
+
+/// How many bodies lie on the street.
+fn Gore.dead(me: Gore) -> u64 { let sum = me.fallen.len(); for own in me.bodies { for pile in own { sum += pile.count() } }; sum }
 
 fn Gore.throw(mut me: Gore, mut chance: geo.Chance, one: Close, part: u32, push: geo.Vec3, wild: f32) {
     let turn = geo.Quat.turned(geo.Vec3.UP, one.face)
     let at = one.at.add(turn.apply(me.middles[kind_of(one.seed)][part.to_u64()]))
     let way = push.add(geo.vec3(chance.single() - 0.5, 0.25 + chance.single() * 0.8, chance.single() - 0.5).scale(wild))
     let axis = geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5).normalized()
-    keep(mut me.pieces, mut me.next[0], MOST_PIECES, Piece { kind: one.seed % KINDS, part, at, way, axis, angle: one.face, spin: 4.0 + chance.single() * 12.0 })
+    me.pieces.push(Piece { kind: one.seed % KINDS, part, at, way, axis, angle: one.face, spin: 4.0 + chance.single() * 12.0 })
 }
 
 fn Gore.bleed(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3, drops: u32) {
@@ -68,7 +90,11 @@ fn Gore.bleed(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3, drops: u32) {
 
 fn Gore.stain(mut me: Gore, mut chance: geo.Chance, at: geo.Vec3, size: f32) {
     let place = at.add(geo.vec3(chance.single() - 0.5, 0.0, chance.single() - 0.5))
-    keep(mut me.stains, mut me.next[2], MOST_STAINS, Stain { at: place.with_y(ground(place) + 0.012 + chance.single() * 0.01), size: size * (0.6 + chance.single() * 0.7), turn: chance.single() * geo.TAU })
+    let spot = (std.f32.floor(place.x / SPOT).to_i32(), std.f32.floor(place.z / SPOT).to_i32())
+    let there = me.soaked.get(spot) ?? 0
+    if there >= SOAKED { return }
+    let _ = me.soaked.insert(spot, there + 1)
+    me.stains.push(Stain { at: place.with_y(ground(place) + 0.012 + chance.single() * 0.01), size: size * (0.6 + chance.single() * 0.7), turn: chance.single() * geo.TAU })
 }
 
 /// Blood flies on with the bullet and falls on the street behind the wound. Without a head it also shoots up.
@@ -98,7 +124,7 @@ fn Gore.shot(mut me: Gore, mut app: bloodbit.App, one: Close, way: geo.Vec3, hig
         me.throw(mut app.chance, one, part, way.with_y(0.0).scale(2.5), 5.0)
     }
     let ahead = geo.Quat.turned(geo.Vec3.UP, one.face).apply(geo.Vec3.FORWARD).dot(way) < 0.0
-    keep(mut me.fallen, mut me.next[1], MOST_FALLEN, Fallen { at: one.at, face: one.face, act: (if ahead && app.chance.single() < 0.75 { FALL_BACK } else { FALL_FORWARD }).to_u32(), seed: one.seed, gone, push: way.with_y(0.0).scale(2.8) })
+    me.fallen.push(Fallen { at: one.at, face: one.face, act: (if ahead && app.chance.single() < 0.75 { FALL_BACK } else { FALL_FORWARD }).to_u32(), seed: one.seed, gone, push: way.with_y(0.0).scale(2.8) })
     me.gush(mut app, one.at.add(.{ y: high }), way, head)
     me.stain(mut app.chance, one.at, 1.0)
 }
@@ -114,7 +140,9 @@ fn Gore.burst(mut me: Gore, mut app: bloodbit.App, one: Close, from_: geo.Vec3, 
         for part in 0..PARTS.to_u32() { me.throw(mut app.chance, one, part, push, 6.0) }
         me.bleed(mut app, one.at.add(.{ y: 1.1 }), 24)
     } else {
-        for part in [HEAD, 3, 9, 7] { me.throw(mut app.chance, one, part, push, 6.0) }
+        let gone = 0u32
+        for part in outer(if app.chance.single() < 0.5 { 3 } else { me.heads[kind_of(one.seed)] }) { gone = gone | 1u32 << part; me.throw(mut app.chance, one, part, push, 6.0) }
+        me.fallen.push(Fallen { at: one.at, face: one.face, act: (if app.chance.single() < 0.5 { FALL_BACK } else { FALL_FORWARD }).to_u32(), seed: one.seed, gone, push: away.normalized().scale(2.5 + 4.0 * share) })
     }
     if app.chance.single() < 0.5 { me.stain(mut app.chance, one.at, 1.2) }
 }
@@ -123,11 +151,11 @@ fn Gore.advance(mut me: Gore, mut chance: geo.Chance, seconds: f32) {
     me.rich = 0
     let splats: Vec<geo.Vec3> = []
     for one in mut me.pieces {
-        one.left -= seconds
-        if one.spin == 0.0 || one.left <= 0.0 { continue }
+        let from_ = one.at
         one.way.y -= 15.0 * seconds
         one.at = one.at.add(one.way.scale(seconds))
         one.angle += one.spin * seconds
+        one.went = one.at.sub(from_)
         let floor = ground(one.at) + 0.08
         if one.at.y > floor { continue }
         one.at.y = floor
@@ -137,31 +165,60 @@ fn Gore.advance(mut me: Gore, mut chance: geo.Chance, seconds: f32) {
         if one.way.length_squared() < 0.5 { one.spin = 0.0 }
     }
     for at in splats { me.stain(mut chance, at, 0.4) }
+    for one in me.pieces { if one.spin == 0.0 { me.rests[one.kind.to_u64()][one.part.to_u64()].put(at: one.at, turn: geo.Quat.turned(one.axis, one.angle)) } }
+    me.pieces.retain { one => one.spin != 0.0 }
     for one in mut me.fallen {
         one.age += seconds
-        one.at = one.at.add(one.push.scale(seconds))
+        one.went = one.push.scale(seconds)
+        one.at = one.at.add(one.went)
         one.push = one.push.scale(1.0 - std.f32.min(1.0, seconds * 3.0))
     }
+    for one in me.fallen { if one.age >= FALLS { me.bodies[kind_of(one.seed)][one.act.to_u64() - FALL_BACK].lay(geo.placed(one.at, geo.Quat.turned(geo.Vec3.UP, one.face), geo.Vec3.ONE.scale(size_of(one.seed))), geo.Colour { r: one.seed.to_f32(), g: one.gone.to_f32(), b: 0.0, a: 1.0 }) } }
+    me.fallen.retain { one => one.age < FALLS }
     for one in mut me.stains { one.age += seconds }
+    for one in me.stains { if one.age >= SPREADS { me.pool.put(at: one.at, turn: geo.Quat.turned(geo.Vec3.UP, one.turn), size: geo.Vec3.ONE.scale(one.size)) } }
+    me.stains.retain { one => one.age < SPREADS }
 }
 
 fn Gore.paint(me: Gore, horde: Horde, mut sheet: bloodbit.Sheet, eye: geo.Vec3, look: geo.Vec3) {
     for one in me.pieces {
-        if one.left <= 0.0 || one.at.sub(eye).dot(look) < -1.0 { continue }
-        sheet.put(me.parts[one.kind.to_u64()][one.part.to_u64()], at: one.at.sub(.{ y: std.f32.max(0.0, 1.0 - one.left) * 0.4 }), turn: geo.Quat.turned(one.axis, one.angle))
+        if one.at.sub(eye).dot(look) < -1.0 { continue }
+        sheet.put(me.parts[one.kind.to_u64()][one.part.to_u64()], at: one.at, turn: geo.Quat.turned(one.axis, one.angle), went: .Some(one.went))
     }
     for one in me.fallen {
         let gap = one.at.sub(eye)
-        if one.age > 14.0 || gap.dot(look) < -2.0 { continue }
-        let at = one.at.sub(.{ y: std.f32.max(0.0, one.age - 12.0) * 0.3 })
+        if gap.dot(look) < -2.0 { continue }
         let phase = one.age / horde.cycles[one.act.to_u64()].seconds * 1.35
-        sheet.lay(horde.kinds[kind_of(one.seed)], geo.placed(at, geo.Quat.turned(geo.Vec3.UP, one.face), geo.Vec3.ONE.scale(size_of(one.seed))), geo.Colour.WHITE, horde.pose(one.act.to_u64(), phase, one.seed, one.gone))
+        sheet.lay(horde.kinds[kind_of(one.seed)], geo.placed(one.at, geo.Quat.turned(geo.Vec3.UP, one.face), geo.Vec3.ONE.scale(size_of(one.seed))), geo.Colour.WHITE, horde.pose(one.act.to_u64(), phase, one.seed, one.gone), .Some(one.went))
     }
     for one in me.stains {
         if one.at.sub(eye).dot(look) < -2.0 { continue }
-        sheet.put(me.puddle, at: one.at, turn: geo.Quat.turned(geo.Vec3.UP, one.turn), size: geo.Vec3.ONE.scale(one.size * (0.35 + 0.65 * std.f32.min(1.0, one.age * 1.5))))
+        sheet.put(me.puddle, at: one.at, turn: geo.Quat.turned(geo.Vec3.UP, one.turn), size: geo.Vec3.ONE.scale(one.size * (0.35 + 0.65 * std.f32.min(1.0, one.age * 1.5))), went: .Some(geo.Vec3.ZERO))
     }
 }
+
+fn Gore.show_piles(mut me: Gore, mut app: bloodbit.App) {
+    for own in mut me.bodies { for pile in mut own { app.pile(mut pile) } }
+    for own in mut me.rests { for pile in mut own { app.pile(mut pile) } }
+    app.pile(mut me.pool)
+}
+
+/// A body that lies still. Its seed and what is gone come as its colour, so that the card can pick the bodies that are in the picture.
+const LYING: str = "uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic;
+varying float torn;
+void vertex() {
+    seed = COLOR.r;
+    int gone = int(COLOR.g + 0.5);
+    torn = gone > 0 ? 1.0 : 0.0;
+    if ((gone >> int(UV2.y + 0.5)) % 2 == 1) VERTEX = vec3(0.0, -20.0, 0.0);
+}
+void fragment() {
+    vec3 paint = dressed(texture(picture, UV).rgb);
+    bool flesh = !FRONT_FACING && torn > 0.5;
+    ALBEDO = flesh ? vec3(0.16, 0.008, 0.008) : FRONT_FACING ? paint : paint * 0.25;
+    ROUGHNESS = flesh ? 0.35 : 0.85;
+}
+"
 
 const PIECE: str = "shader_type spatial;
 render_mode cull_disabled;
