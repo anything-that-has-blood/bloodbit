@@ -30,7 +30,7 @@ const CROWD_CELLS: u64 = 256
 @derive(Copy) struct Close { herd: u32, index: u32, at: geo.Vec3, face: f32, phase: f32, act: u32, seed: u32, away: f32 }
 
 /// What all herds know of the moment.
-struct Hunt { eye: geo.Vec3 = geo.Vec3.ZERO, seconds: f32 = 0.0, haste: f32 = 1.0, called: u32 = 0, turn: u32 = 0, whole: bool = true, wired: u32 = 0, crowd: Vec<u64> = [] }
+struct Hunt { eye: geo.Vec3 = geo.Vec3.ZERO, seconds: f32 = 0.0, haste: f32 = 1.0, wave: u32 = 1, called: u32 = 0, turn: u32 = 0, whole: bool = true, wired: u32 = 0, crowd: Vec<u64> = [] }
 
 struct Herd {
     number: u64
@@ -67,6 +67,16 @@ struct Horde {
 }
 
 fn wave_of(time: f32) -> u32 { std.num.min((time / WAVE).to_u32() + 1, WAVES) }
+
+/// How much faster than in the first wave they all run. It grows faster and faster.
+fn haste_of(time: f32) -> f32 { let waves = std.f32.min(time / WAVE, (WAVES - 1).to_f32()); 1.0 + waves * (0.05 + waves * 0.0025) }
+
+/// Of 256 how many sprint, and how many come from a side.
+fn sprinters(wave: u32) -> u32 { if wave < 4 { 0 } else { std.num.min((wave - 3) * 9, 96) } }
+fn flankers(wave: u32) -> u32 { if wave < 3 { 0 } else { std.num.min((wave - 2) * 26, 180) } }
+const SPRINT: f32 = 1.35
+/// From this wave on nobody walks.
+const ALL_RUN: u32 = 8
 
 /// How many of a herd come after so many seconds. Each wave calls its zombies in its first half, then nobody new comes for a moment. The others wait on the hills.
 fn called(number: u64, time: f32) -> u32 {
@@ -150,12 +160,25 @@ fn Herd.free(me: Herd, x: f32, z: f32) -> bool {
 }
 
 /// Which way a zombie wants to go: down to the end of the boulevard, along it, and in the square by the shortest way round all walls to the player.
-fn Herd.wish(me: Herd, x: f32, z: f32) -> (f32, f32) {
-    let (to_x, to_z) = if z < SQUARE { let (goal_x, goal_z) = me.paths.toward(x, z, me.hunt.eye); (goal_x - x, goal_z - z) }
+fn Herd.wish(me: Herd, i: u64, x: f32, z: f32) -> (f32, f32) {
+    let (to_x, to_z) = if z < SQUARE { let (goal_x, goal_z) = me.round(i, x, z) ?? me.paths.toward(x, z, me.hunt.eye); (goal_x - x, goal_z - z) }
         else if z < GATE + 1.0 { if std.f32.abs(x) > 60.0 { (0.0f32, 1.0f32) } else if std.f32.abs(x) > WIDE { (if x > 0.0 { -1.0f32 } else { 1.0 }, 0.0f32) } else { (0.0f32, -1.0f32) } }
         else { (geo.clamp(x * 0.25, -WIDE + 1.0, WIDE - 1.0) - x, GATE - z) }
     let long = std.f32.sqrt(to_x * to_x + to_z * to_z) + 0.001
     (to_x / long, to_z / long)
+}
+
+/// The way of those who come from a side. Each one turns in at a place of its own, so they come from all directions between the front and the side.
+fn Herd.round(me: Herd, i: u64, x: f32, z: f32) -> Option<(f32, f32)> {
+    let seed = me.seed[i].to_u32()
+    if (seed * 37 + 11) % 256 >= flankers(me.hunt.wave) || z < me.hunt.eye.z + 2.0 + (seed / 2 % 8).to_f32() { return .None }
+    me.paths.round(x, z, (seed % 2).to_u64())
+}
+
+/// Metres each second.
+fn Herd.speed(me: Herd, i: u64) -> f32 {
+    let own = if me.hunt.wave >= ALL_RUN { std.f32.max(me.pace[i], 3.6) } else { me.pace[i] }
+    own * me.hunt.haste * (if (me.seed[i].to_u32() * 91 + 5) % 256 < sprinters(me.hunt.wave) { SPRINT } else { 1.0 })
 }
 
 fn Herd.advance(mut me: Herd) {
@@ -201,9 +224,9 @@ fn Herd.wait(mut me: Herd, i: u64, seconds: f32) {
 /// Goes ahead when the cell there is free, else past the one who stands there.
 fn Herd.step(mut me: Herd, i: u64, seconds: f32) {
     let (x, z) = (me.x[i], me.z[i])
-    let (wx, wz) = me.wish(x, z)
-    let far = me.pace[i] * me.hunt.haste * seconds * (if is_wired(z, me.hunt.wired) { IN_WIRE } else { 1.0 })
-    me.act[i] = if me.pace[i] > 3.0 { RUN.to_u8() } else { WALK.to_u8() }
+    let (wx, wz) = me.wish(i, x, z)
+    let far = me.speed(i) * seconds * (if is_wired(z, me.hunt.wired) { IN_WIRE } else { 1.0 })
+    me.act[i] = if me.pace[i] > 3.0 || me.hunt.wave >= ALL_RUN { RUN.to_u8() } else { WALK.to_u8() }
     let own = land_cell(x, z)
     let side = if me.seed[i] % 2 == 0 { 1.0f32 } else { -1.0 }
     let pace = 0.25f32
@@ -219,7 +242,7 @@ fn Herd.step(mut me: Herd, i: u64, seconds: f32) {
     }
     let goal = std.f32.atan2(-wx, -wz)
     me.face[i] = goal - geo.angle_between(me.face[i], goal) * std.f32.max(0.0, 1.0 - seconds * 6.0)
-    let long = if me.act[i] == RUN.to_u8() { 3.4f32 } else { 1.9 }
+    let long = (if me.act[i] == RUN.to_u8() { 3.4f32 } else { 1.9 }) * std.f32.sqrt(me.hunt.haste)
     me.phase[i] = part_of_one(me.phase[i] + far * pace / long)
 }
 
@@ -275,7 +298,7 @@ fn Horde.send(mut me: Horde, mut app: bloodbit.App, eye: geo.Vec3, seconds: f32,
     for herd in me.herds { for one in herd.close { if crowd_cell(one.at.x, one.at.z) is .Some(cell) { take(mut me.crowd, cell) } } }
     for herd in mut me.herds {
         if fresh { herd.paths = base.paths.clone() }
-        herd.hunt = Hunt { eye, seconds, haste: 1.0 + time * 0.004, called: called(herd.number, time), turn: me.turns, whole, wired: base.wired, crowd: me.crowd.clone() }
+        herd.hunt = Hunt { eye, seconds, haste: haste_of(time), wave: wave_of(time), called: called(herd.number, time), turn: me.turns, whole, wired: base.wired, crowd: me.crowd.clone() }
     }
     while !me.herds.is_empty() { let herd = me.herds.pop() ?? return; me.away.push(app.beside(move herd, now: true, name: "the herds")) }
 }
