@@ -4,5 +4,6 @@
 - **Decisions and their reasons**:
   - The gun aims from `Walk.at` along `Walk.turn()`, not with `app.ray()`: on a phone that goes through the finger and not through the aim mark.
   - Robots go by one `ways.Flow` to the player, made again each 0.25 s. The purple ones stand and shoot when no wall is between, so cover counts.
+  - The test that wins writes its run to `dist/won.tape`: `bloodbit/tools/bit game load dist/won.tape look` shows it.
   - The button of the panel gets the keys in the first turn (`Play.show`), because `menu.focus` in `start` had no effect in the running game. So a test waits 0.1 s before it presses Enter.
 - **Next**: try it with fingers and as a web page; models for robots and gun; a mark that tells from where a wound came.

@@ -294,9 +294,12 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 ## Tests of the rules
 
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
-the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys (`press` is one turn with the key and one more that lets it go, the step `press` of `tools/bit` has only one turn), `trial.hold_all([.Shift, .W], 1.0)` are several keys at once, `trial.down(.Right)` and `trial.up(.Right)` keep a key over several calls, `trial.act("jump")` is an action, also one of the mouse, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
+the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys (`press` is one turn with the key and one more that lets it go, the step `press` of `tools/bit` has only one turn), `trial.hold_all([.Shift, .W], 1.0)` are several keys at once, `trial.down(.Right)` and `trial.up(.Right)` keep a key over several calls, `trial.act("jump")` is an action, also one of the mouse, `trial.click(x, y)` is the mouse, `trial.look(across, down)` looks round with it, also when `app.catch_mouse` holds it, `trial.fingers()` gives the player a phone. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). A function of a test that plays needs `{ std.sys.Host, std.tasks.Tasks }`, and the test provides `{ std.sys.Host, std.tasks.PoolTasks }`. For pictures, the state as text and the time of a frame use `tools/bit`, and
 `tools/bit GAME check` looks for clips that carry a body away from its node, feet that slide and limbs that jump (`motion`), flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
+
+**A test that plays is also a run to look at.** `trial.save_tape("dist/won.tape")` writes what the player did as a [tape](games.md#the-loop), and `tools/bit coins load dist/won.tape look` plays it in the true game and says whether the scene is the same. `trial.tape()` is the same as text.
+Only the seed, the window and the events are on it: what a test wrote into the fields of `game` or `app`, the tape does not know. The [shooter](../recipes/shooter/shooter_tests.blood) aims with the mouse and wins in this way.
 
 **Promises** are rules that hold after each turn. The game says them once, and `tools/bit`, tapes and `trial` ask for them after each turn:
 

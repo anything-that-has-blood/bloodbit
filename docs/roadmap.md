@@ -144,7 +144,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Two pages for the two kinds of work, a game and the engine, and an answer to "how do I make ..." with the part, its page and its example | (none) | [games.md](games.md), [engine.md](engine.md), `tools/bit how`, [tasks.md](tasks.md) |
 | Recipes: five small whole games to begin with, with tests and notes | (none) | `sh tools/new.sh ../my-game shooter`, [games.md](games.md#recipes) |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
-| Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
+| Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock; a test that plays writes a tape to look at | (none) | `bloodbit.trial`, `trial.save_tape` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
 | What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, clips that carry a body away from its node, feet that slide, limbs that jump, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
@@ -201,7 +201,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 What works is in the table above. Open:
 
 - **What new agents found** ([newcomers.md](newcomers.md)). Faults first: two agents in one folder close each other's game ([#126](https://github.com/anything-that-has-blood/bloodbit/issues/126)), `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
-  Then: the mouse and tapes in `Trial` ([#125](https://github.com/anything-that-has-blood/bloodbit/issues/125)), figures and steps without a key ([#124](https://github.com/anything-that-has-blood/bloodbit/issues/124)), a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
+  Then: figures and steps without a key ([#124](https://github.com/anything-that-has-blood/bloodbit/issues/124)), a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.

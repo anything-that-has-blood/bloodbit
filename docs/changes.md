@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- `trial.look(across, down)` looks round with the mouse, also with one that `app.catch_mouse` holds. `trial.save_tape("dist/won.tape")` writes what a test played, and `tools/bit GAME load dist/won.tape look` shows it; `trial.tape()` is the text.
 - `tools/bit GAME bots` no longer paints the pictures of `pixel`, so `cave` plays about 30 times as many turns in a second. A game whose rules ask `Screen.seen` calls `screen.asks()` in `start`. `app.unseen` tells a game with a renderer of its own that a bot plays, and `same` also compares the game with and without its pictures.
 - On Linux with a new graphics card of Intel (Mesa, seen on Panther Lake with 26.3), blending lost what was there before: black and white spots and hard edges of words. Pack your game again to get the repair. A light that is no number also stays in its own pixel now and no longer spreads through the rim and the next pictures.
 - On Wayland, a game goes on while nobody sees its window, for example on another workspace. Before, it could stop answering until somebody killed it. A graphics card that is late no longer holds the window either: the game answers and can end. Pack your game again to get the repair.
