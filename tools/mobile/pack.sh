@@ -13,7 +13,7 @@ rm -rf "$out"
 mkdir -p "$out/obj" "$out/assets/game"
 sh "$bloodbit/tools/bit" data "$name" "$out/assets/game"
 if [ "$target" = ios-sim ]; then
-    shader="$out/assets/game/engine/render/shaders/surface_end.glsl"
+    shader=$(grep -l 'ifdef COMPARED_BY_HAND' "$out"/assets/game/engine/render/shaders/*.glsl)
     { echo "#define COMPARED_BY_HAND 1"; cat "$shader"; } >"$out/shader"
     mv "$out/shader" "$shader"
 fi
