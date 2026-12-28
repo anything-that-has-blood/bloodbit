@@ -3,15 +3,21 @@ namespace siege
 
 const MOST_PIECES: u64 = 1800
 const MOST_FALLEN: u64 = 700
-const MOST_STAINS: u64 = 1200
+const MOST_STAINS: u64 = 1600
+/// So many wounds in one turn bleed richly. The others of a minigun lie behind them.
+const RICH: u32 = 10
 
-@derive(Copy) struct Piece { kind: u32, part: u32, at: geo.Vec3, way: geo.Vec3, axis: geo.Vec3, angle: f32 = 0.0, spin: f32, left: f32 = 9.0 }
+@derive(Copy) struct Piece { kind: u32, part: u32, at: geo.Vec3, way: geo.Vec3, axis: geo.Vec3, angle: f32 = 0.0, spin: f32, left: f32 = 9.0, wet: bool = true }
 @derive(Copy) struct Fallen { at: geo.Vec3, face: f32, act: u32, seed: u32, gone: u32, age: f32 = 0.0, push: geo.Vec3 = geo.Vec3.ZERO }
 @derive(Copy) struct Stain { at: geo.Vec3, size: f32, turn: f32, age: f32 = 0.0 }
 
 struct Gore {
-    /// For each kind.
-    parts: Vec<Vec<bloodbit.Stamp>>, middles: Vec<Vec<geo.Vec3>>, puddle: bloodbit.Stamp, spray: bloodbit.Node, mist: bloodbit.Node
+    /// For each kind. Over the height of its neck a bullet takes the head.
+    parts: Vec<Vec<bloodbit.Stamp>>, middles: Vec<Vec<geo.Vec3>>, heads: Vec<u32>, necks: Vec<f32>, puddle: bloodbit.Stamp, spray: bloodbit.Node, mist: bloodbit.Node
+    /// The blood that a bullet takes along: the wound looks where it flies.
+    wound: bloodbit.Node, jet: bloodbit.Node
+    /// So many wounds of this turn bled richly.
+    rich: u32 = 0
     pieces: Vec<Piece> = [], fallen: Vec<Fallen> = [], stains: Vec<Stain> = [], next: [u64; 3] = [0, 0, 0]
 }
 
@@ -30,9 +36,13 @@ fn Gore.new(mut app: bloodbit.App, figures: [Figure], dresses: [bloodbit.Texture
     let puddle = app.scene.stamp_of(shape, app.scene.shader(PUDDLE))
     puddle.shadow = false
     let spray = app.scene.particles(rate: 0.0, life: 0.75, speed: 4.6, differ: 0.6, angle: 1.5, pull: .{ y: -11.0 }, size: 0.055, size_end: 0.03, colour: 0x8a0a10, colour_end: 0x4d0508, alpha: 1.0, alpha_end: 0.8, stretch: 0.12)
-    let mist = app.scene.particles(rate: 0.0, life: 0.45, speed: 1.2, differ: 0.5, angle: 3.1, drag: 2.0, size: 0.3, size_end: 0.85, colour: 0x7a0c10, colour_end: 0x5a0a0c, alpha: 0.5, soft: 0.3)
-    Gore { parts, middles: [one.middles.clone() for one in figures], puddle, spray, mist }
+    let mist = app.scene.particles(rate: 0.0, life: 0.45, speed: 1.2, differ: 0.5, angle: 3.1, drag: 2.0, size: 0.35, size_end: 1.25, colour: 0x8a0c12, colour_end: 0x5a0a0c, alpha: 0.55, soft: 0.3)
+    let wound = app.scene.group()
+    let jet = app.scene.particles(parent: wound, turn: .{ x: geo.PI * -0.5 }, rate: 0.0, life: 0.9, speed: 7.5, differ: 0.75, angle: 0.42, drag: 0.6, pull: .{ y: -11.0 }, size: 0.085, size_end: 0.035, colour: 0x9c0a12, colour_end: 0x4d0508, alpha: 1.0, alpha_end: 0.9, stretch: 0.09)
+    Gore { parts, middles: [one.middles.clone() for one in figures], heads: [one.head for one in figures], necks: [one.neck for one in figures], puddle, spray, mist, wound, jet }
 }
+
+fn Gore.is_head(me: Gore, one: Close, high: f32) -> bool { high > me.necks[kind_of(one.seed)] * size_of(one.seed) }
 
 /// Puts a thing into a list that holds so many: the oldest one goes.
 fn keep<T: std.Copy>(mut list: Vec<T>, mut next: u64, most: u64, move one: T) {
@@ -61,22 +71,40 @@ fn Gore.stain(mut me: Gore, mut chance: geo.Chance, at: geo.Vec3, size: f32) {
     keep(mut me.stains, mut me.next[2], MOST_STAINS, Stain { at: place.with_y(ground(place) + 0.012 + chance.single() * 0.01), size: size * (0.6 + chance.single() * 0.7), turn: chance.single() * geo.TAU })
 }
 
-/// A bullet: a limb or the head comes off, and the rest falls.
+/// Blood flies on with the bullet and falls on the street behind the wound. Without a head it also shoots up.
+fn Gore.gush(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3, way: geo.Vec3, head: bool) {
+    me.rich += 1
+    let rich = me.rich <= RICH
+    let ahead = way.normalized()
+    me.bleed(mut app, at, if rich { 26 } else { 8 })
+    app.scene.move_to(me.wound, at)
+    app.scene.look_at(me.wound, at.add(ahead).add(.{ y: 0.15 }))
+    app.scene.burst(me.jet, if rich { 34 } else { 8 })
+    if !rich { return }
+    if head { app.scene.look_at(me.wound, at.add(ahead.scale(0.25)).add(.{ y: 1.0 })); app.scene.burst(me.jet, 22) }
+    for k in 1..=3u32 {
+        let far = k.to_f32() * (0.9 + app.chance.single() * 0.5)
+        me.stain(mut app.chance, at.add(ahead.with_y(0.0).scale(far)), 0.75 - 0.15 * k.to_f32())
+    }
+}
+
+/// A bullet: the head comes off when it was hit, else a limb, and the rest falls.
 fn Gore.shot(mut me: Gore, mut app: bloodbit.App, one: Close, way: geo.Vec3, high: f32) {
     let gone = 0u32
-    let first = if high > 1.5 { HEAD } else { LIMBS[app.chance.below(LIMBS.len().to_i32()).to_u64()] }
+    let head = me.is_head(one, high)
+    let first = if head { me.heads[kind_of(one.seed)] } else { LIMBS[app.chance.below(LIMBS.len().to_i32()).to_u64()] }
     for part in outer(first) {
         gone = gone | 1u32 << part
         me.throw(mut app.chance, one, part, way.with_y(0.0).scale(2.5), 5.0)
     }
     let ahead = geo.Quat.turned(geo.Vec3.UP, one.face).apply(geo.Vec3.FORWARD).dot(way) < 0.0
     keep(mut me.fallen, mut me.next[1], MOST_FALLEN, Fallen { at: one.at, face: one.face, act: (if ahead && app.chance.single() < 0.75 { FALL_BACK } else { FALL_FORWARD }).to_u32(), seed: one.seed, gone, push: way.with_y(0.0).scale(2.8) })
-    me.bleed(mut app, one.at.add(.{ y: high }), 16)
-    me.stain(mut app.chance, one.at, 0.8)
+    me.gush(mut app, one.at.add(.{ y: high }), way, head)
+    me.stain(mut app.chance, one.at, 1.0)
 }
 
 /// The part and all that hangs on it.
-fn outer(part: u32) -> Vec<u32> { match part { 3 => [3, 1, 2], 1 => [1, 2], 10 => [10, 11, 12], 11 => [11, 12], _ => [part] } }
+fn outer(part: u32) -> Vec<u32> { match part { 3 => [3, 1, 2], 1 => [1, 2], 10 => [10, 11, 12], 11 => [11, 12], BODY_TOP => [9, 3, 1, 2, 10, 11, 12], _ => [part] } }
 
 /// A blast: near ones come apart, far ones lose what they hold out.
 fn Gore.burst(mut me: Gore, mut app: bloodbit.App, one: Close, from_: geo.Vec3, share: f32, rich: bool) {
@@ -84,14 +112,16 @@ fn Gore.burst(mut me: Gore, mut app: bloodbit.App, one: Close, from_: geo.Vec3, 
     let push = away.normalized().scale(4.0 + 9.0 * share).add(.{ y: 2.0 + 6.0 * share })
     if rich {
         for part in 0..PARTS.to_u32() { me.throw(mut app.chance, one, part, push, 6.0) }
-        me.bleed(mut app, one.at.add(.{ y: 1.1 }), 10)
+        me.bleed(mut app, one.at.add(.{ y: 1.1 }), 24)
     } else {
         for part in [HEAD, 3, 9, 7] { me.throw(mut app.chance, one, part, push, 6.0) }
     }
     if app.chance.single() < 0.5 { me.stain(mut app.chance, one.at, 1.2) }
 }
 
-fn Gore.advance(mut me: Gore, seconds: f32) {
+fn Gore.advance(mut me: Gore, mut chance: geo.Chance, seconds: f32) {
+    me.rich = 0
+    let splats: Vec<geo.Vec3> = []
     for one in mut me.pieces {
         one.left -= seconds
         if one.spin == 0.0 || one.left <= 0.0 { continue }
@@ -101,10 +131,12 @@ fn Gore.advance(mut me: Gore, seconds: f32) {
         let floor = ground(one.at) + 0.08
         if one.at.y > floor { continue }
         one.at.y = floor
+        if one.wet { one.wet = false; splats.push(one.at) }
         one.way = geo.vec3(one.way.x * 0.5, one.way.y * -0.32, one.way.z * 0.5)
         one.spin *= 0.5
         if one.way.length_squared() < 0.5 { one.spin = 0.0 }
     }
+    for at in splats { me.stain(mut chance, at, 0.4) }
     for one in mut me.fallen {
         one.age += seconds
         one.at = one.at.add(one.push.scale(seconds))
