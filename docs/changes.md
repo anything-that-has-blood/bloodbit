@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - `app.lever("steer")` and `app.input.lever("steer")`: a game asks for `steer`, `gas`, `brake`, `clutch`, `handbrake`, `roll`, `pitch`, `yaw` or `throttle`, and a steering wheel, pedals, a flight stick, a throttle, a gamepad, keys or fingers pull it. `tools/bit GAME lever steer -0.5 for 1` does it for an agent.
+  The settings have a page where the player says which axis or button does what, and how it feels. A game with its own languages needs the words `gear.title` and those that `tools/bit GAME check` names. `app.settings` gives a column round the lines of the settings now.
 
 ### What your game must do
 

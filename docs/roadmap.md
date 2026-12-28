@@ -199,7 +199,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 Core, because many games use them:
 
 - **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. Open: to build it, before the rest of 12 below.
-- **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player. Open: the browser, the settings of the player, force in the wheel, an example.
+- **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, and the player sets them. Open: force in the wheel, an example.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
 - **Packed files from a server** ([#106](https://github.com/anything-that-has-blood/bloodbit/issues/106)): a store on the disk with a limit, and a journey without a network.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
