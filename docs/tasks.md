@@ -41,6 +41,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Upgrades after each death** (skill tree, tech tree, icons with tooltips and lines between them, incremental, roguelite, unlock, perks, scrap): [siege](../examples/siege/skills.blood)
 - **Tell a hit and a bite** (hit marker, hitmarker, hit sound, blood on the screen, damage feedback, low health, heartbeat, death screen, wasted): [siege](../examples/siege/pain.blood), its mark, claws and last picture in [hud](../examples/siege/hud.blood), its sounds from numbers in [sounds](../examples/siege/sounds.blood)
 - **Music from code with layers** (action music, riff, drums, bass, guitar, loop without a seam): [siege](../examples/siege/tune.blood)
+- **Loot that enemies drop** (pick up, coins, scrap, magnet, drops, collect): [siege](../examples/siege/scrap.blood)
 - **Body parts that come off** (gore, dismember, limbs, blood, headshot): [siege](../examples/siege/gore.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)

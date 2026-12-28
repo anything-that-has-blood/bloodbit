@@ -1,0 +1,90 @@
+/// Scrap that some zombies drop. It spins on the street, flies to the player who comes near, and pays for the tree.
+namespace siege
+
+/// Such a part of the zombies carries scrap, and each piece is worth so much: about one for each zombie.
+const CARRY: f32 = 0.3
+const WORTH: u32 = 3
+const MOST_SCRAP: u64 = 240
+const SCRAP_STAYS: f32 = 25.0
+/// So near it flies to the player, and so near it is taken.
+const PULLS: f32 = 4.5
+const TAKES: f32 = 0.9
+/// So many seconds it flies from the zombie to its place.
+const FLIGHT: f32 = 0.7
+
+@derive(Copy) struct Scrap { from: geo.Vec3, at: geo.Vec3, worth: u32, age: f32 = 0.0, speed: f32 = 0.0 }
+
+struct Heap { shape: bloodbit.Stamp, sound: bloodbit.Sound, lying: Vec<Scrap> = [], next: u64 = 0 }
+
+fn Heap.new(mut app: bloodbit.App) -> Heap {
+    let shape = app.scene.geometry(nut_shape())
+    let gold = app.scene.material(colour: 0xffc044, roughness: 0.3, metalness: 0.6, emission: 0xffa020, emission_energy: 0.9)
+    Heap { shape: app.scene.stamp_of(shape, gold), sound: app.sounds.make(chime()) }
+}
+
+fn corner(k: u32, radius: f32, z: f32) -> geo.Vec3 { let way = way_at(geo.TAU * k.to_f32() / 6.0); geo.vec3(way.x * radius, way.z * radius, z) }
+
+/// A nut with six sides that stands on its edge.
+fn nut_shape() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    for k in 0..6u32 {
+        for (radius, near, far) in [(1.0f32, 0.3f32, -0.3f32), (0.5, -0.3, 0.3)] { mesh.quad(corner(k, radius, far), corner(k, radius, near), corner(k + 1, radius, near), corner(k + 1, radius, far), geo.Colour.WHITE) }
+        for (z, inner, outer) in [(0.3f32, 0.5f32, 1.0f32), (-0.3, 1.0, 0.5)] { mesh.quad(corner(k, inner, z), corner(k, outer, z), corner(k + 1, outer, z), corner(k + 1, inner, z), geo.Colour.WHITE) }
+    }
+    mesh
+}
+
+/// Two clear tones, the second one higher.
+fn chime() -> Vec<f32> {
+    [{
+        let time = i.to_f32() / RATE
+        let late = std.f32.max(0.0, time - 0.06)
+        (wave(time * 1175.0) * std.f32.exp(-time * 26.0) + (if time > 0.06 { wave(late * 1760.0) * std.f32.exp(-late * 17.0) } else { 0.0 })) * 0.4 * std.f32.min(1.0, (0.3 - time) * 40.0)
+    } for i in 0..(0.3 * RATE).to_u32()]
+}
+
+/// Perhaps the zombie carried scrap. It lands where the player can walk, also from one who fell far away.
+fn Heap.drop(mut me: Heap, mut chance: geo.Chance, from_: geo.Vec3) {
+    if chance.single() >= CARRY { return }
+    let (aside, along) = (chance.single() - 0.5, chance.single() - 0.5)
+    let place = geo.vec3(geo.clamp(from_.x + aside, -WIDE, WIDE), 0.0, geo.clamp(from_.z + along, -REACH, REACH))
+    keep(mut me.lying, mut me.next, MOST_SCRAP, Scrap { from: from_.add(.{ y: 1.0 }), at: place.with_y(0.35), worth: WORTH })
+}
+
+/// Moves all pieces and says how much the player took.
+fn Heap.advance(mut me: Heap, player: geo.Vec3, seconds: f32) -> u32 {
+    let taken = 0u32
+    for one in mut me.lying {
+        one.age += seconds
+        if one.age < FLIGHT { continue }
+        let gap = player.with_y(0.0).sub(one.at.with_y(0.0))
+        let far = gap.length()
+        if far < TAKES { taken += one.worth; one.worth = 0; continue }
+        if far > PULLS && one.speed == 0.0 { continue }
+        one.speed += seconds * 30.0
+        one.at = one.at.add(gap.scale(std.f32.min(1.0, one.speed * seconds / far)))
+    }
+    me.lying.retain { one => one.worth > 0 && one.age < SCRAP_STAYS }
+    if me.lying.len() < MOST_SCRAP { me.next = 0 }
+    taken
+}
+
+fn Heap.paint(me: Heap, mut sheet: bloodbit.Sheet) {
+    for one in me.lying {
+        let left = SCRAP_STAYS - one.age
+        if left < 4.0 && std.f32.fract(one.age * 4.0) > 0.6 { continue }
+        let share = std.f32.min(1.0, one.age / FLIGHT)
+        let high = bloodbit.sin(share * geo.PI) * (1.2 + one.from.distance_to(one.at) * 0.12) + bloodbit.sin(one.age * 3.0) * 0.05
+        sheet.put(me.shape, at: one.from.lerp(one.at, share).add(.{ y: high }), turn: geo.Quat.turned(geo.Vec3.UP, one.age * 3.5), size: geo.Vec3.ONE.scale(0.17))
+    }
+}
+
+/// With all unlocked nobody drops scrap.
+fn Siege.shed(mut me: Siege, mut app: bloodbit.App, one: Close) { if !me.skills.unlocked { me.heap.drop(mut app.chance, one.at) } }
+
+fn Siege.collect(mut me: Siege, mut app: bloodbit.App, seconds: f32) {
+    let taken = me.heap.advance(me.walk.at, seconds)
+    if taken == 0 { return }
+    me.found += taken
+    let _ = app.play(me.heap.sound, volume: 0.5, pitch: 0.97 + app.chance.single() * 0.08)
+}

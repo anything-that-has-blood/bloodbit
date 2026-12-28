@@ -10,7 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 - A game with `app.pause_menu()` also pauses when a caught mouse gets away: Escape in a browser, which gives a page no key then, or a look at another window. "Go on" catches the mouse again.
-- **siege** has a mark and sounds for a hit, claws and a heartbeat for a bite, WASTED after a fall, music from code, and a saved game that goes on after a start and can be reset. Only a hit in the head takes the head.
+- **siege** has a mark and sounds for a hit, claws and a heartbeat for a bite, WASTED after a fall, music from code, and a saved game that goes on after a start and can be reset. Only a hit in the head takes the head, and some zombies drop scrap that the player picks up.
 - `Scene.words` has `pixels`: how high a line is in its picture. The usual 64 is right for names over heads, and 400 keeps a title sharp.
 - How to make [a film of a game](film.md) with sharp frames, and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - Models from code: the package `build` has `bevelled` (cut or round edges, with a colour of their own), `uneven`, `softened`, `coloured`, `Solid.widths` for horns and tails, and `Clay`: balls, limbs, blocks and rings that melt into one skin. See [building.md](building.md#worn-edges) and [whittle](../examples/whittle/whittle.blood).
