@@ -1,0 +1,81 @@
+/// Who asked an open game last, and what is left of a call that went away.
+namespace bit
+
+/// How far a call came. One that never says `Done` went away: somebody ended it, or its time was over.
+@derive(Copy, Eq) enum Stage { Builds, Asks, Done }
+
+struct Asked { process: u64 = 0, stage: Stage = .Done, steps: str = "" }
+
+/// A game notices after 0.2 s that nobody waits for it.
+const PATIENCE_WITH_A_LOST_CALL: u64 = 2000000000
+
+fn Stage.word(me: Stage) -> str { match me { .Builds => "builds", .Asks => "asks", .Done => "done" } }
+
+fn Asked.read(text: str) -> Asked {
+    let lines = text.lines()
+    if lines.len() < 2 { return Asked {} }
+    let stage: Stage = match lines[1] { "builds" => .Builds, "asks" => .Asks, _ => .Done }
+    Asked { process: std.num.parse_u64(lines[0]) ?? 0, stage, steps: std.text.join(lines[2..lines.len()].to_vec(), " ") }
+}
+
+fn Asked.text(me: Asked) -> str { "${me.process}\n${me.stage.word()}\n${me.steps}\n" }
+
+/// Its steps, short enough for a line.
+fn Asked.shown(me: Asked) -> str { "`${clipped(me.steps, 80)}`" }
+
+fn Live.note(me: Live, stage: Stage, steps: [str]) needs { std.sys.Fs, std.sys.Process } {
+    let call = Asked { process: std.sys.Process.pid().to_u64(), stage, steps: std.text.join(steps.to_vec(), " ") }
+    me.write("call", call.text()) ?? {}
+}
+
+/// Hands steps to the game, with the process that waits for the answer.
+fn Live.ask(me: Live, steps: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { me.write("ask", "caller ${std.sys.Process.pid()}\n$steps\n")? }
+
+/// Clears up after a call that went away, and says what became of its steps.
+fn Live.leave_behind(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let last = Asked.read(me.read("call"))
+    if last.stage != .Asks { return "" }
+    if me.has("who") { me.drop("built") }
+    let gone = "the call before this one went away"
+    if try { std.sys.Fs.remove("${me.folder}/ask")?; true } catch { _ => false } { return "$gone before its steps began: ${last.shown()}" }
+    let pid = me.process()
+    let began = std.sys.Clock.now()
+    while alive(pid) && !me.has("answer") && std.sys.Clock.now() - began < PATIENCE_WITH_A_LOST_CALL { std.sys.Clock.sleep(std.time.millis(3)) }
+    let answer = me.read("answer")
+    if answer.starts_with("never began") { return "$gone before its steps began: ${last.shown()}" }
+    if answer != "" { return "$gone, but the game played its steps to the end: ${last.shown()}" }
+    me.stop()
+    "$gone, and the game dropped its steps: ${last.shown()}. It stands where it stood before them"
+}
+
+/// The game plays its old input after a start: tells how long that is and, at the end, how long it took. True while it goes on.
+fn Live.tell_replay(me: Live, told: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let lines = me.read("replay").lines()
+    if lines.len() == 0 { return told }
+    if !told { std.sys.Stdio.eprintln("plays ${lines[0]} again; \"again\" as the first step starts from the beginning") }
+    if lines.len() == 1 { return true }
+    std.sys.Stdio.eprintln("played it again in ${lines[1]}")
+    me.drop("replay")
+    false
+}
+
+/// The game still plays its old input.
+fn Live.replays(me: Live) -> bool needs { std.sys.Fs } { me.read("replay").lines().len() == 1 }
+
+/// Steps that begin at the start need nothing of what was played before.
+fn starts_over(steps: [str]) -> bool {
+    for step in steps {
+        for line in step.lines() {
+            if line.trim() == "" || line.trim().starts_with("#") { continue }
+            let first = line.trim().replace(",", " ").split(" ")[0]
+            return first == "again" || first == "seed"
+        }
+    }
+    false
+}
+
+/// The tape of a game that nobody played, with the same chances.
+fn without_past(tape: str) -> str {
+    for line in tape.lines() { if line.starts_with("0 seed ") { return "$line\n0 end" } }
+    "0 end"
+}

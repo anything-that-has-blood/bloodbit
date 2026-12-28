@@ -62,7 +62,10 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
   call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys, mouse and gamepad, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
   After larger changes `. bloodbit/tools/env.sh; blood check game` names the mistakes sooner, without a picture.
-  The game stays open and stands still between two calls: begin with `again` when the steps need the start. In a game of your own only its own name works here: look at an example in a checkout of bloodbit, or read it with `code`.
+  The game stays open and stands still between two calls: begin with `again` when the steps need the start.
+  After new code or a restart it plays its whole history again before the steps, and says how long that is: `plays 96.7 s (5800 turns) again`. `again` (or `seed 7`) as the first step prevents that. Use it when the old state is not needed.
+  When a call ends before its answer, for example at a time limit, the game drops its steps, and the next call says so. The game then stands where it stood before them.
+  In a game of your own only its own name works here: look at an example in a checkout of bloodbit, or read it with `code`.
 - **To read code: `tools/bit code NAME`**, not a whole file: `tools/bit code Scene.place` prints one function or type of the engine or of your game, the lines that use it, and
   the heads of what it calls. `code FILE` is the outline of a file with line numbers, `code FILE:LINE` the part around a line that the compiler named. A name that several
   things have gives their places, and a wrong name the near ones. No answer of `tools/bit` is longer than 4,000 characters: `tools/bit more 2` is its next page.

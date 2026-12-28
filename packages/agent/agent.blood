@@ -14,6 +14,10 @@ const HANGS: u64 = 20000000000
 /// A picture that gathers the last ones is painted so often when there are none.
 const GATHERS: u64 = 40
 const MOST_POSTS: u64 = 8
+/// Before the steps in `ask` stands who waits for the answer. When that process is gone, nobody needs them.
+const CALLER: str = "caller "
+/// The answer to steps whose caller was gone before they began.
+const NEVER_BEGAN: str = "never began\n"
 
 pub bundle Machine = { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, sampler.Sampler }
 
@@ -60,11 +64,25 @@ struct Run<G> {
     ending: bool = false
 }
 
-/// Until when the present turn must be over, on the clock; 0 when the game waits for steps.
-struct Watch { until: std.sync.Atomic<u64>, turn: std.sync.Atomic<u64>, over: std.sync.WaitFlag }
+/// Until when the present turn must be over, on the clock; 0 when the game waits for steps. `caller` is the process that waits for the answer, or 0.
+struct Watch { until: std.sync.Atomic<u64>, turn: std.sync.Atomic<u64>, caller: std.sync.Atomic<u64>, over: std.sync.WaitFlag }
+
+fn is_here(process: u64) -> bool needs { std.sys.Process } { try { std.sys.Process.kill(process, 0)?; true } catch { _ => false } }
+
+/// The process that asks, and its steps.
+fn asked_by(text: str) -> (u64, str) {
+    if !text.starts_with(CALLER) { return (0, text.clone()) }
+    let end = text.find("\n") ?? text.len()
+    (std.num.parse_u64(text[CALLER.len()..end].trim()) ?? 0, text[std.num.min(end + 1, text.len())..text.len()].clone())
+}
 
 fn Watch.guard(me: Watch) needs { std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     while !me.over.wait_timeout(200000000) {
+        let caller = me.caller.load(.Relaxed)
+        if caller != 0 && !is_here(caller) && me.caller.load(.Relaxed) == caller {
+            std.sys.Stdio.eprintln("the caller went away, and its steps with it")
+            std.sys.Process.exit(0)
+        }
         let until = me.until.load(.Relaxed)
         if until == 0 || std.sys.Clock.now() < until { continue }
         std.sys.Stdio.eprintln("the game hangs: turn ${me.turn.load(.Relaxed)} takes more than ${HANGS / 1000000000} s")
@@ -76,7 +94,7 @@ fn Watch.guard(me: Watch) needs { std.sys.Clock, std.sys.Stdio, std.sys.Process 
 pub fn play_on<G: bloodbit.Game>(mut state: u64, tell: fn(G) -> str) -> i32 needs { Machine } {
     let folder = std.sys.Env.var(FOLDER) ?? { std.sys.Stdio.eprintln("Start the game with tools/bit."); return 1 }
     let lines = host.Lines.new()
-    let watch = Watch { until: std.sync.Atomic.new(0u64), turn: std.sync.Atomic.new(0u64), over: std.sync.WaitFlag.new() }
+    let watch = Watch { until: std.sync.Atomic.new(0u64), turn: std.sync.Atomic.new(0u64), caller: std.sync.Atomic.new(0u64), over: std.sync.WaitFlag.new() }
     let answer: i32 = 1
     scope {
         let guard = fork { watch.guard() }
@@ -114,7 +132,7 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
     let play = ground.play<G>(tape.seed, tape.saved())?
     let run = Run { brought: play.brought(), play: move play, tape: move tape, folder: folder.clone(), tell }
     run.take_notes()
-    run.turns(goal, lines, watch)?
+    run.play_again(goal, lines, watch)?
     let asked = std.sys.Clock.now()
     let answer = 0
     while true {
@@ -125,7 +143,10 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
             std.sys.Clock.sleep(std.time.millis(if waited < 3000000000 { 2 } else { 25 }))
             continue
         }
-        let _ = std.sys.Fs.remove("$folder/ask") ?? {}
+        std.sys.Fs.remove("$folder/ask") ?? continue
+        let (caller, text) = asked_by(text)
+        if caller != 0 && !is_here(caller) { std.sys.Fs.write_atomic("$folder/answer", std.bytes.of_str(NEVER_BEGAN)) ?? {}; continue }
+        watch.caller.store(caller, .Relaxed)
         if text.starts_with("renew") { run.leave_notes(); answer = host.RENEW; break }
         if text.starts_with("quit") { break }
         run.said = ""
@@ -137,6 +158,7 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
         watch.until.store(0, .Relaxed)
         if run.ending { std.sys.Fs.write_atomic("$folder/ending", std.bytes.of_str("${run.turn()}\n")) ?? {} }
         for fault in run.play.app.faults { run.say("error: $fault") }
+        watch.caller.store(0, .Relaxed)
         run.answer()
         if run.ending { break }
         asked = std.sys.Clock.now()
@@ -163,6 +185,16 @@ fn Run.give_values<G: bloodbit.Game>(mut me: Run<G>) {
     let names = me.names()
     for one in due { try { write_value(mut me.play.app.scene, names, one.0, one.1)? } catch { Trouble { message } => me.say(message) } }
     me.stale = true
+}
+
+/// Plays what the tape has up to a turn, after a start. The file `replay` says how long that is, and at the end how long it took.
+fn Run.play_again<G: bloodbit.Game>(mut me: Run<G>, goal: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    if goal == 0 { return }
+    let about = "${rounded(me.tape.seconds(goal), 1)} s ($goal turns)\n"
+    std.sys.Fs.write_atomic("${me.folder}/replay", std.bytes.of_str(about)) ?? {}
+    let began = std.sys.Clock.now()
+    me.turns(goal, lines, watch)?
+    std.sys.Fs.write_atomic("${me.folder}/replay", std.bytes.of_str("$about${rounded((std.sys.Clock.now() - began).to_f64() / 1000000000.0, 1)} s\n")) ?? {}
 }
 
 fn Run.turn<G>(me: Run<G>) -> u64 { me.play.app.menu.ui.screen.frames }
