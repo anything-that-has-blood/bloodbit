@@ -47,14 +47,15 @@ const wordsOf = text => text.toLowerCase().split(/[^\p{L}\p{N}_.]+/u).filter(Boo
 
 const stage = document.querySelector(".stage");
 if (stage) {
-    const links = all(".wall a[data-name]");
+    const links = all(".wall a[data-words]");
+    const small = document.querySelector(".small-ones");
     const show = name => {
-        if (!links.some(link => link.dataset.name === name)) return false;
+        if (!name || !links.some(link => link.dataset.name === name)) return false;
         for (const one of all("article", stage)) one.hidden = one.dataset.name !== name;
         for (const link of links) link.dataset.name === name ? link.setAttribute("aria-current", "true") : link.removeAttribute("aria-current");
         return true;
     };
-    for (const link of links) link.addEventListener("click", event => {
+    for (const link of links.filter(link => link.dataset.name)) link.addEventListener("click", event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
         show(link.dataset.name);
@@ -68,9 +69,10 @@ if (stage) {
         const asked = wordsOf(field.value);
         for (const link of links) link.parentElement.hidden = !asked.every(word => link.dataset.words.includes(word));
         for (const group of all(".wall section")) group.hidden = all("li:not([hidden])", group).length === 0;
-        const first = links.find(link => !link.parentElement.hidden);
-        document.querySelector(".none").hidden = Boolean(first);
-        if (asked.length && first) show(first.dataset.name);
+        const found = links.filter(link => !link.parentElement.hidden);
+        document.querySelector(".none").hidden = found.length > 0;
+        if (small) small.open = asked.length > 0;
+        if (asked.length) show(found.find(link => link.dataset.name)?.dataset.name);
     });
 }
 

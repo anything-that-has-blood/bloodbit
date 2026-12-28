@@ -20,28 +20,26 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 | [![A small figure of pixels above a cave](docs/pictures/underbough.png)](https://anything-that-has-blood.github.io/bloodbit/underbough/) | [![A walker with a lantern in falling leaves](docs/pictures/stroll.png)](https://anything-that-has-blood.github.io/bloodbit/stroll/) |
 | [underbough](https://anything-that-has-blood.github.io/bloodbit/underbough/): caves below an old tree | [stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/): 10,000 leaves and one lantern |
 
-There are [more than 60 others](https://anything-that-has-blood.github.io/bloodbit/examples/).
+[All examples](https://anything-that-has-blood.github.io/bloodbit/examples/).
 
 ## What it has
 
 | Part | What is there |
 | --- | --- |
-| **Light** | [ray tracing and path tracing](https://anything-that-has-blood.github.io/bloodbit/rays/) with global illumination, reflections, [caustics](https://anything-that-has-blood.github.io/bloodbit/focuslight/), [area lights](https://anything-that-has-blood.github.io/bloodbit/panel/) and [scattering in fog](https://anything-that-has-blood.github.io/bloodbit/dust/), on cards with and without ray queries, [ReSTIR GI](https://anything-that-has-blood.github.io/bloodbit/bounce/) with [multiple bounces](https://anything-that-has-blood.github.io/bloodbit/room/), [local reflection probes](https://anything-that-has-blood.github.io/bloodbit/gallery/), [baked lightmaps](https://anything-that-has-blood.github.io/bloodbit/atrium/), [hybrid shadows and reflections](https://anything-that-has-blood.github.io/bloodbit/hybrid/); [hundreds of lights](https://anything-that-has-blood.github.io/bloodbit/relight/), cascaded shadows, HDR sky, [2D global illumination](https://anything-that-has-blood.github.io/bloodbit/glow/) |
-| **Picture** | Vulkan and WebGPU, PBR materials, [your own shaders](https://anything-that-has-blood.github.io/bloodbit/shore/), [bloom, fog, ambient occlusion](https://anything-that-has-blood.github.io/bloodbit/mist/), [depth of field](https://anything-that-has-blood.github.io/bloodbit/studio/), motion blur, SMAA, [upscaling with FSR 1, or DLSS as an add-on on Linux](docs/drawing.md#fewer-pixels), GPU particles, decals |
-| **Large scenes** | [GPU-driven drawing](docs/drawing.md), instancing, occlusion culling, automatic levels of detail, [meshes with millions of triangles](https://anything-that-has-blood.github.io/bloodbit/rocks/), [terrain](docs/land.md) |
-| **ECS and threads** | [entities in tight arrays with systems on all threads](docs/ecs.md), [a job system](docs/jobs.md), loading while the game runs |
-| **Physics** | [rigid bodies, joints, motors, ray casts, character controller](docs/bump.md), [2D physics and water](docs/pixel.md), [voxel worlds that break](docs/voxel.md), [buildings that fall down and burn](docs/wreck.md) |
-| **Networking** | [rollback multiplayer](docs/peers.md) for 2 to 8 players, the same state on each computer; you bring the connection |
-| **Animation** | skeletons, blending, inverse kinematics, [clips for another skeleton](docs/assets.md#clips-for-another-skeleton), tweens |
-| **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day and needs](docs/folk.md), [quests and dialogue](docs/story.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
-| **2D** | [pixel art, tile maps, 2D light](docs/pixel.md), [flat figures from outlines](docs/pen.md), [sprites, atlases, parallax](docs/drawn.md), [levels from Tiled and LDtk](docs/building.md#levels-from-tiled-and-ldtk) |
-| **Sound and menus** | [3D sound, echo, music in layers](docs/sound.md), [menus](docs/menus.md), keys, gamepad and touch, [languages, subtitles, screen reader](docs/people.md) |
-| **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), search and download of free assets with one command, [a sandbox](docs/sandbox.md) to look at each one and to try each mechanic alone, [sprites](docs/sprites.md), [models](docs/meshes.md) and [sounds](docs/foley.md) from words on your own computer, and [how to choose](docs/art.md) |
-| **For agents** | [play, look, measure and test with one command](docs/games.md#the-loop), hot reload, [F12 gives a problem to an agent](docs/problems.md), [record and replay, time travel](docs/judge.md#time-back-to-the-cause-several-ways-old-tapes), [bots that play your game](docs/games.md#the-loop) |
+| **Light** | [path tracing](https://anything-that-has-blood.github.io/bloodbit/rays/), [global illumination](https://anything-that-has-blood.github.io/bloodbit/bounce/), [reflection probes](https://anything-that-has-blood.github.io/bloodbit/gallery/), [baked lightmaps](https://anything-that-has-blood.github.io/bloodbit/atrium/), [hundreds of lights](https://anything-that-has-blood.github.io/bloodbit/relight/) |
+| **Picture** | Vulkan and WebGPU, PBR materials, [your own shaders](https://anything-that-has-blood.github.io/bloodbit/shore/), [bloom and fog](https://anything-that-has-blood.github.io/bloodbit/mist/), [depth of field](https://anything-that-has-blood.github.io/bloodbit/studio/), [upscaling](docs/drawing.md#fewer-pixels) |
+| **Large scenes** | [GPU-driven drawing](docs/drawing.md), levels of detail, [meshes with millions of triangles](https://anything-that-has-blood.github.io/bloodbit/rocks/), [terrain](docs/land.md) |
+| **ECS and threads** | [entities in tight arrays](docs/ecs.md), [a job system](docs/jobs.md) |
+| **Physics** | [rigid bodies, joints, characters](docs/bump.md), [2D physics](docs/pixel.md), [voxels that break](docs/voxel.md), [destruction and fire](docs/wreck.md) |
+| **Multiplayer** | [rollback](docs/peers.md) for 2 to 8 players |
+| **Animation** | skeletons, blending, inverse kinematics, [retargeting](docs/assets.md#clips-for-another-skeleton), tweens |
+| **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day](docs/folk.md), [quests and dialogue](docs/story.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
+| **2D** | [pixel art and tile maps](docs/pixel.md), [sprites and parallax](docs/drawn.md), [Tiled and LDtk](docs/building.md#levels-from-tiled-and-ldtk) |
+| **Sound and menus** | [3D sound](docs/sound.md), [menus](docs/menus.md), keys, gamepad and touch, [languages and screen reader](docs/people.md) |
+| **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), [sprites](docs/sprites.md), [models](docs/meshes.md) and [sounds](docs/foley.md) from words or pictures |
+| **For agents** | [play, look, measure and test with one command](docs/games.md#the-loop), hot reload, [record and replay](docs/judge.md#time-back-to-the-cause-several-ways-old-tapes) |
 
-[The roadmap](docs/roadmap.md#have) has the whole list, and also what is missing.
-
-**Measured** on an RTX 3070: 100,000 boxes in 0.85 ms, 47,600 trees with shadows in 9.2 ms, a million entities in about 1.2 ms. [Speed and size](docs/measures.md) has all numbers, also beside three.js and Godot.
+[Speed and size](docs/measures.md) has the numbers, also beside three.js and Godot. [The roadmap](docs/roadmap.md) says what is missing.
 
 ## A whole game
 
@@ -64,7 +62,7 @@ impl bloodbit.Game for Cube {
 pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Cube>() } }
 ```
 
-This is [examples/cube/cube.blood](examples/cube/cube.blood): [an orange cube that turns](https://anything-that-has-blood.github.io/bloodbit/cube/). `start` builds the scene, and `turn` comes before each frame. A changed line is a picture after about 3 seconds, and a game needs about [half of the characters](docs/sizes.md) that the same scene needs in three.js.
+This is [examples/cube/cube.blood](examples/cube/cube.blood): [an orange cube that turns](https://anything-that-has-blood.github.io/bloodbit/cube/). `start` builds the scene, and `turn` comes before each frame.
 
 ## Make a game
 
@@ -76,7 +74,7 @@ Or do it yourself: [get started](docs/start.md), then [make a game](docs/games.m
 
 ## Status
 
-bloodbit is not 1.0 yet, and Blood is pre-alpha: calls can still change. The same game runs on Linux, macOS, Windows and in the browser; [the page of the platforms](docs/platforms.md) says how each one was tried. [The roadmap](docs/roadmap.md) says what comes next.
+bloodbit is not 1.0 yet, and Blood is pre-alpha: calls can still change. The same game runs on Linux, macOS, Windows and in the browser, see [the platforms](docs/platforms.md).
 
 ## Work on bloodbit
 
