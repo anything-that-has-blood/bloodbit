@@ -43,6 +43,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Music from code with layers** (action music, riff, drums, bass, guitar, loop without a seam): [siege](../examples/siege/tune.blood)
 - **Loot that enemies drop** (pick up, coins, scrap, magnet, drops, collect): [siege](../examples/siege/scrap.blood)
 - **The edge of the world, and enemies that go round what bars them** (border, boundary, police tape, barrier, fence, gap, choke point, maze, shortest way round walls): [siege](../examples/siege/paths.blood), its barriers and tape in [line](../examples/siege/line.blood)
+- **Skip what is too easy** (start at a later wave, best wave, checkpoint of waves, next wave early, pacing): [siege](../examples/siege/waves.blood)
 - **Build a base against waves** (tower defense, sandbags, barbed wire that slows, guard tower to climb, sentry gun, turret, defences that break): [siege](../examples/siege/base.blood)
 - **Body parts that come off** (gore, dismember, limbs, blood, headshot): [siege](../examples/siege/gore.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
