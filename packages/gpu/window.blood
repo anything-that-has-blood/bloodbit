@@ -9,6 +9,8 @@ pub struct Screen {
     /// Signalled when a picture is painted, one for each picture.
     painted: Vec<u64> = []
     now: u32 = 0
+    /// A painted picture waits for `present`.
+    pub held: bool = false
     pub handle: WindowHandle
     pub width: u32
     pub height: u32
@@ -49,28 +51,47 @@ pub fn Device.screen(mut device: Device, handle: WindowHandle, width: u32, heigh
 }
 
 pub fn Device.close_screen(mut device: Device, screen: Screen) needs { Nri } {
-    device.settle()
+    if !device.settles(LONG) { return }
     for picture in screen.pictures { Nri.free_view(picture.view.painted) }
     for fence in screen.painted { Nri.free_fence(fence) }
     for fence in screen.ready { Nri.free_fence(fence) }
     Nri.free_chain(screen.chain)
 }
 
-pub fn Device.resize(mut device: Device, mut screen: Screen, width: u32, height: u32, wait: bool) needs { Nri } fails { Error } {
+/// False when the card still draws: try again later.
+pub fn Device.resize(mut device: Device, mut screen: Screen, width: u32, height: u32, wait: bool) -> bool needs { Nri } fails { Error } {
+    if !device.reaches(device.frame - 1)? { return false }
     device.close_screen(screen)
     screen = device.screen(screen.handle, width, height, wait)?
+    true
 }
 
-/// The next picture to paint, after `start`; nothing when the window changed and needs `resize`.
-pub fn Device.next(device: Device, mut screen: Screen) -> Option<Picture> needs { Nri } fails { Error } {
-    if !went(Nri.next(screen.chain, screen.ready[device.frame % FRAMES], mut screen.now))? { return .None }
-    .Some(screen.pictures[screen.now.to_u64()])
+/// What the window has for the next frame.
+@derive(Copy) pub enum Next {
+    Free(Picture)
+    /// All pictures are still in use, for example because nobody sees the window.
+    Busy
+    /// The window changed and needs `resize`.
+    Changed
 }
 
-/// Sends the frame and shows it. False when the window changed and needs `resize`.
-pub fn Device.show(mut device: Device, screen: Screen) -> bool needs { Native, std.Unsafe } fails { Error } {
+/// The next picture to paint, after `start`.
+pub fn Device.next(device: Device, mut screen: Screen) -> Next needs { Nri } fails { Error } {
+    let result = Nri.next(screen.chain, screen.ready[device.frame % FRAMES], mut screen.now)
+    if result == NOT_READY { return .Busy }
+    if went(result)? { .Free(screen.pictures[screen.now.to_u64()]) } else { .Changed }
+}
+
+/// Sends the frame. Its picture is for `present`.
+pub fn Device.show(mut device: Device, mut screen: Screen) needs { Native, std.Unsafe } fails { Error } {
     let ready = screen.ready[device.frame % FRAMES]
     let painted = screen.painted[screen.now.to_u64()]
     device.send_with([FenceUse { fence: ready, stages: 0x200 }], [FenceUse { fence: painted }])?
-    went(Nri.present(screen.chain, painted))?
+    screen.held = true
+}
+
+/// Gives the painted picture to the window. False when the window changed and needs `resize`.
+pub fn Device.present(device: Device, mut screen: Screen) -> bool needs { Nri } fails { Error } {
+    screen.held = false
+    went(Nri.present(screen.chain, screen.painted[screen.now.to_u64()]))?
 }

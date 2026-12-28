@@ -429,6 +429,8 @@ export function windowCalls({ memory, canvas }) {
             memory.put(height, "u32", canvas.height);
             memory.put(dense, "f32", density());
         },
+        window_takes: () => 1,
+        window_gives() {},
         window_edge(across, down) {
             const sides = getComputedStyle(notch);
             const pixels = (one, other) => Math.round(Math.max(parseFloat(sides[one]) || 0, parseFloat(sides[other]) || 0) * density());

@@ -13,7 +13,11 @@ function Build-Nri([switch]$Dlss) {
     $work = New-WorkFolder
     git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
     $formats = "$work\src\Source\VK\SwapChainVK.hpp"
-    (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;") | Set-Content -NoNewline $formats
+    (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;").Replace('"AcquireNextImage2KHR");', '"AcquireNextImage2KHR"); if (vkResult == VK_TIMEOUT || vkResult == VK_NOT_READY) return Result::NOT_READY;').Replace("VK_PRESENT_MODE_IMMEDIATE_KHR : (m_Device", "VK_PRESENT_MODE_MAILBOX_KHR : (m_Device") | Set-Content -NoNewline $formats
+    $times = "$work\src\Source\Shared\SharedExternal.h"
+    (Get-Content -Raw $times).Replace("NRI_TIMEOUT_FENCE 5000u // 5 sec", "NRI_TIMEOUT_FENCE 100u") | Set-Content -NoNewline $times
+    $waits = "$work\src\Source\VK\FenceVK.hpp"
+    (Get-Content -Raw $waits).Replace('NRI_RETURN_ON_FAILURE(&m_Device, vkResult == VK_SUCCESS, Result::FAILURE, "WaitSemaphores() timed out!");', 'if (vkResult != VK_SUCCESS) return Result::NOT_READY;') | Set-Content -NoNewline $waits
     $names = "$work\src\Source\VK\ConversionVK.h"
     (Get-Content -Raw $names).Replace("VK_LOGIC_OP_MAX_ENUM, ", "VK_LOGIC_OP_COPY, ") | Set-Content -NoNewline $names
     $ngx = "OFF"

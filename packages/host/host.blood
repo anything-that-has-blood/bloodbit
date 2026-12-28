@@ -8,6 +8,8 @@ const GLIMPSE: u32 = 640
 const RECORDED_TURN: f64 = 1.0 / 60.0
 /// How long a turn takes, in nanoseconds, when the window is small or covered and nothing is painted.
 const UNSEEN_TURN: u64 = 16000000
+/// So many tenths of a second the end of a game waits for a card that is stuck.
+const LAST_WAIT: u32 = 20
 /// The frames a second of a picture that stands still, and of a phone so hot that the system makes it slower.
 const RESTING: i32 = 15
 const HOT: i32 = 30
@@ -287,12 +289,15 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
                 host.stale = true
             }
         }
+        if !host.renderer.device.keeps_up()? { return false }
         let stale = std.mem.replace(mut host.stale, false)
         if fit(frame, mut e) || host.waited != e.screen.wait || stale {
             host.waited = e.screen.wait
-            host.renderer.device.resize(mut host.screens[0], e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), host.waited)?
+            host.stale = !host.renderer.device.resize(mut host.screens[0], e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), host.waited)?
             return false
         }
+        host.give_picture(frame)?
+        if host.stale || host.screens[0].held { return false }
         if e.pointer() != host.pointer { host.pointer = e.pointer(); window.point_with(shape_of(host.pointer)) }
         let field = e.field_in_use()
         let pressed = e.hands.presses != host.presses
@@ -323,10 +328,20 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     if host.screens.len() > 0 {
         let sent = std.sys.Clock.now()
         host.stale = !host.renderer.show(mut host.screens[0])?
+        if host.frame is .Some(frame) { host.give_picture(frame)? }
         host.held_up += std.sys.Clock.now() - sent
     } else { host.renderer.device.send()? }
     e.screen.on_card = host.renderer.device.filled
     true
+}
+
+/// Shows the painted picture when the window takes one; else it stays for a later turn.
+fn Host.give_picture(mut host: Host, frame: window.Window) needs { gpu.Native, window.Sdl } fails { gpu.Error } {
+    if !host.screens[0].held || !frame.takes(host.waited) { return }
+    frame.gives(true)
+    if host.renderer.device.present(mut host.screens[0])? { return }
+    frame.gives(false)
+    host.stale = true
 }
 
 /// Puts the pixels of the last frame into `screen.shot`. A browser gives pixels only later, so nothing happens there.
@@ -354,6 +369,7 @@ pub fn Host.close(mut host: Host) needs { engine.Os, gpu.Native, std.Unsafe, win
         std.sys.Fs.write(path, sound.wave_file(host.recorder.taped, host.recorder.mixer.rate, 2)) ?? {}
         std.sys.Fs.write("$path.txt", std.bytes.of_str(std.text.join(host.notes, "\n"))) ?? {}
     }
+    if host.frame is .Some(frame) && !host.renderer.device.settles(LAST_WAIT) { frame.close(); return }
     host.renderer.device.settle()
     for (name, spent) in host.renderer.device.times() { std.sys.Stdio.eprintln("card: ${std.f64.round(spent * 1000.0) / 1000.0} ms $name") }
     for screen in host.screens { host.renderer.device.close_screen(screen) }

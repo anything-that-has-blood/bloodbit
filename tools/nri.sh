@@ -12,6 +12,16 @@ change() { sed "$2" "$work/src/$1" > "$work/changed" && mv "$work/changed" "$wor
 change Source/VK/SwapChainVK.hpp 's|priority = 3;|priority = 5;|'
 # Mesa for Intel looks up the logic operation also when there is none. The number of NRI for "none" lies outside its table, and what it reads there breaks all blending.
 change Source/VK/ConversionVK.h 's|VK_LOGIC_OP_MAX_ENUM, |VK_LOGIC_OP_COPY, |'
+# No free picture in time is no success: the frame would wait for a sign that never comes.
+change Source/VK/SwapChainVK.hpp '/"AcquireNextImage2KHR");/a\
+    if (vkResult == VK_TIMEOUT || vkResult == VK_NOT_READY)\
+        return Result::NOT_READY;
+'
+# Without tearing, the mode that never waits is MAILBOX. FIFO waits while nobody sees the window.
+change Source/VK/SwapChainVK.hpp 's/VK_PRESENT_MODE_IMMEDIATE_KHR : (m_Device/VK_PRESENT_MODE_MAILBOX_KHR : (m_Device/'
+# A window must answer between two waits for the card.
+change Source/Shared/SharedExternal.h 's|NRI_TIMEOUT_FENCE 5000u // 5 sec|NRI_TIMEOUT_FENCE 100u|'
+change Source/VK/FenceVK.hpp 's|NRI_RETURN_ON_FAILURE(&m_Device, vkResult == VK_SUCCESS, Result::FAILURE, "WaitSemaphores() timed out!");|if (vkResult != VK_SUCCESS) return Result::NOT_READY;|'
 if [ "$(uname)" = Darwin ]; then
     # The Vulkan of macOS is MoltenVK, a file beside the program, without the loader and the SDK of Vulkan.
     change Source/Shared/SharedExternal.h 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|'

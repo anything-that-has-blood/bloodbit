@@ -42,6 +42,69 @@ static void SDLCALL heard(void* nothing, SDL_AudioStream* stream, int more, int 
 }
 #endif
 
+#if defined(SDL_PLATFORM_LINUX)
+// A Wayland compositor calls back when it wants the next picture. It does not while nobody can see the window, and a driver that shows a picture then waits without an end.
+#define UNSEEN_AFTER SDL_MS_TO_NS(100)
+#define FRAME_OF_SURFACE 3
+static struct {
+    void* (*ask)(void* proxy, uint32_t what, const void* kind, ...);
+    int (*listen)(void* proxy, void (**heard)(void), void* data);
+    void (*drop)(void* proxy);
+    const void* kind;
+    void* surface;
+    void* asked;
+    uint64_t since;
+} wayland;
+
+static void wayland_wants(void* nothing, void* callback, uint32_t time) {
+    (void)nothing, (void)time;
+    wayland.drop(callback);
+    wayland.asked = NULL;
+}
+
+static void (*wayland_hears[])(void) = {(void (*)(void))wayland_wants};
+
+static void wayland_meet(void* surface) {
+    SDL_SharedObject* library = SDL_LoadObject("libwayland-client.so.0");
+    if (!library) return;
+    wayland.ask = (void* (*)(void*, uint32_t, const void*, ...))SDL_LoadFunction(library, "wl_proxy_marshal_constructor");
+    wayland.listen = (int (*)(void*, void (**)(void), void*))SDL_LoadFunction(library, "wl_proxy_add_listener");
+    wayland.drop = (void (*)(void*))SDL_LoadFunction(library, "wl_proxy_destroy");
+    wayland.kind = (const void*)SDL_LoadFunction(library, "wl_callback_interface");
+    if (wayland.ask && wayland.listen && wayland.drop && wayland.kind) wayland.surface = surface;
+}
+#endif
+
+/* Whether the system takes a picture now. With `wait` it gives the system a moment to want one. */
+uint32_t window_takes(uint32_t wait) {
+#if defined(SDL_PLATFORM_LINUX)
+    while (wayland.asked) {
+        SDL_PumpEvents();
+        if (!wayland.asked) break;
+        if (SDL_GetTicksNS() - wayland.since > UNSEEN_AFTER) return 0;
+        if (!wait) break;
+        SDL_DelayNS(250000);
+    }
+#else
+    (void)wait;
+#endif
+    return 1;
+}
+
+/* Right before a picture goes to the system, and with 0 when it did not go. */
+void window_gives(uint32_t yes) {
+#if defined(SDL_PLATFORM_LINUX)
+    if (!yes && wayland.asked) wayland_wants(NULL, wayland.asked, 0);
+    if (!yes || wayland.asked || !wayland.surface) return;
+    wayland.asked = wayland.ask(wayland.surface, FRAME_OF_SURFACE, wayland.kind, NULL);
+    if (!wayland.asked) return;
+    wayland.listen(wayland.asked, wayland_hears, NULL);
+    wayland.since = SDL_GetTicksNS();
+#else
+    (void)yes;
+#endif
+}
+
 int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* system, void** display, void** surface) {
     char name[128] = {0};
     memcpy(name, title, length < 127 ? length : 127);
@@ -91,6 +154,9 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     *system = *surface ? WAYLAND : X11;
     if (*surface) {
         *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
+#if defined(SDL_PLATFORM_LINUX)
+        wayland_meet(*surface);
+#endif
     } else {
         *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
         *surface = (void*)(uintptr_t)SDL_GetNumberProperty(held, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
@@ -120,6 +186,7 @@ int32_t window_run_library(const uint8_t* path, uint64_t length, uint64_t* state
 }
 
 void window_close(void) {
+    window_gives(0);
 #if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
     SDL_Metal_DestroyView(metal);
 #endif

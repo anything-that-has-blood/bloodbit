@@ -167,9 +167,9 @@ void gpu_copy_out(NriCommandBuffer* commands, NriBuffer* to, uint32_t row_bytes,
 }
 
 int32_t gpu_submit(NriQueue* queue, const NriQueueSubmitDesc* desc) { return core.QueueSubmit(queue, desc); }
-/* One wait of NRI ends after 5 seconds, also while the card still draws, and does not tell so. */
-int32_t gpu_wait(NriFence* fence, uint64_t value) {
-    for (int turn = 0; turn < 24; turn++) {
+/* One wait of NRI ends after a tenth of a second (see tools/nri.sh), also while the card still draws, and does not tell so. */
+int32_t gpu_wait(NriFence* fence, uint64_t value, uint32_t tenths) {
+    for (uint32_t turn = 0; turn < tenths; turn++) {
         if (core.GetFenceValue(fence) >= value) return NriResult_SUCCESS;
         core.Wait(fence, value);
     }
