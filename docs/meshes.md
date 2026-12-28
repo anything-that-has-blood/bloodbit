@@ -53,7 +53,7 @@ The mesh follows the picture closely, faults included. A new picture costs secon
 | The back is empty or odd, or has a second lock | The model invented it. Say in the words what is there, turn it to the wall, or take another seed |
 | It is slow, or the memory is full | `512`, and close other programs that use the card |
 | Too heavy for the game | Fewer triangles: the fine detail lies in the pictures. 5,000 to 10,000 are enough for a figure in a crowd |
-| Hard edges are soft, straight things are bent | That is its nature. [Build it in Blender](blender.md) |
+| Hard edges are soft, straight things are bent | That is its nature. [Build it](art.md#code-before-blender) |
 
 **Parts do not move**: the mesh is one piece, so a chest from here cannot open its lid. [hoard](../examples/hoard/hoard.blood) shows the difference beside a chest that was built.
 

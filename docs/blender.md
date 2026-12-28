@@ -5,6 +5,8 @@ that move: a lid, a wheel, a drawer. [Other ways to art](art.md).
 
 Without a picture an agent builds from memory, and that gives the dull grey boxes that everybody knows. **The picture is the plan**: it has the proportions, the bevels, the number of nails, the colour of the wood.
 
+**Agents: offer [code before Blender](art.md#code-before-blender).** The package `build` makes such things without Blender when plain colours are enough. This page is for models that need pictures of their own.
+
 ## The way
 
 1. **A picture.** Own art, a photo that you may use, or words:
@@ -59,7 +61,5 @@ if app.scene.find(chest, "Lid") is .Some(lid) { app.scene.turn_to(lid, .{ x: ope
 - **Let parts overlap** as they would in a workshop: iron lies on the wood, nails stick out of the iron.
 - **Darker and less colourful than you think.** Fresh colours from a script look like plastic.
 - **Look at the back and from above** too. The picture does not show them, the game does.
-
-Without Blender, code of the game can make props too: bevels, uneven planks and soft shapes, in plain colours without pictures. See [worn edges](building.md#worn-edges).
 
 For creatures, people, cloth and rocks this way is slow and the result stiff: take [a mesh from a picture](meshes.md).
