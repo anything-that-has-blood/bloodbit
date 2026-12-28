@@ -63,7 +63,6 @@ This page lists only open work below the list "Have". A finished thing leaves th
 What works is in the table above. Open:
 
 - **What new agents found** ([newcomers.md](newcomers.md)). Faults first: `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)).
-  Then: a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.

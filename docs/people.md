@@ -25,7 +25,7 @@ again = "Noch einmal"
 - `app.word("count", [...])` gives the words as text, for all other places. `if app.language_changed() { ... }` is the turn to ask for them again.
 - `{found}` is a value. `{all:coin|coins}` takes the word that belongs to the number, by the rules of the language: English and German have two forms, Polish and Russian three, Arabic six, Japanese one.
 - `language` is the name of the language in its own words, for the button in the settings.
-- The words of the engine are in tables of the same language: `[de.pause]` (`title`, `go_on`, `settings`, `again`, `quit`, `back`), `[de.settings]` (`sound`, `full`, `picture`, `fine`,
+- The words of the engine are in tables of the same language: `[de.pause]` (`title`, `hint`, `go_on`, `settings`, `again`, `quit`, `back`), `[de.settings]` (`sound`, `full`, `picture`, `fine`,
   `middle`, `fast`, `press`, `on`, `off`, `language`, `letters`, `normal`, `large`, `huge`, `subtitles`) and `[de.actions]` with the name of each `app.action`, and `way` for the words of `app.hints`.
   English ones are there without a table.
 
