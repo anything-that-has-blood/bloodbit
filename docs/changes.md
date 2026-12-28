@@ -26,6 +26,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
 - **Light**: `scene.indirect`, `scene.hybrid`, `scene.diffuse_rays`, `scene.irradiance_cache`, `scene.probes`, the package `lightmap`, a bounce of a flashlight, area lights, caustics, path traced fog, analytic solids, `scene.multiple_scattering`, lens glare, `Fog.beams`, fur. [api.md](api.md) has each one with its example.
+- **Rays** are cheap where few of many things change: one that moves between 50,000 takes 0.01 ms in place of 110 ms without ray queries, for example in a browser.
 - **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. Stamps that come and go tell their way (`went`) for smooth edges with `.Gathered`. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).
 - **Materials**: `Scene.text_of`, `shader_of`, `set_shader`, `texts_of`, `give_like`, `material_of` and `numbers_of` read the look of a thing and make another one from it.
 - **Shaders** that move corners in `vertex()` tell where they were with [`OLD_VERTEX` and `OLD_TIME`](drawing.md#the-old-place-of-a-corner). With `.Gathered` such things stay sharp then.

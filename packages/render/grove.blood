@@ -1,0 +1,124 @@
+/// The tree over all copies when a shader finds what rays hit: one tree for the copies that rest, and behind it a small one for those that moved lately.
+/// A change builds only the small one. `trace.glsl` walks through both as through one, because each box points past its whole subtree.
+namespace render
+
+/// Where a copy is: in no tree, in the small one, or this row and more in the large one.
+const NOWHERE: u32 = 0
+const LOOSE: u32 = 1
+const ROOTED: u32 = 2
+
+/// A copy that did not move for so many pictures rests, and a new one does so at once.
+const RESTS: u32 = 60
+/// So few copies are not worth a new large tree.
+const FEW: u64 = 64
+/// The rows of the tree for each copy: four, and one more for the small tree, which has a leaf for a quarter of all copies at most.
+const GROVE: u64 = 5
+
+struct Grove {
+    nodes: Vec<f32> = []
+    boxes: Vec<RayBox>
+    seats: Vec<u32>
+    /// The picture that saw each copy move last.
+    moved: Vec<u32>
+    loose: Vec<u64> = []
+    picture: u32
+    /// The rows of the large tree, its leaves, and how many of them are empty now.
+    trunk: u64 = 0
+    leaves: u64 = 0
+    bare: u64 = 0
+    fallen: Vec<u64> = []
+    stirred: bool = false
+}
+
+fn Grove.new(copies: u64) -> Grove { Grove { boxes: Vec.filled(copies, RayBox { low: geo.Vec3.ZERO, high: geo.Vec3.ZERO, at: 0 }), seats: Vec.filled(copies, NOWHERE), moved: Vec.filled(copies, 0), picture: RESTS + 1 } }
+
+fn Grove.rows(grove: Grove) -> u64 { grove.nodes.len() / 4 }
+
+/// Tells where a copy is now, or that rays miss it.
+fn Grove.stand(mut grove: Grove, copy: u64, box: Option<RayBox>) {
+    let seat = grove.seats[copy]
+    let old = grove.boxes[copy]
+    let now = box ?? { if seat != NOWHERE { grove.leave(copy) }; return }
+    if seat != NOWHERE && old.low == now.low && old.high == now.high { return }
+    grove.leave(copy)
+    grove.boxes[copy] = now
+    grove.seats[copy] = LOOSE
+    grove.moved[copy] = if seat == NOWHERE { 0 } else { grove.picture }
+    grove.loose.push(copy)
+}
+
+fn Grove.leave(mut grove: Grove, copy: u64) {
+    let seat = grove.seats[copy]
+    grove.seats[copy] = NOWHERE
+    grove.stirred = true
+    if seat < ROOTED { return }
+    grove.nodes[(seat - ROOTED).to_u64() * 4 + 7] = 0.0
+    grove.fallen.push((seat - ROOTED).to_u64())
+    grove.bare += 1
+}
+
+/// Brings the trees up to date, and gives the rows that are others now.
+fn Grove.grow(mut grove: Grove) -> Vec<(u64, u64)> {
+    grove.picture += 1
+    let fallen = std.mem.take(mut grove.fallen)
+    if !std.mem.replace(mut grove.stirred, false) { return [] }
+    grove.loose.sort()
+    grove.loose.dedup()
+    let seats = grove.seats.clone()
+    grove.loose.retain { copy => seats[copy] == LOOSE }
+    let resting: u64 = 0
+    for copy in grove.loose { if grove.rests(copy) { resting += 1 } }
+    let crowded = grove.loose.len() > grove.seats.len() / 4
+    if crowded || resting > std.num.max(FEW, grove.leaves / 16) || grove.bare > std.num.max(FEW, grove.leaves / 4) {
+        grove.root(crowded)
+        grove.add_loose()
+        return [(0, grove.rows())]
+    }
+    grove.nodes.truncate(grove.trunk * 4)
+    grove.add_loose()
+    let changed = together([(row + 1, row + 2) for row in fallen])
+    changed.push((grove.trunk, grove.rows()))
+    changed
+}
+
+fn Grove.rests(grove: Grove, copy: u64) -> bool { grove.picture - grove.moved[copy] > RESTS }
+
+/// Builds the large tree again, from all copies or from those that rest.
+fn Grove.root(mut grove: Grove, all: bool) {
+    let boxes: Vec<RayBox> = []
+    let loose: Vec<u64> = []
+    for copy in 0..grove.seats.len() {
+        if grove.seats[copy] == NOWHERE { continue }
+        if !all && grove.seats[copy] == LOOSE && !grove.rests(copy) { loose.push(copy) } else { boxes.push(grove.boxes[copy]) }
+    }
+    grove.loose = move loose
+    grove.leaves = boxes.len()
+    grove.bare = 0
+    grove.nodes.clear()
+    let count = boxes.len()
+    if count > 0 { branch(mut grove.nodes, mut boxes, 0, count, true, 0) }
+    grove.trunk = grove.rows()
+    for i in 0..grove.trunk / 2 {
+        let leaf = grove.nodes[i * 8 + 7]
+        if leaf > 0.0 { grove.seats[leaf.to_u64() - 1] = (i * 2).to_u32() + ROOTED }
+    }
+}
+
+fn Grove.add_loose(mut grove: Grove) {
+    let count = grove.loose.len()
+    if count == 0 { return }
+    let boxes = [grove.boxes[copy] for copy in grove.loose]
+    branch(mut grove.nodes, mut boxes, 0, count, true, 0)
+}
+
+/// Parts from a first to an end, in their order, and those that lie near each other as one.
+fn together(move parts: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    parts.sort_by_key { part => part.0 }
+    let found: Vec<(u64, u64)> = []
+    for (first, end) in parts {
+        let last = found.len()
+        if last > 0 && first <= found[last - 1].1 + NEAR_ROWS { found[last - 1].1 = std.num.max(found[last - 1].1, end) } else { found.push((first, end)) }
+    }
+    if found.len() > MOST_PARTS { found = [(found[0].0, found[found.len() - 1].1)] }
+    found
+}
