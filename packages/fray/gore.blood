@@ -1,0 +1,156 @@
+/// Blood: drops that fly, fall and hit things, wounds that spurt with the heart, stains and pools that stay, and feet that carry it on.
+namespace fray
+
+const FLYING: u64 = 1400
+const SPREADS: f32 = 0.5
+const POOLS: f32 = 9.0
+/// So wide is a square of the floor that knows how wet it is.
+const SPOT: f32 = 0.3
+const SOAKED: u32 = 5
+
+@derive(Copy) struct Drop { at: geo.Vec3, way: geo.Vec3, size: f32, age: f32 = 0.0 }
+@derive(Copy) struct Spring { node: bloodbit.Node, at: geo.Vec3, way: geo.Vec3, much: f32, age: f32 = 0.0, owed: f32 = 0.0 }
+@derive(Copy) struct Stain { at: geo.Vec3, turn: geo.Quat, size: geo.Vec3, age: f32 = 0.0, slow: f32 = SPREADS }
+/// A drop met a body with this tag: the game paints it there.
+@derive(Copy, std.Show) pub struct Splash { pub tag: u64, pub at: geo.Vec3, pub size: f32 }
+
+pub struct Gore {
+    drops: Vec<Drop> = []
+    springs: Vec<Spring> = []
+    stains: Vec<Stain> = []
+    pub splashes: Vec<Splash> = []
+    sheet: bloodbit.Sheet = bloodbit.Sheet {}
+    bead: bloodbit.Stamp
+    flat: bloodbit.Stamp
+    lying: bloodbit.Pile
+    mist: bloodbit.Node
+    wet: std.Map<(i32, i32), u32> = std.Map.new()
+    soles: [f32; 4] = [0.0; 4]
+}
+
+pub fn Gore.new(mut app: bloodbit.App) -> Gore {
+    let bead = app.scene.stamp(stage.ball(0.5, 1.0, 8, 6), colour: 0x6d070c, roughness: 0.12)
+    let quad = stage.Mesh {}
+    quad.quad(geo.vec3(-1.0, 0.0, 1.0), geo.vec3(-1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, 1.0))
+    let shape = app.scene.geometry(quad)
+    let look = app.scene.shader(PUDDLE)
+    let flat = bloodbit.Stamp { shadow: false, traced: false, ..app.scene.stamp_of(shape, look) }
+    let mist = app.scene.particles(rate: 0.0, life: 0.4, speed: 1.6, differ: 0.6, angle: 1.0, drag: 2.5, size: 0.1, size_end: 0.5, colour: 0x7c0b10, colour_end: 0x4a0709, alpha: 0.5, soft: 0.2)
+    Gore { bead: bloodbit.Stamp { traced: false, ..bead }, flat, lying: bloodbit.pile(flat), mist }
+}
+
+fn spread(mut chance: geo.Chance) -> geo.Vec3 { geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5) }
+
+fn Gore.fling(mut me: Gore, at: geo.Vec3, way: geo.Vec3, size: f32) { if me.drops.len() < FLYING { me.drops.push(Drop { at, way, size }) } }
+
+/// A cut: drops fly on with the blade, and some come back. `much` goes from 0 to 1, `way` is the way of the blade as a speed.
+pub fn Gore.cut(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3, way: geo.Vec3, much: f32) {
+    let ahead = way.scale(std.f32.min(1.0, 7.0 / std.f32.max(way.length(), 0.001)))
+    for _ in 0..30 + (much * 110.0).to_u32() {
+        let share = app.chance.single()
+        let fast = ahead.scale(0.15 + share * 0.75).add(spread(mut app.chance).scale(1.2 + much * 3.4)).add(geo.vec3(0.0, 0.4 + app.chance.single() * 1.9, 0.0))
+        me.fling(at.add(spread(mut app.chance).scale(0.06)), fast, 0.009 + app.chance.single() * app.chance.single() * 0.03)
+    }
+    puff(mut app.scene, me.mist, at, way.normalized(), 3 + (much * 7.0).to_u32())
+}
+
+/// A wound that spurts with each beat of the heart, for some seconds. `at` and `way` are those of the node.
+pub fn Gore.spurt(mut me: Gore, node: bloodbit.Node, at: geo.Vec3, way: geo.Vec3, much: f32) { me.springs.push(Spring { node, at, way, much }) }
+
+/// Some drops that fall from an open wound.
+pub fn Gore.drip(mut me: Gore, mut app: bloodbit.App, at: geo.Vec3) { me.fling(at, spread(mut app.chance).scale(0.7), 0.01 + app.chance.single() * 0.014) }
+
+/// A pool that grows below somebody who lies there.
+pub fn Gore.pool(mut me: Gore, mut chance: geo.Chance, at: geo.Vec3, wide: f32) { me.stains.push(Stain { at: at.with_y(0.012 + chance.single() * 0.004), turn: geo.Quat.turned(geo.Vec3.UP, chance.single() * geo.TAU), size: geo.Vec3.ONE.scale(wide), slow: POOLS }) }
+
+fn square(at: geo.Vec3) -> (i32, i32) { (std.f32.floor(at.x / SPOT).to_i32(), std.f32.floor(at.z / SPOT).to_i32()) }
+
+/// A foot comes down. In blood it gets wet, and then it leaves marks for some steps.
+pub fn Gore.tread(mut me: Gore, foot: u64, at: geo.Vec3, ahead: geo.Vec3) {
+    if (me.wet.get(square(at)) ?? 0) >= 2 { me.soles[foot] = 1.0; return }
+    if me.soles[foot] < 0.2 { return }
+    me.soles[foot] *= 0.72
+    me.stains.push(Stain { at: at.with_y(0.011), turn: hung(geo.Vec3.DOWN, ahead), size: geo.vec3(0.055, 1.0, 0.13).scale(0.6 + me.soles[foot] * 0.4), age: SPREADS })
+}
+
+fn Gore.land(mut me: Gore, mut chance: geo.Chance, at: geo.Vec3, normal: geo.Vec3, drop: Drop) {
+    if normal.y > 0.7 {
+        let there = me.wet.get(square(at)) ?? 0
+        if there >= SOAKED && chance.single() > 0.12 { return }
+        let _ = me.wet.insert(square(at), there + 1)
+    }
+    let wide = drop.size * (2.2 + chance.single() * 3.2)
+    let slide = drop.way.sub(normal.scale(drop.way.dot(normal)))
+    let long = if normal.y > 0.7 { wide * (1.0 + slide.length() * 0.22) } else { wide * (1.6 + chance.single() * 2.6) }
+    let ahead = if normal.y > 0.7 { if slide.length() > 0.2 { slide } else { spread(mut chance).with_y(0.0) } } else { geo.Vec3.DOWN }
+    me.stains.push(Stain { at: at.add(normal.scale(0.006 + chance.single() * 0.006)), turn: hung(normal.neg(), ahead), size: geo.vec3(wide, 1.0, long) })
+}
+
+/// Moves all of it by this turn and shows it. `me.splashes` says then which bodies got blood.
+pub fn Gore.advance(mut me: Gore, mut app: bloodbit.App, space: bump.Space) {
+    let seconds = app.seconds
+    for one in mut me.springs {
+        one.age += seconds
+        if !app.scene.alive(one.node) { one.age = 99.0; continue }
+        let beat = std.f32.max(0.0, std.f32.sin(one.age * 9.0 + 1.0))
+        let flow = one.much * std.f32.exp(-one.age * 0.32) * (0.12 + 0.88 * beat * beat)
+        one.owed += flow * seconds * 420.0
+        let (from_, turn) = (app.scene.world_position(one.node), app.scene.world_turn(one.node))
+        let at = from_.add(turn.apply(one.at))
+        while one.owed >= 1.0 {
+            one.owed -= 1.0
+            let way = turn.apply(one.way).scale(0.5 + flow * 3.6).add(spread(mut app.chance).scale(0.35 + flow * 0.9))
+            if me.drops.len() < FLYING { me.drops.push(Drop { at: at.add(way.scale(app.chance.single() * seconds)), way, size: 0.012 + app.chance.single() * 0.02 }) }
+        }
+    }
+    me.springs.retain { one => one.age < 14.0 }
+    me.splashes.clear()
+    let landed: Vec<(Drop, bump.Hit)> = []
+    for drop in mut me.drops {
+        drop.age += seconds
+        drop.way.y -= 9.8 * seconds
+        let step = drop.way.scale(seconds)
+        let hit = space.ray(drop.at, step)
+        if hit is .Some(met) { if space.tag(met.body) == NOBODY || drop.age > 0.07 { landed.push((drop, met)); drop.size = 0.0 } }
+        drop.at = drop.at.add(step)
+        if drop.at.y < -0.5 { drop.size = 0.0 }
+    }
+    for (drop, met) in landed { if space.tag(met.body) == NOBODY { me.land(mut app.chance, met.at, met.normal, drop) } else if me.splashes.len() < 12 { me.splashes.push(Splash { tag: space.tag(met.body), at: met.at, size: drop.size * 2.4 }) } }
+    me.drops.retain { drop => drop.size > 0.0 && drop.age < 4.0 }
+    for drop in me.drops {
+        let fast = drop.way.length()
+        me.sheet.put(me.bead, at: drop.at, turn: hung(drop.way, geo.Vec3.RIGHT), size: geo.vec3(drop.size, drop.size + fast * 0.016, drop.size), went: .Some(drop.way.scale(seconds)))
+    }
+    for one in mut me.stains { one.age += seconds }
+    for one in me.stains {
+        let share = geo.clamp(one.age / one.slow, 0.0, 1.0)
+        let size = one.size.scale(0.25 + 0.75 * std.f32.sqrt(share))
+        if share >= 1.0 { me.lying.put(at: one.at, turn: one.turn, size: one.size) } else { me.sheet.put(me.flat, at: one.at, turn: one.turn, size: size, went: .Some(geo.Vec3.ZERO)) }
+    }
+    me.stains.retain { one => one.age < one.slow }
+    app.lay(mut me.sheet)
+    app.pile(mut me.lying)
+}
+
+/// How many stains lie there, for a check.
+pub fn Gore.marks(me: Gore) -> u64 { me.lying.count() + me.stains.len() }
+
+const PUDDLE: str = "shader_type spatial;
+render_mode cull_disabled;
+varying vec2 at;
+varying vec2 middle;
+void vertex() { at = VERTEX.xz; middle = MODEL_MATRIX[3].xz + MODEL_MATRIX[3].yy; }
+void fragment() {
+    float turn = atan(at.y, at.x);
+    float dice = fract(sin(dot(middle, vec2(12.99, 78.23))) * 437.58) * 6.28;
+    float rim = 0.66 + 0.13 * sin(turn * 3.0 + dice) + 0.09 * sin(turn * 7.0 - dice * 2.0) + 0.06 * sin(turn * 13.0 + dice * 3.0);
+    float far = length(at);
+    vec2 drop = fract(at * 3.5 + dice) - 0.5;
+    bool drops = length(drop) < 0.17 && far < 0.97 && fract(sin(dot(floor(at * 3.5 + dice), vec2(41.3, 17.7))) * 91.7) > 0.5;
+    if (far > rim && !drops) discard;
+    float edge = smoothstep(rim - 0.16, rim, far);
+    ALBEDO = mix(vec3(0.115, 0.004, 0.006), vec3(0.075, 0.003, 0.004), edge);
+    ROUGHNESS = mix(0.14, 0.5, edge);
+    SPECULAR = 0.5;
+}
+"

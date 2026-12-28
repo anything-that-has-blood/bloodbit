@@ -1,0 +1,129 @@
+/// Stains that stay on what moves: blood on a coat, mud on a horse, paint on a car. A `Decal` lies still in the world, and a body slides through it.
+namespace bloodbit
+
+/// So many stains fit on one figure or one thing. After that the nearest old one grows.
+const SPOTS: u64 = 32
+/// To find the bone below a stain, it looks at so many corners of the skin.
+const LOOKED: u32 = 1500
+
+const SPOT_NAMES: str = "uniform vec4 stains[32];\nuniform vec4 stain_colour;\nvarying vec3 stain_at;\nfloat stain_dice(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\nfloat stain_cloud(vec3 p) {\n    vec3 i = floor(p);\n    vec3 f = fract(p);\n    f = f * f * (3.0 - 2.0 * f);\n    return mix(mix(mix(stain_dice(i), stain_dice(i + vec3(1.0, 0.0, 0.0)), f.x), mix(stain_dice(i + vec3(0.0, 1.0, 0.0)), stain_dice(i + vec3(1.0, 1.0, 0.0)), f.x), f.y), mix(mix(stain_dice(i + vec3(0.0, 0.0, 1.0)), stain_dice(i + vec3(1.0, 0.0, 1.0)), f.x), mix(stain_dice(i + vec3(0.0, 1.0, 1.0)), stain_dice(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);\n}\n"
+const SPOT_PLACE: str = "\n    stain_at = VERTEX;"
+const SPOT_VERTEX: str = "void vertex() {\n    stain_at = VERTEX;\n}\n"
+const SPOT_PAINT: str = "    float stain_wet = 0.0;\n    float stain_wild = stain_cloud(stain_at * 38.0) * 0.6 + stain_cloud(stain_at * 95.0) * 0.4;\n    float stain_run = stain_cloud(vec3(stain_at.x * 60.0, stain_at.y * 5.0, stain_at.z * 60.0));\n    for (int i = 0; i < 32; i++) {\n        if (stains[i].w <= 0.0) continue;\n        vec3 off = stain_at - stains[i].xyz;\n        if (off.y < 0.0) off.y *= mix(1.0, 0.3, smoothstep(0.5, 0.75, stain_run));\n        float far = length(off) / stains[i].w;\n        stain_wet = max(stain_wet, 1.0 - smoothstep(0.75, 0.9, far + (stain_wild - 0.5) * 0.9));\n    }\n    stain_wet *= stain_colour.a;\n    ALBEDO = mix(ALBEDO, stain_colour.rgb * (0.55 + 0.45 * stain_wild), stain_wet);\n    ROUGHNESS = mix(ROUGHNESS, 0.28, stain_wet);\n    METALLIC = mix(METALLIC, 0.0, stain_wet);\n"
+
+/// The look `text` with room for stains. The same text when it has it already.
+fn stained_text(text: str) -> str {
+    if text.contains(SPOT_NAMES) { return text.clone() }
+    let start = text.find("void fragment() {") catch { NotFound => return text.clone() }
+    let (deep, end) = (0u32, start)
+    for i in start..text.len() {
+        if text.byte(i) == '{' { deep += 1 }
+        if text.byte(i) == '}' { deep -= 1; if deep == 0 { end = i; break } }
+    }
+    let head = text[0..start].clone()
+    let painted = "${text[start..end]}$SPOT_PAINT${text[end..text.len()]}"
+    if !head.contains("void vertex() {") { return "$head$SPOT_NAMES$SPOT_VERTEX$painted" }
+    let placed = head.replace("void vertex() {", "${SPOT_NAMES}void vertex() {$SPOT_PLACE")
+    "$placed$painted"
+}
+
+/// The same look for corners that no bone moves.
+fn still_text(text: str) -> str {
+    if !text.contains(SPOT_NAMES) { return text.replace(BONES, "") }
+    let bones = BONES.replace("void vertex() {", "${SPOT_NAMES}void vertex() {$SPOT_PLACE")
+    if text.contains(bones) { text.replace(bones, "$SPOT_NAMES$SPOT_VERTEX") } else { text.clone() }
+}
+
+/// Gives a figure or a thing a look of its own that takes stains. Call it in `start`, because a page and a finished game have only the looks that they know then: `app.scene.stainable(knight)`.
+pub fn Scene.stainable(mut me: Scene, node: Node, colour: u32 = 0x4a0508) {
+    let made: Vec<(Material, Material)> = []
+    let red = geo.hex(colour)
+    for one in me.shapes_of(node) {
+        let old = me.material_of(one)
+        let text = me.text_of(old)
+        if text == "" || text.contains(SPOT_NAMES) || text.contains("unshaded") { continue }
+        let new: Option<Material> = .None
+        for (from_, to) in made { if from_ == old { new = .Some(to) } }
+        let own = new ?? {
+            let look = me.shader_of(old, stained_text(text))
+            me.give(look, "stain_colour", [red.r, red.g, red.b, 1.0])
+            me.give(look, "stains", Vec.filled(SPOTS * 4, 0.0f32))
+            if text.contains(BONES) { me.shader_later(still_text(stained_text(text))) }
+            made.push((old, look))
+            look
+        }
+        me.set_material(one, own)
+    }
+}
+
+/// Puts a stain on a figure or a thing at a place in the world. It goes with the skin, runs down a little, and stays: `app.scene.stain(knight, hit.at, 0.12)`.
+pub fn Scene.stain(mut me: Scene, node: Node, at: geo.Vec3, size: f32) {
+    me.stainable(node)
+    let done: Vec<Material> = []
+    for one in me.shapes_of(node) {
+        let look = me.material_of(one)
+        if done.contains(look) { continue }
+        let spots = me.numbers_of(look, "stains")
+        if spots.len() < SPOTS * 4 { continue }
+        done.push(look)
+        let place = me.unposed(one, at)
+        soak(mut spots, place, size)
+        me.give(look, "stains", spots)
+    }
+}
+
+/// Takes all stains off.
+pub fn Scene.wash(mut me: Scene, node: Node) {
+    for one in me.shapes_of(node) { let look = me.material_of(one); if me.numbers_of(look, "stains").len() > 0 { me.give(look, "stains", Vec.filled(SPOTS * 4, 0.0f32)) } }
+}
+
+fn soak(mut spots: Vec<f32>, place: geo.Vec3, size: f32) {
+    let (free, near, gap): (Option<u64>, u64, f32) = (.None, 0, std.f32.INFINITY)
+    for i in 0..SPOTS {
+        let wide = spots[i * 4 + 3]
+        if wide <= 0.0 { if free is .None { free = .Some(i) }; continue }
+        let far = geo.vec3(spots[i * 4], spots[i * 4 + 1], spots[i * 4 + 2]).distance_to(place)
+        if far < gap { near = i; gap = far }
+    }
+    if gap < size * 0.4 || free is .None { spots[near * 4 + 3] = std.f32.max(spots[near * 4 + 3], std.f32.min(spots[near * 4 + 3] + size * 0.25, size * 2.0)); return }
+    let i = free ?? return
+    spots[i * 4] = place.x
+    spots[i * 4 + 1] = place.y
+    spots[i * 4 + 2] = place.z
+    spots[i * 4 + 3] = size
+}
+
+/// All nodes with a shape that a node carries, itself too.
+fn Scene.shapes_of(me: Scene, node: Node) -> Vec<Node> {
+    let found: Vec<Node> = []
+    let row: Vec<Node> = [node]
+    while row.len() > 0 {
+        let one = row.pop() catch { NotFound => break }
+        if !me.alive(one) { continue }
+        if me.entries[one.index.to_u64()].what is .Mesh { .. } { found.push(one) }
+        for child in me.entries[one.index.to_u64()].children { row.push(child) }
+    }
+    found
+}
+
+/// A place in the world as the mesh of this shape has it, before its bones move it.
+fn Scene.unposed(me: Scene, shape: Node, at: geo.Vec3) -> geo.Vec3 {
+    let strings = me.entries[shape.index.to_u64()].strings ?? return me.world(shape).inverse().apply(at)
+    let puppet = strings.puppet.to_u64()
+    let model = me.kits[me.puppets[puppet].model.index.to_u64()].model
+    let skeleton = model.skeletons[strings.skeleton.to_u64()]
+    let places = me.limb_places(puppet)
+    let there = me.world(me.puppets[puppet].node).inverse().apply(at)
+    let ways = [places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k]) for k in 0..skeleton.bones.len()]
+    let mesh = match me.entries[shape.index.to_u64()].what { .Mesh { geometry, .. } => me.geometries[geometry.index.to_u64()], _ => return there }
+    let step = mesh.corners() / LOOKED + 1
+    let (best, gap): (u32, f32) = (0, std.f32.INFINITY)
+    let corner: u32 = 0
+    while corner < mesh.corners() {
+        let far = posed_corner(mesh, corner, ways).0.distance_squared_to(there)
+        if far < gap { best = corner; gap = far }
+        corner += step
+    }
+    if mesh.corners() == 0 { return there }
+    ways[pulls_of(mesh.custom(best)).most().to_u64()].inverse().apply(there)
+}
