@@ -39,7 +39,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - `app.go_to("cellar")` ends the level after this turn and calls `fn enter(mut me: Self, mut app: App, level: str)` of the game. In `start` it names the first level. The same name again is a
   new start of the level, and `app.level()` is the name of the open one.
 - The engine takes away all that the old level made: nodes, controls, sounds that play, timers, and geometries, materials and textures that nothing else uses. What `start` made stays, and so does
-  a node after `app.stays(node)`. Bodies belong to the `bump.Space` of the game: begin with a new one in `enter`. Sounds from `app.sound` and `app.sounds.make` are not freed, so ask for them in `start`.
+  a node after `app.stays(node)`. Bodies belong to the `bump.Space` of the game: begin with a new one in `enter`. Sounds from `app.sound` and `app.sounds.make` stay too: ask for them in `start`, or give them back with `app.free_sound(sound)`.
 - `let fuse = app.timer(2.0)`, then `if app.rang(fuse) { ... }` in the one turn in which it rings. `app.timer(5.0, again: true)` rings each 5 s. `app.timer_left(fuse)`, `app.stop_timer(fuse)`.
 - `app.send("open", value: 1.0, from: lever)` tells all parts of the game that something happened. They hear it in the next turn, whatever their order is: `if app.heard("open")`, or
   `for one in app.signals("open")` with `one.value` and `one.from`.
@@ -280,7 +280,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 
 - `let hit = app.sound("hit.ogg")` in `start`, `app.play(hit)` later. `Playback` has volume, pitch, a place or a node, repeats.
 - `app.play` gives a `Voice`: `app.sounds.stop(voice)`, `app.sounds.pause(voice, true)`, `app.sounds.playing(voice)`, `app.sounds.change(voice, how)`.
-- `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code.
+- `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code. `app.free_sound(sound)` gives the memory of one back, such as a line that nobody says again; the voices that play it end.
 - `let steps = app.sounds.steps(.Stone)` in `start` (also `.Grass`, `.Wood`) are the steps of a person, without a file: `if app.scene.stepped(hero) { me.steps.play(mut app, from: hero) }`.
 - Music in layers that follows the game on the bar (`app.music`, `app.layer`, `app.beat`), one of several sounds (`bloodbit.variants`), walls (`app.muffle`), echo (`app.sounds.zone`), quiet music while somebody speaks (`app.sounds.hush`): [sound.md](sound.md), `examples/hark`.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.
