@@ -9,6 +9,8 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- `Scene.words` has `pixels`: how high a line is in its picture. The usual 64 is right for names over heads, and 400 keeps a title sharp.
+- How to make [a film of a game](film.md) with sharp frames, and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - Models from code: the package `build` has `bevelled` (cut or round edges, with a colour of their own), `uneven`, `softened`, `coloured`, `Solid.widths` for horns and tails, and `Clay`: balls, limbs, blocks and rings that melt into one skin. See [building.md](building.md#worn-edges) and [whittle](../examples/whittle/whittle.blood).
 - **[siege](../examples/siege/siege.blood)**, a first-person shooter against a million zombies: it shows what all threads, `scene.repaint` and shaders do together, under ray traced light from a late sun.
 - A game with cases in the sandbox goes on between two calls of `tools/bit`. Before, each call played its whole tape again, because the sandbox writes `judged.txt`.

@@ -35,7 +35,7 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | Movements for a figure | [A sentence](rigging.md#a-movement-from-a-sentence) for a person or an animal, made on your card, or [clips from another figure](assets.md#clips-for-another-skeleton) | [Poses in words](poses.md) for gestures and animals, [motion capture](rigging.md#movement) |
 | Bones, and hands with fingers | [Bones for a mesh](rigging.md) | |
 | Sound effects | [Found or generated](foley.md) | [Numbers](foley.md#sounds-from-numbers) |
-| Music | [Generated](foley.md#songs) | [Found art](foley.md#find-them), or a musician |
+| Music | [Generated](foley.md#songs) | [Code](foley.md#songs-and-effects-from-code), [found art](foley.md#find-them), or a musician |
 
 [hoard](../examples/hoard/hoard.blood) shows three of these ways next to each other: the same treasure chest found, built and generated.
 

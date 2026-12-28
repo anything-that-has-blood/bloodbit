@@ -162,9 +162,11 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Find or generate sounds and songs** (sfx, sound effect, freesound, music, theme, voice, generate, ai): `tools/bit search --kind sound`, `tools/models/models.sh`, see [foley.md](foley.md), [ruckus](../examples/ruckus/ruckus.blood)
 - **Sounds and music** (audio, sfx, song, footsteps, echo, volume, 3d sound): `app.sound`, `app.play`, `app.music`, see [sound.md](sound.md), [hark](../examples/hark/hark.blood), [bells](../examples/bells/bells.blood)
 - **Sounds from numbers, without files** (synthesize, beep, noise, footstep from code, tone): `app.sounds.make`, see [foley.md](foley.md#sounds-from-numbers), steps that fit the ground `scene.stepped`, [sounds.blood of adventure](../recipes/adventure/sounds.blood)
+- **A song or an effect from code** (synthesizer, compose, beat, drums, bass, soundtrack, impact, riser, loudness, lufs, master): the package `audio` of Blood, see [foley.md](foley.md#songs-and-effects-from-code)
 
 ## Test, measure, bring to players
 
+- **A film of a game** (promo, trailer, video, mp4, record, capture, footage, teaser, title card): a picture of each frame, then `ffmpeg`, see [film.md](film.md)
 - **Try one mechanic alone** (sandbox, test room, playground, case, door, stairs, knob, slider, tune a value, feedback of a person, judge, taste): `cases.blood` with `sandbox.with_cases`, `tools/bit GAME.cases open`, `tools/bit judged`, see [sandbox.md](sandbox.md), [cases of adventure](../recipes/adventure/cases.blood)
 - **Test a game** (unit test, bot, promise, invariant, playtest, balance, difficulty): `bloodbit.trial`, `fn promises`, `tools/bit GAME bots`, see [the loop](games.md#the-loop), [coins_tests.blood](../examples/coins/coins_tests.blood)
 - **Hold two keys in a test, or play a whole game** (pilot, script, winning run, press, walkthrough): `trial.hold_all`, `trial.down` and `trial.up` for a pilot that decides in each turn, `trial.act`, `trial.turn` for other events, a file of steps for `tools/bit`, see [api.md](api.md#tests-of-the-rules), [win.txt of defence](../recipes/defence/win.txt)

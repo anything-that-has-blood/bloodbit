@@ -1,6 +1,6 @@
 # Get and make sounds
 
-Three ways to the sounds and songs of a game. How to play them is on the page [Sound](sound.md), and [who decides](art.md#agents-ask-first) is the developer.
+Four ways to the sounds and songs of a game. How to play them is on the page [Sound](sound.md), and [who decides](art.md#agents-ask-first) is the developer.
 
 ## Find them
 
@@ -58,6 +58,62 @@ app.play(app.sounds.make(jump), volume: 0.6)
 ```
 
 [hark](../examples/hark/hark.blood) and [the recipe adventure](../recipes/adventure/sounds.blood) build steps, wind and bells this way.
+
+## Songs and effects from code
+
+The package `audio` of Blood is a studio without samples: drums, basses, plucked notes, impacts, risers and a master with a set loudness. It writes a file, and the game plays that file like any other.
+Use it for a song with a steady beat, a film or a sting. The same program gives the same sound each time, and nobody else has a right to it.
+
+Give it a folder of its own beside the game, so that the game does not carry the package. `workspace.blood` is `Workspace { members: ["tune"], toolchain: "0.0.25" }`, and `tune/package.blood`:
+
+```blood
+Package {
+    name: "tune"
+    entry: "tune.main"
+    caps: [.Fs, .Stdio]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }, Dep { name: "audio.sfx", source: .Blood, caps: [.Fs] }]
+}
+```
+
+`tune/tune.blood` is a whole song of eight seconds:
+
+```blood
+namespace tune
+
+fn ns(seconds: f64) -> u64 { (seconds * 1000000000.0).to_u64() }
+
+fn music() -> audio.Buffer {
+    let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), ns(8.0))
+    score.drums(audio.Rack.braun_kit(), .Kick, 1, 4, "x...x...x...x...", "9...8...9...8...")
+    score.drums(audio.Rack.braun_kit(), .ClosedHat, 1, 4, "..x...x...x...x.", "..5...5...5...5.")
+    score.reese(audio.Rack.warm_analog_sub(), 1, 4, "1.11..1.1.11..2.", "8.67..8.8.67..8.", 2, 12.0, audio.ReeseTone {})
+    score.pluck(audio.Rack.glass_fm_pluck(), 3, 4, "1..5..8..5..2..6", "6..4..5..4..6..4", 4)
+    score.bounce_raw(audio.KitBank.empty())
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let track = audio.sfx.Track.new(ns(8.0), audio.SR)
+    track.mix_buffer(music(), 0, 0.0)
+    track.add_cinema_impact(4.0, 1.0, -8.0)
+    track.strike(ns(6.0), .Wood, 210.0, 90.0, 0.7, 0.0, 0.4)
+    let done = track.master_clean(-14.0, -1.0)
+    let report = audio.analyze_qa(done, -14.0, 1.0, -0.9)
+    std.sys.Stdio.eprintln("$report")
+    let bytes = try { audio.encode_wav_i24(done)? } catch { _ => return 1 }
+    try { std.sys.Fs.write("tune.wav", bytes)? } catch { _ => return 1 }
+    0
+}
+```
+
+```sh
+blood pkg lock && blood build tune.main --release -o tune.bin && ./tune.bin    # about a second for a short song
+tools/bit add tune.wav                                                         # in the game: as Ogg Vorbis
+```
+
+- A step in a pattern is a sixteenth, so 16 of them are a bar. Digits in the first text are notes of the key, digits in the second are how loud they are. Bars count from 1, and the last one is played too.
+- At 120 beats a minute a beat is 0.5 s and a bar 2 s: then cuts and hits stand on round times.
+- An agent cannot hear it, so read the report: `passed`, `integrated_lufs` near -14, `click_count: 0`, `clipped_samples: 0`. When `sub_db` is far above `low_db`, a phone plays almost nothing: put the bass an octave higher.
+- A person judges the song itself.
 
 ## Are they good?
 
