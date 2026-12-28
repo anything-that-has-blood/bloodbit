@@ -42,7 +42,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 - `sh tools/check.sh`: compiles all, runs the linter and then the tests. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
 - `sh tools/skill.sh`: copies the skill of the pinned Blood into `.claude/skills/blood`. Run it with each [new version of Blood](#a-new-version-of-blood). Do not edit the copy.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
-- `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
+- `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures and those of the examples that you changed, and pushes when all is good.
   A second one on the same computer waits for the first. `sh tools/push.sh part` only compiles, for [several agents at once](#several-agents-at-once).
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
