@@ -92,7 +92,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   A page and a finished game have only the shaders that are known after `start`. Name a later one there: `scene.shader_later(text)`; `tools/bit GAME` says which ones are missing.
   `render_mode stands_still` says that a corner stays in its place in the world, however `vertex()` comes to it: then motion blur does not smear it when the node is used for another place.
 - Set `app.scene.indirect = 4.0` for one diffuse bounce from opaque surfaces up to four metres away (screen-space global illumination, SSGI). Zero is off and costs no passes.
-  [Bleed](../examples/bleed/bleed.blood) compares direct light (**1**), the bounce (**2**) and path tracing (**3**, expensive). Right-drag to pan a wall out of sight.
+  [Bounce](../examples/bounce/bounce.blood) shows it with key 4, beside rays from hidden walls (**1**) and path tracing (**3**, expensive).
   Only visible surfaces in the solid pass give light. Hidden walls, transparent things and the later sampled lamps cannot contribute. The path tracer replaces this effect.
   Eight rays per half-resolution pixel use the depth in the picture. Motion, depth and normals guide a running average with a weight of up to ten frames.
   Fast changes can leave a short trail. Set `app.scene.filter_light = false` to skip reuse. Edges still guide the return to full size.
@@ -151,7 +151,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   (`Light` with world-space `at`, `colour`, `energy`, `reach` and `shadow`). It uses the geometry of `scene.cast`. All visible meshes block rays, even glass.
   It ignores materials, sky and scene lights. Each pixel takes `samples` (default 2), each choosing one of `tries` random candidates (8) by brightness. The same `seed` (1) repeats the picture.
   `Direct.pixels(0)` gives the raw estimate. `light.pixels()` filters it in three passes (up to five) using depth, normals, object and noise estimates.
-  Both return opaque sRGB bytes with light above white clipped. Use `scene.texture(light.pixels())` as in [direct](../examples/direct/direct.blood).
+  Both return opaque sRGB bytes with light above white clipped. `app.scene.quad(16.0, 9.0, picture: app.scene.texture(light.pixels()), unlit: true)` shows them.
 - Light: `scene.sun(at: ..)` shines from there to `to`, `scene.lamp(at: .., reach: 8.0)` shines all round, `scene.spot(at: .., to: .., angle: 0.4)` is a cone. Shadows have room for 4 lamps (24 pictures, 6 for a lamp and 1 for a spot); the light of the others goes through walls. All take the
   labels of `Light`: `colour`, `energy`, `shadow`, `reach`, `parent`. `scene.set_light` changes it.
 - Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.

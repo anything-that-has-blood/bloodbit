@@ -29,172 +29,34 @@ The order of the work:
 6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
-This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
+This page lists only open work below the list "Have". A finished thing leaves the open lists in the same commit, and gets a few words under "Have" when no line there covers it.
 "Have" means: with an example that ran and a picture that somebody looked at.
 
 ## Have
 
-| Feature | Like in three.js | Where |
-| --- | --- | --- |
-| A whole third-person game: rockets, ragdolls, gems, levels, weapons to choose | Animated glTF models, particles and lights | [temple](../examples/temple/temple.blood) |
-| A crowd of a million: moved on all threads, posed and drawn by shaders, with ray traced light from the sky | `InstancedMesh`, by hand | [siege](../examples/siege/siege.blood), `horde.blood` |
-| A platform game in 3D: lifts, a crate, a bridge that breaks, checkpoints, a test that plays it to the end | - | [climb](../examples/climb/climb.blood), `climb_tests.blood` |
-| Camera framing on narrow screens and pinch zoom | Camera distance and orthographic size | `Lens.fit`, `Orbit.fit`, [lane](../examples/lane/lane.blood), [wheel](../examples/wheel/wheel.blood) |
-| Box, sphere, plane, quad, cylinder, cone, torus, capsule | `BoxGeometry` and others | `bloodbit.box` ... |
-| Own meshes | `BufferGeometry` | `bloodbit.mesh`, `Mesh.corner`, `Mesh.triangle` |
-| Physically based material with textures, normal maps, emission | `MeshStandardMaterial` | `Standard` |
-| Unlit, clear and cut out materials | `MeshBasicMaterial`, `transparent`, `alphaTest` | `Standard` |
-| Own shaders | `ShaderMaterial` | `Scene.shader` |
-| GPU sampling of 256 point lights, screen-space shadows, temporal reuse and filtering on Vulkan and WebGPU | — | [relight](../examples/relight/relight.blood), `Scene.sampled_lights` |
-| CPU stills with reservoir sampling of point lights, ray shadows and a variance-guided spatial filter | — | [direct](../examples/direct/direct.blood), `Scene.direct`, `Direct.pixels` |
-| Rays with one tree for each mesh and one over the copies, so that moving things are cheap, and light that follows things and the camera from picture to picture | — | [rays](../examples/rays/rays.blood), key 3 |
-| Rays that read pictures: colours, bumps, roughness, glow, holes, see-through parts, and a picture of the sky | — | [rays](../examples/rays/rays.blood), the wall, the floor and the lattice |
-| Shine on all surfaces and lamps on rough metal with rays, as bright as without rays | — | [rays](../examples/rays/rays.blood), the ball, the floor and the lattice |
-| Models with bones and shapes in rays, moved by the card, with their tree fitted again (or built again for ray queries) | — | [rays](../examples/rays/rays.blood), key 4 |
-| Native Vulkan ray queries through NRI with automatic fallback to shader traversal | — | [rays](../examples/rays/rays.blood), `BLOODBIT_SOFTWARE_RAYS=1` forces the fallback |
-| GPU path tracing on Vulkan and WebGPU with off-screen shadows, reflections, glass, diffuse bounces and progressive filtering | — | [rays](../examples/rays/rays.blood), `Scene.ray_tracing` |
-| Directional, point, spot and ambient light, sky light | `DirectionalLight` ... `HemisphereLight` | `Light`, `Sky` |
-| Shadows for directional, point and spot lights | `castShadow` | `Light.shadow` |
-| Shadows of the sun in up to four steps, sharp near and far at once | `CSM` | by itself, `Light.steps`, `Light.reach` |
-| Memory that comes back, shapes that change | `dispose`, `BufferAttribute.needsUpdate` | `Scene.free_geometry`, `free_material`, `free_texture`, `reshape` |
-| Corners of a mesh once in main memory, not twice, and free memory goes back to the system after many meshes | (none) | `Stage.unload`, by itself |
-| Corners of 36 bytes in place of 60, for each mesh without a second uv and custom numbers, and for voxels | (none) | `Mesh.squeeze`, by itself; `stage.Form` |
-| Scene tree | `Object3D`, `Group` | `Scene` |
-| Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
-| Entities in tight arrays, with rules on all threads | (none) | `ecs`, `bloodbit.Crowd`, [docs/ecs.md](ecs.md) |
-| Work of a game on all threads: many jobs at once, those for this picture first, one after another, long ones in parts, the same result with each number of threads; poses and bones of figures too; `report` tells who did what | (none) | `app.beside`, `Game.worked`, [docs/jobs.md](jobs.md), `examples/town` |
-| Perspective and flat cameras | `PerspectiveCamera`, `OrthographicCamera` | `Lens` |
-| Orbit and first-person controls | `OrbitControls`, `PointerLockControls` | `Orbit`, `Walk` |
-| Picking, with a tree for large meshes | `Raycaster`, (three-mesh-bvh) | `App.pick`, `Scene.cast` |
-| Bodies, line and shape casts, touches | (Rapier) | `bump.Space`, `Scene.body`, [docs/bump.md](bump.md) |
-| Bodies with weight, friction, joints with motors, breaking, sleep | (Rapier) | `Space.step`, `hinge`, `pin`, `weld`, `rope` |
-| A character that walks, climbs steps and slides along walls | (Rapier) | `bump.Walker`, `Walk.step` |
-| Large lands: a map of heights with levels of detail, four paints, a body, digging | (none) | `land.Land`, `Space.land`, [docs/land.md](land.md), `examples/alps` |
-| Ways round walls, over stairs and bridges, for one walker or for thousands | (recast-navigation) | `ways.Map`, `Flow`, `Crowd`, [docs/ways.md](ways.md), `examples/town` |
-| Tweens | (Tween.js) | `Scene.tween` |
-| Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
-| Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
-| Soft edges in the finished picture (SMAA) | `SMAAPass` | `app.menu.ui.screen.smooth`, `examples/shore` |
-| Colour tables from code, `.cube` files and pictures, with a strength | `LUTPass`, `LUTCubeLoader` | `Scene.grade`, `Scene.table`, `App.table`, `examples/shore` |
-| Looks that read the depth and the light of the screen: water with foam, mist without an edge | `Water`, `DepthTexture` | `Scene.shader`, `examples/shore` |
-| Fog, near and high, with the glow of the sun and its beams | `Fog`, `FogExp2` | `Scene.fog`, `Fog.beams` |
-| The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
-| Local reflection probes with box projection, roughness filtering and blending at doorways ([#138](https://github.com/anything-that-has-blood/bloodbit/issues/138)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [gallery](../examples/gallery/gallery.blood), `Scene.probes` |
-| Refracted caustics on diffuse surfaces and in fog ([#148](https://github.com/anything-that-has-blood/bloodbit/issues/148)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [focuslight](../examples/focuslight/focuslight.blood) |
-| Multiple scattering for direct and environment GGX lighting ([#146](https://github.com/anything-that-has-blood/bloodbit/issues/146)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [furnace](../examples/furnace/furnace.blood) |
-| Energy-normalized lens glare and conventional bloom ([#145](https://github.com/anything-that-has-blood/bloodbit/issues/145)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [glare](../examples/glare/glare.blood) |
-| Analytic ellipsoids, capped cylinders, boxes and two-shape CSG ([#144](https://github.com/anything-that-has-blood/bloodbit/issues/144)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [bore](../examples/bore/bore.blood) |
-| Finite area lights sampled by the path tracer ([#149](https://github.com/anything-that-has-blood/bloodbit/issues/149)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [panel](../examples/panel/panel.blood) |
-| Path traced fog with shadow rays and absorption ([#143](https://github.com/anything-that-has-blood/bloodbit/issues/143)) | [Path tracing examples](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [dust](../examples/dust/dust.blood) |
-| Instanced shell fur with wind and adjustable layers ([#142](https://github.com/anything-that-has-blood/bloodbit/issues/142)) | [Shell fur](https://threejsdemos.com/demos/shaders/fur) | [plush](../examples/plush/plush.blood) |
-| Hemisphere SSAO, GTAO and an occlusion-only view ([#141](https://github.com/anything-that-has-blood/bloodbit/issues/141)) | [SSAO](https://threejsdemos.com/demos/rendering/ssao) | [corners](../examples/corners/corners.blood) |
-| Shadowed sun and spotlight beams in bounded fog ([#140](https://github.com/anything-that-has-blood/bloodbit/issues/140)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra), [Path tracing](https://erichlof.github.io/THREE.js-PathTracing-Renderer/) | [shafts](../examples/shafts/shafts.blood) |
-| One shadowed flashlight bounce in raster scenes ([#139](https://github.com/anything-that-has-blood/bloodbit/issues/139)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [flashlight](../examples/flashlight/flashlight.blood) |
-| Bloom | `UnrealBloomPass` | `Scene.bloom` |
-| A camera that focuses, an eye that adapts, shadows where things touch | `BokehPass`, `AdaptiveToneMappingPass`, none | `Scene.focus`, `Scene.adaptation`, `Scene.contacts`; [studio](../examples/studio/studio.blood) |
-| Lacquer, cloth, drawn light in steps, lines round things | `MeshPhysicalMaterial`, `MeshToonMaterial`, `OutlinePass` | `Standard.coat`, `sheen`, `toon`, `Scene.outline` |
-| Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
-| One diffuse bounce from visible surfaces at half resolution, filtered over time ([#133](https://github.com/anything-that-has-blood/bloodbit/issues/133)) | [WebGPU SSGI](https://ssgi-webgpu-demo.vercel.app/) | [bleed](../examples/bleed/bleed.blood), `Scene.indirect` |
-| Soft sun shadows and rough reflections on raster materials with Vulkan ray queries ([#134](https://github.com/anything-that-has-blood/bloodbit/issues/134)) | [Kajiya](https://github.com/EmbarkStudios/kajiya) | [hybrid](../examples/hybrid/hybrid.blood), `Scene.hybrid` |
-| One diffuse bounce with temporal and spatial ray reuse at half resolution (ReSTIR GI, [#135](https://github.com/anything-that-has-blood/bloodbit/issues/135)) | [Kajiya’s GI passes](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) | [bounce](../examples/bounce/bounce.blood), `Scene.diffuse_rays` |
-| Several diffuse bounces in a world-space irradiance cache with a final gather ([#136](https://github.com/anything-that-has-blood/bloodbit/issues/136)) | [Kajiya](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md) | [room](../examples/room/room.blood), `Scene.irradiance_cache` |
-| Baked indirect sunlight for static rooms on Vulkan and WebGPU ([#137](https://github.com/anything-that-has-blood/bloodbit/issues/137)) | [Afterlight](https://developers.openai.com/blog/building-afterlight-with-astra) | [atrium](../examples/atrium/atrium.blood), `lightmap.Room.bake` |
-| Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
-| Particles that end, lie or bounce where they meet the scene, start others, are shapes, and are pulled or whirled; trails behind blades and rockets | none | `Particles.meets`, `then`, `shape`, `force`, `Scene.trail`; [forge](../examples/forge/forge.blood) |
-| Sprites, free or upright, many in one draw | `Sprite` | `Scene.sprite`, `Scene.sprites` |
-| Decals: pictures on what is there, with light and shadow | `DecalGeometry` | `Scene.decal`, `Scene.decals` |
-| Words in the world, with a rim, also through walls | (`troika-three-text`) | `Scene.words` |
-| Lines with a width; lines for one turn that show what a game thinks | `Line2`, `BoxHelper`, `ArrowHelper` | `Scene.lines`, `Scene.sketch` |
-| Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
-| Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
-| Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
-| Things that rest cost nothing: only nodes that changed are looked at and sent to the card. 100,000 boxes take 0.07 ms of the processor, and rays find their way through them in 0.003 ms | `matrixAutoUpdate = false` by hand | by itself, [dominoes](../examples/dominoes/dominoes.blood), [docs/drawing.md](drawing.md) |
-| What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
-| Fewer pixels, made as large as the window: from one picture (FSR 1), from many, or by a network (DLSS, Linux with an RTX card, a developer adds it) | FSR 2, DLSS | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
-| A limit for frames, fewer pixels when the phone is hot, few frames for a picture that stands still; only the emulator tried it | Adaptive Performance (Unity) | `app.menu.ui.screen.most_frames`, `.heat`, [docs/platforms.md](platforms.md#heat-and-battery) |
-| Packed pictures in one form for computers and phones: BC3 becomes ASTC while the game loads | KTX2 with Basis | by itself, [docs/assets.md](assets.md#pictures-on-a-phone) |
-| Meshes with millions of triangles: each part is as fine as its place in the picture needs | (none) | by itself, `rocks`, [docs/drawing.md](drawing.md) |
-| Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
-| Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
-| A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
-| Games of pixels: sprites and maps from text, from picture files and from rules, words, light, walls that stop it, dust, a picture that follows and takes the shape of the window or the phone (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
-| 3D models from a picture, and a helper that compares a Blender script with a picture and bakes it | (none) | `tools/models`, [hoard](../examples/hoard/hoard.blood), [meshes.md](meshes.md), [blender.md](blender.md) |
-| Flat figures from outlines in the code, with all frames of their movements (optional) | (none) | package `pen`, [pasture](../examples/pasture/pasture.blood), [pen.md](pen.md) |
-| Pictures, animations, sounds and songs from words, by free models on the own card, as sprites in several sizes with one palette and one outline (optional) | (none) | package `sprites`, `tools/models/models.sh`, [ruckus](../examples/ruckus/ruckus.blood), [docs/sprites.md](sprites.md) |
-| Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, ways round walls, water that flows and carries, a hero that runs, jumps, swims and climbs (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
-| A land in two dimensions to dig and build in: a map of numbers whose bodies follow each change (`flat.Land`), slopes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
-| Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sun, a sky, haze, walls that give their colour on (optional) | (none) | `Screen.radiance`, `Screen.sun`, `Screen.haze`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
-| The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
-| Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
-| Feel in numbers: turns from a key to an answer, speed and stop, the curve of a jump, presses too early and too late, when the camera loses the player, hits without a sound or a movement; each value can be a limit in a test | (none) | `tools/bit GAME feel`, [judge.md](judge.md), [court](../examples/court/test.txt) |
-| A room for one thing alone: each model, clip, sprite, sound, material and sky of a game, and cases of its rules with knobs; keys and frames one by one, an address for each moment, the verdict of a person for the agent, and for each asset what it is and how it came to life | (Storybook, for web pages) | `tools/bit sandbox open`, `tools/bit judged`, `tools/bit assets`, package `sandbox`, [sandbox.md](sandbox.md), [adventure](../recipes/adventure/cases.blood) |
-| Ears: what clips, what covers what, what begins too late, which change and which action has no sound, a picture of the loudness; limits in a test | (none) | `tools/bit GAME hear all`, [judge.md](judge.md#ears-what-a-player-heard), [coins](../examples/coins/test.txt) |
-| Places in words: a thing on another one, beside it or down on the ground, places by chance with a distance; what floats, sticks, has a strange size or cannot be reached; the level as letters | (none) | `Scene.put_on`, `Scene.put_beside`, `bloodbit.spots`, `tools/bit GAME places`, [judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached), [lane](../examples/lane/lane.blood) |
-| A key for a problem: F12 writes a folder with the replay, the last 10 seconds as pictures, the times of the frames and the words of the player; the replay says from which turn on it is another game | (none) | F12, `app.report_problem`, `tools/bit GAME load`, [problems.md](problems.md) |
-| Time as a tree: back to the first turn where something is true, the line that wrote a value last, several ways from one moment side by side, and what new code changes in all saved tapes | (none) | `tools/bit GAME when`, `who`, `fork`, `tapes`, [judge.md](judge.md#time-back-to-the-cause-several-ways-old-tapes), [coins](../examples/coins/test.txt) |
-| Ready to take: versions with a list of changes, NRI, SDL and `tools/bit` ready made for three systems, and one command that brings a game to a newer engine and names the changed calls in its code | (npm) | [release 0.1.0](https://github.com/anything-that-has-blood/bloodbit/releases/tag/v0.1.0), `tools/bit update`, `sh tools/release.sh`, [changes.md](changes.md) |
-| Sound that reacts: music in layers that changes on the bar, variants, walls that muffle, places with an echo or a sound of their own, quiet music while somebody speaks, Doppler; `tools/bit GAME hear` tells what sounds | (other libraries) | [hark](../examples/hark/hark.blood), [sound.md](sound.md) |
-| Files of a game's own | `FileLoader` | `App.bytes` |
-| Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
-| Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
-| Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, arrows to what is out of sight, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
-| Labels and buttons | (HTML) | `App.label`, `App.button` |
-| Shaders ready made with a finished game | | `tools/bit pack` |
-| Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
-| Two pages for the two kinds of work, a game and the engine, and an answer to "how do I make ..." with the part, its page and its example | (none) | [games.md](games.md), [engine.md](engine.md), `tools/bit how`, [tasks.md](tasks.md) |
-| Recipes: five small whole games to begin with, with tests and notes | (none) | `sh tools/new.sh ../my-game shooter`, [games.md](games.md#recipes) |
-| One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps; it says when the history plays again, the steps of a call that went away are dropped, and each of two agents in one folder has a game of its own | (none) | `tools/bit` |
-| Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock; a test that plays writes a tape to look at | (none) | `bloodbit.trial`, `trial.save_tape` |
-| What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
-| Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
-| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, clips that carry a body away from its node, feet that slide, limbs that jump, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
-| A wrong use of the engine is told once, with the name of the thing and the repair: a removed node, a freed texture, a number that is none, a wrong name of an action, a clip or a uniform, no camera | (warnings of Three.js) | `packages/bloodbit/faults.blood` |
-| Files that are damaged, a window that changes all the time, a lost card with words and a code of its own | (none) | `tools/broken.sh`, `tools/shake.sh` |
-| One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
-| The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
-| Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
-| Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape. Pictures of `pixel` are not painted for them | (none) | `tools/bit GAME bots`, `examples/coins` |
-| Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
-| Two to eight computers in one game that send only what the players press: turns are played again when a message comes late, lost messages do no harm, and the states are compared | (none) | `peers` with [puck](../examples/puck/puck.blood), `tools/bit state`, [docs/peers.md](peers.md) |
-| A camera high over a town: keys, wheel towards the mouse, a hand that pulls the ground, one and two fingers, a gamepad; it glides to a place and stays with somebody. Characters that go over a path by one call, look ahead, move their feet and say when they are there | MapControls | `app.survey`, `look_to`, `look_after`, `scene.go`, `arrived`, in `errands`, `knoll` and `flyover` |
-| A program or a page round the game that says what happens in it and hears what the player does: lines of text in and out, on the tape like keys | (none) | `app.messages`, `app.post`, `BLOODBIT_MESSAGES`, `examples/errands`, [docs/messages.md](messages.md) |
-| Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
-| Words in many languages from a file, with the forms of words for numbers; a change while the game runs; larger words, subtitles with an arrow to the side of the sound, buttons of the gamepad in the settings; a check for missing words, words that do not fit, pale words and colours that some eyes cannot tell apart; a screen reader in the browser | (own code) | `app.languages`, `app.tell`, `app.subtitle`, `tools/bit GAME check words colours`, `examples/coins`, [people.md](people.md) |
-| The program that reads files of other tools comes ready for Linux, Windows and macOS, with a checksum in the repository; no C++ compiler for `tools/bit add` | | `tools/reader.sh`, `tools/reader/ready.txt`, [assets.md](assets.md) |
-| More than one view in a frame: split screen, a small map, what a camera sees as a texture for materials and menus, mirrors and portals; cameras that follow, look ahead, stay before walls, hold more players, shake and change softly | `setViewport`, `Reflector`, `WebGLRenderTarget` | `Scene.split`, `inset`, `film`, `mirror`, `portal`, `bloodbit.Follow`, `examples/tag`, [cameras.md](cameras.md) |
-| Models from code: bevels with worn edges, uneven planks, tapered curves, soft shapes that melt together | `RoundedBoxGeometry`, `MarchingCubes` | [building.md](building.md#worn-edges), [whittle](../examples/whittle/whittle.blood) |
-| Levels from parts: curves for roads, fences and things that move along them; extruded and turned outlines; shapes cut out of shapes; kits on a grid from a plan in letters; copies of things, kinds that are like others; lamps, cameras and facts from Blender; levels from Tiled and LDtk | `CatmullRomCurve3`, `ExtrudeGeometry`, `LatheGeometry`, `TubeGeometry` | [building.md](building.md), [lane](../examples/lane/lane.blood) |
-| Achievements, statistics, best scores and saves in the cloud of Steam, with a folder as a stand-in for tests; after a crash the player can send the tape, which plays the fault again; signed programs; upload to itch.io and Steam of only what changed | (none) | [docs/shipping.md](shipping.md), `App.award`, `Window.reports`, `tools/bit ship`, `examples/coins` |
-| Things for money through the App Store and Google Play: prices, buy, restore, a sale that a crash cannot lose or count twice, with a folder as a stand-in for tests | (none) | `app.offers`, [things for money](shipping.md#things-for-money), `examples/bazaar` |
-| A world as data: lasting names, saves of only the differences, places that sleep, values that change with the hours, events that wait for all who listen, layers of packs, and `tools/bit` says who changed what and when | none | the package `records`, [records](records.md), [homes](../examples/homes/homes.blood) |
-| Orders as plain data: ask for the price and the reason first, do one or a whole row, undo and redo; a world in even steps on another thread, from a pause to 64 times as fast, with the same end at each speed; `tools/bit` asks, does and runs years as a table | none | the package `orders`, [orders](orders.md), [hamlet](../examples/hamlet/hamlet.blood), `app.beside` |
-| Build tools: a plan half clear at the pointer that says what fits and why not, rows along a road, areas, free outlines, curves, copies, snap and turn, with a mouse, a gamepad or fingers; marks on the ground that keep their width; maps of values that add up or flow, in colours on the ground with a legend | none | the packages `plans` and `spread`, [build tools](plans.md), [knoll](../examples/knoll/knoll.blood) |
-| A city builder: streets that a shader paints from one small picture of the tiles, zones that grow, power, demand and taxes, traffic, a day and a night with light in the windows of models from anywhere; meteors, earthquakes, tornados and fires that break its buildings | none | [mayor](../examples/mayor/mayor.blood) |
-| Houses that fall down and burn: any model breaks at a plane that sinks, towers fall over, fire goes to the neighbours with flames, soot, smoke and light, and rubble stays | pieces with physics for each wall ([breach](../examples/breach/breach.blood) has them for blocks) | the package `wreck`, [falling and fire](wreck.md), [ember](../examples/ember/ember.blood), [mayor](../examples/mayor/mayor.blood) |
-| People with a day, needs and a memory from one text file: work, tavern and sleep with exceptions for rain, patrols, chase and flight; near ones walk, 50,000 far ones cost nothing until their next change; witnesses, guards, groups that like or hate, things with an owner; three days at once; `why` for each person | none | the package `folk`, [people](folk.md), [thorp](../examples/thorp/thorp.blood) |
-| Roads, rails and pipes as free curves on hills: junctions, bridges and tunnels, the price or the reason before the click, cut and filled land, undo; 200 cars for an hour without a jam that stays, lanes and lights; trains that never meet on a single line; flow through pipes; who waits and for what in words | no roundabouts, no slip roads, no level crossings | the package `roads`, [roads](roads.md), [flyover](../examples/flyover/flyover.blood) |
-| Goods, stores and deliveries: recipes and places from one file, nothing promised twice, carriers of any kind, sums that always add up, and the reason why a place stands still, back to its beginning; charts with the values in words, values over time that stay small, tables with thousands of rows that sort and search | a carrier has one load at a time | the package `goods`, [goods](goods.md), `menu.chart`, `menu.table`, `History`, [loaf](../examples/loaf/loaf.blood) |
-| Optional packages with one contract: work around a turn and in even steps, what they keep, words and checks for `tools/bit`, commands, filters over the picture; new ones and those of others with an exact commit | jsm addons | `tube` with [arcade](../examples/arcade/arcade.blood), `Game.parts`, `Part`, `Scene.filters`, `tools/bit package`; [packages](packages.md), [comic](../examples/comic/comic.blood) |
-| Stories as text: talks with choices and conditions, quests, styles in a line, letters one by one, what was said before, skip, voices, other languages; a check that goes all ways and finds what nobody can reach | (none) | [docs/story.md](story.md), packages `story` and `talk`, `tools/bit story`, `examples/tale` |
-| Sharp 2D: thousands of pictures in one draw, layers that go by at their own speed, atlases packed from a folder, bumps made from a drawing, lamps, shapes with smooth edges, figures made of limbs with clips as text (optional) | (other libraries) | [stroll](../examples/stroll/stroll.blood), [drawn.md](drawn.md) |
-| Rules as data: abilities with cost, cooldown, reach and conditions, effects that last and stack, bags, things to wear, loot, recipes; a number says why it is what it is, and how far it can go (optional) | (none) | [duel](../examples/duel/duel.blood), [rules.md](rules.md) |
-| The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
-| A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
-| Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
-| A stick and buttons for the thumbs on a phone, laid by the engine for each window so that none covers another one or lies under the notch, and kept apart from the fingers on the game | (own code) | `app.touch`, `packages/bloodbit/glass.blood` |
-| A character that stands, walks, runs, jumps and falls by its speed; feet on steps and slopes, a head that looks, a hand that reaches | `CCDIKSolver`, own code | `scene.stride`, `scene.plant`, `scene.gaze`, `scene.reach`, `examples/trek` |
-| Clips that move their figure over the ground, steps of the feet, moments of a clip with a name | (own code) | `scene.moved`, `scene.stepped`, `scene.mark`, `scene.marked`, `examples/trek` |
-| Clips of one figure for another one, whatever the names of the bones, the size and the stand | (Mixamo, a website) | `tools/bit add run.fbx --onto hero`, [assets.md](assets.md), `examples/hero` |
-| Clothes, helmets and coats that change on one skeleton; states as text that say why; clips on top of clips; motion matching | none | `scene.wear`, `State`, `Motions.turn`, `Act.adds`, `scene.steps`; [outfit](../examples/outfit/outfit.blood) |
-| Capes, hair and tails that swing; a character that falls together and gets up again | (own code, a physics library) | `scene.sway`, `tools/bit add --loose Cape`, `scene.fall`, `scene.limp`, `scene.rise`, `examples/trek` |
-| Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
-| A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
-| Bones with fingers for a mesh from a picture, weights that are repaired, one round of a walk out of motion capture | (Blender, a website) | `rig` in `tools/models/models.sh`, `tools/models/walked.py`, [limber](../examples/limber/limber.blood), [rigging.md](rigging.md) |
-| Clips from a few poses in words, for any skeleton | (Cascadeur, a website) | `tools/bit add bow.poses --onto hero`, [poses.md](poses.md) |
-| Clips of a person or an animal from a sentence, with hands at fixed places, by free models on the own card (optional) | (none) | `say` in `tools/models/models.sh`, [mime](../examples/mime/mime.blood), [rigging.md](rigging.md#a-movement-from-a-sentence) |
-| Animals that walk without clips; feet that hold while clips change | Unity Animation Rigging, Unreal Control Rig | `scene.prowl`, `scene.plant`, [prowl](../examples/prowl/prowl.blood) |
-| A coat that swings and stays out of the legs; a face and hands from pictures of their own | (own code) | `scene.drape` with `around`, `tools/models/skirted.py`, `handed.py`, `headed.py`, [keeper](../examples/keeper/keeper.blood) |
-| Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
+[tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
+
+- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can read the depth and the light of the screen.
+- **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
+- **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
+- **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
+- **The picture**: tone mapping, exposure, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
+- **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
+- **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
+- **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
+- **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)).
+- **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
+- **Figures**: clips that mix, feet on the ground, a hand that reaches, a head that looks, faces, clothes, capes and coats, falls as a ragdoll, states as text, motion matching, animals that walk without clips.
+- **Art from tools**: bones for a mesh, clips from another skeleton, from poses in words or from a sentence ([rigging.md](rigging.md)); models from pictures ([meshes.md](meshes.md)), sprites, sounds and songs from words ([sprites.md](sprites.md)); search and download with licences ([assets.md](assets.md)).
+- **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); 256 colours ([retro.md](retro.md)).
+- **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
+- **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, a screen reader in the browser ([people.md](people.md)).
+- **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)).
+- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
+- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a program or a page round the game ([messages.md](messages.md)).
+- **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)).
+- **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; recipes; optional packages with one contract ([packages.md](packages.md)); versions with one command to update.
+- **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
 
 ## Made for agents
 
@@ -213,7 +75,7 @@ What works is in the table above. Open:
 
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
-contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
+contains nothing of them, and the engine measures while the game sets the limits. In this order:
 
 1. **`fork` from a copy of the state**: it plays the input again for each way, which costs more the later the moment is.
 2. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)), and F12 writes a folder for any other problem ([problems.md](problems.md)). Open: to send that folder too, F12 on a page and a phone, and a tape that goes on when the game starts again from its pause menu.
@@ -435,7 +297,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 
 4. **Light from walls** (global illumination, [#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - [Bleed](../examples/bleed/bleed.blood) covers visible walls. Next, keep the colour when the wall leaves the picture.
+   - `Scene.indirect` covers visible walls. Next, keep the colour when the wall leaves the picture.
    - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: turn away from the coloured wall in the same room and compare with the path tracer.
    - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
@@ -489,7 +351,12 @@ Use the same room and camera for each comparison. Measure time on the card and m
 
 ### Beyond
 
-Factories for assets, worlds with proof, characters that think, and a video model that paints over the picture: ideas 9 to 12 in [ideas.md](ideas.md). Not decided yet.
+Not decided yet:
+
+- **A factory for assets**: `tools/bit make "a rusty robot, 1.8 m" --onto hero` asks a service or a local model, then repairs size, front, ground, triangles, limbs, clips and body, and shows four pictures in the light of the game. One file holds the style of the game, and each new thing is measured against it. Services cost money and need a key, and Steam asks what was generated.
+- **Worlds with proof**: land, rivers, towns and plants from rules and a seed, loaded in parts. A rule can demand something, such as three ways into the castle, one of them hidden. The engine makes worlds until `ways` and the bots agree.
+- **Characters that think**: first plans and habits as plain data, and `why guard` tells the reason. Then a small local model for speech. Its answers go onto the tape like a key, so the game still repeats, and no turn waits for it.
+- **A painter on top**: a video model such as [Matrix-Game 4.0](https://arxiv.org/abs/2610.27999) paints over the simple shapes of the engine, which holds the rules. We have depth, normals and motion of each pixel. Too heavy for players today, so only an experiment.
 
 ## Later
 

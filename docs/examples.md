@@ -60,7 +60,6 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[atrium](https://anything-that-has-blood.github.io/bloodbit/atrium/)** lets you narrow a skylight, switch the baked light off and roll a ball through live sunlight ([code](../examples/atrium/atrium.blood), [baker](../examples/atrium/bake/main.blood)).
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
 - **[bells](https://anything-that-has-blood.github.io/bloodbit/bells/)**: sound that comes from a place, with an echo ([code](../examples/bells/bells.blood))
-- **[bleed](https://anything-that-has-blood.github.io/bloodbit/bleed/)**: a red wall and a blue one light a white floor. Compare one bounce on screen with direct light and path tracing ([code](../examples/bleed/bleed.blood))
 - **[bore](https://anything-that-has-blood.github.io/bloodbit/bore/)** Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. ([code](../examples/bore/bore.blood))
 - **[bounce](https://anything-that-has-blood.github.io/bloodbit/bounce/)**: move past a thin divider between red and blue walls. Compare diffuse ray reuse, path tracing and screen-space light ([code](../examples/bounce/bounce.blood)).
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))
@@ -69,7 +68,6 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[comic](https://anything-that-has-blood.github.io/bloodbit/comic/)**: a lighthouse in ink, by an optional package with a filter over the picture ([code](../examples/comic/comic.blood))
 - **[corners](https://anything-that-has-blood.github.io/bloodbit/corners/)** Compare GTAO and hemisphere SSAO on a pile of blocks. ([code](../examples/corners/corners.blood))
 - **[court](https://anything-that-has-blood.github.io/bloodbit/court/)**: a character that climbs steps, and balls that jump off everything ([code](../examples/court/court.blood))
-- **[direct](https://anything-that-has-blood.github.io/bloodbit/direct/)**: 128 lamps in a still picture. May freeze slow devices ([code](../examples/direct/direct.blood))
 - **[dominoes](https://anything-that-has-blood.github.io/bloodbit/dominoes/)**: 100,000 dominoes in one line; only those that fall cost time ([code](../examples/dominoes/dominoes.blood))
 - **[drive](https://anything-that-has-blood.github.io/bloodbit/drive/)**: a road without an end, in 256 colours ([code](../examples/drive/drive.blood))
 - **[duel](https://anything-that-has-blood.github.io/bloodbit/duel/)**: a fight whose abilities, poison, loot and potions are a text file ([code](../examples/duel/duel.blood))

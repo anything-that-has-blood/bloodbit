@@ -66,7 +66,7 @@ From the [targets of Blood 0.0.25](https://github.com/anomalyco/blood/blob/v0.0.
 
 ## Phones
 
-The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). Games keep the same entry point, assets, actions and saves. The packer compiles the shaders on the host. SDL calls the game with the files in the app and a separate writable folder. Use `app.action`, `app.touch` and `app.fingers()` as on the web.
+The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). A game keeps its entry point, assets, actions and saves. Use `app.action`, `app.touch` and `app.fingers()` as on the web. **All of this was tried on the emulator of Android and in the iPhone simulator only, and nobody tried it on a true phone yet**: speed, heat, sound and the gyro there are not known.
 
 ### What a phone does for a game
 
@@ -74,94 +74,68 @@ The native port is in progress in [#61](https://github.com/anything-that-has-blo
 
 | Call | Android and iPhone | In a browser | Windows, macOS, Linux |
 | --- | --- | --- | --- |
-| `app.rumble(0.4, 0.8, 0.08)` | the phone shakes; with a gamepad, the gamepad does | the same, not in Safari | the gamepad |
-| `app.open_page("https://...")` | the browser of the system | a new tab | the browser of the system |
-| `app.share("I won", true)` | the sheet of the system, with the words and the picture of the window | the sheet of the system, words only | nothing |
-| `app.ask_review()` | Google Play or the App Store shows its question a few times a year, when it wants | nothing | nothing |
-| `app.remind("mill", "The mill is full", "Fetch the flour", 3600.0)` | a notification at that time, also when the game is closed or the phone started again. No server | nothing | nothing |
+| `app.rumble(0.4, 0.8, 0.08)` | the phone shakes, or the gamepad | the same, not in Safari | the gamepad |
+| `app.open_page("https://...")` | the browser | a new tab | the browser |
+| `app.share("I won", true)` | words and the picture of the window | words only | nothing |
+| `app.ask_review()` | the store asks a few times a year, when it wants | nothing | nothing |
+| `app.remind("mill", "The mill is full", "Fetch the flour", 3600.0)` | a notification then, also when the game is closed | nothing | nothing |
 | `app.forget_reminder("mill")` | takes it back | nothing | nothing |
 
-- The first reminder asks the player for the right to send them. So give the first one after the player did something that takes time, not at the start. Without the right nothing comes.
-- A reminder does not show while the player is in the game. Android may be some minutes late to save the battery.
-- A game without a window (`tools/bit`, tests) asks nothing of the system. A test reads the wishes of the turn: `trial.app.wished() == [.Review]`.
-
-**Tried on the emulator:** the phone shakes for 80 ms, the sheet shows the words and the picture, the page opens, the question for the right comes, and the notification comes after a minute with the game in the background. The question for a review reaches the library of Google, but the emulator has no Google Play. **Not tried:** a true phone.
+- The first reminder asks the player for the right to send them. So give it after the player did something that takes time, not at the start.
+- A reminder does not show while the player is in the game, and Android may be some minutes late.
+- A test reads the wishes of the turn: `trial.app.wished() == [.Review]`.
 
 ### Tilt
 
-`app.tilts()` asks the phone how it is held, and [`marble`](../examples/marble/marble.blood) rolls with `app.input.tilt()`. It works in the apps for Android and the iPhone and in the browser of a phone, upright and on each side.
-
-- Nothing of it runs before `app.tilts()`, because the sensors cost battery. No right is needed in the apps.
-- A browser may ask the player, as Safari and new versions of Chrome do, at the first touch after `app.tilts()`, and only on a page with `https://`. Without the yes the tilt stays 0, so leave the player another way to steer.
-- All of it stands on the tape. `tools/bit marble tilt 1 0 for 0.7 look` tilts a phone without one.
-- A trembling hand does not keep a picture awake that [stands still](#heat-and-battery).
-
-**Tried on the emulator** with its own sensors, upright and on its side, and on the page with events made by hand. **Not tried:** a true phone, so also the turns (`app.input.swung`) of a true gyro, and Safari.
+`app.tilts()` turns the sensors on, and `app.input.tilt()` tells how the phone is held, in the apps and in a browser, upright and on each side: [`marble`](../examples/marble/marble.blood). A browser may ask the player at the first touch after it, and only on a page with `https://`. Without the yes the tilt stays 0, so leave another way to steer. `tools/bit marble tilt 1 0 for 0.7 look` tilts without a phone.
 
 ### Heat and battery
 
-The engine does this by itself in each game with a window:
+The engine does this by itself in each game with a window. A browser tells no heat and chooses its pace, so nothing of it runs there.
 
-- **A limit for frames.** A phone starts with 60 a second, other computers with as many as the screen shows. A calm game takes less: `app.menu.ui.screen.most_frames = 30` in `start`; 0 is no limit. On a screen with 90 or 120 pictures a second Android gets the wish for a fitting pace, so that the frames come evenly.
-- **Fewer pixels when the phone gets hot.** Once a second the engine asks the system (`app.menu.ui.screen.heat`, 0 to 6). At 1, 2 and 3 the world has 85, 70 and 55 % of its pixels each way, and from 3 on, where the system itself makes the phone slower, at most 30 frames come. Menus keep all pixels. After 20 cooler seconds the engine goes back. It multiplies what the game and the setting "Picture" chose.
-- **A picture that stands still costs less.** When for one second nothing moves and the player does nothing, 15 frames a second come: a pause menu, a board game that waits. The next touch or key ends it at once. A game with a shader that reads `TIME` counts as moving until it is paused, and so does one that gives a node a place in each turn, also when the place is the same.
+- **A limit for frames**: a phone starts with 60 a second. A calm game takes less: `app.menu.ui.screen.most_frames = 30` in `start`; 0 is no limit.
+- **Fewer pixels when the phone gets hot** (`app.menu.ui.screen.heat`, 0 to 6): at 1, 2 and 3 the world has 85, 70 and 55 % of its pixels each way, and from 3 on at most 30 frames come. Menus keep all pixels. After 20 cooler seconds it goes back.
+- **A picture that stands still** for one second takes 15 frames, until the next touch or key. A shader that reads `TIME` counts as moving until the game is paused, and so does a node that gets a place in each turn.
 
-`tools/bit GAME report` and the panel behind `debug` (`BLOODBIT_METER=1`) say what the limit is: the frames a second, the heat, the card or the processor. A browser chooses its pace itself and tells no heat, so the engine does none of this there.
-
-To try heat on the emulator: `adb shell cmd thermalservice override-status 3`, then `reset`. With `BLOODBIT_MEASURE=1` the log has the frames, the heat and the pixels.
-
-**Tried on the emulator** with coins: at heat 2 it draws 70 % of the pixels each way, at 4 55 %, and all of them again 20 seconds after the heat went away; the pause menu runs with 15 frames. **Not tried:** a true phone, so how much cooler it stays is not known.
+`tools/bit GAME report` and the panel behind `debug` (`BLOODBIT_METER=1`) say what the limit is. `adb shell cmd thermalservice override-status 3` makes the emulator hot, `reset` ends it.
 
 ### Android from Linux x86-64
 
-Run the usual setup first. Install JDK 21 (or 17), zip, unzip, Clang with ARM64 support, and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK, and get these packages with its `sdkmanager`. Gradle comes by itself at a fixed version.
+After the usual setup install JDK 21 (or 17), zip, unzip, Clang with ARM64 support and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK.
 
 ```sh
 sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
-```
-
-**A phone:** in Settings, About, press the build number seven times. Then Developer options, USB debugging. Connect it and accept the question on the phone. **Without a phone**, an emulator:
-
-```sh
+# Without a phone, an emulator. Lavapipe, because SwiftShader gave a black picture:
 sdkmanager emulator 'system-images;android-35;google_apis;x86_64'
 avdmanager create avd -n bloodbit35 -d pixel_6 -k 'system-images;android-35;google_apis;x86_64'
 emulator -avd bloodbit35 -gpu lavapipe -no-snapshot -no-window
 ```
 
-Then one command builds, installs, starts, waits 6 seconds and answers:
+With a phone: in Settings, About, press the build number seven times, then Developer options, USB debugging. Connect it and accept the question.
 
 ```sh
-tools/bit coins phone
-tools/bit coins phone for 20      # waits longer
+tools/bit coins phone                 # builds, installs, starts, waits 6 seconds, answers
+tools/bit coins phone for 20          # waits longer
 PHONE=R5CT... tools/bit coins phone   # one of several; `adb devices` has the names
 ```
 
-The answer is a picture (`dist/phones/coins.png`), the memory, the heat (0 to 6; from 3 on the system slows the phone down) and the temperature of the battery, the mean and the slowest time of a frame, and what the game wrote. When nothing changed it takes about 10 seconds, after a change of the code about a minute. When the game ended by itself, `dist/phones/coins-system.txt` has the log of the whole phone.
+The answer is a picture (`dist/phones/coins.png`), the memory, the heat, the times of the frames and what the game wrote. When the game ended by itself, `dist/phones/coins-system.txt` has the log of the phone.
 
-- `tools/bit pack coins android` alone makes `dist/coins-android/coins.apk` with a key for tests. Keep `.tools/android/debug.jks`: with another key the phone refuses the update. [Google Play](shipping.md#google-play) gets a bundle with a key of your own.
-- All variables of [a run without a window](engine.md#run-without-a-window) work: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_METER 1`. An app for players does not listen to them.
-- What a game writes stands in the log of Android under the name `bloodbit`: `adb logcat -s bloodbit`.
-- To see a notch on the emulator: `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.tall`. Its keyboard comes only after `adb shell settings put secure show_ime_with_hard_keyboard 1`.
-- The back button of the phone is Escape for the game, so it opens the pause menu.
-- A phone without Vulkan 1.2 gets the words "This phone cannot run the game", and Google Play does not offer the game there. Tried on an emulator without Vulkan.
-- The image `google_apis` translates ARM64. Its times say nothing about a phone, because the processor paints. SwiftShader gave a black picture here, Lavapipe a right one.
-
-**Tried on the emulator** with Android 15: cube and coins draw, a swipe collects a coin, the pause menu opens and keeps away from the notch, also after the phone turns, the keyboard writes into the field of `paint`, the count stays after Home and back, and a setting stays after a full stop. **Nobody has tried it on a true phone yet**, so its speed, heat and sound are not known.
+- `tools/bit pack coins android` makes `dist/coins-android/coins.apk` with a key for tests. Keep `.tools/android/debug.jks`: with another key the phone refuses the update. [Google Play](shipping.md#google-play) gets a bundle with a key of your own.
+- All variables of [a run without a window](engine.md#run-without-a-window) work: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_METER 1`. An app for players does not listen to them. `adb logcat -s bloodbit` shows the log.
+- A notch on the emulator: `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.tall`. Its keyboard: `adb shell settings put secure show_ime_with_hard_keyboard 1`.
+- The back button is Escape for the game. A phone without Vulkan 1.2 gets the words "This phone cannot run the game".
 
 ### iOS from an Apple silicon Mac
 
-It needs Xcode with an iOS Simulator runtime, CMake and Ninja. When Xcode is new, `sudo xcodebuild -runFirstLaunch` once; without it `xcodebuild` finds no simulator.
+It needs Xcode with an iOS Simulator runtime, CMake and Ninja, and `sudo xcodebuild -runFirstLaunch` once when Xcode is new. `tools/bit coins phone` works as above, in the simulator that is open or the first one. The simulator draws with the card of the Mac, so its times say nothing about a phone.
 
-```sh
-tools/bit coins phone          # builds, installs, starts, waits 6 seconds, answers
-tools/bit coins phone for 20   # waits longer
-```
-
-The answer is a picture (`dist/phones/coins.png`), the mean and the slowest time of a frame, and what the game wrote. It takes the iPhone simulator that is open, or opens the first one. When nothing changed it takes about 5 seconds, after a change of the code about 15, and the first time in a checkout about a minute, because it builds SDL and NRI. The simulator draws with the card of the Mac, so its times say nothing about a phone.
-
-`tools/bit coins phone ios` does the same on a connected iPhone, with its name in `PHONE` and signed as below. Xcode has no command for a picture of a phone, so that answer has the times and the words only. **Nobody has tried it on an iPhone yet.** By hand: `tools/bit pack coins ios-sim`, then `xcrun simctl install booted dist/coins-ios-sim/build/coins.app` and `xcrun simctl launch booted org.bloodbit.coins`.
-
-The `phones` workflow does this with cube and coins. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there. MoltenVK also stops there when it uses the argument buffers of Metal, so `mobile.c` switches them off. It has no sampler that compares depths, so `pack ios-sim` gives the shaders `COMPARED_BY_HAND`, and they compare the depths of a shadow themselves. `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays coins there with fingers: the stick, the pause menu, sleep and wake, a turned phone, and a setting that stays after a new start. It reads the words on each picture, and the log says whether the loudspeaker takes sound after the start and after the sleep. SDL gives the events of sleep only to a watcher (`SDL_AddEventWatch`), never to the queue. When `xcodebuild` finds no simulator and says "iOS 26.0 is not installed", although `xcrun simctl list runtimes` has it, Xcode wants another build of it: `xcrun simctl runtime match set iphoneos26.0 BUILD` takes the one that is there.
+- `tools/bit coins phone ios` does it on a connected iPhone, with its name in `PHONE` and signed as below. That answer has no picture.
+- By hand: `tools/bit pack coins ios-sim`, then `xcrun simctl install booted dist/coins-ios-sim/build/coins.app` and `xcrun simctl launch booted org.bloodbit.coins`.
+- `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays coins with fingers: the stick, the pause menu, sleep and wake, a turned phone. The `phones` workflow does this.
+- The card of the simulator cannot compare depths in a sampler, change the size of a vertex or take draws from a buffer. `mobile.c` switches these and the argument buffers of Metal off, and `pack ios-sim` gives the shaders `COMPARED_BY_HAND`.
+- SDL gives the events of sleep only to a watcher (`SDL_AddEventWatch`), never to the queue.
+- "iOS 26.0 is not installed", although `xcrun simctl list runtimes` has it: `xcrun simctl runtime match set iphoneos26.0 BUILD` takes the build that is there.
 
 #### A true iPhone
 
