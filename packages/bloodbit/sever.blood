@@ -1,0 +1,210 @@
+/// A limb that comes off a character: an arm in a fight, a wheel, the leg of a spider.
+namespace bloodbit
+
+/// Four bones and their shares, as a corner of a skin keeps them.
+@derive(Copy) struct Pulls { bones: [u32; 4], shares: [u32; 4] }
+
+fn pulls_of(packed: geo.Vec4) -> Pulls {
+    let (one, two, three, four) = (packed.x.to_u32(), packed.y.to_u32(), packed.z.to_u32(), packed.w.to_u32())
+    Pulls { bones: [one % 1024, one / 1024, two % 1024, two / 1024], shares: [three % 256, three / 256, four % 256, four / 256] }
+}
+
+fn Pulls.packed(me: Pulls) -> geo.Vec4 {
+    geo.vec4((me.bones[0] + me.bones[1] * 1024).to_f32(), (me.bones[2] + me.bones[3] * 1024).to_f32(), (me.shares[0] + me.shares[1] * 256).to_f32(), (me.shares[2] + me.shares[3] * 256).to_f32())
+}
+
+fn Pulls.most(me: Pulls) -> u32 {
+    let best: u64 = 0
+    for k in 1..4u64 { if me.shares[k] > me.shares[best] { best = k } }
+    me.bones[best]
+}
+
+/// A place as whole numbers, so that corners at one place have one name.
+fn spot_of(at: geo.Vec3) -> geo.Vec3i { at.scale(20000.0).round().whole() }
+
+/// Takes a limb and all that hangs on it off a character: `let arm = scene.sever(hero, "lower_arm.r")`. Gives a node of its own at the place and with the turn
+/// of that limb, for a body with weight: `scene.move_to(arm, space.at(body))`. What the game had attached to the limb goes along, such as a sword. Both wounds are closed
+/// with the colour `wound`. The clips go on for the rest. Without such a limb it gives `Node.NONE`.
+pub fn Scene.sever(mut me: Scene, node: Node, limb: str, wound: u32 = 0x6e1512) -> Node {
+    let puppet = me.figure(node, "sever") ?? return Node.NONE
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let root = me.find(node, limb) ?? return Node.NONE
+    let limbs = me.puppets[puppet].limbs.clone()
+    let off: Vec<bool> = Vec.filled(limbs.len(), false)
+    for i in 0..limbs.len() { off[i] = limbs[i] == root || (if me.kits[kit].model.limbs[i].parent is .Some(over) { off[over.to_u64()] } else { false }) }
+    let world = me.world(root)
+    let piece = me.group()
+    me.move_to(piece, world.origin)
+    me.set_turn(piece, me.world_turn(root))
+    let to_piece = geo.placed(world.origin, me.world_turn(root), geo.Vec3.ONE).inverse()
+    let places = me.limb_places(puppet)
+    let home = me.world(node)
+    let red = me.material(colour: wound, roughness: 0.35)
+    for i in 0..limbs.len() {
+        for child in me.children(limbs[i]) {
+            if limbs.contains(child) { continue }
+            let strings = me.entries[child.index.to_u64()].strings ?? continue
+            let number = strings.skeleton.to_u64()
+            let (geometry, material) = match me.entries[child.index.to_u64()].what { .Mesh { geometry, material } => (geometry, material), _ => continue }
+            let bones = me.kits[kit].model.skeletons[number].bones.clone()
+            let ways: Vec<geo.Transform> = []
+            for k in 0..bones.len() { ways.push(to_piece.mul(home).mul(places[bones[k].to_u64()].mul(me.kits[kit].model.skeletons[number].rest[k]))) }
+            let gone = [off[bone.to_u64()] for bone in bones]
+            let parts = parted(me.geometries[geometry.index.to_u64()], gone, stays_of(me.kits[kit].model, bones, off), ways)
+            if parts.off.empty() { continue }
+            let still = me.still_look(kit, material)
+            let shape = me.geometry(move parts.off)
+            let _ = me.attach(me.mesh(shape, material: still), piece)
+            let rest = me.geometry(move parts.rest)
+            me.set_geometry(child, rest)
+            if !parts.off_wound.empty() {
+                let cap = me.geometry(move parts.off_wound)
+                let _ = me.attach(me.mesh(cap, material: red), piece)
+                let stump = me.geometry(move parts.rest_wound)
+                let bone_red = me.bone_material(Standard { colour: wound, roughness: 0.35 })
+                let shown = me.mesh(stump, material: bone_red)
+                me.entries[shown.index.to_u64()].strings = me.entries[child.index.to_u64()].strings
+                let _ = me.attach(shown, limbs[i])
+            }
+        }
+    }
+    for i in 0..limbs.len() { if off[i] { for child in me.children(limbs[i]) { if !limbs.contains(child) && me.entries[child.index.to_u64()].strings is .None { me.carry_over(child, piece, to_piece) } } } }
+    piece
+}
+
+/// Hangs a node on another one, and it stays where it is.
+fn Scene.carry_over(mut me: Scene, node: Node, piece: Node, to_piece: geo.Transform) {
+    let (place, turn) = (to_piece.mul(me.world(node)), me.world_turn(piece).inverse().mul(me.world_turn(node)))
+    let _ = me.attach(node, piece)
+    me.move_to(node, place.origin)
+    me.set_turn(node, turn)
+}
+
+/// The look of a surface for corners that no bone moves.
+fn Scene.still_look(mut me: Scene, kit: u64, material: Material) -> Material {
+    for i in 0..me.kits[kit].skinned.len() { if me.kits[kit].skinned[i] == .Some(material) { return me.kits[kit].materials[i] } }
+    let standard = me.skins[material.index.to_u64()].standard ?? return material
+    me.material(standard)
+}
+
+/// For each bone that goes: the nearest one over it that stays.
+fn stays_of(model: assets.Model, bones: Vec<u32>, off: Vec<bool>) -> Vec<u32> {
+    let made: Vec<u32> = []
+    for k in 0..bones.len() {
+        let at: Option<u32> = .Some(bones[k])
+        let found = k.to_u32()
+        while at is .Some(limb) {
+            if !off[limb.to_u64()] { let row: Option<u64> = .None; for n in 0..bones.len() { if bones[n] == limb { row = .Some(n) } }; if row is .Some(n) { found = n.to_u32(); break } }
+            at = model.limbs[limb.to_u64()].parent
+        }
+        made.push(found)
+    }
+    made
+}
+
+struct Parted { off: stage.Mesh, rest: stage.Mesh, off_wound: stage.Mesh, rest_wound: stage.Mesh }
+
+/// Two meshes of one: the triangles whose corners mostly hang on bones that go, still and as `ways` put the bones, and all others.
+fn parted(mesh: stage.Mesh, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> Parted {
+    let off = stage.Mesh {}
+    let rest = stage.Mesh {}
+    let names: Vec<Option<u32>> = Vec.filled(mesh.corners().to_u64(), .None)
+    let kept: Vec<Option<u32>> = Vec.filled(mesh.corners().to_u64(), .None)
+    let edges: std.Map<(geo.Vec3i, geo.Vec3i), (u32, u32)> = std.Map.new()
+    let ends: Vec<(u32, u32)> = []
+    let taken = [corner_goes(mesh, gone, c.to_u32()) for c in 0..mesh.corners().to_u64()]
+    for i in 0..mesh.full().to_u64() / 3 {
+        let corners = [mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2]]
+        let votes: u32 = 0
+        for c in corners { if taken[c.to_u64()] { votes += 1 } }
+        let goes = votes >= 2
+        let made: [u32; 3] = [0; 3]
+        for k in 0..3 {
+            let c = corners[k]
+            let old = if goes { names[c.to_u64()] } else { kept[c.to_u64()] }
+            made[k] = old ?? {
+                let new = if goes { still_corner(mut off, mesh, c, ways) } else { bound_corner(mut rest, mesh, c, gone, stays) }
+                if goes { names[c.to_u64()] = .Some(new) } else { kept[c.to_u64()] = .Some(new) }
+                new
+            }
+        }
+        if goes { off.triangle(made[0], made[1], made[2]) } else { rest.triangle(made[0], made[1], made[2]) }
+        for k in 0..3u64 {
+            let (a, b) = (corners[k], corners[(k + 1) % 3])
+            if goes { ends.push((a, b)) } else { edges.insert((spot_of(mesh.place(a)), spot_of(mesh.place(b))), (a, b)) }
+        }
+    }
+    let rim = [(a, b) for (a, b) in ends if edges.contains((spot_of(mesh.place(b)), spot_of(mesh.place(a))))]
+    let (off_wound, rest_wound) = wounds(mesh, rim, gone, stays, ways)
+    Parted { off, rest, off_wound, rest_wound }
+}
+
+fn corner_goes(mesh: stage.Mesh, gone: Vec<bool>, corner: u32) -> bool { let bone = pulls_of(mesh.custom(corner)).most().to_u64(); bone < gone.len() && gone[bone] }
+
+/// Where a corner is with these places of the bones, and its normal.
+fn posed_corner(mesh: stage.Mesh, corner: u32, ways: Vec<geo.Transform>) -> (geo.Vec3, geo.Vec3) {
+    let pulls = pulls_of(mesh.custom(corner))
+    let (at, normal, whole) = (geo.Vec3.ZERO, geo.Vec3.ZERO, 0.0f32)
+    for k in 0..4 {
+        let share = pulls.shares[k].to_f32()
+        if share <= 0.0 { continue }
+        let way = ways[pulls.bones[k].to_u64()]
+        at = at.add(way.apply(mesh.place(corner)).scale(share))
+        normal = normal.add(way.basis.apply(mesh.normal(corner)).scale(share))
+        whole += share
+    }
+    if whole > 0.0 { (at.over(whole), normal.normalized()) } else { (mesh.place(corner), mesh.normal(corner)) }
+}
+
+fn still_corner(mut to: stage.Mesh, from_: stage.Mesh, corner: u32, ways: Vec<geo.Transform>) -> u32 {
+    let (at, normal) = posed_corner(from_, corner, ways)
+    let index = to.corners()
+    to.push(at, normal, from_.light(corner), from_.uvs(corner), geo.Vec4.ZERO)
+    index
+}
+
+/// The same corner, held only by bones that stay.
+fn bound_corner(mut to: stage.Mesh, from_: stage.Mesh, corner: u32, gone: Vec<bool>, stays: Vec<u32>) -> u32 {
+    let pulls = pulls_of(from_.custom(corner))
+    for k in 0..4 { let bone = pulls.bones[k].to_u64(); if bone < gone.len() && gone[bone] { pulls.bones[k] = stays[bone] } }
+    let index = to.corners()
+    to.push(from_.place(corner), from_.normal(corner), from_.light(corner), from_.uvs(corner), pulls.packed())
+    index
+}
+
+/// Closes the rim of a cut on both sides, each ring of it from its own middle.
+fn wounds(mesh: stage.Mesh, rim: Vec<(u32, u32)>, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> (stage.Mesh, stage.Mesh) {
+    let (off, rest) = (stage.Mesh {}, stage.Mesh {})
+    let used: Vec<bool> = Vec.filled(rim.len(), false)
+    for start in 0..rim.len() {
+        if used[start] { continue }
+        let ring: Vec<u64> = []
+        let at = start
+        loop {
+            used[at] = true
+            ring.push(at)
+            let end = spot_of(mesh.place(rim[at].1))
+            let next: Option<u64> = .None
+            for k in 0..rim.len() { if !used[k] && spot_of(mesh.place(rim[k].0)) == end { next = .Some(k); break } }
+            at = next ?? break
+        }
+        if ring.len() < 3 { continue }
+        let (middle, still) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+        for k in ring { middle = middle.add(mesh.place(rim[k].0)); still = still.add(posed_corner(mesh, rim[k].0, ways).0) }
+        middle = middle.over(ring.len().to_f32())
+        still = still.over(ring.len().to_f32())
+        for k in ring {
+            let (a, b) = rim[k]
+            off.facet(posed_corner(mesh, b, ways).0, posed_corner(mesh, a, ways).0, still)
+            let normal = middle.sub(mesh.place(a)).cross(mesh.place(b).sub(mesh.place(a))).normalized()
+            let first = rest.corners()
+            let _ = bound_corner(mut rest, mesh, a, gone, stays)
+            let _ = bound_corner(mut rest, mesh, b, gone, stays)
+            let held = pulls_of(mesh.custom(a))
+            for n in 0..4 { let bone = held.bones[n].to_u64(); if bone < gone.len() && gone[bone] { held.bones[n] = stays[bone] } }
+            rest.push(middle, normal, mesh.light(a), geo.Vec4.ZERO, held.packed())
+            rest.triangle(first, first + 1, first + 2)
+        }
+    }
+    (off, rest)
+}
