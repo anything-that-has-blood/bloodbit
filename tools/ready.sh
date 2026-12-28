@@ -70,6 +70,7 @@ case "$1" in
         ;;
     lines)
         there=$(mktemp -d)
+        trap 'rm -rf "$there"' EXIT
         for what in parts bit; do
             for one in linux-x86_64 macos-arm64 windows-x86_64; do
                 file=$(name $what $one)
@@ -77,7 +78,6 @@ case "$1" in
                 echo "$file $(sum "$there/$file" | cut -d' ' -f1)"
             done
         done
-        rm -r "$there"
         ;;
     *) sed -n '2,/^set/p' "$0" | sed '$d; s/^# //; s/^#//' >&2; exit 1 ;;
 esac

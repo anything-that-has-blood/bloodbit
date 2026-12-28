@@ -11,9 +11,9 @@ if [ "$1" = names ]; then
     last=$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -vxF "v$version" | head -1 || true)
     if [ -n "$last" ]; then
         old=$(mktemp -d)
+        trap 'rm -rf "$old"' EXIT
         git archive "$last" packages | tar x -C "$old"
-        tools/bit api --against "$old" || { rm -r "$old"; exit 1; }
-        rm -r "$old"
+        tools/bit api --against "$old" || exit 1
     fi
 fi
 echo "$version"
