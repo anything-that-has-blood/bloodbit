@@ -65,6 +65,9 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
   The game stays open and stands still between two calls: begin with `again` when the steps need the start.
   After new code or a restart it plays its whole history again before the steps, and says how long that is: `plays 96.7 s (5800 turns) again`. `again` (or `seed 7`) as the first step prevents that. Use it when the old state is not needed.
   When a call ends before its answer, for example at a time limit, the game drops its steps, and the next call says so. The game then stands where it stood before them.
+  **Two agents in one folder** have a game each: the second one gets `dist/live/GAME.2`, with an input, saved tapes and pictures of its own, and hears whose game is open. The name of an agent is its session (Claude Code and Codex tell it).
+  Agents of one session, and programs that tell none, share a game: a second call waits and says for which process. Give each one a name to keep them apart: `BLOODBIT_CALLER=ada tools/bit coins look`. `stop` and `fresh` close only the game of the caller.
+  The sources in the folder are the same for all, so new code of one agent reaches the games of the others with their next call. For work on different changes take a worktree each.
   In a game of your own only its own name works here: look at an example in a checkout of bloodbit, or read it with `code`.
 - **To read code: `tools/bit code NAME`**, not a whole file: `tools/bit code Scene.place` prints one function or type of the engine or of your game, the lines that use it, and
   the heads of what it calls. `code FILE` is the outline of a file with line numbers, `code FILE:LINE` the part around a line that the compiler named. A name that several

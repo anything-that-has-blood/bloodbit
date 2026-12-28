@@ -20,7 +20,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
   (`ready.yml`); then `sh tools/ready.sh lines > tools/ready.txt` and commit it.
 - `sh tools/release.sh 0.2.0`: makes a version. First `VERSION` in `packages/bloodbit/parts.blood` gets the number, and "Next" in [changes.md](changes.md) becomes its heading; push that. The script waits for the CI, writes the checksums and pushes
   the tag; `release.yml` makes a new game on three clean systems and then the release. `sh tools/update_test.sh` tries `tools/bit update`.
-- `sh tools/calls_test.sh`: plays `coins` with callers of `tools/bit` that go away. About 10 seconds. Run it after a change of `packages/bit/live.blood`, `packages/bit/calls.blood` or `packages/agent/agent.blood`.
+- `sh tools/calls_test.sh`: plays `coins` with callers of `tools/bit` that go away, and with two at the same time. It compiles the game for each of the two, so it takes a minute or more. Run it after a change of `packages/bit/live.blood`, `packages/bit/calls.blood` or `packages/agent/agent.blood`.
 - `sh tools/check.sh`: compiles all, runs the linter and then the tests. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
 - `sh tools/skill.sh`: copies the skill of the pinned Blood into `.claude/skills/blood`. Run it with each [new version of Blood](#a-new-version-of-blood). Do not edit the copy.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
@@ -123,7 +123,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
-For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
+For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME` (`GAME.2` for a second caller at the same time): a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
 
 ## Readers of files
@@ -159,6 +159,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws, the triangles and the memory of the card, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
 | `BLOODBIT_METER=1` | shows the frames a second in a corner of a window, and `debug` there (or F3) opens the times of the last 5 seconds, the draws and the triangles. All examples have it, by `tools/run.sh` and on their web pages; `0` leaves it out, also behind the address of a page: `?BLOODBIT_METER=0` |
 | `BLOODBIT_SAMPLES=1` | so many samples for each pixel, whatever the game asks for; `1` is without smooth edges, to see whether a fault of a card comes from the samples |
+| `BLOODBIT_CALLER=ada` | for `tools/bit`: the name of who calls. Each name has a hidden game of its own |
 | `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
 
 ## Traps

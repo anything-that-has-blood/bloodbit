@@ -4,7 +4,8 @@ namespace bit
 /// How far a call came. One that never says `Done` went away: somebody ended it, or its time was over.
 @derive(Copy, Eq) enum Stage { Builds, Asks, Done }
 
-struct Asked { process: u64 = 0, stage: Stage = .Done, steps: str = "" }
+/// `who` is the name of the caller, and `at` the second of its call.
+struct Asked { process: u64 = 0, stage: Stage = .Done, who: str = "", at: u64 = 0, steps: str = "" }
 
 /// A game notices after 0.2 s that nobody waits for it.
 const PATIENCE_WITH_A_LOST_CALL: u64 = 2000000000
@@ -13,23 +14,119 @@ fn Stage.word(me: Stage) -> str { match me { .Builds => "builds", .Asks => "asks
 
 fn Asked.read(text: str) -> Asked {
     let lines = text.lines()
-    if lines.len() < 2 { return Asked {} }
+    if lines.len() < 4 { return Asked {} }
     let stage: Stage = match lines[1] { "builds" => .Builds, "asks" => .Asks, _ => .Done }
-    Asked { process: std.num.parse_u64(lines[0]) ?? 0, stage, steps: std.text.join(lines[2..lines.len()].to_vec(), " ") }
+    Asked { process: std.num.parse_u64(lines[0]) ?? 0, stage, who: lines[2].clone(), at: std.num.parse_u64(lines[3]) ?? 0, steps: std.text.join(lines[4..lines.len()].to_vec(), " ") }
 }
 
-fn Asked.text(me: Asked) -> str { "${me.process}\n${me.stage.word()}\n${me.steps}\n" }
+fn Asked.text(me: Asked) -> str { "${me.process}\n${me.stage.word()}\n${me.who}\n${me.at}\n${me.steps}\n" }
 
 /// Its steps, short enough for a line.
 fn Asked.shown(me: Asked) -> str { "`${clipped(me.steps, 80)}`" }
 
-fn Live.note(me: Live, stage: Stage, steps: [str]) needs { std.sys.Fs, std.sys.Process } {
-    let call = Asked { process: std.sys.Process.pid().to_u64(), stage, steps: std.text.join(steps.to_vec(), " ") }
+/// The call still goes on.
+fn Asked.runs(me: Asked) -> bool needs { std.sys.Process } { me.stage != .Done && alive(me.process) }
+
+/// Who it was, when, and with which steps.
+fn Asked.told(me: Asked) -> str needs { std.sys.Clock, std.sys.Process } {
+    let name = if me.who == "" { "a caller without a name" } else { "the caller ${me.who}" }
+    if me.at == 0 { return name }
+    "$name (${if me.runs() { "process ${me.process}, since" } else { "last call before" }} ${this_second() - std.num.min(me.at, this_second())} s: ${me.shown()})"
+}
+
+fn this_second() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+
+/// The variables in which programs with agents name the session that runs a command.
+const SESSIONS: [str; 2] = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+
+/// The name of who calls: `BLOODBIT_CALLER`, or the session of the agent. Nothing when nobody says it.
+fn caller_name() -> str needs { std.sys.Env } {
+    let given = (std.sys.Env.var("BLOODBIT_CALLER") ?? "").trim()
+    if given != "" { return given }
+    let found: Vec<str> = []
+    for one in SESSIONS { if std.sys.Env.var(one) is .Some(id) && id != "" { found.push(id) } }
+    std.text.join(found, "+")
+}
+
+/// The folder of the first game, or of another one for a second caller at the same time.
+fn Live.place(me: Live, number: u64) -> Live {
+    if number < 2 { return me.clone() }
+    let folder = "${me.folder}.$number"
+    Live { tree: "$folder/tree", folder, ..me.clone() }
+}
+
+/// Somebody plays there: the game is open, or a call is about to open it.
+fn Live.taken(me: Live) -> bool needs { std.sys.Fs, std.sys.Process } { me.process() != 0 || Asked.read(me.read("call")).runs() }
+
+/// The game that this caller had before.
+fn Live.own_place(me: Live) -> Option<Live> needs { std.sys.Fs } {
+    for one in me.places() { if (me.caller == "" || one.has("call")) && Asked.read(one.read("call")).who == me.caller { return .Some(one.clone()) } }
+    .None
+}
+
+/// The first game that nobody has open.
+fn Live.free_place(me: Live) -> Live needs { std.sys.Fs, std.sys.Process } {
+    let number: u64 = 1
+    while me.place(number).taken() { number += 1 }
+    me.place(number)
+}
+
+/// All games that somebody had here, open or not.
+fn Live.places(me: Live) -> Vec<Live> needs { std.sys.Fs } {
+    let found: Vec<Live> = []
+    while std.sys.Fs.exists(me.place(found.len() + 1).folder) ?? false { found.push(me.place(found.len() + 1)) }
+    found
+}
+
+/// Says who has the open games, or nothing when there are none.
+fn Live.owners(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let names: Vec<str> = []
+    for one in me.places() { if one.taken() { names.push(Asked.read(one.read("call")).told()) } }
+    if names.len() == 0 { "" } else { "${me.game.name} is open for ${std.text.join(names, " and for ")}" }
+}
+
+/// The game for this caller: the one that it had, or one that nobody has open. Two callers never share one.
+fn Live.claim(me: Live, steps: [str]) -> Live needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(me.above)?
+    std.sys.Fs.with_lock("${me.above}/calls", .Exclusive, { =>
+        if me.own_place() is .Some(place) { return place }
+        let owners = me.owners()
+        let place = me.free_place()
+        std.sys.Fs.make_dir_all(place.folder)?
+        place.tell_left()
+        place.note(.Builds, steps)
+        if owners != "" { std.sys.Stdio.eprintln("$owners. You get a game of your own, in ${place.folder.replace("${me.work.root}/", "")}") }
+        place
+    })?
+}
+
+/// Closes the game of this caller. That of another one stays open, and so does one that still plays steps.
+fn Live.close(me: Live, forget: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Trouble } {
+    std.sys.Fs.make_dir_all(me.above)?
+    std.sys.Fs.with_lock("${me.above}/calls", .Exclusive, { =>
+        let own = me.own_place()
+        let owners = me.owners()
+        if own is .None && !forget && owners != "" { fail Trouble { message: "$owners. You have none: nothing was closed. With its name in BLOODBIT_CALLER, `stop` closes it" } }
+        let place = own ?? me.free_place()
+        let last = Asked.read(place.read("call"))
+        if last.runs() { fail Trouble { message: "${last.told()} still plays: nothing was closed. End that process first" } }
+        place.stop()
+        if forget { place.forget_all() }
+    })?
+}
+
+fn Live.note(me: Live, stage: Stage, steps: [str]) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let call = Asked { process: std.sys.Process.pid().to_u64(), stage, who: me.caller.clone(), at: this_second(), steps: std.text.join(steps.to_vec(), " ") }
     me.write("call", call.text()) ?? {}
 }
 
 /// Hands steps to the game, with the process that waits for the answer.
 fn Live.ask(me: Live, steps: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { me.write("ask", "caller ${std.sys.Process.pid()}\n$steps\n")? }
+
+fn Live.tell_left(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let left = me.leave_behind()
+    if left != "" { std.sys.Stdio.eprintln(left) }
+}
 
 /// Clears up after a call that went away, and says what became of its steps.
 fn Live.leave_behind(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {

@@ -143,7 +143,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
 | Two pages for the two kinds of work, a game and the engine, and an answer to "how do I make ..." with the part, its page and its example | (none) | [games.md](games.md), [engine.md](engine.md), `tools/bit how`, [tasks.md](tasks.md) |
 | Recipes: five small whole games to begin with, with tests and notes | (none) | `sh tools/new.sh ../my-game shooter`, [games.md](games.md#recipes) |
-| One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps; it says when the history plays again, and the steps of a call that went away are dropped | (none) | `tools/bit` |
+| One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps; it says when the history plays again, the steps of a call that went away are dropped, and each of two agents in one folder has a game of its own | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock; a test that plays writes a tape to look at | (none) | `bloodbit.trial`, `trial.save_tape` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
@@ -200,7 +200,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 What works is in the table above. Open:
 
-- **What new agents found** ([newcomers.md](newcomers.md)). Faults first: two agents in one folder close each other's game ([#126](https://github.com/anything-that-has-blood/bloodbit/issues/126)), `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
+- **What new agents found** ([newcomers.md](newcomers.md)). Faults first: `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
   Then: a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.

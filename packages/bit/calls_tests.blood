@@ -2,7 +2,7 @@ namespace bit
 
 /// A game of nobody in a folder of its own.
 fn live_in(folder: str) -> Live {
-    Live { work: Workshop { root: folder.clone() }, game: Game { name: "none", folder: "none", kind: "none.None", crowd: false, space: "none", cased: false }, above: folder.clone(), folder: folder.clone(), tree: "$folder/tree", cold: false }
+    Live { work: Workshop { root: folder.clone() }, game: Game { name: "none", folder: "none", kind: "none.None", crowd: false, space: "none", cased: false }, above: folder.clone(), folder: folder.clone(), tree: "$folder/tree", cold: false, caller: "ada" }
 }
 
 /// A process that has ended.
@@ -14,9 +14,9 @@ fn gone_process() -> u64 needs { std.sys.Process } fails { std.sys.IoError } {
 }
 
 test "a call says how far it came" {
-    let call = Asked { process: 7, stage: .Asks, steps: "wait 2 look" }
+    let call = Asked { process: 7, stage: .Asks, who: "ada", at: 9, steps: "wait 2 look" }
     let same = Asked.read(call.text())
-    assert same.process == 7 && same.stage == .Asks && same.shown() == "`wait 2 look`"
+    assert same.process == 7 && same.stage == .Asks && same.who == "ada" && same.at == 9 && same.shown() == "`wait 2 look`"
     assert Asked.read("").stage == .Done
 }
 
@@ -42,4 +42,42 @@ test "only a first step that starts from the beginning needs nothing of the past
     assert starts_over(["again", "look"]) && starts_over(["# the start\nagain, wait 2"]) && starts_over(["seed 7"])
     assert !starts_over(["look", "again"]) && !starts_over([]) && !starts_over(["against"])
     assert without_past("0 seed 7\n0 press 5\n20 end\n20 here") == "0 seed 7\n0 end" && without_past("") == "0 end"
+}
+
+/// A program that runs for a while, in the place of an open game or of a call.
+fn runs_on() -> u64 needs { std.sys.Process } fails { std.sys.IoError, Trouble } {
+    let command = std.sys.command("sleep")
+    command.args = ["60"]
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true })?
+    match std.sys.IoChild.detach(move child) {
+        .Ok(process) => process.to_u64(),
+        .Err(kept) => { let std.sys.IoDetachError { child, .. } = move kept; std.sys.IoChild.abort(move child); fail Trouble { message: "no program runs" } }
+    }
+}
+
+test "a second caller gets a game of its own, and nobody closes that of another one" {
+    provide { std.sys.Host } {
+        let above = std.testing.TempDir.new()?
+        defer try above.close()
+        let ada = Live { folder: "${above.path()}/none", tree: "${above.path()}/none/tree", ..live_in(above.path().clone()) }
+        let bob = Live { caller: "bob", ..ada.clone() }
+        let process = runs_on()?
+        defer { std.sys.Process.kill(process, 9) ?? {} }
+        let first = ada.claim(["look"])?
+        first.write("pid", "$process")?
+        first.note(.Done, ["look"])
+        let second = bob.claim(["see"])?
+        assert first.folder == ada.folder && second.folder == "${ada.folder}.2"
+        assert ada.claim([])?.folder == first.folder && bob.claim([])?.folder == second.folder
+        second.note(.Done, ["see"])
+        bob.close(true)?
+        let refused = try { (Live { caller: "eve", ..ada.clone() }).close(false)?; "" } catch { Trouble { message } => message, _ => "" }
+        assert refused.contains("the caller ada") && refused.contains("`look`") && alive(process)
+        first.write("call", (Asked { process, stage: .Asks, who: "ada", at: 1, steps: "wait 9" }).text())?
+        let busy = try { ada.close(false)?; "" } catch { Trouble { message } => message, _ => "" }
+        assert busy.contains("still plays") && busy.contains("process $process") && alive(process)
+        first.drop("pid")
+        first.note(.Done, [])
+        assert (Live { caller: "eve", ..ada.clone() }).claim([])?.folder == first.folder
+    }
 }
