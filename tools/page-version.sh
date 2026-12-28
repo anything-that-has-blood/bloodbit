@@ -2,6 +2,7 @@
 # Names the state of all that the web page of an example comes from: `sh tools/page-version.sh NAME`. The same answer means the same page.
 # That is the example, each package that it uses, and what `tools/bit web` itself does. Tests do not count.
 cd "$(dirname "$0")/.." || exit 1
+export LC_ALL=C
 [ -d "examples/$1" ] || { echo "There is no example $1." >&2; exit 1; }
 used=" examples/$1 packages/web packages/bloodbit "
 new="$used"

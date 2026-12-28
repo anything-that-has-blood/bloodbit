@@ -1,0 +1,98 @@
+/// The ways through the square: a map of what bars them, and for each place the next corner on the shortest way to the player.
+namespace siege
+
+/// The map covers the street from house to house, and from behind the player to where the horde comes in.
+const TILE: f32 = 0.5
+const TILES_ACROSS: u64 = 80
+const TILES_ALONG: u64 = 168
+const LEFT_END: f32 = -20.0
+const NEAR_END: f32 = -30.0
+/// So far from the middle of a wall nobody can stand.
+const WALL_HALF: f32 = 0.7
+
+@derive(Copy) struct Wall { from_: f32, to: f32, z: f32 }
+
+/// The rows of sandbags, the first ones first. Their gaps do not lie behind each other, so the horde goes from side to side and always comes in from the front.
+const ROWS: [[Wall; 3]; 3] = [
+    [Wall { from_: -20.0, to: -12.0, z: 7.0 }, Wall { from_: -9.0, to: 9.0, z: 7.0 }, Wall { from_: 12.0, to: 20.0, z: 7.0 }]
+    [Wall { from_: -20.0, to: -11.0, z: 11.5 }, Wall { from_: -11.0, to: -1.6, z: 11.5 }, Wall { from_: 1.6, to: 20.0, z: 11.5 }]
+    [Wall { from_: -20.0, to: -12.0, z: 16.0 }, Wall { from_: -9.0, to: 9.0, z: 16.0 }, Wall { from_: 12.0, to: 20.0, z: 16.0 }]
+]
+
+@derive(Copy, Eq, Ord) struct Reached { saved: u32, tile: u32 }
+
+struct Paths { shut: Vec<bool> = [], next: Vec<u16> = [], goal: u64 = 0 }
+
+fn tile_of(x: f32, z: f32) -> Option<u64> {
+    if x < LEFT_END || z < NEAR_END { return .None }
+    let (across, along) = (((x - LEFT_END) / TILE).to_u64(), ((z - NEAR_END) / TILE).to_u64())
+    if across < TILES_ACROSS && along < TILES_ALONG { .Some(along * TILES_ACROSS + across) } else { .None }
+}
+
+fn tile_middle(tile: u64) -> (f32, f32) { (LEFT_END + ((tile % TILES_ACROSS).to_f32() + 0.5) * TILE, NEAR_END + ((tile / TILES_ACROSS).to_f32() + 0.5) * TILE) }
+
+fn Paths.of(sandbags: u32, sentries: u32) -> Paths {
+    let shut = [{
+        let (x, z) = tile_middle(i)
+        let bagged = false
+        for row in 0..sandbags.to_u64() { for wall in ROWS[row] { if x > wall.from_ && x < wall.to && std.f32.abs(z - wall.z) < WALL_HALF { bagged = true } } }
+        for i in 0..sentries.to_u64() { if std.f32.abs(x - SENTRIES[i].x) < 0.6 && std.f32.abs(z - SENTRIES[i].z) < 0.6 { bagged = true } }
+        bagged || std.f32.abs(z - LINE) < TILE && is_closed(x) || std.f32.abs(z + LINE) < TILE
+    } for i in 0..TILES_ACROSS * TILES_ALONG]
+    Paths { shut, goal: TILES_ACROSS * TILES_ALONG }
+}
+
+fn Paths.shuts(me: Paths, x: f32, z: f32) -> bool { if tile_of(x, z) is .Some(tile) { !me.shut.is_empty() && me.shut[tile] } else { false } }
+
+/// Whether a step goes into a wall. Who stands in one already may leave it.
+fn Paths.bars(me: Paths, x: f32, z: f32, to_x: f32, to_z: f32) -> bool { me.shuts(to_x, to_z) && !me.shuts(x, z) }
+
+fn Paths.clear(me: Paths, x: f32, z: f32, to_x: f32, to_z: f32) -> bool {
+    let steps = (std.f32.max(std.f32.abs(to_x - x), std.f32.abs(to_z - z)) / (TILE * 0.5)).to_u32() + 1
+    for k in 1..steps { let t = k.to_f32() / steps.to_f32(); if me.shuts(geo.mix(x, to_x, t), geo.mix(z, to_z, t)) { return false } }
+    true
+}
+
+/// Whether there is also room for the shoulders, so that nobody cuts a corner.
+fn Paths.roomy(me: Paths, x: f32, z: f32, to_x: f32, to_z: f32) -> bool {
+    for (dx, dz) in [(0.2f32, 0.2f32), (-0.2, 0.2), (0.2, -0.2), (-0.2, -0.2)] { if !me.clear(x + dx, z + dz, to_x + dx, to_z + dz) { return false } }
+    true
+}
+
+/// Finds all ways again when the player went to another tile. True when there is something new.
+fn Paths.aim(mut me: Paths, eye: geo.Vec3) -> bool {
+    let goal = tile_of(eye.x, eye.z) ?? return false
+    if goal == me.goal { return false }
+    me.goal = goal
+    let far: Vec<u32> = Vec.filled(me.shut.len(), std.u32.MAX)
+    me.next = Vec.filled(me.shut.len(), goal.to_u16())
+    let heap = std.BinaryHeap.new<Reached>()
+    far[goal] = 0
+    heap.push(Reached { saved: std.u32.MAX, tile: goal.to_u32() })
+    while heap.pop() is .Some(one) {
+        let at = one.tile.to_u64()
+        let cost = std.u32.MAX - one.saved
+        if cost > far[at] { continue }
+        let (x, z) = tile_middle(at)
+        let corner = tile_middle(me.next[at].to_u64())
+        for (dx, dz) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let (nx, nz) = (x + dx * TILE, z + dz * TILE)
+            let tile = tile_of(nx, nz) ?? continue
+            let slanted = dx != 0.0 && dz != 0.0
+            if me.shut[tile] || slanted && (me.shuts(nx, z) || me.shuts(x, nz)) { continue }
+            let sum = cost + (if slanted { 14 } else { 10 })
+            if sum >= far[tile] { continue }
+            far[tile] = sum
+            me.next[tile] = if me.roomy(nx, nz, corner.0, corner.1) { me.next[at] } else { at.to_u16() }
+            heap.push(Reached { saved: std.u32.MAX - sum, tile: tile.to_u32() })
+        }
+    }
+    true
+}
+
+/// Where somebody at this place goes who wants to be at `eye`.
+fn Paths.toward(me: Paths, x: f32, z: f32, eye: geo.Vec3) -> (f32, f32) {
+    let tile = tile_of(x, z) ?? return (0.0, z)
+    if me.next.is_empty() || me.shut[tile] || me.next[tile].to_u64() == me.goal { return (eye.x, eye.z) }
+    tile_middle(me.next[tile].to_u64())
+}

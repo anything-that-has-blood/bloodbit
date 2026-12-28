@@ -1,4 +1,4 @@
-/// Last Square. Twenty waves of zombies run down the boulevard to you, a million in the last one. Mouse and W, A, S, D, left button fires, G throws a grenade as soon as you have the belt for them, 1 to 7 or Q takes another weapon. Some zombies drop scrap for the tree of skills: walk over it, and U unlocks all of it. F shows the whole horde from above, Escape stops the game.
+/// Last Square. Twenty waves of zombies run down the boulevard to you, a million in the last one. Mouse and W, A, S, D, left button fires, E climbs the guard tower, G throws a grenade as soon as you have the belt for them, 1 to 7 or Q takes another weapon. Some zombies drop scrap for the tree of skills: walk over it, and U unlocks all of it. F shows the whole horde from above, Escape stops the game.
 /// Shows: A crowd of a million. Threads move every zombie in each frame, eight bytes each go to the card, and shaders pose the near ones as meshes and draw the far ones as cards.
 namespace siege
 
@@ -14,7 +14,7 @@ const ABOVE: geo.Vec3 = geo.Vec3 { x: 0.0, y: 150.0, z: 10.0 }
 
 struct Siege {
     walk: bloodbit.Walk = bloodbit.Walk { at: EYES, fast: 1.5 }
-    skills: Skills, horde: Horde, gore: Gore, arsenal: Arsenal, tree: Tree, tune: Tune, heap: Heap
+    skills: Skills, horde: Horde, gore: Gore, arsenal: Arsenal, tree: Tree, tune: Tune, heap: Heap, base: Base
     begun: bool = false, dead: bool = false, above: bool = false
     /// Moves every zombie in each turn, also those so far away that nobody sees the difference.
     whole: bool = false
@@ -50,6 +50,8 @@ fn Siege.begin(mut me: Siege, mut app: bloodbit.App) {
     me.health = me.whole_health()
     me.dead = false
     me.wasted = 0.0
+    me.base.up = false
+    me.base.lift = 0.0
     me.claws.clear()
     me.mark = Mark {}
     app.scene.grade = .None
@@ -65,8 +67,9 @@ fn Siege.begin(mut me: Siege, mut app: bloodbit.App) {
     me.horde.begin(mut app, me.walk.at)
 }
 
-/// Full pockets, and the key for a grenade only for those who have some.
+/// Puts up the base, fills the pockets, and gives the key for a grenade only for those who have some.
 fn Siege.fill(mut me: Siege, mut app: bloodbit.App) {
+    me.base.build(mut app, me.skills)
     me.arsenal.grenades = me.pockets()
     app.action("throw", if me.pockets() > 0 { "Grenade" } else { "" }, keys: [.G], mouse: [.Right], pad: [.LeftShoulder])
 }
@@ -76,8 +79,7 @@ fn Siege.pockets(me: Siege) -> u32 { 2 * me.skills.rank(.Grenades) }
 fn Siege.play(mut me: Siege, mut app: bloodbit.App, seconds: f32) {
     let before = me.walk.at
     me.walk.update(mut app)
-    let inside = geo.vec3(geo.clamp(me.walk.at.x, -WIDE, WIDE), EYES.y, geo.clamp(me.walk.at.z, -REACH, REACH))
-    if inside.x != me.walk.at.x || inside.z != me.walk.at.z { me.walk.at = inside; app.scene.move_to(app.scene.eye, me.walk.at) }
+    me.stay(mut app, before, seconds)
     let wave = wave_of(me.time)
     me.time += seconds
     if wave_of(me.time) > wave { app.save("arsenal", me.skills.paid(me.found)) }
@@ -92,7 +94,8 @@ fn Siege.play(mut me: Siege, mut app: bloodbit.App, seconds: f32) {
     me.arsenal.settle(mut app, seconds, me.walk.at.distance_to(before) / std.f32.max(seconds, 0.001), fires)
     me.tell_hits(mut app, seconds)
     me.collect(mut app, seconds)
-    let bites = me.horde.bites()
+    me.guard(mut app, seconds)
+    let bites = me.shield(mut app, me.horde.bites(), seconds)
     me.suffer(mut app, bites, seconds)
     me.hurt = std.f32.max(0.0, me.hurt - seconds * 1.6)
     if bites > 0 { me.hurt = std.f32.min(1.0, me.hurt + seconds * 4.0) }
@@ -201,7 +204,7 @@ fn Siege.new(mut app: bloodbit.App, bodies: [Vec<u8>], icons: [u8]) -> Siege {
     }
     app.menu.style(bloodbit.Style { words: 0xfff5df, box: 0x15181b, clear: 0.2, button: 0x2c3338, mark: 0xffbe55, size: 17, corner: 4 })
     let skills = Skills.saved(app)
-    let me = Siege { skills, horde: Horde.new(mut app, figures, dresses), gore: Gore.new(mut app, figures, dresses), arsenal: Arsenal.new(mut app, eye), tree: Tree.new(mut app, icons), hud: Hud.new(mut app), tune: Tune.new(mut app), heap: Heap.new(mut app), pale: app.scene.table(washed_out) }
+    let me = Siege { skills, horde: Horde.new(mut app, figures, dresses), gore: Gore.new(mut app, figures, dresses), arsenal: Arsenal.new(mut app, eye), tree: Tree.new(mut app, icons), hud: Hud.new(mut app), tune: Tune.new(mut app), heap: Heap.new(mut app), base: Base.new(mut app), pale: app.scene.table(washed_out) }
     me.take_best()
     me.begin(mut app)
     me.arsenal.settle(mut app, 0.0, 0.0, false)
@@ -218,6 +221,7 @@ impl bloodbit.Game for Siege {
 
     fn turn(mut me: Siege, mut app: bloodbit.App) {
         let seconds = std.f32.min(app.seconds, 0.04)
+        me.base.bare(mut app)
         if app.input.did("unlock") && me.wasted <= 0.0 || me.dead && app.clicked(me.tree.unlock) { me.unlock(mut app) }
         if !me.begun && me.skills.any() && (app.input.did("reset") || app.clicked(me.hud.reset)) { me.reset(mut app) }
         me.tune.follow(mut app, me.begun && me.wasted <= 0.0, !me.dead, me.time)
@@ -232,7 +236,7 @@ impl bloodbit.Game for Siege {
         }
         if !me.knows && me.time > 12.0 { me.knows = true; app.hints(true, names: false) }
         me.gore.advance(mut app.chance, seconds)
-        if me.begun { me.horde.send(mut app, me.walk.at, if me.dead { 0.0 } else { seconds }, me.time, me.whole) }
+        if me.begun { me.horde.send(mut app, me.walk.at, if me.dead { 0.0 } else { seconds }, me.time, me.whole, mut me.base) }
         me.hud.tell(mut app, me)
         if !me.begun { me.paint(mut app) }
     }
