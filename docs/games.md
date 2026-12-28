@@ -21,6 +21,7 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
 | [defence](../recipes/defence/defence.blood) | towers beside a path | money and prices, waves and towers in text files, bars over enemies, a route of places |
 | [puzzle](../recipes/puzzle/puzzle.blood) | lamps to switch | start screen, choice of levels, undo, best results that stay, pause |
 | [adventure](../recipes/adventure/adventure.blood) | an animated figure in third person | hills, stairs, jumps, steps that sound, things to carry, a clock |
+| [rooms](../recipes/rooms/rooms.blood) | first person in a house at night | rooms, doors and lamps from letters, a wall with an opening, a door with a key, guards that see and follow |
 
 ## The way of a game
 

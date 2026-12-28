@@ -36,10 +36,12 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Cameras**: `Survey { flat: true, step: 1.26, sides: 4 }` looks down as old city games did.
 - **Phones**: `app.tilts()`, `app.input.tilt()`, `app.input.swung`; at most 60 frames, fewer pixels when it is hot, and small pictures without BC3 ([platforms.md](platforms.md#phones)).
 - **DLSS on Windows** for developers who accept it: `tools\bloodbit.ps1 dlss accept`, see [drawing.md](drawing.md#fewer-pixels).
+- **The recipe [rooms](games.md#recipes)**: a house in first person from a map of letters, with doors, a key, walls with openings, and guards that see what their light shows. `sh tools/new.sh ../my-game rooms`.
 - **Whole games to learn from**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood), [mayor](../examples/mayor/mayor.blood), [ember](../examples/ember/ember.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
 
 ### New for agents
 
+- The engine names a lamp that gets no shadow because all 24 shadow pictures are taken: its light goes through walls. `lamp.views()` tells how many a lamp takes.
 - `tools/bit search` lists the figures of KayKit and Khronos with their clips, also without a key, and `tools/bit add kaykit:Knight` brings one.
 - `trial.look(across, down)` looks round with the mouse, also with one that `app.catch_mouse` holds. `trial.save_tape("dist/won.tape")` writes what a test played, and `tools/bit GAME load dist/won.tape look` shows it; `trial.tape()` is the text.
 - `tools/bit GAME bots` does not paint the pictures of `pixel`, so `cave` plays about 30 times as many turns in a second. A game whose rules ask `Screen.seen` calls `screen.asks()` in `start`. `app.unseen` tells a game with a renderer of its own that a bot plays, and `same` compares the game with and without its pictures.

@@ -1,0 +1,11 @@
+- **What the player does, how one wins and loses**: "Night House", a house in first person. Three gems and the key lie in six rooms. All gems and out through the golden door: won. A guard touches the player: lost. "Play again" goes back to the start.
+- **2D or 3D, and for which systems**: 3D, for all. Tried on Linux only.
+- **Where things are**: `game/game.blood` the rules, the things to pick up and the words, `game/house.blood` the house as letters (`MAP`), its walls, lamps and doors, `game/guards.blood` the guards, `game/sounds.blood` sounds from numbers, `game/cases.blood` the door and the guard alone: `bloodbit/tools/bit game.cases open`.
+- **Another house**: change `MAP`. A wall runs through the middle of its letters, so rooms share it. A door needs a `#` on both sides, and one more to the right of it or below, because it slides in there. More rows or columns need no other change. `bloodbit/tools/bit game places plan 1.5` shows the result from below the ceiling.
+- **A door is four things**: a node, a body of `bump` that moves with it, a lock, and `map.refresh` when it is open or shut, so that the ways of the guards know it. `Play.move_doors` keeps them together.
+- **Decisions and their reasons**:
+  - Each room has a `scene.spot` that looks down and not a `scene.lamp`: a lamp needs six shadow pictures and a spot one, and there are 24 in all. Without a shadow the light goes through the walls. The engine says so when it happens.
+  - Doors slide, because one that turns can push the player into a wall. A door that shuts opens again when somebody stands in it.
+  - Guards have a flow to the player and one back to their place. Without a way (a shut door) they stay and look round.
+- **Tests**: `blood test game` has a pilot that wins with the keys alone in 35 seconds. It knows the places in `MAP`, so change it with the map.
+- **Next**: try it with fingers and as a web page; more to find, health in place of one touch, a second floor.

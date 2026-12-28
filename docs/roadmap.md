@@ -55,7 +55,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)).
-- **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; recipes; optional packages with one contract ([packages.md](packages.md)); versions with one command to update.
+- **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update.
 - **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
 
 ## Made for agents
@@ -63,7 +63,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 What works is in the table above. Open:
 
 - **What new agents found** ([newcomers.md](newcomers.md)). Faults first: `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
-  Then: a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
+  Then: a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.

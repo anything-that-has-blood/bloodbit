@@ -1,0 +1,171 @@
+/// A house at night in first person: take three gems, find the key and leave through the locked door. Guards run to whom they see, and a shut door stops them.
+namespace rooms
+
+const REACH: f32 = 1.0
+
+@derive(Copy, Eq, std.Show) enum Stage { Ready, Play, Won, Lost }
+/// A thing to pick up: a gem or the key.
+@derive(Copy) struct Thing { node: bloodbit.Node, at: geo.Vec3, key: bool }
+
+struct Play {
+    stage: Stage = .Ready
+    walk: bloodbit.Walk
+    walker: bump.Walker
+    space: bump.Space
+    map: ways.Map
+    /// To the player, and to the place of each guard.
+    flow: ways.Flow
+    homes: Vec<ways.Flow> = []
+    doors: Vec<Door>
+    guards: Vec<Guard>
+    things: Vec<Thing>
+    exit: geo.Vec3
+    has_key: bool = false
+    /// How much of a door moves in a second, and how fast a guard runs in metres a second.
+    slide: f32 = 2.2
+    pace: f32 = 3.1
+    time: f32 = 0.0
+    sounds: Sounds
+    count: bloodbit.Control
+    hint: bloodbit.Control
+    news: bloodbit.Control
+    panel: bloodbit.Control
+    title: bloodbit.Control
+    story: bloodbit.Control
+    go: bloodbit.Control
+}
+
+fn Play.gems_left(me: Play) -> u64 { [thing for thing in me.things if !thing.key].len() }
+
+fn things(mut scene: bloodbit.Scene) -> Vec<Thing> {
+    let gem = scene.material(colour: 0x59d8ff, emission: 0x1f9fd0, emission_energy: 0.8, roughness: 0.15)
+    let gold = scene.material(colour: 0xffc845, emission: 0xc07a10, emission_energy: 0.5, roughness: 0.3, metalness: 0.6)
+    let made = [{ let node = scene.group(at: at.with_y(1.0)); scene.box(0.24, 0.24, 0.24, parent: node, turn: .{ x: 0.78, z: 0.62 }, material: gem); Thing { node, at, key: false } } for at in places('g')]
+    for at in places('k') {
+        let node = scene.group(at: at.with_y(1.1))
+        scene.torus(0.12, 0.03, parent: node, at: .{ y: 0.16 }, turn: .{ x: bloodbit.PI * 0.5 }, material: gold)
+        scene.box(0.05, 0.36, 0.05, parent: node, at: .{ y: -0.12 }, material: gold)
+        for y in [-0.26f32, -0.16] { scene.box(0.12, 0.05, 0.05, parent: node, at: .{ x: 0.07, y: y }, material: gold) }
+        made.push(Thing { node, at, key: true })
+    }
+    made
+}
+
+fn Play.begin(mut me: Play, mut app: bloodbit.App) {
+    me.stage = .Play
+    app.menu.show(me.panel, false)
+    app.hints(true, way: "Walk")
+    app.catch_mouse(true)
+}
+
+fn Play.finish(mut me: Play, mut app: bloodbit.App, won: bool) {
+    me.stage = if won { .Won } else { .Lost }
+    let seconds = me.time.to_i64()
+    if won { app.score("seconds", seconds, true) }
+    app.play(if won { me.sounds.won } else { me.sounds.lost })
+    app.say(me.title, if won { "You are out" } else { "A guard has you" })
+    app.say(me.story, if won { "All gems in $seconds seconds. Best: ${app.best("seconds") ?? seconds}." } else { "Shut a door behind you: guards cannot open it." })
+    app.say(me.go, "Play again")
+    app.menu.show(me.panel, true)
+    app.menu.focus(me.go)
+    app.hints(false)
+    app.catch_mouse(false)
+}
+
+fn Play.use_door(mut me: Play, mut app: bloodbit.App, number: u64) {
+    let door = me.doors[number]
+    if door.locked && !me.has_key { app.play(me.sounds.locked); return }
+    door.locked = false
+    door.opens = !door.opens
+    me.doors[number] = door
+    let _ = app.play(me.sounds.door, bloodbit.Playback { from: door.node, near: 4.0 })
+}
+
+fn Play.pick_up(mut me: Play, mut app: bloodbit.App) {
+    for i in 0..me.things.len() {
+        let thing = me.things[i]
+        app.scene.turn_to(thing.node, y: app.time * 1.5)
+        if thing.at.distance_to(me.walker.at.with_y(0.0)) > REACH || me.space.ray(me.walk.at, thing.at.with_y(1.0).sub(me.walk.at), layers: WALLS) is .Some(_) { continue }
+        if thing.key { me.has_key = true }
+        app.play(me.sounds.take, pitch: if thing.key { 0.75 } else { 1.0 })
+        app.scene.remove(thing.node)
+        let _ = me.things.swap_remove(i) ?? return
+        return
+    }
+}
+
+/// What the words in the middle say about the door before the player.
+fn Play.tell(mut me: Play, mut app: bloodbit.App, hand: Option<u64>) {
+    app.say(me.count, "Gems left: ${me.gems_left()}\nKey: ${if me.has_key { "yes" } else { "not yet" }}")
+    let words = if hand is .Some(number) {
+        let door = me.doors[number]
+        if door.locked && !me.has_key { "Locked. Find the key" } else if door.locked { "Unlock the way out" } else if door.opens { "Shut the door" } else { "Open the door" }
+    } else if me.walker.at.distance_to(me.exit) < 1.5 { "Take all gems first" } else { "" }
+    if words != "" { app.say(me.news, words) }
+    app.menu.show(me.hint, words != "")
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Night House" } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        app.action("run", "Run", keys: [.Shift], pad: [.LeftStick])
+        app.action("use", "Door", keys: [.E], pad: [.West])
+        app.hints(false)
+        app.pause_menu()
+        app.scene.background = 0x0a0f1c
+        app.scene.sky = .None
+        app.scene.ambient = 0x8f8c98
+        app.scene.occlusion = .Some(.{})
+        app.scene.bloom = .Some(.{ strength: 0.3 })
+        let space = bump.Space {}
+        let doors = build_house(mut app.scene, mut space)
+        let map = ways.Map.of(space, inside(), radius: 0.4)
+        let at = places('@')[0]
+        let walker = bump.Walker { at, layers: WALLS }
+        app.scene.camera(at: at.with_y(1.69), to: at.add(.{ x: 4.0, y: 1.5, z: -3.0 }), angle: 68.0, near: 0.05)
+        let guards: Vec<Guard> = []
+        for name in 0..3u8 { for place in places('1' + name) { guards.push(new_guard(mut app.scene, place, name.to_f32() * 2.0)) } }
+        let count = app.menu.label(app.menu.panel(.TopLeft), "")
+        let hint = app.menu.panel(.Bottom, 90.0)
+        let news = app.menu.label(hint, "")
+        app.menu.show(hint, false)
+        let panel = app.menu.panel(.Middle, 0.0, 22.0)
+        let title = app.menu.label(panel, "Night House")
+        app.menu.letters(title, 28)
+        let story = app.menu.text(panel, "Take the three gems, find the key, and leave through the golden door. Guards run to whom they see in their light. They cannot open doors: shut one behind you.", 330.0)
+        let go = app.menu.button(panel, "Start")
+        app.menu.focus(go)
+        let me = Play {
+            walk: bloodbit.Walk { turn: -0.93, speed: 3.0, fast: 1.5 }, walker, flow: map.flow([at]), space, map, doors, guards, things: things(mut app.scene), exit: places('X')[0]
+            sounds: Sounds.new(mut app), count, hint, news, panel, title, story, go
+        }
+        me.find_homes()
+        me
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        if app.clicked(me.go) { if me.stage == .Ready { me.begin(mut app) } else { app.start_again(); return } }
+        if me.stage != .Play { return }
+        me.time += app.seconds
+        me.walk.step(mut app, me.space, mut me.walker)
+        let hand = me.door_at_hand()
+        if hand is .Some(number) && app.input.did("use") { me.use_door(mut app, number) }
+        me.move_doors(mut app)
+        me.pick_up(mut app)
+        me.tell(mut app, hand)
+        if me.gems_left() == 0 && me.walker.at.distance_to(me.exit) < REACH { me.finish(mut app, true); return }
+        me.move_guards(mut app)
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let at = me.walker.at
+        let house = inside()
+        told.between("the player stays on the floor", at.y, -0.1, HIGH)
+        told.holds("the player leaves the house only through the locked door", me.has_key || at.z < house.end().z - CELL && at.x > 0.0 && at.x < house.end().x && at.z > 0.0, [at.x, at.z])
+        for guard in me.guards { told.holds("a guard stays in the house", guard.at.z < house.end().z - CELL && guard.at.x > 0.0 && guard.at.x < house.end().x && guard.at.z > 0.0, [guard.at.x, guard.at.z]) }
+        told.goal(me.stage == .Won, me.gems_left().to_f32() * 20.0 + (if me.has_key { 0.0 } else { 20.0 }) + at.distance_to(me.exit) * 0.1, me.stage == .Lost)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }
