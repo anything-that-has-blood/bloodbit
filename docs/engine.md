@@ -20,7 +20,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
   (`ready.yml`); then `sh tools/ready.sh lines > tools/ready.txt` and commit it.
 - `sh tools/release.sh 0.2.0`: makes a version. First `VERSION` in `packages/bloodbit/parts.blood` gets the number, and "Next" in [changes.md](changes.md) becomes its heading; push that. The script waits for the CI, writes the checksums and pushes
   the tag; `release.yml` makes a new game on three clean systems and then the release. `sh tools/update_test.sh` tries `tools/bit update`.
-- `sh tools/check.sh`: compiles all, runs the tests and the linter. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
+- `sh tools/check.sh`: compiles all, runs the linter and then the tests. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
 - `sh tools/skill.sh`: copies the skill of the pinned Blood into `.claude/skills/blood`. Run it with each [new version of Blood](#a-new-version-of-blood). Do not edit the copy.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.

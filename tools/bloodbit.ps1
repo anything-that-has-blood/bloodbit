@@ -163,8 +163,8 @@ try {
             Start-Bit "api", "--check"; Stop-OnFailure "tools/bit api --check"
             Start-Bit "sizes"; Stop-OnFailure "tools/bit sizes"
             blood check; Stop-OnFailure "blood check"
-            blood test --release; Stop-OnFailure "blood test"
             blood lint; Stop-OnFailure "blood lint"
+            blood test --release; Stop-OnFailure "blood test"
         }
     }
 } finally { Pop-Location }
