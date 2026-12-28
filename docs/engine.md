@@ -122,7 +122,7 @@ A change must work on Linux and the web: test both here. The CI tests Windows an
 
 Phone apps ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)) are in progress. See [the emulator commands](platforms.md#phones). Consoles ([#60](https://github.com/anything-that-has-blood/bloodbit/issues/60)) come later. For each change of the engine:
 
-- **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. Files, time and threads go through the capabilities of Blood (`needs`).
+- **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. [porting.md](porting.md) lists each call: a new one gets its line there, and `tools/bit api --check` looks for it. Files, time and threads go through the capabilities of Blood (`needs`).
 - **Shaders**: each one is known when `tools/bit pack` runs, so that a finished game starts without a compiler.
 - **Files**: a game reads through `app`, by a path from its own folder, and keeps things with `app.save`.
 - **Input**: a gamepad alone can play all of it, menus too, and so can fingers. `app.action` gives both.
