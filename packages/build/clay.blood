@@ -1,0 +1,209 @@
+/// Soft shapes: balls, limbs, blocks and rings that grow together like clay, or press a hollow into it.
+namespace build
+
+/// More cells than this and the grain gets coarser.
+const MOST_GRAINS: f32 = 6000000.0
+const LUMP_BLOCK: u64 = 8
+
+/// How a piece meets the clay that is there already.
+@derive(Copy) pub struct Press {
+    /// So many metres round the seam melt into each other. 0 is a hard seam.
+    pub soft: f32 = 0.0
+    /// Takes away in place of adding. The walls of the hollow get the colour.
+    pub cut: bool = false
+    pub colour: geo.Colour = geo.Colour.WHITE
+    /// Turns a block or a ring round its middle, as `scene.turn_to` does.
+    pub turn: geo.Vec3 = geo.Vec3 {}
+}
+
+@derive(Copy) enum Kind {
+    Limb { to: geo.Vec3, radius: f32, end: f32 }
+    Block { half: geo.Vec3, round: f32 }
+    Ring { radius: f32, pipe: f32 }
+}
+
+@derive(Copy) struct Lump { at: geo.Vec3, kind: Kind, back: geo.Quat, press: Press }
+
+/// Pieces in the order in which they come. `mesh` makes one closed skin round all of them.
+pub struct Clay { lumps: Vec<Lump> = [] }
+
+fn Clay.put(mut me: Clay, at: geo.Vec3, kind: Kind, press: Press) { me.lumps.push(Lump { at, kind, press, back: geo.Quat.from_euler(press.turn).inverse() }) }
+
+pub fn Clay.ball(mut me: Clay, at: geo.Vec3, radius: f32, press: Press = Press {}) { me.put(at, .Limb { to: at, radius, end: radius }, press) }
+
+/// From one place to another, round at both ends: an arm, a finger, a branch. `end` is the radius at the far end.
+pub fn Clay.limb(mut me: Clay, from_: geo.Vec3, to: geo.Vec3, radius: f32, end: f32, press: Press = Press {}) { me.put(from_, .Limb { to, radius, end }, press) }
+
+/// A block with this whole size. `round` is the radius of its edges.
+pub fn Clay.block(mut me: Clay, at: geo.Vec3, size: geo.Vec3, round: f32, press: Press = Press {}) {
+    let half = size.scale(0.5)
+    me.put(at, .Block { half, round: geo.clamp(round, 0.0, std.f32.min(half.x, std.f32.min(half.y, half.z))) }, press)
+}
+
+/// A ring round the y axis: a handle, a rim, a tyre.
+pub fn Clay.ring(mut me: Clay, at: geo.Vec3, radius: f32, pipe: f32, press: Press = Press {}) { me.put(at, .Ring { radius, pipe }, press) }
+
+fn Lump.far(me: Lump, point: geo.Vec3) -> f32 {
+    match me.kind {
+        .Limb { to, radius, end } => cone_far(point.sub(me.at), to.sub(me.at), radius, end)
+        .Block { half, round } => {
+            let over = me.back.apply(point.sub(me.at)).abs().sub(half).add(geo.vec3(round, round, round))
+            over.max(geo.Vec3.ZERO).length() + std.f32.min(std.f32.max(over.x, std.f32.max(over.y, over.z)), 0.0) - round
+        }
+        .Ring { radius, pipe } => {
+            let local = me.back.apply(point.sub(me.at))
+            geo.vec2(geo.vec2(local.x, local.z).length() - radius, local.y).length() - pipe
+        }
+    }
+}
+
+/// How far a point is from the skin round two balls. The first ball lies at zero.
+fn cone_far(point: geo.Vec3, way: geo.Vec3, radius: f32, end: f32) -> f32 {
+    let long = way.length()
+    let less = radius - end
+    if long <= std.f32.abs(less) || long < 0.0000001 { return if radius >= end { point.length() - radius } else { point.distance_to(way) - end } }
+    let ahead = way.over(long)
+    let along = point.dot(ahead)
+    let beside = point.sub(ahead.scale(along)).length()
+    let slope = less / long
+    let flat = std.f32.sqrt(1.0 - slope * slope)
+    let foot = along * flat - beside * slope
+    if foot <= 0.0 { point.length() - radius } else if foot >= long * flat { point.distance_to(way) - end } else { beside * flat + along * slope - radius }
+}
+
+/// How far a point is from the skin, less than 0 inside, and the colour there.
+fn Clay.felt(me: Clay, point: geo.Vec3) -> (f32, geo.Colour) {
+    let far = std.f32.INFINITY
+    let colour = geo.Colour.WHITE
+    for lump in me.lumps {
+        let press = lump.press
+        let own = lump.far(point)
+        if far == std.f32.INFINITY { if !press.cut { far = own; colour = press.colour }; continue }
+        let (one, two) = if press.cut { (-far, own) } else { (far, own) }
+        let share = if press.soft > 0.0 { geo.clamp(0.5 + 0.5 * (one - two) / press.soft, 0.0, 1.0) } else if two < one { 1.0f32 } else { 0.0 }
+        let melted = std.f32.max(press.soft - std.f32.abs(one - two), 0.0)
+        let both = std.f32.min(one, two) - if press.soft > 0.0 { melted * melted / press.soft / 4.0 } else { 0.0f32 }
+        far = if press.cut { -both } else { both }
+        if share > 0.0 { colour = colour.lerp(press.colour, share) }
+    }
+    (far, colour)
+}
+
+/// Only the lumps that change anything less than `reach` metres round a place. No distance grows faster than the way to it, so this loses nothing.
+fn Clay.around(me: Clay, place: geo.Vec3, reach: f32) -> Clay {
+    let kept = Clay {}
+    for lump in me.lumps {
+        if !kept.lumps.is_empty() {
+            let far = kept.far(place)
+            if lump.far(place) - (if lump.press.cut { -far } else { far }) >= lump.press.soft + reach * 2.0 { continue }
+        }
+        kept.lumps.push(lump)
+    }
+    kept
+}
+
+fn Clay.far(me: Clay, point: geo.Vec3) -> f32 { me.felt(point).0 }
+
+fn Clay.normal(me: Clay, point: geo.Vec3, step: f32) -> geo.Vec3 {
+    let sum = geo.Vec3.ZERO
+    for way in [geo.vec3(1.0, -1.0, -1.0), geo.vec3(-1.0, -1.0, 1.0), geo.vec3(-1.0, 1.0, -1.0), geo.vec3(1.0, 1.0, 1.0)] { sum = sum.add(way.scale(me.far(point.add(way.scale(step))))) }
+    sum.normalized()
+}
+
+fn Clay.room(me: Clay) -> geo.Aabb {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for lump in me.lumps {
+        if lump.press.cut { continue }
+        let more = lump.press.soft / 4.0
+        let (first, second, reach) = match lump.kind {
+            .Limb { to, radius, end } => (lump.at, to, std.f32.max(radius, end))
+            .Block { half, round } => (lump.at, lump.at, half.length())
+            .Ring { radius, pipe } => (lump.at, lump.at, radius + pipe)
+        }
+        let wide = geo.vec3(reach + more, reach + more, reach + more)
+        low = low.min(first.min(second).sub(wide))
+        high = high.max(first.max(second).add(wide))
+    }
+    geo.Aabb { at: low, size: high.sub(low) }
+}
+
+/// The skin as triangles, about `grain` metres long. Half the grain has four times the triangles and takes about four times as long.
+/// It has colours and normals, but no places for a picture. Things thinner than two grains can get holes.
+pub fn Clay.mesh(me: Clay, grain: f32) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let room = me.room()
+    if !(room.size.x > 0.0) || !(grain > 0.0) { return mesh }
+    let step = grain
+    while (room.size.x / step + 4.0) * (room.size.y / step + 4.0) * (room.size.z / step + 4.0) > MOST_GRAINS { step *= 1.1 }
+    let low = room.at.sub(geo.vec3(step, step, step).scale(1.5))
+    let counts = [std.f32.ceil(size / step).to_u64() + 4 for size in [room.size.x, room.size.y, room.size.z]]
+    let strides: [u64; 3] = [1, counts[0], counts[0] * counts[1]]
+    let (far, blocks) = me.sampled(low, step, [counts[0], counts[1], counts[2]])
+    let (across, down) = (blocks_of(counts[0]), blocks_of(counts[1]))
+
+    let none: u32 = 0xffffffff
+    let corner_of = Vec.filled<u32>(far.len(), none)
+    for z in 0..counts[2] - 1 { for y in 0..counts[1] - 1 { for x in 0..counts[0] - 1 {
+        let at = x + y * strides[1] + z * strides[2]
+        let inside: u32 = 0
+        for k in 0..8u64 { if far[at + (k & 1) + ((k >> 1) & 1) * strides[1] + (k >> 2) * strides[2]] < 0.0 { inside += 1 } }
+        if inside == 0 || inside == 8 { continue }
+        let (sum, crossed) = (geo.Vec3.ZERO, 0.0f32)
+        let block = x / LUMP_BLOCK + (y / LUMP_BLOCK + z / LUMP_BLOCK * down) * across
+        for k in 0..8u64 { for axis in 0..3u64 {
+            if (k >> axis) & 1 == 1 { continue }
+            let here = at + (k & 1) + ((k >> 1) & 1) * strides[1] + (k >> 2) * strides[2]
+            let (a, b) = (far[here], far[here + strides[axis]])
+            if (a < 0.0) == (b < 0.0) { continue }
+            let part = a / (a - b)
+            let corner = geo.vec3((k & 1).to_f32(), ((k >> 1) & 1).to_f32(), (k >> 2).to_f32())
+            sum = sum.add(corner.add(geo.vec3(if axis == 0 { part } else { 0.0 }, if axis == 1 { part } else { 0.0 }, if axis == 2 { part } else { 0.0 })))
+            crossed += 1.0
+        } }
+        let cell = geo.vec3(x.to_f32(), y.to_f32(), z.to_f32())
+        let place = low.add(cell.add(sum.over(crossed)).scale(step))
+        for _ in 0..2 { place = place.sub(blocks[block].normal(place, step * 0.2).scale(geo.clamp(blocks[block].far(place), -step * 0.3, step * 0.3))) }
+        corner_of[at] = mesh.corner(stage.Corner { place, normal: blocks[block].normal(place, step * 0.2), colour: blocks[block].felt(place).1 })
+    } } }
+
+    for z in 1..counts[2] - 1 { for y in 1..counts[1] - 1 { for x in 1..counts[0] - 1 {
+        let at = x + y * strides[1] + z * strides[2]
+        for axis in 0..3u64 {
+            let within = far[at] < 0.0
+            if within == (far[at + strides[axis]] < 0.0) { continue }
+            let (one, two) = (strides[(axis + 1) % 3], strides[(axis + 2) % 3])
+            let (before, after) = (corner_of[at - one], corner_of[at - two])
+            let ring = if within { [corner_of[at - one - two], before, corner_of[at], after] } else { [corner_of[at - one - two], after, corner_of[at], before] }
+            if mesh.place(ring[0]).distance_squared_to(mesh.place(ring[2])) < mesh.place(ring[1]).distance_squared_to(mesh.place(ring[3])) {
+                mesh.triangle(ring[0], ring[1], ring[2])
+                mesh.triangle(ring[0], ring[2], ring[3])
+            } else {
+                mesh.triangle(ring[1], ring[2], ring[3])
+                mesh.triangle(ring[1], ring[3], ring[0])
+            }
+        }
+    } } }
+    mesh
+}
+
+fn blocks_of(count: u64) -> u64 { (count + LUMP_BLOCK - 1) / LUMP_BLOCK }
+
+/// The distance at each point of a grid, and the lumps that count in each block of it. A block far from the skin has none, and its points get the distance of its middle, which has the right sign.
+fn Clay.sampled(me: Clay, low: geo.Vec3, step: f32, counts: [u64; 3]) -> (Vec<f32>, Vec<Clay>) {
+    let far = Vec.filled<f32>(counts[0] * counts[1] * counts[2], 0.0)
+    let blocks: Vec<Clay> = []
+    let half = (LUMP_BLOCK - 1).to_f32() / 2.0
+    let reach = (half + 2.0) * step * 1.7321
+    for bz in 0..blocks_of(counts[2]) { for by in 0..blocks_of(counts[1]) { for bx in 0..blocks_of(counts[0]) {
+        let first = [bx * LUMP_BLOCK, by * LUMP_BLOCK, bz * LUMP_BLOCK]
+        let place = low.add(geo.vec3(first[0].to_f32() + half, first[1].to_f32() + half, first[2].to_f32() + half).scale(step))
+        let middle = me.far(place)
+        let empty = std.f32.abs(middle) > reach
+        let near = if empty { Clay {} } else { me.around(place, reach) }
+        for z in first[2]..std.num.min(first[2] + LUMP_BLOCK, counts[2]) { for y in first[1]..std.num.min(first[1] + LUMP_BLOCK, counts[1]) { for x in first[0]..std.num.min(first[0] + LUMP_BLOCK, counts[0]) {
+            far[x + (y + z * counts[1]) * counts[0]] = if empty { middle } else { near.far(low.add(geo.vec3(x.to_f32(), y.to_f32(), z.to_f32()).scale(step))) }
+        } } }
+        blocks.push(move near)
+    } } }
+    (far, blocks)
+}

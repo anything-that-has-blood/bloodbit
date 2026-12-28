@@ -38,6 +38,38 @@ walls = build.without(walls, door, build.at(0.0, -1.5, 2.3))                    
 - Both shapes must be closed. The result is closed too: no gaps where a cut meets an edge.
 - It is for the start of a level and for shapes of up to a few thousand triangles, not for each frame. Bones and custom numbers of the corners are lost.
 
+## Worn edges
+
+![A chest, a jug, a horn and a frog from code](pictures/whittle.png)
+
+[`examples/whittle`](../examples/whittle/whittle.blood) makes all of this picture without a file.
+
+```blood
+let plank = build.coloured(build.uneven(stage.box(size), 0.004, 7), geo.hex(0x5d4030))              // 4 mm out of true
+heap.join(build.bevelled(plank, 0.012, .{ steps: 2, colour: .Some(geo.hex(0x927355)) }), build.at(0.0, 0.1, 0.0))
+```
+
+- `build.bevelled(mesh, width, Bevel { steps, angle, colour })` cuts sharp edges off, or makes them round with 2 to 16 steps. `colour` paints only the new faces: bare wood, blank iron.
+  The shape must be closed. An open one comes back as it was. The shortest sharp edge limits the width, so bevel the parts **before** you cut them with `without`.
+- `build.uneven(mesh, by, seed)` moves the corners a little, before the bevel. `build.softened(mesh, angle)` makes normals go round flat bends and keeps sharp edges hard. `build.coloured(mesh, colour)` paints all of it.
+- `widths` of `Solid` makes a `Curve.solid` narrow along its way: `way.solid(build.circle(0.07), .{ widths: [1.0, 0.7, 0.1] })` is a horn, a tail or a branch.
+- Join the parts of one material into one mesh, and give each part that moves a node of its own at its hinge.
+
+## Clay: soft shapes
+
+```blood
+let jug = build.Clay {}
+jug.ball(at(0.0, 0.22, 0.0), 0.2, .{ colour: GLAZE })
+jug.limb(at(0.0, 0.36, 0.0), at(0.0, 0.5, 0.0), 0.08, 0.11, .{ colour: GLAZE, soft: 0.12 })        // grows out of the ball
+jug.ring(at(-0.16, 0.38, 0.0), 0.12, 0.026, .{ colour: GLAZE, soft: 0.05, turn: at(PI / 2.0, 0.0, 0.0) })
+jug.ball(at(0.0, 0.22, 0.0), 0.175, .{ cut: true, colour: RIM })                                   // hollow
+app.scene.add(jug.mesh(0.008), roughness: 0.35, coat: 0.8)
+```
+
+- `ball`, `limb` (two radii), `block` (round edges) and `ring` come in order. `soft` is how many metres round the seam melt together, also between colours. `cut` takes away.
+- `mesh(grain)` makes one closed skin with triangles of about `grain` metres. Half the grain has four times the triangles. Things thinner than two grains get holes.
+- It is for `start`, or for `fn grow` on another thread, not for each frame. There are colours and normals, but no places for a picture.
+
 ## Kits: pieces on a grid
 
 ```blood

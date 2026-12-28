@@ -7,6 +7,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | --- | --- | --- | --- |
 | [Godot Engine](https://github.com/godotengine/godot) | MIT | ported to Blood | `packages/engine`, `packages/stage/levels.blood`, `packages/sound`, `packages/engine/theme` (signs, `theme.txt`), names of the shading language |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | ported to Blood | `packages/stage/simplify.blood` |
+| [Bloodshot](https://github.com/anomalyco/bloodshot) by Anomaly | MIT | its way to bevel, changed for the meshes here | `packages/build/bevel.blood` |
 | [ARM optimized routines](https://github.com/ARM-software/optimized-routines) | MIT | ported to Blood | `packages/geo/sincos.blood` |
 | [.NET runtime](https://github.com/dotnet/runtime) | MIT | ported to Blood | `packages/geo/chance.blood` |
 | [SMAA](https://github.com/iryoku/smaa) | MIT | changed copy | `packages/render/shaders/smaa_*` |

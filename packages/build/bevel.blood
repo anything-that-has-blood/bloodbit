@@ -1,0 +1,277 @@
+/// Edges as things have them: cut off or round, soft where faces meet flatly, and a little uneven. The way to bevel follows Bloodshot, see THIRD_PARTY.md.
+namespace build
+
+/// How `bevelled` treats the edges.
+@derive(Copy) pub struct Bevel {
+    /// 1 cuts the edge off, 2 to 16 make it round.
+    pub steps: u32 = 1
+    /// Only edges that turn by more than this, in degrees.
+    pub angle: f32 = 30.0
+    /// The colour of the new faces, for edges that hands and boots have worn. Without it they look like the faces beside them.
+    pub colour: Option<geo.Colour> = .None
+}
+
+/// Which corners of a mesh lie at the same place.
+struct Welded { places: Vec<geo.Vec3> = [], of: Vec<u64> = [] }
+
+fn Welded.three(me: Welded, a: u32, b: u32, c: u32) -> (u64, u64, u64) { (me.of[a.to_u64()], me.of[b.to_u64()], me.of[c.to_u64()]) }
+
+fn welded(mesh: stage.Mesh) -> Welded {
+    let size = mesh.room().size
+    let near = std.f32.max(std.f32.max(size.x, std.f32.max(size.y, size.z)) * 0.00001, 0.0000001)
+    let made = Welded {}
+    let cells: std.Map<geo.Vec3i, Vec<u64>> = std.Map.new()
+    for corner in 0..mesh.corners() {
+        let place = mesh.place(corner)
+        let cell = place.sub(mesh.low).over(near * 2.0).floor().whole()
+        let found: Option<u64> = .None
+        for x in -1i32..2 { for y in -1i32..2 { for z in -1i32..2 {
+            if found is .Some(_) { continue }
+            for one in cells.get(cell.add(geo.vec3i(x, y, z))) ?? continue { if made.places[one].distance_to(place) <= near { found = .Some(one) } }
+        } } }
+        let index = found ?? made.places.len()
+        if index == made.places.len() {
+            made.places.push(place)
+            let there = cells.remove(cell) ?? []
+            there.push(index)
+            let _ = cells.insert(cell, move there)
+        }
+        made.of.push(index)
+    }
+    made
+}
+
+/// Normals that go round where faces meet at less than `angle` degrees, and stay hard elsewhere. Large faces count more, so they look flat beside a narrow bevel.
+pub fn softened(mesh: stage.Mesh, angle: f32 = 35.0) -> stage.Mesh {
+    let weld = welded(mesh)
+    let least = geo.cos(geo.clamp(angle, 0.0, 180.0) * geo.TAU / 360.0) - 0.000001
+    let count = (mesh.full() / 3).to_u64()
+    let wide: Vec<geo.Vec3> = []
+    let at: Vec<Vec<u64>> = [[] for _ in weld.places]
+    for i in 0..count {
+        let (a, b, c) = weld.three(mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2])
+        wide.push(weld.places[c].sub(weld.places[a]).cross(weld.places[b].sub(weld.places[a])))
+        for place in [a, b, c] { at[place].push(i) }
+    }
+    let flat = [one.normalized() for one in wide]
+    let made = stage.Mesh { refraction: mesh.refraction }
+    let known: std.Map<(u32, geo.Vec3i), u32> = std.Map.new()
+    for i in 0..count {
+        let corners = [mesh.indices[i * 3 + k] for k in 0..3u64]
+        let (a, b, c) = weld.three(corners[0], corners[1], corners[2])
+        if a == b || b == c || c == a { continue }
+        for corner in corners {
+            let place = weld.of[corner.to_u64()]
+            let sum = geo.Vec3.ZERO
+            for other in at[place] { if flat[other].dot(flat[i]) >= least { sum = sum.add(wide[other]) } }
+            let normal = if sum.length_squared() > 0.0 { sum.normalized() } else { mesh.normal(corner) }
+            let key = (corner, normal.scale(4096.0).round().whole())
+            let index = known.lookup(key) ?? made.corners()
+            if index == made.corners() {
+                made.push(weld.places[place], normal, mesh.light(corner), mesh.uvs(corner), mesh.custom(corner))
+                let _ = known.insert(key, index)
+            }
+            made.indices.push(index)
+        }
+    }
+    made
+}
+
+/// Moves the corners by up to `by` metres, so that a plank looks made by hand. The same `seed` gives the same shape. Do it before `bevelled`.
+pub fn uneven(mesh: stage.Mesh, by: f32, seed: u32 = 1) -> stage.Mesh {
+    let weld = welded(mesh)
+    let moved = stage.Mesh { refraction: mesh.refraction, indices: mesh.indices[0..mesh.full().to_u64()].to_vec() }
+    for corner in 0..mesh.corners() {
+        let index = weld.of[corner.to_u64()]
+        let salt = index.to_u32() * 3
+        let way = geo.vec3(scattered(salt, seed), scattered(salt + 1, seed), scattered(salt + 2, seed))
+        moved.push(weld.places[index].add(way.scale(by)), mesh.normal(corner), mesh.light(corner), mesh.uvs(corner), mesh.custom(corner))
+    }
+    softened(moved)
+}
+
+/// From -1 to 1, always the same for the same numbers.
+fn scattered(index: u32, seed: u32) -> f32 {
+    let mixed = index.wrapping_mul(0x9e3779b1) ^ seed.wrapping_mul(0x85ebca77)
+    mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x2c1b3c6d)
+    mixed = (mixed ^ (mixed >> 12)).wrapping_mul(0x297a2d39)
+    ((mixed ^ (mixed >> 15)) & 0xffff).to_f32() / 32767.5 - 1.0
+}
+
+/// An edge between two triangles: `one` goes from `a` to `b`, `other` back.
+@derive(Copy) struct Ridge { a: u64, b: u64, one: u64, other: Option<u64> = .None, sharp: bool = false }
+
+/// A triangle at a place, with the edge that leaves the place there.
+@derive(Copy) struct Turned { triangle: u64, slot: u64, ridge: u64, next: u64, before: u64 }
+
+/// The sharp edges round a place, against the clock, and for each the line across its bevel.
+struct Knot { ridges: Vec<u64> = [], lines: Vec<Vec<geo.Vec3>> = [] }
+
+fn Knot.across(me: Knot, ridge: u64, step: u64, otherwise: geo.Vec3) -> geo.Vec3 {
+    if me.lines.is_empty() { return otherwise }
+    for i in 0..me.ridges.len() { if me.ridges[i] == ridge { return me.lines[i][step] } }
+    otherwise
+}
+
+/// A quarter of a circle from `from_` to `to` round an edge.
+fn rounded(from_: geo.Vec3, to: geo.Vec3, corner: geo.Vec3, along: geo.Vec3, part: f32) -> geo.Vec3 {
+    if part <= 0.0 { return from_ }
+    if part >= 1.0 { return to }
+    let near = corner.add(along.scale((from_.sub(corner).dot(along) + to.sub(corner).dot(along)) / 2.0))
+    let middle = from_.add(to).sub(near)
+    middle.add(from_.sub(middle).scale(geo.cos(part * geo.TAU / 4.0))).add(to.sub(middle).scale(geo.sin(part * geo.TAU / 4.0)))
+}
+
+/// Where the corner of a face goes when both of its edges move inward by `width`.
+fn inset(corner: geo.Vec3, normal: geo.Vec3, first: geo.Vec3, second: geo.Vec3, width: f32, most: f32) -> geo.Vec3 {
+    let one = normal.cross(first).normalized()
+    let middle = one.add(second.cross(normal).normalized())
+    let way = if middle.length() > 0.00001 { let side = middle.normalized(); side.scale(width / std.f32.max(side.dot(one), 0.25)) } else { one.scale(width) }
+    corner.add(if way.length() > most { way.normalized().scale(most) } else { way })
+}
+
+/// The triangles round a place in their order against the clock. None when they do not go round once.
+fn in_order(all: [Turned]) -> Option<Vec<Turned>> {
+    if all.len() < 3 { return .None }
+    let made: Vec<Turned> = [all[0]]
+    while made.len() < all.len() {
+        let want = made[made.len() - 1].before
+        if want == made[0].next { return .None }
+        let found: Option<Turned> = .None
+        for one in all { if one.next == want { found = .Some(one) } }
+        made.push(found ?? return Option.None)
+    }
+    if made[made.len() - 1].before == made[0].next { .Some(made) } else { .None }
+}
+
+struct Beveller { mesh: stage.Mesh, made: stage.Mesh = stage.Mesh {}, colour: Option<u32> }
+
+/// A triangle against the clock. Light and picture come from corners of the mesh before.
+fn Beveller.face(mut me: Beveller, places: [geo.Vec3; 3], like: [u32; 3], new: bool) {
+    let first = me.made.corners()
+    let normal = places[1].sub(places[0]).cross(places[2].sub(places[0])).normalized()
+    for k in 0..3u64 {
+        let light = if new { me.colour ?? me.mesh.light(like[k]) } else { me.mesh.light(like[k]) }
+        me.made.push(places[k], normal, light, me.mesh.uvs(like[k]), me.mesh.custom(like[k]))
+    }
+    me.made.triangle(first, first + 2, first + 1)
+}
+
+/// The same shape with its sharp edges cut off or round, `width` metres on each side. Nothing real has a sharp edge, and a bevel catches the light.
+/// For closed shapes. A shape that is open, or whose edges have more than two faces, comes back as it was. The shortest sharp edge limits the width.
+pub fn bevelled(mesh: stage.Mesh, width: f32, bevel: Bevel = Bevel {}) -> stage.Mesh { cut_edges(mesh, width, bevel) ?? mesh.clone() }
+
+fn cut_edges(mesh: stage.Mesh, width: f32, bevel: Bevel) -> Option<stage.Mesh> {
+    if !(width > 0.0) { return .None }
+    let weld = welded(mesh)
+    let steps = std.num.clamp(bevel.steps, 1, 16).to_u64()
+    let least = geo.cos(geo.clamp(bevel.angle, 0.0, 180.0) * geo.TAU / 360.0) - 0.000001
+    let (corners, places, wide): (Vec<[u32; 3]>, Vec<[u64; 3]>, Vec<geo.Vec3>) = ([], [], [])
+    for i in 0..(mesh.full() / 3).to_u64() {
+        let own = [mesh.indices[i * 3], mesh.indices[i * 3 + 2], mesh.indices[i * 3 + 1]]
+        let (a, b, c) = weld.three(own[0], own[1], own[2])
+        if a == b || b == c || c == a { continue }
+        corners.push(own)
+        places.push([a, b, c])
+        wide.push(weld.places[b].sub(weld.places[a]).cross(weld.places[c].sub(weld.places[a])))
+    }
+    let flat = [one.normalized() for one in wide]
+
+    let ridges: Vec<Ridge> = []
+    let known: std.Map<(u64, u64), u64> = std.Map.new()
+    let round: Vec<Vec<Turned>> = [[] for _ in weld.places]
+    for i in 0..places.len() { for k in 0..3u64 {
+        let (a, b) = (places[i][k], places[i][(k + 1) % 3])
+        let key = (std.num.min(a, b), std.num.max(a, b))
+        let index = known.lookup(key) ?? ridges.len()
+        if index == ridges.len() {
+            let _ = known.insert(key, index)
+            ridges.push(Ridge { a, b, one: i })
+        } else {
+            if ridges[index].other is .Some(_) || ridges[index].a != b { return .None }
+            ridges[index].other = .Some(i)
+        }
+        round[a].push(Turned { triangle: i, slot: k, ridge: index, next: b, before: places[i][(k + 2) % 3] })
+    } }
+    let shortest = std.f32.INFINITY
+    for ridge in mut ridges {
+        let other = ridge.other ?? return Option.None
+        let (one, two) = (flat[ridge.one], flat[other])
+        ridge.sharp = one.length_squared() > 0.5 && two.length_squared() > 0.5 && one.dot(two) < least
+        if ridge.sharp { shortest = std.f32.min(shortest, weld.places[ridge.a].distance_to(weld.places[ridge.b])) }
+    }
+    if shortest == std.f32.INFINITY { return .None }
+    let inward = std.f32.min(width, shortest * 0.45)
+
+    let moved = [[weld.places[place] for place in [one[0], one[1], one[2]]] for one in places]
+    let knots: Vec<Knot> = []
+    for v in 0..weld.places.len() {
+        if round[v].is_empty() { knots.push(Knot {}); continue }
+        let fan = in_order(round[v]) ?? return Option.None
+        let here = weld.places[v]
+        let starts = [i for i in 0..fan.len() if ridges[fan[i].ridge].sharp]
+        let knot = Knot { ridges: [fan[i].ridge for i in starts] }
+        let count = starts.len()
+        if count < 2 { knots.push(move knot); continue }
+        let most = std.f32.INFINITY
+        for one in fan { most = std.f32.min(most, here.distance_to(weld.places[one.next]) * 0.45) }
+        let ways = [here.direction_to(weld.places[fan[i].next]) for i in starts]
+        let insets: Vec<geo.Vec3> = []
+        for i in 0..count {
+            let members: Vec<u64> = [starts[i]]
+            while (members[members.len() - 1] + 1) % fan.len() != starts[(i + 1) % count] { members.push((members[members.len() - 1] + 1) % fan.len()) }
+            let sum = geo.Vec3.ZERO
+            for one in members { sum = sum.add(wide[fan[one].triangle]) }
+            let place = inset(here, sum.normalized(), ways[i], ways[(i + 1) % count], inward, most)
+            insets.push(place)
+            for one in members { moved[fan[one].triangle][fan[one].slot] = place }
+        }
+        for i in 0..count {
+            let (right, left) = (insets[(i + count - 1) % count], insets[i])
+            knot.lines.push([rounded(right, left, here, ways[i], s.to_f32() / steps.to_f32()) for s in 0..steps + 1])
+        }
+        if count == 2 {
+            for s in 1..steps {
+                let middle = knot.lines[0][s].lerp(knot.lines[1][steps - s], 0.5)
+                knot.lines[0][s] = middle
+                knot.lines[1][steps - s] = middle
+            }
+        }
+        knots.push(move knot)
+    }
+
+    let out = Beveller { mesh: mesh.clone(), colour: if bevel.colour is .Some(colour) { Option<u32>.Some(colour.to_linear().packed()) } else { Option<u32>.None } }
+    for i in 0..places.len() { out.face([moved[i][0], moved[i][1], moved[i][2]], corners[i], false) }
+    for i in 0..ridges.len() {
+        let ridge = ridges[i]
+        if !ridge.sharp { continue }
+        let slot: u64 = if places[ridge.one][0] == ridge.a { 0 } else if places[ridge.one][1] == ridge.a { 1 } else { 2 }
+        let (a, b) = (corners[ridge.one][slot], corners[ridge.one][(slot + 1) % 3])
+        for s in 0..steps {
+            let (from_, from_next) = (knots[ridge.a].across(i, s, weld.places[ridge.a]), knots[ridge.a].across(i, s + 1, weld.places[ridge.a]))
+            let (to, to_next) = (knots[ridge.b].across(i, steps - s, weld.places[ridge.b]), knots[ridge.b].across(i, steps - s - 1, weld.places[ridge.b]))
+            out.face([from_, to, to_next], [a, b, b], true)
+            out.face([from_, to_next, from_next], [a, b, a], true)
+        }
+    }
+    for v in 0..knots.len() {
+        if knots[v].lines.len() < 3 { continue }
+        let like = corners[round[v][0].triangle][round[v][0].slot]
+        let ring: Vec<geo.Vec3> = []
+        for line in knots[v].lines { for s in 0..steps { ring.push(line[s]) } }
+        if ring.len() == 3 { out.face([ring[0], ring[1], ring[2]], [like, like, like], true); continue }
+        let sum = geo.Vec3.ZERO
+        for place in ring { sum = sum.add(place) }
+        let middle = sum.over(ring.len().to_f32())
+        if steps > 1 { middle = middle.lerp(weld.places[v], 0.25) }
+        for k in 0..ring.len() { out.face([middle, ring[k], ring[(k + 1) % ring.len()]], [like, like, like], true) }
+    }
+    .Some(softened(out.made, if steps > 1 { 60.0 } else { 25.0 }))
+}
+
+/// The same shape in one colour.
+pub fn coloured(mesh: stage.Mesh, colour: geo.Colour) -> stage.Mesh {
+    let made = stage.Mesh { refraction: mesh.refraction, indices: mesh.indices[0..mesh.full().to_u64()].to_vec() }
+    for corner in 0..mesh.corners() { made.push(mesh.place(corner), mesh.normal(corner), colour.to_linear().packed(), mesh.uvs(corner), mesh.custom(corner)) }
+    made
+}

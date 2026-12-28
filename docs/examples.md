@@ -48,6 +48,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[prowl](https://anything-that-has-blood.github.io/bloodbit/prowl/)**: foxes, a spider and a jellyfish from pictures. They walk, trot, gallop and swim over stones without a clip, and the foxes sit, eat and lie down by [clips in words](poses.md) and [from a sentence](rigging.md#an-animal-from-a-sentence) ([code](../examples/prowl/prowl.blood))
 - **[faces](https://anything-that-has-blood.github.io/bloodbit/faces/)**: robots that are angry, surprised and sad ([code](../examples/faces/faces.blood))
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
+- **[whittle](https://anything-that-has-blood.github.io/bloodbit/whittle/)**: a chest that opens, a jug, a horn and a frog, all from code without a file ([code](../examples/whittle/whittle.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))
 - **[pocket](https://anything-that-has-blood.github.io/bloodbit/pocket/)**: what a phone can do beside the game: shake, share, remind ([code](../examples/pocket/pocket.blood))
 - **[marble](https://anything-that-has-blood.github.io/bloodbit/marble/)**: a maze on a tray that the player tilts with the phone ([code](../examples/marble/marble.blood))

@@ -214,7 +214,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   later do not count, shapes on bones and entities never do. `examples/forge` has all of it.
 - A trail behind a sword, a rocket or a tyre: `scene.trail(sword, at: .{ y: 0.3 }, tip: .{ y: 1.1 }, life: 0.2, slowest: 3.0)`. Without `at` and `tip` it looks at the camera and is `width` wide; `length` ends it by metres.
   It fades and goes by itself when its node is removed. `scene.set_trail(trail, draws: false, ..)` ends it, `scene.trail_length` measures it.
-- Levels from parts: `scene.another(node, at: ..)` is another one of a node with all that it carries. The package `build` has curves, extruded and turned outlines, shapes cut out of shapes, kits on a grid, and levels
+- Levels from parts: `scene.another(node, at: ..)` is another one of a node with all that it carries. The package `build` has curves, extruded and turned outlines, shapes cut out of shapes, bevels, soft shapes from `build.Clay`, kits on a grid, and levels
   from Tiled and LDtk. Lamps, cameras and facts of a model from Blender: `scene.find`, `scene.fact(node, "team")`, `scene.with_fact`. See [building.md](building.md).
 - Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
   `Lines`. Lines, rings and areas that lie on hills and keep their width on the window: `plans.Marks` ([build tools](plans.md)). `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.

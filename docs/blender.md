@@ -60,4 +60,6 @@ if app.scene.find(chest, "Lid") is .Some(lid) { app.scene.turn_to(lid, .{ x: ope
 - **Darker and less colourful than you think.** Fresh colours from a script look like plastic.
 - **Look at the back and from above** too. The picture does not show them, the game does.
 
+Without Blender, code of the game can make props too: bevels, uneven planks and soft shapes, in plain colours without pictures. See [worn edges](building.md#worn-edges).
+
 For creatures, people, cloth and rocks this way is slow and the result stiff: take [a mesh from a picture](meshes.md).

@@ -29,7 +29,7 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | A character in pixel art that runs and fights | [Sprites from words](sprites.md) | A bought or drawn sheet with [`pixel.file`](pixel.md#pictures-from-files) |
 | Flat cartoon people and animals | [Flat figures from outlines](pen.md) | Drawn limbs with [`drawn.puppet`](drawn.md#figures-made-of-limbs) |
 | Backgrounds, tiles, icons, letters | [Sprites from words](sprites.md) | [Found art](assets.md#where-assets-come-from) |
-| A crate, a door, a machine, a house | [Blender from a picture](blender.md) | [Found art](assets.md), or [parts](building.md) |
+| A crate, a door, a machine, a house | [Blender from a picture](blender.md) | [Found art](assets.md), or [code](building.md#worn-edges) without pictures |
 | A creature, a person, a rock, food, a statue | [A mesh from a picture](meshes.md) | [Found art](assets.md) with clips |
 | Walls, ground, a sky with true light | [Found art](assets.md): scanned materials are hard to beat | |
 | Movements for a figure | [A sentence](rigging.md#a-movement-from-a-sentence) for a person or an animal, made on your card, or [clips from another figure](assets.md#clips-for-another-skeleton) | [Poses in words](poses.md) for gestures and animals, [motion capture](rigging.md#movement) |
