@@ -11,8 +11,26 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 4. **Test it** without mocks: `bloodbit.trial` for rules, a file of steps for `tools/bit`, a picture that you looked at. An asset or a mechanic also stands alone in [the sandbox](sandbox.md). Try the web too ([four systems](#four-systems)).
 5. **Make it known**: [the rules](#rules) say which documents change in the same commit.
 6. **`sh tools/push.sh`** brings it to `main`. The work is done when it says `pushed`.
+   When a lead started you as one of several agents, it is [`sh tools/push.sh part`](#several-agents-at-once).
 
 **When you come from a game** (the engine is the submodule `bloodbit` there): the user must want it, and the work goes into a pull request in place of step 6. [The steps](games.md#when-the-engine-lacks-something).
+
+## Several agents at once
+
+The lead gives out the work. Each other agent does one **part** of it in a worktree of its own. The lead runs the long checks once for all: when six agents ran them side by side, one push took more than an hour.
+
+**You do a part:**
+
+1. Test with `blood check` and with the tests that you wrote or changed. Look at two or three examples that the change touches.
+2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
+3. Report which tests, pictures and systems the change could alter that you did not try. In the issue, write that the whole check is still to come.
+
+**You are the lead:**
+
+1. Look at `uptime` and `df -h /tmp` first. Six agents fill 16 threads, and full tests need some GB for temporary files. When `/tmp` is small, name another folder for `TMPDIR` in each task.
+2. Give agents that work at the same time different packages. A change that goes through the whole core, such as a new type for places, gets its turn alone.
+3. An agent knows only its task. Write into it: the issue, the files that others change at the same time, and "You do a part: follow Several agents at once in docs/engine.md".
+4. When all parts of a group are pushed, run `sh tools/check.sh` and `sh tools/look.sh` on the newest `main`, in a checkout that nobody else uses. Repair what is red, and push with `sh tools/push.sh`. The group is done when that says `pushed`; then start the next one.
 
 ## Commands
 
@@ -25,6 +43,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 - `sh tools/skill.sh`: copies the skill of the pinned Blood into `.claude/skills/blood`. Run it with each [new version of Blood](#a-new-version-of-blood). Do not edit the copy.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
+  A second one on the same computer waits for the first. `sh tools/push.sh part` only compiles, for [several agents at once](#several-agents-at-once).
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.

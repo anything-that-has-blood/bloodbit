@@ -16,6 +16,7 @@ Decide this first, then read the whole page of that work before you change a fil
 | **The engine**: a feature, a repair, speed, a tool, an example | [docs/engine.md](docs/engine.md) | `sh tools/push.sh`, directly to `main`, without a question |
 | **A game**: a new one, or one that uses bloodbit | [docs/games.md](docs/games.md) | the list "Done" there, in the repository of the game |
 
+- **You start agents for work on the engine, or a lead started you: read [Several agents at once](docs/engine.md#several-agents-at-once) first.** Each agent pushes with `sh tools/push.sh part`, and the lead alone runs the long checks.
 - A new game gets a repository of its own: `sh tools/new.sh ../my-game`. Go on there: it has its own `AGENTS.md`.
 - A game finds a feature that is missing or broken here: suggest a pull request to the user, [in these steps](docs/games.md#when-the-engine-lacks-something).
 
