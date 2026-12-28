@@ -118,7 +118,8 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 `.Gathered` (`packages/render/shaders/gather.glsl`) has the idea of AMD FSR 2, but it is our own shader: one pass, and it runs in a browser. The camera moves by a part of a pixel for each picture. What the last pictures showed comes along with the motion of each pixel, and what does not fit any more is dropped. It softens edges too, so it uses neither `samples` nor `smooth`, and it helps with all pixels as well (`sharpness = 1.0`).
 
 - Thin lines that move, or that are much thinner than a pixel of the small picture, can get gaps or flicker a little.
-- A moving picture is softer than a still one, and then often only a little better than `.Sharpened`. Things that a look moves in `vertex()` by the clock have no motion of their own, and glass and smoke have none at all: they gather fewer pictures.
+- A moving picture is softer than a still one, and then often only a little better than `.Sharpened`. Glass and smoke have no motion at all: they gather fewer pictures.
+- What a shader moves in `vertex()` has no motion until the shader tells it, see [below](#the-old-place-of-a-corner).
 - The copies of a `Sheet` have a motion when their stamp is `steady` or when they tell their way (`went`), see [api.md](api.md#menus). Of the others the renderer knows only those that stand still: it looks for a copy at the very same place in the picture before (0.6 ms for 10,000 that move). A copy whose way nobody knows takes nothing from old pictures: no ghosts, but rough edges.
 - In a browser the pictures on things are less sharp than on Vulkan, because WebGPU cannot shift their levels.
 - `tools/bit` paints 40 pictures of the same moment before a look, so the look shows a still picture.
@@ -137,3 +138,22 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 - It takes a third of the pixels each way, or a half and more. `sharpness = 0.4` becomes 0.5.
 
 Still missing are FSR 2 itself (it writes to pictures in ways that WebGPU does not allow), and XeSS.
+
+## The old place of a corner
+
+`.Gathered`, `.Learned` and motion blur need to know where each corner was in the picture before. The engine knows the way of the matrix, but not what `vertex()` does. A shader that moves corners tells it:
+
+```glsl
+vec3 wave(vec3 at, float time) { return at + vec3(0.0, sin(time + at.x), 0.0); }
+void vertex() {
+    OLD_VERTEX = wave(VERTEX, OLD_TIME);
+    VERTEX = wave(VERTEX, TIME);
+}
+```
+
+- `OLD_VERTEX` is what `VERTEX` was at the end of `vertex()` in the picture before, in the same space. Before `vertex()` it is the corner as the mesh has it, so set it for each corner. The engine adds the way of the matrix and of the camera.
+- `OLD_TIME` is the `TIME` of the picture before. In a pause both are the same.
+- What comes from a texture or from `scene.give` needs its old numbers too: keep two textures that change places in each turn. When `TIME == OLD_TIME`, nothing moved, whatever the two textures say. The far zombies of `siege` do this (`FAR` in [`horde.blood`](../examples/siege/horde.blood)).
+- A shader without `OLD_VERTEX` stays as it was. With `POSITION` it has no effect.
+
+Thin bars that only `vertex()` moves, against the same ones that their matrix moves, with half the pixels each way: 2.56 of 255 apart without it, 0.21 with it (`paint_tests.blood`).

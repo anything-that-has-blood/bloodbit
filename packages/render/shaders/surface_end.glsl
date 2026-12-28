@@ -41,6 +41,9 @@ void main() {
     NORMAL = mat3(MODEL_MATRIX) * (NORMAL / engine_stretch);
 #endif
     POSITION = vec4(0.0);
+#ifdef TELLS_OLD
+    OLD_VERTEX = VERTEX;
+#endif
 #ifdef HAS_VERTEX
     look_vertex();
 #endif
@@ -50,13 +53,18 @@ void main() {
 #else
     mat4 old_model = given_row == row ? MODEL_MATRIX : model_at(row < engine_half.x ? row + engine_half.x : row - engine_half.x);
 #endif
+#ifdef TELLS_OLD
+    vec3 old_vertex = OLD_VERTEX;
+#else
+    vec3 old_vertex = VERTEX;
+#endif
     vec3 moved = ((old_model - MODEL_MATRIX) * vec4(given_place, 1.0)).xyz;
 #ifdef WORLD_COORDS
-    vec3 old_place = VERTEX + moved;
+    vec3 old_place = old_vertex + moved;
 #elif defined(OWN_TRANSFORM)
-    vec3 old_place = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz + moved;
+    vec3 old_place = (INV_VIEW_MATRIX * vec4(old_vertex, 1.0)).xyz + moved;
 #else
-    vec3 old_place = (old_model * vec4(VERTEX, 1.0)).xyz;
+    vec3 old_place = (old_model * vec4(old_vertex, 1.0)).xyz;
 #endif
     seen_before = engine_before * vec4(old_place, 1.0);
 #endif

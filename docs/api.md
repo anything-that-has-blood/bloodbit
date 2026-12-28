@@ -90,6 +90,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers, and `scene.repaint(texture, bytes)` gives it others, also in every frame.
   `uniform vec4 places[8];` is an array: `scene.give(material, "places", numbers)` with four numbers for each. `ivec4` and `mat4` have arrays too. `scene.give_node(node, geo.vec4(..))` gives four numbers to one node; the shader reads them in `vertex()` as `INSTANCE_CUSTOM`.
   A page and a finished game have only the shaders that are known after `start`. Name a later one there: `scene.shader_later(text)`; `tools/bit GAME` says which ones are missing.
+  A shader that moves corners in `vertex()` tells `.Gathered` and motion blur where they were: `OLD_VERTEX`, with `OLD_TIME` beside `TIME`, see [drawing.md](drawing.md#the-old-place-of-a-corner). Without it they become soft in motion.
   `render_mode stands_still` says that a corner stays in its place in the world, however `vertex()` comes to it: then motion blur does not smear it when the node is used for another place.
 - Set `app.scene.indirect = 4.0` for one diffuse bounce from opaque surfaces up to four metres away (screen-space global illumination, SSGI). Zero is off and costs no passes.
   [Bounce](../examples/bounce/bounce.blood) shows it with key 4, beside rays from hidden walls (**1**) and path tracing (**3**, expensive).

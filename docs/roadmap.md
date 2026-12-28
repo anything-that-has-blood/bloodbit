@@ -36,7 +36,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
-- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can read the depth and the light of the screen.
+- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).

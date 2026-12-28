@@ -73,6 +73,11 @@ float engine_sun_in_air(vec3 world) {
 #ifdef MOVED_LIGHT
 vec3 LIGHT_VERTEX;
 #endif
+// Where `vertex()` put the corner in the picture before, and the TIME of that picture.
+#ifdef TELLS_OLD
+vec3 OLD_VERTEX;
+#endif
+#define OLD_TIME engine_moment.z
 #ifdef IN_VERTEX
 #define fwidth(x) (x)
 #define dFdx(x) (x)
