@@ -1,5 +1,5 @@
-/// A sword fight by muscles and weight alone. The mouse or the right stick is the sword hand.
-/// Shows: Fighters on joints with muscles. No clip plays: the hits, the blocks and the falls come from the weight of the things.
+/// A sword fight by muscles and weight alone. The mouse or the right stick is the sword hand: swing it through the opponent. W, A, S, D walk, the right button raises the shield, the left one thrusts.
+/// Shows: Fighters on joints with muscles. No clip plays: the hits, the blocks, the cuts and the falls come from the weight of the things.
 namespace sinew
 
 /// The nodes that show one fighter.
@@ -12,7 +12,9 @@ fn dress(mut scene: bloodbit.Scene, team: u32) -> Look {
     let steel = scene.material(roughness: 0.32, metalness: 0.6)
     let limbs: Vec<bloodbit.Node> = []
     for i in 0..fray.LIMBS { limbs.push(shape(mut scene, fray.limb_mesh(i, team), paint)) }
-    Look { limbs, sword: shape(mut scene, fray.sword_mesh(), steel), shield: shape(mut scene, fray.shield_mesh(team), paint) }
+    let sword = shape(mut scene, fray.sword_mesh(), steel)
+    scene.trail(sword, at: .{ z: -0.45 }, tip: .{ z: -fray.HILT * 0.5 - fray.BLADE }, life: 0.09, colour: 0xffffff, alpha: 0.28)
+    Look { limbs, sword, shield: shape(mut scene, fray.shield_mesh(team), paint) }
 }
 
 fn Look.show(me: Look, mut scene: bloodbit.Scene, space: bump.Space, fighter: Fighter) {
@@ -23,23 +25,127 @@ fn Look.show(me: Look, mut scene: bloodbit.Scene, space: bump.Space, fighter: Fi
     scene.set_turn(me.shield, space.turn(fighter.shield))
 }
 
-struct Sinew { duel: Duel, looks: Vec<Look>, beat: bloodbit.Steady = bloodbit.Steady {}, view: bloodbit.Follow = bloodbit.Follow { lift: 0.25, turn: 1.0, nearest: 3.5 } }
+/// What is red where a limb was.
+fn Look.wound(me: Look, mut scene: bloodbit.Scene, limb: u64) {
+    let all = fray.limbs()
+    let over = all[limb].over
+    let wide = if limb == fray.HEAD { 0.055 } else { all[limb].size.x * 0.46 }
+    for (node, at) in [(me.limbs[limb], all[limb].joint.sub(all[limb].middle)), (me.limbs[over], all[limb].joint.sub(all[over].middle))] { scene.sphere(wide, at: at, parent: node, colour: 0x7a1715, roughness: 0.4) }
+}
+
+pub struct Sinew {
+    pub duel: Duel
+    pub bot: Bot
+    looks: Vec<Look>
+    board: fray.Board
+    noises: fray.Noises
+    beat: bloodbit.Steady = bloodbit.Steady { each: STEP, most: 20 }
+    view: bloodbit.Follow = bloodbit.Follow { lift: 0.2, turn: 0.45, nearest: 3.3, soft: 0.12 }
+    aim: geo.Vec2 = geo.Vec2 { x: 0.25, y: 0.35 }
+    pub over: bool = false
+    pub won: bool = false
+    since: f32 = 0.0
+    held: f32 = 0.0
+    slow: f32 = 0.0
+    loud: [bool; 2] = [false, false]
+}
 
 impl bloodbit.Game for Sinew {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Sinew" } }
+
     fn start(mut app: bloodbit.App) -> Sinew {
+        app.hints(true, way: "Walk")
+        app.action("block", "Shield", keys: [.Shift], mouse: [.Right], pad: [.LeftShoulder])
+        app.action("thrust", "Thrust", keys: [.Space], mouse: [.Left], pad: [.RightShoulder])
+        app.pause_menu(title: "Sinew")
+        app.catch_mouse(true)
         let _ = fray.yard(mut app.scene)
-        app.scene.camera(at: .{ x: 4.0, y: 2.0 }, to: .{ y: 1.0 }, angle: 40.0)
-        Sinew { duel: Duel.new(1.7), looks: [dress(mut app.scene, 0), dress(mut app.scene, 1)] }
+        app.scene.camera(at: .{ x: 2.0, y: 2.0, z: 5.0 }, to: .{ y: 1.0 }, angle: 48.0)
+        Sinew { duel: Duel.new(4.4), bot: Bot { mind: fray.Mind.new(app.chance.below(1000000)) }, looks: [dress(mut app.scene, 0), dress(mut app.scene, 1)], board: fray.Board.new(mut app), noises: fray.Noises.new(mut app) }
     }
 
     fn turn(mut me: Sinew, mut app: bloodbit.App) {
-        for _ in 0..me.beat.steps(app.seconds) {
-            let t = me.duel.time % 2.0
-            let aim = if t < 0.8 { geo.vec2(0.25, 0.35) } else if t < 1.3 { geo.vec2(0.9, 0.5) } else { geo.vec2(geo.mix(0.9, -0.6, geo.clamp((t - 1.3) / 0.16, 0.0, 1.0)), 0.2) }
-            me.duel.step([Wish { aim: aim }, Wish { aim: geo.vec2(0.25, 0.35), block: true }])
+        let wish = me.wish(app)
+        for _ in 0..me.beat.steps(app.seconds) { let answer = me.bot.wish(me.duel, 1); me.duel.step([wish, answer]) }
+        me.show(mut app)
+        if !me.over && (!me.duel.fighters[0].alive() || !me.duel.fighters[1].alive()) { me.over = true; me.won = me.duel.fighters[0].alive() }
+        if me.over { me.finish(mut app) }
+        if app.clicked(me.board.again) { app.start_again() }
+    }
+
+    fn promises(me: Sinew, app: bloodbit.App, mut told: bloodbit.Promises) {
+        for i in 0..2 {
+            told.between("a fighter stays in the yard", me.duel.middle(i).length(), 0.0, 12.0)
+            told.between("the joints hold", me.duel.fighters[i].stretch(me.duel.space), 0.0, 0.08)
+            told.between("nothing flies apart", me.duel.space.speed(me.duel.fighters[i].limbs[0]).length(), 0.0, 14.0)
         }
-        for i in 0..2 { me.looks[i].show(mut app.scene, me.duel.space, me.duel.fighters[i]) }
-        me.view.frame(mut app, [me.duel.middle(0), me.duel.middle(1)], 1.1)
+        told.goal(me.over && me.won, me.duel.fighters[1].life, me.over && !me.won)
+    }
+}
+
+/// The hand of the player: the mouse moves the aim, the right stick is the aim, and it comes back to the guard when the stick is free.
+fn Sinew.wish(mut me: Sinew, app: bloodbit.App) -> Wish {
+    let stick = app.input.stick(.Right)
+    if stick != geo.Vec2.ZERO { me.aim = me.aim.lerp(READY.scale(1.0 - stick.length()).add(stick), 1.0 - std.f32.exp(-app.seconds * 28.0)); me.held = 0.25 }
+    else if me.held > 0.0 { me.held -= app.seconds; me.aim = me.aim.lerp(READY, 1.0 - std.f32.exp(-app.seconds * 14.0)) }
+    me.aim = me.aim.add(geo.vec2(app.input.moved.x, -app.input.moved.y).scale(0.0042)).clamp(geo.vec2(-1.0, -1.0), geo.vec2(1.0, 1.0))
+    Wish { walk: app.input.way(), aim: me.aim, thrust: app.input.does("thrust"), block: app.input.does("block") || app.input.trigger(.Left) > 0.3 }
+}
+
+fn Sinew.show(mut me: Sinew, mut app: bloodbit.App) {
+    for i in 0..me.duel.events.len() { me.react(mut app, me.duel.events[i]) }
+    me.duel.events.clear()
+    for i in 0..2 {
+        me.looks[i].show(mut app.scene, me.duel.space, me.duel.fighters[i])
+        let fast = me.duel.space.speed_at(me.duel.fighters[i].sword, me.duel.fighters[i].tip(me.duel.space)).length()
+        if fast > 9.0 && !me.loud[i] { let _ = me.noises.whoosh.play(mut app, from: me.looks[i].sword, volume: geo.clamp(fast / 26.0, 0.25, 0.9), pitch: 0.8 + fast * 0.02) }
+        me.loud[i] = if me.loud[i] { fast > 5.0 } else { fast > 9.0 }
+    }
+    me.board.paint(mut app, me.duel.fighters[0].life / 100.0, me.duel.fighters[1].life / 100.0)
+    me.slow = std.f32.max(0.0, me.slow - app.seconds / std.f32.max(app.speed, 0.05))
+    app.speed = if me.slow > 0.0 { 0.3 } else { 1.0 }
+    let goal = me.duel.fighters[0].yaw + 0.42
+    me.view.turn += geo.angle_between(me.view.turn, goal) * (1.0 - std.f32.exp(-app.seconds * 3.0))
+    me.view.frame(mut app, [me.duel.middle(0), me.duel.middle(1)], 0.95)
+}
+
+fn Sinew.react(mut me: Sinew, mut app: bloodbit.App, event: Event) {
+    let hard = event.hard
+    let own = event.side == 0
+    let from_ = me.looks[event.side.to_u64()].limbs[1]
+    match event.deed {
+        .Clash => { let _ = me.noises.ring.play(mut app, from: from_, volume: 0.25 + hard * 0.75); me.board.spark(mut app.scene, event.at, event.way, hard); me.jolt(mut app, hard * 0.4, 0.2, hard) }
+        .Block => { let _ = me.noises.knock.play(mut app, from: from_, volume: 0.3 + hard * 0.7); me.board.spark(mut app.scene, event.at, event.way, hard * 0.6); me.jolt(mut app, hard * 0.5, hard * 0.6, hard * 0.5) }
+        .Cut => { let _ = me.noises.cut.play(mut app, from: from_, volume: 0.45 + hard * 0.55); me.board.bleed(mut app.scene, event.at, event.way, hard); me.jolt(mut app, 0.15 + hard * 0.5, if own { 0.9 } else { 0.4 }, 0.6) }
+        .Blow => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.4 + hard * 0.6); me.board.dust(mut app.scene, event.at, hard); me.jolt(mut app, 0.1 + hard * 0.3, if own { 0.7 } else { 0.3 }, 0.3) }
+        .Bash => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.5 + hard * 0.5); me.board.dust(mut app.scene, event.at, hard); me.jolt(mut app, 0.2, 0.6, 0.3) }
+        .Sever => {
+            let _ = app.play(me.noises.sever, bloodbit.Playback { from: from_ })
+            me.board.bleed(mut app.scene, event.at, geo.Vec3.UP, 1.0)
+            me.looks[event.side.to_u64()].wound(mut app.scene, event.limb)
+            me.jolt(mut app, 0.6, 1.0, 0.8)
+            me.slow = 0.55
+        }
+        .Scrape => { let _ = me.noises.scrape.play(mut app, from: from_, volume: 0.2 + hard * 0.5) }
+        .Thump => { let _ = me.noises.blow.play(mut app, from: from_, volume: 0.2 + hard * 0.5, pitch: 0.8); me.board.dust(mut app.scene, event.at, hard) }
+        .Step => { let _ = me.noises.step.play(mut app, from: from_, volume: 0.3) }
+        .Fall => { let _ = app.play(me.noises.fall, bloodbit.Playback { from: from_ }) }
+    }
+}
+
+fn Sinew.jolt(me: Sinew, mut app: bloodbit.App, shake: f32, heavy: f32, light: f32) {
+    app.scene.shake(app.scene.eye, shake * 0.45)
+    app.rumble(heavy, light, 0.09 + shake * 0.16)
+}
+
+fn Sinew.finish(mut me: Sinew, mut app: bloodbit.App) {
+    let before = me.since
+    me.since += app.seconds
+    if before < 1.2 && me.since >= 1.2 {
+        let _ = app.play(if me.won { me.noises.won } else { me.noises.lost })
+        app.catch_mouse(false)
+        app.hints(false)
+        me.board.finish(mut app, me.won)
     }
 }
 
