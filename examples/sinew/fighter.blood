@@ -1,0 +1,258 @@
+/// A body of fourteen limbs on muscles. Each step gives the muscles an aim; the weight, the blade and the shield decide what comes of it.
+namespace sinew
+
+pub const GROUND: u32 = 1
+/// Four small steps in a sixtieth of a second.
+pub const STEP: f32 = 0.004166667
+
+/// How strong the hidden hand on the hips is: newtons, and newton metres.
+pub const HELP: f32 = 900.0
+pub const HELP_TURN: f32 = 260.0
+
+/// What a player or an opponent wants in one step. `walk` counts from the way the fighter looks: x to its right, y ahead. `aim` steers the sword: x to its right, y up, from -1 to 1.
+@derive(Copy, std.Show) pub struct Wish { pub walk: geo.Vec2 = geo.Vec2.ZERO, pub aim: geo.Vec2 = geo.Vec2.ZERO, pub thrust: bool = false, pub block: bool = false }
+
+/// Where a foot stands or goes.
+@derive(Copy) struct Foot { at: geo.Vec3, from_: geo.Vec3, to: geo.Vec3, gone: f32 = 1.0 }
+
+@derive(Copy) pub struct Fighter {
+    pub limbs: [bump.Body; 14]
+    pub links: [bump.Link; 14]
+    pub sword: bump.Body
+    pub shield: bump.Body
+    grip: bump.Link
+    strap: bump.Link
+    help: bump.Link
+    /// The hidden hand: a body that meets nothing and pulls the hips along.
+    hand: bump.Body
+    pub side: u32
+    /// The way it looks, in radians round the vertical.
+    pub yaw: f32
+    pub life: f32 = 100.0
+    /// 1 stands well; a hard hit takes some, and the hidden hand is as strong as this.
+    pub steady: f32 = 1.0
+    pub bleeds: f32 = 0.0
+    pub hurt: [f32; 14] = [0.0; 14]
+    pub lost: [bool; 14] = [false; 14]
+    pub aim: geo.Vec2 = geo.Vec2 { x: 0.25, y: 0.35 }
+    /// Which way the aim goes, and how fast: the edge looks there.
+    veer: geo.Vec2 = geo.Vec2 { x: -1.0, y: -0.2 }
+    pub rush: f32 = 0.0
+    stab: f32 = 0.0
+    guard: f32 = 0.0
+    feet: [Foot; 2]
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    /// How hard the hidden hand worked in the last step, in newtons and in newton metres.
+    pub helped: geo.Vec2 = geo.Vec2.ZERO
+}
+
+fn own_layer(side: u32) -> u32 { 2 << side * 2 }
+fn arms_layer(side: u32) -> u32 { 4 << side * 2 }
+
+pub fn facing(yaw: f32) -> geo.Quat { geo.Quat.turned(geo.Vec3.UP, yaw) }
+
+/// How far each joint turns, and how strong its muscle is, in newton metres.
+fn sinew_of(limb: u64) -> (f32, f32) {
+    match limb {
+        fray.CHEST => (0.9, 260.0),
+        fray.HEAD => (0.8, 40.0),
+        fray.ARM_R | fray.ARM_L => (std.f32.INFINITY, 130.0),
+        fray.FORE_R | fray.FORE_L => (2.7, 90.0),
+        fray.HAND_R => (1.9, 45.0),
+        fray.THIGH_R | fray.THIGH_L => (2.2, 320.0),
+        fray.SHIN_R | fray.SHIN_L => (2.5, 260.0),
+        _ => (1.0, 120.0),
+    }
+}
+
+pub fn Fighter.new(mut space: bump.Space, side: u32, at: geo.Vec3, yaw: f32) -> Fighter {
+    let turn = facing(yaw)
+    let meets = GROUND | own_layer(1 - side) | arms_layer(1 - side)
+    let limbs = fray.limbs()
+    let bodies: [bump.Body; 14] = [bump.Body.NONE; 14]
+    let links: [bump.Link; 14] = [bump.Link.NONE; 14]
+    for i in 0..fray.LIMBS {
+        let limb = limbs[i]
+        let shape = if limb.round { bump.Shape.Capsule { radius: limb.size.x * 0.5, height: limb.size.y } } else { bump.Shape.Box { size: limb.size } }
+        bodies[i] = space.add(shape, at.add(turn.apply(limb.middle)), turn: turn, heavy: limb.heavy, layer: own_layer(side), meets: meets, tag: side.to_u64() * 100 + i, grip: if i == fray.FOOT_R || i == fray.FOOT_L { 1.0 } else { 0.5 })
+        if i > 0 { let (far, force) = sinew_of(i); links[i] = space.pin(bodies[i], bodies[limb.over], at.add(turn.apply(limb.joint)), high: far, haste: 18.0, force: force) }
+    }
+    let palm = limbs[fray.HAND_R].joint.add(fray.GRIP)
+    let blade = space.group([
+        bump.Piece { shape: .Box { size: geo.vec3(0.022, 0.05, fray.BLADE) }, at: geo.vec3(0.0, 0.0, -fray.HILT * 0.5 - fray.BLADE * 0.5) }
+        bump.Piece { shape: .Box { size: geo.vec3(0.03, 0.18, 0.03) }, at: geo.vec3(0.0, 0.0, -fray.HILT * 0.5) }
+        bump.Piece { shape: .Box { size: geo.vec3(0.035, 0.035, 0.2) }, at: geo.vec3(0.0, 0.0, 0.05) }
+    ])
+    let sword = space.add(blade, at.add(turn.apply(palm)), turn: turn, heavy: 1.2, layer: arms_layer(side), meets: meets, tag: side.to_u64() * 100 + 20, quick: true, grip: 0.25)
+    let elbow = limbs[fray.FORE_L].joint.add(fray.BOSS)
+    let shield = space.add(.Box { size: fray.SHIELD }, at.add(turn.apply(elbow)), turn: turn, heavy: 3.0, layer: arms_layer(side), meets: meets, tag: side.to_u64() * 100 + 21, grip: 0.4)
+    let hand = space.add(.Ball { radius: 0.05 }, at.add(turn.apply(limbs[0].middle)), turn: turn, layer: 0)
+    space.carry(hand, space.at(hand), turn, STEP)
+    let right = at.add(turn.apply(limbs[fray.FOOT_R].joint))
+    let left = at.add(turn.apply(limbs[fray.FOOT_L].joint))
+    Fighter {
+        limbs: bodies, links, sword, shield, side, yaw
+        grip: space.weld(sword, bodies[fray.HAND_R], at.add(turn.apply(palm)))
+        strap: space.weld(shield, bodies[fray.FORE_L], at.add(turn.apply(elbow)))
+        hand
+        help: space.pin(bodies[0], hand, space.at(hand), pulls: HELP, haste: 14.0, force: HELP_TURN)
+        feet: [Foot { at: right, from_: right, to: right }, Foot { at: left, from_: left, to: left }]
+    }
+}
+
+/// The world place of the joint on which a limb hangs.
+pub fn Fighter.joint(me: Fighter, space: bump.Space, limb: u64) -> geo.Vec3 {
+    let all = fray.limbs()
+    let over = all[limb].over
+    space.at(me.limbs[over]).add(space.turn(me.limbs[over]).apply(all[limb].joint.sub(all[over].middle)))
+}
+
+pub fn Fighter.alive(me: Fighter) -> bool { me.life > 0.0 }
+pub fn Fighter.tip(me: Fighter, space: bump.Space) -> geo.Vec3 { space.at(me.sword).add(space.turn(me.sword).apply(geo.vec3(0.0, 0.0, -fray.HILT * 0.5 - fray.BLADE))) }
+
+/// Turns a limb to a place of the world, as `over` is meant to stand.
+fn Fighter.turn_limb(me: Fighter, mut space: bump.Space, limb: u64, over: geo.Quat, turn: geo.Quat, haste: f32, strong: f32) {
+    if me.lost[limb] { return }
+    let (far, force) = sinew_of(limb)
+    space.hold(me.links[limb], high: far, haste: haste, force: force * strong, aim: .Some(over.inverse().mul(turn)))
+}
+
+/// One step of all muscles. `foe` is the place that it looks at, and `threat` the middle of the blade that the shield goes to meet.
+pub fn Fighter.drive(mut me: Fighter, mut space: bump.Space, wish: Wish, foe: geo.Vec3, threat: geo.Vec3) {
+    if !me.alive() { me.sink(mut space); return }
+    let hips = space.at(me.limbs[0])
+    let to = foe.sub(hips)
+    let gap = geo.wrap(std.f32.atan2(-to.x, -to.z) - me.yaw + geo.PI, geo.TAU) - geo.PI
+    me.yaw += geo.clamp(gap * 6.0, -3.2, 3.2) * STEP
+    me.steady = std.f32.min(1.0, me.steady + STEP * 0.7)
+    let ahead = facing(me.yaw)
+    let legs: u32 = (if me.lost[fray.SHIN_R] { 0 } else { 1 }) + (if me.lost[fray.SHIN_L] { 0 } else { 1 })
+    let strong = me.steady * me.steady
+    let walk = wish.walk.limit_length(1.0)
+    let pace = (if legs == 2 { 1.0 } else if legs == 1 { 0.45 } else { 0.2 }) * strong
+    let wished = ahead.apply(geo.vec3(walk.x * 1.5, 0.0, -walk.y * (if walk.y > 0.0 { 1.9 } else { 1.4 }))).scale(pace)
+    me.speed = me.speed.add(wished.sub(me.speed).scale(STEP * 9.0))
+    me.lead(mut space, hips, ahead, legs, strong)
+    me.stand(mut space, hips, ahead, 0.4 + 0.6 * strong)
+    me.fence(mut space, wish, ahead, 0.3 + 0.7 * strong)
+    me.shelter(mut space, wish.block, ahead, threat, 0.3 + 0.7 * strong)
+}
+
+/// Dead, or out of its senses: the muscles only keep the limbs from flapping.
+fn Fighter.sink(mut me: Fighter, mut space: bump.Space) {
+    space.hold(me.help, pulls: 0.0)
+    for i in 1..fray.LIMBS { if !me.lost[i] { let (far, _) = sinew_of(i); space.hold(me.links[i], high: far, haste: 2.0, force: 3.0) } }
+    me.helped = geo.Vec2.ZERO
+}
+
+/// The hidden hand goes a little before the hips and never far from them.
+fn Fighter.lead(mut me: Fighter, mut space: bump.Space, hips: geo.Vec3, ahead: geo.Quat, legs: u32, strong: f32) {
+    let tall = if legs == 2 { 0.945 } else if legs == 1 { 0.62 } else { 0.3 }
+    let next = space.at(me.hand).add(me.speed.scale(STEP))
+    let off = next.sub(hips).with_y(0.0)
+    if off.length() > 0.06 { off = off.normalized().scale(0.06) }
+    let height = std.f32.min(tall, geo.move_toward(space.at(me.hand).y, std.f32.min(tall, hips.y + 0.12), STEP * 0.9))
+    space.carry(me.hand, hips.add(off).with_y(height), ahead, STEP)
+    space.hold(me.help, pulls: HELP * strong, haste: 14.0, force: HELP_TURN * strong)
+    let (pull, turn) = space.strain(me.help)
+    me.helped = geo.vec2(pull, turn)
+}
+
+/// The legs: each foot stands until the body has left it behind, then goes to where the body will be.
+fn Fighter.stand(mut me: Fighter, mut space: bump.Space, hips: geo.Vec3, ahead: geo.Quat, strong: f32) {
+    let limbs = fray.limbs()
+    let thighs = [fray.THIGH_R, fray.THIGH_L]
+    let places = [geo.vec3(0.15, 0.0, 0.17), geo.vec3(-0.13, 0.0, -0.17)]
+    let off: [f32; 2] = [0.0, 0.0]
+    for i in 0..2 {
+        let foot = me.feet[i]
+        let goal = hips.add(ahead.apply(places[i])).add(me.speed.scale(0.22)).with_y(0.09)
+        off[i] = foot.at.with_y(0.09).distance_to(goal)
+        if foot.gone < 1.0 {
+            me.feet[i].gone = std.f32.min(1.0, foot.gone + STEP / 0.27)
+            me.feet[i].to = foot.to.lerp(goal, 0.05)
+            let t = me.feet[i].gone
+            me.feet[i].at = foot.from_.lerp(me.feet[i].to, geo.smooth_step(0.0, 1.0, t)).with_y(0.09 + 0.11 * 4.0 * t * (1.0 - t))
+        }
+    }
+    let busy = me.feet[0].gone < 1.0 || me.feet[1].gone < 1.0
+    let next: u64 = if off[0] > off[1] { 0 } else { 1 }
+    if !busy && off[next] > (if me.speed.length() > 0.3 { 0.1 } else { 0.16 }) {
+        let at = space.at(me.limbs[thighs[next] + 2]).with_y(0.09)
+        me.feet[next] = Foot { at, from_: at, to: at, gone: 0.0 }
+    }
+    let hip = space.turn(me.limbs[0])
+    for i in 0..2 {
+        let thigh = thighs[i]
+        let from_ = me.joint(space, thigh)
+        let place = me.feet[i].at
+        let to = if me.feet[i].gone < 1.0 { place } else { place.sub(geo.vec3(0.0, 0.02, 0.0)) }
+        let knee = ahead.apply(geo.vec3(if i == 0 { 0.25 } else { -0.15 }, 0.0, -1.0))
+        let (upper, lower) = fray.bent(from_, to, 0.43, 0.41, knee)
+        let one = fray.hung(upper, knee)
+        let two = fray.hung(lower, knee)
+        let flat = ahead.mul(geo.Quat.turned(geo.Vec3.UP, if i == 0 { -0.5 } else { 0.1 }))
+        me.turn_limb(mut space, thigh, hip, one, 26.0, strong)
+        me.turn_limb(mut space, thigh + 1, one, two, 26.0, strong)
+        me.turn_limb(mut space, thigh + 2, two, flat, 26.0, strong)
+    }
+}
+
+/// The way from the shoulder to which this aim points, before the fighter turns.
+fn pointed(aim: geo.Vec2) -> geo.Vec3 {
+    let across = aim.x * 1.7
+    let up = 0.15 + aim.y * 1.15
+    geo.vec3(std.f32.sin(across) * std.f32.cos(up), std.f32.sin(up), -std.f32.cos(across) * std.f32.cos(up))
+}
+
+/// The sword arm, and the chest that goes with it.
+fn Fighter.fence(mut me: Fighter, mut space: bump.Space, wish: Wish, ahead: geo.Quat, strong: f32) {
+    let aim = geo.vec2(geo.clamp(wish.aim.x, -1.0, 1.0), geo.clamp(wish.aim.y, -1.0, 1.0))
+    let way = aim.sub(me.aim)
+    me.aim = aim
+    let fast = way.length() / STEP
+    if fast > 1.0 { me.veer = me.veer.lerp(way.normalized(), 0.12) }
+    me.rush += (geo.clamp(fast / 5.0, 0.0, 1.0) - me.rush) * STEP * (if fast / 5.0 > me.rush { 30.0 } else { 4.5 })
+    me.stab += ((if wish.thrust { 1.0 } else { 0.0f32 }) - me.stab) * STEP * 14.0
+    let out = std.f32.max(me.rush, me.stab)
+    let to = ahead.apply(pointed(aim))
+    let chest = ahead.mul(geo.Quat.turned(geo.Vec3.UP, geo.clamp(-0.25 - aim.x * 0.55 + me.stab * 0.7, -0.85, 0.85))).mul(geo.Quat.turned(geo.Vec3.RIGHT, -0.08 - out * 0.12))
+    me.turn_limb(mut space, fray.CHEST, space.turn(me.limbs[0]), chest, 16.0, strong)
+    me.turn_limb(mut space, fray.HEAD, chest, ahead, 12.0, strong)
+    let from_ = me.joint(space, fray.ARM_R)
+    let reach = geo.mix(0.36, 0.53, out)
+    let palm = from_.add(to.scale(reach)).add(geo.vec3(0.0, geo.mix(-0.16, 0.0, out), 0.0))
+    let (upper, lower) = fray.bent(from_, palm, 0.29, 0.27, ahead.apply(geo.vec3(0.7, -1.0, 0.25)))
+    let blade = to.add(geo.vec3(0.0, geo.mix(1.0, 0.0, out), 0.0)).normalized()
+    let step = pointed(aim.add(me.veer.scale(0.02))).sub(pointed(aim))
+    let edge = ahead.apply(step.normalized())
+    let now = space.turn(me.sword).apply(geo.Vec3.UP)
+    if edge.dot(now) < 0.0 { edge = edge.neg() }
+    let y = geo.Vec3.UP.lerp(edge, std.f32.min(1.0, me.rush * 1.6))
+    y = y.sub(blade.scale(y.dot(blade))).normalized()
+    let hand = geo.Quat.of_basis(geo.Basis { x: y.cross(blade.neg()), y, z: blade.neg() })
+    let one = fray.hung(upper, ahead.apply(geo.Vec3.FORWARD))
+    let two = fray.hung(lower, blade)
+    let haste = geo.mix(16.0, 32.0, out)
+    me.turn_limb(mut space, fray.ARM_R, space.turn(me.limbs[fray.CHEST]), one, haste, strong)
+    me.turn_limb(mut space, fray.FORE_R, one, two, haste, strong)
+    me.turn_limb(mut space, fray.HAND_R, two, hand, haste, strong)
+}
+
+/// The shield arm: low and ready, or up between the head and the blade that comes.
+fn Fighter.shelter(mut me: Fighter, mut space: bump.Space, block: bool, ahead: geo.Quat, threat: geo.Vec3, strong: f32) {
+    me.guard += ((if block { 1.0 } else { 0.0f32 }) - me.guard) * STEP * 12.0
+    let from_ = me.joint(space, fray.ARM_L)
+    let seen = ahead.inverse().apply(threat.sub(from_))
+    let side = geo.clamp(seen.x * 0.35, -0.1, 0.4)
+    let high = geo.clamp(seen.y * 0.5 - 0.1, -0.35, 0.12)
+    let wrist = from_.add(ahead.apply(geo.vec3(0.12, -0.34, -0.3).lerp(geo.vec3(0.2 + side, high, -0.42), me.guard)))
+    let (upper, lower) = fray.bent(from_, wrist, 0.29, 0.28, ahead.apply(geo.vec3(-0.8, -1.0, 0.0)))
+    let face = ahead.apply(geo.vec3(-0.7, 0.1, -0.7).lerp(geo.vec3(geo.clamp(seen.x, -0.5, 0.5) * 0.6, geo.clamp(seen.y, -0.2, 0.6) * 0.5, -1.0), me.guard))
+    let x = face.neg()
+    x = x.sub(lower.scale(x.dot(lower))).normalized()
+    let two = geo.Quat.of_basis(geo.Basis { x, y: lower.neg(), z: x.cross(lower.neg()) })
+    let one = fray.hung(upper, ahead.apply(geo.Vec3.FORWARD))
+    me.turn_limb(mut space, fray.ARM_L, space.turn(me.limbs[fray.CHEST]), one, 20.0, strong * (1.0 + me.guard))
+    me.turn_limb(mut space, fray.FORE_L, one, two, 20.0, strong * (1.0 + me.guard))
+}
