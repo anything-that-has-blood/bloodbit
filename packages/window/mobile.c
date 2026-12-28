@@ -66,6 +66,8 @@ int main(int argc, char **argv) {
 #if TARGET_OS_SIMULATOR
     // The card of the simulator stops the game when MoltenVK writes a set of bindings into a Metal argument buffer.
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
+    // Since iOS 26 the world stays dark there when its pictures lie in a Metal heap.
+    setenv("MVK_CONFIG_USE_MTLHEAP", "0", 1);
 #endif
 #endif
     setenv("BLOODBIT_RESOURCES", ".", 1);
