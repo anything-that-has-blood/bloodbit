@@ -33,7 +33,7 @@ float engine_compared(texture2D map, vec2 at, float depth) {
 vec3 engine_spots_in_air(vec3 world) {
     vec3 point = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < int(engine_counts.x); i++) {
+    for (int i = 0; i < min(int(engine_counts.x), 64); i++) {
         vec4 lamp = engine_lamps[i * 4];
         vec4 more = engine_lamps[i * 4 + 3];
         if (lamp.w < 1.5 || more.y < 0.0) continue;
@@ -58,7 +58,7 @@ vec3 engine_spots_in_air(vec3 world) {
 // 1 where the sun shines on the air at a place of the world, 0 in a shadow.
 float engine_sun_in_air(vec3 world) {
     if (engine_sun_way.w < 0.5) return 1.0;
-    for (int step = 0; step < int(engine_sun_colour.w); step++) {
+    for (int step = 0; step < min(int(engine_sun_colour.w), 4); step++) {
         vec3 clip = (engine_sun_views[step] * vec4(world, 1.0)).xyz;
         if (max(abs(clip.x), abs(clip.y)) > 0.97) continue;
         if (clip.z >= 1.0 || clip.z <= 0.0) return 1.0;

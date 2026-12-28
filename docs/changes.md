@@ -9,6 +9,7 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
 ## Next
+- On Linux with a new graphics card of Intel (Mesa, seen on Panther Lake with 26.3), blending lost what was there before: black and white spots and hard edges of words. Pack your game again to get the repair. A light that is no number also stays in its own pixel now and no longer spreads through the rim and the next pictures.
 - A game with `app.pause_menu()` also pauses when a caught mouse gets away: Escape in a browser, which gives a page no key then, or a look at another window. "Go on" catches the mouse again.
 - **siege** has a mark and sounds for a hit, claws and a heartbeat for a bite, WASTED after a fall, music from code, and a saved game that goes on after a start and can be reset. Only a hit in the head takes the head, and some zombies drop scrap that the player picks up. A police line shows where the player stops. The horde comes from one end of the street only, and scrap also pays for rows of sandbags that it must walk round, barbed wire, a guard tower that it can pull down, and guns that aim by themselves. A life starts at half of the best wave, and an empty street calls the next wave at once.
 - `Scene.words` has `pixels`: how high a line is in its picture. The usual 64 is right for names over heads, and 400 keeps a title sharp.

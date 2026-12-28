@@ -14,6 +14,8 @@ function Build-Nri([switch]$Dlss) {
     git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
     $formats = "$work\src\Source\VK\SwapChainVK.hpp"
     (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;") | Set-Content -NoNewline $formats
+    $names = "$work\src\Source\VK\ConversionVK.h"
+    (Get-Content -Raw $names).Replace("VK_LOGIC_OP_MAX_ENUM, ", "VK_LOGIC_OP_COPY, ") | Set-Content -NoNewline $names
     $ngx = "OFF"
     if ($Dlss) {
         $ngx = "ON"

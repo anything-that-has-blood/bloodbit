@@ -73,7 +73,7 @@ void main() {
     if (matches_probe(old, probe.xyz, n)) {
         vec4 last = texelFetch(values, at, 0);
         light.a = min(last.a + 1.0, 16.0);
-        light.rgb = mix(last.rgb, light.rgb, 1.0 / light.a);
+        light.rgb = mix(only_finite(last.rgb), only_finite(light.rgb), 1.0 / light.a);
     }
 #endif
 }

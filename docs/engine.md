@@ -157,6 +157,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws, the triangles and the memory of the card, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
 | `BLOODBIT_METER=1` | shows the frames a second in a corner of a window, and `debug` there (or F3) opens the times of the last 5 seconds, the draws and the triangles. All examples have it, by `tools/run.sh` and on their web pages; `0` leaves it out, also behind the address of a page: `?BLOODBIT_METER=0` |
+| `BLOODBIT_SAMPLES=1` | so many samples for each pixel, whatever the game asks for; `1` is without smooth edges, to see whether a fault of a card comes from the samples |
 | `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
 
 ## Traps

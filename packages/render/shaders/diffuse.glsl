@@ -115,7 +115,7 @@ void main() {
     gather(r, start, n);
     if (valid) reuse(r, last, start, n, before.z / before.w, 12.0);
     point = vec4(r.hit, r.count);
-    light = vec4(r.radiance, factor(r));
+    light = vec4(only_finite(r.radiance), only_finite(vec3(factor(r))).x);
     guide = vec4(folded(n), r.geometry, depth);
 #else
     // Only the temporal selection survives into the next frame.
@@ -134,13 +134,13 @@ void main() {
         }
     }
     surface = vec4(n, depth);
-    bounce = vec4(r.radiance * (r.sum / max(0.000001, r.count * brightness(r.radiance))), 1.0);
+    bounce = vec4(only_finite(r.radiance * (r.sum / max(0.000001, r.count * brightness(r.radiance)))), 1.0);
     if (!valid) return;
     vec4 old = texelFetch(old_guide, last, 0);
     if (abs(old.w - before.z / before.w) > depth * 0.015 || dot(old.xyz, n) < 0.96) return;
     vec4 kept = texelFetch(old_light, last, 0);
     bounce.a = min(kept.a + 1.0, 12.0);
-    bounce.rgb = mix(kept.rgb, bounce.rgb, 1.0 / bounce.a);
+    bounce.rgb = mix(only_finite(kept.rgb), bounce.rgb, 1.0 / bounce.a);
 #endif
 }
 #endif

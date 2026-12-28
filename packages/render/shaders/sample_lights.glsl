@@ -103,6 +103,6 @@ void main() {
     vec3 fresh = selected * scale;
     if (total > 0.0) fresh *= visible(point + normal * 0.018, lamps[2 * winner]);
     float frames = min(history.a + 1.0, 12.0);
-    light = vec4(mix(history.rgb, min(fresh, vec3(65000.0)), 1.0 / frames), frames);
+    light = vec4(mix(only_finite(history.rgb), min(only_finite(fresh), vec3(65000.0)), 1.0 / frames), frames);
 }
 #endif

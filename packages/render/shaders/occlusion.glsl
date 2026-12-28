@@ -14,7 +14,7 @@ float hemisphere(vec3 place, vec3 normal, float turn) {
     vec3 side = normalize(cross(abs(normal.y) > 0.9 ? vec3(1,0,0) : vec3(0,1,0), normal));
     vec3 up = cross(normal, side);
     float dark = 0.0;
-    for (int i = 0; i < int(screen_kernel.x); i++) {
+    for (int i = 0; i < min(int(screen_kernel.x), 64); i++) {
         float r = (float(i) + 0.5) / screen_kernel.x;
         float angle = float(i) * 2.39996323 + turn * 6.2831853;
         vec3 way = sqrt(r) * (cos(angle) * side + sin(angle) * up) + sqrt(1.0 - r) * normal;
@@ -47,7 +47,7 @@ void main() {
     float turn = float((((cell.x + cell.y) & 3) << 2) + (cell.x & 3)) / 16.0;
     float push_ = float((cell.y - cell.x) & 3) / 4.0;
     if (screen_kernel.y > 0.5) { painted = vec4(hemisphere(place, normal, turn)); return; }
-    int steps = max(1, int(screen_kernel.x + 3.0) / 6);
+    int steps = clamp(int(screen_kernel.x + 3.0) / 6, 1, 64);
     float light = 0.0;
     for (int slice = 0; slice < SLICES; slice++) {
         float angle = (float(slice) + turn) * HALF_TURN / float(SLICES);

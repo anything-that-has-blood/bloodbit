@@ -80,6 +80,7 @@ void main() {
         }
         light.rgb /= float(count);
     }
+    light.rgb = only_finite(light.rgb);
     guide = vec4(folded(n), axis.w, depth);
     vec2 previous = uv - texelFetch(motions, at, 0).xy;
     if (rows[7].z == 0.0 || rows[7].w < 0.0 || any(lessThan(previous, vec2(0.0))) || any(greaterThanEqual(previous, vec2(1.0)))) return;

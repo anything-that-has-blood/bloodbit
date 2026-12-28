@@ -109,7 +109,7 @@ Hit cast_triangles(vec3 origin, vec3 way, float limit, int mask) {
     if (limit <= 0.0001) return Hit(-1, 0, limit, vec2(0.0));
     rayQueryEXT query;
     rayQueryInitializeEXT(query, world, mask == DARK ? gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsOpaqueEXT, uint(mask), origin, 0.0001, way, limit);
-    while (rayQueryProceedEXT(query)) {}
+    for (int step = 0; step < 4096 && rayQueryProceedEXT(query); ++step) {}
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) return Hit(-1, 0, limit, vec2(0.0));
     return Hit(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true), rayQueryGetIntersectionPrimitiveIndexEXT(query, true),
                rayQueryGetIntersectionTEXT(query, true), rayQueryGetIntersectionBarycentricsEXT(query, true));
@@ -133,7 +133,7 @@ void cast_mesh(int copy, vec3 origin, vec3 way, bool any, inout Hit best) {
     int node = start;
     while (node < end) {
         vec4 low = rows[node], high = rows[node+1];
-        if (!meets(low, high, origin, inv, best.distance)) { node = start + int(low.w); continue; }
+        if (!meets(low, high, origin, inv, best.distance)) { node = max(start + int(low.w), node + 2); continue; }
         node += 2;
         int leaf = int(high.w);
         for (int triangle = leaf >> 3; triangle < (leaf >> 3) + (leaf & 7); ++triangle) {
@@ -168,7 +168,7 @@ Hit cast_triangles(vec3 origin, vec3 way, float limit, int mask) {
     int node = start;
     while (node < end) {
         vec4 low = rows[node], high = rows[node+1];
-        if (!meets(low, high, origin, inv, best.distance)) { node = start + int(low.w); continue; }
+        if (!meets(low, high, origin, inv, best.distance)) { node = max(start + int(low.w), node + 2); continue; }
         node += 2;
         if (high.w == 0.0) continue;
         int copy = int(high.w) - 1;

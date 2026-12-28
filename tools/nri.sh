@@ -10,6 +10,8 @@ git clone -q --depth 1 -b $VERSION https://github.com/NVIDIA-RTX/NRI.git "$work/
 change() { sed "$2" "$work/src/$1" > "$work/changed" && mv "$work/changed" "$work/src/$1"; }
 # Blue first, as screens have it: the window of Mesa on Windows shows red and blue exchanged when red is first.
 change Source/VK/SwapChainVK.hpp 's|priority = 3;|priority = 5;|'
+# Mesa for Intel looks up the logic operation also when there is none. The number of NRI for "none" lies outside its table, and what it reads there breaks all blending.
+change Source/VK/ConversionVK.h 's|VK_LOGIC_OP_MAX_ENUM, |VK_LOGIC_OP_COPY, |'
 if [ "$(uname)" = Darwin ]; then
     # The Vulkan of macOS is MoltenVK, a file beside the program, without the loader and the SDK of Vulkan.
     change Source/Shared/SharedExternal.h 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|'

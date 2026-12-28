@@ -141,7 +141,7 @@ vec3 lit_normal;
 // 1 in the sun, 0 where something stands before it.
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
-    int steps = int(engine_sun_colour.w);
+    int steps = min(int(engine_sun_colour.w), 4);
     float light = 1.0;
     float missing = 1.0;
     for (int step = 0; step < steps; step++) {
@@ -332,7 +332,7 @@ vec3 engine_sky_seen(vec3 way, float rough) {
     if (engine_around_room.w > 0.0) {
         vec3 light = vec3(0.0);
         float total = 0.0;
-        for (int i = 0; i < int(engine_around_room.w); i++) {
+        for (int i = 0; i < min(int(engine_around_room.w), 4); i++) {
             vec4 centre = engine_probes[2 * i];
             vec3 room = engine_probes[2 * i + 1].xyz;
             vec3 from = point - centre.xyz;
@@ -443,7 +443,7 @@ void main() {
     ATTENUATION = engine_sunlight(lit_place, lit_normal);
     engine_shine();
 #endif
-    for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
+    for (int i = 0; i < min(int(engine_counts.x), 64); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
     vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
     vec3 weight = engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;

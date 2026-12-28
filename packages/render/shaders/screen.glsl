@@ -33,6 +33,8 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
 #define picture_size screen_size.xy
 #endif
 
+vec3 only_finite(vec3 light) { return mix(vec3(0.0), min(light, vec3(65504.0)), greaterThanEqual(light, vec3(-65504.0))); }
+
 // Where a pixel is, as the camera sees it. `at` runs from 0 to 1 over the picture.
 vec3 screen_place(vec2 at, float depth) {
     vec4 place = screen_unproject * vec4(at * 2.0 - 1.0, depth, 1.0);

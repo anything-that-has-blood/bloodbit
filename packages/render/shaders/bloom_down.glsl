@@ -4,7 +4,7 @@ layout(set = 0, binding = 0) uniform texture2D light;
 layout(set = 0, binding = 1) uniform sampler smooth_sampler;
 layout(location = 0) out vec4 painted;
 
-vec3 seen(vec2 at) { return textureLod(sampler2D(light, smooth_sampler), at, 0.0).rgb; }
+vec3 seen(vec2 at) { return only_finite(textureLod(sampler2D(light, smooth_sampler), at, 0.0).rgb); }
 
 // One very bright pixel alone must not flicker.
 vec3 calm(vec3 colour) { return colour / (1.0 + max(colour.r, max(colour.g, colour.b))); }

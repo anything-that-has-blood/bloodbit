@@ -53,7 +53,7 @@ void main() {
         vec3 way = sqrt(1.0 - r) * normal + sqrt(r) * (cos(angle) * right + sin(angle) * up);
         bounce.rgb += incoming(start, way, fract(noise + float(i) * 0.37)) * 0.125;
     }
-    bounce.a = 1.0;
+    bounce = vec4(only_finite(bounce.rgb), 1.0);
     vec2 previous = uv - texelFetch(motions, pixel, 0).xy;
     if (screen_bounce.z == 0.0 || any(lessThan(previous, vec2(0.0))) || any(greaterThanEqual(previous, vec2(1.0)))) return;
     ivec2 at = ivec2(previous * screen_size.xy * 0.5);
@@ -62,6 +62,6 @@ void main() {
     if (before.w <= 0.0 || abs(old.w - before.z / before.w) > old.w * 0.015 || dot(old.xyz, guide.xyz) < 0.96) return;
     vec4 kept = texelFetch(old_light, at, 0);
     bounce.a = min(kept.a + 1.0, 10.0);
-    bounce.rgb = mix(kept.rgb, bounce.rgb, 1.0 / bounce.a);
+    bounce.rgb = mix(only_finite(kept.rgb), bounce.rgb, 1.0 / bounce.a);
 }
 #endif
