@@ -11,11 +11,14 @@ struct Held { limb: u64, middle: u64, top: u64, foot: bool }
 /// Where a held end is: a place in the world, or one that goes along with a limb, seen from the first pose.
 struct Goal { place: geo.Vec3, on: Option<u64> = Option.None }
 
-/// One moment: how each limb is turned away from the first pose, how far the body went, and where the held ends are.
-struct Moment { time: f32, turns: Vec<geo.Quat>, moves: geo.Vec3 = geo.Vec3.ZERO, places: Vec<Option<Goal>> = [] }
+/// A hand that holds something which points to a place, or that shows its back: a sword, a torch, a shield on the arm.
+@derive(Copy, Eq) struct Aim { hand: u64, shows: bool }
+
+/// One moment: how each limb is turned away from the first pose, how far the body went, where the held ends are, and where the hands aim.
+struct Moment { time: f32, turns: Vec<geo.Quat>, moves: geo.Vec3 = geo.Vec3.ZERO, places: Vec<Option<Goal>> = [], aims: Vec<Option<geo.Vec3>> = [] }
 
 /// The figure before it moves, and what its bones are.
-struct Doll { model: assets.Model, base: Vec<assets.Stand>, places: Vec<geo.Transform>, turns: Vec<geo.Quat>, bones: Option<Bones>, hips: u64, tall: f32, front: f32, helds: Vec<Held> = [] }
+struct Doll { model: assets.Model, base: Vec<assets.Stand>, places: Vec<geo.Transform>, turns: Vec<geo.Quat>, bones: Option<Bones>, hips: u64, tall: f32, front: f32, helds: Vec<Held> = [], aims: Vec<Aim> = [] }
 
 /// The way from the skin of a limb to the world, when the figure rests.
 fn rest_of(model: assets.Model, places: [geo.Transform], limb: u64) -> geo.Transform {
@@ -117,6 +120,48 @@ fn number(line: u64, words: [str], at: u64) -> f32 fails { assets.Broken } {
     std.num.parse_f32(words[at]) ?? fail bad(line, "\"${words[at]}\" is no number")
 }
 
+/// Of a hand in the first pose: the way of the fingers, the way of a stick in the fist, out at the thumb, and the way that its back looks.
+fn Doll.hold(me: Doll, hand: u64) -> (geo.Vec3, geo.Vec3, geo.Vec3) {
+    let side = if me.side(hand) == me.front { ".l" } else { ".r" }
+    let (ahead, stick) = (me.way(hand), geo.vec3(0.0, 0.0, me.front))
+    if me.bones is .Some(bones) {
+        if me.spot(bones, "index1$side") is .Some(first) { if me.spot(bones, if bones.roles.contains("pinky1$side") { "pinky1$side" } else { "ring1$side" }) is .Some(last) { ahead = first.lerp(last, 0.5).sub(me.places[hand].origin).normalized(); stick = first.sub(last) } }
+    }
+    stick = beside(stick, ahead).normalized()
+    (ahead, stick, ahead.cross(stick).scale(if side == ".l" { -1.0 } else { 1.0 }))
+}
+
+/// What is left of a way without its part along another one of length 1.
+fn beside(one: geo.Vec3, along: geo.Vec3) -> geo.Vec3 { one.sub(along.scale(one.dot(along))) }
+
+fn squared(first: geo.Vec3, second: geo.Vec3) -> geo.Quat { geo.Quat.of_basis(geo.Basis { x: first, y: second, z: first.cross(second) }) }
+
+/// Turns a hand and its lower arm so that the held thing, or the back of the hand, looks to `way`.
+fn Doll.point(me: Doll, mut stands: Vec<assets.Stand>, aim: Aim, way: geo.Vec3, share: f32) {
+    let places = me.model.places(stands)
+    let lower = (me.model.limbs[aim.hand].parent ?? return).to_u64()
+    let along = places[aim.hand].origin.sub(places[lower].origin).normalized()
+    let (ahead, stick, back) = me.hold(aim.hand)
+    let (hand, arm) = (turn_of(places[aim.hand]), turn_of(places[lower]))
+    let since = hand.mul(me.turns[aim.hand].inverse())
+    let above = if me.model.limbs[lower].parent is .Some(parent) { turn_of(places[parent.to_u64()]) } else { geo.Quat.IDENTITY }
+    if aim.shows {
+        let (from_, to) = (beside(since.apply(back), along), beside(way, along))
+        if from_.length() < 0.01 || to.length() < 0.01 { return }
+        let turn = geo.Quat.turned(along, std.f32.atan2(from_.cross(to).dot(along), from_.dot(to)) * share)
+        stands[lower].turn = above.inverse().mul(turn).mul(arm).normalized()
+        return
+    }
+    let to = way.normalized()
+    let on = beside(along, to)
+    if on.length() < 0.01 { return }
+    let goal = hand.slerp(squared(to, on.normalized()).mul(squared(stick, ahead).inverse()).mul(me.turns[aim.hand]), share)
+    let bend = goal.mul(hand.inverse())
+    let half = geo.Quat.turned(along, std.f32.atan2(geo.vec3(bend.x, bend.y, bend.z).dot(along) * (if bend.w < 0.0 { -1.0 } else { 1.0 }), std.f32.abs(bend.w))).mul(arm)
+    stands[lower].turn = above.inverse().mul(half).normalized()
+    stands[aim.hand].turn = half.inverse().mul(goal).normalized()
+}
+
 /// Closes a hand round what it holds: 0 as in the first pose, 1 a fist.
 fn Doll.fist(me: Doll, side: str, part: f32, mut moment: Moment) -> bool {
     let bones = me.bones ?? return false
@@ -187,7 +232,7 @@ fn Doll.spot_on(me: Doll, word: str, limb: u64) -> Option<Goal> {
 /// Reads one order, such as `upper_arm.r forward 80`, `hand.r at 0.1 0.7 0.3`, `move down 0.1`, `head turn left 30` or `fist.r 1`.
 fn Doll.order(mut me: Doll, words: [str], line: u64, mut moment: Moment) fails { assets.Broken } {
     let first = words[0].clone()
-    let most: u64 = match first { "rest" => 1, "move" => 3, _ => if first.starts_with("fist") { 2 } else if words.len < 2 { 3 } else { match words[1] { "turn" => 4, "at" | "by" => 5, _ => 3 } } }
+    let most: u64 = match first { "rest" => 1, "move" => 3, _ => if first.starts_with("fist") { 2 } else if words.len < 2 { 3 } else { match words[1] { "turn" => 4, "at" | "by" | "holds" | "shows" => 5, _ => 3 } } }
     if words.len > most { fail bad(line, "\"${words[most]}\" is too much; a comma comes between two orders") }
     if first == "rest" { return }
     if first == "move" {
@@ -219,11 +264,24 @@ fn Doll.order(mut me: Doll, words: [str], line: u64, mut moment: Moment) fails {
             moment.places[at] = .Some(goal)
             continue
         }
+        if words[1] == "holds" || words[1] == "shows" {
+            let hands = me.limbs("hand")
+            if !hands.contains(limb) { fail bad(line, "only a hand ${words[1]} something: `hand.r ${words[1]} 0 0.5 1`") }
+            let way = geo.vec3(number(line, words, 2)? * -me.front, number(line, words, 3)?, number(line, words, 4)? * me.front)
+            if way.length() < 0.001 { fail bad(line, "0 0 0 is no way; write how far to the right, up and to the front") }
+            let aim = Aim { hand: limb, shows: words[1] == "shows" }
+            let at = me.aims.len()
+            for k in 0..me.aims.len() { if me.aims[k] == aim { at = k } }
+            if at == me.aims.len() { me.aims.push(aim) }
+            while moment.aims.len() < me.aims.len() { moment.aims.push(.None) }
+            moment.aims[at] = .Some(way.normalized())
+            continue
+        }
         let turn = match words[1] {
             "turn" => { if words.len < 4 || !(words[2] == "left" || words[2] == "right") { fail bad(line, "write `$first turn left 30`") }; geo.Quat.turned(geo.Vec3.UP, geo.radians(number(line, words, 3)?) * if words[2] == "left" { 1.0 } else { -1.0 }) }
             "twist" => geo.Quat.turned(me.way(limb), geo.radians(number(line, words, 2)?) * -me.side(limb))
             _ => {
-                let way = me.named_way(words[1], limb) ?? fail bad(line, "\"${words[1]}\" is no way; there are: forward back left right up down out in, turn, twist, at, by, on")
+                let way = me.named_way(words[1], limb) ?? fail bad(line, "\"${words[1]}\" is no way; there are: forward back left right up down out in, turn, twist, at, by, on, holds, shows")
                 let axis = me.way(limb).cross(way)
                 if axis.length() < 0.08 { fail bad(line, "\"$first\" already points ${words[1]} or the opposite way; take another way first, such as forward or out") }
                 geo.Quat.turned(axis.normalized(), geo.radians(number(line, words, 2)?))
@@ -303,9 +361,10 @@ fn kind_of_order(order: [str]) -> (str, str) {
     (order[0].clone(), way.clone())
 }
 
-/// The clips of a file with poses, for one figure.
+/// The clips of a file with poses, for one figure. A later clip can begin in one that this file made before.
 fn clips_of_poses(text: str, model: assets.Model) -> Vec<assets.Clip> fails { assets.Broken } {
     let made: Vec<assets.Clip> = []
+    let model = model.clone()
     let doll = Doll.new(model, "")?
     let under: Option<assets.Clip> = .None
     let (name, moments): (str, Vec<Moment>) = ("", [])
@@ -317,7 +376,12 @@ fn clips_of_poses(text: str, model: assets.Model) -> Vec<assets.Clip> fails { as
         if row == "" { continue }
         let words = words_in(row)
         if words[0] == "clip" {
-            if name != "" { made.push(doll.clip(name, moments, under)?) }
+            if name != "" {
+                let clip = doll.clip(name, moments, under)?
+                model.clips.retain({ (old: assets.Clip) -> bool => old.name != clip.name })
+                model.clips.push(clip.clone())
+                made.push(move clip)
+            }
             if !(words.len() == 2 || words.len() == 4 && (words[2] == "over" || words[2] == "with")) { fail bad(line, "write `clip Bow`, or `clip Bow over Idle` to begin as in the clip Idle, or `clip Hit with Punch` to change the clip Punch while it moves") }
             name = words[1].clone()
             moments.clear()
@@ -388,6 +452,19 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
         }
         goals.push((places, shares))
     }
+    let aims: Vec<(Vec<geo.Vec3>, Vec<f32>)> = []
+    for k in 0..me.aims.len() {
+        let (ways, shares): (Vec<geo.Vec3>, Vec<f32>) = ([], [])
+        let known = geo.Vec3.UP
+        for moment in moments { if k < moment.aims.len() { if moment.aims[k] is .Some(way) { known = way; break } } }
+        for moment in moments {
+            let own: Option<geo.Vec3> = if k < moment.aims.len() { moment.aims[k] } else { .None }
+            shares.push(if own.is_some() { 1.0 } else { 0.0 })
+            known = own ?? known
+            ways.push(known)
+        }
+        aims.push((ways, shares))
+    }
     let tracks: Vec<assets.Track> = []
     for i in 1..count { tracks.push(assets.Track { limb: i.to_u32(), path: .Turn }) }
     let path = assets.Track { limb: me.hips.to_u32(), path: .Place }
@@ -421,6 +498,7 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
             let turn: Option<geo.Quat> = if held.foot { .Some(geo.quat(flowing(times, rows[held.limb][0], time), flowing(times, rows[held.limb][1], time), flowing(times, rows[held.limb][2], time), flowing(times, rows[held.limb][3], time)).normalized().mul(turns[held.limb])) } else { .None }
             me.bend(mut stands, held, if moving && free { places[held.limb].origin } else { now.origin.lerp(flowing_place(times, ways, time), share) }, turn)
         }
+        for k in 0..me.aims.len() { let share = flowing(times, aims[k].1, time); if share > 0.001 { me.point(mut stands, me.aims[k], flowing_place(times, aims[k].0, time), share) } }
         path.times.push(time)
         for value in [stands[me.hips].at.x, stands[me.hips].at.y, stands[me.hips].at.z] { path.values.push(value) }
         for i in 1..count { let turn = stands[i].turn; tracks[i - 1].times.push(time); for value in [turn.x, turn.y, turn.z, turn.w] { tracks[i - 1].values.push(value) } }

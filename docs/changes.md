@@ -285,6 +285,13 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### New for games
 
+- **Two sword fights** show the two ways to do that: [steel](../examples/steel/steel.blood) by clips and [sinew](../examples/sinew/sinew.blood) by muscles and weight. [fighting.md](fighting.md) compares them.
+- **Muscles in `bump`**: `space.hold(joint, haste: 18.0, force: 90.0, aim: .Some(turn))` turns a limb to a pose, `pulls` lets a joint give way, and `space.strain` says how hard it works. A row of joints under load stays whole. See [bump.md](bump.md#muscles-blades-and-fighters).
+- `quick: true` stops a thin fast body also at bodies with weight, and `space.swing` sweeps a shape that turns, for a blade that a clip moves.
+- **`scene.sever(hero, "lower_arm.r")`** takes a limb off a figure with bones, with what it holds, and closes both wounds.
+- **`scene.stain(hero, at, 0.1)`** puts blood, mud or paint on a figure or a thing, and it moves with the skin. Call `scene.stainable(hero)` in `start`.
+- **`scene.jolt` and `scene.give_way`**: a limb gives way to a blow over any clip and springs back.
+- **Poses in words** know where a held thing points (`hand.r holds 0 0 1`) and where the back of a hand or a shield looks (`hand.l shows 0 0 1`), and a clip can begin `over` one that the same file made before. See [poses.md](poses.md).
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
 - **Sounds that go**: `app.free_sound(sound)` gives the memory of a sound back. Files with more than 512 KB, such as music, are read in parts while they play and no longer lie in memory.
 - **More content than memory**: `tools/bit pack` puts models, clips and sounds into packed files that are read in parts, `app.limit(memory, card)` holds a limit, `app.prepare` says what is needed soon, `app.clips` and `tools/bit apart` have clips in files of their own, `report` tells what has the memory. See [packs.md](packs.md).

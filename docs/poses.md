@@ -37,6 +37,8 @@ A line is a time in seconds, then orders with commas between them. Each line sta
 | `hind_foot.l by 0.0 0.3 0.2` | The foot or hand goes this far away from where it is: to the right, up, to the front, in parts of the length of its own leg. `hips by 0 -0.4 0` moves the body the same way. So one file fits a fox and a horse |
 | `move down 0.2` | Moves the whole body, in parts of the height. **The feet stay where they stand**, so the knees bend |
 | `fist.r 1` | Closes the hand: 0 as before, 1 a fist |
+| `hand.r holds 0 1 0.3` | A stick, a sword or a torch in this fist points there: to the right, up, to the front. The hand and the lower arm turn for it. Give it with `at` |
+| `hand.l shows 0 0 1` | The back of the hand, and a shield on that arm, looks there, as far as the lower arm can turn |
 | `same`, `rest` | The line before, the first pose |
 
 - **Bones** of a person have the same names here whatever the model calls them: `hips spine chest neck head`, and with `.l` or `.r`: `shoulder upper_arm lower_arm hand upper_leg lower_leg foot toes`. Without a side both move. Other creatures use their own names; a wrong name lists them all.

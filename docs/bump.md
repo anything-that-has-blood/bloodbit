@@ -20,6 +20,7 @@ space.move_to(ball, at); space.put(rock, at, turn); space.remove(crate)
 
 if space.ray(from_, way) is .Some(hit) { hit.body; hit.at; hit.normal; hit.distance }       // `way` is also the length
 if space.sweep(shape, at, way, but: ball, layers: 1 | 4) is .Some(hit) { ... }              // how far a shape can go
+if space.swing(blade, before, now, turn_now, turn: turn_before) is .Some(met) { met.share }  // the same for a shape that turns: `share` of the way is free, from 0 to 1
 space.touches(shape, at, { touch => ... }, spare: 0.05)                                     // what it touches here, and how deep
 space.meetings(1, 2, { body, touch => ... })                                                // all pairs of layer 1 with layer 2, each once
 let place = space.free(shape, at)                                                           // the nearest place without a touch
@@ -54,6 +55,9 @@ let knee = space.limb(shin, thigh, at, bump.Bends.KNEE)                         
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
 let old = space.reshape(crate, bump.Shape.Box { size: smaller })                             // a thing that a hit bent, or that grows; its weight stays
+space.hold(elbow, haste: 18.0, force: 90.0, aim: .Some(turn))                               // the muscle of a pin: turns to `aim`, seen from the other body, with at most so many newton metres
+space.hold(hand, pulls: 450.0)                                                              // a pin that gives way: it pulls with at most so many newtons
+space.strain(elbow)                                                                         // how hard a joint worked in the last step: newtons and newton metres
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```
@@ -135,6 +139,16 @@ A game of entities has the same function in `bloodbit.Crowd`, with its world: [e
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
 `Node.tagged(space.tag(hit.body))` is the node of a body that `scene.body` made. `examples/court` uses all of it.
 
+## Muscles, blades and fighters
+
+[sinew](../examples/sinew/fighter.blood) moves two people of 14 bodies each with nothing but this.
+
+- **A muscle** is a pin with an `aim`. `haste` says how fast it wants to be there, in parts of the way for each second; `force` is all that it has. A blow that is stronger turns the limb away, and the muscle brings it back.
+- **Give the aim from the turn that the upper limb should have, not from the one that it has.** Else each limb pushes the one before it away from its aim, and the row falls over.
+- **Take 240 steps in a second** for a row of joints that carries weight: `bloodbit.Steady { each: 1.0 / 240.0 }`. At 60 a person of 77 kg stands softly, and the joints open by centimetres.
+- **A blade is thin and fast**: add it with `quick: true`, so that it also stops at bodies with weight. Without it, 5 of 40 swings jumped over a shield; with it none, up to 43 radians a second.
+- **A clip moves the blade**: then nothing has weight, and `space.swing` finds the place where it touches first. See [steel](../examples/steel/duel.blood).
+
 ## How it works
 
 - Each shape is a point, a line, a triangle or a box with a round skin, or a hull, so one function (GJK) gives the distance of any two. Where they
@@ -208,4 +222,5 @@ are none, and no loop over a list of three tuples in the innermost function.
 - A body of triangles has no weight. Use a hull, or a group of hulls for a thing with hollows.
 - One large heap gains less from many threads than many small ones, and a browser has one thread. The step in two dimensions (`flat`) runs on one.
 - Two bodies on one joint do not press on each other.
+- A muscle knows only its own joint. Balance and steps are the work of the game: `Fighter.stand` in [sinew](../examples/sinew/fighter.blood) steps under the weight and has a hidden hand on the hips.
 - A walker pushes only with `shove`. For things that come to it, such as balls that bounce off, give it a body and `carry` that along, as `examples/court` does.
