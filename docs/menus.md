@@ -69,7 +69,7 @@ A field in which the player writes shows Arabic letters unjoined and from left t
 
 ## Parts that are ready
 
-- **Pause**: `app.pause_menu()` in `start` is all. Escape, the button Start or a small button on a phone opens it, and so does a caught mouse that gets away (Escape in a browser, another window): go on, settings, start again, quit. While it is open `turn` is not called,
+- **Pause**: `app.pause_menu()` in `start` is all. Its settings also have the ratio of the picture, such as 16:9 on a wide screen. Escape, the button Start or a small button on a phone opens it, and so does a caught mouse that gets away (Escape in a browser, another window): go on, settings, start again, quit. While it is open `turn` is not called,
   tweens, particles, clips and the sounds of things stand still. Water and grass, which move by a shader, go on. `app.pause(true)` opens it from the game, `app.paused()` asks,
   `app.start_again()` begins the game again. Where the window shows hints (`app.action`, `app.hints`), the last one is "Escape Pause", or "Start Pause" with a gamepad, and a click on it opens the menu; an action of yours with that key takes its place. `bloodbit.PauseWords` has other words; a line with no words is not there. For more than one language see [people.md](people.md).
 - **Settings**: sound, the fineness of the picture, the size of the words, the language, subtitles, the whole screen, and the first key (or button of the gamepad) of each `app.action`. The player presses a key, and an action that had it gets the old one.
