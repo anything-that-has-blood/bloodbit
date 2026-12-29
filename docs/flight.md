@@ -31,9 +31,13 @@ let (place, turn) = me.fleet.between(me.space, mine, me.beat.between())         
 - **Wings**: each strip feels the way of the air where it is: the flight, the turning of the aircraft, the wind there, the stream behind the propeller, and what the other wings pull down. When one half stalls first, it drops, and with the pedals held that becomes a spin.
 - **Flaps and rudders** are parts of a strip. They give lift, cost drag and turn the nose, as thin wings do in theory.
 - **Propellers** are wings that turn: five places on each blade at four places of the round. The turning force on the aircraft, the pull to the left while the nose is high, the stream over the tail, the brake of a dead motor and the force of a gyroscope come from there.
+- **Jets** need seconds from idle to full, push less when they fly fast, and less high up.
+- **Near the ground** a wing carries more and pays less for it, so an aircraft that comes in too fast floats along the runway.
 - **Thin air**: the standard air of ICAO, colder and thinner with the height. `fleet.air.sea` says how high the sea is in the world, `fleet.air.warmer` makes a hot day. Motors lose power in it.
 - **The body** takes speed, is pushed from the side, and wants to turn across, which the tail must hold.
 - **Wheels** have springs, brakes and tyres that slide on what `ground` says: `flight.Ground.ROAD`, `GRASS`, `WET`, `ICE`, or `.{ grip: 0.3, drag: 0.1 }`.
+- **Floats** swim as deep as Archimedes says. With gas they climb over their own wave and glide on the step, and the water holds them back until the wings carry. `fleet.water = .Some(0.0)` says how high the water is.
+- **Wind**: `app.scene.wind` goes to each strip, so a gust can lift one half of the wing, and a wind from the side turns the nose. Rising air is a `bump.Draught` with a `way` up.
 
 ## Helps for the player
 
@@ -56,7 +60,7 @@ Each is a switch of `fleet.all[mine].helps`, and all are on at first. They move 
 | `[[craft.NAME.wing]]` | `at` (the front quarter), `span`, `deep`, `end`, `sweep`, `lean`, `set`, `twist`, `upright` for a fin, `strips`, its `foil` and its `flap` |
 | `foil` | `zero` (degrees without lift), `slope`, `most`, `soft` (how sudden the stall is), `drag`: from any table of wings |
 | `flap` | `moves` (`Pitch`, `Roll`, `Yaw`, `Flaps`, `Brakes`), `from` and `to` along the wing, its `part` of the depth, degrees `down` and `up` |
-| `trunk`, `motor`, `leg`, `load` | the body, the motors, the wheels, and what it carries. A load with `fuel = true` is what the motors burn |
+| `trunk`, `motor`, `leg`, `float`, `load` | the body, propellers or jets, the wheels and skids, floats, and what it carries. A load with `fuel = true` is what the motors burn |
 | `says` | what books say about it. A test flight measures the same |
 
 The loads change in the game: `fleet.all[mine].loads[1] = 80.0`. The aircraft gets lighter or its nose heavier at once.
@@ -76,23 +80,31 @@ tools/bit GAME flight fly trainer   # a test flight: the lowest speed, climb, to
 
 ## Beside true aircraft
 
-`trainer` has the form and the numbers of the Cessna 172S. A test flies it in still air at the sea and compares:
+The four ready kinds have the form and the numbers of true aircraft. Tests fly each of them in still air at the sea, with the weight that stands there, and none of these numbers may be more than 10 percent away:
 
-| | The book | Here |
-| --- | --- | --- |
-| Lowest speed, without and with flaps | 53 and 48 kt (27.3 and 24.7 m/s) | 26.7 and 24.2 m/s |
-| Climb at 74 kt | 730 ft a minute (3.7 m/s) | 3.6 m/s |
-| Top speed | 126 kt (64.8 m/s) | 64.2 m/s |
-| Glide without the motor | about 9 to 1 | 9.2 to 1 |
-| On the road until it flies, and until it stands | 960 and 575 ft (293 and 175 m) | 279 and 177 m |
-| Turns of the propeller at rest | 2,300 to 2,400 | 2,400 |
+| | `trainer`: Cessna 172S, 1,157 kg | `glider`: Schleicher ASK 21, one person, 470 kg | `jet`: Aero L-39C, 4,616 kg | `floater`: Cessna 172M on floats, 1,006 kg |
+| --- | --- | --- | --- | --- |
+| Lowest speed | 27.3 m/s, here 26.7 | 18.1 m/s, here 17.7 | | |
+| The same with flaps | 24.7 m/s, here 24.2 | | 43.9 m/s, here 43.2 | 22.6 m/s, here 22.4 |
+| Climb | 3.7 m/s, here 3.6 | | 22 m/s, here 23.9 | 3.6 m/s, here 3.4 |
+| Top speed | 64.8 m/s, here 64.2 | | 194 m/s, here 195 | 52 m/s, here 53.3 |
+| Best glide | 9 to 1, here 9.2 | 34 to 1, here 34.7 | | |
+| Slowest way down | | 0.65 m/s, here 0.6 | | |
+| Until it flies | 293 m, here 273 | | 480 m, here 499 | 493 m of water, here 525 |
+| Until it stands | 175 m, here 173 | | 600 m, here 598 | 179 m of water, here 190 |
+
+More tests beside numbers: the trainer cruises in 2,590 m at 124 knots and hardly climbs in 4,267 m, the jet makes 750 km/h in 5,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
 
 Where the numbers are from:
 
-- The aircraft: Cessna, *Pilot's Operating Handbook, Skyhawk SP, Model 172S*, the pages about performance. The propeller at rest: the type certificate data sheet EA-9705 of Brazil, which gives a range.
-- How strongly it comes back by itself, and how hard it is to turn: J. Roskam, *Airplane Flight Dynamics and Automatic Flight Controls*, the table for this aircraft. A test holds it in a stream of air and compares seven of them.
-- The wing: I. Abbott and A. von Doenhoff, *Theory of Wing Sections*: NACA 2412 has no lift at -2.1 degrees and the most at 16. Behind the stall: S. Hoerner, *Fluid-Dynamic Drag*, a plate across the wind.
-- Flaps: H. Glauert, the theory of thin wings. A quarter of the depth counts as 61 percent of its angle.
-- Motors in thin air: the formula of Gagg and Farrar. The best that a propeller can do: Rankine and Froude, the law of momentum. The air: ICAO, the standard atmosphere.
+- **Cessna 172S**: Cessna, *Pilot's Operating Handbook, Skyhawk SP, Model 172S*, the pages about performance. The propeller at rest: the type certificate data sheet EA-9705 of Brazil, which gives a range. How strongly it comes back by itself, and how hard it is to turn: J. Roskam, *Airplane Flight Dynamics and Automatic Flight Controls*, the table for this aircraft. A test holds it in a stream of air and compares ten of them: those of the nose stay within 20 percent, those of a slip and a turn within 45.
+- **ASK 21**: *Jane's All the World's Aircraft 1988-89*. The book gives the glide for 600 kg at 90 km/h. With 470 kg the same angle comes at the root of the weights, 80 km/h.
+- **L-39C**: the page of Aero Vodochody about it, and 16.87 kN for its motor AI-25TL. How hard it is to turn is an estimate from its length and its weight.
+- **172M on floats**: the page of the Cardinal Flyers about it. The form of the floats is a guess from their size: each carries 1.8 times the weight, as the rule asks for both.
+- **The wing**: I. Abbott and A. von Doenhoff, *Theory of Wing Sections*: NACA 2412 has no lift at -2.1 degrees and the most at 16. Behind the stall: S. Hoerner, *Fluid-Dynamic Drag*, a plate across the wind.
+- **Flaps**: H. Glauert, the theory of thin wings. A quarter of the depth counts as 61 percent of its angle. **Near the ground**: B. McCormick, *Aerodynamics, Aeronautics and Flight Mechanics*.
+- **Motors in thin air**: the formula of Gagg and Farrar. The best that a propeller can do: Rankine and Froude, the law of momentum. **The air**: ICAO, the standard atmosphere. **Floats**: H. Wagner, the water that a wedge takes along.
 
-What it leaves out: wings that bend, ice, the shocks of the air near the speed of sound, and helicopters. For those with a rotor take `rides`.
+The drag of the bodies and of the water, the most lift of the wings and the brakes are set so that the aircraft fly their book. The rest follows from their form.
+
+What it leaves out: wings that bend, wheels that fold away, waves, ice, the shocks of the air near the speed of sound, and helicopters. For those with a rotor take `rides`.

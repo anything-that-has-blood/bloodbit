@@ -1,0 +1,160 @@
+/// The ground, the water, the wind, the weight and the helps.
+namespace flight
+
+fn Test.go(mut me: Test, seconds: f32, wind: bump.Wind = bump.Wind {}) {
+    for _ in 0..(seconds * 60.0).to_i32() { me.fleet.step(mut me.space, wind, BEAT, { _ => Ground.ROAD }); me.space.step(BEAT) }
+}
+
+fn Test.leans(me: Test) -> f32 { let basis = me.fleet.turn(me.space, 0).basis(); geo.atan2(-basis.x.y, basis.y.y) / geo.radians(1.0) }
+fn Test.at(me: Test) -> geo.Vec3 { me.fleet.at(me.space, 0).vec3() }
+
+/// The force up and the force back on the wing of a glider that is held level at a height.
+fn over_ground(high: f64) -> (f32, f32) needs { std.sys.Fs } {
+    let trial = hangar().trial("glider", 25.0, high)
+    let body = trial.fleet.all[0].body
+    for _ in 0..90 {
+        trial.space.put(body, geo.place(0.0, high, 0.0), geo.Quat.IDENTITY)
+        trial.space.set_speed(body, geo.vec3(0.0, 0.0, -25.0), geo.Vec3.ZERO)
+        trial.go(BEAT)
+    }
+    let push = trial.fleet.all[0].forces[0].push
+    (push.y, push.z)
+}
+
+test "near the ground a wing carries more, and pays less for it" {
+    provide { std.sys.Host } {
+        let ((far, costs), (near, saves)) = (over_ground(200.0), over_ground(0.4))
+        // McCormick: at a tenth of its span above the ground about a quarter of the drag that lift costs is gone, and nearer still more.
+        assert near > far * 1.04 && near < far * 1.25
+        assert saves / (near * near) < costs / (far * far) * 0.88
+        let (half, _) = over_ground(17.0)
+        assert half < far * 1.02
+    }
+}
+
+test "plates in the wing let a glider sink steeply" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("glider", 26.0, 900.0)
+        for _ in 0..600 { trial.hold_speed(26.0) }
+        let calm = trial.fleet.all[0].climb
+        trial.fleet.all[0].stick.plates = 1.0
+        for _ in 0..900 { trial.hold_speed(26.0) }
+        assert calm > -1.0 && trial.fleet.all[0].climb < calm * 3.0
+    }
+}
+
+test "floats swim as deep as Archimedes says, and the aircraft stands on the water" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("floater", 0.0, 0.1)
+        for motor in mut trial.fleet.all[0].motors { motor.runs = false; motor.turns = 0.0 }
+        trial.go(20.0)
+        let one = trial.fleet.all[0]
+        let carries = one.forces[5].push.y + one.forces[6].push.y
+        assert near_to(carries, one.heavy * GRAVITY, 0.03)
+        // Both floats could carry at least 1.8 times the weight.
+        assert trial.at().y < -0.2 && trial.at().y > -0.45 && std.f32.abs(trial.leans()) < 1.0 && std.f32.abs(one.climb) < 0.12
+    }
+}
+
+test "a load that falls off makes it lighter, one far back lifts the nose, and what fuel it burns it no longer carries" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("trainer", 45.0, 800.0)
+        trial.fleet.all[0].helps = Helps {}
+        trial.fleet.all[0].stick = Stick { gas: 1.0 }
+        trial.go(1.0)
+        let (heavy, fuel) = (trial.fleet.weight(0), trial.fleet.fuel(0))
+        trial.fleet.all[0].loads[1] = 65.0
+        trial.go(BEAT)
+        assert near_to(heavy - trial.fleet.weight(0), 100.0, 0.02)
+        assert near_to(trial.space.weight(trial.fleet.all[0].body), trial.fleet.weight(0), 0.001)
+        trial.go(60.0)
+        // The book: 9.9 gallons in an hour with 75 percent of the power, so about 0.6 kg in a minute with all of it.
+        assert near_to(fuel - trial.fleet.fuel(0), 0.6, 0.15)
+        let before = trial.space.middle(trial.fleet.all[0].body).sub(trial.fleet.at(trial.space, 0)).length()
+        trial.fleet.all[0].loads[2] = 150.0
+        trial.go(BEAT)
+        assert std.f32.abs(trial.space.middle(trial.fleet.all[0].body).sub(trial.fleet.at(trial.space, 0)).length() - before) > 0.005
+    }
+}
+
+test "without fuel the motor stops, the aircraft glides, and it says why" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("trainer", 45.0, 800.0)
+        trial.fleet.all[0].helps = Helps {}
+        trial.fleet.all[0].loads[0] = 0.05
+        trial.fleet.all[0].stick = Stick { gas: 1.0 }
+        trial.go(40.0)
+        assert !trial.fleet.all[0].motors[0].runs && trial.fleet.all[0].motors[0].push < 0.0
+        assert std.text.contains(trial.fleet.why(0), "its fuel was gone")
+        let one = trial.fleet.all[0]
+        assert one.stalled == 0.0 && one.speed > 28.0 && one.climb < -2.0 && one.climb > -6.0
+    }
+}
+
+test "the helps lean it as far as the stick says and hold it level without a hand" {
+    provide { std.sys.Host } {
+        for kind in ["trainer", "glider", "jet", "floater"] {
+            let fast = if kind == "jet" { 120.0 } else if kind == "glider" { 28.0 } else { 45.0f32 }
+            let trial = hangar().trial(kind, fast, 800.0)
+            trial.fleet.water = .None
+            trial.fleet.all[0].helps = Helps {}
+            trial.fleet.all[0].stick = Stick { gas: 0.75, roll: 0.6 }
+            trial.go(8.0)
+            assert std.f32.abs(trial.leans() - LEANS * 0.6) < 4.0 && std.f32.abs(trial.fleet.all[0].slip) < 3.0
+            trial.fleet.all[0].stick.roll = 0.0
+            trial.go(8.0)
+            assert std.f32.abs(trial.leans()) < 2.0
+            // A pull until the speed is gone: it does not stall, and flies on.
+            trial.fleet.all[0].stick = Stick { pitch: 1.0, roll: 1.0 }
+            trial.go(25.0)
+            assert trial.fleet.all[0].log.stall is .None && std.f32.abs(trial.leans()) < 75.0
+        }
+    }
+}
+
+test "wind from the side turns the nose into it and carries the aircraft along, and gusts are the same in each run" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("trainer", 45.0, 800.0)
+        trial.fleet.all[0].helps = Helps {}
+        trial.fleet.all[0].stick = Stick { gas: 0.7 }
+        trial.go(20.0, bump.Wind { way: geo.vec3(8.0, 0.0, 0.0) })
+        // It keeps its way over the ground, and the nose looks into the wind: 10 degrees for 8 of 45 metres a second.
+        let nose = trial.fleet.turn(trial.space, 0).apply(geo.Vec3.FORWARD)
+        assert std.f32.abs(trial.space.speed(trial.fleet.all[0].body).x) < 2.5 && std.f32.abs(trial.fleet.all[0].slip) < 1.5 && near_to(geo.asin(-nose.x), 8.0 / 45.0, 0.3)
+        let behind = hangar().trial("trainer", 45.0, 800.0)
+        behind.fleet.all[0].helps = Helps {}
+        behind.fleet.all[0].stick = Stick { gas: 0.7 }
+        behind.go(60.0, bump.Wind { way: geo.vec3(0.0, 0.0, -8.0) })
+        assert near_to(behind.space.speed(behind.fleet.all[0].body).length() - behind.fleet.all[0].speed, 8.0, 0.05)
+        let (first, second) = (hangar().trial("trainer", 45.0, 800.0), hangar().trial("trainer", 45.0, 800.0))
+        let gusty = bump.Wind { way: geo.vec3(5.0, 0.0, 9.0), gusts: 0.6 }
+        first.go(6.0, gusty)
+        second.go(6.0, gusty)
+        assert first.fleet.at(first.space, 0) == second.fleet.at(second.space, 0) && first.at().distance_to(geo.vec3(0.0, 800.0, -270.0)) > 5.0
+    }
+}
+
+test "a turn with too much pull stalls far above the lowest speed, and it says so" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("jet", 85.0, 1500.0)
+        trial.fleet.all[0].helps = Helps { stall: false, level: false, flaps: false }
+        trial.fleet.all[0].stick = Stick { gas: 1.0, roll: 0.6 }
+        while trial.leans() < 55.0 { trial.go(BEAT) }
+        trial.fleet.all[0].stick = Stick { gas: 1.0, pitch: 1.0 }
+        trial.go(2.5)
+        let stall = trial.fleet.all[0].log.stall ?? return assert false
+        assert stall.dial > 60.0 && stall.carries > 1.3
+        assert std.text.contains(trial.fleet.why(0), "times its weight in a turn")
+    }
+}
+
+test "a hard fall on the ground is a blow that it remembers" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("trainer", 40.0, 60.0)
+        trial.fleet.all[0].stick = Stick { pitch: -0.5 }
+        trial.go(6.0)
+        assert trial.fleet.all[0].log.blow is .Some(_) && std.text.contains(trial.fleet.why(0), "it hit something")
+        trial.fleet.place(mut trial.space, 0, geo.Place.ZERO)
+        assert trial.fleet.why(0) == "Nothing went wrong with it." && trial.fleet.all[0].speed == 0.0
+    }
+}

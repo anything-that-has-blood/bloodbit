@@ -10,7 +10,8 @@ struct Test { fleet: Fleet, space: bump.Space, loads: Vec<f32>, sum: f32 = 0.0, 
 fn Hangar.trial(me: Hangar, kind: str, speed: f32, high: f64) -> Test {
     let fleet = Fleet.of(me.clone())
     let space = bump.Space {}
-    let _ = space.add(.Box { size: geo.vec3(400.0, 2.0, 12000.0) }, geo.place(0.0, -1.0, -5000.0))
+    if me.craft.get(kind) is .Some(craft) { if craft.leg.is_empty() && !craft.float.is_empty() { fleet.water = .Some(0.0) } }
+    let _ = space.add(.Box { size: geo.vec3(400.0, 2.0, 12000.0) }, geo.place(0.0, if fleet.water is .Some(_) { -9.0 } else { -1.0 }, -5000.0))
     let _ = fleet.add(mut space, kind, geo.place(0.0, high, 0.0), speed: speed)
     fleet.all[0].helps = Helps.NONE
     let loads = fleet.all[0].loads.clone()
@@ -42,10 +43,7 @@ fn Test.hold_speed(mut me: Test, speed: f32) {
 
 /// Keeps a speed upwards with the nose alone.
 fn Test.hold_climb(mut me: Test, climb: f32) {
-    let one = me.sees()
-    let miss = (climb - one.climb) / std.f32.max(one.speed, 10.0)
-    me.sum = geo.clamp(me.sum + miss * BEAT * 0.4, -0.4, 0.5)
-    me.fleet.all[0].pilot.nose = .Some(geo.clamp(me.sum + miss * 0.8, -0.5, 0.5))
+    me.fleet.all[0].pilot.way = .Some(climb / std.f32.max(me.sees().speed, 10.0))
     me.step()
 }
 
@@ -75,24 +73,24 @@ fn Hangar.stall_of(me: Hangar, kind: str) -> f32 {
     fleet.stalls_at(plane)
 }
 
-/// Metres a second up at a speed, with full gas or without a motor.
-fn Hangar.test_way(me: Hangar, kind: str, speed: f32, gas: f32) -> f32 {
+/// Metres a second up at a speed on the dial, with full gas or without a motor, so high above the sea.
+fn Hangar.test_way(me: Hangar, kind: str, speed: f32, gas: f32, high: f64 = 0.0) -> f32 {
     let trial = me.trial(kind, speed, 3000.0)
     trial.fleet.all[0].stick = Stick { gas }
     trial.fleet.all[0].helps.turns = true
     if gas == 0.0 { for motor in mut trial.fleet.all[0].motors { motor.runs = false } }
-    for _ in 0..2400 { trial.hold_speed(speed); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y }
+    for _ in 0..2400 { trial.hold_speed(speed); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y - high }
     let (from_, ways) = (trial.fleet.at(trial.space, 0).y, 1200u32)
-    for _ in 0..ways { trial.hold_speed(speed); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y }
+    for _ in 0..ways { trial.hold_speed(speed); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y - high }
     (trial.fleet.at(trial.space, 0).y - from_).to_f32() / (ways.to_f32() * BEAT)
 }
 
-/// The fastest that it flies level near the sea.
-fn Hangar.test_top(me: Hangar, kind: str, guess: f32) -> f32 {
+/// The fastest that it flies level, so high above the sea.
+fn Hangar.test_top(me: Hangar, kind: str, guess: f32, high: f64 = 0.0) -> f32 {
     let trial = me.trial(kind, guess, 3000.0)
     trial.fleet.all[0].stick = Stick { gas: 1.0 }
     trial.fleet.all[0].helps.turns = true
-    for _ in 0..7200 { trial.hold_climb(0.0); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y - 10.0 }
+    for _ in 0..7200 { trial.hold_climb(0.0); let at = trial.fleet.at(trial.space, 0); trial.fleet.air.sea = at.y - high }
     trial.fleet.all[0].speed
 }
 
@@ -106,7 +104,9 @@ fn Hangar.test_start(me: Hangar, kind: str, lifts: f32) -> f32 {
     let from_ = trial.fleet.at(trial.space, 0)
     trial.fleet.all[0].stick.brake = 0.0
     for _ in 0..6000 {
-        if trial.fleet.all[0].dial > lifts { trial.fleet.all[0].pilot.nose = .Some(geo.radians(11.0)) }
+        // On the water the nose first rises over its own wave, and then lies flat on the step.
+        if trial.fleet.water is .Some(_) { trial.fleet.all[0].pilot.nose = .Some(geo.radians(if trial.fleet.all[0].dial < lifts * 0.5 { 8.0 } else { 7.0 })) }
+        if trial.fleet.all[0].dial > lifts { trial.fleet.all[0].pilot.nose = .Some(geo.radians(if trial.fleet.water is .Some(_) { 8.5 } else { 11.0 })) }
         trial.step()
         if trial.fleet.all[0].flies > 0.3 { break }
     }
@@ -119,17 +119,24 @@ fn Hangar.test_stop(me: Hangar, kind: str, comes: f32) -> f32 {
     trial.fleet.all[0].helps.turns = true
     trial.fleet.all[0].rudders.flaps = 1.0
     trial.fleet.all[0].stick = Stick { flaps: 1.0 }
-    trial.sum = -0.03
     let from_: Option<geo.Place> = .None
+    // On the water a motor that idles never lets it stand.
+    let stands = if trial.fleet.water is .Some(_) { 2.5 } else { 0.2f32 }
     for _ in 0..9000 {
         let one = trial.sees()
-        if from_ is .Some(_) { trial.step(); if one.speed < 0.2 { break }; continue }
+        if from_ is .Some(_) {
+            // Fast water throws it up again when the nose rises too early.
+            if stands > 1.0 { trial.fleet.all[0].pilot.nose = if one.dial > comes * 0.7 { .Some(geo.radians(8.0)) } else { .None } }
+            trial.step()
+            if one.speed < stands { break }
+            continue
+        }
         // It comes down steeply, and rounds out over the road until it no longer flies.
-        trial.hold_climb(-(0.35 + std.f32.min(one.high * 0.35, comes * 0.09)))
+        trial.hold_climb(-((if one.dial > comes * 0.8 { -0.1 } else { 0.3f32 }) + geo.clamp(one.high + one.climb, 0.0, comes * 0.4) * 0.22))
         if one.flies == 0.0 && one.dial < comes {
             from_ = .Some(trial.fleet.at(trial.space, 0))
-            trial.fleet.all[0].pilot.nose = .None
-            trial.fleet.all[0].stick = Stick { brake: 1.0, plates: 1.0, pitch: 0.3 }
+            trial.fleet.all[0].pilot.way = .None
+            trial.fleet.all[0].stick = Stick { brake: 1.0, plates: 1.0, pitch: if stands > 1.0 { 0.8 } else { 0.3 } }
         }
     }
     if from_ is .Some(first) { trial.fleet.at(trial.space, 0).distance_to(first) } else { 0.0 }
@@ -147,7 +154,7 @@ pub fn Hangar.fly(me: Hangar, kind: str) -> Says {
     if says.top > 0.0 { found.top = me.test_top(kind, says.top * 0.9) }
     if says.glide > 0.0 { found.glide = -says.glide_at / me.test_way(kind, says.glide_at, 0.0) }
     if says.sink > 0.0 { found.sink = -me.test_way(kind, says.sink_at, 0.0) }
-    if says.start > 0.0 { found.start = me.test_start(kind, slow * 0.95) }
+    if says.start > 0.0 { found.start = me.test_start(kind, slow * 0.9) }
     if says.stop > 0.0 { found.stop = me.test_stop(kind, (if says.stall_flaps > 0.0 { says.stall_flaps } else { slow }) * 1.3) }
     found
 }
