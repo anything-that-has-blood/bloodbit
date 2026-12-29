@@ -15,6 +15,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [stb_dxt](https://github.com/nothings/stb) | public domain | its method | `packages/stage/packing.blood` |
 | [ufbx](https://github.com/ufbx/ufbx) | MIT or public domain | how it cuts faces into triangles | `packages/bring/wavefront.blood` |
 | [minimp3](https://github.com/lieff/minimp3) | CC0 1.0 | its tables of words, and how it finds the frames | `packages/sound/mp3.blood`, `packages/sound/mp3_words.blood` |
+| [dr_libs](https://github.com/mackron/dr_libs) | MIT-0 or public domain | the numbers and steps of its reader of ADPCM and AIFF | `packages/sound/rare.blood` |
 | [libvpx](https://github.com/webmproject/libvpx) and [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386) | BSD 3-Clause | the tables and the methods of VP8, ported to Blood; seven films from its test set, in no game | `packages/reel`, `packages/reel/samples/*.ivf` |
 | [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn | BSD 3-Clause | the places, the brightness and the colours of 2,061 stars from its `stars.6.json`, in another form | `packages/heavens/stars.blood`, only in a game that uses `heavens` |
 | [Holographic Radiance Cascades](https://arxiv.org/abs/2505.02041), a paper of Freeman, Sannikov and Margel | (a paper) | its method, with code of our own | `packages/pixel/cascade.blood` |
@@ -53,8 +54,6 @@ repository, and never in a game.
 | [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |
 | [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS and KTX2 in FBX files and packed models; `packages/bring/blocks.blood` follows it |
-| [dr_libs](https://github.com/mackron/dr_libs) | MIT-0 or public domain | WAV, MP3, FLAC |
-| [libogg](https://github.com/xiph/ogg) 1.3.6, [libvorbis](https://github.com/xiph/vorbis) 1.3.7 | BSD 3-Clause | writes Ogg Vorbis |
 
 These assets are in the examples:
 

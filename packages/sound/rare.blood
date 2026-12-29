@@ -1,0 +1,146 @@
+/// Kinds of sound that few programs write: WAV with 4 bits for a number (ADPCM of Microsoft and of the IMA), RIFX, whose numbers begin with the highest byte, and AIFF.
+namespace sound
+
+const MICROSOFT: u64 = 2
+const IMA: u64 = 17
+const RARE_KIND: str = "this kind of sound has no reader"
+const BROKEN_SOUND: str = "this sound is broken or empty"
+
+/// `count` bytes as one number, the highest first when `big` is true.
+fn whole_number(bytes: [u8], at: u64, count: u64, big: bool) -> u64 {
+    if !big { return little(bytes, at, count) }
+    let sum: u64 = 0
+    for i in 0..count { sum = sum << 8 | bytes[at + i].to_u64() }
+    sum
+}
+
+fn is_aiff(bytes: [u8]) -> bool { bytes.len() >= 12 && little(bytes, 0, 4) == 0x4d524f46 && (little(bytes, 8, 4) == 0x46464941 || little(bytes, 8, 4) == 0x43464941) }
+
+/// The rate of an AIFF file: a float of 80 bits.
+fn long_float(bytes: [u8], at: u64) -> u64 {
+    let power = whole_number(bytes, at, 2, true)
+    if power < 16384 || power > 16384 + 31 { return 0 }
+    whole_number(bytes, at + 2, 8, true) >> (16446 - power).to_u32()
+}
+
+/// What an AIFF file says about its numbers. The packed ones (AIFC) name their kind in four letters.
+fn aiff_head(bytes: [u8]) -> WaveHead fails { Error } {
+    let head = WaveHead { big: true, signed: true }
+    let at: u64 = 12
+    while at + 8 <= bytes.len() {
+        let (name, from_) = (little(bytes, at, 4), at + 8)
+        let size = std.num.min(whole_number(bytes, at + 4, 4, true), bytes.len() - from_)
+        if name == 0x4d4d4f43 {
+            let packed = little(bytes, 8, 4) == 0x43464941
+            if size < (if packed { 22 } else { 18 }) { fail Error { message: BROKEN_SOUND } }
+            head.channels = whole_number(bytes, from_, 2, true)
+            head.frames = whole_number(bytes, from_ + 2, 4, true)
+            head.bits = (whole_number(bytes, from_ + 6, 2, true) + 7) / 8 * 8
+            head.rate = long_float(bytes, from_ + 8).to_u32()
+            let letters = if packed { std.text.from_utf8_slice(bytes[from_ + 18..from_ + 22]) ?? "" } else { "NONE" }
+            head.kind = match letters.lower() { "none" | "raw " | "sowt" | "twos" => PLAIN, "fl32" | "fl64" => FLOATS, "alaw" => A_LAW, "ulaw" => MU_LAW, _ => fail Error { message: RARE_KIND } }
+            if letters == "raw " { head.signed = false }
+            if letters == "sowt" { head.big = false }
+            if head.kind == A_LAW || head.kind == MU_LAW { head.bits = 8 }
+        }
+        if name == 0x444e5353 && size >= 8 {
+            let gap = std.num.min(whole_number(bytes, from_, 4, true), size - 8)
+            head.from_ = from_ + 8 + gap
+            head.size = size - 8 - gap
+        }
+        at = from_ + size + size % 2
+    }
+    if head.from_ == 0 || head.channels == 0 || head.rate == 0 { fail Error { message: BROKEN_SOUND } }
+    head
+}
+
+const STEP_TURNS: [i32; 16] = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230]
+const LAST_SHARES: [i32; 7] = [256, 512, 0, 192, 240, 460, 392]
+const OLDER_SHARES: [i32; 7] = [0, -256, 0, 64, 0, -208, -232]
+
+const IMA_STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+]
+const IMA_TURNS: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8]
+
+/// Where one channel stands: its last two numbers, how large a step is, and which of the seven ways to guess the next one it has.
+@derive(Copy) struct Guess { last: i32 = 0, older: i32 = 0, step: i64 = 0, way: u64 = 0 }
+
+fn Guess.microsoft(mut me: Guess, bits: u64) -> i32 {
+    let far: i64 = if bits > 7 { bits.to_i64() - 16 } else { bits.to_i64() }
+    let made = ((me.last * LAST_SHARES[me.way] + me.older * OLDER_SHARES[me.way]) >> 8).to_i64() + far * me.step
+    me.step = std.num.clamp(STEP_TURNS[bits].to_i64() * me.step >> 8, 16, 2147483647)
+    me.older = me.last
+    me.last = std.num.clamp(made, -32768, 32767).to_i32()
+    me.last
+}
+
+fn Guess.ima(mut me: Guess, bits: u64) -> i32 {
+    let step = IMA_STEPS[me.way]
+    let far = (step >> 3) + (if bits & 4 != 0 { step } else { 0 }) + (if bits & 2 != 0 { step >> 1 } else { 0 }) + (if bits & 1 != 0 { step >> 2 } else { 0 })
+    me.last = std.num.clamp(if bits & 8 != 0 { me.last - far } else { me.last + far }, -32768, 32767)
+    me.way = std.num.clamp(me.way.to_i32() + IMA_TURNS[bits & 7], 0, 88).to_u64()
+    me.last
+}
+
+/// Numbers in blocks: each begins with where its channels stand, and half a byte follows for each further number.
+fn read_guessed(bytes: [u8], head: WaveHead) -> Vec<f32> fails { Error } {
+    let channels = head.channels
+    let begin: u64 = if head.kind == IMA { 4 } else { 7 }
+    if channels > 2 || head.block <= begin * channels { fail Error { message: BROKEN_SOUND } }
+    let numbers: Vec<f32> = []
+    let (at, end) = (head.from_, head.from_ + head.size)
+    let guesses = [Guess {}, Guess {}]
+    while at + begin * channels <= end {
+        let stop = std.num.min(at + head.block, end)
+        if head.kind == IMA {
+            for c in 0..channels { guesses[c] = Guess { last: signed_16(bytes, at + c * 4), way: bytes[at + c * 4 + 2].to_u64() } }
+            if guesses[0].way > 88 || guesses[1].way > 88 { break }
+            for c in 0..channels { numbers.push(guesses[c].last.to_f32() / 32768.0) }
+            at += channels * 4
+            while at + channels * 4 <= stop {
+                for i in 0..8u64 { for c in 0..channels {
+                    let byte = bytes[at + c * 4 + i / 2].to_u64()
+                    numbers.push(guesses[c].ima(if i % 2 == 0 { byte & 15 } else { byte >> 4 }).to_f32() / 32768.0)
+                } }
+                at += channels * 4
+            }
+        } else {
+            for c in 0..channels { guesses[c] = Guess { way: bytes[at + c].to_u64(), step: signed_16(bytes, at + channels + c * 2).to_i64(), last: signed_16(bytes, at + channels * 3 + c * 2), older: signed_16(bytes, at + channels * 5 + c * 2) } }
+            if guesses[0].way > 6 || guesses[1].way > 6 { break }
+            for c in 0..channels { numbers.push(guesses[c].older.to_f32() / 32768.0) }
+            for c in 0..channels { numbers.push(guesses[c].last.to_f32() / 32768.0) }
+            for byte in bytes[at + channels * 7..stop] {
+                numbers.push(guesses[0].microsoft(byte.to_u64() >> 4).to_f32() / 32768.0)
+                numbers.push(guesses[channels - 1].microsoft(byte.to_u64() & 15).to_f32() / 32768.0)
+            }
+        }
+        at = stop
+    }
+    numbers
+}
+
+fn signed_16(bytes: [u8], at: u64) -> i32 { little(bytes, at, 2).to_u16().to_i16().to_i32() }
+
+/// Reads what `read_wave` does not know. Only the first `most` channels stay.
+fn read_rare(bytes: [u8], most: u64) -> Wave fails { Error } {
+    let head = if is_aiff(bytes) { aiff_head(bytes)? } else { WaveHead.read(bytes)? }
+    let guessed = head.kind == MICROSOFT || head.kind == IMA
+    if (if guessed { head.size * 2 } else { head.size }) > MOST_NUMBERS { fail Error { message: TOO_LONG } }
+    let channels = std.num.min(head.channels, most)
+    let wave = Wave { rate: head.rate, channels, whole: head.channels }
+    if guessed { wave.numbers = read_guessed(bytes, head)? } else {
+        let width = if head.bits % 8 == 0 { head.bits / 8 } else { head.block / head.channels }
+        let good = match head.kind { PLAIN => width > 0 && width <= 8, FLOATS => width == 4 || width == 8, A_LAW | MU_LAW => width == 1, _ => false }
+        if !good { fail Error { message: RARE_KIND } }
+        for frame in 0..head.size / (width * head.channels) { for channel in 0..channels {
+            let raw = whole_number(bytes, head.from_ + (frame * head.channels + channel) * width, width, head.big)
+            wave.numbers.push(if head.kind == PLAIN && (width != 1 || head.signed) { ((raw << (64 - width * 8).to_u32()).to_i64().to_f64() / 9223372036854775808.0).to_f32() } else { WaveHead { kind: head.kind, bits: width * 8 }.number(raw) })
+        } }
+    }
+    if head.frames > 0 { wave.numbers.truncate(head.frames * channels) }
+    if wave.numbers.len() == 0 { fail Error { message: BROKEN_SOUND } }
+    wave
+}

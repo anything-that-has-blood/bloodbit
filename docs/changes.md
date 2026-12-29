@@ -244,6 +244,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - [A film of a game](film.md), and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - `tools/new.sh` takes the newest commit of `main`; `BLOODBIT_VERSION=0.1.0 sh tools/new.sh ../my-game` takes a release.
 - An example or a game can keep its files in folders of any name beside its code.
+- `tools/bit add` takes sounds in AIFF, and those and the rare kinds of WAV come in without another program.
 - In `tools/bit GAME "PART WORDS"` the whole line belongs to the package. A type with its own `impl std.Show` keeps its words.
 
 ### Repaired

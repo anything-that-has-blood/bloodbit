@@ -6,8 +6,6 @@ static Raw read_model(const fs::path& path, const Folder& folder) {
     const std::string kind = lower(path.extension().u8string());
     if (kind == ".gltf" || kind == ".glb" || kind == ".vrm") return read_gltf(path, folder);
     if (kind == ".fbx" || kind == ".obj") return read_fbx(path, folder);
-    if (kind == ".stl") return read_stl(path);
-    if (kind == ".ply") return read_ply(path);
     throw Failure("no reader for " + kind);
 }
 
@@ -45,11 +43,7 @@ void read_task(const std::string& task, const fs::path& from, const fs::path& to
         raw.pictures.push_back(read_picture(read_file(from), from.stem().u8string()));
         fit_picture(raw.pictures[0], most, true);
         write_raw(raw, to);
-    } else if (task == "light") {
-        write_file(to, write_light(read_picture(read_file(from), ""), most));
-    } else if (task == "sound") {
-        read_sound(from, to);
     } else {
-        read_font(from, to);
+        write_file(to, write_light(read_picture(read_file(from), ""), most));
     }
 }

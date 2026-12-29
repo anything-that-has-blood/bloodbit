@@ -110,7 +110,7 @@ We have no computer with Windows, so [Wine](https://www.winehq.org) stands in fo
 ## More of it in Blood
 
 The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
-and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL and NRI come from others.
+and NRI, and the profiler). The tools have 1,750 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL and NRI come from others.
 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
@@ -123,7 +123,8 @@ and it works on all four systems. In this order, because the first ones cost lit
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
    glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too.
-   FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. Rare and difficult
+   FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. The rare kinds of WAV (ADPCM, RIFX) and AIFF have too,
+   so `bloodbit-read` knows no sounds and fonts any more. Rare and difficult
    ones (FBX, Draco, meshopt, KTX2 of Basis, EXR) stay in `bloodbit-read`, which only they need. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
    DDS and ZIP files have, so a folder of pictures needs no other program: 452 DDS files of each kind and many sizes give exactly the same pixels, or the same fault. KTX2 without Basis has too. The C++ readers of both stay for textures in FBX files and in packed models.
    - Small step: EXR.

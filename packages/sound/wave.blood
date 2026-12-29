@@ -31,31 +31,39 @@ const EXTENSIBLE: u64 = 65534
 
 fn is_wave(bytes: [u8]) -> bool { bytes.len() >= 12 && little(bytes, 0, 4) == 0x46464952 && little(bytes, 8, 4) == 0x45564157 }
 
-/// What a WAV file says about its numbers, and where they are.
-@derive(Copy) struct WaveHead { kind: u64 = 0, bits: u64 = 0, channels: u64 = 0, rate: u32 = 0, from_: u64 = 0, size: u64 = 0 }
+/// The same with the highest byte of each number first.
+fn is_turned_wave(bytes: [u8]) -> bool { bytes.len() >= 12 && little(bytes, 0, 4) == 0x58464952 && little(bytes, 8, 4) == 0x45564157 }
+
+/// What a WAV file says about its numbers, and where they are. The rare kinds also have blocks of bytes, and `frames` when the file says how many moments it has.
+@derive(Copy) struct WaveHead { kind: u64 = 0, bits: u64 = 0, channels: u64 = 0, rate: u32 = 0, from_: u64 = 0, size: u64 = 0, block: u64 = 0, frames: u64 = 0, big: bool = false, signed: bool = false }
 
 fn WaveHead.known(head: WaveHead) -> bool {
+    if head.big { return false }
     match head.kind { PLAIN => head.bits == 8 || head.bits == 16 || head.bits == 24 || head.bits == 32, FLOATS => head.bits == 32 || head.bits == 64, A_LAW | MU_LAW => head.bits == 8, _ => false }
 }
 
 fn WaveHead.read(bytes: [u8]) -> WaveHead fails { Error } {
-    if !is_wave(bytes) { fail Error { message: "no WAV file" } }
-    let head = WaveHead {}
+    let big = is_turned_wave(bytes)
+    if !big && !is_wave(bytes) { fail Error { message: "no WAV file" } }
+    let head = WaveHead { big }
     let at: u64 = 12
     while at + 8 <= bytes.len() {
         let name = little(bytes, at, 4)
         let from_ = at + 8
-        let size = std.num.min(little(bytes, at + 4, 4), bytes.len() - from_)
+        let size = std.num.min(whole_number(bytes, at + 4, 4, big), bytes.len() - from_)
         if name == 0x20746d66 {
             if size < 16 { fail Error { message: "the head of the WAV file is cut off" } }
-            head.kind = little(bytes, from_, 2)
-            head.channels = little(bytes, from_ + 2, 2)
-            head.rate = little(bytes, from_ + 4, 4).to_u32()
-            head.bits = little(bytes, from_ + 14, 2)
-            if head.kind == EXTENSIBLE && size >= 26 { head.kind = little(bytes, from_ + 24, 2) }
+            head.kind = whole_number(bytes, from_, 2, big)
+            head.channels = whole_number(bytes, from_ + 2, 2, big)
+            head.rate = whole_number(bytes, from_ + 4, 4, big).to_u32()
+            head.block = whole_number(bytes, from_ + 12, 2, big)
+            head.bits = whole_number(bytes, from_ + 14, 2, big)
+            if head.kind == EXTENSIBLE && size >= 26 { head.kind = whole_number(bytes, from_ + 24, 2, big) }
         }
+        if name == 0x74636166 && size >= 4 { head.frames = whole_number(bytes, from_, 4, big) }
         if name == 0x61746164 {
             if head.channels == 0 || head.rate == 0 { fail Error { message: "the WAV file has no channels or no rate" } }
+            if head.kind != MICROSOFT && head.kind != IMA { head.frames = 0 }
             head.from_ = from_
             head.size = size
             return head
@@ -99,27 +107,31 @@ pub struct Repacked { bytes: Vec<u8>, rate: u32, channels: u32, dropped: u32 }
 
 const TOO_LONG: str = "this sound is too long"
 
-/// Turns a WAV, FLAC or MP3 file into Ogg Vorbis, with up to two channels. `.None` for AIFF and the rare kinds of WAV, which have no reader here.
-pub fn ogg_of_sound(bytes: [u8], quality: f32 = 5.0) -> Option<Repacked> fails { Error } {
-    let sign = if bytes.len() < 12 { 0 } else { std.bytes.load_u32_be(bytes, 0) }
-    if sign == 0x464f524d || sign == 0x52494658 { return .None }
-    let wave = if is_wave(bytes) {
-        let head = WaveHead.read(bytes)?
-        if !head.known() { return .None }
-        if head.size / head.bits * 8 > MOST_NUMBERS { fail Error { message: TOO_LONG } }
-        read_wave(bytes, 2)?
-    } else if is_flac(bytes) { read_flac(bytes, 2)? } else { read_mp3(bytes)? }
+/// The sound of a file of any kind that has a reader, but Ogg Vorbis.
+fn read_any(bytes: [u8], most: u64) -> Wave fails { Error } {
+    if is_flac(bytes) { return read_flac(bytes, most)? }
+    if is_aiff(bytes) || is_turned_wave(bytes) { return read_rare(bytes, most)? }
+    if !is_wave(bytes) { return read_mp3(bytes)? }
+    let head = WaveHead.read(bytes)?
+    if !head.known() { return read_rare(bytes, most)? }
+    if head.size / head.bits * 8 > MOST_NUMBERS { fail Error { message: TOO_LONG } }
+    read_wave(bytes, most)?
+}
+
+/// Turns a WAV, AIFF, FLAC or MP3 file into Ogg Vorbis, with up to two channels.
+pub fn ogg_of_sound(bytes: [u8], quality: f32 = 5.0) -> Repacked fails { Error } {
+    let wave = read_any(bytes, 2)?
     for i in 0..wave.numbers.len() {
         let number = wave.numbers[i]
         wave.numbers[i] = if number - number != 0.0 { 0.0 } else { std.f32.clamp(number, -1.0, 1.0) }
     }
     let channels = wave.channels.to_u32()
-    .Some(Repacked { bytes: vorbis_file(wave.numbers, wave.rate, channels, quality)?, rate: wave.rate, channels, dropped: (wave.whole - wave.channels).to_u32() })
+    Repacked { bytes: vorbis_file(wave.numbers, wave.rate, channels, quality)?, rate: wave.rate, channels, dropped: (wave.whole - wave.channels).to_u32() }
 }
 
-/// The numbers of a WAV, FLAC or MP3 file from -1 to 1, its channels in turns, then its rate and how many channels it has, for a tool that cuts sounds.
+/// The numbers of a WAV, AIFF, FLAC or MP3 file from -1 to 1, its channels in turns, then its rate and how many channels it has, for a tool that cuts sounds.
 pub fn numbers_of(bytes: [u8]) -> (Vec<f32>, u32, u32) fails { Error } {
-    let wave = if is_wave(bytes) { read_wave(bytes, 2)? } else if is_flac(bytes) { read_flac(bytes, 2)? } else { read_mp3(bytes)? }
+    let wave = read_any(bytes, 2)?
     (wave.numbers.clone(), wave.rate, wave.channels.to_u32())
 }
 

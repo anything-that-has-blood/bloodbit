@@ -128,17 +128,12 @@ void write_file(const std::filesystem::path& path, const Bytes& bytes);
 void write_raw(const Raw& raw, const std::filesystem::path& path);
 std::string lower(std::string text);
 
-bool known_picture(const Bytes& bytes);
 Picture read_picture(const Bytes& bytes, const std::string& name);
 Bytes write_light(const Picture& picture, uint32_t most);
 void fit_picture(Picture& picture, uint32_t most, bool light);
 
 Raw read_gltf(const std::filesystem::path& path, const Folder& folder);
 Raw read_fbx(const std::filesystem::path& path, const Folder& folder);
-Raw read_stl(const std::filesystem::path& path);
-Raw read_ply(const std::filesystem::path& path);
-void read_sound(const std::filesystem::path& from, const std::filesystem::path& to);
-void read_font(const std::filesystem::path& from, const std::filesystem::path& to);
 
-/// One task of the command: `model`, `picture`, `light`, `sound` or `font`.
+/// One task of the command: `model`, `picture` or `light`.
 void read_task(const std::string& task, const std::filesystem::path& from, const std::filesystem::path& to, uint32_t most, const std::filesystem::path& folder);
