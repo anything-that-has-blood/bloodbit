@@ -137,9 +137,11 @@ and it works on all four systems. In this order, because the first ones cost lit
    - **Draco**: about 19,000 lines of C++, with two ways to pack a mesh, seven guesses for the next number, and the forms of old versions. It is rare in files that a maker gets (Blender writes it only when asked), and all of it is needed before the first file comes in.
      It is the next one, if any: its text is public and glTF uses only a part of it.
    - **GIF and PSD**: small, but few games need them, and stb_image has to stay for the pictures in FBX files anyway.
-3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
-   whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
-   - Small step: the gamepads of `sdl.c` in Blood.
+3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions.
+   The profiler works inside of a signal, where Blood may not be allowed to run.
+   - Done: the gamepads (`packages/window/pads.blood`), with their seats, how they turn, shake and shine. A turn of a game with 18 events of a pad takes 4.6 microseconds (4.1 to 5.2 before, Xeon with 2.3 GHz), and the same movements give exactly the same turns.
+     Blood has no variables that outlive a call, so SDL keeps what must stay from one call to the next, as properties. That is good for a few numbers. The wheels, the pens and the glass of a phone keep more, so they wait until the window of the host carries such things itself.
+   - Small step: one table of NRI. Blood can call a pointer to a function (`@indirect` in `blood guide ffi`), so `nri.c` could shrink call by call.
 4. **Shaders written in Blood itself**: they need help from the language. Today they are GLSL, and the package `glsl` ([engine.md](engine.md#the-compiler-of-shaders)) compiles them.
 5. **Vulkan called from Blood, without NRI**: the largest step. It fits together with ray tracing and mesh shaders, which need more of Vulkan than now.
    - Small step: `cube` through it, beside NRI.

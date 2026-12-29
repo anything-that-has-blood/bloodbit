@@ -281,14 +281,6 @@ static void turn(uint32_t button, Happening like) {
     waiting[waiting_count++] = like;
 }
 
-enum { SEATS = 4 };
-static SDL_Gamepad* seats[SEATS];
-
-static int seat_of(SDL_JoystickID which) {
-    for (int i = 0; i < SEATS; i++) if (seats[i] && SDL_GetGamepadID(seats[i]) == which) return i;
-    return -1;
-}
-
 // Wheels, pedals, flight sticks and throttles: all that has axes and buttons and is no gamepad. Nobody opens them before the game asks.
 enum { GEARS = 8, AXES = 16, FIRST_OF_CROSS = 100 };
 typedef struct {
@@ -339,11 +331,7 @@ static int32_t take_gear(SDL_JoystickID which, Happening* to) {
     int free = 0;
     while (free < GEARS && gears[free].open) free++;
     if (free == GEARS || gear_of(which) >= 0 || !is_gear(which)) return 0;
-    for (int i = 0; i < SEATS; i++) {
-        if (!seats[i] || SDL_GetGamepadID(seats[i]) != which) continue;
-        SDL_CloseGamepad(seats[i]), seats[i] = NULL;
-        waiting[waiting_count++] = (Happening){.kind = SEAT, .key = i};
-    }
+    if (SDL_GetGamepadFromID(which)) SDL_PushEvent(&(SDL_Event){.gdevice = {.type = SDL_EVENT_GAMEPAD_REMOVED, .which = which}});
     SDL_Joystick* open = SDL_OpenJoystick(which);
     if (!open) return 0;
     gears[free] = (Gear){.open = open};
@@ -470,55 +458,6 @@ static bool happened_on_gear(const SDL_Event* event, Happening* made) {
     }
 }
 
-// How far a gamepad turned since the last turn of the game, in radians, to the right and up. No hand is still, so a very slow movement counts less.
-static bool spin_wanted;
-static float spun[SEATS][2];
-static uint64_t spun_at[SEATS];
-static const float STILL_HAND = 0.06f;
-
-static void spin_pads(bool yes) {
-    spin_wanted = yes;
-    memset(spun, 0, sizeof(spun)), memset(spun_at, 0, sizeof(spun_at));
-    for (int i = 0; i < SEATS; i++) if (seats[i]) SDL_SetGamepadSensorEnabled(seats[i], SDL_SENSOR_GYRO, yes);
-}
-
-static void spin_event(SDL_GamepadSensorEvent event) {
-    const int seat = seat_of(event.which);
-    if (seat < 0 || event.sensor != SDL_SENSOR_GYRO) return;
-    const uint64_t since = event.sensor_timestamp - spun_at[seat];
-    const float seconds = spun_at[seat] && event.sensor_timestamp > spun_at[seat] ? SDL_min((float)since / 1e9f, 0.05f) : 0;
-    const float speed = SDL_sqrtf(event.data[0] * event.data[0] + event.data[1] * event.data[1]);
-    const float much = seconds * SDL_min(speed / STILL_HAND, 1.0f);
-    spun_at[seat] = event.sensor_timestamp;
-    spun[seat][0] -= event.data[1] * much;
-    spun[seat][1] += event.data[0] * much;
-}
-
-static int32_t next_spin(Happening* to) {
-    for (int i = 0; spin_wanted && i < SEATS; i++) {
-        if (!spun[i][0] && !spun[i][1]) continue;
-        *to = (Happening){.kind = SPIN, .key = i, .x = spun[i][0], .y = spun[i][1]};
-        spun[i][0] = spun[i][1] = 0;
-        return 1;
-    }
-    return 0;
-}
-
-static int take_seat(SDL_JoystickID which) {
-    if (seat_of(which) >= 0 || (gear_wanted && is_gear(which))) return -1;
-    for (int i = 0; i < SEATS; i++) {
-        if (seats[i]) continue;
-        seats[i] = SDL_OpenGamepad(which);
-        if (seats[i] && spin_wanted) SDL_SetGamepadSensorEnabled(seats[i], SDL_SENSOR_GYRO, true);
-        return seats[i] ? i : -1;
-    }
-    return -1;
-}
-
-void window_light(uint32_t seat, uint32_t colour) {
-    if (seat < SEATS && seats[seat]) SDL_SetGamepadLED(seats[seat], colour >> 16 & 255, colour >> 8 & 255, colour & 255);
-}
-
 // A pen tells its place, its pressure and its tilt one after the other. They are one thing when the next place comes, or at the end of the turn.
 enum { PEN_DOWN = 1, PEN_ERASES = 2, PEN_PRESSES = 4, PEN_HERE = 8 };
 static struct {
@@ -624,7 +563,6 @@ static int32_t next_sense(Happening* to) {
 }
 
 uint32_t window_sense(uint32_t yes) {
-    spin_pads(yes);
     const SDL_SensorType kinds[] = {SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO};
     for (int i = 0; i < 2; i++) {
         SDL_CloseSensor(senses[i]);
@@ -641,43 +579,10 @@ uint32_t window_sense(uint32_t yes) {
 }
 #else
 uint32_t window_sense(uint32_t yes) {
-    spin_pads(yes);
+    (void)yes;
     return 0;
 }
 #endif
-
-static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
-    int seat = -1;
-    switch (event->type) {
-        case SDL_EVENT_GAMEPAD_ADDED:
-            made->kind = SEAT, made->pressed = 1, seat = take_seat(event->gdevice.which);
-            break;
-        case SDL_EVENT_GAMEPAD_REMOVED:
-            made->kind = SEAT, seat = seat_of(event->gdevice.which);
-            if (seat >= 0) SDL_CloseGamepad(seats[seat]), seats[seat] = NULL;
-            break;
-        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        case SDL_EVENT_GAMEPAD_BUTTON_UP:
-            made->kind = PAD, made->button = event->gbutton.button, made->pressed = event->gbutton.down, seat = seat_of(event->gbutton.which);
-            break;
-        case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
-            spin_event(event->gsensor);
-            return 0;
-        case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
-        case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
-        case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
-            if (event->gtouchpad.touchpad > 0) return 0;
-            made->kind = RUB, made->button = (uint32_t)event->gtouchpad.finger, made->pressed = event->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP;
-            made->x = event->gtouchpad.x, made->y = event->gtouchpad.y, seat = seat_of(event->gtouchpad.which);
-            break;
-        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            made->kind = STICK, made->button = event->gaxis.axis, seat = seat_of(event->gaxis.which);
-            made->x = part_of(event->gaxis.value);
-            break;
-    }
-    made->key = seat;
-    return seat >= 0;
-}
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 typedef struct {
@@ -801,11 +706,13 @@ uint32_t window_ask(uint32_t what, const uint8_t* name, uint64_t name_length, co
     return done;
 }
 
+/* Shakes the phone itself. `pads.blood` shakes a gamepad. */
 void window_rumble(uint32_t seat, float low, float high, float seconds) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    if (seat == 0 && !seats[0]) phone_shake(low, high, seconds);
+    if (seat == 0) phone_shake(low, high, seconds);
+#else
+    (void)seat, (void)low, (void)high, (void)seconds;
 #endif
-    if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
 }
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -844,7 +751,8 @@ void window_rest(double seconds) {
 #endif
 }
 
-int32_t window_next(Happening* to) {
+/* 1 for a thing that happened, 0 when there is none, and 2 for an event of a gamepad as SDL tells it, which `pads.blood` reads. */
+int32_t window_next(Happening* to, SDL_Event* pad) {
     for (;;) {
         if (waiting_count > 0) {
             *to = waiting[0];
@@ -885,9 +793,9 @@ int32_t window_next(Happening* to) {
         }
         SDL_Event event;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-        if (!SDL_PollEvent(&event)) return next_axis(to) || next_spin(to) || next_pen(to) || next_sense(to);
+        if (!SDL_PollEvent(&event)) return next_axis(to) || next_pen(to) || next_sense(to);
 #else
-        if (!SDL_PollEvent(&event)) return next_axis(to) || next_spin(to) || next_pen(to);
+        if (!SDL_PollEvent(&event)) return next_axis(to) || next_pen(to);
 #endif
         Happening made;
         memset(&made, 0, sizeof(made));
@@ -956,8 +864,13 @@ int32_t window_next(Happening* to) {
                 made.kind = AWAY;
                 break;
             default:
+                if (event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
+                    if (event.type == SDL_EVENT_GAMEPAD_ADDED && gear_wanted && is_gear(event.gdevice.which)) continue;
+                    *pad = event;
+                    return 2;
+                }
                 memset(&made, 0, sizeof(made));
-                if (!happened_on_pad(&event, &made) && !happened_on_gear(&event, &made)) continue;
+                if (!happened_on_gear(&event, &made)) continue;
                 *to = made;
                 return 1;
         }

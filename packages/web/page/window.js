@@ -613,7 +613,6 @@ export function windowCalls({ memory, canvas, files }) {
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),
         window_force() {},
-        window_light() {},
         window_listen(wanted) {
             ear?.end();
             ear = wanted ? openEar(wanted) : null;

@@ -44,24 +44,24 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_change` | Another size (0), the whole screen (1), a frame again (2), small (3), back (4), as large as the screen leaves room (5), over the whole screen without a frame (6). May do nothing |
 | `window_place` | Puts the window with its frame at a place of the desktop. May do nothing |
 | `window_desk` | How the window stands (`window.Stand`), 1 when it has the keys, its place and size, and four numbers for each screen: what it leaves free, that of the window first. Gives how many numbers it wrote, and may give 0 |
-| `window_next` | The next thing that happened, as one `Happening`; 0 when there is none. See the list below |
+| `window_next` | The next thing that happened, as one `Happening`; 0 when there is none. See the list below. 2 stands for an event of a gamepad as SDL has it, in the second place, which [`pads.blood`](../packages/window/pads.blood) reads; a system without SDL never gives it and tells of its pads in the list, as the web does |
 | `window_typed` | The letters of the last `TEXT` |
 | `window_write` | Shows (2), moves (1) or takes away (0) the keyboard on the screen, for a field at this place |
 | `window_capture` | Hides the pointer and keeps it. Its movements still come. May do nothing without a mouse |
 | `window_pointer` | The shape of the pointer: arrow, hand, text, move, cross. May do nothing |
 | `window_copy`, `window_paste` | The clipboard. May do nothing |
-| `window_rumble` | Shakes the pad of a seat: heavy motor, light motor, seconds |
+| `window_rumble` | Shakes the pad of a seat: heavy motor, light motor, seconds. With SDL only the phone itself, for a seat without a pad |
+| `SDL_GetGlobalProperties`, `SDL_GetGamepadProperties`, `SDL_GetPointerProperty`, `SDL_SetPointerProperty`, `SDL_GetNumberProperty`, `SDL_SetNumberProperty`, `SDL_GetFloatProperty`, `SDL_SetFloatProperty`, `SDL_GetGamepadFromID`, `SDL_OpenGamepad`, `SDL_CloseGamepad`, `SDL_SetGamepadSensorEnabled`, `SDL_RumbleGamepad`, `SDL_SetGamepadLED` | The gamepads through SDL (`pads.blood`): their seats, how they turn, shake and shine. A system without SDL has its own way there, as `.Wasm` does, and needs none of them |
 | `window_glass` | A stick and buttons on a screen that is touched. 0 where nobody touches |
-| `window_sense` | Starts and stops `TILT` and `SWING` of a phone, and `SPIN` of the pads. 0 without the sensors of a phone |
+| `window_sense` | Starts and stops `TILT` and `SWING` of a phone. 0 without its sensors |
 | `window_listen` | Opens the microphone with so many numbers a second, one channel. 0 closes it. 0 comes back without one |
 | `window_heard` | Copies what the microphone heard since the last call, at most as much as there is room, and says how many numbers. May do nothing |
-| `window_light` | The colour of the light of a pad: seat, 0xrrggbb. May do nothing |
 | `window_gear` | Starts and stops `GEAR`, `AXIS` and `KNOB`: steering wheels, pedals, flight sticks and throttles. 0 without them |
 | `window_force` | Pushes a wheel or a stick in this turn: six numbers, a push, a spring to the middle and a damper, each for the first axis and the second one. It must end by itself when the calls end. May do nothing |
 | `window_heat` | 0 to 6, the numbers of Android; from 3 on the system makes the game slower, and the engine paints less. May say 0 |
 | `window_pace` | How many pictures a second come, for a screen that can change its own number. May do nothing |
 | `window_rest` | Waits so many seconds, and ends at once when something happens |
-| `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks`, `SDL_SendJoystickVirtualSensorData`, `SDL_SetJoystickVirtualTouchpad`, `SDL_PushEvent`, `SDL_SetHint`, `SDL_malloc`, `SDL_memcpy` | Only for tests: gamepads, wheels and pens that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
+| `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks`, `SDL_SendJoystickVirtualSensorData`, `SDL_SetJoystickVirtualTouchpad`, `SDL_PushEvent`, `SDL_SetGamepadMapping`, `SDL_SetHint`, `SDL_malloc`, `SDL_memcpy` | Only for tests: gamepads, wheels and pens that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
 | `window_languages` | What the player reads, the best first: `de-DE en` |
 | `window_tell` | Words for a screen reader that stand nowhere. May do nothing |
 | `window_keyed` | The control that has the keys, for a screen reader: its number, words (1), a button (2), a check box with 0 or 1 (3), a slider from 0 to 100 (4) or a field (5), and its name. 0 when none has them. May do nothing |

@@ -1,0 +1,178 @@
+/// Gamepads through SDL: who sits where, their buttons, sticks and touchpads, how they turn, shake and shine.
+/// In a browser the page tells all that itself, and a touched screen acts as the pad of the first seat.
+namespace window
+
+const SEATS: u32 = 4
+const GYRO: u32 = 2
+const TURNS: u32 = 0x659
+const STILL_HAND: f32 = 0.06
+/// Whether the game asked how the pads turn, and whether one of them told it since the last turn.
+const ASKED: i64 = 1
+const TOLD: i64 = 2
+
+/// What SDL remembers for this file, because Blood has no place of its own between two calls: the pad of each seat, and with each pad its seat and how far it turned.
+const SEAT_PADS: [std.ffi.CStr; 4] = [c"bloodbit.pad.0", c"bloodbit.pad.1", c"bloodbit.pad.2", c"bloodbit.pad.3"]
+const SPINS: std.ffi.CStr = c"bloodbit.spins"
+const SEAT: std.ffi.CStr = c"bloodbit.seat"
+const TURNED: std.ffi.CStr = c"bloodbit.turned"
+const LIFTED: std.ffi.CStr = c"bloodbit.lifted"
+const FELT: std.ffi.CStr = c"bloodbit.felt"
+
+/// An event of SDL about a gamepad. `word` and what follows mean something else in each kind.
+@repr(C) @derive(Copy)
+struct PadEvent {
+    kind: u32 = 0
+    reserved: u32 = 0
+    time: u64 = 0
+    which: u32 = 0
+    word: u32 = 0
+    data: [f32; 3] = [0.0; 3]
+    more: u32 = 0
+    felt: u64 = 0
+    rest: [u64; 10] = [0; 10]
+}
+
+fn pad_of(seat: u32) -> u64 needs { Sdl } { if seat < SEATS { Sdl.held(Sdl.properties(), SEAT_PADS[seat], 0) } else { 0 } }
+
+/// The seat of a pad by its number in SDL.
+fn seat_of(which: u32) -> Option<u32> needs { Sdl } {
+    let pad = Sdl.pad(which)
+    let seat = if pad == 0 { 0 } else { Sdl.number(Sdl.pad_properties(pad), SEAT, 0) }
+    if seat == 0 { .None } else { .Some((seat - 1).to_u32()) }
+}
+
+fn sit(which: u32) -> Option<u32> needs { Sdl } {
+    if seat_of(which) is .Some(_) { return .None }
+    for seat in 0..SEATS {
+        if pad_of(seat) != 0 { continue }
+        let pad = Sdl.open_pad(which)
+        if pad == 0 { return .None }
+        let _ = Sdl.hold(Sdl.properties(), SEAT_PADS[seat], pad)
+        let _ = Sdl.keep_number(Sdl.pad_properties(pad), SEAT, seat.to_i64() + 1)
+        feel_turns(pad, Sdl.number(Sdl.properties(), SPINS, 0) != 0)
+        return .Some(seat)
+    }
+    .None
+}
+
+fn stand_up(which: u32) -> Option<u32> needs { Sdl } {
+    let seat = seat_of(which) ?? return .None
+    let pad = pad_of(seat)
+    let _ = Sdl.keep_number(Sdl.pad_properties(pad), SEAT, 0)
+    let _ = Sdl.hold(Sdl.properties(), SEAT_PADS[seat], 0)
+    Sdl.close_pad(pad)
+    .Some(seat)
+}
+
+/// Lets a pad tell how it turns, or not, from here on.
+fn feel_turns(pad: u64, yes: bool) needs { Sdl } {
+    let own = Sdl.pad_properties(pad)
+    let _ = Sdl.keep_real(own, TURNED, 0.0)
+    let _ = Sdl.keep_real(own, LIFTED, 0.0)
+    let _ = Sdl.keep_number(own, FELT, 0)
+    let _ = Sdl.pad_feels(pad, GYRO, yes)
+}
+
+fn feel_pads(yes: bool) needs { Sdl } {
+    let _ = Sdl.keep_number(Sdl.properties(), SPINS, if yes { ASKED } else { 0 })
+    for seat in 0..SEATS { let pad = pad_of(seat); if pad != 0 { feel_turns(pad, yes) } }
+}
+
+/// The pad whose turns come now. They come a thousand times in a second, so SDL gets only what they give together.
+struct Turning { which: u32 = 0, own: u32 = 0, felt: i64 = 0, x: f32 = 0.0, y: f32 = 0.0 }
+
+/// Adds how far a pad turned since it told it last, in radians. No hand is still, so a very slow movement counts less.
+fn Turning.add(mut me: Turning, event: PadEvent) needs { Sdl } {
+    if event.word != GYRO { return }
+    if me.which != event.which {
+        me.keep()
+        let pad = Sdl.pad(event.which)
+        if pad == 0 { return }
+        let own = Sdl.pad_properties(pad)
+        me = Turning { which: event.which, own, felt: Sdl.number(own, FELT, 0), x: Sdl.real(own, TURNED, 0.0), y: Sdl.real(own, LIFTED, 0.0) }
+    }
+    let now = event.felt.to_i64()
+    let seconds: f32 = if me.felt != 0 && now > me.felt { std.f32.min((now - me.felt).to_f32() / 1000000000.0, 0.05) } else { 0.0 }
+    let (lift, turn) = (event.data[0], event.data[1])
+    let much = seconds * std.f32.min(std.f32.sqrt(lift * lift + turn * turn) / STILL_HAND, 1.0)
+    me.felt = now
+    me.x -= turn * much
+    me.y += lift * much
+}
+
+fn Turning.keep(mut me: Turning) needs { Sdl } {
+    if me.which == 0 { return }
+    let _ = Sdl.keep_number(me.own, FELT, me.felt)
+    let _ = Sdl.keep_real(me.own, TURNED, me.x)
+    let _ = Sdl.keep_real(me.own, LIFTED, me.y)
+    if Sdl.number(Sdl.properties(), SPINS, 0) == ASKED { let _ = Sdl.keep_number(Sdl.properties(), SPINS, TOLD) }
+    me = Turning {}
+}
+
+/// How far a pad turned since the last turn of the game, one pad after the other.
+fn next_spin() -> Option<Event> needs { Sdl } {
+    if Sdl.number(Sdl.properties(), SPINS, 0) != TOLD { return .None }
+    for seat in 0..SEATS {
+        let pad = pad_of(seat)
+        if pad == 0 { continue }
+        let own = Sdl.pad_properties(pad)
+        let (x, y) = (Sdl.real(own, TURNED, 0.0), Sdl.real(own, LIFTED, 0.0))
+        if x == 0.0 && y == 0.0 { continue }
+        let _ = Sdl.keep_real(own, TURNED, 0.0)
+        let _ = Sdl.keep_real(own, LIFTED, 0.0)
+        return .Some(Event.Spin { seat, x, y })
+    }
+    let _ = Sdl.keep_number(Sdl.properties(), SPINS, ASKED)
+    .None
+}
+
+/// The next thing that a gamepad does, before anything else that the system tells, which goes into `one`. Its kind is 0 when there is nothing more.
+fn next_of_pads(mut one: Happening) -> Option<Event> needs { Sdl } {
+    let pad = PadEvent {}
+    let turning = Turning {}
+    let found: Option<Event> = .None
+    while found is .None {
+        if Sdl.next(mut one, mut pad) != 2 { break }
+        if pad.kind == TURNS { turning.add(pad) } else { found = told_by_pad(pad) }
+    }
+    turning.keep()
+    found
+}
+
+/// What an event of SDL about a pad means for the game, if anything.
+fn told_by_pad(event: PadEvent) -> Option<Event> needs { Sdl } {
+    match event.kind {
+        0x653 => { let seat = sit(event.which) ?? return .None; .Some(Event.Seat { seat, here: true }) }
+        0x654 => { let seat = stand_up(event.which) ?? return .None; .Some(Event.Seat { seat, here: false }) }
+        _ => {
+            let seat = seat_of(event.which) ?? return .None
+            let first = std.f32.to_bits(event.data[0])
+            match event.kind {
+                0x650 => .Some(Event.Stick { seat, axis: event.word & 255, value: part_of(first & 0xffff) }),
+                0x651 | 0x652 => .Some(Event.Pad { seat, button: event.word & 255, pressed: event.kind == 0x651 }),
+                0x656 | 0x657 | 0x658 => if event.word != 0 { .None } else { .Some(Event.Rub { seat, finger: first, x: event.data[1], y: event.data[2], down: event.kind != 0x658 }) },
+                _ => .None,
+            }
+        }
+    }
+}
+
+/// An axis from -1 to 1. SDL gives 16 bits, the upper half of which is below zero.
+fn part_of(bits: u32) -> f32 { if bits < 32768 { bits.to_f32() / 32767.0 } else { (bits.to_f32() - 65536.0) / 32768.0 } }
+
+fn strength(part: f32, most: f32) -> f32 { std.f32.max(std.f32.min(part, 1.0), 0.0) * most }
+
+/// Shakes a gamepad: the heavy motor and the light one, each from 0 to 1. A phone without one shakes itself.
+pub fn rumble(seat: u32, low: f32, high: f32, seconds: f32) needs { Sdl } {
+    if std.os.target() is .Wasm { Sdl.shake(seat, low, high, seconds) } else {
+        let pad = pad_of(seat)
+        if pad != 0 { let _ = Sdl.pad_shakes(pad, strength(low, 65535.0).to_u16(), strength(high, 65535.0).to_u16(), (std.f32.max(seconds, 0.0) * 1000.0).to_u32()) } else { Sdl.shake(seat, low, high, seconds) }
+    }
+}
+
+/// The light of a gamepad, as 0xrrggbb.
+pub fn light(seat: u32, colour: u32) needs { Sdl } {
+    if std.os.target() is .Wasm { return }
+    let pad = pad_of(seat)
+    if pad != 0 { let _ = Sdl.pad_shines(pad, (colour >> 16 & 255).to_u8(), (colour >> 8 & 255).to_u8(), (colour & 255).to_u8()) }
+}
