@@ -24,6 +24,9 @@ fn parts(mut me: Puck, mut app: bloodbit.App, mut call: bloodbit.Call) { call.pa
 - A window of your own asks `wire`, `code`, `seat`, `others`, `no` and calls `make()`, `join(code)`, `leave()`, `call_me(name)`, `invitation()`.
 - Names of other people are not among the [messages](messages.md) that a tape keeps, so no rule of the game may ask them. `lobby.name_of(seat)` is for what stands on the screen.
 
+**An invitation** in a page is a link: `Copy a link` gives the address of the page with the code behind `#join=`. Who opens it is in the room as soon as the server answers. A browser sends to no server what stands behind `#`, so the code is in no log.
+A program has no address, so there the button copies the code.
+
 A code has only consonants, so no word comes out by chance, and no letter looks like a number. `lobby.code_in(text)` finds it also in small letters and with gaps.
 
 ## The server
@@ -81,7 +84,7 @@ The program or the page round the game carries each line that begins with `lobby
 | Line | Who says it |
 | --- | --- |
 | `lobby none`, `lobby lost` | The program outside, to the game: there is no server, or it does not answer now. |
-| `lobby invited BCDFG` | The program outside: the player came with this code. |
+| `lobby invited BCDFG`, `lobby link https://...#join=` | The program outside: the player came with this code; the address before a code, for an invitation. |
 | `lobby hello KEY`, `lobby again KEY` | The program outside, to the server: who comes, and `again` after a broken connection. **The key is a secret of the player**, so the game never hears it. |
 | `lobby make puck-1 2`, `lobby join puck-1 BCDFG`, `lobby leave`, `lobby name Ada` | The game, to the server. |
 | `lobby open`, `lobby room BCDFG 1 2`, `lobby here 0 1`, `lobby away 0`, `lobby out` | The server: it hears you; your room, your seat and how many there are; who is there; whose connection broke; you are in no room. |

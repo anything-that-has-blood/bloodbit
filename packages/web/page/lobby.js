@@ -29,9 +29,20 @@ const ownKey = () => new Promise((done) => {
     }
 });
 
+// A link as an invitation: the code stands behind `#`, which a browser sends to no server. It is taken out of the address, so that a reload does not go back into a room that is over.
+const invited = (door) => {
+    const code = new URLSearchParams(location.hash.slice(1)).get("join") ?? "";
+    if (!/^[A-Za-z]{5}$/.test(code)) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    door.send(`lobby invited ${code}`);
+};
+
 export const open = async (door) => {
     const server = address();
     if (!server) return door.send("lobby none");
+    door.send(`lobby link ${location.origin}${location.pathname}${location.search.replace(/\s/g, "")}#join=`);
+    addEventListener("hashchange", () => invited(door));
+    invited(door);
     const key = await ownKey();
     const before = door.onmessage;
     let wire = null, wait = 500, hello = "hello", elsewhere = false;
