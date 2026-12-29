@@ -8,6 +8,8 @@ const SLOW: f32 = 0.05
 const CALM: f32 = 0.6
 /// `Space.step` pulls down in four parts, so between two steps a ride at rest has this part of one step of falling.
 const RESTS: f32 = 0.375
+/// How much of its radius a tyre without air loses.
+const SAGS: f32 = 0.22
 
 fn tan(angle: f32) -> f32 { geo.sin(angle) / geo.cos(angle) }
 /// The angle of a slope, exact enough for steering.
@@ -19,6 +21,7 @@ pub fn Rides.step(mut me: Rides, mut space: bump.Space, seconds: f32, ground: |g
     if seconds <= 0.0 { return }
     me.time += seconds
     me.note_hits(space)
+    if me.breaks { me.suffer(mut space, seconds) }
     for i in 0..me.all.len() {
         if me.all[i].gone || !space.alive(me.all[i].body) { continue }
         me.all[i].was = space.at(me.all[i].body)
@@ -63,6 +66,8 @@ fn Go.run(me: Go, mut ride: Ride, kind: Kind, grounds: Vec<Ground>, layers: u32,
     let count = me.stand(mut ride, kind, layers, mut space, steer, ground)
     if count == 0 { ride.air += me.seconds } else { ride.air = 0.0 }
     let motor = ride.pull(kind, me.seconds)
+    motor.force *= ride.harm.motor
+    if ride.harm.motor <= 0.0 && kind.form != .Copter { ride.turns = 0.0 }
     if kind.form == .Bike && ride.helps.grip && ride.wheels.len() == 2 {
         motor.force *= geo.clamp(ride.wheels[0].load / (kind.weight * GRAVITY * 0.15), 0.0, 1.0)
         motor.brake *= geo.clamp(ride.wheels[1].load / (kind.weight * GRAVITY * 0.15), 0.1, 1.0)
@@ -77,7 +82,7 @@ fn Go.run(me: Go, mut ride: Ride, kind: Kind, grounds: Vec<Ground>, layers: u32,
     if kind.rotor is .Some(rotor) { me.hover(mut ride, kind, rotor, mut space, count) }
     if kind.hull is .Some(hull) { me.float(mut ride, kind, hull, mut space) }
     me.note_upset(mut ride, kind, space)
-    let still = ride.wish.idle() && count == ride.wheels.len() && began.sub(space.gravity.scale(me.seconds * RESTS)).length() < SLOW && turned.length() < SLOW
+    let still = ride.wish.idle() && count == ride.wheels.count(|one| !one.gone) && began.sub(space.gravity.scale(me.seconds * RESTS)).length() < SLOW && turned.length() < SLOW
     ride.calm = if still { ride.calm + me.seconds } else { 0.0 }
     if ride.calm > CALM { space.rest(ride.body); for wheel in mut ride.wheels { wheel.spin = 0.0 } }
 }
@@ -90,7 +95,7 @@ fn Ride.steering(mut me: Ride, kind: Kind, grounds: Vec<Ground>, seconds: f32) -
 
 /// The grip of the ground that the front stands on.
 fn Ride.under(me: Ride, grounds: Vec<Ground>) -> f32 {
-    for wheel in me.wheels { if wheel.on && wheel.ground.to_u64() < grounds.len() { return grounds[wheel.ground.to_u64()].grip } }
+    for wheel in me.wheels { if wheel.on && wheel.ground.to_u64() < grounds.len() { return grounds[wheel.ground.to_u64()].grip * (1.0 - 0.1 * me.wheels.count(|one| one.flat).to_f32()) } }
     1.0
 }
 
@@ -111,17 +116,17 @@ fn Go.stand(me: Go, mut ride: Ride, kind: Kind, layers: u32, mut space: bump.Spa
     for i in 0..ride.wheels.len() {
         let wheel = ride.wheels[i]
         let (axle, rest) = (kind.axle[wheel.axle.to_u64()], rests[wheel.axle.to_u64()])
-        wheel.steer = steer * axle.steers
+        wheel.steer = steer * axle.steers + wheel.bent
         let above = axle.radius + kind.travel
         let from_ = me.world(geo.vec3(wheel.side * axle.wide * 0.5, above, -axle.at))
-        let hit = space.ray(from_, up.scale(-(above + rest.sinks)), layers: layers, but: ride.body)
+        let hit = space.ray(from_, up.scale(-(above + rest.sinks)), layers: if wheel.gone { 0 } else { layers & ~SCRAP_LAYER }, but: ride.body)
         let slope: f32 = 0.0
         wheel.on = false
         wheel.press = 0.0
         if hit is .Some(found) {
             if found.normal.dot(up) > 0.25 {
                 wheel.on = true
-                wheel.press = rest.sinks + above - found.distance
+                wheel.press = rest.sinks + above - found.distance - if wheel.flat { axle.radius * SAGS } else { 0.0 }
                 wheel.at = found.at
                 wheel.normal = found.normal
                 wheel.ground = ground(found.at)
@@ -229,7 +234,7 @@ fn Go.hold(me: Go, mut ride: Ride, kind: Kind, grounds: Vec<Ground>, mut space: 
         let turning = wheel.spin * axle.radius
         if pull.tracks { force = geo.clamp(((if wheel.side < 0.0 { pull.left } else { pull.right }) - turning) * kind.weight / ride.wheels.len().to_f32(), -force, force) }
         let ground = if wheel.ground.to_u64() < grounds.len() { grounds[wheel.ground.to_u64()] } else { Ground {} }
-        let brake = (pull.brake * if all > 0.0 { wheel.load / all } else { 1.0 / ride.wheels.len().to_f32() } + pull.holds * share + ground.drag * wheel.load) * me.seconds
+        let brake = (pull.brake * if all > 0.0 { wheel.load / all } else { 1.0 / ride.wheels.len().to_f32() } + pull.holds * share + (ground.drag + if wheel.flat { 0.09 } else { 0.0 }) * wheel.load) * me.seconds
         let held = axle.hand && ride.wish.hand > 0.1
         if held { brake += kind.weight * GRAVITY * ride.wish.hand * me.seconds; force = 0.0 }
         if !wheel.on {
@@ -243,7 +248,7 @@ fn Go.hold(me: Go, mut ride: Ride, kind: Kind, grounds: Vec<Ground>, mut space: 
         let side = way.cross(wheel.normal)
         let move_ = space.speed_at(ride.body, wheel.at).add(falls.sub(wheel.normal.scale(falls.dot(wheel.normal))))
         let (fast, across) = (move_.dot(way), move_.dot(side))
-        let most = std.f32.max(kind.grip * axle.grip * ground.grip * wheel.load * me.seconds, 0.0001)
+        let most = std.f32.max(kind.grip * axle.grip * ground.grip * if wheel.flat { 0.5 } else { 1.0 } * wheel.load * me.seconds, 0.0001)
         let part = 1.0 / count.to_f32()
         let slope = std.f32.abs(across) / (std.f32.abs(fast) + 0.4) / BEST_SLOPE
         let curve = if slope < 1.0 { slope * (2.0 - slope) } else { std.f32.max(kind.slide, 1.0 - (slope - 1.0) * 0.08) }
@@ -299,19 +304,27 @@ fn Go.help(me: Go, mut ride: Ride, kind: Kind, grounds: Vec<Ground>, mut space: 
     }
     let lies = up.y < 0.35 && space.speed(ride.body).length() < 1.0
     ride.lies = if lies { ride.lies + me.seconds } else { 0.0 }
-    if ride.helps.lands && ride.lies > 1.5 {
-        let level = geo.vec3(me.ahead().x, 0.0, me.ahead().z)
-        space.put(ride.body, me.place.add(geo.vec3(0.0, if up.y < 0.0 { 0.4 - kind.size.y * up.y * 0.2 } else { 0.4 }, 0.0)), geo.Quat.looking(if level.length() > 0.01 { level.normalized() } else { geo.Vec3.FORWARD }, geo.Vec3.UP))
-        space.set_speed(ride.body, geo.Vec3.ZERO, geo.Vec3.ZERO)
-        ride.lies = 0.0
-    }
+    if ride.helps.lands && ride.lies > 1.5 { me.stand_up(mut ride, kind, mut space) }
 }
 
-/// A bike leans as far as its bend asks. Without a rider it falls.
+fn Go.stand_up(me: Go, mut ride: Ride, kind: Kind, mut space: bump.Space) {
+    let up = me.up()
+    let level = geo.vec3(me.ahead().x, 0.0, me.ahead().z)
+    space.put(ride.body, me.place.add(geo.vec3(0.0, if up.y < 0.0 { 0.4 - kind.size.y * up.y * 0.2 } else { 0.4 }, 0.0)), geo.Quat.looking(if level.length() > 0.01 { level.normalized() } else { geo.Vec3.FORWARD }, geo.Vec3.UP))
+    space.set_speed(ride.body, geo.Vec3.ZERO, geo.Vec3.ZERO)
+    ride.lies = 0.0
+    ride.down = false
+}
+
+/// A bike leans as far as its bend asks. After a hit that lays it down it lies there until the help stands it up.
 fn Go.lean(me: Go, mut ride: Ride, kind: Kind, mut space: bump.Space, steer: f32) {
     let up = me.up()
     if up.y < 0.25 && ride.air < 0.5 { ride.down = true }
-    if ride.down { ride.lies += me.seconds; return }
+    if ride.down {
+        ride.lies = if space.speed(ride.body).length() < 1.0 { ride.lies + me.seconds } else { 0.0 }
+        if ride.helps.lands && ride.lies > 2.0 { me.stand_up(mut ride, kind, mut space) }
+        return
+    }
     ride.lies = 0.0
     let spin = space.spin(ride.body)
     let ahead = me.ahead()

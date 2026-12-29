@@ -1,0 +1,422 @@
+/// How a ride looks after hits: dents, pieces that swing and lie about, glass, smoke and fire.
+namespace rides
+
+/// Metres that the longest edge of a body may have, so that a dent has a form.
+const FINE: f32 = 0.17
+/// So many rides near the camera have dents of their own. The others take the battered form of their kind.
+const OWN: u32 = 12
+/// Faces that meet at less than this, in degrees, look round.
+const SOFT: f32 = 34.0
+/// How thick a piece is that hangs or lies about, in metres.
+const SHEET: f32 = 0.018
+/// How long a burning ride shows flames, in seconds.
+const FLAMES: f32 = 40.0
+
+const CRACKED: str = "shader_type spatial;
+render_mode blend_mix, cull_disabled;
+varying vec3 at;
+void vertex() { at = VERTEX; }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void fragment() {
+    vec2 p = vec2(at.z + at.x * 0.35, at.y + at.x * 0.2) * 9.0;
+    vec2 cell = floor(p);
+    vec2 inside = fract(p);
+    float first = 8.0;
+    float second = 8.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 near = vec2(float(i), float(j));
+            vec2 seed = near + vec2(hash(cell + near), hash(cell + near + vec2(17.0, 5.0))) - inside;
+            float far = dot(seed, seed);
+            if (far < first) { second = first; first = far; } else if (far < second) { second = far; }
+        }
+    }
+    float line = 1.0 - smoothstep(0.02, 0.09, sqrt(second) - sqrt(first));
+    ALBEDO = mix(vec3(0.09, 0.11, 0.13), vec3(0.86, 0.9, 0.92), line);
+    ROUGHNESS = mix(0.12, 0.7, line);
+    ALPHA = mix(0.62, 0.95, line);
+}"
+
+/// Names in `start` what the damage needs, for a game whose rides come only in `enter`: `rides.show_later(mut app.scene)`.
+pub fn show_later(mut scene: bloodbit.Scene) { scene.shader_later(CRACKED) }
+
+/// Where a place of the body is after all dents. What lies behind a dent is pressed together, as in a crumple zone.
+fn moved_by(dents: Vec<Dent>, start: geo.Vec3) -> geo.Vec3 {
+    let at = start
+    for dent in dents {
+        let off = at.sub(dent.at)
+        let along = off.dot(dent.way)
+        let beside = off.sub(dent.way.scale(along)).length() / dent.wide
+        if beside >= 1.0 || along < -dent.wide { continue }
+        let deep = dent.deep * (1.0 - geo.smooth_step(0.45, 1.0, beside))
+        if deep < 0.004 || along > deep * 3.0 { continue }
+        let push = if along < 0.0 { deep - along * (deep / dent.deep) } else { deep * (1.0 - along / (deep * 3.0)) }
+        let (x, y, z) = ((start.x * 7.0).to_i32(), (start.y * 9.0).to_i32(), (start.z * 7.0).to_i32())
+        let fold = geo.vec3(geo.chance_at(x, y, z, 1) - 0.5, geo.chance_at(x, y, z, 2) - 0.35, geo.chance_at(x, y, z, 3) - 0.5).scale(std.f32.min(deep * 0.4, 0.085))
+        at = at.add(dent.way.scale(push)).add(fold)
+    }
+    at
+}
+
+/// The same mesh with short edges. An edge is cut in its middle by its length alone, so two neighbours always fit together.
+fn finer(mesh: stage.Mesh, edge: f32) -> Fine {
+    let all: Vec<([geo.Vec3; 3], [u32; 3])> = []
+    let indices = mesh.indices
+    for i in 0..(mesh.full() / 3).to_u64() { let (a, b, c) = (indices[i * 3], indices[i * 3 + 1], indices[i * 3 + 2]); all.push(([mesh.place(a), mesh.place(b), mesh.place(c)], [mesh.light(a), mesh.light(b), mesh.light(c)])) }
+    for _ in 0..5 {
+        let next: Vec<([geo.Vec3; 3], [u32; 3])> = Vec.with_capacity(all.len() * 2)
+        let any = false
+        for (p, l) in all {
+            let long = [p[0].distance_to(p[1]) > edge, p[1].distance_to(p[2]) > edge, p[2].distance_to(p[0]) > edge]
+            let count: u32 = 0
+            for one in long { if one { count += 1 } }
+            if count == 0 { next.push((p, l)); continue }
+            any = true
+            let m = [p[0].lerp(p[1], 0.5), p[1].lerp(p[2], 0.5), p[2].lerp(p[0], 0.5)]
+            if count == 3 { for (q, r) in [([p[0], m[0], m[2]], [l[0], l[0], l[0]]), ([m[0], p[1], m[1]], [l[1], l[1], l[1]]), ([m[2], m[1], p[2]], [l[2], l[2], l[2]]), ([m[0], m[1], m[2]], [l[0], l[1], l[2]])] { next.push((q, r)) }; continue }
+            for k in 0..3u64 {
+                let (a, b, c) = (k, (k + 1) % 3, (k + 2) % 3)
+                if count == 1 && long[a] { next.push(([p[a], m[a], p[c]], [l[a], l[b], l[c]])); next.push(([m[a], p[b], p[c]], [l[a], l[b], l[c]])) }
+                if count == 2 && !long[c] { next.push(([p[b], m[b], m[a]], [l[b], l[b], l[b]])); next.push(([p[a], m[a], m[b]], [l[a], l[a], l[c]])); next.push(([p[a], m[b], p[c]], [l[a], l[c], l[c]])) }
+            }
+        }
+        all = next
+        if !any { break }
+    }
+    let made = Fine {}
+    let known: std.Map<geo.Vec3i, u32> = std.Map.new()
+    for (p, l) in all {
+        for k in 0..3u64 {
+            let key = p[k].scale(4000.0).round().whole()
+            let place = known.lookup(key) ?? made.places.len().to_u32()
+            if place.to_u64() == made.places.len() { made.places.push(p[k]); let _ = known.insert(key, place) }
+            made.of.push(place)
+            made.lights.push(l[k])
+        }
+    }
+    let at: Vec<Vec<u32>> = [[] for _ in made.places]
+    for i in 0..made.of.len() { at[made.of[i].to_u64()].push((i / 3).to_u32()) }
+    for one in at { made.starts.push(made.around.len().to_u32()); for triangle in one { made.around.push(triangle) } }
+    made.starts.push(made.around.len().to_u32())
+    made
+}
+
+/// A mesh that is ready for dents: each place once, the place and the light of each corner, and the triangles round each place.
+struct Fine { places: Vec<geo.Vec3> = [], of: Vec<u32> = [], lights: Vec<u32> = [], starts: Vec<u32> = [], around: Vec<u32> = [] }
+
+/// The piece with the dents of its ride in it. `hinge` is where its middle is on the ride.
+fn Fine.dented(me: Fine, dents: Vec<Dent>, hinge: geo.Vec3) -> stage.Mesh {
+    let places = [moved_by(dents, place.add(hinge)).sub(hinge) for place in me.places]
+    let wide: Vec<geo.Vec3> = Vec.with_capacity(me.of.len() / 3)
+    for i in 0..me.of.len() / 3 {
+        let (a, b, c) = (places[me.of[i * 3].to_u64()], places[me.of[i * 3 + 1].to_u64()], places[me.of[i * 3 + 2].to_u64()])
+        wide.push(c.sub(a).cross(b.sub(a)))
+    }
+    let flat = [one.normalized() for one in wide]
+    let least = geo.cos(SOFT * geo.TAU / 360.0)
+    let made = stage.Mesh {}
+    let last: Vec<u32> = Vec.filled(places.len(), NOBODY)
+    let before: Vec<(u32, geo.Vec3, u32)> = []
+    for i in 0..me.of.len() {
+        let (place, light, mine) = (me.of[i].to_u64(), me.lights[i], flat[i / 3])
+        let sum = geo.Vec3.ZERO
+        for k in me.starts[place]..me.starts[place + 1] { let other = me.around[k.to_u64()].to_u64(); if flat[other].dot(mine) >= least { sum = sum.add(wide[other]) } }
+        let normal = if sum.length_squared() > 0.0 { sum.normalized() } else { mine }
+        let corner = last[place]
+        while corner != NOBODY && (before[corner.to_u64()].2 != light || before[corner.to_u64()].1.dot(normal) < 0.9999) { corner = before[corner.to_u64()].0 }
+        if corner == NOBODY {
+            corner = made.corners()
+            made.push(places[place], normal, light, geo.Vec4.ZERO, geo.Vec4.ZERO)
+            before.push((last[place], normal, light))
+            last[place] = corner
+        }
+        made.indices.push(corner)
+    }
+    made
+}
+
+/// A sheet of metal has a second side: one sees it when the piece hangs or lies about.
+fn thick(mesh: stage.Mesh) -> stage.Mesh {
+    let made = mesh.clone()
+    let corners = mesh.corners()
+    for i in 0..corners { made.push(mesh.place(i).sub(mesh.normal(i).scale(SHEET)), mesh.normal(i).neg(), mesh.light(i), geo.Vec4.ZERO, geo.Vec4.ZERO) }
+    for i in 0..(mesh.full() / 3).to_u64() { made.triangle(corners + mesh.indices[i * 3], corners + mesh.indices[i * 3 + 2], corners + mesh.indices[i * 3 + 1]) }
+    made
+}
+
+/// Can the dent reach something in this room? Half a metre more, because other dents move the places too.
+fn Dent.touches(me: Dent, room: geo.Aabb) -> bool {
+    let off = me.at.sub(room.middle()).abs().sub(room.size.scale(0.5)).max(geo.Vec3.ZERO).length()
+    off < me.wide + std.f32.max(me.wide, me.deep * 3.0) * 0.5 + 0.5
+}
+
+/// The dents of the battered form: the front, a side and the rear.
+fn Kind.battered(me: Kind) -> Vec<Dent> {
+    let (half, high, long) = (me.size.x * 0.5, me.low + me.size.y * 0.3, me.size.z)
+    [Dent { at: geo.vec3(half * 0.4, high, -long * 0.5), way: geo.Vec3.BACK, deep: long * 0.09, wide: half * 1.7 }, Dent { at: geo.vec3(-half, high, long * 0.08), way: geo.Vec3.RIGHT, deep: half * 0.28, wide: half * 1.1 }, Dent { at: geo.vec3(0.0, high, long * 0.5), way: geo.Vec3.FORWARD, deep: long * 0.05, wide: half * 1.4 }]
+}
+
+/// What the picture of one ride knows of its harm.
+struct Wounds { turn: u32 = 0, own: Vec<Option<bloodbit.Geometry>> = [], dents: Vec<Dent> = [], battered: bool = false, states: Vec<State> = [], swings: Vec<(f32, f32)> = [], speed: geo.Vec3 = geo.Vec3.ZERO, burnt: bool = false, light: Option<bloodbit.Node> = Option.None, smoke: f32 = 0.0, flames: f32 = 0.0, heard: f32 = 0.0 }
+
+/// The clouds that all rides share.
+@derive(Copy) struct Fumes { steam: bloodbit.Node, soot: bloodbit.Node, flame: bloodbit.Node, burst: bloodbit.Node }
+
+struct Lying { body: bump.Body, node: bloodbit.Node }
+
+fn Wounds.state(me: Wounds, piece: u64) -> State { if piece < me.states.len() { me.states[piece] } else { State.Whole } }
+fn Wounds.free(mut me: Wounds, mut scene: bloodbit.Scene) { for one in me.own { if one is .Some(geometry) { scene.free_geometry(geometry) } }; me.own = []; me.dents = [] }
+
+/// Brings the picture of a ride to its harm: once for each change, and when a far ride comes near.
+fn Sight.wound(mut me: Sight, mut app: bloodbit.App, mut seen: Seen, mut stock: Stock, rides: Rides, number: u64, skins: Skins, near: bool, own: bool) {
+    let ride = rides.all[number]
+    let harm = ride.harm
+    let kind = rides.garage.ride.all[ride.kind.to_u64()]
+    let bent = !harm.dents.is_empty()
+    let changed = seen.wounds.turn != harm.turn
+    if !changed && (!bent || own == !seen.wounds.battered && own == !seen.wounds.own.is_empty()) { return }
+    seen.wounds.turn = harm.turn
+    let zones = kind.zones()
+    let old = seen.wounds.states.clone()
+    seen.wounds.states = []
+    for k in 0..stock.pieces.len() {
+        let piece = stock.pieces[k]
+        let state = State.Whole
+        for i in 0..zones.len() { if zones[i].name == piece.name && i < harm.parts.len() { state = harm.parts[i].state } }
+        let before = if k < old.len() { old[k] } else { State.Whole }
+        seen.wounds.states.push(state)
+        if state == before { continue }
+        app.scene.show(seen.pieces[k], piece.stays(state))
+        app.scene.set_material(seen.pieces[k], match piece.stuff { .Glass => if state == .Whole { skins.glass } else { skins.cracked }, .Lamp => if state == .Whole { skins.of(.Lamp, me.lamps) } else { skins.out }, .Tail => if state == .Whole { skins.tail } else { skins.out }, _ => skins.of(piece.stuff, me.lamps) })
+        if near && state.worse(before) && (piece.stuff == .Glass || piece.stuff == .Lamp || piece.stuff == .Tail) { me.shatter(mut app, seen, k, if state == .Gone { 26 } else { 5 }, if piece.stuff == .Tail { 0xc23a2a } else { 0xd8ecf2 }) }
+    }
+    for i in 0..ride.wheels.len() { app.scene.show(seen.wheels[i], !ride.wheels[i].gone) }
+    if near && changed { me.sound(mut app, mut seen, harm, old, rides.time, skins) }
+    if harm.blown != seen.wounds.burnt {
+        if harm.blown && near && me.fumes is .Some(fumes) { app.scene.move_to(fumes.burst, app.scene.world_position(seen.body).add(geo.vec3(0.0, 0.8, 0.0))); app.scene.burst(fumes.burst, 26); app.scene.move_to(fumes.soot, app.scene.world_position(seen.body).add(geo.vec3(0.0, 1.2, 0.0))); app.scene.burst(fumes.soot, 12) }
+        seen.wounds.burnt = harm.blown
+        for k in 0..stock.pieces.len() { app.scene.tint(seen.pieces[k], if harm.blown { 0x2a2523 } else { bloodbit.WHITE }) }
+        for node in seen.wheels { app.scene.tint(node, if harm.blown { 0x3a3432 } else { bloodbit.WHITE }) }
+    }
+    if !bent || !own { seen.wounds.free(mut app.scene) }
+    if !bent { for k in 0..stock.pieces.len() { app.scene.set_geometry(seen.pieces[k], stock.pieces[k].geometry) }; seen.wounds.battered = false; return }
+    if own {
+        let before = std.mem.replace(mut seen.wounds.dents, harm.dents.clone())
+        let fresh = [dent for dent in harm.dents if !before.contains(dent)]
+        for dent in before { if !harm.dents.contains(dent) { fresh.push(dent) } }
+        for k in 0..stock.pieces.len() {
+            if seen.wounds.own.len() <= k { seen.wounds.own.push(.None) }
+            if stock.pieces[k].turns() || !stock.pieces[k].stays(seen.wounds.states[k]) { continue }
+            let room = stock.pieces[k].mesh.room()
+            let around = geo.Aabb { at: room.at.add(stock.pieces[k].hinge), size: room.size }
+            let hangs = seen.wounds.states[k] == .Loose
+            let hung = k < old.len() && old[k] == .Loose
+            if hangs == hung && !fresh.any(|dent| dent.touches(around)) { if seen.wounds.battered { app.scene.set_geometry(seen.pieces[k], stock.pieces[k].geometry) }; continue }
+            let mesh = if hangs { thick(stock.bent(k, harm.dents)) } else { stock.bent(k, harm.dents) }
+            if seen.wounds.own[k] is .Some(geometry) { app.scene.reshape(geometry, move mesh) } else {
+                let geometry = app.scene.geometry(move mesh)
+                seen.wounds.own[k] = .Some(geometry)
+                app.scene.set_geometry(seen.pieces[k], geometry)
+            }
+        }
+        seen.wounds.battered = false
+        return
+    }
+    let deepest: f32 = 0.0
+    for dent in harm.dents { deepest = std.f32.max(deepest, dent.deep) }
+    seen.wounds.battered = true
+    for k in 0..stock.pieces.len() { app.scene.set_geometry(seen.pieces[k], if deepest > 0.12 && !stock.pieces[k].turns() { stock.worn(mut app.scene, k, kind) } else { stock.pieces[k].geometry }) }
+}
+
+/// A broken lamp leaves its dark hole, and all else that is gone leaves nothing.
+fn Made.stays(me: Made, state: State) -> bool { state != .Gone || me.stuff == .Lamp || me.stuff == .Tail }
+/// Blades and turrets keep their form, because they turn.
+fn Made.turns(me: Made) -> bool { me.name == "blades" || me.name == "blades rear" || me.name == "turret" }
+
+/// A piece with the dents in it, from a mesh with short edges that is made when the first ride of its kind needs it.
+fn Stock.bent(mut me: Stock, piece: u64, dents: Vec<Dent>) -> stage.Mesh {
+    while me.fines.len() < me.pieces.len() { me.fines.push(.None) }
+    if me.fines[piece] is .None { me.fines[piece] = .Some(finer(me.pieces[piece].mesh, FINE * me.large)) }
+    if me.fines[piece] is .Some(fine) { fine.dented(dents, me.pieces[piece].hinge) } else { stage.Mesh {} }
+}
+
+/// The battered form of a piece, which all far rides of the kind share.
+fn Stock.worn(mut me: Stock, mut scene: bloodbit.Scene, piece: u64, kind: Kind) -> bloodbit.Geometry {
+    while me.worns.len() < me.pieces.len() { me.worns.push(.None) }
+    if me.worns[piece] is .Some(geometry) { return geometry }
+    let geometry = scene.geometry(me.bent(piece, kind.battered()))
+    me.worns[piece] = .Some(geometry)
+    geometry
+}
+
+fn Sight.shatter(me: Sight, mut app: bloodbit.App, seen: Seen, piece: u64, count: u32, colour: u32) {
+    let bits = me.bits ?? return
+    let room = app.scene.room(seen.pieces[piece])
+    app.scene.set_particles(bits, bloodbit.Particles { colour, ..GLASS_BITS })
+    app.scene.move_to(bits, room.middle())
+    app.scene.burst(bits, count)
+}
+
+/// Pieces that hang swing on their hinges: the way the ride gets slower, faster or turns pulls them, and so does their weight.
+fn Seen.swing(mut me: Seen, mut scene: bloodbit.Scene, stock: Stock, kind: Kind, speed: geo.Vec3, turn: geo.Quat, seconds: f32) {
+    if seconds <= 0.0 { return }
+    let jerk = speed.sub(me.wounds.speed).over(std.f32.max(seconds, 0.008))
+    let pull = turn.inverse().apply(geo.vec3(0.0, -GRAVITY, 0.0).sub(jerk.scale(std.f32.min(60.0 / std.f32.max(jerk.length(), 0.01), 1.0))))
+    let wind = turn.inverse().apply(speed)
+    me.wounds.speed = speed
+    let zones: Vec<Zone> = []
+    for k in 0..me.wounds.states.len() {
+        if me.wounds.states[k] != .Loose { continue }
+        if zones.is_empty() { zones = kind.zones() }
+        while me.wounds.swings.len() <= k { me.wounds.swings.push((0.0, 0.0)) }
+        let piece = stock.pieces[k]
+        let middle = piece.hinge
+        for zone in zones { if zone.name == piece.name { middle = zone.at } }
+        let (angle, fast) = me.wounds.swings[k]
+        let (least, most) = piece.swings()
+        let arm = geo.Quat.turned(piece.axis, angle).apply(middle.sub(piece.hinge))
+        let blown = if piece.name == "bonnet" { geo.vec3(0.0, std.f32.max(-wind.z, 0.0) * 0.9, 0.0) } else { geo.vec3(0.0, 0.0, -wind.z * 0.25) }
+        let push = arm.cross(pull.add(blown)).dot(piece.axis) / std.f32.max(arm.length_squared(), 0.02)
+        fast += push * std.f32.min(seconds, 0.04)
+        fast *= std.f32.max(1.0 - 1.4 * seconds, 0.0)
+        angle += fast * std.f32.min(seconds, 0.04)
+        if angle < least { angle = least; fast = std.f32.max(-fast * 0.3, 0.0) }
+        if angle > most { angle = most; fast = std.f32.min(-fast * 0.3, 0.0) }
+        me.wounds.swings[k] = (angle, fast)
+        scene.set_turn(me.pieces[k], geo.Quat.turned(piece.axis, angle))
+    }
+}
+
+/// How far a piece that hangs can turn: a little at first, so that one sees it.
+fn Made.swings(me: Made) -> (f32, f32) {
+    match me.name {
+        "bonnet" => (0.08, 1.1)
+        "boot" => (-1.3, -0.12)
+        "door right" => (0.3, 1.2)
+        "door left" => (-1.2, -0.3)
+        "bumper front" | "bumper rear" => (-0.2, -0.04)
+        _ => (0.0, 0.0)
+    }
+}
+
+/// Smoke of a motor that suffers, and the flames of a ride that burns.
+fn Sight.fume(mut me: Sight, mut app: bloodbit.App, mut seen: Seen, ride: Ride, kind: Kind, place: geo.Place, turn: geo.Quat, number: u64) {
+    let harm = ride.harm
+    let at = place.add(turn.apply(kind.motor_at().add(geo.vec3(0.0, kind.size.y * 0.3, 0.0))))
+    let burns = harm.fire > 0.0 && harm.fire < FLAMES
+    let strong = if burns { std.f32.min(harm.fire * 0.4, 1.0) * std.f32.min((FLAMES - harm.fire) * 0.2, 1.0) } else { 0.0 }
+    let smokes = if harm.fire >= FLAMES { std.f32.max(1.0 - (harm.fire - FLAMES) / 30.0, 0.0) * 0.5 } else { std.f32.max(0.6 - harm.motor, 0.0) * 1.2 + strong * 0.6 }
+    let fumes = me.fumes ?? return
+    let tick = (app.time * 60.0).to_i32()
+    let one: i32 = 0
+    seen.wounds.smoke += smokes * 26.0 * app.seconds
+    while seen.wounds.smoke >= 1.0 {
+        seen.wounds.smoke -= 1.0
+        let cloud = if harm.motor < 0.25 { fumes.soot } else { fumes.steam }
+        app.scene.move_to(cloud, at)
+        app.scene.burst(cloud, 1)
+    }
+    let reach = if harm.blown { kind.size.scale(0.8) } else { kind.size.scale(0.32) }
+    let middle = if harm.blown { place.add(turn.apply(geo.vec3(0.0, kind.low + kind.size.y * 0.45, 0.0))) } else { at }
+    seen.wounds.flames += strong * if harm.blown { 90.0 } else { 45.0 } * app.seconds
+    while seen.wounds.flames >= 1.0 {
+        seen.wounds.flames -= 1.0
+        one += 1
+        let off = geo.vec3(geo.chance_at(tick, one, number.to_i32(), 23) - 0.5, 0.0, geo.chance_at(tick, one, number.to_i32(), 24) - 0.5).mul(reach)
+        app.scene.move_to(fumes.flame, middle.add(turn.apply(off)))
+        app.scene.burst(fumes.flame, 1)
+    }
+    if burns && seen.wounds.light is .None { seen.wounds.light = .Some(app.scene.lamp(at: .{ y: 1.6 }, parent: seen.body, colour: 0xff8a3a, energy: 0.0, reach: 9.0, shadow: false)) }
+    if seen.wounds.light is .Some(lamp) { app.scene.set_light(lamp, bloodbit.Light { colour: 0xff8a3a, energy: strong * (2.6 + 0.8 * std.f32.sin(app.time * 21.0) * std.f32.sin(app.time * 13.0)), reach: 9.0, shadow: false }) }
+}
+
+/// A crunch for a new hit, glass that breaks, and a blast.
+fn Sight.sound(me: Sight, mut app: bloodbit.App, mut seen: Seen, harm: Harm, old: Vec<State>, now: f32, skins: Skins) {
+    if !me.sounds { return }
+    let hardest: f32 = 0.0
+    let blast = false
+    for blow in harm.blows { if blow.time > seen.wounds.heard { hardest = std.f32.max(hardest, blow.speed); if blow.blast && harm.blown && !seen.wounds.burnt { blast = true } } }
+    seen.wounds.heard = now
+    let how = bloodbit.Playback { from: seen.body, near: 6.0, reach: 160.0 }
+    if blast { app.sounds.play(skins.boom, how); return }
+    if hardest > 0.0 { app.sounds.play(skins.crunch, bloodbit.Playback { volume: geo.clamp(hardest / 22.0, 0.15, 1.0), pitch: geo.clamp(1.25 - hardest * 0.018, 0.75, 1.2), ..how }) }
+    for k in 0..seen.wounds.states.len() { if seen.wounds.states[k] == .Gone && k < old.len() && old[k] != .Gone { app.sounds.play(skins.shards, bloodbit.Playback { volume: 0.5, ..how }); break } }
+}
+
+/// Metal that folds: a dull hit, and after it creaks that get less.
+fn crunch() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(35280)
+    let (low, mid): (f32, f32) = (0.0, 0.0)
+    for i in 0..35280u32 {
+        let time = i.to_f32() / 44100.0
+        let hiss = geo.chance_at(i.to_i32(), 0, 0, 31) * 2.0 - 1.0
+        low = geo.mix(low, hiss, 0.03)
+        mid = geo.mix(mid, hiss, 0.22)
+        let folds = 0.25 + 0.75 * geo.chance_at((time * 70.0).to_i32(), 1, 0, 32)
+        let rings = std.f32.sin(time * 1650.0) * 0.4 + std.f32.sin(time * 2730.0) * 0.3 + std.f32.sin(time * 4110.0) * 0.2
+        out.push(geo.clamp(low * 5.0 * std.f32.exp(-time * 16.0) + (mid * 1.3 + rings * 0.25) * folds * std.f32.exp(-time * 6.5), -1.0, 1.0))
+    }
+    out
+}
+
+/// Glass that falls to the ground: many small high tones, each a little later.
+fn shards() -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(39690, 0.0f32)
+    for k in 0..46i32 {
+        let start = (geo.chance_at(k, 0, 0, 33) * geo.chance_at(k, 1, 0, 33) * 28000.0).to_u64()
+        let tone = 2600.0 + geo.chance_at(k, 2, 0, 33) * 6200.0
+        let loud = 0.05 + geo.chance_at(k, 3, 0, 33) * 0.13
+        for i in 0..5200u64 { let time = i.to_f32() / 44100.0; out[start + i] += std.f32.sin(time * tone * geo.TAU) * std.f32.exp(-time * 42.0) * loud }
+    }
+    [geo.clamp(one, -1.0, 1.0) for one in out]
+}
+
+/// A blast: a crack, and a long low roll.
+fn boom() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(97020)
+    let (low, deep): (f32, f32) = (0.0, 0.0)
+    for i in 0..97020u32 {
+        let time = i.to_f32() / 44100.0
+        let hiss = geo.chance_at(i.to_i32(), 0, 0, 34) * 2.0 - 1.0
+        low = geo.mix(low, hiss, 0.05)
+        deep = geo.mix(deep, low, 0.03)
+        out.push(geo.clamp(hiss * std.f32.exp(-time * 30.0) * 0.8 + low * 5.0 * std.f32.exp(-time * 5.0) + deep * 16.0 * std.f32.exp(-time * 1.9) + std.f32.sin(time * 300.0 * std.f32.exp(-time * 2.0)) * std.f32.exp(-time * 4.0) * 0.6, -1.0, 1.0))
+    }
+    out
+}
+
+/// The pieces that lie about, where their bodies are.
+fn Sight.litter(mut me: Sight, mut app: bloodbit.App, rides: Rides, space: bump.Space, skins: Skins) {
+    for one in me.lying { if !rides.scraps.any(|scrap| scrap.body == one.body) { app.scene.remove(one.node) } }
+    me.lying.retain({ (one: Lying) -> bool => app.scene.alive(one.node) })
+    for scrap in rides.scraps {
+        let node: Option<bloodbit.Node> = Option.None
+        for one in me.lying { if one.body == scrap.body { node = .Some(one.node) } }
+        let there = node ?? me.lay_down(mut app, rides, scrap, skins)
+        app.scene.move_to(there, space.at(scrap.body))
+        app.scene.set_turn(there, space.turn(scrap.body))
+    }
+}
+
+fn Sight.lay_down(mut me: Sight, mut app: bloodbit.App, rides: Rides, scrap: Scrap, skins: Skins) -> bloodbit.Node {
+    let of = rides.all[scrap.ride].kind.to_u64()
+    let node = app.scene.group()
+    me.lying.push(Lying { body: scrap.body, node })
+    let kind = rides.garage.ride.all[rides.all[scrap.ride].kind.to_u64()]
+    let zone = kind.zones()[scrap.piece.to_u64()]
+    if me.stock[of] is .Some(stock) {
+        if zone.sort == .Wheel { let _ = app.scene.mesh(stock.wheels[rides.all[scrap.ride].wheels[zone.wheel.to_u64()].axle.to_u64()], parent: node, material: skins.trim) }
+        for piece in stock.pieces {
+            if piece.name != zone.name { continue }
+            let burnt = rides.all[scrap.ride].harm.blown
+            let _ = app.scene.add(thick(finer(piece.mesh, std.f32.INFINITY).dented(rides.all[scrap.ride].harm.dents, piece.hinge)), at: piece.hinge.sub(zone.at).place(), parent: node, material: skins.of(piece.stuff, false), colour: if burnt { 0x2a2523 } else if piece.stuff == .Paint { rides.all[scrap.ride].colour ?? kind.look.colour } else { bloodbit.WHITE })
+        }
+    }
+    node
+}
+
+const GLASS_BITS: bloodbit.Particles = bloodbit.Particles { rate: 0.0, life: 1.1, speed: 2.6, differ: 0.6, angle: 1.5, area: geo.Vec3 { x: 0.4, y: 0.15, z: 0.4 }, pull: geo.Vec3 { x: 0.0, y: -9.8, z: 0.0 }, size: 0.05, size_end: 0.045, alpha: 0.9, alpha_end: 0.7, spin: 8.0 }
+const STEAM: bloodbit.Particles = bloodbit.Particles { rate: 0.0, life: 2.2, speed: 1.5, differ: 0.4, angle: 0.35, pull: geo.Vec3 { x: 0.0, y: 0.7, z: 0.0 }, drag: 0.6, size: 0.35, size_end: 1.8, colour: 0xd9dde0, colour_end: 0xe8eaec, alpha: 0.3, spin: 0.4 }
+const SOOT: bloodbit.Particles = bloodbit.Particles { rate: 0.0, life: 3.6, speed: 2.2, differ: 0.4, angle: 0.35, pull: geo.Vec3 { x: 0.4, y: 1.0, z: 0.0 }, drag: 0.4, size: 0.5, size_end: 3.0, colour: 0x1c1a19, colour_end: 0x4a4644, alpha: 0.55, spin: 0.4 }
+const FLAME: bloodbit.Particles = bloodbit.Particles { rate: 0.0, life: 0.6, speed: 1.7, differ: 0.5, angle: 0.25, pull: geo.Vec3 { x: 0.0, y: 2.4, z: 0.0 }, size: 0.5, size_end: 0.1, stretch: 0.12, colour: 0xffc060, colour_end: 0xff3808, energy: 2.2, alpha: 0.6, add: true }
+const BURST: bloodbit.Particles = bloodbit.Particles { rate: 0.0, life: 0.6, speed: 9.0, differ: 0.6, angle: 1.5, drag: 3.0, size: 2.2, size_end: 3.4, colour: 0xffd080, colour_end: 0xff4a10, energy: 3.0, alpha: 0.7, add: true }

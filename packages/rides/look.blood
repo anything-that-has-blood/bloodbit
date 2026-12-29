@@ -6,8 +6,8 @@ const SLIDES: f32 = 1.6
 const STEP: f32 = 0.0166667
 
 /// One kind, built once for all rides of it.
-struct Stock { pieces: Vec<Made> = [], wheels: Vec<bloodbit.Geometry> = [], motor: Option<bloodbit.Sound> = Option.None }
-struct Made { name: str, stuff: Stuff, geometry: bloodbit.Geometry, hinge: geo.Vec3, axis: geo.Vec3 }
+struct Stock { pieces: Vec<Made> = [], large: f32 = 1.0, fines: Vec<Option<Fine>> = [], worns: Vec<Option<bloodbit.Geometry>> = [], wheels: Vec<bloodbit.Geometry> = [], motor: Option<bloodbit.Sound> = Option.None }
+struct Made { name: str, stuff: Stuff, mesh: stage.Mesh, geometry: bloodbit.Geometry, hinge: geo.Vec3, axis: geo.Vec3 }
 
 /// The nodes of one ride. `spots` lie on the ground under its wheels, and the marks follow them.
 struct Seen {
@@ -21,9 +21,12 @@ struct Seen {
     brakes: bool = false
     blades: f32 = 0.0
     dust: f32 = 0.0
+    wounds: Wounds = Wounds {}
+    /// Behind the stern of a boat, on the water, and the foam that it leaves.
+    wake: Option<(bloodbit.Node, bloodbit.Node, bool)> = Option.None
 }
 
-struct Skins { paint: bloodbit.Material, trim: bloodbit.Material, glass: bloodbit.Material, lamp: bloodbit.Material, lit: bloodbit.Material, tail: bloodbit.Material, brake: bloodbit.Material, plate: bloodbit.Stamp, arrow: bloodbit.Stamp, squeal: bloodbit.Sound, smoke: bloodbit.Node }
+struct Skins { paint: bloodbit.Material, trim: bloodbit.Material, glass: bloodbit.Material, lamp: bloodbit.Material, lit: bloodbit.Material, tail: bloodbit.Material, brake: bloodbit.Material, plate: bloodbit.Stamp, arrow: bloodbit.Stamp, squeal: bloodbit.Sound, crunch: bloodbit.Sound, shards: bloodbit.Sound, boom: bloodbit.Sound, smoke: bloodbit.Node, cracked: bloodbit.Material, out: bloodbit.Material }
 
 /// `sight: rides.Sight` in the game, and in each turn `me.sight.show(mut app, me.rides, me.space, me.beat.between())`.
 pub struct Sight {
@@ -38,6 +41,10 @@ pub struct Sight {
     skins: Option<Skins> = Option.None
     clouds: Vec<Option<bloodbit.Node>> = []
     sheet: bloodbit.Sheet = bloodbit.Sheet {}
+    lying: Vec<Lying> = []
+    /// Bits of glass, smoke and flames.
+    bits: Option<bloodbit.Node> = Option.None
+    fumes: Option<Fumes> = Option.None
     time: f32 = 0.0
 }
 
@@ -52,7 +59,7 @@ pub fn Sight.piece(me: Sight, rides: Rides, ride: u64, name: str) -> Option<bloo
     .None
 }
 
-fn skins_of(mut app: bloodbit.App) -> Skins {
+fn skins_of(mut app: bloodbit.App, breaks: bool) -> Skins {
     let arrow = stage.Mesh {}
     for side in [-1.0f32, 1.0] { let (tip, out, back, in_) = (geo.vec3(0.0, 0.0, -0.45), geo.vec3(side * 0.55, 0.0, 0.15), geo.vec3(side * 0.55, 0.0, 0.5), geo.vec3(0.0, 0.0, -0.1)); if side > 0.0 { arrow.quad(tip, out, back, in_) } else { arrow.quad(tip, in_, back, out) } }
     Skins {
@@ -65,7 +72,12 @@ fn skins_of(mut app: bloodbit.App) -> Skins {
         brake: app.scene.material(colour: 0xff3a28, emission: 0xff2a18, emission_energy: 2.5)
         plate: app.scene.stamp(stage.box(geo.vec3(1.0, 0.05, 0.13)), colour: 0x3c4037, roughness: 0.8)
         arrow: app.scene.stamp(move arrow, unlit: true, both_sides: true, alpha: 0.75)
+        cracked: if breaks { app.scene.shader(CRACKED) } else { bloodbit.Material.NONE }
+        out: app.scene.material(colour: 0x15171a, roughness: 0.6)
         squeal: app.sounds.make(squeal())
+        crunch: app.sounds.make(if breaks { crunch() } else { [0.0f32].to_vec() })
+        shards: app.sounds.make(if breaks { shards() } else { [0.0f32].to_vec() })
+        boom: app.sounds.make(if breaks { boom() } else { [0.0f32].to_vec() })
         smoke: app.scene.particles(rate: 0.0, life: 1.3, speed: 0.9, differ: 0.5, angle: 1.2, pull: geo.vec3(0.0, 0.5, 0.0), drag: 1.2, size: 0.45, size_end: 2.2, colour: 0xe4e6e8, colour_end: 0xf2f3f4, alpha: 0.34, near: 1.5)
     }
 }
@@ -73,12 +85,12 @@ fn skins_of(mut app: bloodbit.App) -> Skins {
 fn Skins.of(me: Skins, stuff: Stuff, lit: bool) -> bloodbit.Material { match stuff { .Paint => me.paint, .Trim => me.trim, .Glass => me.glass, .Lamp => if lit { me.lit } else { me.lamp }, .Tail => me.tail } }
 
 fn stock_of(mut app: bloodbit.App, kind: Kind, sounds: bool) -> Stock {
-    let stock = Stock {}
+    let stock = Stock { large: std.f32.max(kind.size.x / 1.7, 0.4) }
     if kind.look.model == "" {
         for piece in kind.body() {
             let mesh = stage.Mesh {}
             mesh.join(piece.mesh, geo.Transform { origin: piece.hinge.neg() })
-            stock.pieces.push(Made { name: piece.name.clone(), stuff: piece.stuff, geometry: app.scene.geometry(move mesh), hinge: piece.hinge, axis: piece.axis })
+            stock.pieces.push(Made { name: piece.name.clone(), stuff: piece.stuff, geometry: app.scene.geometry(mesh.clone()), mesh: move mesh, hinge: piece.hinge, axis: piece.axis })
         }
     }
     for axle in kind.axle { stock.wheels.push(app.scene.geometry(wheel_mesh(axle, kind.look.style))) }
@@ -88,22 +100,24 @@ fn stock_of(mut app: bloodbit.App, kind: Kind, sounds: bool) -> Stock {
 
 /// Shows all rides. `part` is how far the picture is between the last two steps.
 pub fn Sight.show(mut me: Sight, mut app: bloodbit.App, rides: Rides, space: bump.Space, part: f32 = 1.0) {
-    if me.skins is .None { me.skins = .Some(skins_of(mut app)) }
+    if me.skins is .None { me.skins = .Some(skins_of(mut app, rides.breaks)) }
     let skins = me.skins ?? return
     let steps = rides.time - me.time
     me.time = rides.time
     let eye = app.scene.world_position(app.scene.eye)
+    if rides.breaks && me.bits is .None { me.bits = .Some(app.scene.particles(GLASS_BITS)); me.fumes = .Some(Fumes { steam: app.scene.particles(STEAM), soot: app.scene.particles(SOOT), flame: app.scene.particles(FLAME), burst: app.scene.particles(BURST) }) }
+    let own: u32 = 0
     while me.stock.len() < rides.garage.ride.all.len() { me.stock.push(.None) }
     while me.seen.len() < rides.all.len() { me.seen.push(.None) }
     for i in 0..rides.all.len() {
         let ride = rides.all[i]
-        if ride.gone { if me.seen[i] is .Some(old) { old.leave(mut app); me.seen[i] = .None }; continue }
+        if ride.gone { if std.mem.replace(mut me.seen[i], .None) is .Some(old) { let left = old; left.leave(mut app) }; continue }
         let at = ride.kind.to_u64()
         if at >= rides.garage.ride.all.len() { continue }
         let kind = rides.garage.ride.all[at]
         if me.stock[at] is .None { me.stock[at] = .Some(stock_of(mut app, kind, me.sounds)) }
         let stock = std.mem.replace(mut me.stock[at], .None) ?? continue
-        let seen = std.mem.replace(mut me.seen[i], .None) ?? me.build(mut app, kind, stock, skins)
+        let seen = std.mem.replace(mut me.seen[i], .None) ?? me.build(mut app, kind, ride.colour ?? kind.look.colour, stock, skins)
         let (place, turn) = rides.between(space, i, part)
         app.scene.move_to(seen.body, place)
         app.scene.set_turn(seen.body, turn)
@@ -112,20 +126,29 @@ pub fn Sight.show(mut me: Sight, mut app: bloodbit.App, rides: Rides, space: bum
         seen.turn_blades(mut app.scene, ride, stock, app.seconds)
         if kind.form == .Tank { belts(mut me.sheet, skins.plate, ride, kind, place, turn) }
         let brakes = ride.wish.brake > 0.05 && ride.gear >= 0 || ride.gear < 0 && ride.wish.gas > 0.05
-        if brakes != seen.brakes { seen.brakes = brakes; for k in 0..stock.pieces.len() { if stock.pieces[k].stuff == .Tail { app.scene.set_material(seen.pieces[k], if brakes { skins.brake } else { skins.tail }) } } }
+        if brakes != seen.brakes { seen.brakes = brakes; for k in 0..stock.pieces.len() { if stock.pieces[k].stuff == .Tail && seen.wounds.state(k) == .Whole { app.scene.set_material(seen.pieces[k], if brakes { skins.brake } else { skins.tail }) } } }
+        if rides.breaks {
+            let near = away < me.near * if !seen.wounds.own.is_empty() { 1.15 } else { 1.0 }
+            let mine = near && own < OWN && !ride.harm.dents.is_empty()
+            if mine { own += 1 }
+            me.wound(mut app, mut seen, mut stock, rides, i, skins, near, mine)
+            seen.swing(mut app.scene, stock, kind, space.speed(ride.body), turn, app.seconds)
+            if near { me.fume(mut app, mut seen, ride, kind, place, turn, i) }
+        }
         if steps > 0.0 { me.trace(mut app, mut seen, rides, i, away, skins) }
         if me.sounds { seen.sing(mut app, ride, kind, stock, skins, away) }
         me.stock[at] = .Some(move stock)
         me.seen[i] = .Some(move seen)
     }
+    if rides.breaks { me.litter(mut app, rides, space, skins) }
     app.lay(mut me.sheet)
 }
 
-fn Sight.build(me: Sight, mut app: bloodbit.App, kind: Kind, stock: Stock, skins: Skins) -> Seen {
+fn Sight.build(me: Sight, mut app: bloodbit.App, kind: Kind, paint: u32, stock: Stock, skins: Skins) -> Seen {
     let body = app.scene.group()
     let seen = Seen { body }
     if kind.look.model != "" { let _ = app.model(kind.look.model, parent: body) }
-    for piece in stock.pieces { seen.pieces.push(app.scene.mesh(piece.geometry, at: piece.hinge.place(), parent: body, material: skins.of(piece.stuff, me.lamps), colour: if piece.stuff == .Paint { kind.look.colour } else { bloodbit.WHITE }, shadow: piece.stuff != .Glass)) }
+    for piece in stock.pieces { seen.pieces.push(app.scene.mesh(piece.geometry, at: piece.hinge.place(), parent: body, material: skins.of(piece.stuff, me.lamps), colour: if piece.stuff == .Paint { paint } else { bloodbit.WHITE }, shadow: piece.stuff != .Glass)) }
     for i in 0..kind.axle.len() {
         for _ in 0..if kind.axle[i].wide > 0.0 { 2u32 } else { 1 } {
             seen.wheels.push(app.scene.mesh(stock.wheels[i], parent: body, material: skins.trim))
@@ -135,9 +158,11 @@ fn Sight.build(me: Sight, mut app: bloodbit.App, kind: Kind, stock: Stock, skins
     seen
 }
 
-fn Seen.leave(me: Seen, mut app: bloodbit.App) {
+fn Seen.leave(mut me: Seen, mut app: bloodbit.App) {
+    me.wounds.free(mut app.scene)
     app.scene.remove(me.body)
     for spot in me.spots { app.scene.remove(spot) }
+    if me.wake is .Some(wake) { app.scene.remove(wake.0) }
     for voice in [me.motor, me.tyres] { if voice is .Some(one) { app.sounds.stop(one) } }
 }
 
@@ -186,6 +211,7 @@ fn Sight.trace(mut me: Sight, mut app: bloodbit.App, mut seen: Seen, rides: Ride
     let ride = rides.all[number]
     let kind = rides.garage.ride.all[ride.kind.to_u64()]
     let near = away < me.near
+    if kind.hull is .Some(_) && rides.water is .Some(level) { me.foam(mut app, mut seen, ride, kind, level, near, skins) }
     let flies: f32 = 0.0
     for i in 0..ride.wheels.len() {
         let wheel = ride.wheels[i]
@@ -213,6 +239,25 @@ fn Sight.trace(mut me: Sight, mut app: bloodbit.App, mut seen: Seen, rides: Ride
     }
     seen.dust = flies
 }
+
+/// The foam behind a boat: wide where the boat was some seconds ago.
+fn Sight.foam(me: Sight, mut app: bloodbit.App, mut seen: Seen, ride: Ride, kind: Kind, level: f64, near: bool, skins: Skins) {
+    let fast = std.f32.abs(ride.speed)
+    let draws = me.marks && near && fast > 1.5
+    let stern = ride.was.add(ride.faced.apply(geo.vec3(0.0, 0.0, kind.size.z * 0.46))).with_y(level + 0.03)
+    if seen.wake is .None && draws {
+        let spot = app.scene.group(at: stern)
+        seen.wake = .Some((spot, app.scene.trail(spot, foam(kind.size.x, false)), false))
+    }
+    let (spot, trail, drew) = seen.wake ?? return
+    app.scene.move_to(spot, stern)
+    let ahead = ride.faced.apply(geo.Vec3.FORWARD).with_y(0.0)
+    if ahead.length() > 0.1 { app.scene.set_turn(spot, geo.Quat.looking(ahead.normalized(), geo.Vec3.UP)) }
+    if draws != drew { app.scene.set_trail(trail, foam(kind.size.x, draws)); seen.wake = .Some((spot, trail, draws)) }
+    if me.dust && draws && geo.chance_at((app.time * 60.0).to_i32(), 7, 0, 25) < fast * 0.03 { app.scene.move_to(skins.smoke, stern); app.scene.burst(skins.smoke, 1) }
+}
+
+fn foam(broad: f32, draws: bool) -> bloodbit.Trail { bloodbit.Trail { at: geo.vec3(-broad * 0.42, 0.0, 0.0), tip: geo.vec3(broad * 0.42, 0.0, 0.0), life: 4.5, colour: 0xf4fafb, colour_end: 0xc8dfe6, alpha: 0.6, alpha_end: 0.0, narrows: 2.4, draws } }
 
 fn mark(broad: f32, draws: bool, soft: bool) -> bloodbit.Trail { bloodbit.Trail { at: geo.vec3(-broad * 0.45, 0.0, 0.0), tip: geo.vec3(broad * 0.45, 0.0, 0.0), life: 14.0, colour: if soft { 0x4a3a28 } else { 0x121214 }, colour_end: if soft { 0x4a3a28 } else { 0x121214 }, alpha: if soft { 0.3 } else { 0.55 }, alpha_end: 0.0, narrows: 1.0, draws } }
 
