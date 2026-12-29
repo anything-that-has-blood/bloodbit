@@ -6,6 +6,8 @@ import { partLength, takePart } from "./parts.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
+/** Turns without a picture come one after the other, for so long until the page gets a turn too. */
+const HURRY_MS = 14;
 const message = document.querySelector("#message");
 const say = (state, text = "") => {
     if (document.documentElement.dataset.state === "failed") return;
@@ -148,7 +150,9 @@ async function play() {
         const turn = () => {
             try {
                 let more = 1;
+                const begin = performance.now();
                 for (let i = 0; i < turns && more; i++, globalThis.turns++) more = exports.step(game);
+                for (; more === 2 && performance.now() - begin < HURRY_MS; globalThis.turns++) more = exports.step(game);
                 if (more) return requestAnimationFrame(turn);
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
