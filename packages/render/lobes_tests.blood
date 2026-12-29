@@ -1,0 +1,190 @@
+namespace render
+
+/// The three numbers of a lobe, and the way of its middle in the plane of the eye.
+@derive(Copy) struct Lobe { x: f64 = 1.0, y: f64 = 1.0, slant: f64 = 0.0, way_x: f64 = 0.0, way_z: f64 = 1.0, much: f64 = 1.0 }
+
+@derive(Copy) struct Ray3 { x: f64, y: f64, z: f64 }
+
+fn Ray3.dot(a: Ray3, b: Ray3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn Ray3.unit(a: Ray3) -> Ray3 { let far = std.f64.sqrt(std.f64.max(a.dot(a), 1e-30)); Ray3 { x: a.x / far, y: a.y / far, z: a.z / far } }
+
+/// The shine of `engine_mirrors` without its colour, times the cosine to the light, and how often a sample of its facets goes there.
+fn shine(eye: Ray3, light: Ray3, alpha: f64) -> (f64, f64) {
+    if light.z <= 0.0 { return (0.0, 0.0) }
+    let half = Ray3 { x: eye.x + light.x, y: eye.y + light.y, z: eye.z + light.z }.unit()
+    let a2 = alpha * alpha
+    let part = half.z * half.z * (a2 - 1.0) + 1.0
+    let d = a2 / (std.f64.PI * part * part)
+    let v = 0.5 / (light.z * std.f64.sqrt(a2 + (1.0 - a2) * eye.z * eye.z) + eye.z * std.f64.sqrt(a2 + (1.0 - a2) * light.z * light.z))
+    (d * v * light.z, d * half.z / std.f64.max(4.0 * eye.dot(half), 1e-9))
+}
+
+/// The lobe as a matrix that turns a cosine into it: its rows.
+fn Lobe.rows(me: Lobe) -> (Ray3, Ray3, Ray3) {
+    let (s, c) = (me.way_x, me.way_z)
+    (Ray3 { x: c * me.x, y: 0.0, z: c * me.slant + s }, Ray3 { x: 0.0, y: me.y, z: 0.0 }, Ray3 { x: -s * me.x, y: 0.0, z: -s * me.slant + c })
+}
+
+/// The part of the matrix back, with 1 in its middle: `x' = A x + B z`, `y' = y`, `z' = C x + D z`.
+fn Lobe.back(me: Lobe) -> (f64, f64, f64, f64) {
+    let (a, b, c) = me.rows()
+    let det = a.x * c.z - a.z * c.x
+    (c.z / det * b.y, -a.z / det * b.y, -c.x / det * b.y, a.x / det * b.y)
+}
+
+fn Lobe.at(me: Lobe, light: Ray3) -> f64 {
+    let (a, b, c, d) = me.back()
+    let to = Ray3 { x: a * light.x + b * light.z, y: light.y, z: c * light.x + d * light.z }
+    let far = std.f64.sqrt(to.dot(to))
+    std.f64.max(to.z / far, 0.0) / std.f64.PI * std.f64.abs(a * d - b * c) / (far * far * far) * me.much
+}
+
+const SIDES: u64 = 24
+
+fn facet(eye: Ray3, alpha: f64, u: f64, v: f64) -> Ray3 {
+    let high = 1.0 / std.f64.sqrt(1.0 + alpha * alpha * u / (1.0 - u))
+    let (wide, turn) = (std.f64.sqrt(std.f64.max(1.0 - high * high, 0.0)), 2.0 * std.f64.PI * v)
+    let half = Ray3 { x: wide * std.f64.cos(turn), y: wide * std.f64.sin(turn), z: high }
+    let twice = 2.0 * eye.dot(half)
+    Ray3 { x: twice * half.x - eye.x, y: twice * half.y - eye.y, z: twice * half.z - eye.z }
+}
+
+fn Lobe.apart(me: Lobe, eye: Ray3, alpha: f64) -> f64 {
+    let sum = 0.0f64
+    let (a, b, c) = me.rows()
+    for i in 0..SIDES { for k in 0..SIDES {
+        let (u, v) = ((i.to_f64() + 0.5) / SIDES.to_f64(), (k.to_f64() + 0.5) / SIDES.to_f64())
+        let (wide, turn) = (std.f64.sqrt(u), 2.0 * std.f64.PI * v)
+        let round = Ray3 { x: wide * std.f64.cos(turn), y: wide * std.f64.sin(turn), z: std.f64.sqrt(1.0 - u) }
+        for light in [Ray3 { x: a.dot(round), y: b.dot(round), z: c.dot(round) }.unit(), facet(eye, alpha, u, v)] {
+            let (wanted, often) = shine(eye, light, alpha)
+            let here = me.at(light)
+            let off = std.f64.abs(wanted - here)
+            let count = often + here / me.much
+            if count > 0.0 { sum += off * off * off / count }
+        }
+    } }
+    sum
+}
+
+@derive(Copy) struct Task { eye: Ray3, alpha: f64, base: Lobe, straight: bool }
+
+fn Task.lobe(me: Task, at: [f64; 3]) -> Lobe { Lobe { x: std.f64.max(at[0], 1e-5), y: std.f64.max(if me.straight { at[0] } else { at[1] }, 1e-5), slant: if me.straight { 0.0 } else { at[2] }, ..me.base } }
+
+fn Task.apart(me: Task, at: [f64; 3]) -> f64 { me.lobe(at).apart(me.eye, me.alpha) }
+
+fn Task.along(me: Task, middle: [f64; 3], end: [f64; 3], much: f64) -> ([f64; 3], f64) {
+    let at = [0.0f64, 0.0, 0.0]
+    for k in 0..3u64 { at[k] = middle[k] + much * (end[k] - middle[k]) }
+    (at, me.apart(at))
+}
+
+/// The best lobe for a shine, from one that is near it, with the simplex of Nelder and Mead.
+fn fitted(rough: f64, cosine: f64, first: Lobe) -> Lobe {
+    let alpha = std.f64.max(rough * rough, 0.002)
+    let eye = Ray3 { x: std.f64.sqrt(1.0 - cosine * cosine), y: 0.0, z: cosine }
+    let (much, x, z) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..64u64 { for k in 0..64u64 {
+        let light = facet(eye, alpha, (i.to_f64() + 0.5) / 64.0, (k.to_f64() + 0.5) / 64.0)
+        let (here, often) = shine(eye, light, alpha)
+        if often <= 0.0 { continue }
+        let part = here / often / 4096.0
+        much += part; x += part * light.x; z += part * light.z
+    } }
+    let far = std.f64.sqrt(x * x + z * z)
+    let straight = cosine > 0.9999
+    let base = Lobe { way_x: if straight { 0.0 } else { x / far }, way_z: if straight { 1.0 } else { z / far }, much, ..first }
+    let task = Task { eye, alpha, base, straight }
+    let begin = [first.x, first.y, if straight { 0.0 } else { first.slant }]
+    let points: Vec<([f64; 3], f64)> = [(begin, task.apart(begin))]
+    for i in 0..3u64 { let one = begin; one[i] += if i == 2 { 0.05 } else { 0.1 * begin[i] }; points.push((one, task.apart(one))) }
+    for _ in 0..90 {
+        points.sort_by(|a, b| if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal })
+        let middle = [0.0f64, 0.0, 0.0]
+        for i in 0..3u64 { for k in 0..3u64 { middle[k] += points[i].0[k] / 3.0 } }
+        let over = task.along(middle, points[3].0, -1.0)
+        if over.1 < points[0].1 { let more = task.along(middle, points[3].0, -2.0); points[3] = if more.1 < over.1 { more } else { over }; continue }
+        if over.1 < points[2].1 { points[3] = over; continue }
+        let less = task.along(middle, points[3].0, 0.5)
+        if less.1 < points[3].1 { points[3] = less; continue }
+        for i in 1..4u64 { let at = [0.0f64, 0.0, 0.0]; for k in 0..3u64 { at[k] = points[0].0[k] + 0.5 * (points[i].0[k] - points[0].0[k]) }; points[i] = (at, task.apart(at)) }
+    }
+    points.sort_by(|a, b| if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal })
+    task.lobe(points[0].0)
+}
+
+fn cosine_of(column: u64) -> f64 { let part = column.to_f64() / (LOBE_SIDE - 1).to_f64(); std.f64.max(1.0 - part * part, 0.02) }
+
+test "the table of lobes is what the fit gives" {
+    let first = Lobe {}
+    for row in [15u64, 14, 13, 12, 11] {
+        let lobe = first
+        for column in 0..LOBE_SIDE {
+            lobe = fitted(row.to_f64() / (LOBE_SIDE - 1).to_f64(), cosine_of(column), lobe)
+            if column == 0 { first = lobe }
+            let (a, b, c, d) = lobe.back()
+            let at = (row * LOBE_SIDE + column) * 4
+            for (i, one) in [(0u64, a), (1, b), (2, c), (3, d)] { assert std.f64.abs(LOBES[at + i].to_f64() - one) < 0.002 }
+        }
+    }
+}
+
+/// The light that a place at the origin sends to the eye from a panel, counted from 14,400 small parts of it.
+fn counted(lamp: stage.Lamp, eye: geo.Vec3, rough: f64) -> (f64, f64) {
+    let (matt, mirrored) = (0.0f64, 0.0f64)
+    let up = lamp.way.neg().cross(lamp.side)
+    let seen = eye.normalized()
+    let light = lamp.energy.to_f64() * std.f64.PI / 14400.0
+    for i in 0..120 { for k in 0..120 {
+        let at = lamp.at.add(lamp.side.scale(((i.to_f32() + 0.5) / 120.0 - 0.5) * lamp.across)).add(up.scale(((k.to_f32() + 0.5) / 120.0 - 0.5) * lamp.tall))
+        let (far, way) = (at.length(), at.normalized())
+        if way.y <= 0.0 { continue }
+        let part = light * std.f32.max(-way.dot(lamp.way), 0.0).to_f64() / (far * far).to_f64()
+        matt += part * way.y.to_f64() / std.f64.PI
+        let turned = Ray3 { x: way.x.to_f64(), y: way.z.to_f64(), z: way.y.to_f64() }
+        mirrored += part * shine(Ray3 { x: seen.x.to_f64(), y: seen.z.to_f64(), z: seen.y.to_f64() }, turned, rough * rough).0
+    } }
+    (matt, mirrored)
+}
+
+fn a_panel_shines_as_counted(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks, std.sys.Stdio } fails { gpu.Error } {
+    scene.tone = .Clip
+    scene.background = geo.Colour.BLACK
+    scene.sun.energy = 0.0
+    scene.ambient_energy = 0.0
+    scene.many_lamps = true
+    let floor = scene.still(stage.box(geo.vec3(40.0, 0.001, 40.0)), scene.material(scene.look("shader_type spatial;\nuniform float metal;\nuniform float rough;\nvoid fragment() { ALBEDO = vec3(1.0); ROUGHNESS = rough; SPECULAR = 0.0; METALLIC = metal; }\n")))
+    let material = scene.things[floor.to_u64()].material
+    let eye = geo.vec3(0.0, 2.0, 3.0)
+    scene.camera.place = geo.placed(eye, geo.Quat.looking(eye.neg(), geo.Vec3.UP), geo.Vec3.ONE)
+    let base = stage.Lamp { kind: .Panel, reach: 1000.0, energy: 2.0, at: geo.vec3(0.0, 2.0, -3.0), way: geo.vec3(0.0, -0.4, 1.0).normalized(), side: geo.Vec3.RIGHT, across: 3.0, tall: 1.0 }
+    let steep = geo.vec3(-1.0, 0.0, 0.2).normalized()
+    let lamps = [base, stage.Lamp { at: geo.vec3(2.0, 0.4, -0.5), way: steep, side: geo.Vec3.UP, across: 2.0, tall: 2.5, energy: 3.0, ..base }, stage.Lamp { at: geo.vec3(0.3, 2.0, 0.2), way: geo.Vec3.DOWN, across: 0.5, tall: 0.5, ..base }]
+    for lamp in lamps {
+        scene.lamps = [lamp]
+        for (metal, rough) in [(0.0f32, 1.0f32), (1.0, 1.0), (1.0, 0.6), (1.0, 0.35)] {
+            scene.set(material, "metal", [metal])
+            scene.set(material, "rough", [rough])
+            let (matt, mirrored) = counted(lamp, eye, rough.to_f64())
+            let wanted = std.f64.min(if metal > 0.5 { mirrored } else { matt }, 1.0)
+            let lit = renderer.look_at_two(mut scene)?.0
+            let seen = geo.Colour { r: lit[0].to_f32() / 255.0, g: 0.0, b: 0.0 }.to_linear().r.to_f64()
+            if std.f64.abs(seen - wanted) > 0.012 + 0.16 * wanted { std.sys.Stdio.eprintln("metal $metal, rough $rough: $seen, counted $wanted"); assert false }
+        }
+    }
+    // A thin tube far away is as bright as a point.
+    scene.set(material, "metal", [0.0])
+    scene.set(material, "rough", [1.0])
+    scene.lamps = [stage.Lamp { kind: .Tube, at: geo.vec3(0.0, 6.0, 0.0), way: geo.Vec3.RIGHT, across: 0.6, tall: 0.04, energy: 14.0, reach: 1000.0 }]
+    let tube = renderer.look_at_two(mut scene)?.0
+    scene.lamps = [stage.Lamp { at: geo.vec3(0.0, 6.0, 0.0), energy: 14.0, reach: 1000.0 }]
+    assert alike(renderer.look_at_two(mut scene)?.0, tube) && tube[0] > 100
+}
+
+test "a panel and a tube on the card" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("panel")?
+        let old = stage.Stage {}
+        a_panel_shines_as_counted(mut renderer, mut a_stage(mut old))?
+    }
+}

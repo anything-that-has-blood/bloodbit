@@ -257,6 +257,14 @@ float engine_lamp_at(vec2 at, vec2 low, vec2 high, float depth) {
     return engine_compared(engine_lamp_map, clamp(at, low, high), depth);
 }
 
+#ifdef HYBRID
+// What the lamps with a shadow give before anything stands in their way. Rays take away what does not arrive, see `queries.glsl`.
+vec3 engine_lamps_open = vec3(0.0);
+#define ENGINE_LAMP_MAPS (engine_around_at.w < 0.0)
+#else
+#define ENGINE_LAMP_MAPS true
+#endif
+
 // 1 where a lamp shines, 0 where something stands before it.
 float engine_lamplight(int first, float metres, vec3 lamp, vec3 place, vec3 normal, float away, bool all_ways) {
     vec3 world = (INV_VIEW_MATRIX * vec4(place + normal * max(away * metres * 2.0, 0.004), 1.0)).xyz;
@@ -398,20 +406,147 @@ void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
         }
         if (ATTENUATION <= 0.0) return;
 #ifdef MANY_LAMPS
-        if (more.y >= 0.0) ATTENUATION *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0);
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0);
 #else
-        if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
 #endif
     }
     engine_shine();
 }
 
-void engine_lamp(int number) { engine_lamp_of(engine_lamps[number * 4], engine_lamps[number * 4 + 1], engine_lamps[number * 4 + 2], engine_lamps[number * 4 + 3]); }
+void engine_lamp(int number) {
+#ifdef HYBRID
+    vec3 before = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
+#endif
+    engine_lamp_of(engine_lamps[number * 4], engine_lamps[number * 4 + 1], engine_lamps[number * 4 + 2], engine_lamps[number * 4 + 3]);
+#ifdef HYBRID
+    if (engine_lamps[number * 4 + 3].y != -1.0) engine_lamps_open += ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before;
+#endif
+}
 
 #ifdef MANY_LAMPS
+// What one side of a surface gives to the matt light, when the corners are seen from the lit place. After Eric Heitz and Stephen Hill, "Real-Time Area Lighting: a Journey from Research to Production" (2016).
+float engine_side(vec3 a, vec3 b) {
+    float x = dot(a, b);
+    float y = abs(x);
+    float v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+    return (a.x * b.y - a.y * b.x) * (x > 0.0 ? v : 0.5 * inversesqrt(max(1.0 - x * x, 0.0000001)) - v);
+}
+
+// The part of all light that comes from the surface with these corners, weighed with the cosine. What is below the horizon does not count.
+float engine_surface(vec3 corners[4]) {
+    vec3 begin = vec3(1.0, 0.0, 0.0), end = begin;
+    float sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec3 a = corners[i], b = corners[(i + 1) & 3];
+        if (a.z <= 0.0 && b.z <= 0.0) continue;
+        if (a.z <= 0.0) { a = mix(a, b, a.z / (a.z - b.z)); a.z = 0.0; begin = normalize(a); }
+        else if (b.z <= 0.0) { b = mix(a, b, a.z / (a.z - b.z)); b.z = 0.0; end = normalize(b); }
+        sum += engine_side(normalize(a), normalize(b));
+    }
+    return max(sum + engine_side(end, begin), 0.0);
+}
+
+// The shine of a surface: a table says how to turn the shine of this roughness into a plain cosine.
+float engine_surface_shine(vec3 corners[4], vec3 normal, float roughness) {
+    float cosine = clamp(dot(normal, VIEW), 0.0, 1.0);
+    vec2 grid = vec2(sqrt(1.0 - cosine), clamp(roughness, engine_around_at.w < 0.0 ? 0.39 : 0.045, 1.0)) * 15.0;
+    ivec2 cell = min(ivec2(grid), ivec2(14));
+    vec2 f = grid - vec2(cell);
+    int at = 2 + 16 * cell.y + cell.x;
+    vec4 lobe = mix(mix(uintBitsToFloat(engine_crowd[at]), uintBitsToFloat(engine_crowd[at + 1]), f.x), mix(uintBitsToFloat(engine_crowd[at + 16]), uintBitsToFloat(engine_crowd[at + 17]), f.x), f.y);
+    vec3 across = VIEW - normal * dot(normal, VIEW);
+    across = dot(across, across) > 0.000001 ? normalize(across) : normalize(cross(normal, abs(normal.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(normal, across);
+    vec3 turned[4];
+    for (int i = 0; i < 4; i++) {
+        vec3 to = vec3(dot(corners[i], across), dot(corners[i], up), dot(corners[i], normal));
+        turned[i] = vec3(lobe.x * to.x + lobe.y * to.z, to.y, lobe.z * to.x + lobe.w * to.z);
+    }
+    return engine_surface(turned);
+}
+
+float engine_surface_matt(vec3 corners[4], vec3 normal) {
+    vec3 across = normalize(cross(normal, abs(normal.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(normal, across);
+    vec3 turned[4];
+    for (int i = 0; i < 4; i++) turned[i] = vec3(dot(corners[i], across), dot(corners[i], up), dot(corners[i], normal));
+    return engine_surface(turned);
+}
+
+// A panel or a tube. A look with a light of its own, and one in steps, gets it as a point in the middle.
+void engine_wide_lamp(vec4 place, vec4 way, vec4 colour, vec4 more) {
+    vec3 to = place.xyz - lit_place;
+    float away = length(to);
+    if (away >= colour.w) return;
+    float rim = 1.0 - pow(away / colour.w, 4.0);
+    vec3 facing = way.xyz, side;
+    if (place.w > 3.5) {
+        side = way.xyz;
+        facing = to - side * dot(to, side);
+        facing /= max(length(facing), 0.0001);
+    } else {
+        if (dot(to, facing) <= 0.0) return;
+        float s = facing.z >= 0.0 ? 1.0 : -1.0;
+        float a = -1.0 / (s + facing.z), b = facing.x * facing.y * a;
+        side = cos(more.w) * vec3(1.0 + s * facing.x * facing.x * a, s * b, -s * facing.x) + sin(more.w) * vec3(b, s + facing.y * facing.y * a, -facing.y);
+    }
+    vec3 x = side * way.w, y = cross(facing, side) * more.x;
+    vec3 corners[4] = vec3[4](to + x + y, to - x + y, to - x - y, to + x - y);
+    float lit = rim * rim;
+    if (more.y >= 0.0 && ENGINE_LAMP_MAPS) lit *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w > 3.5), 1.0, fract(more.y) * 2.0);
+    if (lit <= 0.0) return;
+    vec3 light = colour.rgb * lit;
+#ifdef HAS_LIGHT
+    bool wide = false;
+#else
+    bool wide = TOON <= 0.5;
+#endif
+    if (!wide) {
+        LIGHT = to / max(away, 0.0001);
+        LIGHT_COLOR = light;
+        ATTENUATION = 4.0 * way.w * more.x * abs(dot(LIGHT, facing)) / max(away * away, 0.0001);
+        engine_shine();
+        return;
+    }
+    vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
+    vec3 back = engine_shine_here(base);
+    if (engine_moment.y > 0.0) {
+        vec3 extra;
+        float missing;
+        back = engine_facets(base, ROUGHNESS, max(dot(NORMAL, VIEW), 0.0001), extra, missing);
+    }
+    vec3 matt = light * (1.0 - back) * ((1.0 - METALLIC) * engine_surface_matt(corners, NORMAL));
+    vec3 mirrored = light * back * engine_surface_shine(corners, NORMAL, ROUGHNESS);
+    if (engine_brightest(SHEEN) > 0.0) {
+        SPECULAR_LIGHT += light * SHEEN * (engine_surface_shine(corners, NORMAL, 1.0) * pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 2.0) * 0.5);
+        matt *= 1.0 - 0.5 * engine_brightest(SHEEN);
+    }
+    if (CLEARCOAT > 0.0) {
+        float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - max(dot(engine_flat_normal, VIEW), 0.0), 5.0));
+        matt *= 1.0 - coat;
+        mirrored = mirrored * (1.0 - coat) + light * (coat * engine_surface_shine(corners, engine_flat_normal, CLEARCOAT_ROUGHNESS));
+    }
+#ifdef LIT_FROM_BEHIND
+    matt += light * BACKLIGHT * engine_surface_matt(corners, -NORMAL);
+#endif
+    DIFFUSE_LIGHT += matt;
+#ifndef NO_GLINT
+    SPECULAR_LIGHT += mirrored;
+#endif
+}
+
 void engine_crowd_lamp(uint number) {
-    uint row = 2u + number * 4u;
-    engine_lamp_of(uintBitsToFloat(engine_crowd[row]), uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
+    uint row = 258u + number * 4u;
+    vec4 place = uintBitsToFloat(engine_crowd[row]);
+#ifdef HYBRID
+    vec3 before = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
+#endif
+    if (place.w > 2.5) engine_wide_lamp(place, uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
+    else engine_lamp_of(place, uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
+#ifdef HYBRID
+    if (uintBitsToFloat(engine_crowd[row + 3u].y) != -1.0) engine_lamps_open += ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before;
+#endif
 }
 
 // All lamps that reach the cell of this pixel: 20 cells across, 12 down and 24 into the depth.
@@ -577,6 +712,7 @@ void main() {
     SPECULAR_LIGHT *= left;
 #ifdef HYBRID
     painted_sun.rgb *= left;
+    engine_lamps_open *= left;
 #endif
 #endif
 #ifndef NO_AMBIENT
@@ -630,6 +766,7 @@ void main() {
     around *= air_through;
 #ifdef HYBRID
     painted_sun.rgb *= air_through;
+    engine_lamps_open *= air_through;
     painted_glint.rgb *= air_through;
     painted_environment.rgb *= air_through;
 #endif
@@ -645,6 +782,7 @@ void main() {
     around *= 1.0 - fog.a;
 #ifdef HYBRID
     painted_sun.rgb *= 1.0 - fog.a;
+    engine_lamps_open *= 1.0 - fog.a;
     painted_glint.rgb *= 1.0 - fog.a;
     painted_environment.rgb *= 1.0 - fog.a;
 #endif
@@ -654,6 +792,13 @@ void main() {
     // How much of the light comes from everywhere: dark corners take only from that.
     painted_light.a = engine_tint_extent.w > 0.5 ? 1.0 : clamp(engine_brightness(around) / max(engine_brightness(painted_light.rgb), 0.0001), 0.0, 1.0);
     painted_normal = vec4(NORMAL * 0.5 + 0.5, ROUGHNESS);
+#ifdef HYBRID
+    // All of it, and the parts of red and green, in what the other three leave free.
+    painted_sun.a = engine_lamps_open.r + engine_lamps_open.g + engine_lamps_open.b;
+    vec3 engine_lamps_parts = clamp(engine_lamps_open / max(painted_sun.a, 0.000001), 0.0, 1.0);
+    painted_environment.a = engine_lamps_parts.r;
+    painted_glint.a = engine_lamps_parts.g;
+#endif
 #ifdef MOTION
 #ifdef SAMPLED_LIGHTS
 #ifdef UNSHADED

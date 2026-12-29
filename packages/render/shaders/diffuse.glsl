@@ -46,8 +46,9 @@ void gather(inout Reservoir r, vec3 start, vec3 n) {
     int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
     if (inside && (kind & BOTH) == 0) { r.count++; return; }
     vec3 place = start + hit.distance * way;
-    vec3 value = here.glow;
-    if ((kind & UNLIT) != 0) value += here.paint;
+    // The light of a panel or a tube is there already.
+    vec3 value = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
+    if ((kind & UNLIT) != 0) value += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
     else {
         Coat coat = Coat(here.paint * (1.0 - here.metal), vec3(0.0), 1.0);
         value += direct_light(place + face * max(0.0003, 0.000002 * length(place)), here.normal, -way, coat);

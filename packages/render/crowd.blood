@@ -10,7 +10,9 @@ const CELL_NEAR: f32 = 2.0
 const LAMP_ROWS: u64 = 4
 /// So many names of lamps all cells have together.
 const NAMES: u64 = 262144
-const CROWD_BYTES: u64 = (2 + stage.MANY_LAMPS * LAMP_ROWS + CELL_ROWS) * 16 + NAMES * 2
+/// The lamps begin after the first two rows and the lobes.
+const LAMPS_FROM: u64 = 2 + LOBE_ROWS
+const CROWD_BYTES: u64 = (LAMPS_FROM + stage.MANY_LAMPS * LAMP_ROWS + CELL_ROWS + stage.MANY_LAMPS / 4) * 16 + NAMES * 2
 
 /// The ball around all that a lamp lights.
 fn lit_ball(lamp: stage.Lamp) -> (geo.Vec3, f32) {
@@ -52,12 +54,18 @@ fn by_weight(lamps: [stage.Lamp], camera: stage.Camera, aspect: f32, most: u64) 
     order
 }
 
+/// A panel as a round lamp of the same area, and a tube as a point, for rays.
+fn as_disc(lamp: stage.Lamp) -> stage.Lamp {
+    match lamp.kind { .Panel => stage.Lamp { kind: .Spot, cone: 1.5, radius: std.f32.sqrt(lamp.across * lamp.tall / geo.PI), ..lamp }, .Tube => stage.Lamp { kind: .Point, ..lamp }, _ => lamp }
+}
+
 /// The lamps for a picture of rays. They keep their order, so that the light of the pictures before still counts.
 fn for_rays(scene: stage.Stage, most: u64) -> Vec<stage.Lamp> {
-    if !scene.many_lamps || scene.lamps.len() <= most { return scene.lamps.clone() }
+    let round = [as_disc(one) for one in scene.lamps]
+    if !scene.many_lamps || scene.lamps.len() <= most { return round }
     let numbers = [one.1 for one in by_weight(scene.lamps, scene.camera, 1.8, most)]
     numbers.sort()
-    [scene.lamps[one.to_u64()] for one in numbers]
+    [round[one.to_u64()] for one in numbers]
 }
 
 /// The lamps that count most, those first, with their weights.
@@ -152,20 +160,34 @@ fn cells_of(balls: [(geo.Vec3, f32)], begin: u64, side: (f32, f32), perspective:
     Cells { parts: move parts, names: move names, steps }
 }
 
-/// Writes the lamps for the camera of the seat: the numbers of the cells, the lamps as in `frame.glsl`, the cells, and the names in them, two in each number.
+fn Renderer.make_crowd(mut me: Renderer) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let buffer = me.device.buffer(gpu.ROWS, CROWD_BYTES)?
+    me.device.write_floats(buffer, 32, LOBES)
+    me.seat.crowd = .Some(buffer)
+    me.seat.bound = 0
+}
+
+/// How wide a lamp without a surface is for the soft rim of its shadow: a bulb of five centimetres, or the sun.
+fn wide_of(lamp: stage.Lamp) -> f32 { if lamp.kind == .Way { 0.015 } else if lamp.radius > 0.0 { lamp.radius } else { 0.05 } }
+
+/// Writes the lamps for the camera of the seat: the numbers of the cells, the lamps as in `frame.glsl`, the cells, how wide the lamps are for rays, and the names in the cells, two in each number.
+/// Without `Stage.many_lamps` all few lamps count as if they shine everywhere.
 fn Renderer.write_crowd(mut me: Renderer, scene: stage.Stage, view: geo.Matrix, aspect: f32) needs { gpu.Native, std.Unsafe } {
     let buffer = me.seat.crowd ?? return
     let camera = scene.camera
     let high = if camera.perspective { std.f32.tan(geo.radians(camera.size) / 2.0) } else { camera.size / 2.0 }
     let everywhere: u64 = 0
-    while everywhere < me.lamps.list.len() && me.lamps.list[everywhere].kind == .Way { everywhere += 1 }
+    while everywhere < me.lamps.list.len() && (!scene.many_lamps || me.lamps.list[everywhere].kind == .Way) { everywhere += 1 }
     let balls: Vec<(geo.Vec3, f32)> = []
     for lamp in me.lamps.list { let (at, reach) = lit_ball(lamp); let seen = view.apply(at.with_w(1.0)); balls.push((geo.vec3(seen.x, seen.y, seen.z), reach)) }
     let cells = cells_of(balls, everywhere, (high * aspect, high), camera.perspective)
-    let first = 2 + balls.len() * LAMP_ROWS
-    let numbers: Vec<f32> = [std.f32.from_bits(everywhere.to_u32()), std.f32.from_bits(first.to_u32()), std.f32.from_bits((first + CELL_ROWS).to_u32()), 0.0, CELL_NEAR, cells.steps, 0.0, 0.0]
-    for i in 0..balls.len() { me.push_lamp(i, view, mut numbers) }
+    let first = LAMPS_FROM + balls.len() * LAMP_ROWS
+    let wides = (balls.len() + 3) / 4
+    me.device.write_floats(buffer, 0, [std.f32.from_bits(everywhere.to_u32()), std.f32.from_bits(first.to_u32()), std.f32.from_bits((first + CELL_ROWS + wides).to_u32()), 0.0, CELL_NEAR, cells.steps, std.f32.from_bits((first + CELL_ROWS).to_u32()), 0.0])
+    let numbers: Vec<f32> = []
+    for i in 0..balls.len() { me.push_lamp(i, view, true, mut numbers) }
     for (start, count) in cells.parts { numbers.push(std.f32.from_bits(start << 12 | std.num.min(count, 4095))) }
+    for i in 0..wides * 4 { numbers.push(if i < balls.len() { wide_of(me.lamps.list[i]) } else { 0.0 }) }
     for i in 0..(cells.names.len() + 1) / 2 { numbers.push(std.f32.from_bits(cells.names[i * 2] | (if i * 2 + 1 < cells.names.len() { cells.names[i * 2 + 1] } else { 0 }) << 16)) }
-    me.device.write_floats(buffer, 0, numbers)
+    me.device.write_floats(buffer, LAMPS_FROM * 16, numbers)
 }

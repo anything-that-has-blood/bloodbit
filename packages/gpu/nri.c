@@ -311,13 +311,14 @@ static NriBottomLevelGeometryDesc triangles(NriBuffer* buffer, uint64_t offset, 
     return geometry;
 }
 
-// The triangles of one mesh, in its own space. When they move, the tree is built often.
+// The triangles of one mesh, in its own space. When they move, the tree is built often, and with 2 it can also change in place.
 int32_t gpu_tree(NriDevice* device, NriBuffer* buffer, uint64_t offset, uint32_t count, uint32_t moves, NriAccelerationStructure** tree, uint64_t* handle, uint64_t* bytes, uint64_t* scratch) {
     if (!queries) return NriResult_UNSUPPORTED;
     NriBottomLevelGeometryDesc geometry = triangles(buffer, offset, count);
     NriAccelerationStructureDesc desc = {0};
     desc.type = NriAccelerationStructureType_BOTTOM_LEVEL;
     desc.flags = moves ? NriAccelerationStructureBits_PREFER_FAST_BUILD : NriAccelerationStructureBits_PREFER_FAST_TRACE;
+    if (moves == 2) desc.flags |= NriAccelerationStructureBits_ALLOW_UPDATE;
     desc.geometryOrInstanceNum = 1;
     desc.geometries = &geometry;
     NriResult result = rt.CreatePlacedAccelerationStructure(device, NULL, 0, &desc, tree);
@@ -325,13 +326,22 @@ int32_t gpu_tree(NriDevice* device, NriBuffer* buffer, uint64_t offset, uint32_t
     *handle = rt.GetAccelerationStructureHandle(*tree);
     *bytes = tree_size(*tree);
     *scratch = rt.GetAccelerationStructureBuildScratchBufferSize(*tree);
+    if (moves == 2) {
+        uint64_t change = rt.GetAccelerationStructureUpdateScratchBufferSize(*tree);
+        if (change > *scratch) *scratch = change;
+    }
     return NriResult_SUCCESS;
 }
 
-void gpu_build_tree(NriCommandBuffer* commands, NriAccelerationStructure* tree, NriBuffer* buffer, uint64_t offset, uint32_t count, NriBuffer* scratch) {
+void gpu_build_tree(NriCommandBuffer* commands, NriAccelerationStructure* tree, NriBuffer* buffer, uint64_t offset, uint32_t count, NriBuffer* scratch, uint32_t in_place) {
+    if (in_place) {
+        ray_barrier(commands, TRACES, BUILDS);
+        ray_barrier(commands, BUILDS, BUILDS);
+    }
     NriBottomLevelGeometryDesc geometry = triangles(buffer, offset, count);
     NriBuildBottomLevelAccelerationStructureDesc desc = {0};
     desc.dst = tree;
+    if (in_place) desc.src = tree;
     desc.geometries = &geometry;
     desc.geometryNum = 1;
     desc.scratchBuffer = scratch;

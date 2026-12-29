@@ -57,8 +57,8 @@ void main() {
         int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
         if (here.alpha < 0.01 || (inside && (kind & BOTH) == 0)) continue;
         vec3 p = start + hit.distance * way;
-        vec3 value = here.glow;
-        if ((kind & UNLIT) != 0) value += here.paint;
+        vec3 value = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
+        if ((kind & UNLIT) != 0) value += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
         else {
             if (next_probe.w == 0.0) next_probe = probe_at(p, here.normal);
             Coat coat = Coat(here.paint * (1.0 - here.metal), vec3(0.0), 1.0);

@@ -21,14 +21,16 @@ struct Lamps {
 const NEAR: f32 = 0.05
 /// The pictures of a point overlap a little, so that no light falls through their edges.
 const WIDER: f32 = 1.03
+/// The shadow picture of a panel sees 72 degrees to each side.
+const PANEL_TANGENT: f32 = 3.0
 
-fn seen_from(at: geo.Vec3, way: geo.Vec3, tangent: f32, reach: f32) -> LampView {
+fn seen_from(at: geo.Vec3, way: geo.Vec3, tangent: f32, reach: f32, near: f32 = NEAR) -> LampView {
     let turn = geo.Quat.looking(way, geo.Vec3.UP)
     let place = geo.placed(at, turn, geo.Vec3.ONE)
-    LampView { view: place.inverse().matrix(), projection: geo.Matrix.perspective(2.0 * std.f32.atan2(tangent, 1.0), 1.0, NEAR, std.f32.max(reach, NEAR * 2.0)) }
+    LampView { view: place.inverse().matrix(), projection: geo.Matrix.perspective(2.0 * std.f32.atan2(tangent, 1.0), 1.0, near, std.f32.max(reach, near * 2.0)) }
 }
 
-fn tangent_of(lamp: stage.Lamp) -> f32 { if lamp.kind == .Point { WIDER } else { std.f32.tan(geo.clamp(lamp.cone, 0.01, 1.4)) * WIDER } }
+fn tangent_of(lamp: stage.Lamp) -> f32 { if lamp.kind == .Point || lamp.kind == .Tube { WIDER } else if lamp.kind == .Panel { PANEL_TANGENT } else { std.f32.tan(geo.clamp(lamp.cone, 0.01, 1.4)) * WIDER } }
 
 /// The shadow pictures of all lamps, and for each lamp its first one. Lamps that come too late get none.
 fn planned(lamps: [stage.Lamp], most: u64 = stage.LAMPS) -> (Vec<LampView>, Vec<i32>) {
@@ -39,11 +41,14 @@ fn planned(lamps: [stage.Lamp], most: u64 = stage.LAMPS) -> (Vec<LampView>, Vec<
         let needed = lamp.views()
         if needed == 0 || views.len() + needed > stage.LAMP_VIEWS { firsts.push(-1); continue }
         firsts.push(views.len().to_i32())
-        if lamp.kind == .Spot { views.push(seen_from(lamp.at, lamp.way, tangent_of(lamp), lamp.reach)); continue }
-        for way in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] { views.push(seen_from(lamp.at, way, tangent_of(lamp), lamp.reach)) }
+        if lamp.kind == .Spot || lamp.kind == .Panel { views.push(seen_from(lamp.at, lamp.way, tangent_of(lamp), lamp.reach, near_of(lamp))); continue }
+        for way in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] { views.push(seen_from(lamp.at, way, tangent_of(lamp), lamp.reach, near_of(lamp))) }
     }
     (views, firsts)
 }
+
+/// What is nearer throws no shadow: the bars of a window hide only a little of it, and a tube has a glass.
+fn near_of(lamp: stage.Lamp) -> f32 { match lamp.kind { .Tube => NEAR + lamp.tall * 0.6, .Panel => std.f32.max(NEAR, std.f32.min(lamp.across, lamp.tall) * 0.15), _ => NEAR } }
 
 fn side_for(pictures: u64) -> u32 {
     let side: u32 = 1
@@ -73,17 +78,32 @@ fn Renderer.sync_lamps(mut me: Renderer, scene: stage.Stage) needs { gpu.Native,
     }
 }
 
-/// The four rows of a lamp in `frame.glsl`. What is missing of its shadow stands behind the point of the number of its first picture.
-fn Renderer.push_lamp(me: Renderer, i: u64, view: geo.Matrix, mut numbers: Vec<f32>) {
+/// The angle of a way around another one, from the ways that `engine_frame_of` in the shader makes.
+fn turn_round(way: geo.Vec3, side: geo.Vec3) -> f32 {
+    let s: f32 = if way.z >= 0.0 { 1.0 } else { -1.0 }
+    let a = -1.0 / (s + way.z)
+    let b = way.x * way.y * a
+    std.f32.atan2(side.dot(geo.vec3(b, s + way.y * way.y * a, -way.y)), side.dot(geo.vec3(1.0 + s * way.x * way.x * a, s * b, -s * way.x)))
+}
+
+/// The four rows of a lamp in `frame.glsl`. One that has a shadow only from rays has -2 in the place of its first picture. Without `whole` a panel becomes a wide spot and a tube a point. What is missing of its shadow stands behind the point of the number of its first picture.
+fn Renderer.push_lamp(me: Renderer, i: u64, view: geo.Matrix, whole: bool, mut numbers: Vec<f32>) {
     let lamp = me.lamps.list[i]
     let tile = (me.quality.lamp_size / me.lamps.side).to_f32()
     let at = view.apply(lamp.at.with_w(1.0))
     let way = view.apply(lamp.way.normalized().neg().with_w(0.0))
     let colour = lamp.colour.to_linear().scale(lamp.energy)
-    let rim = geo.cos(lamp.cone)
-    let inner = geo.cos(lamp.cone * (1.0 - geo.clamp(lamp.soft, 0.01, 1.0)))
-    let kind: f32 = match lamp.kind { .Way => 0.0, .Point => 1.0, .Spot => 2.0 }
-    let first = me.lamps.firsts[i].to_f32() + (if i < me.lamps.parts.len() && me.lamps.firsts[i] >= 0 { (1.0 - me.lamps.parts[i]) * 0.5 } else { 0.0 })
+    let (cone, soft) = if lamp.kind == .Panel { (1.5f32, 1.0f32) } else { (lamp.cone, lamp.soft) }
+    let rim = geo.cos(cone)
+    let inner = geo.cos(cone * (1.0 - geo.clamp(soft, 0.01, 1.0)))
+    let kind: f32 = match lamp.kind { .Way => 0.0, .Point => 1.0, .Spot => 2.0, .Panel => if whole { 3.0 } else { 2.0 }, .Tube => if whole { 4.0 } else { 1.0 } }
+    let first = if me.lamp_rays && lamp.shadow && me.lamps.firsts[i] < 0 { -2.0f32 } else { me.lamps.firsts[i].to_f32() + (if i < me.lamps.parts.len() && me.lamps.firsts[i] >= 0 { (1.0 - me.lamps.parts[i]) * 0.5 } else { 0.0 }) }
+    if kind > 2.0 {
+        let side = view.apply(lamp.side.with_w(0.0))
+        let light = colour.scale(geo.PI / std.f32.max(lamp.across * lamp.tall, 0.000001))
+        for number in [at.x, at.y, at.z, kind, way.x, way.y, way.z, lamp.across / 2.0, light.r, light.g, light.b, lamp.reach, lamp.tall / 2.0, first, 2.0 * tangent_of(lamp) / tile, turn_round(geo.vec3(way.x, way.y, way.z), geo.vec3(side.x, side.y, side.z))] { numbers.push(number) }
+        return
+    }
     for number in [at.x, at.y, at.z, kind, way.x, way.y, way.z, rim, colour.r, colour.g, colour.b, lamp.reach, 1.0 / std.f32.max(inner - rim, 0.0001), first, 2.0 * tangent_of(lamp) / tile, lamp.falls] { numbers.push(number) }
 }
 
@@ -108,7 +128,7 @@ fn Renderer.push_lights(me: Renderer, scene: stage.Stage, view: geo.Matrix, mut 
     for light in sides {
         for number in [light.r, light.g, light.b, 1.0] { numbers.push(number) }
     }
-    for i in 0..count { me.push_lamp(i, view, mut numbers) }
+    for i in 0..count { me.push_lamp(i, view, false, mut numbers) }
     while numbers.len() < FRAME_START + 16 + stage.LAMPS * 16 { numbers.push(0.0) }
     for one in me.lamps.views { push_matrix(mut numbers, one.projection.mul(one.view)) }
 }

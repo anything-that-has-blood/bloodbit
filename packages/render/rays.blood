@@ -49,6 +49,8 @@ const GLASSY: u32 = 8
 const BOTH: u32 = 16
 /// Its corners on the last picture lie behind its tree.
 const BENT: u32 = 32
+/// The glass of a panel or of a tube, whose light comes from the lamp.
+const LAMP: u32 = 64
 
 /// So many rows there are for the meshes, and so many copies. No copies: no rays.
 @derive(Copy, Eq) pub struct RayRoom { pub meshes: u64 = 0, pub copies: u64 = 0, pub stars: u64 = 0 }
@@ -73,6 +75,8 @@ fn RayRoom.holds(room: RayRoom, less: RayRoom) -> bool { room.meshes >= less.mes
     low: geo.Vec3
     high: geo.Vec3
     tree: Option<gpu.Tree> = .None
+    /// So many pictures ago its tree was made, when it changes in place.
+    bends: Option<u32> = .None
 }
 
 /// The copies of a thing, and what they were made from.
@@ -350,6 +354,9 @@ fn ray_place(n: [f32], i: u64) -> geo.Transform {
 
 fn put(mut data: Vec<f32>, at: u64, numbers: [f32]) { for i in 0..numbers.len() { data[at + i] = numbers[i] } }
 
+/// A thing in the middle of a panel or of a tube is its glass.
+fn is_glass_of(wide: [stage.Lamp], middle: geo.Vec3) -> bool { wide.any(|lamp| lamp.at.distance_to(middle) < 0.05 + 0.1 * std.f32.max(lamp.across, lamp.tall)) }
+
 /// Writes some copies of a thing. `places` still has where the first `known` of all its copies were on the last picture.
 fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, parts: [(u64, u64)], known: u64) {
     let thing = scene.things[placed.thing.to_u64()]
@@ -368,6 +375,8 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
     if look.both_sides { kind = kind | BOTH }
     if look.blend == .Over { kind = kind | (if layers[0] > 0.0 || kind & UNLIT != 0 { THIN } else { GLASSY }) }
     for slot in look.textures { for part in PARTS { if slot.name == part && !slot.linear { kind = kind | SHARP } } }
+    let glows = std.f32.max(glow.r, std.f32.max(glow.g, glow.b)) * glow.a > 0.0 || kind & UNLIT != 0
+    let wide: Vec<stage.Lamp> = if glows && scene.many_lamps { [lamp for lamp in scene.lamps if lamp.kind == .Panel || lamp.kind == .Tube] } else { [] }
     let first = mesh.first
     let step: u64 = 0
     let middle = mesh.low.add(mesh.high).scale(0.5)
@@ -399,7 +408,7 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
         put(mut rays.copies, at + 12, [paint.r, paint.g, paint.b, metal, emission.r, emission.g, emission.b, rough])
         put(mut rays.copies, at + 20, [(first + i * step).to_f32(), mesh.triangles.to_f32(), mesh.end.to_f32(), if turned == 0.0 || placed.analytic { 0.0 } else { placed.mask.to_f32() }])
         let name = 1 + (placed.thing.to_u64() * 131 + i) % 2039
-        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -index } else if turned == 0.0 { 0.0 } else { index }, name.to_f32(), kind.to_f32()])
+        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -index } else if turned == 0.0 { 0.0 } else { index }, name.to_f32(), (if wide.len() > 0 && is_glass_of(wide, place.apply(middle)) { kind | LAMP } else { kind }).to_f32()])
         put(mut rays.copies, at + 40, layers)
         put(mut rays.copies, at + 44, [repeat.x, repeat.y, depth, if layers[0] > 0.0 { cutoff } else { 0.0 }])
         let went = false
@@ -513,6 +522,27 @@ fn RayScene.free(mut rays: RayScene, mut device: gpu.Device) {
     device.free_buffer(rays.buffer)
 }
 
+/// A tree that changed in place so many times is made again, because its boxes fit worse each time.
+const MOST_BENDS: u32 = 60
+
+/// A mesh that became another one with as many triangles, as `Scene.reshape` makes it for water or a flag. The tree of the card changes in place. False when that is not possible.
+fn RayScene.bend_mesh(mut rays: RayScene, mut device: gpu.Device, at: u64, mesh: stage.Mesh) -> bool needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let old = rays.meshes[at] ?? return false
+    if rays.world is .None || old.bones || mesh.full().to_u64() / 3 != old.triangles { return false }
+    let (data, low, high) = mesh_rows(mesh, false)
+    device.write_floats(rays.buffer, old.first * 16, data)
+    let triangles = old.triangles.to_u32()
+    let tree = old.tree
+    let bends = old.bends ?? MOST_BENDS
+    if old.bends is .Some(_) && tree is .Some(tree) && bends < MOST_BENDS { device.bend_tree(tree, rays.buffer, old.first * 16, triangles) } else {
+        if tree is .Some(tree) { device.free_tree(tree) }
+        tree = .Some(device.tree(rays.buffer, old.first * 16, triangles, false, true)?)
+        bends = 0
+    }
+    rays.meshes[at] = .Some(RayMesh { version: mesh.version, low, high, tree, bends: .Some(bends + 1), ..old })
+    true
+}
+
 /// Brings the meshes that are new or changed, and forgets those that no thing shows. False when they do not fit between the others.
 fn RayScene.sync_meshes(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage) -> bool needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     while rays.meshes.len() < scene.meshes.len() { rays.meshes.push(.None) }
@@ -528,7 +558,7 @@ fn RayScene.sync_meshes(mut rays: RayScene, mut device: gpu.Device, scene: stage
         if rays.bent[i] is .Some(old) { if !moves || old.mesh != thing.mesh || old.mesh_version != scene.meshes[thing.mesh.to_u64()].version || old.count != thing.instances.len() / stage.INSTANCE { rays.drop_bent(mut device, i) } }
     }
     for i in 0..used.len() {
-        if rays.meshes[i] is .Some(old) { if !used[i] || old.version != scene.meshes[i].version || (bones[i] && !old.bones) { rays.drop_mesh(mut device, i) } }
+        if rays.meshes[i] is .Some(old) { if !used[i] || (bones[i] && !old.bones) { rays.drop_mesh(mut device, i) } else if old.version != scene.meshes[i].version && !rays.bend_mesh(mut device, i, scene.meshes[i])? { rays.drop_mesh(mut device, i) } }
     }
     for i in 0..used.len() {
         if !used[i] || rays.meshes[i] is .Some(_) { continue }

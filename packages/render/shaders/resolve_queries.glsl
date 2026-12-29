@@ -1,4 +1,8 @@
 #ifdef IN_FRAGMENT
+#ifdef LAMPS_MANY
+#define LAMPS 1
+#define MANY 1
+#endif
 layout(set = 0, binding = 0) uniform texture2D lights;
 layout(set = 0, binding = 1) uniform texture2D guides;
 #ifdef MANY
@@ -8,6 +12,11 @@ layout(set = 0, binding = 1) uniform texture2D guides;
 #endif
 layout(set = 0, binding = 2) uniform picture2D normals;
 layout(set = 0, binding = 3) uniform picture2D sunlight;
+#ifdef LAMPS
+layout(set = 0, binding = 5) uniform texture2D shades;
+layout(set = 0, binding = 6) uniform picture2D glints;
+layout(set = 0, binding = 7) uniform picture2D environment;
+#endif
 layout(location = 0) out vec4 painted;
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -18,6 +27,9 @@ void main() {
     vec4 total = vec4(1.0);
     vec3 normal = texelFetch(normals, pixel, 0).xyz;
     float blur = smoothstep(0.05, 0.25, guide.z);
+#ifdef LAMPS
+    vec4 shade = vec4(texelFetch(shades, pixel, 0).rgb, 1.0);
+#endif
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             if (x == 0 && y == 0) continue;
@@ -29,9 +41,23 @@ void main() {
             vec4 weight = vec4(vec3(blur), 1.0) * w;
             sum += weight * texelFetch(lights, at, 0);
             total += weight;
+#ifdef LAMPS
+            shade += vec4(texelFetch(shades, at, 0).rgb, 1.0) * w;
+            // A second ring farther out: a pixel learns from its neighbours which lamps are hidden.
+            at = clamp(pixel + ivec2(x, y) * 3, ivec2(0), textureSize(lights, 0) - 1);
+            near = texelFetch(guides, at, 0);
+            gap = (near.w - guide.w) / (guide.w * 0.02);
+            change = texelFetch(normals, at, 0).xyz - normal;
+            w = 0.6 * max(0.0, 1.0 - 60.0 * dot(change, change)) / (1.0 + gap * gap);
+            shade += vec4(texelFetch(shades, at, 0).rgb, 1.0) * w;
+#endif
         }
     }
     vec4 change = sum / total;
     painted = vec4(change.rgb - change.a * texelFetch(sunlight, pixel, 0).rgb, 1.0);
+#ifdef LAMPS
+    vec2 parts = vec2(texelFetch(environment, pixel, 0).a, texelFetch(glints, pixel, 0).a);
+    painted.rgb -= min(shade.rgb / shade.a, vec3(1.0)) * texelFetch(sunlight, pixel, 0).a * vec3(parts, max(1.0 - parts.x - parts.y, 0.0));
+#endif
 }
 #endif

@@ -110,7 +110,7 @@ layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
 layout(set = 0, binding = 7) uniform texture2D engine_around;
 #ifdef MANY_LAMPS
 // How many of the first lamps shine everywhere, the first row of the cells and the first one of their names; how deep the first layer of cells is, and how many there are for each step of the logarithm.
-// Then the lamps, as in `engine_lamps`. `crowd.blood` writes all of it.
+// Then 256 lobes of `lobes.blood`. Then the lamps, as in `engine_lamps`, and those with a surface: middle and 3 for a panel or 4 for a tube, the way to it or along it and half its size across, light and reach, half its height, shadow as before, how it is turned. `crowd.blood` writes all of it.
 layout(std430, set = 0, binding = 10) readonly buffer EngineCrowd { uvec4 engine_crowd[]; };
 #endif
 #ifdef AIR

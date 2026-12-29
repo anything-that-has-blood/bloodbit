@@ -28,6 +28,7 @@ const int SHARP = 4;
 const int GLASSY = 8;
 const int BOTH = 16;
 const int BENT = 32;
+const int LAMP = 64;
 
 // With air its texts stand here, see `Texts.part`.
 
@@ -663,8 +664,10 @@ void main() {
             choice = random_value();
             if (through) { origin = point - face * bias; continue; }
         }
-        if ((kind & UNLIT) != 0) { result += energy * (here.paint + here.glow); break; }
-        result += energy * here.glow;
+        // The light of a panel or a tube comes from its lamp, so only the eye and a sharp mirror see its glass.
+        bool counted = (kind & LAMP) != 0 && !(background && spread < narrow + 0.02);
+        if ((kind & UNLIT) != 0) { if (!counted) result += energy * (here.paint + here.glow); break; }
+        if (!counted) result += energy * here.glow;
         origin = point + face * bias;
         vec3 eye = -way;
         bool glass = (kind & GLASSY) != 0 && here.alpha < 1.0;
