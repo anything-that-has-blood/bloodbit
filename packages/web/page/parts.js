@@ -5,10 +5,16 @@ const TOGETHER = 8;
 const AGAIN = 500;
 const LONGEST = 30000;
 const LATE = 20000;
+/// A slow line gets more time for a large part: a millisecond for so many bytes.
+const SLOWEST = 20;
 const KEEP = 1000;
 
 const NOTHING = new Uint8Array(0);
 
+/// Files that the page has not read yet: the path in the game, where the file is, and how long. `tools/bit wrap` lists them.
+const laters = new Map();
+/// The names of the parts that are packed on the server.
+const packed = new Set();
 const parts = new Map();
 const row = [];
 let running = 0;
@@ -41,7 +47,7 @@ async function keep(key, bytes) {
 }
 
 async function ask({ path, at, size }) {
-    const answer = await fetch(path, { headers: { range: `bytes=${at}-${at + size - 1}` }, signal: AbortSignal.timeout(LATE) });
+    const answer = await fetch(path, { headers: { range: `bytes=${at}-${at + size - 1}` }, signal: AbortSignal.timeout(LATE + size / SLOWEST) });
     if (answer.status === 404 || answer.status === 403 || answer.status === 410) return null;
     if (!answer.ok) throw new Error(`${answer.status}`);
     const bytes = new Uint8Array(await answer.arrayBuffer());
@@ -49,6 +55,8 @@ async function ask({ path, at, size }) {
     if (part.length !== size) throw new Error("too short");
     return part;
 }
+
+const unpacked = async (bytes) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 
 async function bring(part) {
     const key = new URL(`${part.path}?at=${part.at}&size=${part.size}`, location.href).href;
@@ -63,6 +71,7 @@ async function bring(part) {
         }
     }
     if (part.only && part.bytes) part.bytes = NOTHING;
+    else if (part.bytes && packed.has(part.name)) part.bytes = await unpacked(part.bytes);
 }
 
 async function work() {
@@ -70,6 +79,7 @@ async function work() {
     running++;
     const part = row.shift();
     await bring(part);
+    part.came();
     running--;
     work();
 }
@@ -80,18 +90,73 @@ export function partLength(name) {
     let part = parts.get(name);
     if (!part) {
         const [, path, at, size, later] = name.match(/^(.*)#(\d+)\+(\d+)(!?)$/);
-        part = { path, at: Number(at), size: Number(size), only: later === "!", bytes: undefined };
+        part = { name, path, at: Number(at), size: Number(size), only: later === "!", bytes: undefined };
+        part.here = new Promise((then) => { part.came = then; });
         parts.set(name, part);
         const first = part.only ? -1 : row.findIndex(({ only }) => only);
         row.splice(first < 0 ? row.length : first, 0, part);
         work();
     }
+    clearTimeout(part.going);
     return part.bytes === undefined ? -2 : part.bytes === null ? -1 : part.bytes.length;
 }
 
 /// The bytes go to the game, and the page forgets them a moment later: the corners and the pictures of a small model can lie in the same part.
 export function takePart(name) {
-    const { bytes } = parts.get(name);
-    setTimeout(() => parts.delete(name), KEEP);
-    return bytes;
+    const part = parts.get(name);
+    clearTimeout(part.going);
+    part.going = setTimeout(() => parts.delete(name), KEEP);
+    return part.bytes;
+}
+
+export function listLaters(text) {
+    for (const line of text.split("\n")) {
+        const [path, place, size, turn, stored] = line.split("\t");
+        if (!size) continue;
+        const later = { place, size: Number(size), turn: turn ? Number(turn) : -1, stored: Number(stored || size) };
+        laters.set(path, later);
+        if (stored) packed.add(partOf(later));
+    }
+    const soon = [...laters.values()].filter(({ turn }) => turn >= 0).sort((one, other) => one.turn - other.turn);
+    for (const later of soon) partLength(partOf(later));
+    return laters;
+}
+
+/// The packed files, for a browser that cannot let a program wait: they are there before the game starts.
+export const bringPacked = () => Promise.all([...laters].filter(([, later]) => packed.has(partOf(later))).map(async ([path, later]) => {
+    await parts.get(partOf(later)).here;
+    return [path, takeLater(path)];
+}));
+
+const partOf = ({ place, stored }) => `${place}#0+${stored}`;
+const NOT_HERE = -3;
+
+/// Like `partLength` for a whole file. `wanted` sends for it, and it is -3 while nobody did.
+export function laterLength(path, wanted) {
+    const name = partOf(laters.get(path));
+    return wanted ? partLength(name) : (parts.get(name)?.bytes?.length ?? NOT_HERE);
+}
+
+export const takeLater = (path) => takePart(partOf(laters.get(path)));
+
+/// A file that the game needs at once goes before all others.
+export async function bringLater(path) {
+    const name = partOf(laters.get(path));
+    partLength(name);
+    const part = parts.get(name);
+    if (row.includes(part)) {
+        row.splice(row.indexOf(part), 1);
+        row.unshift(part);
+    }
+    await part.here;
+}
+
+/// The same for a browser that cannot let a program wait: the page stands still until the file is there.
+export function bringLaterStanding(path) {
+    const later = laters.get(path);
+    const ask = new XMLHttpRequest();
+    ask.open("GET", later.place, false);
+    ask.overrideMimeType("text/plain; charset=x-user-defined");
+    ask.send();
+    if (ask.status === 200) parts.set(partOf(later), { bytes: Uint8Array.from(ask.responseText, (letter) => letter.charCodeAt(0) & 255) });
 }

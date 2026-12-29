@@ -51,6 +51,10 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 2.7 to 3 MB for an
   example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.
+- **A program with a main loop of its own**, which does not use `bloodbit.App`, becomes a page too. It exports `start` and `step`, gets files, clock, log and variables from the package `page` (`provide { page.Page, page.Files, page.Watch, page.Console, page.Address, page.Alone }`), and goes on without threads.
+  `tools/bit wrap FROM TO` puts it, its files and the page files of the engine into a static site. Files after `later` and `soon` stay beside the page and come when the program reads them; those after `soon` start at once, and come packed where that saves something.
+  Its shaders lie in `files/shaders`, made before by the native program with `gpu.compile_all(sources, cache, folder, true)`. **Tinyhold**, a city builder with 170 MB of files, is made in this way.
+- Such a page can wait: where the browser has WebAssembly with promises (`WebAssembly.Suspending`), `Clock.sleep` and a file that comes later let the browser paint and go on after it. Elsewhere `sleep` does nothing, and a late file holds the page until it is there.
 - A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
 

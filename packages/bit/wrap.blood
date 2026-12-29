@@ -1,0 +1,83 @@
+/// `tools/bit wrap FROM TO`: the page of a program that has a main loop of its own, so that `tools/bit web` does not know it.
+namespace bit
+
+const WRAP: str = "tools/bit wrap FROM TO [later PREFIX...] [soon PREFIX...]   makes the page of a program with a main loop of its own
+    FROM/game.wasm   exports `start` (gives a number, or 0) and `step` (gets it, and gives 0 at the end); the system comes from the package `page`
+    FROM/files       what the program reads, under the same names
+    FROM/web         icons and the like, and `head.html` for the head of the page
+    TO               becomes the static site
+later: files whose names begin with a PREFIX stay beside the page, and the browser brings each one when the program reads it.
+    `std.sys.Fs.exists(\"name!\")` sends for one and says whether it is here.
+soon: the same, but the browser begins to bring them at once, in this order: what each game reads. They are packed where that helps."
+
+/// The page finds the list of the files that come later under this name.
+const LATERS: str = "later-files"
+const LATER_FOLDER: str = "later"
+
+struct Wrapping { from: str, to: str, later: Vec<str> = [], soon: Vec<str> = [] }
+
+fn Wrapping.read(words: [str]) -> Wrapping fails { Trouble } {
+    if words.len() < 2 || words.len() > 2 && words[2] != "later" && words[2] != "soon" { fail Trouble { message: WRAP } }
+    let me = Wrapping { from: words[0].clone(), to: words[1].clone() }
+    let soon = false
+    for word in words[2..words.len()] {
+        if word == "later" || word == "soon" { soon = word == "soon" } else if soon { me.soon.push(word.clone()) } else { me.later.push(word.clone()) }
+    }
+    me
+}
+
+fn Wrapping.comes_later(me: Wrapping, path: str) -> bool { me.later.any({ (prefix: str) -> bool => path.starts_with(prefix) }) || me.turn(path) is .Some(_) }
+
+/// The place of a file in the row of those that come at once.
+fn Wrapping.turn(me: Wrapping, path: str) -> Option<u64> {
+    for i in 0..me.soon.len() { if path.starts_with(me.soon[i]) { return .Some(i) } }
+    .None
+}
+
+/// The name of a file that comes later on the server: the same content always has the same name.
+fn later_place(bytes: [u8]) -> str { "$LATER_FOLDER/${std.enc.hex_32(std.crypto.sha256(bytes))[0..16]}" }
+
+/// The bytes in packed form, when that saves enough.
+fn smaller(bytes: [u8]) -> Option<Vec<u8>> {
+    let packed = gzipped(bytes)
+    if packed.len() * 16 < bytes.len() * 15 { .Some(packed) } else { .None }
+}
+
+fn wrap(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let me = Wrapping.read(words)?
+    let bloodbit = bloodbit_folder()?
+    if !std.sys.Fs.exists("${me.from}/game.wasm")? { fail Trouble { message: "there is no ${me.from}/game.wasm\n\n$WRAP" } }
+    if std.sys.Fs.exists(me.to)? { std.sys.Fs.remove_tree(me.to)? }
+    std.sys.Fs.make_dir_all("${me.to}/$LATER_FOLDER")?
+    copy_all("$bloodbit/packages/web/page", me.to)?
+    if is_folder("${me.from}/web") { copy_all("${me.from}/web", me.to)? }
+    let _ = std.sys.Fs.copy_file("$bloodbit/LICENSE", "${me.to}/LICENSE-bloodbit.txt")?
+    let _ = std.sys.Fs.copy_file("$bloodbit/THIRD_PARTY.md", "${me.to}/THIRD_PARTY.md")?
+    let paths: Vec<str> = []
+    files_below(me.from, "files", mut paths)?
+    paths.sort()
+    let early: Vec<(str, Vec<u8>)> = []
+    let list: Vec<str> = []
+    let left: u64 = 0
+    for path in paths {
+        let name = path[6..path.len()].clone()
+        let bytes = std.sys.Fs.read("${me.from}/$path")?
+        if !me.comes_later(name) { early.push((name, move bytes)); continue }
+        let place = later_place(bytes)
+        let turn = me.turn(name)
+        let stored: Option<Vec<u8>> = match turn { .Some(_) => smaller(bytes), .None => .None }
+        let size = bytes.len()
+        if stored is .Some(packed) { bytes = packed }
+        list.push("$name\t$place\t$size\t${if turn is .Some(number) { "$number" } else { "" }}\t${if size == bytes.len() { "" } else { "${bytes.len()}" }}")
+        left += bytes.len()
+        write_open("${me.to}/$place", bytes)?
+    }
+    early.push((LATERS.clone(), std.bytes.of_str(std.text.join(list, "\n"))))
+    let code = keep_pack(me.to, "code", std.sys.Fs.read("${me.from}/game.wasm")?)?
+    let own = keep_pack(me.to, "own", joined(early))?
+    let head = std.sys.Fs.read_text("${me.to}/head.html") ?? ""
+    if head != "" { std.sys.Fs.remove("${me.to}/head.html")? }
+    std.sys.write_text("${me.to}/index.html", page_of(text_of("${me.to}/index.html")?, head, code, [own.clone()], [], true))?
+    say("${me.to}: a first visit loads ${(code.size + 512) / 1024} KB of code and ${(own.size + 512) / 1024} KB of files. ${list.len()} files with ${(left + 512) / 1024} KB come when the program reads them.")
+    0
+}

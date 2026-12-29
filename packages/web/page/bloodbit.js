@@ -1,8 +1,8 @@
 import { gpuCalls, openCard } from "./gpu.js";
 import { Memory, struct } from "./memory.js";
-import { keepFile, keptFiles } from "./keep.js";
+import { dropFile, keepFile, keptFiles } from "./keep.js";
 import { messageCalls } from "./messages.js";
-import { partLength, takePart } from "./parts.js";
+import { bringLater, bringLaterStanding, bringPacked, laterLength, listLaters, partLength, takeLater, takePart } from "./parts.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
@@ -60,30 +60,54 @@ async function readGame({ code, packs }) {
     return { module, files: new Map(files.flat()) };
 }
 
-function pageCalls(memory, files, given) {
+/// These calls let the program wait, when the browser can do that (JavaScript Promise Integration) and the page wants it.
+const WAITING = ["page_bring", "page_sleep"];
+const LATERS = "later-files";
+
+function pageCalls(memory, files, times, given, waits) {
     const variables = new URLSearchParams({ ...given, ...Object.fromEntries(new URLSearchParams(location.search)) });
     const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
     /// A name with a / at its end is a folder. Its text has a line for each thing in it, and a folder there has the / too.
-    const inside = (folder) => [...new Set([...files.keys()].filter((path) => path.startsWith(folder)).map((path) => path.slice(folder.length).replace(/\/.*/, "/")))].sort();
+    const laters = listLaters(new TextDecoder().decode(files.get(LATERS)));
+    const inside = (folder) => [...new Set([...files.keys(), ...laters.keys()].filter((path) => path.startsWith(folder)).map((path) => path.slice(folder.length).replace(/\/.*/, "/")))].sort();
     const listed = (folder) => new TextEncoder().encode(inside(folder).join("\n"));
     const file = (path, length) => (name(path, length).endsWith("/") ? listed(name(path, length)) : files.get(name(path, length)));
     const isPart = (path, length) => name(path, length).includes("#");
+    const lengthOf = (path) => {
+        const wanted = path.endsWith("!");
+        const plain = wanted ? path.slice(0, -1) : path;
+        if (files.has(plain) || !laters.has(plain)) return files.get(plain)?.length ?? -1;
+        return laterLength(plain, wanted);
+    };
     return {
         page_now: () => performance.now(),
         page_wall: () => Date.now(),
+        page_zone: (milliseconds) => new Date(milliseconds).getTimezoneOffset() * -60,
         page_say(text, length) {
             const words = memory.text(text, length).trimEnd();
             (FAULT.test(words) ? console.error : console.log)(words);
         },
-        page_length: (path, length) => (isPart(path, length) ? partLength(name(path, length)) : file(path, length)?.length ?? -1),
+        page_length(path, length) {
+            if (isPart(path, length)) return partLength(name(path, length));
+            return file(path, length)?.length ?? lengthOf(name(path, length));
+        },
+        page_size: (path, length) => file(path, length)?.length ?? laters.get(name(path, length))?.size ?? -1,
+        page_written: (path, length) => times.get(name(path, length)) ?? 0,
+        page_bring: (path, length) => (waits ? bringLater : bringLaterStanding)(name(path, length)),
+        page_sleep: (milliseconds) => (waits ? new Promise((then) => setTimeout(then, milliseconds)) : undefined),
+        page_remove(path, length) {
+            files.delete(name(path, length));
+            dropFile(name(path, length));
+        },
         page_read(path, length, to) {
-            const bytes = isPart(path, length) ? takePart(name(path, length)) : file(path, length);
+            const bytes = isPart(path, length) ? takePart(name(path, length)) : file(path, length) ?? takeLater(name(path, length));
             memory.bytes(to, bytes.length).set(bytes);
         },
         page_write(path, length, from, size) {
             const bytes = memory.bytes(from, size).slice();
             files.set(name(path, length), bytes);
-            if (!PASSING.test(name(path, length))) keepFile(name(path, length), bytes);
+            times.set(name(path, length), Date.now());
+            if (!PASSING.test(name(path, length))) keepFile(name(path, length), bytes, times.get(name(path, length)));
         },
         page_variable(name, length, to, room) {
             const value = variables.get(memory.text(name, length));
@@ -126,8 +150,9 @@ async function play() {
         return;
     }
     say("loading", "Loading");
-    const { variables, ...parts } = JSON.parse(document.querySelector("#files").textContent);
-    const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles()]);
+    const { variables, waits, ...parts } = JSON.parse(document.querySelector("#files").textContent);
+    const times = new Map();
+    const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles(times)]);
     kept.forEach(([path, bytes]) => files.set(path, bytes));
     Object.entries(globalThis.lent ?? {}).forEach(([path, text]) => files.set(path, new TextEncoder().encode(text)));
     delete globalThis.lent;
@@ -136,15 +161,20 @@ async function play() {
     const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
-    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas, files }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
+    const canWait = Boolean(waits) && "Suspending" in WebAssembly;
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, times, variables, canWait), ...windowCalls({ memory, canvas, files }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
     const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
     if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
+    if (!canWait) for (const [path, bytes] of await bringPacked()) files.set(path, bytes);
+    if (canWait) for (const name of WAITING) calls[name] = new WebAssembly.Suspending(calls[name]);
     const { exports } = await WebAssembly.instantiate(module, { env: calls });
+    const door = (name) => (canWait ? WebAssembly.promising(exports[name]) : exports[name]);
+    const step = door("step");
     memory.exports = exports;
     exports.__wasm_call_ctors();
-    const game = exports.start();
+    const game = await Promise.resolve().then(door("start")).catch((error) => { throw told(error, memory); });
     if (!game) throw new Error("The game did not start. The console says why.");
-    exports.step(game);
+    await step(game);
     await card.device.queue.onSubmittedWorkDone();
     say("running");
     globalThis.turns = 0;
@@ -158,12 +188,12 @@ async function play() {
     if (card.simple) globalThis.takePicture = () => new Promise((then) => { wanted = { then, turns: DRAWN_FOR_ONE }; });
     const next = (turn) => (paced || wanted ? card.device.queue.onSubmittedWorkDone().then(() => requestAnimationFrame(turn)) : requestAnimationFrame(turn));
     await new Promise((end, stop) => {
-        const turn = () => {
+        const turn = async () => {
             try {
                 const until = performance.now() + longest;
                 let more;
                 do {
-                    more = exports.step(game);
+                    more = canWait ? await step(game) : step(game);
                     globalThis.turns++;
                 } while (more && performance.now() < until);
                 if (more && wanted && --wanted.turns === 0) {

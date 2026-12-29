@@ -1,5 +1,7 @@
 const STORE = "files";
 const AREA = `${location.pathname}|`;
+/// Beside each file lies when it was written: no file of a game has a # in its name.
+const WRITTEN = "#written";
 
 const done = (request) => new Promise((then, stop) => {
     request.onsuccess = () => then(request.result);
@@ -12,23 +14,37 @@ function open() {
     return done(request);
 }
 
-/// What the game of this page wrote before. A browser that keeps nothing (a private window) gives nothing.
-export async function keptFiles() {
+/// What the game of this page wrote before, and in `times` when. A browser that keeps nothing (a private window) gives nothing.
+export async function keptFiles(times) {
     try {
         const store = (await open()).transaction(STORE).objectStore(STORE);
         const mine = IDBKeyRange.bound(AREA, `${AREA}\uffff`);
         const [keys, values] = await Promise.all([done(store.getAllKeys(mine)), done(store.getAll(mine))]);
-        return keys.map((key, i) => [key.slice(AREA.length), values[i]]);
+        const all = keys.map((key, i) => [key.slice(AREA.length), values[i]]);
+        for (const [path, time] of all) if (path.endsWith(WRITTEN)) times.set(path.slice(0, -WRITTEN.length), time);
+        return all.filter(([path]) => !path.endsWith(WRITTEN));
     } catch (error) {
         console.log(`The browser keeps no saved games: ${error.message}`);
         return [];
     }
 }
 
-export async function keepFile(path, bytes) {
+export async function keepFile(path, bytes, time) {
     try {
-        await done((await open()).transaction(STORE, "readwrite").objectStore(STORE).put(bytes, AREA + path));
+        const store = (await open()).transaction(STORE, "readwrite").objectStore(STORE);
+        store.put(time, AREA + path + WRITTEN);
+        await done(store.put(bytes, AREA + path));
     } catch (error) {
         console.log(`The browser did not save the game: ${error.message}`);
+    }
+}
+
+export async function dropFile(path) {
+    try {
+        const store = (await open()).transaction(STORE, "readwrite").objectStore(STORE);
+        store.delete(AREA + path + WRITTEN);
+        await done(store.delete(AREA + path));
+    } catch (error) {
+        console.log(`The browser did not remove the file: ${error.message}`);
     }
 }

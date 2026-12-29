@@ -151,14 +151,18 @@ Service `Sampler` in [`sampler.blood`](../packages/sampler/sampler.blood), C in 
 | `sampler_read`, `sampler_name` | The addresses of one note, and the name of the function at an address |
 | `sampler_free`, `sampler_forget` | Gives the memory back |
 
-## web: the page in place of the system
+## page: the page in place of the system
 
-Service `Page` in [`web.blood`](../packages/web/web.blood), answered by [`bloodbit.js`](../packages/web/page/bloodbit.js) and [`messages.js`](../packages/web/page/messages.js). A page has no files and no clock of its own, so these calls stand below the capabilities of the next part. **A system on which Blood has no files takes the same way**: a small service and layers over it.
+Service `Page` in [`page.blood`](../packages/page/page.blood), answered by [`bloodbit.js`](../packages/web/page/bloodbit.js) and [`messages.js`](../packages/web/page/messages.js). A page has no files and no clock of its own, so these calls stand below the capabilities of the next part. **A system on which Blood has no files takes the same way**: a small service and layers over it.
 
 | Call | What it is there for |
 | --- | --- |
-| `page_now`, `page_wall` | `Clock`: milliseconds since the start, and since 1970 |
+| `page_now`, `page_wall`, `page_zone` | `Clock`: milliseconds since the start, and since 1970, and how many seconds the place of the player is ahead |
+| `page_sleep` | `Clock`: the program stands still for so many milliseconds, when the page can wait |
 | `page_length`, `page_read`, `page_write` | `Fs`: the files that came with the game, and those that it keeps. A path with a `/` at its end is a folder, and its text has a line for each thing in it |
+| `page_size`, `page_written` | `Fs`: how long a file is, also one that is not here yet, and when it was written, in milliseconds since 1970 |
+| `page_bring` | `Fs`: brings a file that comes later. `page_length` is -3 for such a file |
+| `page_remove` | `Fs`: throws a file away |
 | `page_variable` | `Env`: what stands behind the address |
 | `page_say` | `Stdio`: a line of the log |
 | `page_heard`, `page_post` | `Stdio`: messages between the page and the game, see [messages.md](messages.md) |

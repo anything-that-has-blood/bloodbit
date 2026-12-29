@@ -27,12 +27,14 @@ const SUBMIT = struct({ waits: "pointer", waitCount: "u32", commands: "pointer",
 const REGION = struct({ x: "u16", y: "u16", z: "u16", width: "u16", height: "u16", depth: "u16", mip: "u16", layer: "u16", planes: "u8" });
 
 const FORMATS = {
-    1: "r8unorm", 5: "rg8unorm", 9: "bgra8unorm", 11: "rgba8unorm", 12: "rgba8unorm-srgb", 16: "r16unorm", 25: "rg16float", 30: "rgba16float", 33: "r32float", 42: "rgba32float",
+    1: "r8unorm", 5: "rg8unorm", 9: "bgra8unorm", 11: "rgba8unorm", 12: "rgba8unorm-srgb", 16: "r16unorm", 20: "r16float", 25: "rg16float", 30: "rgba16float", 33: "r32float", 42: "rgba32float",
     57: "bc3-rgba-unorm", 58: "bc3-rgba-unorm-srgb", 61: "bc5-rg-unorm", 65: "bc7-rgba-unorm", 66: "bc7-rgba-unorm-srgb", 77: "astc-4x4-unorm", 78: "astc-4x4-unorm-srgb", 106: "depth32float",
 };
-const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
+const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, r16float: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
 const LIGHT_VIEWS = { rgba8unorm: "rgba8unorm-srgb", "bc3-rgba-unorm": "bc3-rgba-unorm-srgb", "bc7-rgba-unorm": "bc7-rgba-unorm-srgb", "astc-4x4-unorm": "astc-4x4-unorm-srgb" };
 const ATTRIBUTES = { 11: "unorm8x4", 13: "snorm8x4", 25: "float16x2", 27: "snorm16x4", 30: "float16x4", 31: "uint32", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
+/// Four numbers of 16 bits from 0 to 1. A browser has no such texture, so the page keeps them as numbers with a point: of 32 bits, or of 16 on a card that cannot mix those.
+const WHOLE = 26;
 const COMPARES = { 1: "always", 2: "never", 3: "equal", 4: "not-equal", 5: "less", 6: "less-equal", 7: "greater", 8: "greater-equal" };
 const FACTORS = ["zero", "one", "src", "one-minus-src", "dst", "one-minus-dst", "src-alpha", "one-minus-src-alpha", "dst-alpha", "one-minus-dst-alpha"];
 const EDGES = ["repeat", "mirror-repeat", "clamp-to-edge"];
@@ -129,6 +131,14 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         color: { srcFactor: FACTORS[source], dstFactor: FACTORS[target], operation: "add" },
         alpha: { srcFactor: FACTORS[alphaSource], dstFactor: FACTORS[alphaTarget], operation: "add" },
     });
+    const wholeFormat = device.features.has("float32-filterable") ? "rgba32float" : "rgba16float";
+    const whole = new WeakSet();
+    const pointed = (from, count) => {
+        const numbers = new Uint16Array(memory.bytes(from, count * 2).slice().buffer);
+        const wide = wholeFormat === "rgba32float" ? new Float32Array(count) : new Float16Array(count);
+        for (let i = 0; i < count; i++) wide[i] = numbers[i] / 65535;
+        return wide;
+    };
     const copyToTexture = (texture, region, data) => {
         const { format } = texture;
         const origin = texture.dimension === "3d" ? [region.x, region.y, region.z] : [region.x, region.y, region.layer];
@@ -136,7 +146,8 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         const bytesPerRow = packed ? Math.ceil(region.width / 4) * 16 : region.width * PIXEL_BYTES[format];
         const rowsPerImage = packed ? Math.ceil(region.height / 4) : region.height;
         const size = packed ? [Math.ceil(region.width / 4) * 4, Math.ceil(region.height / 4) * 4, region.depth] : [region.width, region.height, region.depth];
-        queue.writeTexture({ texture, mipLevel: region.mip, origin }, memory.bytes(data, bytesPerRow * rowsPerImage * region.depth), { bytesPerRow, rowsPerImage }, size);
+        const bytes = whole.has(texture) ? pointed(data, region.width * region.height * region.depth * 4) : memory.bytes(data, bytesPerRow * rowsPerImage * region.depth);
+        queue.writeTexture({ texture, mipLevel: region.mip, origin }, bytes, { bytesPerRow, rowsPerImage }, size);
     };
 
     return {
@@ -199,7 +210,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_texture(_, desc, to) {
             const shape = memory.read(desc, TEXTURE);
             const volume = shape.kind === 2;
-            const format = FORMATS[shape.format];
+            const format = shape.format === WHOLE ? wholeFormat : FORMATS[shape.format];
             const drawn = (shape.usage & ~1) !== 0;
             const texture = device.createTexture({
                 format,
@@ -210,6 +221,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
                 usage: GPUTextureUsage.TEXTURE_BINDING | (drawn ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.COPY_DST),
                 viewFormats: LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
             });
+            if (shape.format === WHOLE) whole.add(texture);
             return give(to, texture);
         },
         gpu_texture_view(desc, to) {
