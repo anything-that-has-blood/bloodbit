@@ -26,16 +26,32 @@ function told(error, memory) {
     return new Error(`The game broke (trap ${kind} at ${place}${nameLength ? ` in ${memory.text(name, nameLength)}` : ""})\n${error.stack}`);
 }
 
-async function unpacked({ path }, tell) {
+const isGzip = ([first, second] = []) => first === 0x1f && second === 0x8b;
+
+/// Some servers, such as itch.io, send a gzip file so that the browser unpacks it by itself.
+async function unpacked({ path, size }, tell) {
     const answer = await fetch(path);
     if (!answer.ok) throw new Error(`The file ${path} did not come (${answer.status}). Load the page again.`);
+    let left = size;
     const counted = new TransformStream({
         transform(part, out) {
-            tell(part.length);
+            const counts = Math.min(part.length, left);
+            left -= counts;
+            tell(counts);
             out.enqueue(part);
         },
     });
-    return answer.body.pipeThrough(counted).pipeThrough(new DecompressionStream("gzip"));
+    const parts = answer.body.pipeThrough(counted).getReader();
+    const first = await parts.read();
+    const whole = new ReadableStream({
+        start(out) { first.done ? out.close() : out.enqueue(first.value); },
+        async pull(out) {
+            const { done, value } = await parts.read();
+            done ? out.close() : out.enqueue(value);
+        },
+        cancel: (reason) => parts.cancel(reason),
+    });
+    return isGzip(first.value) ? whole.pipeThrough(new DecompressionStream("gzip")) : whole;
 }
 
 async function readCode(code, tell) {
