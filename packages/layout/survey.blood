@@ -43,10 +43,10 @@ fn Town.street_at(me: Town, house: House) -> Option<geo.Vec3> {
 }
 
 /// Somebody gets to this place on the floor.
-fn gets_to(map: ways.Map, flow: ways.Flow, at: geo.Vec2) -> bool {
-    let there = map.near(geo.place(at.x.to_f64(), 0.05, at.y.to_f64())) ?? return false
-    let off = there.vec3().sub(geo.vec3(at.x, 0.0, at.y))
-    off.y < FLOOR && off.with_y(0.0).length() < 0.25 && flow.metres(map, there) < 1.0e6
+fn gets_to(map: ways.Map, flow: ways.Flow, at: geo.Vec3) -> bool {
+    let there = map.near(at.add(geo.vec3(0.0, 0.05, 0.0)).place()) ?? return false
+    let off = there.vec3().sub(at)
+    std.f32.abs(off.y) < FLOOR && off.with_y(0.0).length() < 0.25 && flow.metres(map, there) < 1.0e6
 }
 
 /// The walk through one house.
@@ -63,30 +63,34 @@ pub fn Town.survey_house(me: Town, number: u32) -> Vec<Finding> {
     let _ = space.add(.Box(ground), geo.vec3((low.x + top.x) * 0.5, -0.5, (low.y + top.y) * 0.5).place())
     let solids = me.solids_near(number, top.sub(low).length())
     for one in solids { if one.is_.size.y > 0.0 { let _ = space.add(.Box(one.is_.size), one.is_.at.place(), turn: geo.Quat.turned(geo.Vec3.UP, one.turn)) } }
-    let map = ways.Map.of(space, geo.Room { at: geo.vec3(low.x, -0.5, low.y).place(), size: geo.vec3(top.x - low.x, 2.6, top.y - low.y) }, PERSON)
+    for one in house.ramps() { let _ = space.add(.Box(one.size), one.at.place(), turn: one.turn) }
+    let map = ways.Map.of(space, geo.Room { at: geo.vec3(low.x, -0.5, low.y).place(), size: geo.vec3(top.x - low.x, 2.6 + (house.lived() - 1).to_f32() * house.high, top.y - low.y) }, PERSON)
     let begin = map.near(start.place()) ?? start.place()
     let flow = map.flow([begin])
-    let reached = [me.room_reached(map, flow, room) for room in house.rooms]
-    for door in house.doors {
+    let reached = [house.room_reached(map, flow, room) for room in house.rooms]
+    let ways_on = [(door, false) for door in house.doors]
+    for floor in 1..house.lived() { ways_on.push((Door { from_: house.first_on(floor - 1).to_u32(), to: house.first_on(floor).to_u32(), at: (house.stairs ?? continue).at, along_x: true }, true)) }
+    for (door, up) in ways_on {
+        let foot = house.rooms[door.from_.to_u64()].floor.to_f32() * house.high
         let before = door.to == NONE || reached[door.from_.to_u64()] || reached[door.to.to_u64()]
         let behind = reached[door.from_.to_u64()] && (door.to == NONE || reached[door.to.to_u64()])
         if behind || !before { continue }
-        let at = house.place(geo.vec3(door.at.x, 0.0, door.at.y))
+        let at = house.place(geo.vec3(door.at.x, foot, door.at.y))
         let names: Vec<str> = []
         for far in [0.6f32, 1.6] { if names.is_empty() {
-        let gap = Plot { at: door.at, half: if door.along_x { geo.vec2(DOOR * 0.5 - 0.05, far) } else { geo.vec2(far, DOOR * 0.5 - 0.05) }, front: geo.vec2(0.0, 1.0) }
-        for one in solids { if one.who != "" && one.is_.size.y > PERSON.step && one.is_.at.y - one.is_.size.y * 0.5 < PERSON.height && !names.contains(one.who) && gap.meets(Plot { at: geo.vec2(one.is_.at.x, one.is_.at.z), half: geo.vec2(one.is_.size.x * 0.5, one.is_.size.z * 0.5), front: geo.vec2(geo.sin(one.turn), geo.cos(one.turn)) }, 0.0) { names.push(one.who.clone()) } }
+        let gap = if up && house.stairs is .Some(stairs) { let part = slab(stairs.piece((0.1 - Stairs.wide() * 0.5, Stairs.wide() * 0.5 - 0.1), (0.1 - stairs.long * 0.5, stairs.long * 0.5 + far * 0.5)), 0.0, 0.0, WOOD); Plot { at: geo.vec2(part.at.x, part.at.z), half: geo.vec2(part.size.x * 0.5, part.size.z * 0.5), front: geo.vec2(0.0, 1.0) } } else { Plot { at: door.at, half: if door.along_x { geo.vec2(DOOR * 0.5 - 0.05, far) } else { geo.vec2(far, DOOR * 0.5 - 0.05) }, front: geo.vec2(0.0, 1.0) } }
+        for one in solids { if one.who != "" && one.is_.size.y > PERSON.step && one.is_.at.y - one.is_.size.y * 0.5 < foot + PERSON.height + (if up { house.high } else { 0.0 }) && one.is_.at.y + one.is_.size.y * 0.5 > foot + PERSON.step && !names.contains(one.who) && gap.meets(Plot { at: geo.vec2(one.is_.at.x, one.is_.at.z), half: geo.vec2(one.is_.size.x * 0.5, one.is_.size.z * 0.5), front: geo.vec2(geo.sin(one.turn), geo.cos(one.turn)) }, 0.0) { names.push(one.who.clone()) } }
         } }
-        let what = if door.to == NONE { "nobody gets in: the front door" } else { "nobody gets to `${house.rooms[if reached[door.from_.to_u64()] { door.to.to_u64() } else { door.from_.to_u64() }].name}`: its door" }
+        let what = if door.to == NONE { "nobody gets in: the front door" } else if up { "nobody gets up to `${house.rooms[door.to.to_u64()].name}`: the way over the stairs" } else { "nobody gets to `${house.rooms[if reached[door.from_.to_u64()] { door.to.to_u64() } else { door.from_.to_u64() }].name}`: its door" }
         found.push(Finding { house: house.name.clone(), at, words: "$what is ${if names.is_empty() { "not free" } else { "walled up by ${std.text.join(names, ", ")}" }}", from_: at.add(high) })
     }
     found
 }
 
 /// A place in the room to which somebody gets.
-fn Town.room_reached(me: Town, map: ways.Map, flow: ways.Flow, room: Room) -> bool {
+fn House.room_reached(me: House, map: ways.Map, flow: ways.Flow, room: Room) -> bool {
     let size = room.high.sub(room.low)
-    for i in 1..8u32 { for k in 1..8u32 { if gets_to(map, flow, room.low.add(geo.vec2(size.x * i.to_f32() / 8.0, size.y * k.to_f32() / 8.0))) { return true } } }
+    for i in 1..8u32 { for k in 1..8u32 { if gets_to(map, flow, on(room.low.add(geo.vec2(size.x * i.to_f32() / 8.0, size.y * k.to_f32() / 8.0))).add(geo.vec3(0.0, room.floor.to_f32() * me.high, 0.0))) { return true } } }
     false
 }
 
@@ -98,13 +102,14 @@ pub fn Town.survey(me: Town) -> Vec<Finding> {
 }
 
 /// Another number here makes all old answers in the store worthless. Change it with the rules of the walk.
-const WALKED: str = "layout walk 1"
+const WALKED: str = "layout walk 2"
 
 /// All that the walk through one house hangs on.
 fn Town.walk_print(me: Town, number: u32) -> str {
     let house = me.houses[number.to_u64()]
     let lines: Vec<str> = ["${house.name} ${house.at} ${house.turn} ${me.street_at(house)}"]
-    for one in house.rooms { lines.push("${one.name} ${one.low} ${one.high}") }
+    if house.stairs is .Some(one) { lines.push("$one ${house.high}") }
+    for one in house.rooms { lines.push("${one.name} ${one.floor} ${one.low} ${one.high}") }
     for one in house.doors { lines.push("$one") }
     for one in me.solids_near(number, house.wide + house.deep + FAR_STREET) { lines.push("${one.is_.at} ${one.is_.size} ${one.turn} ${one.who}") }
     std.text.join(lines, "\n")
@@ -150,6 +155,6 @@ fn read_place(text: str) -> geo.Vec3 {
 /// The findings as lines, each with the step that shows it.
 pub fn told_findings(found: [Finding], houses: u64) -> str {
     let lines = [("${one.house} at ${shown(one.at.x)} ${shown(one.at.z)}: ${one.words}\n    see it: ${one.look()}") for one in found]
-    lines.push("$houses houses walked through, ${found.len()} ${if found.len() == 1 { "fault" } else { "faults" }}")
+    lines.push("$houses ${if houses == 1 { "house" } else { "houses" }} walked through, ${found.len()} ${if found.len() == 1 { "fault" } else { "faults" }}")
     std.text.join(lines, "\n")
 }
