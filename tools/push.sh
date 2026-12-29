@@ -24,7 +24,7 @@ if [ "$1" = part ]; then
             { tools/bit api --check; tools/bit sizes; blood lint; } 2>&1 | grep -v ": advice" > "$log"
             faults=$(changed | grep -Ff - "$log")
             [ -z "$faults" ] || { echo "$faults"; echo "Not pushed: the linter or the check of the documents names a file that you changed."; exit 1; }
-            tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\|servers\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
+            tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\|servers\|checks\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
             if [ -n "$tested" ]; then
                 BLOOD_TEST_TIMEOUT_MS=240000 limited 900 blood test --release $tested > "$log" 2>&1
                 case $? in
