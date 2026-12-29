@@ -92,7 +92,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
   plays on the web. Afterwards look at a picture by day, by night and in a cave, and compare `tools/bit tarn report` with the one before.
 - `README.md` and the first page of the site are for people and stay short: what bloodbit is, a few pictures and links. The README has the smallest program and the same order as the README of [bloodline](https://github.com/anything-that-has-blood/bloodline), but no list of examples and no instructions. Its table "What it has" is on the first page too: a feature gets at most a few words there, in the words that people search for, and only when it is large. Write no text there that a page in `docs` has already.
 - Each new example gets its line in [examples.md](examples.md) with a link to its page, in the last group "One technique each". The groups above it are the choice for visitors, about 36 in all: when one comes in there, another one goes down. Before you make a new example, look whether an old one can show the technique. The program itself has a line `/// Shows: Technique. How it works in one or two sentences.` above its `namespace`: its page and its card show it. Instructions go into this file, into [games.md](games.md) or into the page of the feature.
-- Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
+- Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). A place in the world is a `geo.Place` in each new call, all that is relative a `Vec3` ([worlds.md](worlds.md)). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
 - The renderer knows only `stage`. It never sees `bloodbit` or `engine`.
 - Almost no comments; `///` says what a thing is for. Short words. "Colour", not "color".
@@ -136,7 +136,7 @@ When a feature cannot keep one of these, write it into the issue of the port.
 
 ## Packages
 
-`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `ways` (paths and crowds), `stage` (what is drawn, as plain data;
+`bloodbit` is the one that games use. Below it: `geo` (places, vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `ways` (paths and crowds), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` (the compiler of shaders), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](voxel.md). `examples/tarn` is a whole game of blocks with it.

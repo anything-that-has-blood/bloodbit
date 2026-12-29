@@ -4,7 +4,7 @@ namespace bloodbit
 
 /// Where particles come from and how they fly. They are born at the node and fly along its y; then they do not follow it any more.
 @derive(Copy, std.Show, papers.Kept) pub struct Particles {
-    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub at: geo.Place = geo.Place.ZERO
     /// Round x, y and z, in radians.
     pub turn: geo.Vec3 = geo.Vec3.ZERO
     pub parent: Node = Node.NONE
@@ -65,8 +65,8 @@ namespace bloodbit
     pub shape: Geometry = Geometry.NONE
 }
 
-/// The particles of one node. `numbers` has 20 for each, in the places of an instance.
-@derive(papers.Kept) struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], later: Vec<Later> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false }
+/// The particles of one node. `numbers` has 20 for each, in the places of an instance; these places count from `base`, as `low` and `high` do.
+@derive(papers.Kept) struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], later: Vec<Later> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false, base: geo.Place = geo.Place.ZERO }
 
 const BORN: u64 = 2
 const LIFE: u64 = 6
@@ -160,8 +160,8 @@ fn Particles.skin(how: Particles, version: u32) -> Skin {
     let numbers: Vec<(str, Vec<f32>)> = [
         ("pull", [how.pull.x, how.pull.y, how.pull.z])
         ("drag", [how.drag])
-        ("force_at", [how.force.at.x, how.force.at.y, how.force.at.z, how.force.reach])
-        ("force_too_at", [how.force_too.at.x, how.force_too.at.y, how.force_too.at.z, how.force_too.reach])
+        ("force_at", how.force.numbers(geo.Place.ZERO))
+        ("force_too_at", how.force_too.numbers(geo.Place.ZERO))
         ("forces", [how.force.pull, how.force.turn, how.force_too.pull, how.force_too.turn])
         ("path_step", [how.path_step()])
         ("sheet", [how.across.to_f32(), how.down.to_f32(), if how.picture == Texture.NONE { 1.0 } else { 0.0 }, how.near])
@@ -176,6 +176,8 @@ fn Particles.skin(how: Particles, version: u32) -> Skin {
     }
     Skin { text: particle_text(how.add, how.soft > 0.0), numbers: move numbers, pictures: move pictures, version }
 }
+
+fn Force.numbers(force: Force, middle: geo.Place) -> Vec<f32> { let at = force.at.sub(middle); [at.x, at.y, at.z, force.reach] }
 
 /// A node from which particles come. `Scene.show` stops and starts it; those that fly go on.
 pub fn Scene.particles(mut me: Scene, how: Particles = Particles {}) -> Node {
@@ -239,16 +241,39 @@ fn Particles.far(how: Particles) -> f32 {
     fast * life + pull * life * life * 0.5
 }
 
-fn Scene.grounds_of(mut me: Scene, at: u64, place: geo.Transform) -> Vec<Floor> {
+fn Scene.grounds_of(mut me: Scene, at: u64, place: geo.Where) -> Vec<Floor> {
+    me.clouds[at].count_from(place.origin)
     let how = me.clouds[at].how
     if how.meets == .Through { return [] }
-    me.grounds(geo.Aabb { at: how.area.neg(), size: how.area.scale(2.0) }.moved(place).grow(how.far()))
+    let base = me.clouds[at].base
+    me.grounds(geo.Aabb { at: how.area.neg(), size: how.area.scale(2.0) }.moved(place.from_place(base)).grow(how.far()), base)
 }
 
-fn Scene.born(mut me: Scene, at: u64, place: geo.Transform, time: f32, grounds: Vec<Floor>) {
+/// The numbers of the particles count from a place near this one.
+fn Cloud.count_from(mut me: Cloud, at: geo.Place) {
+    let base = me.base.middle_for(at)
+    if base == me.base { return }
+    let way = me.base.sub(base)
+    me.base = base
+    move_rows(mut me.numbers, way)
+    me.low = me.low.add(way)
+    me.high = me.high.add(way)
+    me.version += 1
+}
+
+/// Moves all copies of an instance buffer.
+fn move_rows(mut numbers: Vec<f32>, way: geo.Vec3) {
+    for i in 0..numbers.len() / stage.INSTANCE {
+        numbers[i * stage.INSTANCE + 3] += way.x
+        numbers[i * stage.INSTANCE + 7] += way.y
+        numbers[i * stage.INSTANCE + 11] += way.z
+    }
+}
+
+fn Scene.born(mut me: Scene, at: u64, place: geo.Where, time: f32, grounds: Vec<Floor>) {
     let how = me.clouds[at].how
-    let first = me.clouds[at].first_leg(place, time)
-    let (legs, end) = if how.meets == .Through { (Vec.filled(1, first), Later { time: time + first.life, at: if how.then == Node.NONE { first.from_ } else { how.flies(first, first.life).0 }, up: geo.Vec3.UP }) } else { me.way_of(how, first, grounds) }
+    let first = me.clouds[at].first_leg(place.from_place(me.clouds[at].base), time)
+    let (legs, end) = if how.meets == .Through { (Vec.filled(1, first), Later { time: time + first.life, at: first.base.add(if how.then == Node.NONE { first.from_ } else { how.flies(first, first.life).0 }), up: geo.Vec3.UP }) } else { me.way_of(how, first, grounds) }
     me.clouds[at].write(first, legs, me.time)
     if how.then != Node.NONE { me.clouds[at].later.push(end) }
 }
@@ -262,7 +287,7 @@ fn Cloud.first_leg(mut me: Cloud, place: geo.Transform, time: f32) -> Leg {
     let ways = geo.Basis { x: place.basis.x.normalized(), y: place.basis.y.normalized(), z: place.basis.z.normalized() }
     let speed = ways.apply(vec3(cos(round) * out, up, sin(round) * out)).normalized().scale(how.speed * me.differs())
     let from_ = place.apply(vec3((me.luck() * 2.0 - 1.0) * how.area.x, (me.luck() * 2.0 - 1.0) * how.area.y, (me.luck() * 2.0 - 1.0) * how.area.z))
-    Leg { from_, speed, age: time, life: std.f32.max(how.life * me.differs(), 0.001) }
+    Leg { base: me.base, from_, speed, age: time, life: std.f32.max(how.life * me.differs(), 0.001) }
 }
 
 /// Writes the legs of one particle. Its size and its colours change over its whole life, so each leg gets its part of them.
@@ -338,7 +363,7 @@ fn Scene.begin_later(mut me: Scene, at: u64) {
     if to == at { me.trouble("particles can not begin the same particles again: `then` must be another node"); return }
     for one in now {
         let side = lies_along(geo.Vec3.ZERO, one.up)
-        let place = geo.Transform { basis: geo.Basis { x: side, y: one.up, z: side.cross(one.up) }, origin: one.at }
+        let place = geo.Where { basis: geo.Basis { x: side, y: one.up, z: side.cross(one.up) }, origin: one.at }
         let grounds = me.grounds_of(to, place)
         for _ in 0..how.then_count { me.born(to, place, one.time, grounds) }
     }

@@ -30,23 +30,25 @@ const FLOORS: i32 = 16
 /// `version` grows when `refresh` finds other squares here, so that numbers of the old squares are not used for the new ones.
 struct Chunk { version: u32 = 0, columns: Vec<u32> = [], cells: Vec<Cell> = [], plates: Vec<Plate> = [], doors: Vec<Door> = [] }
 
-pub struct Map { person: Person, at: geo.Vec3, size: geo.Vec3, wide: i32, deep: i32, chunks: Vec<Chunk>, refreshes: u32 = 0 }
+/// All its numbers count from `base`, which is the middle of the world for a map that is near there.
+pub struct Map { person: Person, base: geo.Place = geo.Place.ZERO, at: geo.Vec3, size: geo.Vec3, wide: i32, deep: i32, chunks: Vec<Chunk>, refreshes: u32 = 0 }
 
 impl std.Show for Map { fn show(map: Map, mut s: str) { let (squares, plates) = map.count(); s.push("$squares squares, $plates plates") } }
 
 const STEP_X: [i32; 4] = [1, 0, -1, 0]
 const STEP_Z: [i32; 4] = [0, 1, 0, -1]
 
-fn blank(person: Person, area: geo.Aabb) -> Map {
+fn blank(person: Person, area: geo.Room) -> Map {
     let wide = std.num.max((std.f32.ceil(area.size.x / person.cell)).to_i32(), 1)
     let deep = std.num.max((std.f32.ceil(area.size.z / person.cell)).to_i32(), 1)
-    let map = Map { person, at: area.at, size: area.size, wide, deep, chunks: [] }
+    let base = geo.Place.ZERO.middle_for(area.at)
+    let map = Map { person, base, at: area.at.sub(base), size: area.size, wide, deep, chunks: [] }
     for _ in 0..map.across() * ((deep + SIDE - 1) / SIDE) { map.chunks.push(Chunk {}) }
     map
 }
 
 /// Finds all floors in this part of the space, also those above one another.
-pub fn Map.of(space: bump.Space, area: geo.Aabb, person: Person = Person {}) -> Map {
+pub fn Map.of(space: bump.Space, area: geo.Room, person: Person = Person {}) -> Map {
     let map = blank(person, area)
     for i in 0..map.chunks.len() { map.chunks[i] = map.look(space, i) }
     map.join(space, Vec.filled(map.chunks.len(), true))
@@ -56,7 +58,7 @@ pub fn Map.of(space: bump.Space, area: geo.Aabb, person: Person = Person {}) -> 
 /// A flat map from numbers, row by row: 0 is a wall, 1 a good floor, more is slower.
 pub fn Map.flat(costs: [u8], wide: i32, cell: f32 = 1.0) -> Map {
     let deep = costs.len().to_i32() / wide
-    let map = blank(Person { cell }, geo.Aabb { at: geo.Vec3.ZERO, size: geo.vec3(wide.to_f32() * cell, 1.0, deep.to_f32() * cell) })
+    let map = blank(Person { cell }, geo.Room { size: geo.vec3(wide.to_f32() * cell, 1.0, deep.to_f32() * cell) })
     for i in 0..map.chunks.len() { map.chunks[i] = map.painted(costs, i) }
     map.join(bump.Space {}, Vec.filled(map.chunks.len(), true))
     map
@@ -81,8 +83,8 @@ pub fn Map.repaint(mut map: Map, costs: [u8], x: i32, z: i32, across: i32 = 1, d
 }
 
 /// Looks again at this part of the space after something changed there.
-pub fn Map.refresh(mut map: Map, space: bump.Space, room: geo.Aabb) {
-    let wide = room.grow(map.person.radius + map.person.cell * 4.0)
+pub fn Map.refresh(mut map: Map, space: bump.Space, room: geo.Room) {
+    let wide = room.from_place(map.base).grow(map.person.radius + map.person.cell * 4.0)
     let (low_x, low_z) = map.square(wide.at)
     let (high_x, high_z) = map.square(wide.end())
     map.renew(low_x, low_z, high_x, high_z, space) { map, i => (map.look(space, i), false) }
@@ -131,7 +133,7 @@ fn Map.group_free(map: Map, space: bump.Space, mut known: Vec<(f32, bool)>, x: i
     let wide = half * 2.0 + person.radius * 2.0 + person.cell
     let high = person.height - person.step
     let free = true
-    space.touches(bump.Shape.Box { size: geo.vec3(wide, high, wide) }, geo.vec3(first.x + half, y + person.step + high * 0.5 + 0.01, first.y + half), { _ => free = false }, layers: person.layers)
+    space.touches(bump.Shape.Box { size: geo.vec3(wide, high, wide) }, map.base.add(geo.vec3(first.x + half, y + person.step + high * 0.5 + 0.01, first.y + half)), { _ => free = false }, layers: person.layers)
     known.push((y, free))
     free
 }
@@ -152,14 +154,14 @@ fn Map.look(map: Map, space: bump.Space, index: u64) -> Chunk {
         let y = top
         for _ in 0..FLOORS {
             if y <= map.at.y { break }
-            let hit = space.ray(geo.vec3(place.x, y, place.y), geo.vec3(0.0, map.at.y - y, 0.0), layers: person.layers) ?? break
-            y = hit.at.y
+            let hit = space.ray(map.base.add(geo.vec3(place.x, y, place.y)), geo.vec3(0.0, map.at.y - y, 0.0), layers: person.layers) ?? break
+            y = hit.at.sub(map.base).y
             if hit.distance > 0.001 && hit.normal.y >= easy {
                 let touched = false
                 let group = ((z % SIDE) / GROUP * (SIDE / GROUP) + (x % SIDE) / GROUP).to_u64()
                 if !map.group_free(space, mut groups[group], x, z, y) {
-                    space.touches(body, geo.vec3(place.x, y + person.step + (person.height - person.step) * 0.5 + 0.01, place.y), { _ => touched = true }, layers: person.layers)
-                    if !touched { space.touches(knees, geo.vec3(place.x, y + person.step + 0.11, place.y), { _ => touched = true }, layers: person.layers) }
+                    space.touches(body, map.base.add(geo.vec3(place.x, y + person.step + (person.height - person.step) * 0.5 + 0.01, place.y)), { _ => touched = true }, layers: person.layers)
+                    if !touched { space.touches(knees, map.base.add(geo.vec3(place.x, y + person.step + 0.11, place.y)), { _ => touched = true }, layers: person.layers) }
                 }
                 if !touched { chunk.cells.push(Cell { x, z, y }) }
             }
@@ -221,8 +223,8 @@ fn Map.joined(map: Map, space: bump.Space, one: Cell, two: Cell) -> bool {
     let from_ = map.middle(low.x, low.z)
     let to = map.middle(high.x, high.z)
     let half = from_.lerp(to, 0.5)
-    if space.ray(geo.vec3(half.x, high.y + 0.05, half.y), geo.vec3(0.0, low.y - high.y - 0.1, 0.0), layers: map.person.layers) is .Some(hit) {
-        if std.f32.abs(hit.at.y - (low.y + high.y) * 0.5) < 0.02 { return true }
+    if space.ray(map.base.add(geo.vec3(half.x, high.y + 0.05, half.y)), geo.vec3(0.0, low.y - high.y - 0.1, 0.0), layers: map.person.layers) is .Some(hit) {
+        if std.f64.abs((hit.at.sub(map.base).y - (low.y + high.y) * 0.5).to_f64()) < 0.02 { return true }
     }
     let aside = to.sub(from_).scale(0.49)
     map.trial(space, low, high, geo.vec2(aside.y, -aside.x)) && map.trial(space, low, high, geo.vec2(-aside.y, aside.x))
@@ -233,12 +235,13 @@ fn Map.trial(map: Map, space: bump.Space, low: Cell, high: Cell, aside: geo.Vec2
     let person = map.person
     let from_ = map.middle(low.x, low.z).add(aside)
     let to = map.middle(high.x, high.z).add(aside)
-    let walker = bump.Walker { at: geo.vec3(from_.x, low.y, from_.y), radius: person.radius, height: person.height, step: person.step, steepest: person.steepest, layers: person.layers }
+    let walker = bump.Walker { at: map.base.add(geo.vec3(from_.x, low.y, from_.y)), radius: person.radius, height: person.height, step: person.step, steepest: person.steepest, layers: person.layers }
     let wish = to.sub(from_).over(person.cell).scale(4.0)
     let long = person.cell * 4.0
     for _ in 0..8 {
         walker.walk(space, geo.vec3(wish.x, 0.0, wish.y), long / 16.0)
-        if walker.at.flat().sub(from_).dot(wish) >= long && walker.at.y > high.y - 0.1 { return true }
+        let own = walker.at.sub(map.base)
+        if own.flat().sub(from_).dot(wish) >= long && own.y > high.y - 0.1 { return true }
     }
     false
 }
@@ -337,7 +340,7 @@ fn Map.under(map: Map, at: geo.Vec3) -> u32 {
             for (dx, dz) in [(k, -ring), (ring, k), (-k, ring), (-ring, -k)] {
                 let id = map.find(x + dx, z + dz, at.y, most)
                 if id == NOTHING { continue }
-                let far = map.place(id).distance_squared_to(at)
+                let far = map.spot(id).distance_squared_to(at)
                 if far < least { least = far; best = id }
             }
         }
@@ -346,14 +349,14 @@ fn Map.under(map: Map, at: geo.Vec3) -> u32 {
     NOTHING
 }
 
-fn Map.place(map: Map, id: u32) -> geo.Vec3 {
+fn Map.spot(map: Map, id: u32) -> geo.Vec3 {
     let cell = map.cell(id)
     let middle = map.middle(cell.x, cell.z)
     geo.vec3(middle.x, cell.y, middle.y)
 }
 
 /// The nearest place to walk on, up to two metres away.
-pub fn Map.near(map: Map, at: geo.Vec3) -> Option<geo.Vec3> { let id = map.under(at); if id == NOTHING { .None } else { .Some(map.place(id)) } }
+pub fn Map.near(map: Map, at: geo.Place) -> Option<geo.Place> { let id = map.under(at.sub(map.base)); if id == NOTHING { .None } else { .Some(map.base.add(map.spot(id))) } }
 
 /// How many squares and how many plates the map has.
 pub fn Map.count(map: Map) -> (u64, u64) {

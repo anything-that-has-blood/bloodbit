@@ -2,13 +2,13 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. When you know the task but no name: `tools/bit how WORDS`, or its list [tasks.md](tasks.md). Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [playing together](peers.md), [work on all threads](jobs.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [build tools and maps of values](plans.md), [people with a day, needs and a memory](folk.md), [roads, rails and pipes](roads.md), [goods and deliveries](goods.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md), [a program or a page round the game](messages.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [large worlds](worlds.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [playing together](peers.md), [work on all threads](jobs.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [build tools and maps of values](plans.md), [people with a day, needs and a memory](folk.md), [roads, rails and pipes](roads.md), [goods and deliveries](goods.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md), [a program or a page round the game](messages.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
 
 **Labels.** The last value of most calls is a struct, and you name only the fields that you change: `app.scene.sphere(0.5, at: .{ y: 1.0 }, colour: 0xe8590c)`.
-All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.vec3(1.0, 2.0, 0.0)`, a colour is a number like `0xe8590c`.
+All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.place(1.0, 2.0, 0.0)`, a way or a size `bloodbit.vec3(1.0, 2.0, 0.0)`, a colour is a number like `0xe8590c`.
 Only the fields of such a last struct have labels. A plain value has none, also when it has a first value: `mesh.facet(a, b, c, green)`, not `colour: green`.
 
 ## app
@@ -50,6 +50,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 
 ## Values
 
+- `place(x, y, z)` is a place in the world, exact on a whole planet: `place.sub(other)` is the way between two as a `Vec3`, `place.add(way)` the next place, see [large worlds](worlds.md).
 - `vec2`, `vec3`, `ZERO`, `ONE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `AHEAD` (-z). Vectors have `add`, `sub`, `scale`, `dot`, `cross`, `length`, `normalized`, `lerp`.
 - Colours are numbers: `0xff8800`, `rgb(1.0, 0.5, 0.0)`, `hsv(hue, 0.8, 1.0)`, `blend(a, b, 0.5)`, `WHITE`, `BLACK`.
 - Turns are angles in radians round x, y and z: `turn: .{ y: 1.5 }`. For a turn as a quaternion: `euler(x, y, z)`, `turned(axis, angle)`. `around(angle, radius, y)` is a place on a circle. Numbers: `PI`, `TAU`, `sin`, `cos`, `mix`, `clamp`, `radians`, `degrees`.

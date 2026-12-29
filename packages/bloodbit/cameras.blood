@@ -21,8 +21,14 @@ namespace bloodbit
     pub only: Node = Node.NONE
 }
 
+/// A camera of the scene, with its place in the world.
+@derive(Copy) struct Eye { place: geo.Where = geo.Where.IDENTITY, perspective: bool = true, size: f32 = 60.0, near: f32 = 0.1, far: f32 = 1000.0 }
+
+/// The camera of a picture whose places count from `middle`.
+fn Eye.camera(eye: Eye, middle: geo.Place) -> stage.Camera { stage.Camera { place: eye.place.from_place(middle), perspective: eye.perspective, size: eye.size, near: eye.near, far: eye.far } }
+
 /// The old camera goes over into the new one.
-@derive(Copy) struct LensChange { from_: stage.Camera, lasts: f32, spent: f32 = 0.0 }
+@derive(Copy) struct LensChange { from_: Eye, lasts: f32, spent: f32 = 0.0 }
 
 const LOOKED_THROUGH: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled;\nuniform sampler2D seen : source_color, filter_linear, repeat_disable;\nuniform float turned = 0.0;\nvoid fragment() { ALBEDO = textureLod(seen, vec2(mix(SCREEN_UV.x, 1.0 - SCREEN_UV.x, turned), SCREEN_UV.y), 0.0).rgb * COLOR.rgb; }\n"
 
@@ -105,15 +111,15 @@ pub fn Scene.portal(mut me: Scene, from_: Node, to: Node, sharp: f32 = 1.0) {
 }
 
 /// The place behind a portal that belongs to a place before it: `app.scene.through(door, app.scene.world(hero))`.
-pub fn Scene.through(me: Scene, portal: Node, place: geo.Transform) -> geo.Transform {
+pub fn Scene.through(me: Scene, portal: Node, place: geo.Where) -> geo.Where {
     for show in me.shows { if show.from_ == portal { if show.on is .Portal(to, _, _) { return me.other_side(portal, to, place) } } }
     place
 }
 
-fn Scene.stands(me: Scene, node: Node) -> geo.Transform { geo.placed(me.world_position(node), me.world_turn(node), geo.Vec3.ONE) }
+fn Scene.stands(me: Scene, node: Node) -> geo.Where { geo.Where.of(me.world_position(node), me.world_turn(node), geo.Vec3.ONE) }
 
-fn Scene.other_side(me: Scene, from_: Node, to: Node, place: geo.Transform) -> geo.Transform {
-    me.stands(to).mul(geo.placed(geo.Vec3.ZERO, geo.Quat.turned(geo.Vec3.UP, geo.PI), geo.Vec3.ONE)).mul(me.stands(from_).inverse()).mul(place)
+fn Scene.other_side(me: Scene, from_: Node, to: Node, place: geo.Where) -> geo.Where {
+    me.stands(to).carry(geo.placed(geo.Vec3.ZERO, geo.Quat.turned(geo.Vec3.UP, geo.PI), geo.Vec3.ONE).mul(me.stands(from_).sees(place)))
 }
 
 /// Takes the picture of a camera out of the frame, or makes a mirror and a portal plain nodes again.
@@ -170,23 +176,23 @@ fn Scene.advance_cameras(mut me: Scene, seconds: f32) {
 /// Three slow and quick waves together, from -1 to 1. Another `from_` gives other ones.
 fn trembles(time: f32, from_: f32) -> f32 { (geo.sin(time * 37.0 + from_ * 5.1) + geo.sin(time * 61.0 + from_ * 9.7) * 0.7 + geo.sin(time * 23.0 + from_ * 2.3) * 0.8) / 2.5 }
 
-fn Scene.shaken(me: Scene, camera: Node, place: geo.Transform) -> geo.Transform {
+fn Scene.shaken(me: Scene, camera: Node, place: geo.Where) -> geo.Where {
     for (one, much) in me.shakes {
         if one != camera { continue }
         let strength = much * much * me.shaking
         // One without depth stands far away, where a small turn would throw the picture across the window: it slides by a part of what it sees.
         let flat = me.lens_of(camera).flat
-        if flat > 0.0 { return place.mul(geo.placed(geo.vec3(trembles(me.time, 4.0), trembles(me.time, 5.0), 0.0).scale(strength * flat * 0.022), geo.Quat.IDENTITY, geo.Vec3.ONE)) }
+        if flat > 0.0 { return place.carry(geo.placed(geo.vec3(trembles(me.time, 4.0), trembles(me.time, 5.0), 0.0).scale(strength * flat * 0.022), geo.Quat.IDENTITY, geo.Vec3.ONE)) }
         let turn = geo.Quat.from_euler(geo.vec3(trembles(me.time, 1.0) * 0.05, trembles(me.time, 2.0) * 0.05, trembles(me.time, 3.0) * 0.08).scale(strength))
-        return place.mul(geo.placed(geo.vec3(trembles(me.time, 4.0), trembles(me.time, 5.0), 0.0).scale(strength * 0.25), turn, geo.Vec3.ONE))
+        return place.carry(geo.placed(geo.vec3(trembles(me.time, 4.0), trembles(me.time, 5.0), 0.0).scale(strength * 0.25), turn, geo.Vec3.ONE))
     }
     place
 }
 
 /// How a camera of the scene sees.
-fn Scene.camera_at(me: Scene, node: Node, whole: f32) -> stage.Camera {
+fn Scene.camera_at(me: Scene, node: Node, whole: f32) -> Eye {
     let lens = me.lens_of(node)
-    let place = if me.alive(node) { me.shaken(node, me.stands(node)) } else { geo.Transform {} }
+    let place = if me.alive(node) { me.shaken(node, me.stands(node)) } else { geo.Where.IDENTITY }
     let flat = lens.flat > 0.0
     if lens.fit > 0.0 {
         let scale = fit_scale(lens.fit, me.aspect_of(node, whole))
@@ -195,24 +201,24 @@ fn Scene.camera_at(me: Scene, node: Node, whole: f32) -> stage.Camera {
             place.origin = place.origin.add(place.basis.z.normalized().scale(back))
         }
     }
-    stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
+    Eye { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
 }
 
-fn between(a: stage.Camera, b: stage.Camera, part: f32) -> stage.Camera {
+fn between(a: Eye, b: Eye, part: f32) -> Eye {
     if a.perspective != b.perspective { return b }
     let t = geo.smooth_step(0.0, 1.0, part)
     let turn = geo.Quat.of_basis(a.place.basis).slerp(geo.Quat.of_basis(b.place.basis), t)
-    stage.Camera { place: geo.placed(a.place.origin.lerp(b.place.origin, t), turn, geo.Vec3.ONE), size: a.size + (b.size - a.size) * t, ..b }
+    Eye { place: geo.Where.of(a.place.origin.lerp(b.place.origin, t), turn, geo.Vec3.ONE), size: a.size + (b.size - a.size) * t, ..b }
 }
 
-fn Scene.seen_through(me: Scene, aspect: f32 = 0.0) -> stage.Camera {
+fn Scene.seen_through(me: Scene, aspect: f32 = 0.0) -> Eye {
     if me.guest is .Some(camera) { return camera }
     let now = me.camera_at(me.eye, if aspect > 0.0 { aspect } else { me.window_aspect })
     if me.change is .Some(old) { between(old.from_, now, old.spent / old.lasts) } else { now }
 }
 
 /// Which camera paints a point of the window, and its part of the window.
-fn Scene.camera_under(me: Scene, at: geo.Vec2, aspect: f32) -> (stage.Camera, Area) {
+fn Scene.camera_under(me: Scene, at: geo.Vec2, aspect: f32) -> (Eye, Area) {
     let found = (me.seen_through(aspect), me.area ?? Area {})
     if me.guest is .Some(_) { return found }
     for show in me.shows { if show.on is .Split(area) | .Inset(area) { if at.x >= area.x && at.y >= area.y && at.x < area.x + area.width && at.y < area.y + area.height && me.shown(show.from_) { found = (me.camera_at(show.from_, aspect), area) } } }
@@ -223,7 +229,7 @@ fn turned_back(way: geo.Vec3, out: geo.Vec3) -> geo.Vec3 { way.sub(out.scale(2.0
 
 /// Where a mirror stands, how it sees the camera, and whether that is before it.
 fn Scene.mirrored(me: Scene, node: Node, eye: stage.Camera) -> (stage.Camera, bool) {
-    let glass = me.stands(node)
+    let glass = me.stands(node).from_place(me.middle)
     let out = glass.basis.z.normalized()
     let before = out.dot(eye.place.origin.sub(glass.origin))
     let basis = geo.Basis { x: turned_back(eye.place.basis.x, out).neg(), y: turned_back(eye.place.basis.y, out), z: turned_back(eye.place.basis.z, out) }
@@ -232,10 +238,10 @@ fn Scene.mirrored(me: Scene, node: Node, eye: stage.Camera) -> (stage.Camera, bo
 }
 
 fn Scene.beyond(me: Scene, from_: Node, to: Node, eye: stage.Camera) -> (stage.Camera, bool) {
-    let glass = me.stands(from_)
-    let end = me.stands(to)
+    let glass = me.stands(from_).from_place(me.middle)
+    let end = me.stands(to).from_place(me.middle)
     let out = end.basis.z.normalized()
-    let place = me.other_side(from_, to, eye.place)
+    let place = me.other_side(from_, to, eye.place.where_from(me.middle)).from_place(me.middle)
     (stage.Camera { place, from_plane: .Some(out.with_w(-out.dot(end.origin))), ..eye }, glass.basis.z.dot(eye.place.origin.sub(glass.origin)) > 0.0)
 }
 
@@ -292,7 +298,7 @@ fn Scene.give_shows(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     let insets: Vec<stage.Side> = []
     for show in me.shows {
         if !me.shown(show.from_) { continue }
-        let side = stage.Side { key: show.key, name: me.name_beside(show.from_), camera: me.camera_at(show.from_, me.window_aspect), without: me.hidden_for(show, shown, to) }
+        let side = stage.Side { key: show.key, name: me.name_beside(show.from_), camera: me.camera_at(show.from_, me.window_aspect).camera(me.middle), without: me.hidden_for(show, shown, to) }
         match show.on {
             .Split(area) => { if !alone { side.area = stage_area(area); to.sides.push(move side) } }
             .Inset(area) => { if !alone { side.area = stage_area(area); insets.push(move side) } }

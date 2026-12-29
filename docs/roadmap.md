@@ -22,7 +22,7 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
-2. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
+2. The core that much other work builds on: worlds that load in parts, now that places are exact as `f64` ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
 3. Phones, as far as they need no true phone: the simulator tries the keyboard ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)), a report after a crash ([#95](https://github.com/anything-that-has-blood/bloodbit/issues/95)) and `pocket` ([#97](https://github.com/anything-that-has-blood/bloodbit/issues/97)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
@@ -195,7 +195,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 
 Core, because many games use them:
 
-- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. Open: to build it, before the rest of 12 below.
+- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. It is built ([worlds.md](worlds.md)): `tower` falls the same way 6,400 km away, bit for bit. Open is the rest of 12 below.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
 - **Packed files from a server** ([#106](https://github.com/anything-that-has-blood/bloodbit/issues/106)): a store on the disk with a limit, and a journey without a network.

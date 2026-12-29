@@ -8,14 +8,14 @@ pub struct Fall {
     /// How fast it goes when it begins to fall, for example `me.walker.speed`.
     pub speed: geo.Vec3 = geo.Vec3.ZERO
     /// Where an explosion is, and how many metres a second it gives to a limb that is a metre away. Each limb gets a push of its own, so the pose breaks at once.
-    pub blast: geo.Vec3 = geo.Vec3.ZERO
+    pub blast: geo.Place = geo.Place.ZERO
     pub hard: f32 = 0.0
     /// The layer of its bodies, and the layers that stop them. Its own limbs do not meet each other.
     pub layer: u32 = 128
     pub meets: u32 = 127
 }
 
-fn Fall.thrown(how: Fall, at: geo.Vec3) -> geo.Vec3 {
+fn Fall.thrown(how: Fall, at: geo.Place) -> geo.Vec3 {
     let gap = at.sub(how.blast)
     if how.hard <= 0.0 { geo.Vec3.ZERO } else { gap.normalized().scale(how.hard / std.f32.max(gap.length_squared(), 0.5)) }
 }
@@ -120,7 +120,7 @@ fn hang_by_distance(joints: [geo.Vec3], middles: [geo.Vec3]) -> (u64, Vec<Option
 }
 
 /// How a limb stands seen from a body.
-fn Scene.seen_from(me: Scene, limb: Node, body: bump.Body, at: geo.Vec3, turn: geo.Quat, first: bool) -> DollPart {
+fn Scene.seen_from(me: Scene, limb: Node, body: bump.Body, at: geo.Place, turn: geo.Quat, first: bool) -> DollPart {
     DollPart { limb, body, at: turn.inverse().apply(me.world_position(limb).sub(at)), turn: turn.inverse().mul(me.world_turn(limb)), first }
 }
 
@@ -168,10 +168,11 @@ pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = 
     let holds = overs.clone()
     let loose: u64 = 0
     for over in overs { if over is .None { loose += 1 } }
-    let joints = [me.world_position(me.puppets[puppet].limbs[i]) for i in picked]
+    let middle = me.world_position(node)
+    let joints = [me.world_position(me.puppets[puppet].limbs[i]).sub(middle) for i in picked]
     if loose > 3 && loose * 2 > picked.len() {
         let middles: Vec<geo.Vec3> = []
-        for k in 0..picked.len() { middles.push(me.world(me.puppets[puppet].limbs[picked[k]]).apply(shapes[k].1)) }
+        for k in 0..picked.len() { middles.push(me.world(me.puppets[puppet].limbs[picked[k]]).apply(shapes[k].1).sub(middle)) }
         let (root, found) = hang_by_distance(joints, middles)
         first = .Some(root)
         holds = found
@@ -198,7 +199,7 @@ pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = 
         let limb = me.puppets[puppet].limbs[i]
         let (nearest, near) = (0u64, std.f32.INFINITY)
         for k in 0..doll.parts.len() {
-            let far = to_bone(me.world_position(limb), joints[k], space.at(doll.parts[k].body))
+            let far = to_bone(me.world_position(limb).sub(middle), joints[k], space.at(doll.parts[k].body).sub(middle))
             if far < near { near = far; nearest = k }
         }
         if doll.parts.len() > 0 { let body = doll.parts[nearest].body; doll.trails.push(me.seen_from(limb, body, space.at(body), space.turn(body), true)) }
@@ -243,9 +244,9 @@ pub fn Doll.part(doll: Doll, scene: Scene, limb: str) -> bump.Body {
 pub fn Scene.limp(mut me: Scene, doll: Doll, mut space: bump.Space) {
     if doll.parts.len() == 0 || !me.alive(doll.node) || !space.alive(doll.parts[doll.root].body) { return }
     let root = doll.parts[doll.root]
-    let at = space.at(root.body).add(space.turn(root.body).apply(root.at)).sub(doll.hang)
+    let at = space.at(root.body).add(space.turn(root.body).apply(root.at)).back(doll.hang)
     let above = me.parent(doll.node)
-    me.move_to(doll.node, if me.alive(above) { me.world(above).inverse().apply(at) } else { at })
+    me.move_to(doll.node, if me.alive(above) { me.world(above).seen(at).place() } else { at })
     let calm = std.f32.exp(-me.lap * 2.0)
     for i in 0..doll.parts.len() {
         let part = doll.parts[i]
@@ -258,13 +259,13 @@ pub fn Scene.limp(mut me: Scene, doll: Doll, mut space: bump.Space) {
 
 fn Scene.bear(mut me: Scene, part: DollPart, space: bump.Space) {
     let turn = space.turn(part.body)
-    if part.first { me.move_to(part.limb, me.world(me.parent(part.limb)).inverse().apply(space.at(part.body).add(turn.apply(part.at)))) }
+    if part.first { me.move_to(part.limb, me.world(me.parent(part.limb)).seen(space.at(part.body).add(turn.apply(part.at))).place()) }
     me.set_turn(part.limb, me.world_turn(me.parent(part.limb)).inverse().mul(turn).mul(part.turn).normalized())
 }
 
 /// Ends a fall: the bodies go away, and the next clip takes over softly in so many seconds. It puts the node on the ground where the character lies, and gives
 /// this place: `me.walker.at = scene.rise(doll, mut me.space)`.
-pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32 = 0.6) -> geo.Vec3 {
+pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32 = 0.6) -> geo.Place {
     let place = me.world_position(doll.node)
     for part in doll.parts { space.remove(part.body) }
     let puppet = me.puppet_of(doll.node) ?? return place
@@ -273,10 +274,10 @@ pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32
     let lies = me.world_position(root)
     place = if space.ray(lies.add(.{ y: 0.3 }), geo.vec3(0.0, -5.0, 0.0), layers: doll.meets) is .Some(hit) { hit.at } else { lies }
     let above = me.parent(doll.node)
-    me.move_to(doll.node, if me.alive(above) { me.world(above).inverse().apply(place) } else { place })
-    me.move_to(root, me.world(me.parent(root)).inverse().apply(lies))
+    me.move_to(doll.node, if me.alive(above) { me.world(above).seen(place).place() } else { place })
+    me.move_to(root, me.world(me.parent(root)).seen(lies).place())
     let stands: Vec<assets.Stand> = []
-    for limb in me.puppets[puppet].limbs { stands.push(if me.alive(limb) { let one = me.entries[limb.index.to_u64()]; assets.Stand { at: one.at, turn: one.turn, size: one.stretch } } else { assets.Stand {} }) }
+    for limb in me.puppets[puppet].limbs { stands.push(if me.alive(limb) { let one = me.entries[limb.index.to_u64()]; assets.Stand { at: one.at.vec3(), turn: one.turn, size: one.stretch } } else { assets.Stand {} }) }
     me.puppets[puppet].rises = .Some(Rises { stands, left: 1.0, seconds: std.f32.max(seconds, 0.001) })
     place
 }

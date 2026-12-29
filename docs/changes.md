@@ -29,6 +29,14 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Bring these models again** with `tools/bit add`: clips with `--onto` from recordings that rest with the legs apart (crossed legs, a walk above the ground), models with scaled nodes (levels of detail too early or too late), and GLB files whose pictures were dark.
 - **The key F12** belongs to [problems](problems.md) now: the game does not hear it unless `BLOODBIT_PROBLEMS=0`.
 - **A crowd that moves** in a `Sheet` and keeps the number of each copy needs `steady: true` in its stamp. Before, the engine took each order as steady, and one that changed left ghosts with `.Gathered` (the setting "Middle"). Without it there are no ghosts, but rough edges in motion.
+- **A place in the world is a `geo.Place`** with three `f64` ([worlds.md](worlds.md)), so a world can be as large as a planet. Literals stay: `at: .{ x: 1.0 }`. What the compiler names in your code:
+  - `scene.position`, `scene.world_position`, `space.at`, `walker.at`, `Hit.at` and `Touch.at` are places. A field or an argument of yours that holds one becomes `geo.Place`, and `bloodbit.vec3(...)` as a place becomes `bloodbit.place(...)`.
+  - `place.add(way)` is a place, `place.sub(other)` a `Vec3`. `way.place()` and `place.vec3()` change one into the other. `x`, `y` and `z` of a place are `f64`: `.to_f32()` for a number that is one.
+  - `scene.world(node)` is a `geo.Where`: `.seen(place)` in place of `.inverse().apply(place)`. `app.ray()` and `scene.ray` are a `geo.Sight`: `.from_place(geo.Place.ZERO)` is the `geo.Ray` from before.
+  - `bloodbit.around(...)` is a place: `.vec3()` when you need the way.
+  - `app.scene.camera`, `at:` of all things and `Survey.update { at => ... }` take and give places. The ground of `Survey` answers with an `f64`.
+  - Old saves and tapes load as before. Bodies round their moves in another way, so a pile that falls can lie differently than before: tapes that count on it, and numbers of a state in a test, need a new recording.
+- **A shader that takes a place of the world** as a number gets it from `app.scene.picture_middle()` when the camera goes farther than 1024 m from the middle ([worlds.md](worlds.md#shaders)).
 - **`Scene.shake`** moves a flat camera by a part of what it sees, and does not turn it any more.
 - **A shader that reads `MODEL_MATRIX`** in `fragment()` or `light()` gets a message. It read a random number before.
 - **A shader made after the start** is not in a page. Name it with `app.scene.shader_later(text)` in `start`; `tools/bit GAME check shaders` finds it.
@@ -77,6 +85,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Repaired
 
+- A pile of bodies that is saved and read goes to sleep in the same step as the first one, also when a body lay turned.
 - Bold words (`"[b]...[/]"`) no longer touch, and lines break by their true width. They are a little wider, so look at narrow buttons and panels with bold words.
 - `app.pause_menu()` also pauses when a caught mouse gets away. A finger can press the buttons of `web/head.html`.
 - The end of a level takes away what `app.lay` showed. `Scene.stretch_to` does not bend the ways of particles.

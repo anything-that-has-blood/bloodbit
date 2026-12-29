@@ -14,7 +14,7 @@ namespace bloodbit
 
 /// A place that pulls particles or turns them round itself.
 @derive(Copy, std.Show, papers.Kept) pub struct Force {
-    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub at: geo.Place = geo.Place.ZERO
     /// It gets weaker up to this distance, and ends there. With 0 there is no force.
     pub reach: f32 = 0.0
     /// To `at`, in metres each second for each second. Less than 0 pushes away.
@@ -24,13 +24,13 @@ namespace bloodbit
 }
 
 /// Particles that begin later, where another one ends.
-@derive(Copy, papers.Kept) struct Later { time: f32, at: geo.Vec3, up: geo.Vec3 }
+@derive(Copy, papers.Kept) struct Later { time: f32, at: geo.Place, up: geo.Vec3 }
 
-/// One part of the way of a particle: from its birth or a bounce to the next one.
-@derive(Copy) struct Leg { from_: geo.Vec3, speed: geo.Vec3, age: f32, life: f32, rests: bool = false }
+/// One part of the way of a particle: from its birth or a bounce to the next one. Its place counts from `base`.
+@derive(Copy) struct Leg { base: geo.Place, from_: geo.Vec3, speed: geo.Vec3, age: f32, life: f32, rests: bool = false }
 
-/// A shape that particles can meet: its room in the world, its place, and the way back from the world to its corners.
-struct Floor { room: geo.Aabb, place: geo.Transform, back: geo.Transform, geometry: u64 }
+/// A shape that particles can meet: its room, and the way back to its corners.
+struct Floor { room: geo.Aabb, back: geo.Transform, geometry: u64 }
 
 @derive(Copy) struct Landing { at: geo.Vec3, normal: geo.Vec3, age: f32, speed: geo.Vec3 }
 
@@ -44,8 +44,8 @@ fn Particles.forced(how: Particles) -> bool { how.force.reach > 0.0 || how.force
 /// The longest that one lives, in as many steps as the card makes.
 fn Particles.path_step(how: Particles) -> f32 { std.f32.max(how.life * (1.0 + how.differ), 0.001) / PATH_STEPS.to_f32() }
 
-fn Force.push(force: Force, place: geo.Vec3) -> geo.Vec3 {
-    let way = force.at.sub(place)
+fn Force.push(force: Force, base: geo.Place, place: geo.Vec3) -> geo.Vec3 {
+    let way = force.at.sub(base).sub(place)
     let far = way.length()
     if far >= force.reach || far < 0.0001 { return geo.Vec3.ZERO }
     let fades = 1.0 - far / force.reach
@@ -62,7 +62,7 @@ fn Particles.flies(how: Particles, leg: Leg, age: f32) -> (geo.Vec3, geo.Vec3) {
         for _ in 0..PATH_STEPS {
             if left <= 0.0 { break }
             let part = std.f32.min(step, left)
-            speed = speed.add(how.pull.add(how.force.push(at)).add(how.force_too.push(at)).scale(part)).scale(std.f32.exp(-how.drag * part))
+            speed = speed.add(how.pull.add(how.force.push(leg.base, at)).add(how.force_too.push(leg.base, at)).scale(part)).scale(std.f32.exp(-how.drag * part))
             at = at.add(speed.scale(part))
             left -= part
         }
@@ -74,12 +74,13 @@ fn Particles.flies(how: Particles, leg: Leg, age: f32) -> (geo.Vec3, geo.Vec3) {
     (leg.from_.add(leg.speed.scale(held)).add(how.pull.scale(pulled)), leg.speed.scale(std.f32.exp(-how.drag * age)).add(how.pull.scale(held)))
 }
 
-/// The shapes in a part of the world that particles can meet. Shapes on bones are not among them.
-fn Scene.grounds(mut me: Scene, room: geo.Aabb) -> Vec<Floor> {
+/// The shapes in a part of the world that particles can meet, seen from `base`. Shapes on bones are not among them.
+fn Scene.grounds(mut me: Scene, room: geo.Aabb, base: geo.Place) -> Vec<Floor> {
     let found: Vec<Floor> = []
     me.settle()
     let nodes: Vec<u32> = []
-    me.near.tree.near(room.at, room.end(), { node => nodes.push(node) })
+    let wide = room.room(base)
+    me.near.tree.near(wide.at, wide.end(), { node => nodes.push(node) })
     nodes.sort()
     for node in nodes {
         let i = node.to_u64()
@@ -89,11 +90,11 @@ fn Scene.grounds(mut me: Scene, room: geo.Aabb) -> Vec<Floor> {
         if !me.geometry_places.has(geometry.index, geometry.age) || me.geometries[geometry.index.to_u64()].empty() { continue }
         let node = Node { index: i.to_u32(), age: one.age }
         if !me.shown(node) || me.trails_of(node) { continue }
-        let place = me.shape_place(node)
+        let place = me.shape_place(node).from_place(base)
         let mesh = me.geometries[geometry.index.to_u64()]
         let own = mesh.room().moved(place)
         if !touch(own, room) || place.basis.determinant() == 0.0 { continue }
-        found.push(Floor { room: own, place, back: place.inverse(), geometry: geometry.index.to_u64() })
+        found.push(Floor { room: own, back: place.inverse(), geometry: geometry.index.to_u64() })
     }
     found
 }
@@ -148,22 +149,22 @@ fn Scene.way_of(mut me: Scene, how: Particles, first: Leg, grounds: Vec<Floor>) 
     for bounce in 0..MOST_BOUNCES + 1 {
         let hit = me.lands(how, leg, grounds) ?? {
             legs.push(leg)
-            return (move legs, Later { time: leg.age + leg.life, at: how.flies(leg, leg.life).0, up: geo.Vec3.UP })
+            return (move legs, Later { time: leg.age + leg.life, at: leg.base.add(how.flies(leg, leg.life).0), up: geo.Vec3.UP })
         }
         let left = leg.life - hit.age
-        legs.push(Leg { from_: leg.from_, speed: leg.speed, age: leg.age, life: std.f32.max(hit.age, 0.0001) })
+        legs.push(Leg { base: leg.base, from_: leg.from_, speed: leg.speed, age: leg.age, life: std.f32.max(hit.age, 0.0001) })
         let at = hit.at.add(hit.normal.scale(0.004))
         let end = leg.age + hit.age
-        if how.meets == .Ends || left < 0.001 { return (move legs, Later { time: end, at, up: hit.normal }) }
+        if how.meets == .Ends || left < 0.001 { return (move legs, Later { time: end, at: leg.base.add(at), up: hit.normal }) }
         let into = hit.normal.scale(hit.speed.dot(hit.normal))
         let after = hit.speed.sub(into).scale(0.5 + 0.5 * how.bounce).sub(into.scale(how.bounce))
         if how.meets == .Rests || bounce == MOST_BOUNCES || after.length() < TOO_SLOW {
-            legs.push(Leg { from_: at, speed: lies_along(hit.speed, hit.normal), age: end, life: left, rests: true })
-            return (move legs, Later { time: end + left, at, up: hit.normal })
+            legs.push(Leg { base: leg.base, from_: at, speed: lies_along(hit.speed, hit.normal), age: end, life: left, rests: true })
+            return (move legs, Later { time: end + left, at: leg.base.add(at), up: hit.normal })
         }
-        leg = Leg { from_: at, speed: after, age: end, life: left }
+        leg = Leg { base: leg.base, from_: at, speed: after, age: end, life: left }
     }
-    (move legs, Later { time: first.age + first.life, at: first.from_, up: geo.Vec3.UP })
+    (move legs, Later { time: first.age + first.life, at: first.base.add(first.from_), up: geo.Vec3.UP })
 }
 
 /// The way of a speed along a surface, one metre long.
