@@ -66,7 +66,8 @@ expect report-3-slept '[0oO] ?of 12'
 found=$(swift "$here/words.swift" "$pictures/report-3-slept.png") || found=
 ! echo "$found" | grep -q 'Never ask' || { echo "A game that ended in its sleep asks for a report"; status=1; }
 expect keyboard-1-typed '[Mm]oon'
-expect keyboard-2-closed 'Moon'
+# iOS once put its own "moon" behind the word.
+expect keyboard-2-closed '(^| )Moon( |$)'
 expect pocket-1-shared 'Copy|AirDrop|Messages|Coins in my pocket'
 expect pocket-1-saved 'are in the chest'
 expect pocket-2-page '[Bb]loodbit|github'

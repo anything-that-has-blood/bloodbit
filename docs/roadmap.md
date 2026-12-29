@@ -23,7 +23,7 @@ The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
 2. The core that much other work builds on: worlds that load in parts, now that places are exact as `f64` ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
-3. Phones, as far as they need no true phone: the simulator tries the keyboard ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)), a report after a crash ([#95](https://github.com/anything-that-has-blood/bloodbit/issues/95)) and `pocket` ([#97](https://github.com/anything-that-has-blood/bloodbit/issues/97)).
+3. Phones: all that needs no true phone is done, also in the iPhone simulator. True phones are next ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
 

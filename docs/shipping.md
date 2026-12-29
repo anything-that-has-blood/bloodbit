@@ -123,7 +123,7 @@ the player, and says what is in the report, also that it has all that was typed.
 - An Android app has the right to use the network only with `reports`. Phones refuse `http://`, so the address of a game for players begins with `https://`.
 - **Play it again:** `tools/bit coins "load /path/of/the.report"`. The game starts with the seed and the saves of the player and comes to the same turn, when the code is the same version. A crash then happens before your eyes.
 - `app.reports.words` changes the words in `start`, and `[de.reports]` in the file of the languages: `title`, `about`, `send`, `not_now`, `never`, `thanks`, `failed`.
-- `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer. From the Android emulator it is `http://10.0.2.2:PORT/`: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_REPORTS http://10.0.2.2:8734/`, and `adb shell run-as org.bloodbit.coins kill -SEGV PID` is a crash.
+- `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer. From the Android emulator it is `http://10.0.2.2:PORT/`: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_REPORTS http://10.0.2.2:8734/`, and `adb shell run-as org.bloodbit.coins kill -SEGV PID` is a crash. From the iPhone simulator it is `SIMCTL_CHILD_BLOODBIT_REPORTS=http://localhost:8734/ xcrun simctl launch booted org.bloodbit.coins`, and `xcrun simctl terminate booted org.bloodbit.coins` while the game is awake counts as a crash.
 - The tape has up to 32 MB, some hours; after that a session goes on without one. A saved game that the player loaded by its name is not in the report.
 - A report holds what a person did and typed. Say in your privacy notes what you keep and for how long.
 

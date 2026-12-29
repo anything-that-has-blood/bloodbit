@@ -147,7 +147,9 @@ It needs Xcode with an iOS Simulator runtime, CMake and Ninja, and `sudo xcodebu
 
 - `tools/bit coins phone ios` does it on a connected iPhone, with its name in `PHONE` and signed as below. That answer has no picture.
 - By hand: `tools/bit pack coins ios-sim`, then `xcrun simctl install booted dist/coins-ios-sim/build/coins.app` and `xcrun simctl launch booted org.bloodbit.coins`.
-- `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays coins with fingers: the stick, the pause menu, sleep and wake, a turned phone. The `phones` workflow does this, and looks for the colours of the world on the picture of cube.
+- `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays with fingers, after `tools/bit NAME phone` brought `coins`, `paint` and `pocket` into the simulator. In `coins`: the stick, the pause menu, sleep and wake, a turned phone, and a report after a crash that goes to a small server on the Mac. In `paint` it types into the field. In `pocket` it shares a picture and keeps it in the photos, opens the page and gets the reminder. The `phones` workflow does this, and looks for the colours of the world on the picture of cube.
+- An app for the simulator may talk to `http://localhost`, one for a phone only to `https://`.
+- A game stands still as soon as something of the system lies over it: a question for a right, the notifications, another app. SDL stops it so on Android, and `window_next` in `sdl.c` does it on iOS.
 - The card of the simulator cannot compare depths in a sampler, change the size of a vertex or take draws from a buffer. `mobile.c` switches these and the argument buffers of Metal off, and `pack ios-sim` gives the shaders `COMPARED_BY_HAND`.
 - Since iOS 26 the world stays dark in the simulator when its pictures lie in a heap of Metal, so `mobile.c` switches the heaps off there (`MVK_CONFIG_USE_MTLHEAP`). A true iPhone keeps them. Nobody tried one with iOS 26.
 - SDL gives the events of sleep only to a watcher (`SDL_AddEventWatch`), never to the queue.

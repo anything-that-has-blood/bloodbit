@@ -1038,7 +1038,15 @@ void window_write(uint32_t how, float x, float y, float width, float height) {
     const SDL_Rect area = {(int)(x / density), (int)(y / density), (int)(width / density), (int)(height / density)};
     if (how) SDL_SetTextInputArea(window, &area, 0);
     if (!SDL_HasScreenKeyboardSupport()) return;
-    if (how == 2) SDL_StartTextInput(window);
+    if (how == 2) {
+        // A phone that corrects words would change the name that the player typed.
+        static SDL_PropertiesID exact;
+        if (!exact) {
+            exact = SDL_CreateProperties();
+            SDL_SetBooleanProperty(exact, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+        }
+        SDL_StartTextInputWithProperties(window, exact);
+    }
     if (how == 0) SDL_StopTextInput(window);
 }
 

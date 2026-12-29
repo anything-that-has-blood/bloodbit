@@ -134,7 +134,7 @@ final class Touch: XCTestCase {
         tapBelow(48)
         let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 20), "no page opens")
-        sleep(3)
+        sleep(12)
         try keep("pocket-2-page", away: true)
         game.activate()
         sleep(3)
