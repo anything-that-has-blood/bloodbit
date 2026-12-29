@@ -60,6 +60,9 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
 
 @derive(Copy, std.Show, papers.Kept) enum What { Group, Mesh { geometry: Geometry, material: Material }, Light(Light), Camera(Lens), Particles(u32), Many(u32) }
 
+/// The metres from the camera between which a node is seen. `at` is the place in the world from which they count, as long as it stands.
+@derive(Copy) struct Range { node: Node, from_: f32, to: f32, middle: geo.Vec3, at: geo.Place = geo.Place.ZERO, stands: bool = false, away: bool = false }
+
 @derive(papers.Kept) struct Entry {
     age: u32 = 0
     /// For those who look for mistakes, and for the limbs of models.
@@ -80,6 +83,8 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     /// Its row in `Scene.ranges`.
     @papers.Kept(how: "not") range_row: u32 = 0
     @papers.Kept(how: "not") away: bool = false
+    /// It or something that it carries has a range.
+    @papers.Kept(how: "not") carries_range: bool = false
     shadow: bool = true
     /// Only its shadow is seen.
     only_shadow: bool = false
@@ -209,7 +214,9 @@ pub struct Scene {
     /// Numbers for all shaders.
     everywhere: Vec<(str, Vec<f32>)> = []
     /// The nodes that are seen only from some distances, each from how many metres to how many.
-    ranges: Vec<(Node, f32, f32, geo.Vec3)> = []
+    ranges: Vec<Range> = []
+    /// False when all places in `ranges` count as moved.
+    ranges_stand: bool = true
     /// Parts of textures with new pixels, for the next picture.
     pieces: Vec<(u32, stage.Piece)> = []
     texture_places: Places = Places {}
@@ -334,6 +341,7 @@ fn Scene.mine(mut me: Scene, node: Node, work: str) -> u64 {
 
 /// The next picture looks at this node again, and at all that it carries. Whoever writes into an entry what a picture shows must call it.
 fn Scene.touch(mut me: Scene, index: u64) {
+    if me.entries[index].carries_range { me.stray_ranges(index) }
     if me.near.known && !me.entries[index].strayed { me.entries[index].strayed = true; me.near.strayed.push(index.to_u32()) }
     if me.entries[index].touched { return }
     me.entries[index].touched = true
@@ -438,34 +446,60 @@ pub fn Scene.range(mut me: Scene, node: Node, from_: f32, to: f32, middle: geo.V
     let at = me.mine(node, "range")
     if at == NOBODY { return }
     me.touch(at)
-    if from_ <= 0.0 && to <= 0.0 { me.entries[at].ranged = false; me.entries[at].away = false; me.ranges.retain { one => one.0 != node }; me.number_ranges(); return }
+    if from_ <= 0.0 && to <= 0.0 { me.entries[at].ranged = false; me.entries[at].away = false; me.ranges.retain { one => one.node != node }; me.number_ranges(); return }
+    let range = Range { node, from_, to, middle, away: me.entries[at].away }
     if me.entries[at].ranged {
         let row = me.entries[at].range_row.to_u64()
-        if row >= me.ranges.len() || me.ranges[row].0 != node { me.number_ranges(); row = me.entries[at].range_row.to_u64() }
-        if row < me.ranges.len() && me.ranges[row].0 == node { me.ranges[row] = (node, from_, to, middle); return }
+        if row >= me.ranges.len() || me.ranges[row].node != node { me.number_ranges(); row = me.entries[at].range_row.to_u64() }
+        if row < me.ranges.len() && me.ranges[row].node == node { me.ranges[row] = range; return }
     }
     me.entries[at].ranged = true
     me.entries[at].range_row = me.ranges.len().to_u32()
-    me.ranges.push((node, from_, to, middle))
+    me.ranges.push(range)
+    me.note_range(node)
+}
+
+/// All that carry the node know that they carry a range.
+fn Scene.note_range(mut me: Scene, node: Node) {
+    let at = node
+    while me.alive(at) && !me.entries[at.index.to_u64()].carries_range {
+        me.entries[at.index.to_u64()].carries_range = true
+        at = me.entries[at.index.to_u64()].parent
+    }
 }
 
 /// Tells each node its row, after rows went away.
-fn Scene.number_ranges(mut me: Scene) { for i in 0..me.ranges.len() { let node = me.ranges[i].0; if me.alive(node) { me.entries[node.index.to_u64()].range_row = i.to_u32() } } }
+fn Scene.number_ranges(mut me: Scene) { for i in 0..me.ranges.len() { let node = me.ranges[i].node; if me.alive(node) { me.entries[node.index.to_u64()].range_row = i.to_u32() } } }
 
-/// Hides what is too near or too far.
+/// The node changed: its range counts from another place, and with it those of all that it carries.
+fn Scene.stray_ranges(mut me: Scene, index: u64) {
+    let row = me.entries[index].range_row.to_u64()
+    if me.entries[index].children.is_empty() && row < me.ranges.len() && me.ranges[row].node.index.to_u64() == index { me.ranges[row].stands = false } else { me.ranges_stand = false }
+}
+
+/// Hides what is too near or too far. Only what moved gets its place again, because a large world has ten thousands of ranges.
 fn Scene.follow_ranges(mut me: Scene) {
     if me.ranges.is_empty() { return }
     let eye = me.seen_through().place.origin
     let gone = false
+    let all = !std.mem.replace(mut me.ranges_stand, true)
     for i in 0..me.ranges.len() {
-        let (node, from_, to, middle) = me.ranges[i]
-        if !me.alive(node) { gone = true; continue }
-        let far = (if middle == geo.Vec3.ZERO { me.world_position(node) } else { me.world(node).apply(middle) }).sub(eye).length()
-        let away = far < from_ || to > 0.0 && far >= to
-        let at = node.index.to_u64()
-        if away != me.entries[at].away { me.entries[at].away = away; me.touch(at) }
+        if all || !me.ranges[i].stands {
+            let node = me.ranges[i].node
+            if !me.alive(node) { gone = true; continue }
+            me.ranges[i].at = me.world(node).apply(me.ranges[i].middle)
+            me.ranges[i].stands = true
+        }
+        let one = me.ranges[i]
+        let far = one.at.sub(eye).length()
+        let away = far < one.from_ || one.to > 0.0 && far >= one.to
+        if away == one.away { continue }
+        me.ranges[i].away = away
+        let at = one.node.index.to_u64()
+        me.entries[at].away = away
+        me.touch(at)
     }
-    if gone { let kept = [one for one in me.ranges if me.alive(one.0)]; me.ranges = move kept; me.number_ranges() }
+    if gone { let kept = [one for one in me.ranges if me.alive(one.node)]; me.ranges = move kept; me.number_ranges() }
 }
 
 /// The same when only a rectangle of the texture has other pixels: only these go to the card. `bytes` are those of the whole texture, as it is now.
@@ -576,6 +610,7 @@ pub fn Scene.attach(mut me: Scene, node: Node, parent: Node) -> bool {
     if !me.alive(parent) { return true }
     me.entries[parent.index.to_u64()].children.push(node)
     me.entries[node.index.to_u64()].parent = parent
+    if me.entries[node.index.to_u64()].carries_range { me.note_range(parent) }
     me.touch(node.index.to_u64())
     true
 }
