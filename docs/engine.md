@@ -30,7 +30,9 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 1. Look at `uptime` and `df -h /tmp` first. Six agents fill 16 threads, and full tests need some GB for temporary files. When `/tmp` is small, name another folder for `TMPDIR` in each task.
 2. Give agents that work at the same time different packages. A change that goes through the whole core, such as a new type for places, gets its turn alone.
 3. An agent knows only its task. Write into it: the issue, the files that others change at the same time, and "You do a part: follow Several agents at once in docs/engine.md".
-4. When all parts of a group are pushed, run `sh tools/check.sh` and `sh tools/look.sh` on the newest `main`, in a checkout that nobody else uses. Repair what is red, and push with `sh tools/push.sh`. The group is done when that says `pushed`; then start the next one.
+4. When all parts of a group are pushed, look at the CI of the newest `main`: it runs all tests on three systems, and `gh run view ID --log-failed` names what is red. Give each fault to the agent whose commit brought it.
+   Here do only what the CI cannot, on a true graphics card: `tools/bit together`, `sh tools/build.sh entry_all`, `PICTURES=dist/pictures PROGRAM=dist/entry_all sh tools/pictures.sh`, then `tools/bit compare dist/pictures` and `tools/bit together remove`.
+   Use a checkout that nobody else uses. The group is done when both are green.
 
 ## Commands
 
