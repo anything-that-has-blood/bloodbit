@@ -4,7 +4,8 @@ namespace plans
 /// How a plan is drawn.
 /// `One`: a click, and a drag turns it. `Row`: a drag from the first to the last. `Area`: a drag over a rectangle. `Outline`: clicks or a free line round a place; the first corner ends it.
 /// `Curve`: clicks that a soft line goes through; a second click on the last one ends it. `Line`: the same, but it gives the clicks themselves, for a road or a wall. `Copy`: a drag over things that stand there, then a click for each copy.
-@derive(Copy, Eq, std.Show) pub enum Way { One, Row, Area, Outline, Curve, Line, Copy }
+/// `Brush`: a drag over the ground, for work on the land. It gives the line of the drag, and the brush has a `Plan.radius` and a `Plan.strength`.
+@derive(Copy, Eq, std.Show) pub enum Way { One, Row, Area, Outline, Curve, Line, Copy, Brush }
 
 /// A place for a thing. `turn` is the angle round the up axis in radians, 0 looks to -z. `kind` is a number of the game, which a copy keeps.
 @derive(Copy, Eq, std.Show) pub struct Spot { pub at: geo.Vec3, pub turn: f32 = 0.0, pub kind: u32 = 0 }
@@ -30,8 +31,10 @@ pub enum Snap {
     pub yes: bool = false
     /// Drops what is drawn.
     pub no: bool = false
-    /// Steps of `Plan.step` to turn by.
+    /// Steps of `Plan.step` to turn by. A brush gets stronger with each one, and weak again after the strongest.
     pub turns: i32 = 0
+    /// Steps by which a brush gets larger, or smaller below 0.
+    pub larger: i32 = 0
     /// The hand hides what is below it, so a plan waits for `yes`.
     pub waits: bool = false
 }
@@ -48,6 +51,11 @@ pub struct Plan {
     /// The angle that the player gave, and by how much one press changes it.
     pub facing: f32 = 0.0
     pub step: f32 = 0.3926991
+    /// The brush: metres from its middle to its rim, the smallest and the largest, and its strength from 0 to 1.
+    pub radius: f32 = 10.0
+    pub least: f32 = 4.0
+    pub largest: f32 = 60.0
+    pub strength: f32 = 0.5
     /// What stands there: for `Copy` and `Snap.Neighbour`. The game writes it.
     pub there: Vec<Spot> = []
     /// A plan has at most so many things.
@@ -66,6 +74,7 @@ pub struct Plan {
     sign: bloodbit.Node = bloodbit.Node.NONE
     label: bloodbit.Control = .{}
     said: str = ""
+    sizes: bool = false
 }
 
 fn metres(a: geo.Vec3, b: geo.Vec3) -> f32 { flat_way(a, b).length() }
@@ -206,7 +215,7 @@ fn Plan.copies(me: Plan, held: Held) -> Vec<Spot> {
 
 /// One turn with a hand. `ground` is the height at a place. The places come back when the player builds them.
 pub fn Plan.feel(mut me: Plan, hand: Hand, ground: |f32, f32| -> f32) -> Option<Vec<Spot>> {
-    if hand.turns != 0 { me.facing = geo.angle_between(0.0, me.facing + me.step * hand.turns.to_f32()) }
+    if me.way == .Brush { me.feel_size(hand) } else if hand.turns != 0 { me.facing = geo.angle_between(0.0, me.facing + me.step * hand.turns.to_f32()) }
     if hand.no { if me.draws() { me.drop() } else { me.copy = [] } }
     if me.waits && hand.yes { return .Some(me.done()) }
     if me.waits && !hand.began { return .None }
@@ -221,6 +230,7 @@ pub fn Plan.feel(mut me: Plan, hand: Hand, ground: |f32, f32| -> f32) -> Option<
     me.at = .Some(held.at)
     let ready = match me.way {
         .Outline | .Curve | .Line => me.feel_corners(hand, held)
+        .Brush => me.feel_brush(hand, at)
         .Copy => if me.copy.len() == 0 { me.feel_pick(hand, at) } else { me.spots = me.copies(held); if hand.waits { me.first = .Some(held); hand.ended } else { hand.began } }
         _ => me.feel_drag(hand, held)
     }
@@ -252,6 +262,21 @@ fn Plan.feel_pick(mut me: Plan, hand: Hand, at: geo.Vec3) -> bool {
     if hand.began { me.first = .Some(Held { at }) }
     if hand.ended && me.first is .Some(first) { me.pick_up(me.square(first.at, at)); me.first = .None }
     false
+}
+
+fn Plan.feel_size(mut me: Plan, hand: Hand) {
+    for _ in 0..hand.turns { me.strength = if me.strength >= 0.999 { 0.25 } else { std.f32.min(std.f32.floor(me.strength * 4.0 + 0.001) * 0.25 + 0.25, 1.0) } }
+    for _ in 0..std.num.max(hand.larger, -hand.larger) { me.radius = geo.clamp(if hand.larger > 0 { me.radius * 1.25 } else { me.radius * 0.8 }, me.least, me.largest) }
+}
+
+fn Plan.feel_brush(mut me: Plan, hand: Hand, at: geo.Vec3) -> bool {
+    if hand.began { me.first = .Some(Held { at }); me.corners = [at] }
+    if me.first.is_none() { me.spots = [Spot { at }]; return false }
+    if me.corners.len() >= std.num.max(me.most, 8) { me.corners = [me.corners[i * 2] for i in 0..me.corners.len() / 2] }
+    if metres(me.corners[me.corners.len() - 1], at) > me.radius * 0.2 { me.corners.push(at) }
+    me.spots = [Spot { at: one } for one in me.corners]
+    if metres(me.corners[me.corners.len() - 1], at) > 0.01 { me.spots.push(Spot { at }) }
+    hand.ended
 }
 
 fn Plan.feel_corners(mut me: Plan, hand: Hand, held: Held) -> bool {
@@ -295,13 +320,26 @@ pub fn meets_ground(sight: geo.Sight, ground: |f32, f32| -> f32, far: f32 = 2000
     .None
 }
 
-/// Gives the actions their buttons, in `start` of the game. The names are `plan yes`, `plan turn` and `plan no`.
-pub fn Plan.open(mut me: Plan, mut app: bloodbit.App, yes: str = "Build", turn: str = "Turn", no: str = "Drop") {
+/// Gives the actions their buttons, in `start` of the game. The names are `plan yes`, `plan turn` and `plan no`. A game with a brush gives `size` its word too: the action `plan size` goes from size to size, and [ and ] change it by a step.
+pub fn Plan.open(mut me: Plan, mut app: bloodbit.App, yes: str = "Build", turn: str = "Turn", no: str = "Drop", size: str = "") {
     app.action("plan yes", yes, keys: [.Enter], pad: [.South])
     app.action("plan turn", turn, keys: [.R], pad: [.RightShoulder])
     app.action("plan no", no, keys: [.X], pad: [.East])
+    me.sizes = size != ""
+    if me.sizes {
+        app.action("plan size", size, keys: [.F], pad: [.Left])
+        app.action("plan larger", "", keys: [.RightBracket])
+        app.action("plan smaller", "", keys: [.LeftBracket])
+    }
     me.sign = app.scene.group()
     me.label = app.menu.label(app.sign(me.sign, 3.0, 20000.0), "")
+}
+
+/// Two steps for `plan size`, and all the way back after the largest.
+fn Plan.size_steps(me: Plan, app: bloodbit.App) -> i32 {
+    if !me.sizes { return 0 }
+    if app.input.did("plan size") { return if me.radius >= me.largest * 0.999 { -99 } else { 2 } }
+    if app.input.did("plan larger") { 1 } else if app.input.did("plan smaller") { -1 } else { 0 }
 }
 
 /// Reads the player, in each turn. The places come back in the turn in which the player builds them.
@@ -314,7 +352,7 @@ pub fn Plan.turn(mut me: Plan, mut app: bloodbit.App, ground: |f32, f32| -> f32)
         began: if pad { yes } else { app.input.clicked(.Left) }
         held: if pad { app.input.does("plan yes") } else { app.input.button(.Left) }
         ended: if pad { app.input.pad_released(.South) } else { app.input.let_go(.Left) }
-        yes: yes && !pad, no: app.input.did("plan no"), turns: if app.input.did("plan turn") { 1 } else { 0 }, waits: app.fingers()
+        yes: yes && !pad, no: app.input.did("plan no"), turns: if app.input.did("plan turn") { 1 } else { 0 }, larger: me.size_steps(app), waits: app.fingers()
     }
     let done = me.feel(hand, ground)
     if me.at is .Some(at) { app.scene.move_to(me.sign, at.place()) }
@@ -332,6 +370,10 @@ pub fn Plan.mark(me: Plan, mut marks: Marks, pen: Pen = Pen {}) {
     match me.way {
         .Outline => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if line.len() > 1 { marks.area(line, pen) } }
         .Curve | .Line => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if me.corners.len() > 0 && line.len() > 1 { marks.path([spot.at for spot in build.curve(line).spread(me.wide * 0.25)], pen) } }
+        .Brush => {
+            marks.ring(at, me.radius, pen)
+            if me.corners.len() > 1 { marks.path(me.corners, Pen { fill: 0.0, ..pen }) }
+        }
         .Area => if me.first is .Some(first) { marks.area(me.square(first.at, at), pen) }
         .Copy => if me.first is .Some(first) && me.copy.len() == 0 { marks.area(me.square(first.at, at), pen) }
         _ => {}

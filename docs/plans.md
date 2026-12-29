@@ -29,11 +29,14 @@ me.plan.say(mut app, "9, price 900")                                            
 | `Curve` | clicks that a soft line goes through. One more click on the last place ends it |
 | `Line` | the same as `Curve`, but it gives the clicks themselves: for a road, a wall or a pipe ([roads](roads.md)) |
 | `Copy` | a drag over things in `plan.there`, then a click for each copy, which can be turned |
+| `Brush` | a drag over the ground. It gives the line of the drag, for [work on the land](land.md#ground-that-the-player-changes) |
 
 - `Snap`: `Squares` pulls to a grid, `Line` to a road (`beside` it, and the thing looks at it) or an edge (`beside: 0.0`), `Neighbour` to the sides of what stands there. The first in the list that reaches the pointer counts.
 - `ground` gives the height at a place: `fn ground(x: f32, z: f32) -> f32`. The pointer meets it without a body and without a mesh.
 - Mouse: press, drag, let go. Gamepad: the right stick moves the pointer from the middle of the window, and the lower button is the mouse button. Fingers: a finger draws, the plan then waits (`plan.asks()`), and the button "Build" says yes.
 - Another tool with a mark on the ground takes the same pointer: `pointer: plans.Pointer`, then `pointer.ray(app)` once in each turn, and `pointer.pad` says that a gamepad points now.
+- A `Brush` has a `plan.radius` in metres, between `plan.least` and `plan.largest`, and a `plan.strength` from 0 to 1. `plan.open(mut app, size: "Size")` gives the player the action `plan size`, which goes from size to size and fits a gamepad and fingers; [ and ] change it by a step.
+  The button for a turn makes the brush stronger, and weak again after the strongest. `plan.mark` draws its rim. When the game already shows the new ground while the player draws, give `turn` the ground without it, or the line runs away below the pointer.
 - A test or a bot gives a `plans.Hand` to `plan.feel(hand, ground)`. `trial.drag([(480.0, 160.0), (760.0, 420.0)])` drags the mouse in a test.
 - With `true` as its last value `give_row` does the orders of a row that fit and leaves the others out. `Offer.fits` says which ones, and `Offer.gone` has the numbers of the things that go away, so that the game can paint them.
 
@@ -56,12 +59,13 @@ soil.fill({ x, z => ... }); smoke.add(x, z, 50.0)
 let sight = spread.Sight.new(mut app, noise, .{ words: "Noise", unit: "dB", to: 100.0 }, ground)     // in `start`
 sight.show(mut app, view.noise, me.plan.at)                                 // in each turn: the colours, the legend, and the value at the pointer
 sight.hide(mut app)
+for room in hills.follow(...) { sight.follow(mut app, room, ground) }       // the land has another shape there, and the colours lie on it again
 ```
 
 - The numbers are whole thousandths. The same sources give the same map in each order, so an undo brings back the same map to the last digit. A `Grid` can stand in a world of `orders` and in a saved game.
 - A map that flows works only on tiles of 16 x 16 squares in which something still changes. With the same sources it always comes to rest, and then costs nothing.
 - The colours are `spread.BRIGHTER` from the start, `BLUE_TO_YELLOW`, or `TWO_WAYS` for a middle that is neither good nor bad. In the first two each colour is also lighter than the one before. Lines of equal value lie on top.
-- Only the ground gets the colours: houses and trees keep theirs. The heights are read in `Sight.new`.
+- Only the ground gets the colours: houses and trees keep theirs. The heights are read in `Sight.new`, and again where `Sight.follow` says that they changed.
 - For agents: `fn tell` of the world gives its words on to the map (`"noise" => me.noise.tell(rest)`), then
 
 ```sh
@@ -72,7 +76,6 @@ tools/bit knoll "orders tell noise place 52 0" "orders tell noise most" "orders 
 
 - Free outlines must not cross themselves.
 - The pointer meets the ground, not bridges or upper floors.
-- When the land changes its shape, the colours keep the old heights until a new `Sight`.
 - `Copy` takes places, turns and kinds. What a kind is, the game knows.
 - A map knows no walls and no wind. For the reach along roads, fill a `Grid` with the metres of a flow of [`ways`](ways.md).
 - Rays (`scene.ray_tracing`) show neither marks nor maps, as with decals.
