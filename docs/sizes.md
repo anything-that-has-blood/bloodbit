@@ -6,6 +6,7 @@ longer than its twin, or more than 10 % longer than in this table. `tools/bit si
 The twins are in `compare/three`, written for three.js 0.187.0. All ran in a browser and show the same scene. `hero` needs `Knight.glb` beside it, from
 https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 (CC0); it is not in this repository, because the engine reads its own form.
 Examples without a twin use what three.js alone does not have: bodies, voxels, entities, particles, words in the world, pictures of pixels, or drawing that the card decides.
+`city` has a night in a file of its own (`night.blood`) that its twin does not have, so it does not count here.
 
 **Length that comes from the language**, in these 15 examples:
 

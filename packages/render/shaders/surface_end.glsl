@@ -222,6 +222,83 @@ float engine_wide_sun_step(int step, vec2 at, float depth, vec3 normal) {
 vec3 lit_place;
 vec3 lit_normal;
 
+#ifdef LIT_FROM_BEHIND
+// A thin sheet must not hide the light from itself, so its shadow is asked on the side of the light.
+vec3 engine_lit_side() { return dot(lit_normal, LIGHT) < 0.0 ? -lit_normal : lit_normal; }
+#else
+#define engine_lit_side() lit_normal
+#endif
+
+#ifdef DEEP_LIGHT
+// Light that went through the body. It has nothing to do with the shadow that rays find on the side of the eye.
+vec3 engine_through = vec3(0.0);
+
+// What is left after so many metres. Also right behind the edge the light went a part of the depth.
+vec3 engine_left_after(float metres) { return pow(clamp(SSS_TRANSMITTANCE_COLOR.rgb, 0.0001, 0.9999), vec3(max(metres, 0.0) / SSS_TRANSMITTANCE_DEPTH + 0.4)) * SSS_TRANSMITTANCE_COLOR.a; }
+
+// Light spreads in the body, so it does not end where the surface turns away.
+float engine_far_side() { return clamp(0.3 - dot(NORMAL, LIGHT), 0.0, 1.0) * (1.0 - METALLIC); }
+
+// How many metres the light of the sun went through the body, by its shadow picture. Below 0 without one.
+vec3 engine_sun_through() {
+    if (SSS_TRANSMITTANCE_DEPTH <= 0.0 || engine_sun_way.w < 0.5) return vec3(0.0);
+    vec4 world = INV_VIEW_MATRIX * vec4(lit_place, 1.0);
+    ivec2 size = textureSize(engine_shadow_map, 0);
+    for (int step = 0; step < min(int(engine_sun_colour.w), 4); step++) {
+        vec3 clip = (engine_sun_views[step] * world).xyz;
+        if (max(abs(clip.x), abs(clip.y)) >= 0.98) continue;
+        if (clip.z >= 1.0 || clip.z <= 0.0) return vec3(0.0);
+        vec2 at = vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5), low = vec2(0.0), high = vec2(1.0);
+        if (engine_sun_colour.w > 1.5) { low = vec2(step % 2, step / 2) * 0.5; high = low + 0.5; at = low + at * 0.5; }
+        float deep = length(vec3(engine_sun_views[step][0].z, engine_sun_views[step][1].z, engine_sun_views[step][2].z));
+        float reach = max(SSS_TRANSMITTANCE_DEPTH * 0.5 / engine_sun_pixels[step], 1.0);
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < 8; i++) {
+            float angle = float(i) * 2.39996323;
+            vec2 one = at + vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 8.0) * reach * engine_shadow_pixel;
+            float first = texelFetch(engine_shadow_map, ivec2(clamp(one, low + engine_shadow_pixel, high - engine_shadow_pixel) * vec2(size)), 0).r;
+            sum += engine_left_after((first - clip.z) / deep);
+        }
+        return sum / 8.0;
+    }
+    return vec3(0.0);
+}
+
+// The same for a lamp with a shadow picture.
+vec3 engine_lamp_through(int first, vec3 lamp, float away, bool all_ways) {
+    if (SSS_TRANSMITTANCE_DEPTH <= 0.0) return vec3(0.0);
+    vec3 world = (INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz;
+    if (all_ways) {
+        vec3 way = world - (INV_VIEW_MATRIX * vec4(lamp, 1.0)).xyz;
+        vec3 far = abs(way);
+        if (far.x >= far.y && far.x >= far.z) first += way.x > 0.0 ? 0 : 1;
+        else if (far.y >= far.z) first += way.y > 0.0 ? 2 : 3;
+        else first += way.z > 0.0 ? 4 : 5;
+    }
+    mat4 view = engine_lamp_views[first];
+    vec4 clip = view * vec4(world, 1.0);
+    if (clip.w <= 0.0) return vec3(0.0);
+    vec2 at = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
+    if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) return vec3(0.0);
+    // The depth in the picture is `rest + bent / metres`.
+    vec4 row = vec4(view[0].z, view[1].z, view[2].z, view[3].z), last = vec4(view[0].w, view[1].w, view[2].w, view[3].w);
+    float rest = dot(row.xyz, last.xyz) / dot(last.xyz, last.xyz), bent = row.w - rest * last.w;
+    float side = engine_counts.y, wide = length(vec3(view[0].x, view[1].x, view[2].x));
+    vec2 low = vec2(first % int(side), first / int(side));
+    float reach = max(SSS_TRANSMITTANCE_DEPTH * 0.25 * wide / clip.w, 1.0 / engine_counts.z);
+    ivec2 size = textureSize(engine_lamp_map, 0);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 2.39996323;
+        vec2 one = clamp(at + vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 8.0) * reach, 1.0 / engine_counts.z, 1.0 - 1.0 / engine_counts.z);
+        float depth = texelFetch(engine_lamp_map, ivec2((low + one) / side * vec2(size)), 0).r;
+        float found = abs(depth - rest) < 1e-9 ? clip.w : bent / (depth - rest);
+        sum += engine_left_after((clip.w - found) * away / clip.w);
+    }
+    return sum / 8.0;
+}
+#endif
+
 // 1 in the sun, 0 where something stands before it.
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
@@ -343,7 +420,7 @@ vec3 engine_facets(vec3 base, float roughness, float cosine, out vec3 extra, out
 void engine_light() {
     if (TOON > 0.5) { engine_toon(); return; }
     float to_light = dot(NORMAL, LIGHT);
-#ifdef LIT_FROM_BEHIND
+#if defined(LIT_FROM_BEHIND) && !defined(HYBRID)
     if (to_light <= 0.0) DIFFUSE_LIGHT += LIGHT_COLOR * BACKLIGHT * (ATTENUATION / PI);
 #endif
     if (to_light <= 0.0 || ATTENUATION <= 0.0) return;
@@ -388,6 +465,14 @@ void engine_light() {
 #endif
 }
 
+#if defined(LIT_FROM_BEHIND) && defined(HYBRID)
+// The ray of a pixel starts on the side of the eye and would meet the sheet itself, so its shadow stays that of the pictures here.
+vec3 engine_behind = vec3(0.0);
+#define ENGINE_BEHIND(shadow) if (dot(NORMAL, LIGHT) <= 0.0) engine_behind += LIGHT_COLOR * BACKLIGHT * (ATTENUATION * (shadow) / PI)
+#else
+#define ENGINE_BEHIND(shadow)
+#endif
+
 void engine_shine() {
 #ifdef HAS_LIGHT
     look_light();
@@ -412,10 +497,14 @@ void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
             ATTENUATION *= cone * cone;
         }
         if (ATTENUATION <= 0.0) return;
+#ifdef DEEP_LIGHT
+        if (more.y >= 0.0) engine_through += LIGHT_COLOR * engine_lamp_through(int(more.y), place.xyz, away, place.w < 1.5) * (ATTENUATION * engine_far_side() / PI);
+#endif
+        ENGINE_BEHIND(more.y >= 0.0 ? engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5) : 1.0);
 #ifdef MANY_LAMPS
-        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0));
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5), 1.0, fract(more.y) * 2.0));
 #else
-        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5));
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5));
 #endif
     }
     engine_shine();
@@ -502,6 +591,12 @@ void engine_wide_lamp(vec4 place, vec4 way, vec4 colour, vec4 more) {
     vec3 x = side * way.w, y = cross(facing, side) * more.x;
     vec3 corners[4] = vec3[4](to + x + y, to - x + y, to - x - y, to + x - y);
     float lit = rim * rim;
+#ifdef DEEP_LIGHT
+    if (more.y >= 0.0) {
+        LIGHT = (place.xyz - lit_place) / max(away, 0.0001);
+        engine_through += colour.rgb * engine_lamp_through(int(more.y), place.xyz, away, place.w > 3.5) * (lit * engine_far_side() * engine_surface_matt(corners, LIGHT));
+    }
+#endif
     if (more.y >= 0.0 && ENGINE_LAMP_MAPS) lit *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w > 3.5), 1.0, fract(more.y) * 2.0));
     if (lit <= 0.0) return;
     vec3 light = colour.rgb * lit;
@@ -645,6 +740,66 @@ vec4 engine_fog_before(vec3 place) {
     return vec4(engine_fog_colour(way), engine_fog_amount(eye.y + way.y * span.x, way, span.y));
 }
 
+#if defined(SOLID) && !defined(DEPTH_ONLY)
+float engine_grain(ivec2 cell, int cells) {
+    uvec2 at = uvec2((cell % cells + cells) % cells);
+    uint n = at.x * 1597334677u ^ at.y * 3812015801u;
+    n = (n ^ (n >> 15)) * 2246822519u;
+    return float((n ^ (n >> 13)) >> 8) / 16777216.0;
+}
+
+// Soft hills that repeat after so many cells.
+float engine_hills(vec2 at, int cells) {
+    ivec2 cell = ivec2(floor(at));
+    vec2 f = fract(at);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(engine_grain(cell, cells), engine_grain(cell + ivec2(1, 0), cells), f.x), mix(engine_grain(cell + ivec2(0, 1), cells), engine_grain(cell + ivec2(1, 1), cells), f.x), f.y);
+}
+
+// How the rings of falling drops lean the water of a puddle.
+vec2 engine_drops(vec2 at, float much) {
+    vec2 lean = vec2(0.0);
+    for (int layer = 0; layer < 2; layer++) {
+        vec2 grid = at * 4.0 + vec2(0.5) * float(layer);
+        ivec2 cell = ivec2(floor(grid));
+        float chance = engine_grain(cell + ivec2(layer * 57), 1024);
+        float time = engine_moment.x * 1.3 + chance * 7.0;
+        float turn = floor(time);
+        if (engine_grain(cell + ivec2(int(turn) % 97, layer), 1024) > much) continue;
+        vec2 to = fract(grid) - 0.5 - (vec2(engine_grain(cell + ivec2(int(turn) % 89, 311), 1024), engine_grain(cell + ivec2(433, int(turn) % 83), 1024)) - 0.5) * 0.4;
+        float way = length(to), age = time - turn, ring = way - age * 0.3;
+        lean += to / max(way, 0.001) * sin(ring * 60.0) * exp(-ring * ring * 900.0) * (1.0 - age) * 0.35;
+    }
+    return lean;
+}
+
+// Water makes what has pores darker and all things smoother, and lies in puddles where the ground is level.
+void engine_wetted() {
+    float wet = clamp(engine_rain.x * WETNESS, 0.0, 1.0);
+    if (wet <= 0.0) return;
+    vec3 up = mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
+    float level = dot(engine_flat_normal, up);
+    wet *= clamp(level * 0.5 + 0.7, 0.0, 1.0);
+    ALBEDO *= mix(1.0, 0.45, wet * clamp(ROUGHNESS * 1.6 - 0.5, 0.0, 1.0) * (1.0 - METALLIC));
+    ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.12 + 0.35 * ROUGHNESS), wet);
+    if (level < 0.96 || wet < 0.4) return;
+    vec2 at = (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xz + engine_rain.zw;
+    float hills = 0.65 * engine_hills(at * 0.5, 128) + 0.35 * engine_hills(at * 2.0, 512);
+    float line = mix(0.25, 0.55, (wet - 0.4) / 0.6);
+    float deep = smoothstep(line, line - 0.09, hills) * smoothstep(0.96, 0.99, level);
+    if (deep <= 0.0) return;
+    ALBEDO *= mix(1.0, 0.8, deep);
+    ROUGHNESS = mix(ROUGHNESS, 0.04, deep);
+    METALLIC *= 1.0 - deep;
+    SPECULAR = mix(SPECULAR, 0.35, deep);
+    NORMAL = normalize(mix(NORMAL, engine_flat_normal, deep));
+    if (engine_rain.y <= 0.0) return;
+    // Far rings are smaller than a pixel.
+    vec2 lean = engine_drops(at, engine_rain.y) * (deep * clamp(1.5 - length(seen_place) / 12.0, 0.0, 1.0));
+    NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(lean.x, 0.0, lean.y));
+}
+#endif
+
 float engine_brightness(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
 
 void main() {
@@ -686,6 +841,9 @@ void main() {
     lit_normal = normalize(seen_normal);
 #endif
 #ifndef DEPTH_ONLY
+#if defined(SOLID) && !defined(UNSHADED)
+    if (engine_rain.x > 0.0) engine_wetted();
+#endif
     vec3 around = vec3(0.0);
 #ifdef HYBRID
     painted_sun = vec4(0.0);
@@ -704,20 +862,31 @@ void main() {
 #ifdef HYBRID
     float engine_ray_reach = uintBitsToFloat(engine_half.y);
     engine_mapped = engine_around_at.w < 0.0 ? 1.0 : engine_ray_reach > 0.0 ? smoothstep(0.7, 0.95, length(lit_place) / engine_ray_reach) : 0.0;
+    ATTENUATION = 1.0;
+    ENGINE_BEHIND(engine_sunlight(lit_place, engine_lit_side()));
     ATTENUATION = engine_mapped > 0.0 ? mix(1.0, engine_sunlight(lit_place, lit_normal), engine_mapped) : 1.0;
     float open_sun = ATTENUATION;
     vec3 before_sun = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
     engine_shine();
     painted_sun.rgb = (ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before_sun) * ((1.0 - engine_mapped) / max(open_sun, 0.0001));
 #else
-    ATTENUATION = engine_sunlight(lit_place, lit_normal);
+    ATTENUATION = engine_sunlight(lit_place, engine_lit_side());
     engine_shine();
+#endif
+#ifdef DEEP_LIGHT
+    engine_through += LIGHT_COLOR * engine_sun_through() * (engine_far_side() / PI);
 #endif
 #ifdef MANY_LAMPS
     if (engine_counts.w > 0.5) engine_crowd_lamps();
     else
 #endif
     for (int i = 0; i < min(int(engine_counts.x), 64); i++) engine_lamp(i);
+#ifdef DEEP_LIGHT
+    DIFFUSE_LIGHT += engine_through;
+#endif
+#if defined(LIT_FROM_BEHIND) && defined(HYBRID)
+    DIFFUSE_LIGHT += engine_behind;
+#endif
 #ifdef DARK_IN_LIGHT
     float left = mix(1.0, AO, AO_LIGHT_AFFECT);
     DIFFUSE_LIGHT *= left;

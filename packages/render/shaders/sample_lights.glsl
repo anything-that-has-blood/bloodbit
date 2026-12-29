@@ -2,10 +2,10 @@
 // With RAYS the text of `trace.glsl` stands before this, and what it reads comes first.
 #ifdef RAYS
 #define AT 7
-#define ASIDE fract(rows[3].w)
+#define ASIDE (0.018 + fract(rows[3].w) * length(point))
 #else
 #define AT 0
-#define ASIDE 0.0
+#define ASIDE 0.018
 #endif
 layout(set = 0, binding = AT) uniform texture2D depths;
 layout(set = 0, binding = AT + 1) uniform texture2D normals;
@@ -71,9 +71,11 @@ float visible(vec3 start, vec4 lamp) {
 }
 #endif
 
+#ifdef RAYS
 // How many neighbours a pixel asks for the lamp that they chose on the last picture, and from how far away.
 const int NEIGHBOURS = 3;
 const float NEIGHBOURHOOD = 0.015;
+#endif
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -91,7 +93,9 @@ void main() {
     vec2 previous = uv - texelFetch(motions, pixel, 0).xy;
     vec4 history = vec4(0.0);
     vec4 old = vec4(0.0);
+#ifdef RAYS
     vec4 beside[NEIGHBOURS] = vec4[NEIGHBOURS](vec4(0.0), vec4(0.0), vec4(0.0));
+#endif
     if (settings.z > 0.0 && all(greaterThanEqual(previous, vec2(0.0))) && all(lessThan(previous, vec2(1.0)))) {
         ivec2 at = ivec2(previous * screen_size.xy);
         vec4 prior = texelFetch(old_choices, at, 0);
@@ -101,6 +105,7 @@ void main() {
             history = texelFetch(old_light, at, 0);
             old = prior;
         }
+#ifdef RAYS
         for (int i = 0; i < NEIGHBOURS && before.w > 0.0; ++i) {
             float turn = 6.2831853 * random_value();
             vec2 there = previous * screen_size.xy + vec2(cos(turn), sin(turn)) * (sqrt(random_value()) * NEIGHBOURHOOD * screen_size.y + 1.0);
@@ -109,6 +114,7 @@ void main() {
             axis = texelFetch(old_normals, ivec2(there), 0).xyz * 2.0 - 1.0;
             if (abs(prior.w - before.z / before.w) < prior.w * 0.05 && dot(axis, world_normal) > 0.9) beside[i] = prior;
         }
+#endif
     }
 
     // Store the lamp index, normalised weight, number represented and depth.
@@ -133,6 +139,7 @@ void main() {
             if (random_value() * total < weight) { winner = int(old.x); selected = value; }
         }
     }
+#ifdef RAYS
     // What a neighbour found counts here too: its lamp, weighed anew for this place.
     for (int i = 0; i < NEIGHBOURS; ++i) {
         if (beside[i].y <= 0.0 || beside[i].x >= settings.x) continue;
@@ -145,10 +152,11 @@ void main() {
         count += represented;
         if (weight > 0.0 && random_value() * total < weight) { winner = id; selected = value; }
     }
+#endif
     float scale = total / max(count * brightness(selected), 1e-10);
     choice = vec4(float(winner), min(scale, 65000.0), count, depth);
     vec3 fresh = selected * scale;
-    if (total > 0.0) fresh *= visible(point + normal * (0.018 + ASIDE * length(point)), lamps[2 * winner]);
+    if (total > 0.0) fresh *= visible(point + normal * ASIDE, lamps[2 * winner]);
     float frames = min(history.a + 1.0, 12.0);
     light = vec4(mix(only_finite(history.rgb), min(only_finite(fresh), vec3(65000.0)), 1.0 / frames), frames);
 }

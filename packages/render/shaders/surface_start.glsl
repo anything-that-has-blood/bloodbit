@@ -18,6 +18,11 @@ vec4 IRRADIANCE = vec4(0.0);
 float AO_LIGHT_AFFECT = 0.0;
 // The light that a thin thing, such as a leaf, lets through from its other side.
 vec3 BACKLIGHT = vec3(0.0);
+// Light that goes through a thick thing, such as an ear or a candle: what is left of it after the depth, in metres.
+vec4 SSS_TRANSMITTANCE_COLOR = vec4(0.0);
+float SSS_TRANSMITTANCE_DEPTH = 0.0;
+// How much of the rain of `scene.wet` reaches the surface.
+float WETNESS = 1.0;
 float CLEARCOAT = 0.0, CLEARCOAT_ROUGHNESS = 0.05, SHEEN_ROUGHNESS = 0.4, TOON = 0.0;
 vec3 SHEEN = vec3(0.0);
 vec3 engine_flat_normal;
