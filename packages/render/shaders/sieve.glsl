@@ -7,7 +7,7 @@ const uint LEVELS = 8u;
 struct Job {
     // The place of its first row, how many copies, its first cell, how many levels.
     uvec4 place;
-    // Where its kept rows and its draws begin, whether its corners move by themselves, and what marks a row that moved.
+    // Where its kept rows and its draws begin, the metres that its corners move by themselves or 0, and what marks a row that moved.
     uvec4 to;
     vec4 middle;
     vec4 extent;
@@ -35,7 +35,7 @@ shared uint in_picture[64];
 #endif
 
 // The room around a copy whose corners move by themselves, or 0.
-float ball_of(uint job, float ball) { return jobs[job].to.z == 1u ? ball * 2.0 + 2.0 : 0.0; }
+float ball_of(uint job, float ball) { return jobs[job].to.z != 0u ? ball * 2.0 + uintBitsToFloat(jobs[job].to.z) : 0.0; }
 
 void main() {
     uvec2 chunk = chunks[gl_WorkGroupID.x];

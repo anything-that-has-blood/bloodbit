@@ -180,7 +180,7 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones and the places of all nodes in the world are there, see [jobs.md](jobs.md). Left: the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
-- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, and small ones move less often. Left: far figures without bones, a crowd that the card sorts out by itself, hair, and bodies that keep their balance.
+- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Left: far figures without bones, hair, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
 - **Ways over a large land** ([#80](https://github.com/anything-that-has-blood/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
