@@ -11,7 +11,7 @@ hub=https://huggingface.co
 fetch() { # FILE SUM ADDRESS
     if [ ! -e "$home/$1" ]; then
         mkdir -p "$(dirname "$home/$1")"; echo "$1"
-        curl -fL --progress-bar -C - -o "$home/$1.part" "$3"
+        curl -fL --progress-bar --speed-limit 1000 --speed-time 60 --retry 5 -C - -o "$home/$1.part" "$3"
         echo "$2  $home/$1.part" | sha256sum -c --quiet || { mv "$home/$1.part" "$home/$1.wrong"; echo "$1 is not the file that it was, see $home/$1.wrong" >&2; exit 1; }
         mv "$home/$1.part" "$home/$1"
     fi
@@ -126,18 +126,21 @@ shape() {
     learned cut.py "$work/cut" "$folder/$from.png" && learned solid.py "$work/shape" "$work/cut/$from.png" && learned bake.py "$work/glb" "$work/shape/$from.pt" && mv "$work/glb/$from.glb" "$folder/$name.glb" && rm "$work/shape/$from.pt"
 }
 
+# A line for the log, and for the person who waits too.
+tell() { echo "$1"; echo "$1" >&4; }
+
 # Waits until no other job of these tools has the card and MIB of its memory are free, then runs. A card that became full on the way costs one more try, not the job.
 card() { # MIB PROGRAM WORDS...
     need=$1; shift; command -v nvidia-smi >/dev/null || { "$@"; return; }
-    mkdir -p "$HOME/.cache/bloodbit"; exec 9> "$HOME/.cache/bloodbit/card.lock"; flock 9; try=0; told=
+    mkdir -p "$HOME/.cache/bloodbit"; exec 9> "$HOME/.cache/bloodbit/card.lock"; flock -n 9 || { tell "waiting: another job of these tools has the card"; flock 9; }; try=0; told=0
     while :; do
         calm=0; while [ $calm -lt 3 ]; do
-            free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1); if [ "$free" -ge "$need" ]; then calm=$((calm + 1)); else calm=0; flock -u 9; [ -n "$told" ] || echo "waiting: $need MiB of the card must be free, now $free are"; told=1; sleep 5; flock 9; fi; sleep 2
+            free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1); if [ "$free" -ge "$need" ]; then calm=$((calm + 1)); else calm=0; flock -u 9; now=$(date +%s); [ $((now - told)) -lt 300 ] || { tell "$(date +%H:%M) waiting: $need MiB of the card must be free, now $free are"; told=$now; }; sleep 5; flock 9; fi; sleep 2
         done
         "$@" > "$folder/$name.try" 2>&1; done=$?; cat "$folder/$name.try"; try=$((try + 1))
         [ $done != 0 ] && [ $try -lt 9 ] || break
         case $done in 137|143) ;; *) grep -qiE 'out of memory|OutOfMemory|OutOfDeviceMemory|workspace allocation|capacity check|stayed full' "$folder/$name.try" || break ;; esac  # 137 and 143: another program stopped it, to keep the card free
-        echo "the card was full, try $try"; sleep 20
+        tell "the card was full, try $try"; sleep 20
     done
     rm -f "$folder/$name.try"; exec 9>&-; return $done
 }
@@ -151,8 +154,8 @@ sculpt() {
 }
 step() { # FILE MIB PROGRAM WORDS...: 0 is a step that does not need the card
     [ ! -e "$work/$1" ] || return 0
-    result=$1; memory=$2; shift 2; started=$(date +%s); echo "== $result"
-    if [ "$memory" = 0 ]; then "$@"; else card "$memory" "$@"; fi && [ -e "$work/$result" ] && echo "== $result: $(( $(date +%s) - started )) s"
+    result=$1; memory=$2; shift 2; started=$(date +%s); tell "== $result"
+    if [ "$memory" = 0 ]; then "$@"; else card "$memory" "$@"; fi && [ -e "$work/$result" ] && tell "== $result: $(( $(date +%s) - started )) s"
 }
 clay() { # PICTURE RESULT: the same thing in grey clay, where each small form has its own light and shadow
     before=$(od -An -tu4 --endian=big -j16 -N8 "$work/$1"); after=$work/$2; rm -f "$work/new.png"; set -- $before "$1"
@@ -237,11 +240,11 @@ make() { # LIST FOLDER NAME...
             *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, say, figure, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
-    done 3< "$list"
+    done 3< "$list" 4>&2
 }
 
 case $1 in
-    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; sculpt) get_sculpt ;; moves) bash "$tools/moves/install.sh" "$home/moves" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes, get sculpt or get moves" >&2; exit 1 ;; esac ;;
+    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; sculpt) get_sculpt ;; moves) bash "$tools/moves/install.sh" "$home/moves" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes, get sculpt or get moves" >&2; exit 1 ;; esac; echo "ready: all of it is in $home. Next: \`sh tools/models/models.sh make LIST FOLDER\`" ;;
     make) [ $# -ge 3 ] || { echo "make LIST FOLDER [NAME...]" >&2; exit 1; }; shift; make "$@" ;;
     *) sed -n '2,5s/^# *//p' "$0"; exit 1 ;;
 esac

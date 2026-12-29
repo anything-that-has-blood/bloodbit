@@ -22,6 +22,8 @@ You need Linux or WSL, an NVIDIA card with 8 GB, 32 GB of main memory, 40 GB of 
 sh tools/models/models.sh get sculpt        # once: 35 GB of programs and models, about 40 minutes with 100 Mbit/s
 ```
 
+It ends with a line that begins with "ready". All of it lies in `~/.cache/bloodbit/models`, or in the folder that `BLOODBIT_MODELS` names. To remove it, delete that folder: your own models are not in there. When a download stops or stands still for more than ten minutes, press Ctrl+C and use the same command again: it goes on where it stopped.
+
 Write a file `words.txt`. Each line is one step: what to do, the name of the result, where it comes from, the size, the words. The words of `draw` are one long line: copy a whole one from [the sentence](#the-sentence) and change it.
 
 ```
@@ -47,6 +49,8 @@ tools/bit add made/dragon.glb --height 5 --texture 2048 --author "Your name" --l
 | Something that stands in many places | `40000 2048` | `1024` |
 
 The engine makes simpler shapes for the distance by itself.
+
+**The screen names each step** when it begins and how long it took. While another program has the card, it says "waiting" every five minutes. The files `made/NAME.log` keep more.
 
 **You can stop it at any time.** The steps stay in `made/dragon/`, and the same command goes on after the last finished one. To make a step again, delete its file and those after it.
 
@@ -119,11 +123,35 @@ straight | dragon-front | dragon       |             |
 rig      | dragon-bones | dragon-front | clean       |
 ```
 
-`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_hand.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring in `made/dragon-bones.glb`, and it walks without a clip:
+`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_hand.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring it in with `tools/bit add made/dragon-bones.glb --name dragon --height 5 --texture 2048 --author "Your name" --licence CC0-1.0`, and it walks without a clip. `prowl` needs the ground as a body, so add `Dep { name: "bump" }` to the `deps` in `game/package.blood`. This is a whole `game/game.blood`. In a new game, take the test of the ball out of `game/game_tests.blood` too:
 
 ```
-app.scene.move_to(dragon, place)
-app.scene.prowl(dragon, space)
+/// A dragon walks.
+namespace game
+
+struct Play { dragon: bloodbit.Node, space: bump.Space = bump.Space {}, at: geo.Place = geo.Place.ZERO, look: bloodbit.Orbit = bloodbit.Orbit { target: .{ y: 2.4 }, distance: 12.0, turn: 2.3, lift: 0.2 } }
+
+impl bloodbit.Game for Play {
+    fn start(mut app: bloodbit.App) -> Play {
+        app.scene.camera(at: .{ x: 9.0, y: 5.0, z: -9.0 }, to: .{ y: 2.4 }, angle: 40.0)
+        app.scene.sun(.{ at: .{ x: 12.0, y: 18.0, z: -14.0 }, energy: 2.2, reach: 60.0 })
+        app.scene.sky = .Some(.{ energy: 0.7 })
+        let me = Play { dragon: app.model("dragon") }
+        let earth = app.scene.box(200.0, 1.0, 200.0, at: .{ y: -0.5 }, colour: 0x7d8a5f)
+        app.scene.body(earth, mut me.space)
+        me
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        me.at = me.at.add(.{ z: app.seconds * -1.5 })
+        app.scene.move_to(me.dragon, me.at)
+        app.scene.prowl(me.dragon, me.space)
+        me.look.target = me.at.add(.{ y: 2.4 })
+        me.look.update(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }
 ```
 
 ![The dragon walks in the engine](pictures/sculpt_walk.jpg)
@@ -141,7 +169,8 @@ Look at the finished model from all sides and as clay. This works with each GLB,
 
 | What you see | What to do |
 | --- | --- |
-| It stands still at "waiting: 4600 MiB of the card must be free" | Another program uses the card. `nvidia-smi` names it. Close it, or let it wait: it goes on by itself |
+| "waiting: 4600 MiB of the card must be free" | Another program uses the card. `nvidia-smi` names it. Close it, or let it wait: it goes on by itself |
+| "waiting: another job of these tools has the card" | Two `make` run at the same time. The second one goes on by itself |
 | "the card was full, try 1" | Nothing. It waits and tries again, up to nine times, and keeps the finished steps. To start again by hand, use the same command |
 | The computer gets slow | The fine shape needs up to 16 GB of main memory. Close other large programs |
 | A step fails | `made/NAME.log` has the reason at its end, and `made/NAME/server.log` more of it |
