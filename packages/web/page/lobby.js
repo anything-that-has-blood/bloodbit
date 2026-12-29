@@ -1,6 +1,6 @@
 // The way of the package `lobby` to a server of `gate` with rooms. A page asks for it with `<meta name="bloodbit-lobby" content="wss://...">`.
 // Without an address there it is the server that this page came from, when `?rooms` stands in the address of the page, else none.
-const CARRIES = ["lobby ", "peers ", "realm ", "chat "];
+const CARRIES = ["lobby ", "peers ", "realm ", "chat ", "voice "];
 const KEY = "bloodbit lobby key";
 
 const address = () => {

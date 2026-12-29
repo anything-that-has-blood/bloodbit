@@ -1,0 +1,225 @@
+/// The voice of a player as short lines of text, and back into sound. It is Blood alone, so a program and a page are the same.
+///
+/// A line has 40 ms: 444 numbers of 11,025 in a second, as speech on a telephone, in 4 bits each (IMA ADPCM), and stands alone. So a lost one is only a gap, and any letters give some sound and never a fault.
+namespace lobby
+
+/// Numbers in a line, how many of the microphone make one of them, and the letters of a line.
+const NUMBERS: u64 = 444
+const LESS: u64 = 4
+const PART: u64 = NUMBERS * LESS
+const VOICE_LETTERS: u64 = 300
+/// The filter between the two rates.
+const TAPS: u64 = 48
+/// A voice is louder than this, and so much louder than what the room always sounds like.
+const FAINT: f32 = 0.006
+const ABOVE_ROOM: f32 = 2.5
+/// So many lines go on after the last loud one, so that no word loses its end.
+const HOLDS: u64 = 10
+/// So many numbers wait before somebody is heard, against gaps, and so many at most: old ones are left out.
+const VOICE_BEGINS: u64 = PART * 2
+const VOICE_MOST: u64 = PART * 10
+/// So many turns a voice waits for more before it is heard with what is there.
+const VOICE_PATIENCE: u64 = 8
+/// Each voice comes to about this loudness, however near somebody is to their microphone or however loud they scream.
+const EVEN: f32 = 0.12
+const MOST_GAIN: f32 = 3.0
+/// So loud all together are at most.
+const LOUDEST: f32 = 0.8
+
+const STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+]
+const TURNS_OF_STEP: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8]
+
+/// Where a voice stands between two numbers.
+@derive(Copy) struct Pulse { value: i32 = 0, step: i32 = 0 }
+
+fn Pulse.take(mut pulse: Pulse, bits: i32) -> i32 {
+    let step = STEPS[pulse.step.to_u64()]
+    let far = (step >> 3) + (if bits & 4 != 0 { step } else { 0 }) + (if bits & 2 != 0 { step >> 1 } else { 0 }) + (if bits & 1 != 0 { step >> 2 } else { 0 })
+    pulse.value = std.num.clamp(if bits & 8 != 0 { pulse.value - far } else { pulse.value + far }, -32768, 32767)
+    pulse.step = std.num.clamp(pulse.step + TURNS_OF_STEP[(bits & 7).to_u64()], 0, 88)
+    pulse.value
+}
+
+/// The four bits that come closest to a number.
+fn Pulse.give(mut pulse: Pulse, number: i32) -> i32 {
+    let step = STEPS[pulse.step.to_u64()]
+    let away = number - pulse.value
+    let bits: i32 = if away < 0 { 8 } else { 0 }
+    if away < 0 { away = -away }
+    if away >= step { bits += 4; away -= step }
+    if away >= step >> 1 { bits += 2; away -= step >> 1 }
+    if away >= step >> 2 { bits += 1 }
+    let _ = pulse.take(bits)
+    bits
+}
+
+/// A line of these numbers from -1 to 1.
+fn packed(numbers: [f32], mut pulse: Pulse) -> str {
+    pulse.value = whole_of(numbers[0])
+    let first = pulse.value + 32768
+    let bytes: Vec<u8> = [(first >> 8).to_u8(), (first & 255).to_u8(), pulse.step.to_u8()]
+    for i in 0..NUMBERS / 2 { let low = pulse.give(whole_of(numbers[i * 2])); let high = pulse.give(whole_of(numbers[i * 2 + 1])); bytes.push((low | high << 4).to_u8()) }
+    papers.sixty_four(bytes)
+}
+
+fn whole_of(number: f32) -> i32 { (geo.clamp(number, -1.0, 1.0) * 32767.0).to_i32() }
+
+/// Whether a line is one of a voice: so many letters, and no others than those of `papers.sixty_four`.
+fn is_voice(line: str) -> bool { line.len() == VOICE_LETTERS && std.bytes.of_str(line).all({ letter => letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter >= '0' && letter <= '9' || letter == '+' || letter == '/' }) }
+
+/// The numbers of a line. Any 300 good letters give some.
+fn unpacked(line: str) -> Vec<f32> {
+    if !is_voice(line) { return [] }
+    let bytes = papers.from_sixty_four(line) ?? return []
+    let pulse = Pulse { value: (bytes[0].to_i32() << 8 | bytes[1].to_i32()) - 32768, step: std.num.min(bytes[2].to_i32(), 88) }
+    let numbers: Vec<f32> = Vec.with_capacity(NUMBERS)
+    for i in 3..bytes.len() { numbers.push(pulse.take(bytes[i].to_i32() & 15).to_f32() / 32768.0); numbers.push(pulse.take(bytes[i].to_i32() >> 4).to_f32() / 32768.0) }
+    numbers
+}
+
+/// What lets through only what 11,025 numbers in a second can hold.
+fn sieve() -> Vec<f32> {
+    let taps: Vec<f32> = []
+    let all: f32 = 0.0
+    for i in 0..TAPS {
+        let at = i.to_f32() - (TAPS - 1).to_f32() / 2.0
+        let wave = at * std.f32.PI * 0.22
+        let tap = std.f32.sin(wave) / wave * (0.54 + 0.46 * std.f32.cos(at * std.f32.PI * 2.0 / TAPS.to_f32()))
+        taps.push(tap)
+        all += tap
+    }
+    [tap / all for tap in taps]
+}
+
+fn loudness_in(numbers: [f32]) -> f32 { let all: f32 = 0.0; for one in numbers { all += one * one }; std.f32.sqrt(all / std.num.max(numbers.len(), 1).to_f32()) }
+
+/// Makes lines of what the microphone hears, as long as somebody speaks.
+struct Mouth { sieve: Vec<f32> = [], sound: Vec<f32> = [], pulse: Pulse = Pulse {}, room: f32 = 0.0, holds: u64 = 0, before: str = "" }
+
+/// The lines of this sound. With `always` also silence makes lines, as while a key is held.
+fn Mouth.speak(mut mouth: Mouth, sound: [f32], always: bool = false) -> Vec<str> {
+    if mouth.sieve.is_empty() { mouth.sieve = sieve() }
+    mouth.sound.append_copy(sound.to_vec())
+    let lines: Vec<str> = []
+    let from_: u64 = 0
+    while mouth.sound.len() >= from_ + PART + TAPS {
+        let numbers: Vec<f32> = Vec.with_capacity(NUMBERS)
+        for i in 0..NUMBERS {
+            let (at, all) = (from_ + i * LESS, 0.0f32)
+            for k in 0..TAPS { all += mouth.sound[at + k] * mouth.sieve[k] }
+            numbers.push(all)
+        }
+        from_ += PART
+        let loud = loudness_in(numbers)
+        mouth.room = if loud < mouth.room { loud } else { std.num.min(std.f32.max(mouth.room, 0.0005) * 1.01, 0.02) }
+        let speaks = always || loud > std.f32.max(FAINT, mouth.room * ABOVE_ROOM)
+        let line = packed(numbers, mut mouth.pulse)
+        if speaks {
+            // A word begins before it is loud.
+            if mouth.holds == 0 && mouth.before != "" { lines.push(std.mem.take(mut mouth.before)) }
+            mouth.holds = HOLDS
+        }
+        if mouth.holds > 0 { mouth.holds -= 1; mouth.before = ""; lines.push(line) } else { mouth.before = line }
+    }
+    if from_ > 0 { mouth.sound = mouth.sound[from_..].to_vec() }
+    lines
+}
+
+fn Mouth.close(mut mouth: Mouth) { mouth.sound.clear(); mouth.holds = 0; mouth.before = "" }
+
+/// Somebody who speaks: what came of them and was not heard yet.
+struct Throat { seat: u64, sound: Vec<f32> = [], last: Vec<f32> = [], plays: bool = false, waits: u64 = 0, level: f32 = 0.0, gain: f32 = 1.0 }
+
+fn Throat.take(mut throat: Throat, line: str, sieve: [f32]) {
+    let numbers = unpacked(line)
+    if numbers.is_empty() { return }
+    let loud = loudness_in(numbers)
+    throat.level = std.f32.max(loud, throat.level * 0.98)
+    let gain = std.num.min(EVEN / std.f32.max(throat.level, 0.001), MOST_GAIN)
+    let start = std.num.min(throat.gain, gain)
+    throat.gain = gain
+    let many = TAPS / LESS
+    if throat.last.is_empty() { throat.last = Vec.filled(many, 0.0f32) }
+    let all = std.mem.take(mut throat.last)
+    for i in 0..NUMBERS { all.push(numbers[i] * (start + (gain - start) * i.to_f32() / NUMBERS.to_f32())) }
+    for i in 0..NUMBERS {
+        for part in 0..LESS {
+            let sum: f32 = 0.0
+            for k in 0..many { sum += all[i + many - k] * sieve[k * LESS + part] }
+            throat.sound.push(sum * LESS.to_f32())
+        }
+    }
+    throat.last = all[NUMBERS..].to_vec()
+    // Whoever hears late hears less, and is on time again.
+    if throat.sound.len() > VOICE_MOST { throat.sound = throat.sound[throat.sound.len() - VOICE_BEGINS..].to_vec() }
+}
+
+/// Adds so many numbers of the voice to `into`.
+fn Throat.sing(mut throat: Throat, mut into: Vec<f32>, volume: f32) {
+    if throat.sound.is_empty() { return }
+    if !throat.plays { throat.waits += 1; if throat.sound.len() < VOICE_BEGINS && throat.waits < VOICE_PATIENCE { return } }
+    throat.plays = true
+    throat.waits = 0
+    let many = std.num.min(into.len(), throat.sound.len())
+    for i in 0..many { into[i] += throat.sound[i] * volume }
+    throat.sound = throat.sound[many..].to_vec()
+    if throat.sound.is_empty() { throat.plays = false; throat.last.clear() }
+}
+
+/// The voices of a room, for one player.
+struct Voices { sieve: Vec<f32> = [], all: Vec<Throat> = [], owed: f32 = 0.0 }
+
+fn Voices.take(mut voices: Voices, seat: u64, line: str) {
+    if voices.sieve.is_empty() { voices.sieve = sieve() }
+    let at = voices.all.find_index({ one => one.seat == seat }) ?? { voices.all.push(Throat { seat }); voices.all.len() - 1 }
+    voices.all[at].take(line, voices.sieve)
+}
+
+fn Voices.speaks(voices: Voices, seat: u64) -> bool { voices.all.any({ one => one.seat == seat && one.plays }) }
+
+/// The sound of all for so many seconds. Empty when nobody speaks.
+fn Voices.sing(mut voices: Voices, seconds: f32, others: [Other]) -> Vec<f32> {
+    voices.owed += seconds * 44100.0
+    let many = voices.owed.to_u64()
+    voices.owed -= many.to_f32()
+    voices.all.retain({ one => others.any({ other => other.seat == one.seat && !other.blocked }) })
+    if !voices.all.any({ one => !one.sound.is_empty() }) { return [] }
+    let into = Vec.filled(many, 0.0f32)
+    for one in mut voices.all { for other in others { if other.seat == one.seat { one.sing(mut into, geo.clamp(other.volume, 0.0, 2.0)) } } }
+    [geo.clamp(one, -LOUDEST, LOUDEST) for one in into]
+}
+
+/// Whether somebody is heard just now, for a sign beside their figure. No rule of the game may ask it, because no tape has what others say.
+pub fn Lobby.is_heard(me: Lobby, seat: u64) -> bool { me.voices.speaks(seat) }
+
+/// How loud this player hears somebody: 1 as they are, 0 not at all, 2 twice as loud. It holds until one of the two leaves the room.
+pub fn Lobby.volume(mut me: Lobby, seat: u64, volume: f32) { for one in mut me.others { if one.seat == seat { one.volume = geo.clamp(volume, 0.0, 2.0) } } }
+
+fn Lobby.hear_voice(mut me: Lobby, seat: u64, line: str) {
+    if me.hears && seat != me.seat && me.others.any({ one => one.seat == seat && !one.blocked }) { me.voices.take(seat, line) }
+}
+
+/// The microphone and the loudspeakers of a turn. The microphone is open only in a room, and only while the player wants to speak.
+fn Lobby.talk(mut me: Lobby, mut app: bloodbit.App) {
+    let want = me.may_talk && me.hears && me.speaks && me.code != "" && !me.quiet
+    if !want { me.speaks = false }
+    if want && !me.has_ear && !app.hears() {
+        // While the question stands there the game waits, so the next turn knows the answer.
+        if me.asked { me.asked = false; me.speaks = false; me.refused = true } else {
+            me.asked = true
+            if std.mem.replace(mut me.refused, false) { app.ask_microphone() } else { app.microphone(true, about: app.word("lobby.about_voice")) }
+            if app.hears() { me.has_ear = true; me.asked = false }
+        }
+    } else if want && me.asked { me.asked = false; me.has_ear = true }
+    if !want && me.asked { me.asked = false; app.microphone(false) }
+    if !want && me.has_ear { me.has_ear = false; app.microphone(false) }
+    if want && app.hears() && (if me.talk_key is .Some(key) { app.input.held(key) } else { true }) {
+        for line in me.mouth.speak(app.microphone_sound(), me.talk_key is .Some(_)) { me.lines.push("voice $line") }
+    } else { me.mouth.close() }
+    let sound = me.voices.sing(app.seconds, me.others)
+    if !sound.is_empty() { app.sounds.mix_live(sound) }
+}
