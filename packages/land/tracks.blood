@@ -1,0 +1,218 @@
+/// What feet, wheels and skis press into a land. All of it is kept, and a picture round the eye shows what is near.
+/// The picture wraps round: a place of the land always falls on the same dot, so only new squares are painted when the eye moves.
+namespace land
+
+/// How a thing presses. `deep` and `rim` go from 0 to 1, `wide` is in metres.
+@derive(Copy, Eq, std.Show, bind.Pack) pub struct Mark { pub wide: f32 = 0.2, pub deep: f32 = 1.0, pub rim: f32 = 0.4 }
+
+/// One straight piece in the ground, in metres from the middle of the land.
+@derive(Copy, Eq, std.Show, bind.Pack) pub struct Press { pub from_: geo.Vec2 = geo.Vec2.ZERO, pub to: geo.Vec2 = geo.Vec2.ZERO, pub mark: Mark = Mark {} }
+
+/// How pressed ground looks. Small dots are sharp, large ones are seen further away.
+@derive(Copy, std.Show) pub struct Soil {
+    /// The colour at the bottom; without one it is the colour of the ground, a little darker.
+    pub colour: Option<u32> = Option.None
+    /// How steep the sides look.
+    pub steep: f32 = 1.0
+    /// Metres that one dot covers. The tracks are seen as far as 800 dots from the eye, and a mark needs two dots or more.
+    pub dot: f32 = 0.0625
+}
+
+const DOTS: i32 = 2048
+/// The picture is painted in squares of so many dots.
+const TILE: i32 = 256
+const TILES: i32 = 8
+/// So many squares are painted in one turn while the eye goes on. The rim of the picture is not shown, so nobody sees the others wait.
+const PAINTED: u32 = 2
+
+struct Tracks {
+    on: bool = false
+    texture: bloodbit.Texture = bloodbit.Texture.NONE
+    bytes: Vec<u8> = []
+    pressed: Vec<Press> = []
+    /// Which pieces touch a square of the land. Squares without one are not here.
+    kept: std.Map<i64, Vec<u64>> = std.Map.new()
+    /// Squares along x and z, and from the middle of the land to its corner in metres.
+    across: i32 = 0
+    along: i32 = 0
+    half: geo.Vec2 = geo.Vec2.ZERO
+    dot: f32 = 0.0625
+    /// Which square of the land each square of the picture shows, and whether something is painted there.
+    shows: Vec<i64> = []
+    dirty: Vec<bool> = []
+}
+
+/// The tools need no list of the dots.
+impl std.Show for Tracks { fn show(me: Tracks, mut s: str) { let count = me.pressed.len(); s.push("$count pieces") } }
+
+const TRACK_NAMES: str = "uniform sampler2D track_dots : filter_nearest, repeat_disable;
+uniform vec4 track_eye;
+uniform vec4 track_bottom : source_color;
+uniform float track_own;
+"
+
+/// Three by three dots with soft weights make a smooth groove, and its slope comes with them.
+const TRACK_BODY: str = "    vec2 off = abs(spot.xz - track_eye.xy);
+    float rim_of = max(off.x, off.y) * track_eye.z;
+    if (rim_of < 830.0) {
+        vec2 dots = (spot.xz + size.xy * size.z * 0.5) * track_eye.z;
+        vec2 near = floor(dots);
+        vec2 f = dots - near - 0.5;
+        vec3 wide_x = vec3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+        vec3 wide_z = vec3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+        vec3 turn_x = vec3(f.x - 0.5, -2.0 * f.x, f.x + 0.5);
+        vec3 turn_z = vec3(f.y - 0.5, -2.0 * f.y, f.y + 0.5);
+        float deep = 0.0;
+        vec2 tilt = vec2(0.0);
+        for (int j = 0; j < 3; j++) {
+            for (int i = 0; i < 3; i++) {
+                vec2 one = texelFetch(track_dots, (ivec2(near) + ivec2(i - 1, j - 1)) & 2047, 0).rg;
+                deep += one.r * wide_x[i] * wide_z[j];
+                tilt += (one.r - one.g * 0.7) * vec2(turn_x[i] * wide_z[j], wide_x[i] * turn_z[j]);
+            }
+        }
+        float clear = 1.0 - smoothstep(680.0, 830.0, rim_of);
+        lean += vec3(tilt.x, 0.0, tilt.y) * (1.9 * track_eye.w * clear * whole);
+        colour = mix(colour, mix(colour * 0.72, track_bottom.rgb * whole, track_own), deep * clear * mix(1.0, 0.7, track_own));
+    }
+"
+
+/// The ground keeps what is pressed into it from now on. Call it in `start`, because a web page gets only the shaders that are known then.
+pub fn Land.tracks(mut me: Land, mut scene: bloodbit.Scene, soil: Soil = Soil {}) requires soil.dot > 0.0 {
+    let size = me.field.size()
+    let wide = TILE.to_f32() * soil.dot
+    if !me.trodden.on {
+        let bytes: Vec<u8> = Vec.filled((DOTS * DOTS * 4).to_u64(), 0u8)
+        let texture = scene.texture(bloodbit.Pixels { width: DOTS.to_u32(), height: DOTS.to_u32(), bytes: bytes.clone(), single: true })
+        me.trodden = Tracks { on: true, texture, bytes: move bytes }
+        scene.set_shader(me.material, land_text(me.paints, me.own, true))
+        scene.give_texture(me.material, "track_dots", texture)
+    }
+    me.trodden.across = (size.x / wide).to_i32() + 1
+    me.trodden.along = (size.y / wide).to_i32() + 1
+    me.trodden.half = size.scale(0.5)
+    me.trodden.dot = soil.dot
+    let bottom = geo.hex(soil.colour ?? 0)
+    scene.give(me.material, "track_bottom", [bottom.r, bottom.g, bottom.b, 1.0])
+    scene.give(me.material, "track_own", [if soil.colour is .Some(_) { 1.0 } else { 0.0 }])
+    scene.give(me.material, "track_eye", [0.0, 0.0, 1.0 / soil.dot, soil.steep])
+    let pieces = std.mem.take(mut me.trodden.pressed)
+    me.smooth()
+    me.press_again(mut scene, pieces)
+}
+
+/// Presses a straight piece into the ground, for example in each turn from the last place of a wheel to the new one. Twice the same place is a round dent.
+/// It stays until `smooth`. The heights of the land do not change: `form` does that.
+pub fn Land.press(mut me: Land, mut scene: bloodbit.Scene, from_: geo.Place, to: geo.Place, mark: Mark = Mark {}) {
+    let (a, b) = (from_.sub(me.field.middle), to.sub(me.field.middle))
+    me.press_again(mut scene, [Press { from_: geo.vec2(a.x, a.z), to: geo.vec2(b.x, b.z), mark }])
+}
+
+/// The same for pieces that `pressed` gave, for example after a load.
+pub fn Land.press_again(mut me: Land, mut scene: bloodbit.Scene, pieces: [Press]) {
+    if !me.trodden.on { me.tracks(mut scene) }
+    for piece in pieces { me.trodden.add(mut scene, piece) }
+}
+
+/// All that was pressed, to save it: `app.save("tracks", hills.pressed())`.
+pub fn Land.pressed(me: Land) -> Vec<Press> { me.trodden.pressed.clone() }
+
+/// Takes all tracks away, as fresh snow does.
+pub fn Land.smooth(mut me: Land) {
+    me.trodden.pressed.clear()
+    me.trodden.kept.clear()
+    me.trodden.shows = Vec.filled((TILES * TILES).to_u64(), -1i64)
+    me.trodden.dirty = Vec.filled((TILES * TILES).to_u64(), true)
+}
+
+/// From 0 at `low` to 1 at `high`, soft at both ends.
+fn soft(low: f32, high: f32, at: f32) -> f32 { let t = geo.clamp((at - low) / (high - low), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+fn Tracks.square(me: Tracks, x: f32, z: f32) -> (i32, i32) {
+    let wide = TILE.to_f32() * me.dot
+    (std.num.clamp(std.f32.floor((x + me.half.x) / wide).to_i32(), 0i32, me.across - 1), std.num.clamp(std.f32.floor((z + me.half.y) / wide).to_i32(), 0i32, me.along - 1))
+}
+
+/// So far from its line a piece changes the ground.
+fn Tracks.reach(me: Tracks, mark: Mark) -> f32 { mark.wide * 0.8 + me.dot * 3.0 }
+
+fn slot_of(column: i32, row: i32) -> u64 { ((row % TILES) * TILES + column % TILES).to_u64() }
+
+fn Tracks.add(mut me: Tracks, mut scene: bloodbit.Scene, piece: Press) {
+    let index = me.pressed.len()
+    me.pressed.push(piece)
+    let reach = me.reach(piece.mark) + me.dot
+    let first = me.square(std.f32.min(piece.from_.x, piece.to.x) - reach, std.f32.min(piece.from_.y, piece.to.y) - reach)
+    let last = me.square(std.f32.max(piece.from_.x, piece.to.x) + reach, std.f32.max(piece.from_.y, piece.to.y) + reach)
+    for row in first.1..last.1 + 1 { for column in first.0..last.0 + 1 {
+        let number = (row * me.across + column).to_i64()
+        let there = me.kept.remove(number) ?? []
+        there.push(index)
+        me.kept.insert(number, move there)
+        let slot = slot_of(column, row)
+        if me.shows[slot] == number && me.stamp(piece, column, row) is .Some(part) {
+            me.dirty[slot] = true
+            scene.repaint_part(me.texture, me.bytes, part.0, part.1, part.2, part.3)
+        }
+    } }
+}
+
+/// Paints a piece into its square: how deep in red, the rim in green. Gives the rectangle that changed.
+fn Tracks.stamp(mut me: Tracks, piece: Press, column: i32, row: i32) -> Option<(u32, u32, u32, u32)> {
+    let dot = me.dot
+    let half = piece.mark.wide * 0.5
+    let corner = geo.vec2((column * TILE).to_f32() * dot - me.half.x, (row * TILE).to_f32() * dot - me.half.y)
+    let (a, b) = (piece.from_.sub(corner), piece.to.sub(corner))
+    let reach = me.reach(piece.mark)
+    let left = std.num.max(((std.f32.min(a.x, b.x) - reach) / dot).to_i32(), 0i32)
+    let right = std.num.min(((std.f32.max(a.x, b.x) + reach) / dot).to_i32() + 1, TILE)
+    let back = std.num.max(((std.f32.min(a.y, b.y) - reach) / dot).to_i32(), 0i32)
+    let front = std.num.min(((std.f32.max(a.y, b.y) + reach) / dot).to_i32() + 1, TILE)
+    if left >= right || back >= front { return .None }
+    let way = b.sub(a)
+    let long = way.dot(way)
+    let length = std.f32.sqrt(long)
+    let (deep, rim) = (geo.clamp(piece.mark.deep, 0.0, 1.0), geo.clamp(piece.mark.rim, 0.0, 1.0))
+    let (x0, z0) = ((column % TILES) * TILE, (row % TILES) * TILE)
+    for z in back..front { for x in left..right {
+        let p = geo.vec2((x.to_f32() + 0.5) * dot, (z.to_f32() + 0.5) * dot).sub(a)
+        let t = if long > 0.0 { p.dot(way) / long } else { 0.5 }
+        let far = p.sub(way.scale(geo.clamp(t, 0.0, 1.0))).length()
+        if far > reach { continue }
+        let low = deep * (1.0 - soft(half - dot, half + dot, far))
+        // One dot more at both ends, or the outer side of a curve has gaps.
+        let high = if t * length < -dot || (t - 1.0) * length > dot { 0.0f32 } else { rim * soft(half - dot * 0.5, half + dot * 1.4, far) * (1.0 - soft(half + dot * 1.4, reach, far)) }
+        let at = (((z0 + z) * DOTS + x0 + x) * 4).to_u64()
+        let (was, edge) = (me.bytes[at], me.bytes[at + 1])
+        me.bytes[at] = std.num.max(was, byte_of(low))
+        me.bytes[at + 1] = std.num.max(edge, byte_of(high))
+    } }
+    .Some(((x0 + left).to_u32(), (z0 + back).to_u32(), (right - left).to_u32(), (front - back).to_u32()))
+}
+
+/// Gives the squares behind the eye to the land before it, with the tracks that are there already. After a jump of the eye all are painted at once.
+fn Tracks.follow(mut me: Tracks, mut scene: bloodbit.Scene, x: f32, z: f32) {
+    let half_square = TILE.to_f32() * me.dot * 0.5
+    let (column0, row0) = me.square(x + half_square, z + half_square)
+    let wanted: Vec<(i32, i32)> = []
+    for row in std.num.max(row0 - TILES / 2, 0i32)..std.num.min(row0 + TILES / 2, me.along) { for column in std.num.max(column0 - TILES / 2, 0i32)..std.num.min(column0 + TILES / 2, me.across) {
+        let slot = slot_of(column, row)
+        let number = (row * me.across + column).to_i64()
+        if me.shows[slot] == number { continue }
+        if !me.dirty[slot] && !me.kept.contains(number) { me.shows[slot] = number; continue }
+        wanted.push((column, row))
+    } }
+    let most = if wanted.len() > (TILES * 2).to_u64() { wanted.len() } else { std.num.min(wanted.len(), PAINTED.to_u64()) }
+    for i in 0..most {
+        let (column, row) = wanted[i]
+        let number = (row * me.across + column).to_i64()
+        let (left, back) = ((column % TILES) * TILE, (row % TILES) * TILE)
+        for line in back..back + TILE { let start = ((line * DOTS + left) * 4).to_u64(); for at in start..start + (TILE * 4).to_u64() { me.bytes[at] = 0 } }
+        let pieces = me.kept.lookup(number) ?? []
+        for index in pieces { let _ = me.stamp(me.pressed[index], column, row) }
+        let slot = slot_of(column, row)
+        me.shows[slot] = number
+        me.dirty[slot] = pieces.len() > 0
+        scene.repaint_part(me.texture, me.bytes, left.to_u32(), back.to_u32(), TILE.to_u32(), TILE.to_u32())
+    }
+}

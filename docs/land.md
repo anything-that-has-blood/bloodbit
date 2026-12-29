@@ -54,6 +54,25 @@ app.scene.give(hills.material, "water", [1.5])          // numbers and pictures 
 The text can have more functions and uniforms. Call `look` once in `start`, because a web page has only the shaders that are known then, and switch parts with a uniform. The example
 [`dunes`](../examples/dunes/dunes.blood) makes ripples and a wet rim with it.
 
+## Tracks that stay
+
+```blood
+hills.tracks(mut app.scene, .{ colour: .Some(0x9db9d8) })                     // in `start`
+hills.press(mut app.scene, last, here, .{ wide: 0.18, deep: 0.8, rim: 0.7 })  // in a turn: a piece of a runner, a tyre or a ski
+hills.press(mut app.scene, foot, foot, .{ wide: 0.3 })                        // twice the same place: a footprint
+```
+
+Every piece stays, on the whole land, until `hills.smooth()` takes all away as fresh snow does. `hills.pressed()` gives them as plain data for `app.save`, and `press_again` lays them again after a load.
+
+- `deep` and `rim` go from 0 to 1: how dark and steep the groove is, and how much snow or mud stands beside it. `colour` of `tracks` is that of the bottom; without it the ground gets darker.
+- It is the look alone. The heights do not change, so nothing falls into a track; `form` makes real holes.
+- The tracks are seen round the eye, as far as 800 dots of `dot` metres: 50 m with 0.0625. A mark thinner than two dots gets weak. For tyres of a car seen from above take `dot: 0.125` and see 100 m.
+- Press a piece when the thing went on by some centimetres, and not in each turn while it stands: the pieces are kept, 28 bytes each.
+- Without `tracks` nothing of it is there, not in the shader either. With it the picture takes 16 MB, and about 21 MB on the card, and at most two squares of 256 x 256 dots are painted in a turn while the eye goes on.
+- A [look of your own](#a-look-of-your-own) gets the colour and the slope with the tracks in them.
+
+Marks that fade, on any ground, are the ribbons of `scene.trail`. The example [`sled`](../examples/sled/sled.blood) leaves tracks with two runners.
+
 ## How it works
 
 - One flat square of 32 x 32 is drawn many times (a "CDLOD" of Filip Strugar): small near the eye, and twice as wide with each step away. The card reads the heights from a picture and lifts the corners.
