@@ -7,7 +7,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 1. **Look first.** `tools/bit how WORDS` (is it there under another name?), [roadmap.md](roadmap.md) (is it planned, and in which order?), `gh issue list --search WORDS` (does an issue say what "done" means?).
    Then `tools/bit code NAME` for the code that comes nearest. Follow its way.
 2. **Choose the place.** Useful for nearly every game: `bloodbit`. For one kind of game: an [optional package](packages.md). For one game: into that game, not here.
-3. **Write the call first**, as a game would say it, in an example. Then make it work. [The loop](games.md#the-loop) of `tools/bit` shows an example as it shows a game.
+3. **Write the call first**, as a game would say it, in an example. When the example is a whole game for players, [agree on the look](games.md#the-look-before-the-rules) before you write its rules. Then make it work. [The loop](games.md#the-loop) of `tools/bit` shows an example as it shows a game.
 4. **Test it** without mocks: `bloodbit.trial` for rules, a file of steps for `tools/bit`, a picture that you looked at. An asset or a mechanic also stands alone in [the sandbox](sandbox.md). Try the web too ([four systems](#four-systems)).
 5. **Make it known**: [the rules](#rules) say which documents change in the same commit.
 6. **`sh tools/push.sh`** brings it to `main`. The work is done when it says `pushed`.
@@ -17,12 +17,13 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 
 ## Several agents at once
 
-The lead gives out the work. Each other agent does one **part** of it in a worktree of its own. The lead runs the long checks once for all: when six agents ran them side by side, one push took more than an hour.
+The lead gives out the work. Each other agent does one **part** of it in a worktree of its own. The CI and the lead run the long checks once for all: when six agents ran them side by side, 22 commits waited 2.5 hours.
 
 **You do a part:**
 
 1. Test with `blood check` and with the tests that you wrote or changed. Look at two or three examples that the change touches.
-2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
+2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, runs the tests of the packages, examples and recipes that you changed, compares the pictures of the changed examples, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
+   It repeats under "Still to try" what did not end in 15 minutes, and the pictures when more than 12 examples changed: give these words to the lead. A red test that also fails without your commit belongs to somebody else: tell the lead, and push again after the repair.
 3. Report which tests, pictures and systems the change could alter that you did not try. In the issue, write that the whole check is still to come.
 
 **You are the lead:**
@@ -33,6 +34,18 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 4. When all parts of a group are pushed, look at the CI of the newest `main`: it runs all tests on three systems, and `gh run view ID --log-failed` names what is red. Give each fault to the agent whose commit brought it.
    Here do only what the CI cannot, on a true graphics card: `tools/bit together`, `sh tools/build.sh entry_all`, `PICTURES=dist/pictures PROGRAM=dist/entry_all sh tools/pictures.sh`, then `tools/bit compare dist/pictures` and `tools/bit together remove`.
    Use a checkout that nobody else uses. The group is done when both are green.
+
+## Jobs that take longer than a call
+
+A command in the background ends at its time limit, at most two hours, and takes with it all that it started. A job that can take longer than 30 minutes (models on the graphics card, all pictures, a download) runs apart from the command that waits for it:
+
+    setsid nohup sh -c 'COMMAND; echo "exit $?"' > dist/JOB.log 2>&1 &
+
+Then wait in a second command, and start only this one again when it reaches its limit:
+
+    until grep -q '^exit ' dist/JOB.log; do sleep 10; done; tail -5 dist/JOB.log
+
+Wait for the line in the log, as here. A search for the name of the job with `pgrep -f` also finds the command that waits, and never ends. Before you start a job again, look at the log: the first one can still run.
 
 ## Commands
 
@@ -45,7 +58,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 - `sh tools/skill.sh`: copies the skill of the pinned Blood into `.claude/skills/blood`. Run it with each [new version of Blood](#a-new-version-of-blood). Do not edit the copy.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures and those of the examples that you changed, and pushes when all is good.
-  A second one on the same computer waits for the first. `sh tools/push.sh part` only compiles, for [several agents at once](#several-agents-at-once).
+  A second one on the same computer waits for the first. `sh tools/push.sh part` tries only what you changed, for [several agents at once](#several-agents-at-once).
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.

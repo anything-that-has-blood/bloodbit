@@ -27,19 +27,31 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
 
 1. **Say what it is** in `AGENTS.md` of the game: what the player does, how one wins and loses, 2D or 3D, for which systems. The next agent begins there.
 2. **Let the developer decide the art**: their own, found, generated or from code, for pictures, models and sounds. [Ask it once](art.md#agents-ask-first), write the answer into `AGENTS.md`, and use plain shapes until then.
-3. **Ask before you build**: `tools/bit how WORDS`, for each part of the game, in your own words (`how enemy follows the player`, `how inventory`). It finds the ready part, its page and an example that has it.
+3. **Agree on [the look before the rules](#the-look-before-the-rules).**
+4. **Ask before you build**: `tools/bit how WORDS`, for each part of the game, in your own words (`how enemy follows the player`, `how inventory`). It finds the ready part, its page and an example that has it.
    No word at all lists every task ([tasks.md](tasks.md)). Then `tools/bit api NAME` for the exact form of a call, and `tools/bit code NAME` for one function or type of the engine, an example or your game.
-4. **Smallest whole game first**: move, one danger, win, lose, start again. Look at it. Then more.
-5. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
-6. **Look at each asset and each mechanic alone**, in [the sandbox](sandbox.md): a case for the door, the stairs, the jump, the hit. Let the developer judge there: `tools/bit game.cases open`, then `tools/bit judged`.
-7. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
-8. **Done** means that all of this is true:
+5. **Smallest whole game first**: move, one danger, win, lose, start again. Look at it. Then more.
+6. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
+7. **Look at each asset and each mechanic alone**, in [the sandbox](sandbox.md): a case for the door, the stairs, the jump, the hit. Let the developer judge there: `tools/bit game.cases open`, then `tools/bit judged`.
+8. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
+9. **Done** means that all of this is true:
    - `blood test` passes, and `tools/bit game bots 1000` finds no fault. They stop after 60 s of your time, so a large game plays fewer: that is good too, and `fast bots 1000` plays more. A session plays 60 s: `bots 200 for 300` for a longer game. When chance cannot win it, a file of steps or a test wins it.
    - `tools/bit game check` has no fault, in the menu and in the middle of the game.
    - Somebody who never saw it knows from the window alone what to do, and how to start again.
    - `tools/bit assets` names no missing file, `tools/bit assets unknown` is empty, and `tools/bit judged` has nothing left to change.
    - You looked at a picture of the start, the middle, the end, and `resize 780 1688 phone`.
    - A game for the web is played on its page too, with the same steps: [the page](#play-the-page-too).
+
+## The look before the rules
+
+A look that is wrong costs the whole scene again: `siege` and `mayor` were rebuilt because the picture that the developer had in mind came late, and the first dark `temple` was thrown away.
+
+1. **Ask for two or three reference pictures**, in the same message as the questions about [the art](art.md#agents-ask-first). Suggest some yourself: games or pictures that fit the words of the developer. Keep them in the repository of the game when their licence allows it, otherwise their addresses in its `AGENTS.md`.
+2. **Build one still picture**: the real camera, the light, the ground, one figure and one thing in their final quality. Nothing moves yet.
+3. **Show it beside the reference pictures**, and name yourself what is still different. Repair that first.
+4. **Write the rules after the developer said yes to the picture.** When the developer wants no questions or is away, compare it with the reference pictures yourself, write the choice into `AGENTS.md`, and go on.
+
+A game of plain shapes on purpose, such as a test of rules, needs none of this.
 
 ## When the engine lacks something
 
@@ -110,7 +122,7 @@ The picture is `dist/browser/hit.png`, and an error of the page makes the comman
 
 From `mayor`, a city with 60 free models that took many rounds:
 
-- **Agree on the look first.** Ask for two or three pictures that the game shall look like, and put your own picture beside them after each step. Words such as "realistic" cost a round each.
+- **Put your own picture beside [the reference pictures](#the-look-before-the-rules) after each step.** Words such as "realistic" cost a round each.
 - **Look at each free model at the distance of the game** before you build on it. Many look good in a preview and lack a back wall, hold a whole street or have dark pictures. One light and one tone for all of them matter more than the detail of each.
 - **Test the largest case early**: the whole city, the farthest view, all disasters at once. Shadows, shapes for far things and shaders that come late fail only there.
 - **Play what the player does last.** The first click on a new weapon, a disaster or the end is where shaders and files are missing.

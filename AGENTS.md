@@ -30,5 +30,7 @@ Decide this first, then read the whole page of that work before you change a fil
 - **A model that must be built: offer code (the package `build`) before Blender**, see [the choice](docs/art.md#code-before-blender).
 - **Before you write Blood, read [its skill](.claude/skills/blood/SKILL.md).** For an error of the compiler or a trap, search `references/errors.md` and `references/traps.md` beside it.
 - **You bring the engine to another version of Blood: update its skill in the same commit**, with `sh tools/skill.sh`. [All steps](docs/engine.md#a-new-version-of-blood).
+- **A job of more than 30 minutes** (models on the graphics card, all pictures, a download) [runs apart from the command that waits for it](docs/engine.md#jobs-that-take-longer-than-a-call), or a time limit ends both.
+- **A game or an example for players: agree on [the look before the rules](docs/games.md#the-look-before-the-rules)**, with one still picture.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood guide` explains the language and `blood map --sig 'bloodbit.*'` lists an API.
 - Almost no comments; `///` says what a thing is for. Short, full words. "Colour", not "color".

@@ -2,17 +2,47 @@
 # Puts the commits of this checkout on `main`: takes the work of others, checks everything, and pushes only when all is good.
 # `sh tools/push.sh site` first puts the pages of the changed examples online, before the checks: see tools/site.sh.
 # It also builds the examples that the commits change, and some more when they touch what paints, and compares their pictures.
-# `sh tools/push.sh part` is for one of several agents at once: it only compiles before it pushes, and the lead runs the checks for all. See "Several agents at once" in docs/engine.md.
+# `sh tools/push.sh part` is for one of several agents at once: before it pushes it compiles, runs the tests of the changed packages, and compares the pictures of the changed examples.
+# The CI and the lead check the rest for all. See "Several agents at once" in docs/engine.md.
 # A second whole push on this computer waits for the first one: side by side they take an hour in place of minutes.
 cd "$(dirname "$0")/.."
 . tools/env.sh
 log="${TMPDIR:-/tmp}/bloodbit-check.$$"
 trap 'rm -f "$log"' EXIT
+changed() { git diff --name-only origin/main HEAD; }
+changed_in() { changed | sed -n "s#^\($1/[^/]*\)/.*#\1#p" | sort -u | while read -r folder; do [ ! -d "$folder" ] || echo "$folder"; done; }
+tell() { grep -v ": advice" "$log" | tail -40; }
+limited() { if command -v timeout > /dev/null; then timeout "$@"; else shift; "$@"; fi; }
 if [ "$1" = part ]; then
+    tried=
+    left=
     for _ in 1 2 3 4 5; do
         git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
-        blood check > "$log" 2>&1 || { grep -v ": advice" "$log" | tail -40; echo "Not pushed: it does not compile."; exit 1; }
-        git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1), the whole check is still to come"; exit 0; }
+        blood check > "$log" 2>&1 || { tell; echo "Not pushed: it does not compile."; exit 1; }
+        if [ -z "$tried" ]; then
+            tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
+            if [ -n "$tested" ]; then
+                BLOOD_TEST_TIMEOUT_MS=240000 limited 900 blood test --release $tested > "$log" 2>&1
+                case $? in
+                    0) ;;
+                    124) left="$left The tests did not end in 15 minutes: $(echo $tested)." ;;
+                    *) tell; echo "Not pushed: a test failed."; exit 1 ;;
+                esac
+            fi
+            shown=$(changed_in examples | sed 's|.*/||')
+            if [ "$(echo "$shown" | wc -l)" -gt 12 ]; then
+                left="$left More than 12 examples changed, so nobody compared their pictures: $(echo $shown)."
+            elif [ -n "$shown" ]; then
+                limited 900 sh tools/look.sh $shown > "$log" 2>&1
+                case $? in
+                    0) ;;
+                    124) left="$left The pictures were not ready in 15 minutes: $(echo $shown)." ;;
+                    *) tell; echo "Not pushed: a picture differs. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1 ;;
+                esac
+            fi
+            tried=yes
+        fi
+        git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1), the whole check is still to come"; [ -z "$left" ] || echo "Still to try:$left"; exit 0; }
     done
     echo "Not pushed: others were faster five times."
     exit 1
@@ -26,14 +56,12 @@ site="$1"
 for _ in 1 2 3 4 5; do
     git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
     if [ "$site" = site ]; then sh tools/site.sh 9>&- || echo "The pages did not go online from here. The push does it later."; site=; fi
-    sh tools/check.sh > "$log" 2>&1 9>&- || { grep -v ": advice" "$log" | tail -40; echo "Not pushed: the check failed."; exit 1; }
+    sh tools/check.sh > "$log" 2>&1 9>&- || { tell; echo "Not pushed: the check failed."; exit 1; }
     if [ -z "$painted" ]; then
-        changed=$(git diff --name-only origin/main HEAD)
-        shown=$(echo "$changed" | sed -n 's|^examples/\([^/]*\)/.*|\1|p')
-        if echo "$changed" | grep -qE '^packages/(render|stage|gpu|host|window|bloodbit|engine)/.*\.(blood|glsl|c)$'; then shown="$shown coins materials mist paint"; fi
-        shown=$(for name in $shown; do [ ! -d "examples/$name" ] || echo "$name"; done | sort -u)
+        shown=$(changed_in examples | sed 's|.*/||')
+        if changed | grep -qE '^packages/(render|stage|gpu|host|window|bloodbit|engine)/.*\.(blood|glsl|c)$'; then shown=$(printf '%s\n' $shown coins materials mist paint | sort -u); fi
         if [ -n "$shown" ]; then
-            sh tools/look.sh $shown > "$log" 2>&1 9>&- || { grep -v ": advice" "$log" | tail -40; echo "Not pushed: a picture differs. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
+            sh tools/look.sh $shown > "$log" 2>&1 9>&- || { tell; echo "Not pushed: a picture differs. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
         fi
         painted=yes
     fi
