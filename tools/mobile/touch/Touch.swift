@@ -2,7 +2,8 @@
 import XCTest
 
 final class Touch: XCTestCase {
-    let game = XCUIApplication(bundleIdentifier: "org.bloodbit.coins")
+    var game = XCUIApplication(bundleIdentifier: "org.bloodbit.coins")
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     /// A place in the points of the window.
     func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -17,6 +18,12 @@ final class Touch: XCTestCase {
         let size = game.frame.size
         at(size.width / 2 + right, size.height / 2 + down).tap()
         sleep(1)
+    }
+
+    /// Panels at the bottom stand on the line of the phone.
+    func tapBelow(_ up: CGFloat) {
+        let size = game.frame.size
+        at(size.width / 2, size.height - notch - up).tap()
     }
 
     /// `away`: the game sleeps. Xcode says on a slow computer half a minute late that a game sleeps or wakes, so only the picture and the sound tell it.
@@ -58,5 +65,87 @@ final class Touch: XCTestCase {
         game.launch()
         sleep(6)
         try keep("touch-8-again")
+    }
+
+    /// A game that ends while it is awake asks for a report at its next start, and one that ends in its sleep does not. `run.sh` is the server.
+    func testCrashReport() throws {
+        game.launchEnvironment["BLOODBIT_REPORTS"] = "http://localhost:8734/"
+        game.launch()
+        sleep(6)
+        let size = game.frame.size
+        let stick = at(86, size.height - notch - 114)
+        stick.press(forDuration: 0.1, thenDragTo: stick.withOffset(CGVector(dx: 60, dy: 0)), withVelocity: .fast, thenHoldForDuration: 1)
+        game.terminate()
+        game.launch()
+        sleep(6)
+        try keep("report-1-asked")
+        tapMenu(0, 63)
+        sleep(3)
+        try keep("report-2-sent")
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        game.terminate()
+        game.launch()
+        sleep(6)
+        try keep("report-3-slept")
+        game.terminate()
+    }
+
+    /// The field of paint opens the keyboard, which does not cover it, and the title takes the word.
+    func testKeyboard() throws {
+        game = XCUIApplication(bundleIdentifier: "org.bloodbit.paint")
+        game.launch()
+        sleep(6)
+        tapBelow(227)
+        let keyboard = game.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "the field opens no keyboard")
+        let lesson = keyboard.buttons["Continue"]
+        if lesson.waitForExistence(timeout: 2) { lesson.tap() }
+        for letter in ["m", "o", "o", "n"] { keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", letter)).firstMatch.tap() }
+        sleep(1)
+        try keep("keyboard-1-typed")
+        keyboard.buttons.matching(NSPredicate(format: "label ==[c] 'return' OR label ==[c] 'done'")).firstMatch.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "the keyboard stays")
+        sleep(1)
+        try keep("keyboard-2-closed")
+        game.terminate()
+    }
+
+    /// The share sheet, a page, a reminder and the window for a review.
+    func testPocket() throws {
+        game = XCUIApplication(bundleIdentifier: "org.bloodbit.pocket")
+        game.launch()
+        sleep(6)
+        tapBelow(87)
+        let sheet = game.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15), "no share sheet")
+        sleep(1)
+        try keep("pocket-1-shared")
+        let close = game.buttons.matching(NSPredicate(format: "label ==[c] 'close'")).firstMatch
+        if close.exists { close.tap() } else { at(game.frame.width / 2, notch + 20).tap() }
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "the share sheet stays")
+        tapBelow(48)
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 20), "no page opens")
+        sleep(3)
+        try keep("pocket-2-page", away: true)
+        game.activate()
+        sleep(3)
+        for _ in 0..<10 { tapBelow(126) }
+        let allow = system.buttons["Allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 15), "nobody asks for the right to remind")
+        allow.tap()
+        // The chest rests a minute, but only while the player sees it.
+        sleep(50)
+        try keep("pocket-3-empty")
+        XCUIDevice.shared.press(.home)
+        let reminder = system.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The chest is full'")).firstMatch
+        XCTAssertTrue(reminder.waitForExistence(timeout: 30), "no reminder comes")
+        try keep("pocket-4-reminded", away: true)
+        game.activate()
+        sleep(20)
+        for _ in 0..<10 { tapBelow(126) }
+        sleep(4)
+        try keep("pocket-5-review")
     }
 }

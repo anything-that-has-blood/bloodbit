@@ -1,4 +1,4 @@
-# Plays coins with fingers in a booted simulator where it is installed: `sh tools/mobile/touch/run.sh DEVICE PICTURES`.
+# Plays coins, paint and pocket with fingers in a booted simulator where they are installed: `sh tools/mobile/touch/run.sh DEVICE PICTURES`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bloodbit=$(cd "$here/../../.." && pwd)
@@ -13,9 +13,31 @@ fi
 cp "$here/project.yml" "$here/Touch.swift" .
 xcodegen/bin/xcodegen generate --quiet
 status=0
+xcodebuild build-for-testing -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build >"$pictures/build.txt" 2>&1 || { tail -20 "$pictures/build.txt"; exit 1; }
+# Plays the tests with these names and keeps what Xcode says in the file.
+play() {
+    said=$pictures/$1.txt
+    shift
+    TEST_RUNNER_PICTURES="$pictures" xcodebuild test-without-building -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build "$@" >"$said" 2>&1 || status=1
+    grep -E 'error:|t = .*(Failure|Assertion)|Unable to|TEST FAILED' "$said" | sort -u | head -20 || true
+}
+# A server for one report: it answers when the report is there.
+report=$pictures/report.txt
+rm -f answer
+mkfifo answer
+: >"$report"
+nc -l 8734 <answer >"$report" &
+server=$!
+(
+    exec 3>answer
+    while ! grep -q '^0 saves ' "$report"; do kill -0 "$server" 2>/dev/null || exit 0; sleep 1; done
+    sleep 1
+    printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' >&3
+) &
+play others -only-testing:Touch/Touch/testCrashReport -only-testing:Touch/Touch/testKeyboard -only-testing:Touch/Touch/testPocket
+kill "$server" 2>/dev/null || true
 began=$(date "+%Y-%m-%d %H:%M:%S")
-TEST_RUNNER_PICTURES="$pictures" xcodebuild test -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build >"$pictures/touch.txt" 2>&1 || status=1
-[ "$status" = 0 ] || grep -E 'error:|t = .*(Failure|Assertion)|Unable to|TEST FAILED' "$pictures/touch.txt" | sort -u | head -20
+play touch -only-testing:Touch/Touch/testFingersSleepAndSaves
 expect() {
     found=$(swift "$here/words.swift" "$pictures/$1.png") || found=
     echo "$1: $found"
@@ -32,6 +54,20 @@ expect touch-5-paused 'Settings'
 expect touch-6-settings 'Language'
 expect touch-7-german 'Sprache'
 expect touch-8-again '[0oO] ?von 12'
+grep -aE '^(bloodbit report 1|game: |version: |system: )' "$report" || true
+grep -aq '^bloodbit report 1' "$report" && grep -aq '^game: Coins' "$report" || { echo "No report came to the server"; status=1; }
+expect report-1-asked 'Send'
+expect report-2-sent 'Thank you'
+expect report-3-slept '[0oO] ?of 12'
+found=$(swift "$here/words.swift" "$pictures/report-3-slept.png") || found=
+! echo "$found" | grep -q 'Never ask' || { echo "A game that ended in its sleep asks for a report"; status=1; }
+expect keyboard-1-typed '[Mm]oon'
+expect keyboard-2-closed 'Moon'
+expect pocket-1-shared 'Copy|AirDrop|Messages|Coins in my pocket'
+expect pocket-2-page '[Bb]loodbit|github'
+expect pocket-3-empty 'full again'
+expect pocket-4-reminded 'The chest is full'
+expect pocket-5-review 'Not Now|Tap a star|[Rr]ate|Enjoying'
 # The first game sleeps once, so its loudspeaker takes sound two times. The second one only starts.
 xcrun simctl spawn "$device" log show --start "$began" --style compact --predicate 'process == "coins" AND eventMessage CONTAINS "bloodbit sound plays"' >"$pictures/sound.txt"
 heard=$(grep -oE 'coins\[[0-9]+' "$pictures/sound.txt" | uniq -c | awk '{ printf "%s ", $1 }')
