@@ -300,16 +300,16 @@ that here.
 
 The ordinary renderer can add one bounce from visible walls to the sky and environment light. The separate path tracer already follows light between walls. Use it as a reference for steps 4 to 7.
 
-4. **Light from walls** (global illumination, [#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
+4. **Light from walls** (global illumination, [#162](https://github.com/anything-that-has-blood/bloodbit/issues/162)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - `Scene.indirect` covers visible walls. Next, keep the colour when the wall leaves the picture.
+   - `Scene.indirect` covers visible walls on all systems, and with ray queries `scene.irradiance_cache` keeps the colour when the wall leaves the picture. Next: the same without ray queries.
    - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: turn away from the coloured wall in the same room and compare with the path tracer.
    - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
-5. **Ray queries for moving objects and raster shadows** ([#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)).
+5. **Ray queries for moving objects and raster shadows** ([#163](https://github.com/anything-that-has-blood/bloodbit/issues/163)).
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
-   - The card moves the triangles of models with bones by itself. Still open are ray shadows in the raster renderer, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
-   - Small step: the sun shadow of the `lights` example by rays, beside the shadow map.
+   - The card moves the triangles of models with bones by itself. The sun has ray shadows in the raster renderer (`scene.hybrid`). Still open are those of lamps, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
+   - Small step: one lamp of the `lights` example by rays, beside its shadow map.
 6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)), also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
@@ -318,9 +318,9 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The CPU example uses initial weighted sampling from [ReSTIR](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) and spatial filtering inspired by [SVGF](https://research.nvidia.com/labs/rtr/publication/schied2017spatiotemporal/). The GPU path reprojects lamp choices and diffuse light and rejects history by surface depth and normal. Still open are sharing reservoirs between neighbours, off-screen visibility for the raster path and specular light reuse. The path tracer also follows each thing and the camera, and its filter is as wide as the noise that is left; mirrors and glass keep few pictures, so they have noise while something moves.
    - References for the GPU passes include [web-gi’s temporal resampling](https://github.com/nemolize/web-gi/blob/HEAD/src/gi/shaders/restir-di.wgsl) and [WebGPU temporal denoisers](https://pmndrs.github.io/denoiser/docs/guides/realtime-denoisers).
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
-8. **Path tracing for moving games**: the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
+8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
-   - Models play their clips in it. Still open are fog, shaders of a game, area lights, and the way of what a mirror shows, for less noise in it.
+   - Models play their clips in it. Still open are shaders of a game, and the way of what a mirror shows, for less noise in it.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
