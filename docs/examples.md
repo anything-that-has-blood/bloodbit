@@ -142,6 +142,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[tram](https://anything-that-has-blood.github.io/bloodbit/tram/)**: passengers of a tram that brakes sway, take a step, grab a pole or fall down ([code](../examples/tram/tram.blood))
 - **[toys](https://anything-that-has-blood.github.io/bloodbit/toys/)**: physics in two dimensions, to pull and blow up ([code](../examples/toys/toys.blood))
 - **[tree](https://anything-that-has-blood.github.io/bloodbit/tree/)**: nodes that carry nodes ([code](../examples/tree/tree.blood))
+- **[moonlet](https://anything-that-has-blood.github.io/bloodbit/moonlet/)**: a knight walks once round a small planet, and grass, cape, flags, smoke and dry bushes show the same gust ([code](../examples/moonlet/moonlet.blood))
 - **[tweens](https://anything-that-has-blood.github.io/bloodbit/tweens/)**: smooth changes of place, turn, size and colour ([code](../examples/tweens/tweens.blood))
 - **[balsa](https://anything-that-has-blood.github.io/bloodbit/balsa/)**: a town of card on a table: lay roads, cables and pipes, shape the land, colour it for homes, shops and work, and people come; click a building, and it says why it grows or stands empty ([code](../examples/balsa/balsa.blood))
 - **[valley](https://anything-that-has-blood.github.io/bloodbit/valley/)**: a land of 512 x 128 x 512 voxels to dig in ([code](../examples/valley/valley.blood))

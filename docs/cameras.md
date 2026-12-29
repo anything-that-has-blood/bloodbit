@@ -51,6 +51,7 @@ me.view.avoid(mut app, me.space)
 - `behind` goes behind the target: 4 is quick, 0 leaves the turn to the game or to the player (`view.look(across, up)`). `heading` is for targets that also walk backwards.
 - `avoid` brings it before a wall of a `bump.Space` at once, and softly back.
 - `view.frame(mut app, [red, blue])` in place of `update` holds two or more players in one picture, between `nearest` and `farthest`.
+- `up` is where up is for it, on a small planet that of the walker, and `view.over_ground(app.input.way())` is the way in the world for the keys, see [bump.md](bump.md#gravity-of-a-place).
 - `view.jump()` after a target was moved far away.
 
 `app.scene.look_through(camera, 0.8)` changes to another camera in 0.8 seconds, also while both move. `app.scene.shake(camera, 0.6)` shakes one, and it ends by itself. A setting for players who get

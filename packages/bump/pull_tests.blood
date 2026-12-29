@@ -1,0 +1,84 @@
+namespace bump
+
+fn a_planet(radius: f32) -> Space {
+    let space = Space { gravity: geo.Vec3.ZERO, pulls: [Pull.Point { at: geo.Place.ZERO, hard: 9.81, reach: 200.0 }] }
+    space.add(.Ball { radius }, geo.Place.ZERO)
+    space
+}
+
+test "a walker goes once round a ball of 50 metres and stands upright everywhere" {
+    let space = a_planet(50.0)
+    let walker = Walker { at: geo.place(0.0, 50.5, 0.0) }
+    for _ in 0..60 { walker.walk(space, geo.Vec3.ZERO, TICK) }
+    assert walker.stands()
+    let ahead = geo.Vec3.FORWARD
+    let (gone, below) = (0.0f32, false)
+    for _ in 0..6000 {
+        let before = walker.at
+        ahead = walker.level(ahead).normalized()
+        walker.walk(space, ahead.scale(6.0), TICK)
+        gone += walker.at.distance_to(before)
+        assert walker.stands() && walker.up.dot(walker.at.vec3().normalized()) > 0.9999
+        assert std.f32.abs(walker.at.vec3().length() - 50.0) < 0.05
+        if walker.at.y < -49.9 { below = true }
+        if below && walker.at.distance_to(geo.place(0.0, 50.0, 0.0)) < 0.2 { break }
+    }
+    assert below && std.f32.abs(gone - geo.TAU * 50.0) < 1.0 && std.f64.abs(walker.at.x) < 0.1
+    walker.jump(1.5)
+    let high: f32 = 0.0
+    for _ in 0..90 { walker.walk(space, geo.Vec3.ZERO, TICK); high = std.f32.max(high, walker.at.vec3().length() - 50.0) }
+    assert walker.stands() && high > 1.35 && high < 1.55
+}
+
+test "steps and walls are the same on a wall as on the floor" {
+    let turn = geo.Quat.turned(geo.Vec3.BACK, -geo.PI * 0.5)
+    let ends: Vec<geo.Vec3> = []
+    for tilted in [false, true] {
+        let by = if tilted { turn } else { geo.Quat.IDENTITY }
+        let space = Space { pulls: if tilted { [Pull.Area { room: geo.Room { at: geo.place(-50.0, -50.0, -50.0), size: geo.vec3(100.0, 100.0, 100.0) }, way: turn.apply(geo.vec3(0.0, -9.81, 0.0)) }] } else { [] } }
+        let put = [(geo.vec3(0.0, -0.5, 0.0), geo.vec3(40.0, 1.0, 20.0)), (geo.vec3(3.0, 0.15, 0.0), geo.vec3(2.0, 0.3, 4.0)), (geo.vec3(8.0, 1.0, 0.0), geo.vec3(1.0, 2.0, 20.0))]
+        for (at, size) in put { space.add(Shape.Box { size }, by.apply(at).place(), turn: by) }
+        let walker = Walker { at: by.apply(geo.vec3(0.0, 0.3, 0.0)).place(), up: by.apply(geo.Vec3.UP) }
+        for i in 0..240 {
+            walker.walk(space, by.apply(geo.vec3(3.0, 0.0, if i < 120 { 0.0 } else { 1.0 })), TICK)
+            if i % 40 == 39 { ends.push(by.inverse().apply(walker.at.vec3())) }
+        }
+        assert walker.stands()
+    }
+    for i in 0u64..6 { assert ends[i].distance_to(ends[i + 6]) < 0.02 }
+    assert ends[1].y > 0.29 && ends[5].x < 7.3
+}
+
+test "bodies fall to a small planet, each room pulls its own way, and all else keeps its gravity" {
+    let space = a_planet(10.0)
+    space.gravity = geo.vec3(0.0, -9.81, 0.0)
+    space.pulls.push(.Area { room: geo.Room { at: geo.place(300.0, 0.0, 0.0), size: geo.vec3(10.0, 10.0, 10.0) }, way: geo.vec3(5.0, 0.0, 0.0) })
+    space.pulls.push(.Area { room: geo.Room { at: geo.place(305.0, 0.0, 0.0), size: geo.vec3(5.0, 10.0, 10.0) }, way: geo.Vec3.ZERO })
+    let around = [space.add(.Box { size: geo.vec3(1.0, 1.0, 1.0) }, way.scale(13.0).place(), heavy: 5.0) for way in [geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.LEFT, geo.Vec3.BACK]]
+    let far = space.add(.Ball { radius: 0.2 }, geo.place(250.0, 0.0, 0.0), heavy: 1.0)
+    let side = space.add(.Ball { radius: 0.2 }, geo.place(301.0, 5.0, 5.0), heavy: 1.0)
+    let floats = space.add(.Ball { radius: 0.2 }, geo.place(307.0, 5.0, 5.0), heavy: 1.0)
+    for _ in 0..60 { space.step(TICK) }
+    assert std.f32.abs(space.speed(far).y + 9.81) < 0.01 && std.f32.abs(space.speed(side).x - 5.0) < 0.01 && space.speed(floats) == geo.Vec3.ZERO
+    for _ in 0..240 { space.step(TICK) }
+    for body in around { assert std.f32.abs(space.at(body).vec3().length() - 10.5) < 0.05 && space.speed(body).length() < 0.1 }
+    assert space.pull_at(geo.place(0.0, 20.0, 0.0)).distance_to(geo.vec3(0.0, -9.81, 0.0)) < 0.001
+}
+
+test "gravity of places gives the same numbers in crews and after a save" {
+    provide { std.tasks.PoolTasks } {
+        let (one, crews) = (a_planet(6.0), a_planet(6.0))
+        let chance = geo.Chance.new(5)
+        for _ in 0..90 {
+            let (turn, at) = (any_turn(mut chance), any_turn(mut chance).apply(geo.vec3(0.0, 8.0 + chance.single() * 5.0, 0.0)))
+            one.add(.Box { size: geo.vec3(0.5, 0.6, 0.7) }, at.place(), turn: turn, heavy: 3.0)
+            crews.add(.Box { size: geo.vec3(0.5, 0.6, 0.7) }, at.place(), turn: turn, heavy: 3.0)
+        }
+        for i in 0..200 {
+            one.step(TICK)
+            crews.step_in_crews(TICK, crews.awake(), 3)
+            assert one.trace() == crews.trace()
+            if i == 60 { let (same, faults) = from_paper(papers.text_of(crews)); assert faults == []; crews = move same }
+        }
+    }
+}

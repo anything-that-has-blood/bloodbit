@@ -25,6 +25,8 @@ namespace bloodbit
     pub pull: geo.Vec3 = geo.Vec3.ZERO
     /// How much the air holds them back.
     pub drag: f32 = 0.0
+    /// How much of `scene.wind` they take on, from 0 to 1, as soon as their `drag` lets them; without a drag, that is 2 for them.
+    pub wind: f32 = 0.0
     /// The size in metres at the start and at the end.
     pub size: f32 = 0.1
     pub size_end: f32 = 0.1
@@ -69,15 +71,17 @@ namespace bloodbit
 @derive(papers.Kept) struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], later: Vec<Later> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false, base: geo.Place = geo.Place.ZERO }
 
 const BORN: u64 = 2
+/// After so many metres the clouds have the same shapes.
+const CLOUDS_AGAIN: f32 = 192000.0
 const LIFE: u64 = 6
 
-fn particle_text(add: bool, soft: bool) -> str {
+fn particle_text(add: bool, soft: bool, windy: bool) -> str {
     let modes = if add { ", blend_add" } else { "" }
     let depths = if soft { "uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;\n" } else { "" }
     let softer = if soft { "    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);\n    cover *= clamp((VERTEX.z - behind.z / behind.w) / soft, 0.0, 1.0);\n" } else { "" }
     "shader_type spatial;
 render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled, skip_vertex_transform$modes;
-${PATH_TEXT}uniform vec4 sheet;
+${path_text(windy)}uniform vec4 sheet;
 uniform float stretch;
 uniform float energy;
 uniform float soft;
@@ -122,9 +126,9 @@ ${softer}    ALBEDO = paint.rgb * energy;
 }
 
 /// Shapes in the place of pictures. In the air they tumble round the axis across their way; where they lie, they turn flat to the ground.
-const CHIPS: str = "shader_type spatial;
+fn chips_text(windy: bool) -> str { "shader_type spatial;
 render_mode skip_vertex_transform;
-${PATH_TEXT}uniform float roughness;
+${path_text(windy)}uniform float roughness;
 void vertex() {
     vec3 speed = MODEL_MATRIX[0].xyz;
     vec3 sizes = MODEL_MATRIX[1].xyz;
@@ -152,14 +156,14 @@ void fragment() {
     ALBEDO = COLOR.rgb;
     ROUGHNESS = roughness;
 }
-"
+" }
 
 fn Particles.skin(how: Particles, version: u32) -> Skin {
     let pictures: Vec<(str, Texture)> = []
     if how.picture != Texture.NONE { pictures.push(("picture", how.picture)) }
     let numbers: Vec<(str, Vec<f32>)> = [
         ("pull", [how.pull.x, how.pull.y, how.pull.z])
-        ("drag", [how.drag])
+        ("drag", [how.slows()])
         ("force_at", how.force.numbers(geo.Place.ZERO))
         ("force_too_at", how.force_too.numbers(geo.Place.ZERO))
         ("forces", [how.force.pull, how.force.turn, how.force_too.pull, how.force_too.turn])
@@ -172,9 +176,11 @@ fn Particles.skin(how: Particles, version: u32) -> Skin {
     if how.shape != Geometry.NONE {
         numbers.truncate(6)
         numbers.push(("roughness", [0.8]))
-        return Skin { text: CHIPS.clone(), numbers: move numbers, version }
+        if how.wind > 0.0 { numbers.push(("taken", [how.wind])) }
+        return Skin { text: chips_text(how.wind > 0.0), numbers: move numbers, version }
     }
-    Skin { text: particle_text(how.add, how.soft > 0.0), numbers: move numbers, pictures: move pictures, version }
+    if how.wind > 0.0 { numbers.push(("taken", [how.wind])) }
+    Skin { text: particle_text(how.add, how.soft > 0.0, how.wind > 0.0), numbers: move numbers, pictures: move pictures, version }
 }
 
 fn Force.numbers(force: Force, middle: geo.Place) -> Vec<f32> { let at = force.at.sub(middle); [at.x, at.y, at.z, force.reach] }
@@ -235,10 +241,10 @@ fn Cloud.luck(mut me: Cloud) -> f32 {
 fn Cloud.differs(mut me: Cloud) -> f32 { 1.0 + (me.luck() * 2.0 - 1.0) * me.how.differ }
 
 /// How far one gets from its node at most.
-fn Particles.far(how: Particles) -> f32 {
+fn Particles.far(how: Particles, windy: f32) -> f32 {
     let (life, fast) = (how.life * (1.0 + how.differ), how.speed * (1.0 + how.differ))
     let pull = how.pull.length() + std.f32.abs(how.force.pull) + std.f32.abs(how.force.turn) + std.f32.abs(how.force_too.pull) + std.f32.abs(how.force_too.turn)
-    fast * life + pull * life * life * 0.5
+    (fast + windy * how.wind) * life + pull * life * life * 0.5
 }
 
 fn Scene.grounds_of(mut me: Scene, at: u64, place: geo.Where) -> Vec<Floor> {
@@ -246,7 +252,7 @@ fn Scene.grounds_of(mut me: Scene, at: u64, place: geo.Where) -> Vec<Floor> {
     let how = me.sprays[at].how
     if how.meets == .Through { return [] }
     let base = me.sprays[at].base
-    me.grounds(geo.Aabb { at: how.area.neg(), size: how.area.scale(2.0) }.moved(place.from_place(base)).grow(how.far()), base)
+    me.grounds(geo.Aabb { at: how.area.neg(), size: how.area.scale(2.0) }.moved(place.from_place(base)).grow(how.far(me.windiest())), base)
 }
 
 /// The numbers of the particles count from a place near this one.
@@ -273,8 +279,8 @@ fn move_rows(mut numbers: Vec<f32>, way: geo.Vec3) {
 fn Scene.born(mut me: Scene, at: u64, place: geo.Where, time: f32, grounds: Vec<Floor>) {
     let how = me.sprays[at].how
     let first = me.sprays[at].first_leg(place.from_place(me.sprays[at].base), time)
-    let (legs, end) = if how.meets == .Through { (Vec.filled(1, first), Later { time: time + first.life, at: first.base.add(if how.then == Node.NONE { first.from_ } else { how.flies(first, first.life).0 }), up: geo.Vec3.UP }) } else { me.way_of(how, first, grounds) }
-    me.sprays[at].write(first, legs, me.time)
+    let (legs, end) = if how.meets == .Through { (Vec.filled(1, first), Later { time: time + first.life, at: first.base.add(if how.then == Node.NONE { first.from_ } else { me.flies(how, first, first.life).0 }), up: geo.Vec3.UP }) } else { me.way_of(how, first, grounds) }
+    me.sprays[at].write(first, legs, me.time, if how.wind > 0.0 { me.windiest() * how.wind } else { 0.0 })
     if how.then != Node.NONE { me.sprays[at].later.push(end) }
 }
 
@@ -291,7 +297,7 @@ fn Cloud.first_leg(mut me: Cloud, place: geo.Transform, time: f32) -> Leg {
 }
 
 /// Writes the legs of one particle. Its size and its colours change over its whole life, so each leg gets its part of them.
-fn Cloud.write(mut me: Cloud, first: Leg, legs: Vec<Leg>, now: f32) {
+fn Cloud.write(mut me: Cloud, first: Leg, legs: Vec<Leg>, now: f32, windy: f32) {
     let how = me.how
     let size = me.differs()
     let spin = how.spin * (me.luck() * 2.0 - 1.0)
@@ -313,7 +319,7 @@ fn Cloud.write(mut me: Cloud, first: Leg, legs: Vec<Leg>, now: f32) {
     me.version += 1
     // Nobody is outside of what the longest way reaches.
     let pull = how.pull.length() + std.f32.abs(how.force.pull) + std.f32.abs(how.force.turn) + std.f32.abs(how.force_too.pull) + std.f32.abs(how.force_too.turn)
-    let fast = first.speed.length()
+    let fast = first.speed.length() + windy
     let reach = fast * first.life + pull * first.life * first.life * 0.5 + std.f32.max(how.size, how.size_end) * size * (1.0 + how.stretch * (fast + pull * first.life))
     let room = vec3(reach, reach, reach)
     if first.age > me.last { me.low = geo.Vec3.INF; me.high = geo.Vec3.LOWEST }
@@ -335,6 +341,11 @@ fn Cloud.write_row(mut me: Cloud, row: [f32; 20], now: f32) {
 /// Lets new ones be born. The main loop does this before each turn of the game.
 fn Scene.advance_particles(mut me: Scene, seconds: f32) {
     me.time += seconds
+    me.wind.step(seconds)
+    if me.clouds is .Some(clouds) { if clouds.drifts != 0.0 {
+        let way = clouds.moved.add(me.wind.way.with_y(0.0).scale(clouds.drifts * seconds))
+        me.clouds = .Some(Clouds { moved: geo.vec3(geo.wrap(way.x, CLOUDS_AGAIN), way.y, geo.wrap(way.z, CLOUDS_AGAIN)), ..clouds })
+    } }
     for at in 0..me.sprays.len() {
         let node = me.sprays[at].node
         if !me.sprays[at].alive || !me.shown(node) { continue }

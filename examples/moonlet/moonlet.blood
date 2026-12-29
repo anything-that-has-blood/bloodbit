@@ -1,0 +1,205 @@
+/// A knight walks round a planet of 100 metres and stands upright everywhere on it. W, A, S, D walk, Shift runs, Space jumps, the mouse turns the view, G holds the wind back.
+/// Nobody touches the keys: the knight goes once round it.
+/// Shows: Wind and gravity that depend on the place. One line gives the scene a wind with gusts. Grass, a cape, a flag, smoke and rolling bushes feel the same gust at the same place, and all of them fall to the middle of the planet.
+namespace moonlet
+
+const RADIUS: f32 = 50.0
+const WEIGHT: f32 = 9.81
+/// The wind goes round this line, and so does the knight, against it.
+const AXIS: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+const BLOWS: f32 = 7.0
+const HIDDEN: [str; 6] = ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "1H_Sword"]
+
+/// The top of each blade goes with the wind at its foot.
+const GRASS: str = "shader_type spatial;
+render_mode world_vertex_coords, cull_disabled;
+${bloodbit.WIND}void vertex() {
+    vec3 foot = MODEL_MATRIX[3].xyz;
+    vec3 up = normalize(MODEL_MATRIX[1].xyz);
+    float high = dot(VERTEX - foot, up);
+    vec3 air = wind_at(foot, 0.0);
+    vec3 lean = (air - up * dot(air, up)) * high * (0.11 + 0.02 * sin(TIME * 9.0 + foot.x * 7.0 + foot.z * 5.0));
+    VERTEX = foot + normalize(VERTEX - foot + lean + up * 0.0001) * length(VERTEX - foot);
+    NORMAL = up;
+}
+void fragment() { ALBEDO = COLOR.rgb; ROUGHNESS = 1.0; }
+"
+
+struct Loose { body: bump.Body, node: bloodbit.Node }
+
+struct Moonlet {
+    space: bump.Space = bump.Space { gravity: geo.Vec3 {}, pulls: [bump.Pull.Point { at: .{}, hard: WEIGHT, reach: 200.0 }] }
+    walker: bump.Walker = bump.Walker { at: .{ y: 50.0 }, height: 1.3, radius: 0.28, step: 0.3 }
+    view: bloodbit.Follow = bloodbit.Follow { distance: 6.5, lift: 0.22, turn: 0.5, above: .{ y: 1.1 }, soft: 0.1 }
+    knight: bloodbit.Node
+    loose: Vec<Loose> = []
+    /// Where the flags fly, for the tests.
+    flags: Vec<geo.Place> = []
+    /// The light goes round the planet with the knight.
+    day: bloodbit.Node = bloodbit.Node.NONE
+    alone: bool = true
+    calm: f32 = 0.0
+    strong: f32 = BLOWS
+    /// How far round it went, in radians.
+    gone: f32 = 0.0
+    says: Option<bloodbit.Control> = Option.None
+}
+
+/// A place on the planet, so many metres along the way of the knight and to its side, and how something stands there.
+fn on_ground(along: f32, side: f32, turn: f32 = 0.0) -> geo.Transform {
+    let up = geo.Quat.turned(AXIS, along / RADIUS).mul(geo.Quat.turned(geo.Vec3.RIGHT, side / RADIUS))
+    let stands = up.mul(geo.Quat.turned(geo.Vec3.UP, turn))
+    geo.Transform { basis: stands.basis(), origin: up.apply(geo.vec3(0.0, RADIUS, 0.0)) }
+}
+
+fn Moonlet.stands(me: Moonlet, mut scene: bloodbit.Scene, along: f32, side: f32, turn: f32 = 0.0) -> bloodbit.Node {
+    let place = on_ground(along, side, turn)
+    let node = scene.group(at: place.origin.place())
+    scene.set_turn(node, geo.Quat.of_basis(place.basis))
+    node
+}
+
+/// The wind goes round the planet: here is its way where the knight is.
+fn Moonlet.blow(me: Moonlet, mut scene: bloodbit.Scene) { scene.wind.way = me.walker.up.cross(AXIS).scale(me.strong * (1.0 - me.calm)) }
+
+fn Moonlet.grass(me: Moonlet, mut scene: bloodbit.Scene) {
+    let blade = stage.Mesh {}
+    for k in 0..5u32 {
+        let (turn, far) = (k.to_f32() * 2.4, k.to_f32() * 0.035)
+        let (x, z) = (bloodbit.cos(turn), bloodbit.sin(turn))
+        let foot = geo.vec3(x * far, 0.0, z * far)
+        for (across, high) in [(-0.02f32, 0.0f32), (0.02, 0.0), (0.0, 0.42 - 0.05 * k.to_f32())] { let _ = blade.corner(stage.Corner { place: foot.add(geo.vec3(z * across, high, -x * across)) }) }
+        blade.triangle(k * 3, k * 3 + 1, k * 3 + 2)
+    }
+    let chance = geo.Chance.new(4)
+    let tufts = bloodbit.Copies {}
+    for _ in 0..16000u32 {
+        let side = (chance.single() * 2.0 - 1.0) * (chance.single() * 14.0 + 1.0)
+        let place = on_ground(chance.single() * geo.TAU * RADIUS, side, chance.single() * geo.TAU)
+        let size = 0.6 + chance.single() * 0.7
+        tufts.lay(geo.Transform { basis: geo.Basis { x: place.basis.x.scale(size), y: place.basis.y.scale(size), z: place.basis.z.scale(size) }, origin: place.origin }, geo.hex(if chance.single() < 0.5 { 0x5f8a34 } else { 0x7fa143 }).to_linear())
+    }
+    let node = scene.many(scene.geometry(move blade), material: scene.shader(GRASS), shadow: false)
+    scene.set_copies(node, mut tufts)
+}
+
+/// A pole whose flag is made of particles.
+fn Moonlet.flag(mut me: Moonlet, mut scene: bloodbit.Scene, along: f32, side: f32, colour: u32) {
+    let pole = me.stands(mut scene, along, side)
+    scene.cylinder(0.05, 3.6, at: .{ y: 1.8 }, colour: 0xe8e2d4, parent: pole)
+    scene.particles(at: .{ y: 3.2 }, parent: pole, rate: 420.0, early: 1.0, life: 0.8, differ: 0.1, speed: 0.1, angle: bloodbit.PI, area: .{ x: 0.02, y: 0.32, z: 0.02 }, drag: 9.0, wind: 0.6, size: 0.24, size_end: 0.2, colour: colour, colour_end: colour, alpha: 0.9, alpha_end: 0.5)
+    me.flags.push(on_ground(along, side).apply(geo.vec3(0.0, 3.2, 0.0)).place())
+}
+
+fn Moonlet.house(mut me: Moonlet, mut scene: bloodbit.Scene, along: f32, side: f32) {
+    let house = me.stands(mut scene, along, side, 0.3)
+    let up = on_ground(along, side).basis.y
+    let walls = scene.box(3.4, 2.6, 2.8, at: .{ y: 1.1 }, colour: 0xe6d8bd, parent: house)
+    scene.cone(3.0, 1.8, at: .{ y: 3.2 }, colour: 0xa8503a, parent: house)
+    scene.box(0.4, 1.4, 0.4, at: .{ x: 1.0, y: 3.5 }, colour: 0x8a7a6a, parent: house)
+    scene.particles(at: .{ x: 1.0, y: 4.3 }, parent: house, rate: 22.0, early: 5.0, life: 4.5, speed: 0.9, pull: up.scale(1.3), drag: 1.4, wind: 0.7, size: 0.3, size_end: 1.8, colour: 0xf2efe8, colour_end: 0xd8d8dc, alpha: 0.5)
+    let _ = scene.body(walls, mut me.space)
+}
+
+fn Moonlet.tree(mut me: Moonlet, mut scene: bloodbit.Scene, along: f32, side: f32) {
+    let tree = me.stands(mut scene, along, side)
+    let trunk = scene.cylinder(0.16, 1.4, at: .{ y: 0.6 }, colour: 0x7d5a3c, parent: tree)
+    for k in 0..3 { scene.cone(1.3 - k.to_f32() * 0.32, 1.5, at: .{ y: 1.7 + k.to_f64() * 0.8 }, colour: 0x4f8a4c, parent: tree) }
+    let _ = scene.body(trunk, mut me.space)
+}
+
+/// Dry bushes and crates that lie where they fall, and roll when a gust is strong enough.
+fn Moonlet.drop(mut me: Moonlet, mut scene: bloodbit.Scene, along: f32, side: f32, bush: bool) {
+    let place = on_ground(along, side)
+    let at = place.origin.add(place.basis.y.scale(0.6)).place()
+    let node = if bush { scene.sphere(0.34, colour: 0xb89a5c, material: scene.shader(BUSH)) } else { scene.box(0.7, 0.7, 0.7, colour: 0xb98a54) }
+    me.loose.push(Loose { node, body: me.space.add(if bush { .Ball { radius: 0.34 } } else { .Box { size: geo.vec3(0.7, 0.7, 0.7) } }, at, turn: geo.Quat.of_basis(place.basis), heavy: if bush { 1.4 } else { 40.0 }) })
+}
+
+const BUSH: str = "shader_type spatial;
+render_mode cull_disabled;
+varying vec3 own;
+void vertex() { own = VERTEX * 9.0; }
+void fragment() {
+    vec3 twig = abs(sin(own * 1.7 + own.yzx * 1.1) + sin(own.zxy * 2.9));
+    if (min(twig.x, min(twig.y, twig.z)) > 0.25) discard;
+    ALBEDO = COLOR.rgb;
+    ROUGHNESS = 1.0;
+}
+"
+
+fn build(mut app: bloodbit.App) -> Moonlet {
+    app.scene.camera(angle: 45.0)
+    app.scene.sky = .Some(.{ top: 0x8fbad6, horizon: 0x8fbad6, ground: 0x8fbad6, energy: 0.75 })
+    app.scene.wind = .{ gusts: 0.7, size: 22.0 }
+    let knight = app.model("examples/moonlet/knight.model")
+    for name in HIDDEN { if app.scene.find(knight, name) is .Some(part) { app.scene.show(part, false) } }
+    let me = Moonlet { knight }
+    app.scene.add(stage.ball(RADIUS, RADIUS * 2.0, 256, 128), colour: 0x5d8238, material: app.scene.material(roughness: 1.0))
+    me.space.add(.Ball { radius: RADIUS }, geo.Place.ZERO)
+    me.day = app.scene.group()
+    app.scene.sun(at: .{ x: -3.0, y: 5.0, z: 5.0 }, parent: me.day, colour: 0xfff0d8, energy: 2.3, reach: 30.0)
+    me
+}
+
+impl bloodbit.Game for Moonlet {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Moonlet" } }
+
+    fn start(mut app: bloodbit.App) -> Moonlet {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder, .LeftStick])
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.action("calm", "Hold the wind", keys: [.G], pad: [.West])
+        let me = build(mut app)
+        me.says = .Some(app.menu.label(app.menu.panel(.TopLeft), ""))
+        me.grass(mut app.scene)
+        for (along, side, colour) in [(8.0f32, -3.0f32, 0xe2533au32), (88.0, 3.0, 0x3f7fd0), (165.0, -3.0, 0xf0b83c), (240.0, 3.0, 0x9a5ac8)] { me.flag(mut app.scene, along, side, colour) }
+        for (along, side) in [(17.0f32, -7.0f32), (150.0, 8.0), (228.0, -8.0)] { me.house(mut app.scene, along, side) }
+        let chance = geo.Chance.new(9)
+        for i in 0..26u32 { me.tree(mut app.scene, i.to_f32() * 12.0 + chance.single() * 5.0 + 5.0, (if i % 2 == 0 { 1.0 } else { -1.0 }) * (6.0 + chance.single() * 9.0)) }
+        for i in 0..14u32 { me.drop(mut app.scene, i.to_f32() * 22.0 + 7.0, (chance.single() * 2.0 - 1.0) * 3.0, i % 3 != 2) }
+        me
+    }
+
+    fn turn(mut me: Moonlet, mut app: bloodbit.App) {
+        me.calm = bloodbit.mix(me.calm, if app.input.does("calm") { 1.0 } else { 0.0 }, bloodbit.clamp(app.seconds * 2.0, 0.0, 1.0))
+        let way = app.input.way()
+        if way.length() > 0.0 { me.alone = false }
+        if app.mouse_caught() { me.view.look(-app.input.moved.x * 0.003, app.input.moved.y * 0.003) } else if app.input.clicked(.Left) { app.catch_mouse(true) }
+        if app.input.pressed(.Escape) { app.catch_mouse(false) }
+        if app.input.did("jump") { me.walker.jump(1.0) }
+        let wish = if me.alone { AXIS.cross(me.walker.up).scale(2.0) } else { me.view.over_ground(way).scale(if app.input.does("run") { 5.0 } else { 2.0 }) }
+        me.go(mut app, wish)
+        if me.says is .Some(says) {
+            let air = me.walker.level(app.scene.wind.at(me.walker.middle())).length()
+            app.menu.say(says, "${(me.gone * RADIUS).round().to_i32()} m round, wind ${air.round().to_i32()} m/s")
+        }
+    }
+}
+
+/// One turn of all that is on the planet. The knight goes along `wish`.
+fn Moonlet.go(mut me: Moonlet, mut app: bloodbit.App, wish: geo.Vec3) {
+    let before = me.walker.up
+    me.blow(mut app.scene)
+    for one in me.loose {
+        let (air, up) = (app.scene.wind.at(me.space.at(one.body)), me.space.at(one.body).vec3().normalized())
+        // Its way is right where the knight is. On the other sides of the planet only what goes along the ground counts.
+        me.space.blow_on(one.body, air.sub(up.scale(air.dot(up))), app.seconds)
+    }
+    me.walker.shove(mut me.space, wish, app.seconds)
+    me.walker.walk(me.space, wish, app.seconds)
+    me.space.step(app.seconds)
+    me.gone += before.cross(me.walker.up).dot(AXIS)
+    app.scene.set_turn(me.day, geo.Quat.between(before, me.walker.up).mul(app.scene.turn(me.day)).normalized())
+    for one in me.loose { app.scene.move_to(one.node, me.space.at(one.body)); app.scene.set_turn(one.node, me.space.turn(one.body)) }
+    app.scene.move_to(me.knight, me.walker.at)
+    let old = app.scene.turn(me.knight)
+    let ahead = if me.walker.level(wish).length() > 0.0 { old.apply(geo.Vec3.FORWARD).lerp(wish.normalized(), bloodbit.clamp(app.seconds * 9.0, 0.0, 1.0)) } else { old.apply(geo.Vec3.FORWARD) }
+    app.scene.set_turn(me.knight, me.walker.facing(ahead))
+    app.scene.stride(me.knight, me.walker.speed, ground: me.walker.stands())
+    app.scene.sway(me.knight, "Knight_Cape1", clear: [("chest", 0.2), ("hips", 0.22)], falls: me.space.pull_at(me.walker.at), air: 0.8)
+    me.view.up = me.walker.up
+    me.view.update(mut app, me.walker.at)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Moonlet>() } }

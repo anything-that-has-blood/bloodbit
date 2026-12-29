@@ -26,6 +26,8 @@ let place = space.free(shape, at)                                               
 let walker = bump.Walker { at: feet, layers: 1 }                                            // radius, height, step, steepest, gravity
 walker.walk(space, wish, app.seconds)                                                       // `wish` in metres a second
 walker.jump(1.2); walker.stands(); walker.ground; walker.middle()
+space.pulls = [.Point { at: planet, hard: 9.81, reach: 200.0 }]                             // a small planet or a room with its own gravity, see below
+space.blow(app.scene.wind, app.seconds)                                                     // the wind of the scene pushes the bodies: sky.md
 ```
 
 Bodies with weight:
@@ -80,6 +82,24 @@ me.space.step(app.seconds)
 ```
 
 `examples/tower` uses weight, joints and a motor.
+
+### Gravity of a place
+
+```blood
+me.space.pulls = [
+    .Point { at: planet, hard: 9.81, reach: 200.0 }                                   // to a point, as far as `reach` metres from it
+    .Area { room: geo.Room { at: corner, size: size }, way: geo.vec3(9.81, 0.0, 0.0) }    // the same way in a whole box; zero floats
+]
+me.space.pull_at(place)                                                               // how a thing falls there
+```
+
+- Where two meet, the last one in the list counts, and where there is none `space.gravity` does. Bodies follow it by themselves, also on all threads and after a save.
+- **A walker** turns by itself so that its feet show where it falls: `walker.up` is the way to its head. Slopes, steps, jumps and `shove` count from there. `wish` is a way in the world: `walker.level(way)` is the part of it that is level for the walker, and `walker.rise(walker.speed)` is how fast it goes up.
+- **The figure**: `scene.set_turn(hero, walker.facing(way))` lets it stand on its feet there and look along `way`. For its cape `scene.sway(hero, "Cape1", falls: space.pull_at(walker.at))`, for its hair the last value of `Hair.live`.
+- **The camera**: `view.up = walker.up` before `view.update` of a `bloodbit.Follow`. `view.over_ground(app.input.way())` is the way in the world for the keys. The picture turns over as softly as `view.soft` says and does not twist after a walk round the planet. `Walk.step` for first person does all of this by itself.
+- The numbers of a game without `pulls` stay the same to the last bit.
+- `scene.plant` and `scene.act` still know only one "down", that of y. On a planet leave `plant` out.
+- The sky, the fog and `land` are flat. A round world with a horizon comes with [#108](https://github.com/anything-that-has-blood/bloodbit/issues/108).
 
 ### Bodies with weight on all threads
 

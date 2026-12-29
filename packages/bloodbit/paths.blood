@@ -41,6 +41,26 @@ const TOO_SLOW: f32 = 0.4
 
 fn Particles.forced(how: Particles) -> bool { how.force.reach > 0.0 || how.force_too.reach > 0.0 }
 
+/// How much the air holds it back. The wind takes nothing along without that.
+fn Particles.slows(how: Particles) -> f32 { if how.wind > 0.0 && how.drag <= 0.0 { 2.0 } else { how.drag } }
+
+/// The same in the wind of the scene.
+fn Scene.flies(me: Scene, how: Particles, leg: Leg, age: f32) -> (geo.Vec3, geo.Vec3) {
+    if how.wind <= 0.0 || leg.rests { return how.flies(leg, age) }
+    let (at, speed, left) = (leg.from_, leg.speed, age)
+    let (step, slows) = (how.path_step(), how.slows())
+    let later = me.time - leg.age - age
+    for _ in 0..PATH_STEPS {
+        if left <= 0.0 { break }
+        let part = std.f32.min(step, left)
+        let air = me.wind.at(leg.base.add(at), later + left).scale(how.wind)
+        speed = air.add(speed.sub(air).add(how.pull.add(how.force.push(leg.base, at)).add(how.force_too.push(leg.base, at)).scale(part)).scale(geo.exp(-slows * part)))
+        at = at.add(speed.scale(part))
+        left -= part
+    }
+    (at, speed)
+}
+
 /// The longest that one lives, in as many steps as the card makes.
 fn Particles.path_step(how: Particles) -> f32 { std.f32.max(how.life * (1.0 + how.differ), 0.001) / PATH_STEPS.to_f32() }
 
@@ -106,11 +126,11 @@ fn touch(a: geo.Aabb, b: geo.Aabb) -> bool {
 
 /// The first shape on the way of a leg.
 fn Scene.lands(mut me: Scene, how: Particles, leg: Leg, grounds: Vec<Floor>) -> Option<Landing> {
-    let straight = !how.forced() && how.drag <= 0.001 && how.pull == geo.Vec3.ZERO
+    let straight = how.wind <= 0.0 && !how.forced() && how.drag <= 0.001 && how.pull == geo.Vec3.ZERO
     let steps: u32 = if straight { 1 } else { PATH_STEPS }
     let points: Vec<geo.Vec3> = [leg.from_]
     let room = geo.Aabb { at: leg.from_ }
-    for k in 1..steps + 1 { let at = how.flies(leg, leg.life * k.to_f32() / steps.to_f32()).0; room = room.expand(at); points.push(at) }
+    for k in 1..steps + 1 { let at = me.flies(how, leg, leg.life * k.to_f32() / steps.to_f32()).0; room = room.expand(at); points.push(at) }
     let near: Vec<u64> = []
     for i in 0..grounds.len() { if touch(grounds[i].room, room) { near.push(i) } }
     if near.is_empty() { return .None }
@@ -133,10 +153,10 @@ fn Scene.lands(mut me: Scene, how: Particles, leg: Leg, grounds: Vec<Floor>) -> 
             let side = points[k + 1].sub(line.at(far)).dot(normal)
             for _ in 0..if straight { 0u32 } else { 12 } {
                 let middle = (low + high) * 0.5
-                if how.flies(leg, middle).0.sub(line.at(far)).dot(normal) * side > 0.0 { high = middle } else { low = middle }
+                if me.flies(how, leg, middle).0.sub(line.at(far)).dot(normal) * side > 0.0 { high = middle } else { low = middle }
             }
             let age = if straight { leg.life * far / long } else { (low + high) * 0.5 }
-            return .Some(Landing { at: how.flies(leg, age).0, normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, age, speed: how.flies(leg, age).1 })
+            return .Some(Landing { at: me.flies(how, leg, age).0, normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, age, speed: me.flies(how, leg, age).1 })
         }
     }
     .None
@@ -149,7 +169,7 @@ fn Scene.way_of(mut me: Scene, how: Particles, first: Leg, grounds: Vec<Floor>) 
     for bounce in 0..MOST_BOUNCES + 1 {
         let hit = me.lands(how, leg, grounds) ?? {
             legs.push(leg)
-            return (move legs, Later { time: leg.age + leg.life, at: leg.base.add(how.flies(leg, leg.life).0), up: geo.Vec3.UP })
+            return (move legs, Later { time: leg.age + leg.life, at: leg.base.add(me.flies(how, leg, leg.life).0), up: geo.Vec3.UP })
         }
         let left = leg.life - hit.age
         legs.push(Leg { base: leg.base, from_: leg.from_, speed: leg.speed, age: leg.age, life: std.f32.max(hit.age, 0.0001) })
@@ -175,7 +195,12 @@ fn lies_along(speed: geo.Vec3, normal: geo.Vec3) -> geo.Vec3 {
 }
 
 /// The same way on the card. A row that lies has a life below 0.
-const PATH_TEXT: str = "uniform vec3 pull;
+fn path_text(windy: bool) -> str {
+    let (air, goes) = if windy { ("${WIND}uniform float taken;\n", "true") } else { ("", "force_at.w > 0.0 || force_too_at.w > 0.0") }
+    let speeds = if windy {
+        "vec3 air = wind_at(place, left) * taken;\n            speed = air + (speed - air + (pull + pushes(force_at, forces.xy, place) + pushes(force_too_at, forces.zw, place)) * part) * exp(-drag * part);"
+    } else { "speed = (speed + (pull + pushes(force_at, forces.xy, place) + pushes(force_too_at, forces.zw, place)) * part) * exp(-drag * part);" }
+    "${air}uniform vec3 pull;
 uniform float drag;
 uniform vec4 force_at;
 uniform vec4 force_too_at;
@@ -191,12 +216,12 @@ vec3 pushes(vec4 at, vec2 much, vec3 place) {
 void flies(vec3 from, float age, bool rests, inout vec3 speed, out vec3 place) {
     place = from;
     if (rests) return;
-    if (force_at.w > 0.0 || force_too_at.w > 0.0) {
+    if ($goes) {
         float left = age;
         for (int i = 0; i < 24; i++) {
             if (left <= 0.0) break;
             float part = min(path_step, left);
-            speed = (speed + (pull + pushes(force_at, forces.xy, place) + pushes(force_too_at, forces.zw, place)) * part) * exp(-drag * part);
+            $speeds
             place += speed * part;
             left -= part;
         }
@@ -208,3 +233,4 @@ void flies(vec3 from, float age, bool rests, inout vec3 speed, out vec3 place) {
     speed = speed * exp(-drag * age) + pull * held;
 }
 "
+}

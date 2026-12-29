@@ -57,7 +57,7 @@ Clouds with a body, in `scene.air` only. The camera flies into them and out agai
 
 - `cover`: how much of the sky they take, from 0 to 1. All stand between `low` and `high` over the sea: thin ones become a layer, thick ones heaps.
 - `thick` is how much light they take: 0.2 for a veil, 2 for a thunderstorm. `ragged` is how much the wind tears their edges.
-- `moved`: how far the wind has moved them. Let it grow a little in each turn. The shapes come again after 192 km.
+- `moved`: how far the wind has moved them. Let it grow a little in each turn. The shapes come again after 192 km. With `drifts: 3.0` they go by themselves, three times as fast as [the wind of the scene](#wind).
 - `steps`: how many times a ray looks into them. 0 takes 64 on a card with ray queries and 32 on all others, phones and browsers too. With fewer than 64 a ray makes up to twice as many steps, so that it does not go past a far cloud, and looks at the light less often in each. 1 is a flat layer with the same shadows: it costs least, but nobody can fly through it.
 
 **The weather of each place** is a map that the game writes. Each cell has a cover, two heights and a thickness, and between cells they go over into each other:
@@ -78,6 +78,56 @@ What they do not do:
 - Clouds make no beams in the air below them, and no rain.
 - `scene.probes` shows clouds that are up to 120 pictures old, because a probe draws the scene six times. Its clouds lie over glass.
 - A camera without perspective has none, only their shadows.
+
+## Wind
+
+One wind for the whole scene. All that asks at the same place gets the same gust.
+
+![A knight on a small planet in the wind](pictures/moonlet.png)
+
+```blood
+app.scene.wind = .{ way: geo.vec3(6.0, 0.0, 0.0), gusts: 0.5 }                        // in `start`; metres a second
+
+let air = app.scene.wind.at(place)                                                    // for all that the game moves itself
+me.space.blow(app.scene.wind, app.seconds)                                            // before `space.step`: light bodies go along
+```
+
+[`examples/moonlet`](../examples/moonlet/moonlet.blood) is a whole program. `tools/bit moonlet.cases open` has the moments to judge, with the wind to try. No true card compared the picture yet.
+
+| | |
+| --- | --- |
+| `scene.sway`, `scene.drape` | by themselves; `air` says how much, 0.4 without a word |
+| `fur.Hair.live` | by itself; `Cut.air` says how much |
+| `scene.particles(wind: 1.0, drag: 3.0)` | a part of it from 0 to 1; more `drag` takes it on sooner. Smoke, leaves, snow, a flag |
+| Plants of `land.Tiles` | by themselves, while `tiles.weather.wind` is zero |
+| Bodies of `bump` | `space.blow(wind, seconds, layers)`: wide and light ones the most. It wakes what it can move. `space.blow_on(body, air, seconds)` is the same for one body in air of your own |
+| `fur.Coat` | `coat.wind(mut app.scene, app.scene.wind.at(place).scale(0.08))` |
+| Clouds | `scene.clouds = .Some(.{ drifts: 3.0 })`: so many times as fast as the wind |
+| Aircraft, boats, arrows, sounds | the game asks `wind.at(place)`, and `bump.AIR` is the weight of a cubic metre of air |
+| A shader of the game | put `${bloodbit.WIND}` below its first line and call `wind_at(place, 0.0)` with a place of the world, as the grass of `moonlet` does |
+
+- `gusts` is how much stronger and weaker it gets, as a part of its speed. `size` is how many metres lie between two strong gusts, and they go with the wind: a flag moves first, and the next one behind it a moment later.
+- `wind.at(place, 0.5)` is the wind there half a second ago.
+- `way` may change in each turn, slowly: particles that fly already take the new way too.
+- **The same input gives the same wind**, to the last bit on each system. Gusts are no chance, and the scene moves them with its own time. Shaders have the same numbers but for a rounding.
+- A game without a wind pays nothing for it.
+
+### A rule of your own: draughts
+
+A draught is a place with a wind of its own, whole in the middle and nothing at `reach`:
+
+```blood
+app.scene.wind.draughts = [
+    bump.Draught { at: fan, reach: 5.0, way: geo.vec3(0.0, 0.0, 9.0) }                // a fan or a shaft
+    bump.Draught { at: storm, reach: 12.0, turn: 14.0, out: -4.0, way: geo.vec3(0.0, 5.0, 0.0) }    // a whirl that draws all in and up
+    bump.Draught { at: yard, reach: 8.0, open: 0.0 }                                  // no wind behind the house
+]
+```
+
+The game may move them, add to them and take them away in each turn. Shaders know the four that are nearest to the camera; all else knows all of them. `scene.particles` with a [`Force`](api.md) push only their own particles.
+
+- The wind does not know walls: put a draught with `open: 0.0` behind them. A whirl turns round the y axis, also on the side of a planet.
+- On a small planet each place has [its own gravity](bump.md#gravity-of-a-place).
 
 ## Long views
 

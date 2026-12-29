@@ -1,0 +1,132 @@
+/// One wind for all that it moves: plants, cloth, hair, particles, bodies and aircraft ask it for the same place and feel the same gust.
+namespace bump
+
+/// The wind of a world. `scene.wind = .{ way: geo.vec3(6.0, 0.0, 0.0), gusts: 0.5 }` is all that most games write.
+/// The same calls give the same wind to the last bit on each system.
+@derive(std.Default, std.Show, papers.Kept) pub struct Wind {
+    /// Where it goes to, in metres a second. A game may change it slowly in each turn.
+    pub way: geo.Vec3 = geo.Vec3.ZERO
+    /// How much stronger and weaker it gets, as a part of its speed, and half of that to its sides: 0.5 is a restless day.
+    pub gusts: f32 = 0.0
+    /// How many metres lie between two strong gusts. They go with the wind. Give it once, at the start.
+    pub size: f32 = 40.0
+    /// Places where the wind is another one: a fan, a whirl, the calm side of a house. Shaders know the first four of them.
+    pub draughts: Vec<Draught> = []
+    phases: geo.Vec4 = geo.Vec4 {}
+}
+
+/// A place with a wind of its own: whole in the middle, and nothing of it at `reach`.
+@derive(Copy, std.Show, papers.Kept) pub struct Draught {
+    pub at: geo.Place = geo.Place.ZERO
+    /// In metres.
+    pub reach: f32 = 5.0
+    /// What comes to the wind there, in metres a second.
+    pub way: geo.Vec3 = geo.Vec3.ZERO
+    /// Away from the middle; less than 0 draws all in.
+    pub out: f32 = 0.0
+    /// Round the y axis through the middle, as a whirl does.
+    pub turn: f32 = 0.0
+    /// How much of the other wind is left in the middle: 0 for a place out of the wind.
+    pub open: f32 = 1.0
+}
+
+/// The waves that make the gusts: a way of about one metre for each, and how fast it changes by itself, in radians a second.
+const WAVES: [geo.Vec3; 4] = [
+    geo.Vec3 { x: 0.9, y: 0.1, z: 0.4 }
+    geo.Vec3 { x: -0.8, y: 0.3, z: 1.4 }
+    geo.Vec3 { x: 2.3, y: -0.4, z: -1.1 }
+    geo.Vec3 { x: 1.1, y: 0.2, z: -1.3 }
+]
+const CHANGES: [f32; 4] = [0.13, 0.31, 0.57, 0.23]
+
+/// How much air weighs, in kilograms for each cubic metre.
+pub const AIR: f32 = 1.2
+
+fn Wind.wave(wind: Wind, i: u64) -> geo.Vec3 { WAVES[i].scale(geo.TAU / std.f32.max(wind.size, 0.1)) }
+/// How fast a wave goes by a place that stands still, in radians a second.
+fn Wind.pace(wind: Wind, i: u64) -> f32 { wind.wave(i).dot(wind.way) + CHANGES[i] }
+
+/// There is no wind at all, and nothing has to ask.
+pub fn Wind.calm(wind: Wind) -> bool { wind.way == geo.Vec3.ZERO && wind.draughts.is_empty() }
+
+/// Its gusts go on. The scene does this for its own wind.
+pub fn Wind.step(mut wind: Wind, seconds: f32) {
+    if wind.gusts == 0.0 || wind.way == geo.Vec3.ZERO { return }
+    let old = [wind.phases.x, wind.phases.y, wind.phases.z, wind.phases.w]
+    let now = [geo.wrap(old[i] - wind.pace(i) * seconds, geo.TAU) for i in 0u64..4]
+    wind.phases = geo.vec4(now[0], now[1], now[2], now[3])
+}
+
+/// Where in its waves a place is.
+fn Wind.phase(wind: Wind, i: u64, at: geo.Place) -> f32 {
+    let wave = wind.wave(i)
+    let far = wave.x.to_f64() * at.x + wave.y.to_f64() * at.y + wave.z.to_f64() * at.z
+    let turn = geo.TAU.to_f64()
+    (far - std.f64.floor(far / turn) * turn).to_f32() + (match i { 0 => wind.phases.x, 1 => wind.phases.y, 2 => wind.phases.z, _ => wind.phases.w })
+}
+
+/// The wind at a place, in metres a second, now or so many seconds ago: `app.scene.wind.at(place)`.
+pub fn Wind.at(wind: Wind, at: geo.Place, ago: f32 = 0.0) -> geo.Vec3 {
+    let sum = wind.way
+    if wind.gusts != 0.0 && wind.way != geo.Vec3.ZERO {
+        let waves = [geo.sin(wind.phase(i, at) + wind.pace(i) * ago) for i in 0u64..4]
+        let more = wind.gusts * (0.5 * waves[0] + 0.3 * waves[1] + 0.2 * waves[2])
+        let side = wind.gusts * 0.5 * waves[3]
+        sum = wind.way.scale(1.0 + more).add(geo.vec3(wind.way.z * side, 0.0, -wind.way.x * side))
+    }
+    for one in wind.draughts { sum = one.on(sum, at) }
+    sum
+}
+
+fn Draught.on(one: Draught, wind: geo.Vec3, at: geo.Place) -> geo.Vec3 {
+    let away = at.sub(one.at)
+    let part = away.length_squared() / std.f32.max(one.reach * one.reach, 0.0001)
+    if part >= 1.0 { return wind }
+    let much = (1.0 - part) * (1.0 - part)
+    let side = away.scale(1.0 / std.f32.max(away.length(), one.reach * 0.1))
+    let own = one.way.add(side.scale(one.out)).add(geo.vec3(side.z * one.turn, 0.0, -side.x * one.turn))
+    wind.scale(1.0 + (one.open - 1.0) * much).add(own.scale(much))
+}
+
+/// The numbers for shaders, whose places count from `middle`: the way and the gusts, where the waves are there, and one for the size.
+pub fn Wind.numbers(wind: Wind, middle: geo.Place) -> (geo.Vec4, geo.Vec4, f32) {
+    let there = [geo.wrap(wind.phase(i, middle), geo.TAU) for i in 0u64..4]
+    (geo.vec4(wind.way.x, wind.way.y, wind.way.z, wind.gusts), geo.vec4(there[0], there[1], there[2], there[3]), geo.TAU / std.f32.max(wind.size, 0.1))
+}
+
+/// The wind pushes all bodies that move, light and wide ones the most: `space.blow(app.scene.wind, app.seconds)` before each step.
+/// It wakes what it can move. `layers` are the bodies that feel it.
+pub fn Space.blow(mut space: Space, wind: Wind, seconds: f32, layers: u32 = 0xffffffff) {
+    if wind.calm() || seconds <= 0.0 { return }
+    for i in 1..space.movers.len() {
+        let mover = space.movers[i]
+        if mover.held != NOTHING && mover.light > 0.0 && space.held[mover.held.to_u64()].layer & layers != 0 { space.blow_mover(i, wind.at(mover.middle), seconds) }
+    }
+}
+
+/// The same for one body, in air that goes `air` metres a second there: for a wind that the game makes itself, and for things with an engine of their own.
+pub fn Space.blow_on(mut space: Space, body: Body, air: geo.Vec3, seconds: f32) {
+    let at = space.mover(body)
+    if at != 0 && space.movers[at].light > 0.0 { space.blow_mover(at, air, seconds) }
+}
+
+fn Space.blow_mover(mut space: Space, i: u64, air: geo.Vec3, seconds: f32) {
+    let mover = space.movers[i]
+    let way = air.sub(mover.motion.speed)
+    let fast = way.length()
+    if mover.carried || fast < 0.01 { return }
+    // Half the weight of the air that meets it, with the drag of a blunt thing, which is about one.
+    let hard = 0.5 * AIR * space.breadth(space.held[mover.held.to_u64()], way.scale(1.0 / fast)) * fast * mover.light
+    if mover.asleep { if hard * fast < 1.5 { return }; space.wake(i) }
+    space.movers[i].motion.speed = mover.motion.speed.add(way.scale(std.f32.min(hard * seconds, 1.0)))
+}
+
+/// The square metres of a body that the air meets from one side.
+fn Space.breadth(space: Space, held: Held, way: geo.Vec3) -> f32 {
+    let (size, side) = match held.shape {
+        .Ball { radius } => return geo.PI * radius * radius,
+        .Box { size } => (size, held.turn.inverse().apply(way)),
+        _ => { let (low, high) = space.room(held); (high.sub(low), way) },
+    }
+    std.f32.abs(side.x) * size.y * size.z + std.f32.abs(side.y) * size.x * size.z + std.f32.abs(side.z) * size.x * size.y
+}

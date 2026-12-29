@@ -59,7 +59,7 @@ me.tiles.height(at); me.tiles.weather = land.Weather { wind: .{ x: 6.0 }, wet: 1
   With level 3 the files have a height each 8 m. A `Ground` of the game can ask it in its own `height` and add small bumps, as `fells` does.
 - **Tiles from a package**: any type with `land.Ground` serves for the picture and for the bodies at once. `files` names what must be read first. The type goes to another thread as a clone, so keep it small.
 - **Bodies**: `carry` keeps the ground round each place that you name, also far from the camera, and takes it away behind them. It is false while a file for the ground below is not read: move nothing until then.
-- **Plants**: `land.Flora { geometry, level, sway }` is a kind, and `plants` says where they stand. Trees belong to level 2 or 3, because a level is seen only as far as its squares reach. Grass belongs to level 0 with a `reach` of its own. They bend in the wind, get wet and carry snow, as the ground does.
+- **Plants**: `land.Flora { geometry, level, sway }` is a kind, and `plants` says where they stand. Trees belong to level 2 or 3, because a level is seen only as far as its squares reach. Grass belongs to level 0 with a `reach` of its own. They bend in [the wind of the scene](sky.md#wind), or in that of `tiles.weather` when it has one, get wet and carry snow, as the ground does.
   Rain and snow that fall are [particles](drawing.md) round the camera.
 - **Houses and people**: `tiles.arrived(1)` and `tiles.left(1)` name the tiles of a level that came and went in this turn. [`records`](records.md) keeps what the player changed there.
 - `tools/bit fells "tiles size"` tells how many tiles, plants and bodies are there, and `"tiles height 2000 4096"` how high the ground is.

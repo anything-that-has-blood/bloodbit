@@ -22,53 +22,89 @@ const SKIN: f32 = 0.01
     /// The body below the feet; none in the air.
     pub ground: Body = Body.NONE
     pub slope: geo.Vec3 = geo.Vec3.UP
+    /// The way from its feet to its head. In a space with `pulls` it turns by itself, away from where it falls.
+    pub up: geo.Vec3 = geo.Vec3.UP
 }
 
 pub fn Walker.stands(me: Walker) -> bool { me.ground != Body.NONE }
 pub fn Walker.shape(me: Walker) -> Shape { Shape.Capsule { radius: me.radius, height: me.height } }
-pub fn Walker.middle(me: Walker) -> geo.Place { me.at.step(geo.vec3(0.0, me.height * 0.5, 0.0)) }
+pub fn Walker.middle(me: Walker) -> geo.Place { me.at.step(me.over(geo.Vec3.ZERO, me.height * 0.5)) }
+
+/// How fast something goes up as the walker sees it: `me.walker.rise(me.walker.speed)`.
+pub fn Walker.rise(me: Walker, way: geo.Vec3) -> f32 { if me.up == geo.Vec3.UP { way.y } else { way.dot(me.up) } }
+/// The part of a way that is level for the walker.
+pub fn Walker.level(me: Walker, way: geo.Vec3) -> geo.Vec3 { if me.up == geo.Vec3.UP { geo.vec3(way.x, 0.0, way.z) } else { way.sub(me.up.scale(way.dot(me.up))) } }
+fn Walker.over(me: Walker, level: geo.Vec3, rise: f32) -> geo.Vec3 { if me.up == geo.Vec3.UP { geo.vec3(level.x, rise, level.z) } else { level.add(me.up.scale(rise)) } }
+fn Walker.set_rise(mut me: Walker, rise: f32) { me.speed = me.over(me.level(me.speed), rise) }
+
+/// How a figure stands on its feet there and looks along `way`.
+pub fn Walker.facing(me: Walker, way: geo.Vec3) -> geo.Quat {
+    let ahead = me.level(way)
+    geo.Quat.looking(if ahead.length() < 0.0001 { me.level(if std.f32.abs(me.up.z) > 0.9 { geo.Vec3.UP } else { geo.Vec3.FORWARD }) } else { ahead }, me.up)
+}
+
+/// How fast its head turns away from where it falls, in radians a second.
+const TURNS: f32 = 7.0
+
+fn Walker.turn_up(mut me: Walker, space: Space, seconds: f32) {
+    let middle = me.middle()
+    let pull = space.pull_at(middle)
+    let hard = pull.length()
+    if hard < 0.01 { return }
+    me.up = toward(me.up, pull.scale(-1.0 / hard), TURNS * seconds)
+    me.at = middle.step(me.over(geo.Vec3.ZERO, me.height * -0.5))
+}
+
+/// From one way to another, by so many radians at most.
+fn toward(from_: geo.Vec3, to: geo.Vec3, most: f32) -> geo.Vec3 {
+    let angle = from_.angle_to(to)
+    if angle <= most { to } else { geo.Quat.IDENTITY.slerp(geo.Quat.between(from_, to), most / angle).apply(from_).normalized() }
+}
+
+fn upright(up: geo.Vec3) -> geo.Quat { if up == geo.Vec3.UP { geo.Quat.IDENTITY } else { geo.Quat.between(geo.Vec3.UP, up) } }
 
 /// Starts a jump that ends this many metres higher. Only from the ground.
 pub fn Walker.jump(mut me: Walker, high: f32) {
     if !me.stands() { return }
     me.ground = Body.NONE
-    me.speed.y = std.f32.sqrt(2.0 * me.gravity * high)
+    me.set_rise(std.f32.sqrt(2.0 * me.gravity * high))
 }
 
 /// Moves by one time step, and goes along with a ground that moves (call `Space.carry` before it and `Space.step` after it). `wish` is the speed over the ground that the player wants, in metres a second.
 pub fn Walker.walk(mut me: Walker, space: Space, wish: geo.Vec3, seconds: f32) {
     if seconds <= 0.0 { return }
-    let asked = Asked { layers: me.layers, but: me.but }
+    if !space.pulls.is_empty() { me.turn_up(space, seconds) }
+    let asked = Asked { turn: upright(me.up), layers: me.layers, but: me.but }
     let start = space.free(me.shape(), me.middle().step(space.speed_at(me.ground, me.at).scale(seconds)), asked)
-    let flat = geo.vec3(wish.x * seconds, 0.0, wish.z * seconds)
+    let flat = me.level(wish.scale(seconds))
     let stood = me.stands()
     let place = start
     if stood {
-        me.speed.y = 0.0
+        me.set_rise(0.0)
         place = me.slide(space, start, me.along_slope(flat))
-        let left = flat.flat().length() - place.sub(start).flat().length()
-        if left > flat.flat().length() * 0.01 && me.step > 0.0 { place = me.climb(space, start, flat, place) }
+        let left = flat.length() - me.level(place.sub(start)).length()
+        if left > flat.length() * 0.01 && me.step > 0.0 { place = me.climb(space, start, flat, place) }
     } else {
-        me.speed.y -= me.gravity * seconds
+        me.set_rise(me.rise(me.speed) - me.gravity * seconds)
         place = me.slide(space, start, flat)
     }
     me.settle(space, mut place, stood, seconds)
     let went = place.sub(start)
-    me.speed = geo.vec3(went.x / seconds, me.speed.y, went.z / seconds)
-    me.at = place.step(geo.vec3(0.0, me.height * -0.5, 0.0))
+    me.speed = me.over(me.level(went).over(seconds), me.rise(me.speed))
+    me.at = place.step(me.over(geo.Vec3.ZERO, me.height * -0.5))
 }
 
 fn Walker.along_slope(me: Walker, flat: geo.Vec3) -> geo.Vec3 {
-    geo.vec3(flat.x, -(flat.x * me.slope.x + flat.z * me.slope.z) / std.f32.max(me.slope.y, 0.1), flat.z)
+    me.over(flat, -flat.dot(me.slope) / std.f32.max(me.rise(me.slope), 0.1))
 }
 
-fn Walker.easy(me: Walker, normal: geo.Vec3) -> bool { normal.y >= geo.cos(me.steepest) }
+fn Walker.easy(me: Walker, normal: geo.Vec3) -> bool { me.rise(normal) >= geo.cos(me.steepest) }
 
 fn Walker.go(me: Walker, space: Space, from_: geo.Place, way: geo.Vec3) -> (geo.Place, Option<Hit>) {
     let long = way.length()
     if long < 0.00001 { return (from_, .None) }
     let line = way.over(long)
-    let met = space.sweep(me.shape(), from_, line.scale(long + SKIN), layers: me.layers, but: me.but)
+    let met = space.sweep(me.shape(), from_, line.scale(long + SKIN), turn: upright(me.up), layers: me.layers, but: me.but)
     let hit = if met is .Some(hit) { hit } else { return (from_.step(way), .None) }
     let against = std.f32.max(-line.dot(hit.normal), 0.1)
     let free = hit.distance - SKIN / against
@@ -86,7 +122,7 @@ fn Walker.slide(me: Walker, space: Space, from_: geo.Place, way: geo.Vec3) -> ge
         left = left.sub(reached.sub(place))
         place = reached
         let hit = met ?? break
-        let wall = if me.easy(hit.normal) { hit.normal } else { geo.vec3(hit.normal.x, 0.0, hit.normal.z).normalized() }
+        let wall = if me.easy(hit.normal) { hit.normal } else { me.level(hit.normal).normalized() }
         if wall == geo.Vec3.ZERO { break }
         left = left.sub(wall.scale(std.f32.min(left.dot(wall), 0.0)))
         if before is .Some(old) {
@@ -104,10 +140,10 @@ fn Walker.slide(me: Walker, space: Space, from_: geo.Place, way: geo.Vec3) -> ge
 /// Tries the same way from a step higher, and gives the better place. A lower try goes over a low step beside a block that is too high.
 fn Walker.climb(me: Walker, space: Space, start: geo.Place, flat: geo.Vec3, low: geo.Place) -> geo.Place {
     for share in [1.0f32, 0.6, 0.3] {
-        let (raised, _) = me.go(space, start, geo.vec3(0.0, me.step * share, 0.0))
+        let (raised, _) = me.go(space, start, me.over(geo.Vec3.ZERO, me.step * share))
         let over = me.slide(space, raised, flat)
         if over.sub(start).dot(flat) <= low.sub(start).dot(flat) + 0.00001 { continue }
-        let (down, met) = me.go(space, over, geo.vec3(0.0, start.sub(raised).y - SKIN, 0.0))
+        let (down, met) = me.go(space, over, me.over(geo.Vec3.ZERO, me.rise(start.sub(raised)) - SKIN))
         if met is .Some(hit) { if me.carries(space, hit, start) { return down } }
     }
     low
@@ -117,22 +153,22 @@ fn Walker.climb(me: Walker, space: Space, start: geo.Place, flat: geo.Vec3, low:
 /// A round foot on the edge of a step meets a steep normal, so the ground just behind the edge counts too.
 fn Walker.carries(me: Walker, space: Space, hit: Hit, from_: geo.Place) -> bool {
     if me.easy(hit.normal) { return true }
-    if hit.normal.y < 0.05 || hit.at.sub(from_).y + me.height * 0.5 > me.step + SKIN { return false }
-    let inward = geo.vec3(-hit.normal.x, 0.0, -hit.normal.z).normalized().scale(0.02)
-    let top = space.ray(hit.at.step(inward).step(geo.vec3(0.0, 0.05, 0.0)), geo.vec3(0.0, -0.1, 0.0), layers: me.layers, but: me.but) ?? return false
+    if me.rise(hit.normal) < 0.05 || me.rise(hit.at.sub(from_)) + me.height * 0.5 > me.step + SKIN { return false }
+    let inward = me.level(hit.normal.neg()).normalized().scale(0.02)
+    let top = space.ray(hit.at.step(inward).step(me.over(geo.Vec3.ZERO, 0.05)), me.over(geo.Vec3.ZERO, -0.1), layers: me.layers, but: me.but) ?? return false
     me.easy(top.normal)
 }
 
 /// Keeps the feet on the ground, or falls.
 fn Walker.settle(mut me: Walker, space: Space, mut place: geo.Place, stood: bool, seconds: f32) {
     me.ground = Body.NONE
-    let way = if stood { -me.step - SKIN } else { me.speed.y * seconds }
-    let (down, met) = me.go(space, place, geo.vec3(0.0, way, 0.0))
+    let way = if stood { -me.step - SKIN } else { me.rise(me.speed) * seconds }
+    let (down, met) = me.go(space, place, me.over(geo.Vec3.ZERO, way))
     let hit = if met is .Some(hit) { hit } else { if !stood { place = down }; return }
-    if way > 0.0 { place = down; me.speed.y = 0.0; return }
+    if way > 0.0 { place = down; me.set_rise(0.0); return }
     if me.carries(space, hit, down) { place = down; me.stand_on(hit); return }
     let fall = if stood { -me.gravity * seconds * seconds } else { way }
-    let rest = geo.vec3(0.0, fall - (if stood { 0.0 } else { down.sub(place).y }), 0.0)
+    let rest = me.over(geo.Vec3.ZERO, fall - (if stood { 0.0 } else { me.rise(down.sub(place)) }))
     if !stood { place = down }
     let along = rest.sub(hit.normal.scale(rest.dot(hit.normal)))
     let (slid, under) = me.go(space, place, along)
@@ -141,19 +177,19 @@ fn Walker.settle(mut me: Walker, space: Space, mut place: geo.Place, stood: bool
 }
 
 fn Walker.stand_on(mut me: Walker, hit: Hit) {
-    me.speed.y = 0.0
+    me.set_rise(0.0)
     me.ground = hit.body
-    me.slope = if me.easy(hit.normal) { hit.normal } else { geo.Vec3.UP }
+    me.slope = if me.easy(hit.normal) { hit.normal } else { me.up }
 }
 
 /// Pushes the body with weight that stands in the way, up to the speed of `wish`: call it before `walk`. The walker can also stand on such a body.
 /// `strong` is the force in newtons: 400 moves a crate of 60 kilograms over a rough floor.
 pub fn Walker.shove(me: Walker, mut space: Space, wish: geo.Vec3, seconds: f32, strong: f32 = 400.0) {
-    let flat = geo.vec3(wish.x, 0.0, wish.z)
+    let flat = me.level(wish)
     let fast = flat.length()
     if fast < 0.001 || seconds <= 0.0 { return }
     let line = flat.over(fast)
-    let hit = space.sweep(me.shape(), me.middle(), line.scale(fast * seconds + SKIN * 3.0), layers: me.layers, but: me.but) ?? return
+    let hit = space.sweep(me.shape(), me.middle(), line.scale(fast * seconds + SKIN * 3.0), turn: upright(me.up), layers: me.layers, but: me.but) ?? return
     let at = space.mover(hit.body)
     if at == 0 || hit.body == me.ground || me.easy(hit.normal) { return }
     let missing = fast - space.movers[at].motion.speed.dot(line)
