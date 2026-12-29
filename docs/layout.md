@@ -17,7 +17,7 @@ call.part(mut me.town, mut app)                                      // in `part
 
 if me.town.renew(mut app, "assets/town.toml") { ... }                // in `turn`: somebody saved one of the files
 me.town.throw(8)                                                     // the same rules with another seed
-if me.sight.of("mill_7") is .Some(shown) { app.scene.show(shown.above, false) }   // lifts the roof
+me.sight.open(mut app.scene, "mill_7", .Some(0))                     // lifts all that lies above the ground floor; `.None` closes the house again
 ```
 
 The same rules, seed and changes give the same world on each system: a test compares its number.
@@ -56,6 +56,7 @@ wide = [9, 11]                     # from, to
 deep = [8, 9.5]
 floors = [1, 2]
 rooms = ["hall", "kitchen", "bedroom", "bath"]       # the first one has the front door
+upstairs = ["landing", "bedroom", "bath"]            # the rooms on each floor above; the first one has the stairs
 sign = "BAKERY"                    # words over the door
 
 [room.kitchen]
@@ -78,8 +79,18 @@ hard = [0.4, 5.2, 0.4]             # what somebody runs into
 - `must` is what the rules have to reach. They change kinds of houses and make gaps smaller for it. What is not possible stands in `town.faults`, and `tools/bit GAME check parts` says it.
 - Each house and each thing has dice of its own, from the seed and its name. So one more chair in the hall moves nothing in the kitchen, and another colour moves no wall.
 - Plants and things outside come last, so they move no house. They leave free the way to each door, the streets, and what stands there by hand.
-- Rooms lie on the ground floor. The floors above have windows, but no rooms and no stairs.
+- With `upstairs` each floor above has these rooms, and stairs lead there from the first room of the ground floor. Without it the floors above have only windows. See [Floors and stairs](#floors-and-stairs).
 - Each door is 1.2 m wide, and each thing leaves a way to all doors of its room.
+
+## Floors and stairs
+
+![Four houses without their roofs: each has a landing, bedrooms and a bath on its first floor](pictures/borough-upstairs.png)
+
+- The stairs turn half way and have the same place on each floor. They need about 2.5 x 3 metres and a metre before them, so the first room on each floor becomes at least so large that this fits. A house in which nothing fits keeps its ground floor alone, and `town.faults` names it: make it larger, or give it fewer rooms.
+- A room on the first floor has the name `mill_1_up_bedroom`, one on the second floor `mill_1_up_2_bedroom`, and its things `mill_1_up_bedroom_bed`. So a new room below changes no name above.
+- `at` of a thing by hand has the height of its floor in the middle: `at = [1.5, 2.7, 0]` stands on the first floor of a house that is 2.7 metres `high`.
+- One sees steps, but a walker goes over a slope that lies below them (`house.ramps()`). So walkers of `bump` and maps of `ways` go up and down without a jolt.
+- `house.floor_at(y)` says on which floor somebody is, for `sight.open`, and `town.inside_of(place)` in which house.
 
 ## Changes by hand
 
@@ -144,15 +155,16 @@ It needs no window, and it ends with 1 when something is wrong:
     mill_7 at 8.1 -8.4: nobody gets in: the front door is walled up by `bricks` (examples/borough/hands/elm.toml:8)
         see it: camera 8.1 9.0 -5.4 8.1 0 -8.4
 
+It goes over the stairs too: "nobody gets up to `up_landing`: the way over the stairs is walled up by `bricks`".
 `tools/bit borough "layout survey"` asks the open game the same. The second line is a step for it: `tools/bit borough camera 8.1 9.0 -5.4 8.1 0 -8.4 look`.
 
 ## A map
 
-`tools/bit layout borough plan town.svg` draws the streets, rooms, things and names, those by hand in yellow. `town.plan()` gives the same text in a game. A house on the map that stands wrong has its name there, so it can go into a file by hand.
+`tools/bit layout borough plan town.svg` draws the streets, rooms, things and names, those by hand in yellow. With `plan town.svg 1` it has the rooms of the first floor. `town.plan()` gives the same text in a game. A house on the map that stands wrong has its name there, so it can go into a file by hand.
 
 ![The map of the borough with the names of the houses](../examples/borough/plan.svg)
 
 ## Limits
 
 - The ground is flat. Streets of a district form a grid that `wander` bends.
-- Houses are rectangles with walls of boxes. For a look of your own read `town.houses`: `rooms`, `doors`, `windows` and `things` are plain data, and `house.place(at)` gives a place of it in the world.
+- Houses are rectangles with walls of boxes, and all floors of one have the same list of rooms, each in another order. For a look of your own read `town.houses`: `rooms`, `doors`, `windows` and `things` are plain data, and `house.place(at)` gives a place of it in the world.

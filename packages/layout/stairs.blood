@@ -1,0 +1,266 @@
+/// Stairs that turn half way, and the rooms above the ground floor to which they lead.
+namespace layout
+
+const FLIGHT: f32 = 1.2
+const RAIL: f32 = 0.08
+const RAIL_HIGH: f32 = 0.9
+/// A step is so high at most, and so deep.
+const RISE: f32 = 0.19
+const GOING: f32 = 0.26
+/// How deep the place is where the stairs turn.
+const TURN: f32 = 1.2
+/// The floor before the stairs that stays free.
+const BEFORE: f32 = 0.95
+const SLAB: f32 = 0.12
+/// A room with stairs is longer than others, so a house with them is cut more freely.
+const ANY: (f32, f32) = (0.6, 1.7)
+const WOOD: u32 = 0x9a6b42
+
+/// The stairs of a house, at the same place on each floor. One comes to them and leaves them at the end to which they look: `quarter` counts their turn as the one of a thing. The way up begins at the left side or at the right one.
+@derive(Copy, std.Show) pub struct Stairs { pub at: geo.Vec2, pub quarter: u32, pub left: bool, pub steps: u32, pub long: f32 }
+
+/// Stairs for floors that are so high, still without a place.
+fn Stairs.for_(high: f32, quarter: u32, left: bool) -> Stairs {
+    let steps = std.f32.ceil(high / RISE).to_u32()
+    Stairs { at: geo.Vec2.ZERO, quarter, left, steps, long: ((steps + 1) / 2 - 1).to_f32() * GOING + TURN }
+}
+
+fn Stairs.wide() -> f32 { FLIGHT * 2.0 + RAIL }
+
+/// A piece of the stairs: from the middle to the right, and from the middle to the end at which one comes.
+fn Stairs.piece(me: Stairs, right: (f32, f32), front: (f32, f32)) -> Part {
+    let ahead = front_of(me.quarter)
+    let (one, two) = (me.at.add(side_of(ahead).scale(right.0)).add(ahead.scale(front.0)), me.at.add(side_of(ahead).scale(right.1)).add(ahead.scale(front.1)))
+    Part { low: geo.vec2(std.f32.min(one.x, two.x), std.f32.min(one.y, two.y)), high: geo.vec2(std.f32.max(one.x, two.x), std.f32.max(one.y, two.y)) }
+}
+
+fn Stairs.part(me: Stairs) -> Part { me.piece((Stairs.wide() * -0.5, Stairs.wide() * 0.5), (me.long * -0.5, me.long * 0.5)) }
+fn Stairs.before(me: Stairs) -> Part { me.piece((Stairs.wide() * -0.5, Stairs.wide() * 0.5), (me.long * 0.5, me.long * 0.5 + BEFORE)) }
+
+/// The two flights as doors of a room: things leave a way to them.
+fn Stairs.doors(me: Stairs, room: u32) -> [Door; 2] {
+    let ahead = front_of(me.quarter)
+    let (end, aside) = (me.at.add(ahead.scale(me.long * 0.5)), side_of(ahead).scale((FLIGHT + RAIL) * 0.5))
+    [Door { from_: room, to: NONE, at: end.sub(aside), along_x: me.quarter % 2 == 0 }, Door { from_: room, to: NONE, at: end.add(aside), along_x: me.quarter % 2 == 0 }]
+}
+
+/// The free floor of a room between its walls.
+fn inner(part: Part, whole: Part) -> Part {
+    Part { low: part.low.add(geo.vec2(half_wall(part.low.x, whole.low.x), half_wall(part.low.y, whole.low.y))), high: part.high.sub(geo.vec2(half_wall(part.high.x, whole.high.x), half_wall(part.high.y, whole.high.y))) }
+}
+
+/// So much of a wall lies in a room: all of an outer one, and half of one between two rooms.
+fn half_wall(at: f32, outside: f32) -> f32 { if at == outside { THICK } else { THICK * 0.5 } }
+
+/// The same part in a house that one sees in a mirror.
+fn Part.mirrored(me: Part, across: bool, deep: bool) -> Part {
+    let (x, z) = (if across { (-me.high.x, -me.low.x) } else { (me.low.x, me.high.x) }, if deep { (-me.high.y, -me.low.y) } else { (me.low.y, me.high.y) })
+    Part { low: geo.vec2(x.0, z.0), high: geo.vec2(x.1, z.1) }
+}
+
+fn Part.holds(me: Part, other: Part) -> bool { other.low.x > me.low.x - 0.001 && other.low.y > me.low.y - 0.001 && other.high.x < me.high.x + 0.001 && other.high.y < me.high.y + 0.001 }
+
+/// What is left of a floor round a hole.
+fn around(whole: Part, hole: Part) -> Vec<Part> {
+    [one for one in [
+        Part { low: whole.low, high: geo.vec2(hole.low.x, whole.high.y) }
+        Part { low: geo.vec2(hole.high.x, whole.low.y), high: whole.high }
+        Part { low: geo.vec2(hole.low.x, whole.low.y), high: geo.vec2(hole.high.x, hole.low.y) }
+        Part { low: geo.vec2(hole.low.x, hole.high.y), high: geo.vec2(hole.high.x, whole.high.y) }
+    ] if one.size().x > 0.001 && one.size().y > 0.001]
+}
+
+fn slab(part: Part, low: f32, high: f32, colour: u32) -> Block {
+    let (middle, size) = (part.low.add(part.high).scale(0.5), part.size())
+    Block { at: geo.vec3(middle.x, (low + high) * 0.5, middle.y), size: geo.vec3(size.x, high - low, size.y), colour }
+}
+
+/// Whether the stairs have their place in this room, with a way to them and to all its doors.
+fn Stairs.stands(me: Stairs, room: Part, whole: Part, doors: [Door]) -> bool {
+    let free = inner(room, whole)
+    if !free.holds(me.part()) || !free.holds(me.before()) { return false }
+    for door in doors { if overlap(way_of(door), me.part()) { return false } }
+    let all = me.doors(0).to_vec()
+    for door in doors { all.push(door) }
+    walkable(Part { low: room.low.add(geo.vec2(THICK, THICK)), high: room.high.sub(geo.vec2(THICK, THICK)) }, all, [(me.part(), "stairs")])
+}
+
+/// Stairs in a corner of the room, by chance in one of those where they fit.
+fn stairs_in(room: Part, whole: Part, doors: [Door], high: f32, mut dice: Dice) -> Option<Stairs> {
+    let free = inner(room, whole)
+    let first = dice.below(16)
+    for i in 0..16u64 {
+        let which = ((first + i * 5) % 16).to_u32()
+        let stairs = Stairs.for_(high, which % 4, which / 4 % 2 == 0)
+        let (half, room_) = (stairs.part().high, free.size().scale(0.5))
+        let aside = side_of(front_of(stairs.quarter)).scale(if which / 8 == 0 { -1.0 } else { 1.0 }).sub(front_of(stairs.quarter))
+        stairs.at = free.low.add(free.high).scale(0.5).add(geo.vec2(aside.x * (room_.x - half.x), aside.y * (room_.y - half.y)))
+        if stairs.stands(room, whole, doors) { return .Some(stairs) }
+    }
+    .None
+}
+
+/// The first room gets at least so much of a floor that the stairs and a way beside them fit into it.
+fn with_stairs(shares: [f32], whole: Part, high: f32) -> Vec<f32> {
+    let made = shares.to_vec()
+    if shares.len() < 2 { return made }
+    let others: f32 = 0.0
+    for share in shares[1..shares.len()] { others += share }
+    let (need, all) = ((Stairs.wide() + 1.5) * (Stairs.for_(high, 0, true).long + BEFORE + 0.6), whole.size().x * whole.size().y)
+    if need < all * 0.7 { made[0] = std.f32.max(made[0], need * others / (all - need)) }
+    made
+}
+
+/// Rooms on each floor above the ground, all with a way to the stairs. False when a floor has no such rooms.
+fn Inside.storeys(mut me: Inside, rules: Rules, seed: u32, name: str, kind: HouseKind, whole: Part, floors: u32, stairs: Stairs) -> bool {
+    let laws = [rules.room.get(one) ?? RoomKind {} for one in kind.upstairs]
+    let shares = with_stairs([law.share for law in laws], whole, kind.high)
+    let far = Door { from_: 0, to: NONE, at: geo.vec2(1.0e9, 0.0), along_x: true }
+    for floor in 1..floors {
+        let dice = Dice.of(seed, name, "rooms $floor")
+        let (tries, before): (u32, Inside) = (0, me.clone())
+        for attempt in 0..200u32 {
+            let parts: Vec<Part> = []
+            cut(whole, shares, ANY, mut dice, mut parts)
+            if !all_fit(parts, laws, std.num.min(attempt / 3, 60)) { continue }
+            let first_turn = dice.below(4)
+            for k in 0..4u64 {
+                let turn = (first_turn + k) % 4
+                let turned_round = [part.mirrored(turn % 2 == 1, turn > 1) for part in parts]
+                let free = inner(turned_round[0], whole)
+                if free.holds(stairs.part()) && free.holds(stairs.before()) { parts = move turned_round; break }
+            }
+            let doors = doors_of(parts, mut dice) ?? continue
+            if !stairs.stands(parts[0], whole, [door for door in doors if door.from_ == 0]) { continue }
+            me = before.clone()
+            let first = me.rooms.len().to_u32()
+            for one in windows_of(parts, whole, far) { if floor + 1 == floors || !stairs.hides(one) { me.windows.push(Window { room: one.room + first, at: one.at, along_x: one.along_x, wide: one.wide }) } }
+            for one in doors { me.doors.push(Door { from_: one.from_ + first, to: one.to + first, at: one.at, along_x: one.along_x }) }
+            for i in 0..parts.len() { me.rooms.push(Room { name: "${if floor == 1 { "up" } else { "up_$floor" }}_${numbered(kind.upstairs, i)}", kind: kind.upstairs[i].clone(), floor, low: parts[i].low, high: parts[i].high }) }
+            for i in 0..parts.len() { me.furnish(rules, seed, name, first.to_u64() + i, laws[i], if i == 0 { .Some(stairs) } else { .None }, floor.to_f32() * kind.high) }
+            tries += 1
+            if me.missing.len() == before.missing.len() || tries == 8 { break }
+        }
+        if tries == 0 { return false }
+    }
+    true
+}
+
+/// Whether the stairs stand before this window.
+fn Stairs.hides(me: Stairs, window: Window) -> bool {
+    let half = if window.along_x { geo.vec2(window.wide * 0.5, THICK + 0.1) } else { geo.vec2(THICK + 0.1, window.wide * 0.5) }
+    overlap(me.part(), Part { low: window.at.sub(half), high: window.at.add(half) })
+}
+
+/// So many floors have rooms.
+pub fn House.lived(me: House) -> u32 { if me.stairs is .Some(_) { me.floors } else { 1 } }
+
+/// The floor on which somebody is, at a height in the house.
+pub fn House.floor_at(me: House, y: f32) -> u32 { std.num.min(std.f32.max(std.f32.floor(y / me.high + 0.1), 0.0).to_u32(), me.lived() - 1) }
+
+fn House.first_on(me: House, floor: u32) -> u64 { for i in 0..me.rooms.len() { if me.rooms[i].floor == floor { return i } }; 0 }
+
+fn House.whole(me: House) -> Part { Part { low: geo.vec2(me.wide * -0.5, me.deep * -0.5), high: geo.vec2(me.wide * 0.5, me.deep * 0.5) } }
+
+/// Whether nothing stands beside this end of the stairs, so that one could fall there.
+fn Part.is_open(me: Part, part: Part) -> bool { me.low.x < part.low.x - 0.25 && me.high.x > part.high.x + 0.25 && me.low.y < part.low.y - 0.25 && me.high.y > part.high.y + 0.25 }
+
+/// A flight at the left (-1) or at the right (1), and the rail at its outer side.
+fn flight(side: f32) -> (f32, f32) { (side * RAIL * 0.5, side * Stairs.wide() * 0.5) }
+fn rail(side: f32) -> (f32, f32) { (side * (Stairs.wide() * 0.5 - RAIL), side * Stairs.wide() * 0.5) }
+
+/// What carries somebody over a flight: one slope below its steps, so that walkers and maps of `ways` do not stumble. `at` counts from the house, as the places of its walls, and `turn` too.
+@derive(Copy, std.Show) pub struct Ramp { pub at: geo.Vec3, pub size: geo.Vec3, pub turn: geo.Quat }
+
+/// The slopes of all stairs of a house.
+pub fn House.ramps(me: House) -> Vec<Ramp> {
+    let all: Vec<Ramp> = []
+    let stairs = me.stairs ?? return all
+    let (rise, half, end) = (me.high / stairs.steps.to_f32(), (stairs.steps + 1) / 2, stairs.long * 0.5)
+    let first: f32 = if stairs.left { -1.0 } else { 1.0 }
+    let turn = geo.Quat.turned(geo.Vec3.UP, stairs.quarter.to_f32() * geo.PI * 0.5)
+    for floor in 0..me.lived() - 1 {
+        let base = floor.to_f32() * me.high
+        for (side, low, high, from_, to) in [(first, 0.0f32, half.to_f32() * rise, end, TURN - end), (-first, half.to_f32() * rise, me.high, TURN - end, stairs.top())] {
+            let (long, up) = (std.f32.abs(to - from_), high - low)
+            let slope = std.f32.sqrt(long * long + up * up)
+            let angle = std.f32.atan2(up, to - from_)
+            let normal = geo.vec3(0.0, long / slope, -geo.sign(to - from_) * up / slope)
+            let middle = slab(stairs.piece(flight(side), (from_, to)), 0.0, 0.0, WOOD)
+            let at = middle.at.add(geo.vec3(0.0, base + (low + high) * 0.5, 0.0)).sub(turn.apply(normal).scale(0.1))
+            all.push(Ramp { at, size: geo.vec3(FLIGHT, 0.2, slope), turn: turn.mul(geo.Quat.turned(geo.Vec3.RIGHT, -angle)) })
+        }
+    }
+    all
+}
+
+/// Where the upper flight reaches the floor above.
+fn Stairs.top(me: Stairs) -> f32 { TURN - me.long * 0.5 + (me.steps - 1 - (me.steps + 1) / 2).to_f32() * GOING }
+
+/// The free floor of the room with the stairs.
+fn House.landing(me: House, floor: u32) -> Part { let room = me.rooms[me.first_on(floor)]; inner(Part { low: room.low, high: room.high }, me.whole()) }
+
+/// The sides at which no wall stands.
+fn Stairs.open_sides(me: Stairs, free: Part) -> Vec<f32> { [side for side in [-1.0f32, 1.0] if free.is_open(me.piece((side * Stairs.wide() * 0.5, side * Stairs.wide() * 0.5), (0.0, 0.0)))] }
+
+/// A flight without the place of its rail.
+fn between_rails(side: f32, open: [f32]) -> (f32, f32) { for one in open { if one == side { return (side * RAIL * 0.5, side * (Stairs.wide() * 0.5 - RAIL)) } }; flight(side) }
+
+/// The floor above the ground floor with its hole, and what stands at the stairs from there up: the place where they turn, the wall between the flights, and rails where one could fall.
+fn House.climb(me: House, floor: u32, mut to: Vec<Block>) {
+    let stairs = me.stairs ?? return
+    let whole = me.whole()
+    let (base, last) = (floor.to_f32() * me.high, floor + 1 == me.lived())
+    let free = me.landing(floor)
+    let (wide, end) = (Stairs.wide() * 0.5, stairs.long * 0.5)
+    let first: f32 = if stairs.left { -1.0 } else { 1.0 }
+    let sides = stairs.open_sides(free)
+    let behind = free.is_open(stairs.piece((0.0, 0.0), (-end, -end)))
+    if floor > 0 {
+        let room = Part { low: whole.low.add(geo.vec2(THICK, THICK)), high: whole.high.sub(geo.vec2(THICK, THICK)) }
+        for part in around(room, stairs.part()) { to.push(slab(part, base - SLAB, base, 0xd8cdb8)) }
+        for side in sides { to.push(slab(stairs.piece(rail(side), (-end, end)), base, base + RAIL_HIGH, TRIM)) }
+        if behind { to.push(slab(stairs.piece((-wide, wide), (-end, RAIL - end)), base, base + RAIL_HIGH, TRIM)) }
+        if last {
+            to.push(slab(stairs.piece(flight(first), (end - RAIL, end)), base, base + RAIL_HIGH, TRIM))
+            to.push(slab(stairs.piece((RAIL * -0.5, RAIL * 0.5), (TURN - end, end)), base, base + RAIL_HIGH, TRIM))
+        }
+    }
+    if last { return }
+    let (rise, half) = (me.high / stairs.steps.to_f32(), (stairs.steps + 1) / 2)
+    if floor == 0 { to.push(slab(stairs.piece(between_rails(-first, sides), (TURN - end, stairs.top())), 0.0, half.to_f32() * rise - 0.3, WOOD)) }
+    for step in 1..stairs.steps {
+        let top = base + step.to_f32() * rise
+        let low = if floor == 0 { 0.0 } else { std.f32.max(base, top - 0.25) }
+        if step == half {
+            to.push(slab(stairs.piece((-wide, wide), (-end, TURN - end)), low, top, WOOD))
+            for side in sides { to.push(slab(stairs.piece(rail(side), (-end, TURN - end)), top, top + RAIL_HIGH, TRIM)) }
+            if behind { to.push(slab(stairs.piece((-wide, wide), (-end, RAIL - end)), top, top + RAIL_HIGH, TRIM)) }
+            continue
+        }
+        let side = if step < half { first } else { -first }
+        if sides.contains(side) { to.push(slab(stairs.piece(rail(side), stairs.tread(step)), low, top + RAIL_HIGH, TRIM)) }
+    }
+    if stairs.top() < end - 0.01 { to.push(slab(stairs.piece(flight(-first), (stairs.top(), end)), base + me.high - SLAB, base + me.high, 0xd8cdb8)) }
+    to.push(slab(stairs.piece((RAIL * -0.5, RAIL * 0.5), (TURN - end, end)), base, base + me.high, mixed(me.walls)))
+}
+
+/// From where to where one step goes.
+fn Stairs.tread(me: Stairs, step: u32) -> (f32, f32) {
+    let half = (me.steps + 1) / 2
+    let far = if step < half { me.long * 0.5 - (step - 1).to_f32() * GOING } else { TURN - me.long * 0.5 + (step - half).to_f32() * GOING }
+    (far - GOING, far)
+}
+
+/// The steps that one sees over the slopes.
+fn House.steps(me: House, floor: u32, mut to: Vec<Block>) {
+    let stairs = me.stairs ?? return
+    if floor + 1 == me.lived() { return }
+    let (base, half, first) = (floor.to_f32() * me.high, (stairs.steps + 1) / 2, if stairs.left { -1.0f32 } else { 1.0 })
+    let sides = stairs.open_sides(me.landing(floor))
+    for step in 1..stairs.steps {
+        if step == half { continue }
+        let top = base + step.to_f32() * me.high / stairs.steps.to_f32()
+        to.push(slab(stairs.piece(between_rails(if step < half { first } else { -first }, sides), stairs.tread(step)), if floor == 0 { 0.0 } else { std.f32.max(base, top - 0.25) }, top, WOOD))
+    }
+}

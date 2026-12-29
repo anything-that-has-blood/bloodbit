@@ -62,6 +62,9 @@ void main() {
     vec3 place = place_at(pixel);
     vec3 normal = normalize(texelFetch(normals, pixel, 0).xyz * 2.0 - 1.0);
     vec3 eye = screen_occlusion.z > 0.5 ? vec3(0.0, 0.0, 1.0) : -normalize(place);
+    // A mesh turned inside out has normals that look away from the eye, and round things have some at their rim.
+    float faces = dot(normal, eye);
+    if (faces < -0.2) normal = -normal; else normal -= eye * min(2.0 * faces, 0.0);
     // How many pixels the radius is here.
     float reach = screen_occlusion.x * screen_projection[0][0] * 0.5 * screen_size.x / (screen_occlusion.z > 0.5 ? 1.0 : max(-place.z, 0.01));
     if (reach < 1.0) { painted = vec4(1.0); return; }

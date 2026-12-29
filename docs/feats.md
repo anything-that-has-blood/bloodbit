@@ -95,7 +95,7 @@ let wish = me.sight.way(app.input.way()).scale(3.4)                             
 me.sight.turn(mut app, me.fight, hero, me.space, look, layers: WALLS)             // after `Fight.turn`
 ```
 
-With a target the camera goes behind the fighter, a little beside the line, and keeps both in the picture. Without one the player turns it with `look`.
+With a target the camera goes behind the fighter, a little beside the line, and keeps both in the picture, also when a wall is between the two. Without one the player turns it with `look`.
 
 ## Weapons that shoot
 

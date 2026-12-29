@@ -1,6 +1,6 @@
 // The way of the package `lobby` to a server of `gate` with rooms. A page asks for it with `<meta name="bloodbit-lobby" content="wss://...">`.
 // Without an address there it is the server that this page came from, when `?rooms` stands in the address of the page, else none.
-const CARRIES = ["lobby ", "peers ", "realm "];
+const CARRIES = ["lobby ", "peers ", "realm ", "chat "];
 const KEY = "bloodbit lobby key";
 
 const address = () => {
@@ -29,9 +29,23 @@ const ownKey = () => new Promise((done) => {
     }
 });
 
+// A link as an invitation: the code stands behind `#`, which a browser sends to no server. It is taken out of the address, so that a reload does not go back into a room that is over.
+const invited = (door) => {
+    const code = new URLSearchParams(location.hash.slice(1)).get("join") ?? "";
+    if (!/^[A-Za-z]{5}$/.test(code)) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    door.send(`lobby invited ${code}`);
+};
+
 export const open = async (door) => {
     const server = address();
     if (!server) return door.send("lobby none");
+    door.send(`lobby link ${location.origin}${location.pathname}${location.search.replace(/\s/g, "")}#join=`);
+    // The part of the world, from the clock of the computer: `Europe/Rome` gives `europe`. More of it nobody needs.
+    const region = Intl.DateTimeFormat().resolvedOptions().timeZone?.split("/")[0].toLowerCase() ?? "";
+    if (/^[a-z]{1,16}$/.test(region) && region !== "etc" && region !== "utc") door.send(`lobby region ${region}`);
+    addEventListener("hashchange", () => invited(door));
+    invited(door);
     const key = await ownKey();
     const before = door.onmessage;
     let wire = null, wait = 500, hello = "hello", elsewhere = false;
