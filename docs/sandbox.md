@@ -114,7 +114,7 @@ A fault that shows only in the middle of the game is a case for [F12](problems.m
 
 ## For agents, as words
 
-`tools/bit sandbox "sandbox now"` tells the address, the facts and all knobs with their limits. `"sandbox list knight"`, `"sandbox go ADDRESS"`, `"sandbox set at 0.4"`, `"sandbox press key after"`. Put each of them into quotes: a line belongs to the sandbox as a whole.
+`tools/bit sandbox "sandbox now"` tells the address, the facts and all knobs with their limits. `"sandbox list knight"`, `"sandbox go ADDRESS"`, `"sandbox set at 0.4"`, `"sandbox press key after"`. Put each of them into quotes: a line belongs to the sandbox as a whole. What changes something is on the tape, so `hear all`, `check` and a saved tape play it again.
 
 An address is `PROGRAM#CASE?KNOB=VALUE&KNOB=VALUE`. Knobs that stand where they began are not in it, and `view` is the place of the camera. `at` or `frame` in it makes the time stand.
 

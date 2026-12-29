@@ -24,6 +24,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - Things to drive, fly and sail: the new package `rides` moves cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with helps for the player, drivers of the computer, dust, marks and sounds. **[rally](../examples/rally/rally.blood)** is a race in the hills, and [rides.md](rides.md) has all about it.
 - A body can say where the middle of its weight is: `space.add(shape, at, heavy: 900.0, balance: .Some(geo.vec3(0.0, -0.4, 0.0)))`. `space.heft`, `space.middle` and `space.weight` tell what a push must move, and `space.rest(body)` lets a body sleep at once.
 - On a phone a panel at `.TopRight` keeps away from the pause button, and `app.thumbs()` tells where the stick and the buttons lie. `tools/bit GAME check menus` names what is still under one of them.
+- `tools/bit GAME "PACKAGE WORDS"`, such as `"sandbox go door"`, is on the tape now when it changes the game. So `hear all`, `check`, `save` and all else that plays the game again hear and see the level that `'GAME.cases#LEVEL'` names, and not the first one.
 - `trial.app.start_again()` gives the saves to `start` of the new game, as the real game does.
 
 ### What your game must do

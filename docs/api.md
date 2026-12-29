@@ -38,7 +38,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 ## Levels, timers and signals
 
 - `app.go_to("cellar")` ends the level after this turn and calls `fn enter(mut me: Self, mut app: App, level: str)` of the game. In `start` it names the first level. The same name again is a
-  new start of the level, and `app.level()` is the name of the open one.
+  new start of the level, `app.level()` is the name of the open one, and `app.next_level()` the one that opens after this turn.
 - The engine takes away all that the old level made: nodes, controls, sounds that play, timers, and geometries, materials and textures that nothing else uses. What `start` made stays, and so does
   a node after `app.stays(node)`. Bodies belong to the `bump.Space` of the game: begin with a new one in `enter`. Sounds from `app.sound` and `app.sounds.make` stay too: ask for them in `start`, or give them back with `app.free_sound(sound)`.
 - `let fuse = app.timer(2.0)`, then `if app.rang(fuse) { ... }` in the one turn in which it rings. `app.timer(5.0, again: true)` rings each 5 s. `app.timer_left(fuse)`, `app.stop_timer(fuse)`.
