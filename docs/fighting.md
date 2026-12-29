@@ -7,14 +7,15 @@
 | The body | clips drive it, physics has the last word where a blade hits | 14 bodies on joints with muscles; no clip plays |
 | A strike | a button, always the same arc | the mouse or the right stick is the sword hand |
 | A block | the shield goes up in 0.1 s; the blade stops where it touches | the shield is a body with weight; a hard blow pushes it away |
-| Damage | a number for each kind of strike, times the place | the speed of the edge, its angle and the place |
-| Choose it for | a fight that a player learns and can trust | a fight in which each moment is new |
+| Damage | a number for each kind of strike, times the place | the energy of the blade, the angle of its edge and the place; under 5 m/s the coat stops it |
+| Breath | a strike needs its whole breath, and a shield that takes a hit loses some | a fast sword arm gets tired, and then it is slow and weak |
+| Choose it for | a fight with times that a player can learn | a fight in which each moment is new |
 
 ```sh
 tools/bit steel open          # W A S D, left button strike, Q strike hard, right button shield, E parry, Space dodge
 tools/bit sinew open          # W A S D, the mouse is the sword, right button shield, left button thrust
 tools/bit steel.cases open    # swing, block, parry, stagger, cut, death, and each clip in eight moments
-tools/bit sinew.cases open    # swing, block, stagger, cut, death, rise
+tools/bit sinew.cases open    # swing, block, stagger, cut, leg, death, rise
 ```
 
 On a gamepad the left stick walks and the left shoulder raises the shield. In steel the right shoulder strikes, the right trigger or the upper button strikes hard, the left button parries and the right one dodges. In sinew the right stick is the sword and the right shoulder thrusts.
@@ -23,55 +24,63 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 
 | | steel | sinew |
 | --- | --- | --- |
-| Lines for the way of moving | 510 lines of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | 530 lines of Blood |
-| Lines that both share, in `fray` | 990 | the same |
+| Lines for the way of moving | 560 lines of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | 630 lines of Blood |
+| Lines that both share, in `fray` | 1,080 | the same |
 | The rules and bodies of one turn | 0.29 ms, and 0.15 ms for the bones | 1.29 ms, and 0.15 ms for the bones |
 | A picture on an RTX 3070, 1280 x 720 | 0.67 ms, worst 1 % 3.5 ms | 1.67 ms, worst 1 % 4 ms |
-| Two bots of equal skill | the middle one of 20 fights takes 31 s, the shortest 14 s | the middle one of 20 fights takes 26 s, the shortest 3 s: one cut can end it |
+| Two bots of equal skill | the middle one of 20 fights takes 41 s, the shortest 16 s | the middle one of 20 fights takes 28 s, the shortest 9 s: one cut can end it |
 | What took the most time | poses in which the sword and the shield point the right way; the moment in which a stopped clip goes on | to stand: balance, steps, and getting up |
 | What broke most | the change from a pose that physics made back to a clip | the row of joints under the weight of the body |
 
 - **steel is easy to steer and looks the same each time.** Each strike has times that a player can learn. All that physics adds, the stop, the push, the fall, is short.
 - **sinew is never the same twice.** A good swing needs a way back first, as with a true sword. It looks rougher: the feet search for the balance, and the arms are strong only as far as the numbers allow.
-- **The hidden hand in sinew**: a body that nobody sees carries the hips. It pulls with at most 450 N, which is 60 % of the weight of the fighter (77 kg), and turns with at most 260 Nm. In a fight it works with 384 N and 231 Nm on average. It is as strong as the square of `steady`, which a hard hit takes away and which comes back in 1.4 s. While a fighter gets up from the ground, or has lost a leg, it is twice as strong. Without it a fighter falls after some steps.
+- **The hidden hand carries the fighter of sinew.** A body that nobody sees pulls the hips along, with at most 450 N, which is 60 % of the weight of the fighter (77 kg), and turns them with at most 260 Nm. A fighter who stands still uses 127 N and 82 Nm of it. In a fight of two bots it is 375 N and 225 Nm on average: more than 80 % of what it has, so it works at its limit nearly all the time. It is as strong as the square of `steady`, which a hard hit takes away and which comes back in 1.4 s. Who gets up from the ground gets 675 N, still less than the weight. Without the hand a fighter falls after some steps.
+- **Who loses the balance falls**: 45 times in 20 fights of two bots. The fighter then turns to its front, pushes with its arms, comes up over one knee and stands after 1.5 to 5.5 s. Who has lost a leg fights on from the other knee.
 
 ## How it is built
 
 - **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.soften`.
 - **A body on muscles** gets an aim for each joint 240 times in a second. The arm: `fray.bent` gives the ways of upper and lower arm to the hand, `fray.hung` the turns, `space.hold` the muscle. The aim of the mouse is spread over the four steps of a turn; else the arm gets one jerk and three steps of nothing. A muscle comes to its aim late: at 22 radians a second the blade was 1.7 radians behind the hand. So the arm plans its way: `led` goes to the aim no faster than an arm can, and the muscles get the place where it will be a moment later. Then the blade is 0.4 to 0.9 radians behind.
+- **No single trick may win.** The first version lost against a player who pressed only one button, and nobody saw it before a test played that way. Now a test in both games does it: only light strikes win 4 of 24 fights in steel, only hard ones 7 of 24, and a shield alone never wins. In sinew a sword that only waves to and fro wins 8 of 24 at the height of the chest and 1 of 24 higher up, and thrusts or a shield alone win none.
 - **Tests**: a fast blade never goes through a raised shield (27 strikes in steel, 15 swings in sinew at 19 to 32 m/s), the same input gives the same fight, no joint opens by more than 8 cm, a player wins and loses with a mouse and with a gamepad (`fray.Hands` presses what a player presses), and the opponent beats a player who stands still.
 
 ## What is still weak
 
-- sinew needs the hidden hand. Without it nobody stands.
-- The opponent of both is simple: it does not learn, it does not feint, and in sinew it does not use the edge of its shield.
-- In steel the hips stay stiff while a fighter walks in guard.
-- sinew is made for a mouse or a stick. On a phone a finger drags the sword, and nobody tried how that feels.
+- **sinew walks because the hidden hand carries it**, not because its legs do. In a close look the feet follow the body and do not drive it.
+- The arms of sinew are slower than the hand of a player. The blade is 0.4 to 0.9 radians behind the aim, so a new player will feel a heavy sword and may think that the game is late.
+- The opponent of both is simple. It does not feint. In sinew it does not aim at a limb, so a cut that takes one off is luck: 21 in 20 fights.
+- In steel the hips stay stiff while a fighter walks in guard, and 14 % of the way is still a slide.
+- In steel two blades meet only while both strike. A blade that hangs in guard lets another one through.
+- A death in steel begins with a clip. A strong blow and a weak one start the same fall.
+- On a phone a finger drags the sword of sinew. The page plays, but no person tried how that feels.
 
 ## Gaps that these games found
 
-The most valuable first. "Built" names the commit, the others have an issue.
+The most valuable first. "Built" names the commit, "open" the issue.
 
 | | The gap, with the smallest case | Expected | Happened | Now |
 | --- | --- | --- | --- | --- |
-| 1 | A ball joint with a motor to a pose: one arm of two capsules holds a sword up | stays at its aim | there was no call for it | Built: `space.hold(joint, haste, force, aim)` C_MUSCLE |
-| 2 | A row of joints under load: a person of 77 kg on two legs, 60 steps a second | stands | NaN after some steps, or parts at 1e33 m | Built: firm at 240 steps, soft at 60 C_MUSCLE |
-| 3 | A thin blade against a shield with weight, 4 to 43 rad/s | 0 of 40 swings go through | more than 5 of 40 went through | Built: `quick: true` C_MUSCLE |
-| 4 | A blade that a clip turns between two turns | the first touch on the way | `space.sweep` moves, but it does not turn | Built: `space.swing` C_SWING |
-| 5 | A blow against a figure that plays a clip | the arm gives way and comes back | a clip or a ragdoll, nothing between | Built: `scene.jolt`, `scene.give_way` C_JOLT |
-| 6 | A clip that something stopped goes on | no jump | the blade jumped 0.7 m in one turn, through the shield | Built: `scene.soften` C_SOFT |
-| 7 | Take the lower arm off a skinned figure | two closed shapes, and the sword goes along | a skin could only hide or stretch | Built: `scene.sever` C_SEVER |
-| 8 | Blood on a coat that moves | it stays on the skin | a `Decal` lies still, and the body slides through | Built: `scene.stain` C_SWING |
+| 1 | A person whose muscles do the walking: steps, turns and gets up under a load, while a player steers it | a call, as `scene.plant` for clips | 200 lines in the game, and a hidden hand at 80 % of its limit. [`scene.act`](balance.md) catches a push for a figure that plays clips; nothing walks by muscles | open, [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82) |
+| 2 | A ball joint with a motor to a pose: one arm of two capsules holds a sword up | stays at its aim | there was no call for it | Built: `space.hold(joint, haste, force, aim)` C_MUSCLE |
+| 3 | A row of joints under load: a person of 77 kg on two legs, 60 steps a second | stands | NaN after some steps, or parts at 1e33 m | Built: firm at 240 steps, soft at 60 C_MUSCLE |
+| 4 | A thin blade against a shield with weight, 4 to 43 rad/s | 0 of 40 swings go through | more than 5 of 40 went through | Built: `quick: true` C_MUSCLE |
+| 5 | A blade that a clip turns between two turns | the first touch on the way | `space.sweep` moves, but it does not turn | Built: `space.swing` C_SWING |
+| 6 | A blow against a figure that plays a clip | the arm gives way and comes back | a clip or a ragdoll, nothing between | Built: `scene.jolt`, `scene.give_way` C_JOLT |
+| 7 | A clip that something stopped goes on | no jump | the blade jumped 0.7 m in one turn, through the shield | Built: `scene.soften` C_SOFT |
+| 8 | Take the lower arm off a skinned figure | two closed shapes, and the sword goes along | a skin could only hide or stretch | Built: `scene.sever` C_SEVER, with a flat cut C_FLAT |
 | 9 | A clip from words with a sword in the fist | "the sword points up" | only the place of the hand, so each sword pointed anywhere | Built: `hand.r holds`, `hand.l shows`, clips `over` clips C_POSES |
-| 10 | `tools/bit` with a game that has rows such as `[f32; 2]` in its state | one build | one build for each such field, again after each change, and an error after eight of them | Built C_TOOL |
-| 11 | A joint with a pull that has an end, and a number for how hard it works | a help for the balance that can be measured | a joint held all or broke | Built: `pulls`, `space.strain` C_MUSCLE |
-| 12 | A figure without an arm falls as a ragdoll | the arm is gone | the arm had a body again | Built C_POSES |
-| 13 | A person on muscles keeps the balance, takes steps, gets up | a call, as `scene.plant` for clips | 150 lines in the game, and a hidden hand | [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82) |
-| 14 | A knee that bends to one side only, an arm that does not turn round itself | limits for each way | `high` is one limit for all ways, so a limp knee also bends forward | [#168](https://github.com/anything-that-has-blood/bloodbit/issues/168) |
-| 15 | One arm hangs down limp while the legs play a clip | a doll for a part of a figure | `scene.fall` takes the whole figure | [#169](https://github.com/anything-that-has-blood/bloodbit/issues/169) |
-| 16 | A figure that a game pushes along while its clip stands in guard, 1.6 m/s to the side | it steps | the feet slid a third to a half of the way | Built: `scene.plant` takes steps, 14 % is left C_STEP. The hips stay stiff: clips for a walk in guard are open, [#172](https://github.com/anything-that-has-blood/bloodbit/issues/172) |
-| 17 | Two examples with the same figures | one copy | a page takes only the files of its own folder: 31 MB two times | [#170](https://github.com/anything-that-has-blood/bloodbit/issues/170) |
-| 18 | `tools/bit add` after a change of any package | adds the file | builds its painter again first, 8 min 46 s on a busy computer | [#171](https://github.com/anything-that-has-blood/bloodbit/issues/171) |
+| 10 | A figure that walks in guard, 1.6 m/s to the side | it steps, and the hips go along | the feet slid a third to a half of the way | `scene.plant` takes steps now, 14 % is left C_STEP. Clips for a walk in guard are open, [#172](https://github.com/anything-that-has-blood/bloodbit/issues/172) |
+| 11 | Blood on a coat that moves | it stays on the skin | a `Decal` lies still, and the body slides through | Built: `scene.stain` C_SWING |
+| 12 | A knee that bends to one side only, an arm that does not turn round itself | limits for each way | `high` is one limit for all ways, so a limp knee also bends forward | open, [#168](https://github.com/anything-that-has-blood/bloodbit/issues/168) |
+| 13 | One arm hangs down limp while the legs play a clip | a doll for a part of a figure | `scene.fall` takes the whole figure | open, [#169](https://github.com/anything-that-has-blood/bloodbit/issues/169) |
+| 14 | `tools/bit` with a game that has rows such as `[f32; 2]` in its state | one build | one build for each such field, again after each change, and an error after eight of them | Built C_TOOL |
+| 15 | A joint with a pull that has an end, and a number for how hard it works | a help for the balance that can be measured | a joint held all or broke | Built: `pulls`, `space.strain` C_MUSCLE |
+| 16 | A dead figure falls on its knees and then on its side | both legs lie on the ground | one lower leg stood up in the air, for ever | Built: tendons in the knee C_KNEE |
+| 17 | A figure without an arm falls as a ragdoll | the arm is gone | the arm had a body again | Built C_POSES |
+| 18 | "Again" in `tools/bit`, or a click on "Fight again" | the first picture is the game | the first picture was white, because the files came one turn later | Built C_HARD |
+| 19 | A hint for a game that a mouse steers | "Mouse: Sword" | hints knew only keys and buttons | Built: `app.hints(aim, mouse)` C_HINT |
+| 20 | Two examples with the same figures | one copy | a page takes only the files of its own folder: 31 MB two times | open, [#170](https://github.com/anything-that-has-blood/bloodbit/issues/170) |
+| 21 | `tools/bit add` after a change of any package | adds the file | built its painter again first, 8 min 46 s on a busy computer | Built by another agent, [#171](https://github.com/anything-that-has-blood/bloodbit/issues/171) |
 
 Small faults of the engine on the way, all repaired:
 
@@ -83,7 +92,9 @@ Small faults of the engine on the way, all repaired:
 - The figure from a file and the bodies of the physics differ by 3 to 4 cm at the hand, so the sword goes where the hand of the figure is.
 - A head that came off rolled through the yard for seven seconds, as a ball does. It is a box now.
 - `tools/bit feel` does not see what lies in a fixed array such as `[Fighter; 2]`; a `Vec<Fighter>` it sees.
-- One process that the graphics driver cannot end stops each game on the computer, and `tools/bit` then says only "No answer in 120 s". [#173](https://github.com/anything-that-has-blood/bloodbit/issues/173)
+- One process that the graphics driver cannot end stopped each game on the computer, and `tools/bit` said only "No answer in 120 s". It says why now. [#173](https://github.com/anything-that-has-blood/bloodbit/issues/173)
+
+**How well does `tools/bit` show a fault in motion?** A sheet of pictures every 0.05 to 0.1 s of a sandbox case showed most faults: a shield that points to the side, a plank that stands up, a leg in the air. It did not show three kinds. A shield that the physics had 11 cm away from the picture looked right. A single jump between two pictures needed `check jumps`. And whether the fight is fair needed a test that plays badly on purpose.
 
 [feats](feats.md) is a third way, for many enemies: moves as a table, zones and blades by measure, without a blade that stops.
 
