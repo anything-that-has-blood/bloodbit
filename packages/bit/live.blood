@@ -20,16 +20,16 @@ pub struct Live { work: Workshop, game: Game, above: str, folder: str, tree: str
     pub window: bool = false
     /// Who calls. Each caller has a game of its own.
     pub caller: str = ""
-    /// The process of the shell round this call, or 0 when nobody has to look after it.
-    pub shell: u64 = 0
+    /// The processes round this call: its shell, what started that, and so on. None when the call goes on without them.
+    pub shells: Vec<u64> = []
     /// So many seconds the game has for its answer.
     pub limit: u64 = PATIENCE
 }
 
-pub fn Live.new(work: Workshop, game: Game) -> Live needs { std.sys.Env, std.sys.Process } {
+pub fn Live.new(work: Workshop, game: Game) -> Live needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let above = "${work.root}/dist/live"
     let folder = "$above/${game.name}"
-    Live { work: work.clone(), game: game.clone(), above: above.clone(), folder: folder.clone(), tree: "$folder/tree", cold: std.os.target() is .Windows || std.sys.Env.var("BLOODBIT_COLD") is .Some(_), caller: caller_name(), shell: shell_here() }
+    Live { work: work.clone(), game: game.clone(), above: above.clone(), folder: folder.clone(), tree: "$folder/tree", cold: std.os.target() is .Windows || std.sys.Env.var("BLOODBIT_COLD") is .Some(_), caller: caller_name(), shells: shells_here() }
 }
 
 fn Live.read(me: Live, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${me.folder}/$name") ?? "" }
@@ -42,7 +42,8 @@ fn Live.process(me: Live) -> u64 needs { std.sys.Fs, std.sys.Process } {
     if alive(pid) { pid } else { 0 }
 }
 
-fn alive(pid: u64) -> bool needs { std.sys.Process } { try { std.sys.Process.kill(pid, 0)?; true } catch { _ => false } }
+/// Whether a process still does something. One that has ended and that nobody has asked for its end yet does not.
+fn alive(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } { (try { std.sys.Process.kill(pid, 0)?; true } catch { _ => false }) && !(std.sys.Fs.read_text("/proc/$pid/stat") ?? "").contains(") Z ") }
 
 fn Live.has(me: Live, name: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${me.folder}/$name") ?? false }
 
@@ -146,6 +147,18 @@ fn Live.mark_of_kinds(me: Live, files: [str]) -> str needs { std.sys.Fs } {
     "${std.hash.xxh64(std.bytes.of_str(code), 0)}"
 }
 
+fn Live.renew_alone(me: Live, was: str) -> (str, Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let lock = turn_for("${me.above}/build", "build of a game")?
+    defer std.sys.Fs.Lock.release(move lock)
+    me.renew(was)?
+}
+
+fn Live.who_alone(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
+    let lock = turn_for("${me.above}/build", "build of a game")?
+    defer std.sys.Fs.Lock.release(move lock)
+    me.who()?
+}
+
 /// Brings the copy up to date and builds what this game needs of it. `was` are the numbers of the sources that it has now.
 fn Live.renew(me: Live, was: str) -> (str, Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     if (std.sys.Fs.read_text("${me.folder}/form") ?? "") != FORM {
@@ -214,7 +227,7 @@ fn variables_of_content() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
 /// Starts the program hidden, on its own, with its words in the file `log`.
 fn Live.start(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Trouble } {
     me.bring_libraries()?
-    for name in ["answer", "pid", "end", "ending", "replay"] { me.drop(name) }
+    for name in ["answer", "pid", "end", "ending", "replay", "beat", "doing"] { me.drop(name) }
     for one in std.sys.Fs.list(me.folder)? { if one.name.starts_with("${library()}.") { me.drop(one.name) } }
     let windows = std.os.target() is .Windows
     let command = std.sys.command(if windows { me.program() } else { "sh" })
@@ -277,7 +290,7 @@ pub fn Live.play(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, std.
 fn Live.play_alone(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
     let began = std.sys.Clock.now()
     let was = me.read("built")
-    let (now, trouble) = std.sys.Fs.with_lock("${me.above}/lock", .Exclusive, { => me.renew(was)? })?
+    let (now, trouble) = me.renew_alone(was)?
     if trouble is .Some(said) { return (false, "$said\nThe code does not compile, after ${seconds_since(began)}. An open game keeps the old code.") }
     if now != was { std.sys.Stdio.eprintln("new code after ${seconds_since(began)}") }
     let pid = me.process()
@@ -301,7 +314,7 @@ fn Live.play_alone(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, st
     }
     let (fine, said) = me.answer(log_from)?
     if !fine || !std.sys.Fs.exists("${me.folder}/who")? || me.process() == 0 { return (fine, said) }
-    (fine, with_line(said, std.sys.Fs.with_lock("${me.above}/lock", .Exclusive, { => me.who()? })?))
+    (fine, with_line(said, me.who_alone()?))
 }
 
 /// Makes a tape of what the game played when it ended: the last turn of the tape is the one that ended it.

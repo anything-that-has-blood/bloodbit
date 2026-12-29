@@ -45,6 +45,26 @@ tools/bit coins turns 0 > "$work/said" 2>&1 || fail "no answer after a shell tha
 says said "the game dropped its steps: .wait 100000." "the steps of a shell that went away continue"
 says said "^1 s, turn 60," "the game does not stand where it stood before the steps of that shell"
 
+# The same when something stands between the shell and the call, such as `timeout`.
+sh -c 'timeout 600 sh -c "tools/bit coins wait 100000 > \"$1\" 2>&1; true" sh "$1"; true' sh "$work/said-round" &
+shell=$!
+sleep 0.2
+for _ in $(seq 100); do [ "$(sed -n 2p "$(of "$BLOODBIT_CALLER")/call")" != asks ] || break; sleep 0.1; done
+inner=$(sed -n 1p "$(of "$BLOODBIT_CALLER")/call")
+sleep 1
+kill -9 "$shell"
+wait "$shell" 2> /dev/null || true
+ends "$inner"
+ends "$(cat "$(of "$BLOODBIT_CALLER")/pid")"
+tools/bit coins turns 0 > "$work/said" 2>&1 || fail "no answer after a command round the call that went away"
+says said "the game dropped its steps: .wait 100000." "the steps go on when the shell round \`timeout\` went away"
+
+if command -v setsid > /dev/null; then
+    sh -c 'setsid tools/bit coins again wait 2000 turns 7 > "$1" 2>&1 & sleep 0.3' sh "$work/said-apart"
+    for _ in $(seq 200); do ! grep -q "turn " "$work/said-apart" || break; sleep 0.1; done
+    says said-apart "^2000.117 s, turn 120007," "a call in a session of its own does not go on without its shell"
+fi
+
 tools/bit coins again wait 1500 turns 7 > "$work/said" 2>&1 &
 ada=$!
 for _ in $(seq 100); do [ "$(sed -n 2p "$(of "$BLOODBIT_CALLER")/call")" != asks ] || break; sleep 0.05; done
