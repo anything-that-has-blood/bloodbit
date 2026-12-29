@@ -6,24 +6,37 @@ namespace bring
 /// How a file for graphics cards holds its pixels. `Light` can have numbers below zero, and `Plain` can begin with blue.
 @derive(Copy, Eq) enum Form { Packed { kind: Blocks }, Light { signed: bool }, Plain { blue: bool } }
 
-/// The largest picture in a file, and where its bytes begin.
-@derive(Copy) struct Sheet { width: u32, height: u32, form: Form, at: u64 = 0 }
+/// The largest picture in a file, and where its bytes begin. Without `size` they go to the end of the file, and `full` is their size before Zstandard made them small.
+@derive(Copy) struct Sheet { width: u32, height: u32, form: Form, at: u64, size: Option<u64> = .None, full: Option<u64> = .None }
 
 fn Sheet.check(me: Sheet) fails { assets.Broken } {
     if me.width == 0 || me.height == 0 { fail wrong("it has no pixels") }
     if me.width > MOST_SIDE || me.height > MOST_SIDE || me.width.to_u64() * me.height.to_u64() > MOST_PIXELS { fail wrong(TOO_LARGE) }
 }
 
-fn Sheet.picture(me: Sheet, bytes: [u8]) -> image.Image fails { assets.Broken } {
+/// The bytes of this picture out of the whole file.
+fn Sheet.inside(me: Sheet, bytes: [u8]) -> Vec<u8> fails { assets.Broken } {
     me.check()?
-    let from_ = bytes[std.num.min(me.at, bytes.len())..]
+    if me.at > bytes.len() { fail wrong("it is cut off") }
+    let size = me.size ?? bytes.len() - me.at
+    if size > bytes.len() - me.at { fail wrong("it is cut off") }
+    let full = me.full ?? return bytes[me.at..me.at + size].to_vec()
+    if full > me.width.to_u64() * me.height.to_u64() * 4 + 64 { fail wrong("it has a wrong size") }
+    let made = std.compress.zstd.decompress(bytes[me.at..me.at + size], full) ?? fail wrong("this KTX2 file is broken")
+    if made.len() != full { fail wrong("this KTX2 file is broken") }
+    made
+}
+
+fn Sheet.picture(me: Sheet, bytes: [u8]) -> image.Image fails { assets.Broken } {
+    let from_ = me.inside(bytes)?
     let pixels = match me.form {
         .Packed { kind } => unpack_blocks(from_, me.width.to_u64(), me.height.to_u64(), kind)?
         .Plain { blue } => {
             let size = me.width.to_u64() * me.height.to_u64() * 4
             if from_.len() < size { fail wrong("it is cut off") }
-            let made = from_[0..size].to_vec()
-            if blue { for i in 0..size / 4 { made[i * 4] = from_[i * 4 + 2]; made[i * 4 + 2] = from_[i * 4] } }
+            let made = from_
+            made.truncate(size)
+            if blue { for i in 0..size / 4 { let red = made[i * 4 + 2]; made[i * 4 + 2] = made[i * 4]; made[i * 4] = red } }
             made
         }
         .Light { .. } => fail wrong("this kind of picture has no reader")
@@ -281,15 +294,15 @@ fn light_block(bytes: [u8], at: u64, signed: bool, fields: [Vec<Field>], mut to:
 }
 
 fn Sheet.light(me: Sheet, bytes: [u8], signed: bool) -> Light fails { assets.Broken } {
-    me.check()?
+    let from_ = me.inside(bytes)?
     let (width, height) = (me.width.to_u64(), me.height.to_u64())
     let (across, down) = ((width + 3) / 4, (height + 3) / 4)
-    if bytes.len() < me.at + across * down * 16 { fail wrong("it is cut off") }
+    if from_.len() < across * down * 16 { fail wrong("it is cut off") }
     let fields = light_fields()
     let numbers: Vec<f32> = Vec.filled(width * height * 3, 0.0)
     let block = [0.0f32; 48]
     for y in 0..down { for x in 0..across {
-        light_block(bytes, me.at + (y * across + x) * 16, signed, fields, mut block)
+        light_block(from_, (y * across + x) * 16, signed, fields, mut block)
         let wide = std.num.min(4, width - x * 4) * 3
         for row in 0..std.num.min(4, height - y * 4) {
             let to = ((y * 4 + row) * width + x * 4) * 3

@@ -101,11 +101,11 @@ Real files of these sources were read and looked at.
 | | OBJ with MTL, STL (text and binary), PLY (text and binary) | assimp, tinyobjloader, 3ds Max, Stanford |
 | | `.blend`, USD, USDZ: only with [Blender](https://www.blender.org) on the PATH | Godot demos, usd-wg, three.js |
 | Pictures | PNG, JPEG, WebP, TGA, BMP, KTX2 (Basis, BC1 to BC7, plain), DDS (BC1 to BC7) | ambientCG, Poly Haven, Google, three.js, bcdec |
-| Light | HDR, EXR, BC6H in DDS | Poly Haven, bcdec |
+| Light | HDR, EXR, BC6H in DDS and KTX2 | Poly Haven, bcdec |
 | Sound | WAV, FLAC, MP3, Ogg Vorbis | Python, IETF, three.js, Kenney |
 | Fonts | TTF, OTF (its curves become those of TTF) | Google Fonts, Adobe |
 
-Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
+Not read: ETC and ASTC, HDR of Basis in KTX2, Opus, WOFF.
 
 A sound becomes Ogg Vorbis with one or two channels, a tenth of a WAV file or less.
 
@@ -182,8 +182,8 @@ tools/bit add knight.glb --onto golem --clips Idle,Walking,Running
 
 ## Files are not trusted
 
-The formats that most people use are read in Blood: glTF, GLB and VRM, OBJ, STL and PLY, PNG, JPEG, WebP, BMP, TGA, HDR and DDS pictures, ZIP files, TTF and OTF fonts, and sounds in Ogg Vorbis, FLAC, MP3 and WAV (not the rare ADPCM).
-`bloodbit-read` (C++) reads all others, and glTF packed with Draco, meshopt or KTX2. It is a program of its own, so a broken file cannot harm the command or a game.
+The formats that most people use are read in Blood: glTF, GLB and VRM, OBJ, STL and PLY, PNG, JPEG, WebP, BMP, TGA, HDR, DDS and KTX2 pictures, ZIP files, TTF and OTF fonts, and sounds in Ogg Vorbis, FLAC, MP3 and WAV (not the rare ADPCM).
+`bloodbit-read` (C++) reads all others, KTX2 of Basis, and glTF packed with Draco, meshopt or KTX2. It is a program of its own, so a broken file cannot harm the command or a game.
 Both have limits for the size of a file (1 GB), corners (20 million),
 pictures (512, up to 16384 pixels a side) and nodes (100,000), and `bloodbit-read` for memory and time too. Neither opens a file outside the folder of the model, a ZIP cannot write outside its
 folder (at most 20,000 files, 1 GB for one and 4 GB for all), and nothing in a file is ever started. Blender opens files with scripts switched off.

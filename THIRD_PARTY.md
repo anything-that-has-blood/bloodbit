@@ -49,7 +49,7 @@ repository, and never in a game.
 | [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
 | [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |
-| [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS in FBX files, and KTX2; `packages/bring/blocks.blood` follows it |
+| [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS and KTX2 in FBX files and packed models; `packages/bring/blocks.blood` follows it |
 | [dr_libs](https://github.com/mackron/dr_libs) | MIT-0 or public domain | WAV, MP3, FLAC |
 | [libogg](https://github.com/xiph/ogg) 1.3.6, [libvorbis](https://github.com/xiph/vorbis) 1.3.7 | BSD 3-Clause | writes Ogg Vorbis |
 

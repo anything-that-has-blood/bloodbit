@@ -76,7 +76,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
   - Icons come from the bytes of a file, SVG in any size, with smaller copies (`image_load_svg_from_buffer`, `image_load_from_buffer`, `image_generate_mipmaps`). An attribute that a tag gives two times counts with its last value. SVG files know a `mask` on the things that lie directly in the file.
   - The line of a separator is at least one pixel wide, also when the menus are small.
 - `plans.Pointer` is the pointer of `plans.Plan` alone, for other tools: `pointer.part(app)` is the point of the window that a mouse, a finger or the right stick means, and `pointer.ray(app)` the line through it. Before, the stick moved the mark of a plan down when the player pushed it up.
-- `tools/bit add` reads ZIP files and DDS pictures without another program. ZIP files with names in the letters of old computers come in too.
+- `tools/bit add` needs no other program for ZIP files, DDS pictures, and KTX2 pictures that are not of Basis. ZIP files with names in the letters of old computers come in too.
 
 ### What your game must do
 
