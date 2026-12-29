@@ -1,0 +1,156 @@
+/// Wheels, skids and floats: what carries an aircraft that does not fly.
+namespace flight
+
+/// What the wheels roll on. The game says it for each place.
+@derive(Copy, std.Show, papers.Kept) pub struct Ground {
+    /// 0.8 is a dry road, 0.1 ice.
+    pub grip: f32 = 0.8
+    /// The part of the weight that brakes a wheel which rolls.
+    pub drag: f32 = 0.02
+}
+pub const Ground.ROAD: Ground = Ground { grip: 0.8, drag: 0.02 }
+pub const Ground.GRASS: Ground = Ground { grip: 0.55, drag: 0.055 }
+pub const Ground.WET: Ground = Ground { grip: 0.45, drag: 0.025 }
+pub const Ground.ICE: Ground = Ground { grip: 0.08, drag: 0.012 }
+
+/// `Space.step` pulls down in four parts, so between two steps a thing at rest has this part of one step of falling.
+const RESTS: f32 = 0.375
+/// The slope across its way at which a tyre holds the most.
+const BEST_SLOPE: f32 = 0.14
+const WATER: f32 = 1000.0
+const STATIONS: u32 = 10
+
+/// Finds the ground under each wheel, lets the springs push and the tyres hold. Gives how many stand.
+fn Go.stand(me: Go, mut plane: Plane, craft: Craft, layers: u32, mut space: bump.Space, first: u64, ground: |geo.Place| -> Ground) -> u64 {
+    let up = me.basis.y
+    let count: u64 = 0
+    let normals: Vec<geo.Vec3> = []
+    let falls = space.gravity.scale(me.seconds)
+    for i in 0..craft.leg.len() {
+        let (leg, foot) = (craft.leg[i], plane.feet[i])
+        let above = leg.travel + leg.radius + 0.1
+        let sinks = GRAVITY / geo.pow(leg.spring * geo.TAU, 2.0)
+        let hit = space.ray(me.world(leg.at.add(geo.vec3(0.0, above, 0.0))), up.scale(-(above + sinks)), layers: layers, but: plane.body)
+        foot.on = false
+        foot.press = 0.0
+        foot.load = 0.0
+        foot.slides = 0.0
+        foot.steer = geo.radians(leg.steers) * plane.rudders.yaw
+        normals.push(geo.Vec3.UP)
+        if hit is .Some(found) {
+            if found.normal.dot(up) > 0.25 {
+                foot.on = true
+                foot.at = found.at
+                foot.press = sinks + above - found.distance
+                normals[i] = found.normal
+                count += 1
+                let closes = -space.speed_at(plane.body, found.at).sub(space.speed_at(found.body, found.at)).dot(found.normal) + falls.dot(found.normal) * RESTS
+                let often = leg.spring * geo.TAU
+                let load = leg.holds * often * (often * foot.press + 2.0 * leg.damper * closes)
+                let deep = foot.press - sinks - leg.travel * 0.7
+                if deep > 0.0 { load += leg.holds * (often * often * deep * 6.0 + std.f32.max(closes, 0.0) * 0.4 / me.seconds) }
+                foot.load = geo.clamp(load, 0.0, leg.holds * GRAVITY * 15.0)
+            }
+        }
+        plane.feet[i] = foot
+    }
+    if count == 0 { return 0 }
+    for i in 0..craft.leg.len() { let foot = plane.feet[i]; if foot.on { space.push(plane.body, normals[i].scale(foot.load * me.seconds), foot.at) } }
+    let pushes: Vec<geo.Vec3> = []
+    for i in 0..craft.leg.len() {
+        let (leg, foot, normal) = (craft.leg[i], plane.feet[i], normals[i])
+        if !foot.on { pushes.push(geo.Vec3.ZERO); foot.spin = geo.move_toward(foot.spin, 0.0, me.seconds * 8.0); foot.turned = geo.wrap(foot.turned + foot.spin * me.seconds, geo.TAU); plane.feet[i] = foot; continue }
+        let look = me.basis.z.neg().scale(geo.cos(foot.steer)).add(me.basis.x.scale(geo.sin(foot.steer)))
+        let way = look.sub(normal.scale(look.dot(normal))).normalized()
+        let side = way.cross(normal)
+        let left = falls.scale(1.0 - RESTS)
+        let moves = space.speed_at(plane.body, foot.at).add(left.sub(normal.scale(left.dot(normal))))
+        let (fast, across) = (moves.dot(way), moves.dot(side))
+        let under = ground(foot.at)
+        let most = under.grip * foot.load * me.seconds
+        let part = 1.0 / count.to_f32()
+        let slope = std.f32.abs(across) / (std.f32.abs(fast) + 0.4) / BEST_SLOPE
+        let curve = if slope < 1.0 { slope * (2.0 - slope) } else { std.f32.max(0.75, 1.0 - (slope - 1.0) * 0.08) }
+        let aside = -geo.sign(across) * std.f32.min(most * curve, std.f32.abs(across) * space.heft(plane.body, foot.at, side) * part)
+        let brake = (under.drag + std.f32.min(leg.brakes * geo.clamp(plane.stick.brake, 0.0, 1.0), under.grip)) * foot.load * me.seconds
+        let along = -geo.sign(fast) * std.f32.min(brake, std.f32.abs(fast) * space.heft(plane.body, foot.at, way) * part)
+        let sum = std.f32.sqrt(aside * aside + along * along)
+        if sum > most && sum > 0.0 { aside *= most / sum; along *= most / sum }
+        foot.slides = std.f32.abs(across)
+        foot.spin = fast / leg.radius
+        foot.turned = geo.wrap(foot.turned + foot.spin * me.seconds, geo.TAU)
+        plane.feet[i] = foot
+        pushes.push(way.scale(along).add(side.scale(aside)))
+    }
+    for i in 0..pushes.len() {
+        if !plane.feet[i].on { continue }
+        space.push(plane.body, pushes[i], plane.feet[i].at)
+        plane.note(me, first + i, pushes[i].over(me.seconds).add(normals[i].scale(plane.feet[i].load)), plane.feet[i].at)
+    }
+    count
+}
+
+/// The keel of a float so far from its bow (0) to its end (1): how high it is above the lowest place, and how broad the float is there.
+fn Float.keel_at(me: Float, along: f32) -> (f32, f32) {
+    if along < 0.3 { let left = 1.0 - along / 0.3; return (me.size.y * 0.75 * left * left, me.size.x * (1.0 - 0.6 * left * left)) }
+    if along <= me.step { return (0.0, me.size.x) }
+    ((along - me.step) * me.size.z * geo.tan(geo.radians(me.rises)) + 0.05 * me.size.y, me.size.x * geo.mix(1.0, 0.5, (along - me.step) / (1.0 - me.step)))
+}
+
+/// Square metres of its cut that are below the water when the keel is so deep.
+fn Float.under(me: Float, deep: f32, broad: f32) -> f32 {
+    let edge = broad * 0.5 * geo.tan(geo.radians(me.keel))
+    if deep <= edge { deep * deep / std.f32.max(geo.tan(geo.radians(me.keel)), 0.05) } else { broad * (std.f32.min(deep, me.size.y) - edge * 0.5) }
+}
+
+/// The floats swim on what they push away, and at speed they glide on the water that they throw down. Gives the part that is wet.
+fn Go.swim(me: Go, mut plane: Plane, craft: Craft, mut space: bump.Space, level: f64, first: u64) -> f32 {
+    let (wet, all): (f32, f32) = (0.0, 0.0)
+    for i in 0..craft.float.len() {
+        let float = craft.float[i]
+        let each = float.size.z / STATIONS.to_f32()
+        let before: f32 = 0.0
+        let (sum, turns) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+        for k in 0..STATIONS {
+            let along = (k.to_f32() + 0.5) / STATIONS.to_f32()
+            let (high, broad) = float.keel_at(along)
+            let at = me.world(float.at.add(geo.vec3(0.0, high, along * float.size.z)))
+            all += 1.0
+            let deep = (level - at.y).to_f32()
+            let behind = along > float.step
+            let speed = space.speed_at(plane.body, at)
+            let ahead = -speed.dot(me.basis.z)
+            // Fast water leaves the bottom at the step, and the rear runs over a hollow.
+            if behind { deep -= geo.clamp(ahead * 0.1 - 0.4, 0.0, 1.0) * float.size.x * 0.5 }
+            if deep <= 0.0 { before = 0.0; continue }
+            wet += 1.0
+            let (next, _) = float.keel_at(std.f32.min(along + 0.05, 1.0))
+            let (last, _) = float.keel_at(std.f32.max(along - 0.05, 0.0))
+            let slope = if std.f32.abs(along - float.step) < 0.06 { 0.0 } else { (next - last) / (0.1 * float.size.z) }
+            let normal = me.basis.y.sub(me.basis.z.scale(slope)).normalized()
+            let sinks = -speed.dot(normal)
+            let half = std.f32.min(deep / geo.tan(geo.radians(float.keel)), broad * 0.5)
+            // The water that a wedge takes along when it goes down, after H. Wagner. As it goes back along the float, more of it moves.
+            let takes = (1.0 - float.keel / 180.0) * geo.PI * 0.5 * WATER * half * half * sinks
+            if behind && before == 0.0 { before = 0.0 }
+            let glides = std.f32.max(ahead, 0.0) * std.f32.max(takes - before, 0.0)
+            before = std.f32.max(takes, 0.0)
+            let presses = glides + 0.5 * WATER * sinks * std.f32.abs(sinks) * broad * each * 0.9 + WATER * half * half * sinks * each * 1.5
+            let flat = speed.with_y(0.0)
+            let aside = speed.dot(me.basis.x)
+            let rubs = 0.5 * WATER * 0.0045 * flat.length() * (2.0 * half / geo.cos(geo.radians(float.keel)) + std.f32.max(deep - half * geo.tan(geo.radians(float.keel)), 0.0) * 2.0) * each
+            let force = geo.vec3(0.0, WATER * GRAVITY * float.under(deep, broad) * each, 0.0)
+            force = force.add(normal.scale(std.f32.max(presses, -force.y * 0.5)))
+            force = force.sub(flat.scale(rubs)).sub(me.basis.x.scale(0.5 * WATER * aside * (std.f32.abs(aside) + 0.35 * std.f32.abs(ahead) + 0.4) * std.f32.min(deep, float.size.y) * each))
+            if k == STATIONS - 1 { force = force.add(me.basis.x.scale(-0.5 * WATER * ahead * std.f32.min(std.f32.abs(ahead), 9.0) * 0.05 * 1.3 * plane.rudders.yaw)) }
+            // One step may stop a place, but never throw it back.
+            let most = space.weight(plane.body) * 40.0
+            if force.length() > most { force = force.scale(most / force.length()) }
+            space.push(plane.body, force.scale(me.seconds), at)
+            sum = sum.add(force)
+            turns = turns.add(at.sub(me.middle).cross(force))
+        }
+        plane.forces[first + i] = Force { push: me.inner(sum), turn: me.inner(turns) }
+    }
+    wet / std.f32.max(all, 1.0)
+}

@@ -103,7 +103,8 @@ me.space.blow(app.scene.wind, app.seconds)                                      
 | Bodies of `bump` | `space.blow(wind, seconds, layers)`: wide and light ones the most. It wakes what it can move. `space.blow_on(body, air, seconds)` is the same for one body in air of your own |
 | `fur.Coat` | `coat.wind(mut app.scene, app.scene.wind.at(place).scale(0.08))` |
 | Clouds | `scene.clouds = .Some(.{ drifts: 3.0 })`: so many times as fast as the wind |
-| Aircraft, boats, arrows, sounds | the game asks `wind.at(place)`, and `bump.AIR` is the weight of a cubic metre of air |
+| Aircraft of [`flight`](flight.md) | `fleet.step(mut space, app.scene.wind, ..)` |
+| Boats, arrows, sounds | the game asks `wind.at(place)`, and `bump.AIR` is the weight of a cubic metre of air |
 | A shader of the game | put `${bloodbit.WIND}` below its first line and call `wind_at(place, 0.0)` with a place of the world, as the grass of `moonlet` does |
 
 - `gusts` is how much stronger and weaker it gets, as a part of its speed. `size` is how many metres lie between two strong gusts, and they go with the wind: a flag moves first, and the next one behind it a moment later.

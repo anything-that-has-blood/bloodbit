@@ -1,0 +1,111 @@
+/// The helps: a pilot who sits beside the player and moves the same stick, pedals and flaps. He bends no rule of the air.
+namespace flight
+
+/// With the help `level` the stick asks for these at its end, in degrees.
+const LEANS: f32 = 55.0
+const CLIMBS: f32 = 22.0
+
+/// What the helps remember.
+@derive(Copy, std.Show, papers.Kept) struct Pilot {
+    /// Where the stick stands for the speed now, so that the hand rests.
+    rests: f32 = 0.0
+    leans: f32 = 0.0
+    /// The way of the nose that he keeps on the ground, in radians.
+    keeps: Option<f32> = Option.None
+    /// A test flight asks for a nose so high above the horizon, in radians, in place of the stick.
+    nose: Option<f32> = Option.None
+}
+
+/// How fast the first wing would have to fly to carry the weight with a lift of 1. Everything that the hand does goes with it.
+fn Plane.pace(me: Plane, rig: Rig, heavy: f32) -> f32 { std.f32.sqrt(2.0 * me.heavy * GRAVITY / (heavy * std.f32.max(rig.area, 0.1))) }
+
+/// The speed on the dial at which it stalls straight ahead, without flaps, as the numbers of its first wing say.
+pub fn Fleet.stalls_at(me: Fleet, plane: u64) -> f32 {
+    let one = me.all[plane]
+    if one.kind.to_u64() >= me.rigs.len() || me.rigs[one.kind.to_u64()].sheets.is_empty() { return 1.0 }
+    let rig = me.rigs[one.kind.to_u64()]
+    one.pace(rig, 1.225) / std.f32.sqrt(rig.sheets[0].section.most * 0.93)
+}
+
+/// Moves the rudders to where the stick and the helps want them.
+fn Plane.steer(mut me: Plane, craft: Craft, rig: Rig, go: Go, speed: geo.Vec3, spin: geo.Vec3, air: geo.Vec3) {
+    let (stick, helps, seconds) = (me.stick, me.helps, go.seconds)
+    let pace = me.pace(rig, go.heavy)
+    let fast = std.f32.max(me.speed, pace * 0.35)
+    let weak = geo.clamp(pace / fast, 0.15, 2.5)
+    let grounded = me.flies == 0.0
+    let leans = geo.atan2(-go.basis.x.y, go.basis.y.y)
+    let nose = geo.asin(geo.clamp(-go.basis.z.y, -1.0, 1.0))
+    let (up, right, turns) = (spin.x, -spin.z, -spin.y)
+    let lead = GRAVITY / fast
+    let stalls = if rig.sheets.is_empty() { 0.25 } else { let sheet = rig.sheets[0]; sheet.section.stalls(Bent {}) + sheet.takes * sheet.section.most - geo.radians(craft.wing[0].set) }
+    let slow = pace / std.f32.sqrt(if rig.sheets.is_empty() { 1.4 } else { rig.sheets[0].section.most * 0.93 })
+    let (pitch, roll, yaw) = (stick.pitch, stick.roll, stick.yaw)
+    let angle = geo.radians(me.angle)
+
+    if helps.level || me.pilot.nose is .Some(_) {
+        let wants: f32 = 0.0
+        if me.pilot.nose is .Some(high) { wants = 1.6 * (high - nose) } else if grounded {
+            // On its wheels the stick lifts the nose, and gently.
+            wants = 1.5 * (geo.radians(9.0) * std.f32.max(pitch, 0.0) - std.f32.max(nose, 0.0) * if pitch > 0.0 { 1.0 } else { 0.5f32 })
+        } else {
+            let climbs = geo.radians(CLIMBS) * pitch
+            let way = geo.asin(geo.clamp(me.climb / std.f32.max(speed.length(), 1.0), -1.0, 1.0))
+            // Too slow for this climb: the nose goes down first.
+            let spare = geo.clamp((me.speed / slow - 1.15) / 0.25, 0.0, 1.0)
+            climbs = geo.mix(std.f32.min(climbs, geo.radians(-5.0)), climbs, if helps.stall { spare } else { 1.0 })
+            // Near the ground it comes down more gently, as in every landing.
+            if stick.gas < 0.5 && me.high < 25.0 && pitch > -0.6 { climbs = std.f32.max(climbs, -(0.7 + me.high * 0.22) / fast) }
+            let carries = geo.clamp(geo.cos(way) / std.f32.max(geo.cos(leans), 0.45) + 1.1 * (climbs - way) / lead, 0.1, craft.strong * 0.75)
+            wants = lead * (carries - geo.cos(way) * geo.cos(leans))
+        }
+        if helps.stall && !grounded { wants = std.f32.min(wants, 2.5 * (stalls * 0.8 - angle)) }
+        let miss = (wants - up) * weak
+        me.pilot.rests = geo.clamp(me.pilot.rests + miss * seconds * 2.2, -1.0, 1.0)
+        if grounded && pitch <= 0.0 && me.pilot.nose is .None { me.pilot.rests = geo.move_toward(me.pilot.rests, 0.0, seconds) }
+        pitch = geo.clamp(me.pilot.rests + miss * 1.3, -1.0, 1.0)
+        let lean = if me.pilot.nose is .Some(_) { 0.0 } else { geo.radians(LEANS) * roll }
+        let rolls = geo.clamp(2.2 * near(lean - leans), -1.3, 1.3)
+        let span = if rig.sheets.is_empty() { 10.0 } else { rig.sheets[0].span }
+        let gives = rolls * span / (2.0 * fast) / 0.09 + (rolls - right) * weak * 0.35
+        me.pilot.leans = if grounded { 0.0 } else { geo.clamp(me.pilot.leans + (rolls - right) * weak * seconds * 0.5, -0.4, 0.4) }
+        roll = geo.clamp(gives + me.pilot.leans, -1.0, 1.0)
+    } else if helps.stall && !grounded {
+        // Only holds against the hand when the angle gets near to the stall.
+        let left = (stalls * 0.85 - angle) / geo.radians(4.0) - up * 0.6
+        pitch = std.f32.min(pitch, geo.clamp(left, -0.6, 1.0))
+    }
+    if helps.turns || me.pilot.nose is .Some(_) {
+        if grounded {
+            let asks = geo.clamp(stick.yaw + if helps.level { stick.roll } else { 0.0 }, -1.0, 1.0)
+            let way = geo.atan2(go.basis.z.neg().x, -go.basis.z.neg().z)
+            if std.f32.abs(asks) > 0.05 { me.pilot.keeps = .None; yaw = asks } else {
+                let keeps = me.pilot.keeps ?? way
+                me.pilot.keeps = .Some(keeps)
+                yaw = geo.clamp((2.5 * near(keeps - way) - turns * 1.2) * std.f32.max(weak, 0.5), -1.0, 1.0)
+            }
+        } else {
+            me.pilot.keeps = .None
+            let around = lead * geo.sin(leans)
+            yaw = geo.clamp(stick.yaw + (geo.radians(me.slip) * 3.5 + (around - turns) * 1.0) * std.f32.min(weak, 1.5), -1.0, 1.0)
+        }
+    }
+    let flaps = stick.flaps
+    if helps.flaps {
+        let share = geo.clamp((1.75 - me.speed / slow) / 0.35, 0.0, 1.0)
+        flaps = std.f32.max(flaps, if stick.gas > 0.6 { std.f32.min(share, 0.34) } else if grounded { me.rudders.flaps } else { share })
+    }
+    let quick = craft.quick * seconds
+    let out = seconds / craft.flap_time
+    me.rudders = Rudders {
+        pitch: geo.move_toward(me.rudders.pitch, geo.clamp(pitch, -1.0, 1.0), quick)
+        roll: geo.move_toward(me.rudders.roll, geo.clamp(roll, -1.0, 1.0), quick)
+        yaw: geo.move_toward(me.rudders.yaw, geo.clamp(yaw, -1.0, 1.0), quick)
+        flaps: geo.move_toward(me.rudders.flaps, geo.clamp(flaps, 0.0, 1.0), out)
+        plates: geo.move_toward(me.rudders.plates, geo.clamp(stick.plates, 0.0, 1.0), seconds * 2.0)
+        trim: geo.move_toward(me.rudders.trim, geo.clamp(stick.trim, -1.0, 1.0), seconds * 0.5)
+    }
+}
+
+/// An angle between -PI and PI.
+fn near(angle: f32) -> f32 { geo.wrap(angle + geo.PI, geo.TAU) - geo.PI }

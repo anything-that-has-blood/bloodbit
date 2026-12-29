@@ -1,0 +1,129 @@
+/// What the package tells an agent: the forces on each part of an aircraft, why one fell, and a test flight beside the numbers of the file.
+namespace flight
+
+fn fixed(number: f32, digits: u64 = 1) -> str { std.text.fmt_f32_fixed(number, digits) }
+
+fn Fleet.name_of(me: Fleet, plane: u64) -> str { let at = me.all[plane].kind.to_u64(); if at < me.hangar.craft.names.len() { me.hangar.craft.names[at].clone() } else { "nothing" } }
+
+fn Fleet.line_of(me: Fleet, plane: u64) -> str {
+    let one = me.all[plane]
+    let where_ = if one.flies == 0.0 { if one.wet > 0.0 { "on the water" } else { "on the ground" } } else if one.high < LOOKS { "${fixed(one.high)} m high" } else { "high up" }
+    let state = if one.log.blow is .Some(_) { ", broken by a blow" } else if one.log.spin is .Some(_) { ", in a spin" } else if one.stalled > 0.3 { ", stalled" } else { "" }
+    "$plane ${me.name_of(plane)}: ${fixed(one.dial * 3.6)} km/h on the dial, $where_, ${fixed(one.climb)} m/s up, the air comes ${fixed(one.angle)} degrees from below and ${fixed(one.slip)} from the right, the wings carry ${fixed(one.carries, 2)} of its weight$state"
+}
+
+fn pushes(force: Force) -> str {
+    let (x, y, z) = (force.push.x.round().to_i32(), force.push.y.round().to_i32(), -force.push.z.round().to_i32())
+    let (up, left, roll) = (force.turn.x.round().to_i32(), force.turn.y.round().to_i32(), force.turn.z.round().to_i32())
+    "$z N ahead, $y up, $x right; turns the nose $up Nm up and ${0 - left} right, rolls it ${0 - roll} right"
+}
+
+/// One line for an aircraft, and one for each part: how hard it pushes and turns it now.
+pub fn Fleet.told(me: Fleet, plane: u64) -> str {
+    if plane >= me.all.len() || me.all[plane].gone { return "There is no aircraft $plane." }
+    let one = me.all[plane]
+    let craft = me.kind_of(plane)
+    let lines: Vec<str> = [me.line_of(plane)]
+    if one.forces.is_empty() { return "${lines[0]}\n  No step yet." }
+    let sum = geo.Vec3.ZERO
+    let at: u64 = 0
+    for i in 0..craft.wing.len() { let force = one.forces[at]; lines.push("  ${craft.wing[i].name}: ${pushes(force)}; air at ${fixed(force.angle)} degrees${if force.stalled > 0.01 { ", ${(force.stalled * 100.0).to_i32()} percent of it stalled" } else { "" }}"); at += 1 }
+    for _ in 0..craft.trunk.len() { lines.push("  body: ${pushes(one.forces[at])}"); at += 1 }
+    for i in 0..craft.motor.len() {
+        let spool = one.motors[i]
+        let state = if !spool.runs { "stands still" } else if craft.motor[i].drive == .Jet { "${(spool.turns * 100.0).to_i32()} percent" } else { "${spool.turns.to_i32()} turns, ${fixed(spool.power)} kW" }
+        lines.push("  motor ${i + 1}, $state: ${pushes(one.forces[at])}")
+        at += 1
+    }
+    for i in 0..craft.leg.len() { if one.feet[i].on { lines.push("  wheel ${i + 1}: carries ${(one.feet[i].load / GRAVITY).to_i32()} kg, ${pushes(one.forces[at])}") }; at += 1 }
+    for i in 0..craft.float.len() { if one.forces[at].push != geo.Vec3.ZERO { lines.push("  float ${i + 1}: ${pushes(one.forces[at])}") }; at += 1 }
+    for force in one.forces { sum = sum.add(force.push) }
+    lines.push("  all: ${(-sum.z).round().to_i32()} N ahead, ${sum.y.round().to_i32()} up, ${sum.x.round().to_i32()} right; its weight is ${(one.heavy * GRAVITY).round().to_i32()} N")
+    let rudders = one.rudders
+    lines.push("  rudders: pitch ${fixed(rudders.pitch, 2)}, roll ${fixed(rudders.roll, 2)}, yaw ${fixed(rudders.yaw, 2)}, flaps ${fixed(rudders.flaps, 2)}; gas ${fixed(one.stick.gas, 2)}")
+    if craft.load.any(|load| load.fuel) { lines.push("  fuel: ${fixed(me.fuel(plane))} kg") }
+    lines.push("  ${me.why(plane)}")
+    std.text.join(lines, "\n")
+}
+
+/// What went wrong with an aircraft, in words and in its order.
+pub fn Fleet.why(me: Fleet, plane: u64) -> str {
+    let one = me.all[plane]
+    let log = one.log
+    let lines: Vec<str> = []
+    if log.dry is .Some(when) { lines.push("${fixed(me.time - when)} s ago its fuel was gone, and the motor stopped.") }
+    let craft = me.kind_of(plane)
+    if log.stall is .Some(stall) {
+        let side = if stall.side < 0.0 { "left" } else if stall.side > 0.0 { "right" } else { "" }
+        let slow = me.stalls_at(plane)
+        let cause = if stall.carries > 1.3 || stall.dial > slow * 1.2 { "the wings carried ${fixed(stall.carries, 1)} times its weight${if std.f32.abs(stall.leans) > 35.0 { " in a turn that leaned ${std.f32.abs(stall.leans).to_i32()} degrees" } else { "" }}. That needs more speed than ${fixed(slow * std.f32.sqrt(std.f32.max(stall.carries, 1.0)) * 3.6, 0)} km/h, or less pull on the stick." } else { "it was too slow. Level flight without flaps needs more than ${fixed(slow * 3.6, 0)} km/h: lower the nose and give gas." }
+        lines.push("${fixed(me.time - stall.time)} s ago the $side wing stalled ${(stall.out * 100.0).to_i32()} percent of the way to its end, at ${fixed(stall.dial * 3.6)} km/h with the air ${fixed(stall.angle)} degrees from below: $cause")
+    }
+    if log.spin is .Some(when) { lines.push("It spins since ${fixed(me.time - when)} s and went round ${fixed(log.rounds)} times. Gas away, pedals against it, stick ahead, and pull out when it stops.") } else if log.rounds > 0.5 { lines.push("It was in a spin for ${fixed(log.rounds)} rounds.") }
+    if log.blow is .Some(blow) { lines.push("${fixed(me.time - blow.time)} s ago it hit something: that took ${fixed(blow.speed)} m/s from it, at ${fixed(blow.dial * 3.6)} km/h and ${fixed(blow.sinks)} m/s down.") }
+    if log.most > craft.strong { lines.push("Its wings carried ${fixed(log.most)} times its weight, more than the ${fixed(craft.strong)} that they are built for.") }
+    if lines.is_empty() { return "Nothing went wrong with it." }
+    std.text.join(lines, " ")
+}
+
+fn beside(name: str, found: f32, says: f32, unit: str) -> Option<str> {
+    if says == 0.0 { return .None }
+    let part = (found / says - 1.0) * 100.0
+    .Some("  $name: ${fixed(found)}$unit, the file says ${fixed(says)}, ${if part < 0.0 { "" } else { "+" }}${fixed(part)} percent${if std.f32.abs(part) > 10.0 { "  <- more than 10 percent away" } else { "" }}")
+}
+
+/// Flies a kind and puts what it did beside `says` of the file.
+pub fn Hangar.compare(me: Hangar, kind: str) -> str {
+    let craft = me.craft.get(kind) ?? return "There is no craft `$kind`. The file has ${std.text.join(me.craft.names, ", ")}."
+    let (found, says) = (me.fly(kind), craft.says)
+    let lines: Vec<str> = ["A test flight of `$kind` with ${fixed(craft.sum([one.weight for one in craft.load]).0, 0)} kg:"]
+    for line in [beside("lowest speed", found.stall, says.stall, " m/s"), beside("lowest speed with flaps", found.stall_flaps, says.stall_flaps, " m/s"), beside("climb", found.climb, says.climb, " m/s"), beside("top speed", found.top, says.top, " m/s"), beside("glide", found.glide, says.glide, " m for one down"), beside("slowest way down", found.sink, says.sink, " m/s"), beside("way to start", found.start, says.start, " m"), beside("way to stop", found.stop, says.stop, " m")] { if line is .Some(text) { lines.push(text.clone()) } }
+    if lines.len() == 1 { lines.push("  `says` in the file has no numbers to compare with.") }
+    std.text.join(lines, "\n")
+}
+
+impl bloodbit.Part for Fleet {
+    fn about() -> bloodbit.About { bloodbit.About { name: "flight", fits: "0.1", asks: "list, NUMBER (the force of each part of one), why NUMBER (why it fell), fly KIND (a test flight beside the numbers of the file, some seconds)" } }
+
+    fn faults(me: Fleet, app: bloodbit.App) -> Vec<str> {
+        let all: Vec<str> = []
+        for i in 0..me.hangar.craft.all.len() {
+            let craft = me.hangar.craft.all[i]
+            let name = me.hangar.craft.names[i]
+            if craft.wing.is_empty() { all.push("The craft `$name` has no `wing`: nothing carries it"); continue }
+            for moves in [Moves.Pitch, Moves.Roll] { if !craft.wing.any(|one| one.flap.any(|flap| flap.moves == moves)) { all.push("No wing of the craft `$name` has a flap that moves with `$moves`") } }
+            if craft.swings.x <= 0.0 || craft.swings.y <= 0.0 || craft.swings.z <= 0.0 { all.push("`swings` of the craft `$name` must be three numbers above 0") }
+            if craft.leg.is_empty() && craft.float.is_empty() { all.push("The craft `$name` has no `leg` and no `float`: it lands on its body") }
+            let (_, middle, _) = craft.sum([one.weight for one in craft.load])
+            let steady = craft.steady(craft.rig())
+            if middle.z > steady { all.push("The weight of the craft `$name` lies ${fixed(middle.z - steady, 2)} m behind the place where its wings carry it, so it turns over in the air: move `middle` or a load ahead") }
+        }
+        all
+    }
+
+    fn answer(mut me: Fleet, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 1 && words[0] == "list" { return .Some(std.text.join([me.line_of(i) for i in 0..me.all.len() if !me.all[i].gone], "\n")) }
+        if words.len() == 2 && words[0] == "fly" { return .Some(me.hangar.compare(words[1])) }
+        let why = words.len() == 2 && words[0] == "why"
+        if words.len() != 1 && !why { return .None }
+        let plane = std.num.parse_u64(words[words.len() - 1]) ?? return .None
+        if plane >= me.all.len() { return .Some("There are ${me.all.len()} aircraft, from 0") }
+        .Some(if why { me.why(plane) } else { me.told(plane) })
+    }
+}
+
+/// How far back the weight may lie before the nose no longer comes back by itself: the middle of all lift that a gust adds.
+fn Craft.steady(me: Craft, rig: Rig) -> f32 {
+    let (sum, places): (f32, f32) = (0.0, 0.0)
+    for i in 0..rig.sheets.len() {
+        let sheet = rig.sheets[i]
+        if sheet.upright { continue }
+        let slope = sheet.section.slope / (1.0 + sheet.section.slope * sheet.takes)
+        // Behind the first wing the air already goes down, and half of the angle is left.
+        let much = sheet.area * slope * if i > 0 && sheet.at.z > rig.sheets[0].at.z { 0.55 } else { 1.0f32 }
+        sum += much
+        places += much * sheet.at.z
+    }
+    for trunk in me.trunk { places -= 2.0 * 0.52 * trunk.size.x * trunk.size.y * trunk.size.z * 0.8 }
+    if sum > 0.0 { places / sum } else { 0.0 }
+}

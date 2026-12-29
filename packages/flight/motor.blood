@@ -1,0 +1,110 @@
+/// Propellers and jets. A propeller is a wing that turns: its blades feel the air at four places of their round, so all that it does to the aircraft comes from them.
+namespace flight
+
+/// The cut through a blade. The pitch counts from its flat side, and the air sees some degrees more.
+const BLADE: Section = Section { zero: -0.055, slope: 5.6, most: 1.4, least: 0.8, soft: 0.35, drag: 0.014, best: 0.4, grows: 0.07, turns: 0.0, mach: 0.78 }
+/// Where the blades are asked, as parts of their length, how much of the length each stands for, and what the end of the blade leaves of the lift there.
+const RINGS: [(f32, f32, f32); 5] = [(0.27, 0.17, 1.0), (0.44, 0.17, 1.0), (0.61, 0.17, 0.99), (0.775, 0.16, 0.95), (0.93, 0.14, 0.7)]
+/// What a motor loses inside of itself, as a part of its full turning force.
+const RUBS: f32 = 0.12
+/// How much of its swirl is left when the air has gone round the body.
+const SWIRLS: f32 = 0.5
+
+/// The air behind a propeller.
+@derive(Copy) struct Wash { hub: geo.Vec3, back: geo.Vec3, radius: f32, draws: f32, through: f32, twist: f32, axis: geo.Vec3 }
+
+/// The way that a motor pushes, in the axes of the aircraft.
+fn Motor.ahead(me: Motor) -> geo.Vec3 {
+    let (down, aside) = (geo.radians(me.down), geo.radians(me.aside))
+    geo.vec3(geo.sin(aside) * geo.cos(down), -geo.sin(down), -geo.cos(aside) * geo.cos(down))
+}
+
+/// The turning force of a motor with this much gas, in newton metres. `thin` is how heavy the air is beside that at the sea.
+fn Motor.turning(me: Motor, turns: f32, gas: f32, thin: f32) -> f32 {
+    let whole = me.power * 1000.0 / (me.turns * geo.TAU / 60.0)
+    let idle = (geo.pow(me.idle / me.turns, 2.0) * 1.25 + RUBS) / (1.0 + RUBS) / 1.2
+    let open = idle + (1.0 - idle) * geo.clamp(gas, 0.0, 1.0)
+    // The formula of Gagg and Farrar for motors in thin air.
+    let breath = std.f32.max((thin - 0.117) / 0.883, 0.0)
+    whole * (1.0 + RUBS) * (1.0 + 0.25 * (1.0 - turns / me.turns)) * open * breath
+}
+
+/// One step of a propeller. `air` is how the air goes by its hub. Gives its force and its turning, and the wash.
+fn Motor.spin(me: Motor, mut spool: Spool, air: geo.Vec3, gas: f32, heavy: f32, sound: f32, seconds: f32) -> (geo.Vec3, geo.Vec3, Wash) {
+    let ahead = me.ahead()
+    let axis = if me.right { ahead } else { ahead.neg() }
+    let fast = spool.turns * geo.TAU / 60.0
+    let radius = me.across * 0.5
+    let comes = -air.dot(ahead)
+    let first = geo.vec3(-ahead.z, 0.0, ahead.x).normalized()
+    let second = ahead.cross(first)
+    let (force, turn) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+    for (part, share, holds) in RINGS {
+        let far = part * radius
+        let set = geo.atan2(spool.pitch, geo.TAU * far)
+        // Broad in the middle and narrow at both ends.
+        let area = me.broad * (1.0 - 1.1 * (part - 0.55) * (part - 0.55)) * share * radius * me.blades.to_f32() * 0.25
+        for (x, y) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+            let out = first.scale(x).add(second.scale(y))
+            let way = axis.cross(out)
+            let (through, round) = (comes + spool.draws, fast * far - air.dot(way))
+            let meets = std.f32.sqrt(through * through + round * round)
+            if meets < 0.1 { continue }
+            let answer = BLADE.at(set - geo.atan2(through, round), Bent {}, meets / sound)
+            let press = 0.5 * heavy * meets * area
+            let (lift, drag) = (answer.lift * holds * press, answer.drag * press)
+            let push = ahead.scale(lift * round - drag * through).sub(way.scale(lift * through + drag * round))
+            force = force.add(push)
+            turn = turn.add(out.scale(far).cross(push))
+        }
+    }
+    let takes = -turn.dot(axis)
+    let motor = if spool.runs { me.turning(spool.turns, gas, heavy / 1.225) } else { 0.0 }
+    let rubs = RUBS * me.power * 1000.0 / (me.turns * geo.TAU / 60.0) * geo.clamp(spool.turns / me.idle * 2.0, 0.0, 1.0)
+    let next = std.f32.max(fast + seconds * (motor - rubs - takes) / (me.swings + seconds * 2.0 * std.f32.abs(takes) / std.f32.max(fast, 5.0)), 0.0)
+    spool.turns = next * 60.0 / geo.TAU
+    spool.power = (motor - rubs) * fast / 1000.0
+    spool.turning = takes
+    spool.push = force.dot(ahead)
+    if me.coarse is .Some(coarse) { spool.pitch = geo.clamp(spool.pitch + (spool.turns / me.turns - 1.0) * me.across * 2.5 * seconds, me.pitch, coarse) }
+    let whole = geo.PI * radius * radius
+    let pushed = spool.push / (2.0 * heavy * whole)
+    let square = comes * comes * 0.25 + pushed
+    let draws = if square > 0.0 { -comes * 0.5 + std.f32.sqrt(square) } else { -comes * 0.45 }
+    if comes < 0.0 && pushed <= 0.0 { draws = 0.0 }
+    spool.draws += (draws - spool.draws) * std.f32.min(seconds * 12.0, 1.0)
+    let through = std.f32.max(comes + spool.draws, 1.0)
+    let back = air.sub(ahead.scale(2.0 * spool.draws))
+    let wash = Wash { hub: me.at, back: if back.length() > 0.5 { back.normalized() } else { ahead.neg() }, radius, draws: spool.draws, through, twist: takes / (heavy * whole * through) * SWIRLS, axis }
+    (force, turn, wash)
+}
+
+/// How much faster and in which circle the air goes behind the propeller, for a thing so broad at this place.
+fn Wash.at(me: Wash, place: geo.Vec3, broad: f32) -> geo.Vec3 {
+    let there = place.sub(me.hub)
+    let behind = there.dot(me.back)
+    if behind <= 0.0 || me.draws == 0.0 { return geo.Vec3.ZERO }
+    let grows = 1.0 + behind / std.f32.sqrt(behind * behind + me.radius * me.radius)
+    let narrow = me.radius * std.f32.sqrt(geo.clamp(me.through / std.f32.max(me.through + me.draws * (grows - 1.0), 0.5), 0.3, 2.0))
+    let away = there.sub(me.back.scale(behind))
+    let far = away.length()
+    let share = geo.clamp((narrow - far + broad * 0.5) / std.f32.max(broad, 0.05), 0.0, 1.0)
+    if share == 0.0 { return geo.Vec3.ZERO }
+    let round = me.axis.cross(away).scale(me.twist / geo.pow(std.f32.max(far, me.radius * 0.35), 2.0))
+    me.back.scale(me.draws * grows).add(round).scale(share)
+}
+
+/// One step of a jet. Gives its force.
+fn Motor.blow(me: Motor, mut spool: Spool, gas: f32, heavy: f32, mach: f32, seconds: f32) -> geo.Vec3 {
+    let wants = if spool.runs { 0.04 + 0.96 * geo.clamp(gas, 0.0, 1.0) } else { 0.0 }
+    spool.turns = geo.move_toward(spool.turns, wants, seconds / me.start)
+    spool.push = me.push * spool.turns * geo.pow(heavy / 1.225, 0.8) * std.f32.max(1.0 - (1.0 - me.fades) * mach, 0.0)
+    me.ahead().scale(spool.push)
+}
+
+/// Kilograms of fuel in a second.
+fn Motor.drinks(me: Motor, spool: Spool) -> f32 {
+    if !spool.runs { return 0.0 }
+    if me.drive == .Jet { return std.f32.max(spool.push, me.push * 0.05) / 1000.0 * me.burns / 3600.0 }
+    std.f32.max(spool.power + RUBS * me.power * spool.turns / me.turns, 0.0) * me.burns / (1.0 + RUBS) / 3600.0
+}

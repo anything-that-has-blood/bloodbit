@@ -59,6 +59,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
 - **A living town** (`bustle`): each person and car is a number far away and a body with weight when somebody hits it, with the same looks, damage and driver afterwards. People drive, park and get out, what happens spreads, and one limit holds for all ([bustle.md](bustle.md)).
 - **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer. Hits bend them, tear pieces off, burst tyres and set them on fire ([rides.md](rides.md)).
+- **Flight**: aircraft from a text file that fly by the force of the air on each strip of their wings, with stall, spin, propellers and helps for the player, and a test flight beside the numbers of a book ([flight.md](flight.md)).
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, words with an outline, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
@@ -210,7 +211,7 @@ Core, because many games use them:
 Optional packages and a tool. They wait until a game needs them:
 
 - **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe`, tiles from the whole planet to a runway.
-- **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): forces on each part of a wing, stall, propellers and jets.
+- **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): the package `flight` has the forces on each part of a wing, stall, spin and propellers, tested beside the book of one light aircraft ([flight.md](flight.md)). Left: jets, gliders, floats and a load that changes beside such numbers, and an example.
 - **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers, houses, also for `layout`, and pictures from above ([maps.md](maps.md)). Left: tiles in degrees for a round world, bridges that no map marks.
 
 ## Useful for fewer games

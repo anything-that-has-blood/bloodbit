@@ -1,0 +1,98 @@
+# Flight from the forces on each part
+
+The optional package `flight` cuts each wing into strips and asks the air for the force on every one of them, many times in a second. So an aircraft climbs, stalls, spins and glides because of its form and its weight, and no rule says that it should. What an aircraft is stands in a text file.
+
+For aeroplanes that only have to look right beside cars and boats, take [`rides`](rides.md): fewer numbers, and it cannot stall in a wrong moment. Take `flight` when flying is the game.
+
+```blood
+struct Post { space: bump.Space, fleet: flight.Fleet, beat: bloodbit.Steady = bloodbit.Steady {}, .. }
+
+for name in ["throttle", "pitch", "roll", "yaw", "brake"] { app.lever(name) }          // in `start`: keys, gamepads, sticks, fingers
+let fleet = flight.Fleet.of(app.content("flight"))                                     // assets/flight.toml, a copy of packages/flight/hangar.toml
+let mine = fleet.add(mut space, "trainer", at, turn: turn, speed: 40.0)                // without `speed` it stands on its wheels at `at`
+
+fn parts(mut me: Post, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.fleet, mut app) }
+
+me.fleet.all[mine].stick = flight.stick_of(app)                                        // in `turn`: what the player wants
+for _ in 0..me.beat.steps(app.seconds) {
+    me.fleet.step(mut me.space, app.scene.wind, me.beat.each, { at => flight.Ground.GRASS })
+    me.space.step(me.beat.each)
+}
+let (place, turn) = me.fleet.between(me.space, mine, me.beat.between())                // for the camera and the model
+```
+
+- **Units**: metres, kilograms, newtons, and degrees in the file. The front looks along -z, and `at` is on the ground below the aircraft.
+- **Step both with the same seconds**, 60 times in a second. The same stick gives the same flight on all systems, also after a save.
+- `fleet.all[mine]` has what a dial shows: `speed` through the air, `dial` (what a true dial shows, less in thin air), `angle` and `slip` of the air, `climb`, `high` above the ground, `carries` (how many times its weight the wings carry), `stalled` (the part of the wing), `motors`, `feet`.
+- `fleet.place(mut space, mine, at, turn: turn, speed: 40.0)` puts it somewhere else, `fleet.remove(mut space, mine)` takes it out.
+
+## What the air does
+
+- **Wings**: each strip feels the way of the air where it is: the flight, the turning of the aircraft, the wind there, the stream behind the propeller, and what the other wings pull down. When one half stalls first, it drops, and with the pedals held that becomes a spin.
+- **Flaps and rudders** are parts of a strip. They give lift, cost drag and turn the nose, as thin wings do in theory.
+- **Propellers** are wings that turn: five places on each blade at four places of the round. The turning force on the aircraft, the pull to the left while the nose is high, the stream over the tail, the brake of a dead motor and the force of a gyroscope come from there.
+- **Thin air**: the standard air of ICAO, colder and thinner with the height. `fleet.air.sea` says how high the sea is in the world, `fleet.air.warmer` makes a hot day. Motors lose power in it.
+- **The body** takes speed, is pushed from the side, and wants to turn across, which the tail must hold.
+- **Wheels** have springs, brakes and tyres that slide on what `ground` says: `flight.Ground.ROAD`, `GRASS`, `WET`, `ICE`, or `.{ grip: 0.3, drag: 0.1 }`.
+
+## Helps for the player
+
+Each is a switch of `fleet.all[mine].helps`, and all are on at first. They move the same stick and pedals as the player, and bend no rule of the air. `flight.Helps.NONE` is the bare aircraft.
+
+| Help | What it does |
+| --- | --- |
+| `level` | The stick says how far it leans and how steep it climbs. Let it go, and the aircraft flies level. Near the ground it comes down gently |
+| `stall` | Never lets the wings come near the angle where they stall |
+| `turns` | Moves the pedals in turns, and holds the way on the runway against the turning of the propeller |
+| `flaps` | Takes the flaps out and in by the speed |
+
+## A craft in the file
+
+`tools/bit api Craft`, `api Wing`, `api Foil`, `api Flap`, `api Motor` and `api Leg` list all fields with their first values. [`hangar.toml`](../packages/flight/hangar.toml) is one to copy.
+
+| Part | What it says |
+| --- | --- |
+| `weight`, `middle`, `swings` | kilograms without loads, where the middle of that is, and how hard it is to turn nose up, aside and round |
+| `[[craft.NAME.wing]]` | `at` (the front quarter), `span`, `deep`, `end`, `sweep`, `lean`, `set`, `twist`, `upright` for a fin, `strips`, its `foil` and its `flap` |
+| `foil` | `zero` (degrees without lift), `slope`, `most`, `soft` (how sudden the stall is), `drag`: from any table of wings |
+| `flap` | `moves` (`Pitch`, `Roll`, `Yaw`, `Flaps`, `Brakes`), `from` and `to` along the wing, its `part` of the depth, degrees `down` and `up` |
+| `trunk`, `motor`, `leg`, `load` | the body, the motors, the wheels, and what it carries. A load with `fuel = true` is what the motors burn |
+| `says` | what books say about it. A test flight measures the same |
+
+The loads change in the game: `fleet.all[mine].loads[1] = 80.0`. The aircraft gets lighter or its nose heavier at once.
+
+## For agents
+
+```sh
+tools/bit GAME flight list          # one line for each aircraft
+tools/bit GAME flight 0             # the force of each part now, how it turns the aircraft, and what is stalled
+tools/bit GAME flight why 0         # why it fell: too slow, too much pull, a spin, no fuel, a blow
+tools/bit GAME flight fly trainer   # a test flight: the lowest speed, climb, top speed, glide and the ways on the runway beside `says`
+```
+
+- **A new aircraft**: take the numbers of a book into `says`, the form from a drawing with three views, then change `most`, `drag` and `pitch` of the propeller until `flight fly` says that no number is more than 10 percent away.
+- **A weight too far back** is a fault that `tools/bit` tells at the start: such an aircraft turns over by itself.
+- `fleet.all[mine].forces` has the same numbers for a game that wants to draw them.
+
+## Beside true aircraft
+
+`trainer` has the form and the numbers of the Cessna 172S. A test flies it in still air at the sea and compares:
+
+| | The book | Here |
+| --- | --- | --- |
+| Lowest speed, without and with flaps | 53 and 48 kt (27.3 and 24.7 m/s) | 26.7 and 24.2 m/s |
+| Climb at 74 kt | 730 ft a minute (3.7 m/s) | 3.6 m/s |
+| Top speed | 126 kt (64.8 m/s) | 64.2 m/s |
+| Glide without the motor | about 9 to 1 | 9.2 to 1 |
+| On the road until it flies, and until it stands | 960 and 575 ft (293 and 175 m) | 279 and 177 m |
+| Turns of the propeller at rest | 2,300 to 2,400 | 2,400 |
+
+Where the numbers are from:
+
+- The aircraft: Cessna, *Pilot's Operating Handbook, Skyhawk SP, Model 172S*, the pages about performance. The propeller at rest: the type certificate data sheet EA-9705 of Brazil, which gives a range.
+- How strongly it comes back by itself, and how hard it is to turn: J. Roskam, *Airplane Flight Dynamics and Automatic Flight Controls*, the table for this aircraft. A test holds it in a stream of air and compares seven of them.
+- The wing: I. Abbott and A. von Doenhoff, *Theory of Wing Sections*: NACA 2412 has no lift at -2.1 degrees and the most at 16. Behind the stall: S. Hoerner, *Fluid-Dynamic Drag*, a plate across the wind.
+- Flaps: H. Glauert, the theory of thin wings. A quarter of the depth counts as 61 percent of its angle.
+- Motors in thin air: the formula of Gagg and Farrar. The best that a propeller can do: Rankine and Froude, the law of momentum. The air: ICAO, the standard atmosphere.
+
+What it leaves out: wings that bend, ice, the shocks of the air near the speed of sound, and helicopters. For those with a rotor take `rides`.

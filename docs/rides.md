@@ -60,6 +60,7 @@ Ready kinds: `hatch`, `coupe`, `racer`, `kart`, `lorry`, `bike`, `trailer`, `wag
 - **Tank**: gas and brake drive it ahead and back, and the steering turns it where it stands.
 - **Aeroplane**: gas, and the levers `pitch`, `roll` and `yaw`. It needs its `stall` speed to rise.
 - **Helicopter**: gas is up and the brake is down. With neither it stays at its height. `pitch` and `roll` lean it, and it flies there.
+- **An aeroplane that flies as a true one**, with a stall, flaps and a runway that is too short: the package [`flight`](flight.md).
 - **Keys of an aircraft**: `rides.wish_of(app, form)` with the levers `throttle`, `pitch`, `roll`, `yaw`, `handbrake` for an aeroplane, and `lift` for a helicopter: `app.lever("lift", "Up and down", less: [.C], more: [.Space], pad: .Some(.Triggers))`.
 - **Colour**: `all[car].colour = .Some(0x2c5aa8)` paints one ride alone, before the first `show`.
 - **Boat**: the game says how high the water is: `rides.water = .Some(0.0)`.

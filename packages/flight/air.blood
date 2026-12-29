@@ -1,0 +1,281 @@
+/// One step of all aircraft: what the air does to each strip of each wing, to the trunk and to the motors.
+namespace flight
+
+/// The air pushes in so many small steps, so that a light aircraft that rolls fast stays calm.
+const PARTS: u32 = 3
+/// Slower than this for `CALM` seconds with the motor off an aircraft sleeps.
+const SLOW: f32 = 0.05
+const CALM: f32 = 0.8
+/// How far down an aircraft looks for the ground.
+const LOOKS: f32 = 60.0
+/// The lift of a wing leaves it in two whirls that are nearer to each other than its ends.
+const WHIRLS: f32 = 0.785
+
+/// What a step of one aircraft needs again and again.
+@derive(Copy) struct Go { seconds: f32, time: f32, place: geo.Place, basis: geo.Basis, back: geo.Basis, middle: geo.Place, heavy: f32, sound: f32 }
+
+fn Go.world(me: Go, inner: geo.Vec3) -> geo.Place { me.place.add(me.basis.apply(inner)) }
+fn Go.inner(me: Go, way: geo.Vec3) -> geo.Vec3 { me.back.apply(way) }
+
+/// Adds a force in newtons at a place to what one part feels.
+fn Plane.note(mut me: Plane, go: Go, number: u64, force: geo.Vec3, at: geo.Place) {
+    let push = go.inner(force)
+    let old = me.forces[number]
+    me.forces[number] = Force { push: old.push.add(push), turn: old.turn.add(go.inner(at.sub(go.middle)).cross(push)), angle: old.angle, stalled: old.stalled }
+}
+
+/// Moves all aircraft by one step of the game, just before `space.step` with the same seconds. `wind` is `app.scene.wind`, and `ground` says what the wheels roll on: `{ _ => flight.Ground.GRASS }`.
+pub fn Fleet.step(mut me: Fleet, mut space: bump.Space, wind: bump.Wind, seconds: f32, ground: |geo.Place| -> Ground) {
+    // In the first round of `start` the file is not there yet.
+    if me.hangar.craft.all.is_empty() || seconds <= 0.0 { return }
+    if me.rigs.len() != me.hangar.craft.all.len() { me.rig() }
+    me.time += seconds
+    for i in 0..me.all.len() {
+        let (body, kind, gone) = (me.all[i].body, me.all[i].kind, me.all[i].gone)
+        if gone || !space.alive(body) || kind.to_u64() >= me.rigs.len() { continue }
+        let plane = std.mem.replace(mut me.all[i], Plane { kind, body })
+        plane.was = space.at(body)
+        plane.faced = space.turn(body)
+        if space.asleep(body) && plane.stick.gas == 0.0 { me.all[i] = move plane; continue }
+        let craft = me.hangar.craft.all[kind.to_u64()]
+        plane.weigh(craft, mut space)
+        let basis = space.turn(plane.body).basis()
+        let middle = space.middle(plane.body)
+        let go = Go { seconds, time: me.time, place: space.at(plane.body), basis, back: basis.transposed(), middle, heavy: me.air.heavy(middle.y), sound: me.air.sound(middle.y) }
+        go.run(mut plane, craft, me.rigs[kind.to_u64()], me.layers, me.water, mut space, wind, ground)
+        me.all[i] = move plane
+    }
+}
+
+fn Go.run(me: Go, mut plane: Plane, craft: Craft, rig: Rig, layers: u32, water: Option<f64>, mut space: bump.Space, wind: bump.Wind, ground: |geo.Place| -> Ground) {
+    let (began, turned) = (space.speed(plane.body), space.spin(plane.body))
+    let (speed, spin) = (me.inner(began), me.inner(turned))
+    let center = me.inner(me.middle.sub(me.place))
+    let calm = wind.calm()
+    let blows = if calm { geo.Vec3.ZERO } else { me.inner(wind.at(me.middle)) }
+    let air = blows.sub(speed)
+    plane.speed = air.length()
+    plane.dial = plane.speed * std.f32.sqrt(me.heavy / 1.225)
+    plane.climb = began.y
+    if plane.speed > 1.0 { plane.angle = geo.atan2(air.y, air.z) / geo.radians(1.0); plane.slip = -geo.asin(geo.clamp(air.x / plane.speed, -1.0, 1.0)) / geo.radians(1.0) } else { plane.angle = 0.0; plane.slip = 0.0 }
+    plane.high = me.look_down(plane, layers, water, space)
+    plane.steer(craft, rig, me, speed, spin, air)
+    let trunks = craft.wing.len()
+    let motors = trunks + craft.trunk.len()
+    let legs = motors + craft.motor.len()
+    let floats = legs + craft.leg.len()
+    plane.forces = [Force {} for _ in 0..floats + craft.float.len()]
+    let washes: Vec<Wash> = []
+    let (steady, steady_turn) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+    let whirls = geo.Vec3.ZERO
+    let thirst: f32 = 0.0
+    for i in 0..craft.motor.len() {
+        let motor = craft.motor[i]
+        let spool = plane.motors[i]
+        let arm = motor.at.sub(center)
+        let push = geo.Vec3.ZERO
+        let turn = geo.Vec3.ZERO
+        if motor.drive == .Jet { push = motor.blow(mut spool, plane.stick.gas, me.heavy, plane.speed / me.sound, me.seconds) } else {
+            let (force, turns, wash) = motor.spin(mut spool, air.sub(spin.cross(arm)), plane.stick.gas, me.heavy, me.sound, me.seconds)
+            push = force
+            turn = turns
+            washes.push(wash)
+            whirls = whirls.add(wash.axis.scale(motor.swings * spool.turns * geo.TAU / 60.0))
+        }
+        thirst += motor.drinks(spool) * me.seconds
+        plane.motors[i] = spool
+        turn = turn.add(arm.cross(push))
+        steady = steady.add(push)
+        steady_turn = steady_turn.add(turn)
+        plane.forces[motors + i] = Force { push, turn }
+    }
+    if thirst > 0.0 { plane.drink(craft, thirst, me.time) }
+    // The air at each strip: the wind there, the wash of the propellers, and what the lift of the other wings pulls down.
+    let airs: Vec<geo.Vec3> = Vec.with_capacity(rig.strips.len())
+    let back = if plane.speed > 1.0 { air.over(plane.speed) } else { geo.Vec3.BACK }
+    for strip in rig.strips {
+        let sum = if calm || wind.gusts == 0.0 && wind.draughts.is_empty() { blows } else { me.inner(wind.at(me.world(strip.at))) }
+        for wash in washes { sum = sum.add(wash.at(strip.at, strip.broad)) }
+        for w in 0..rig.sheets.len() {
+            if w.to_u32() == strip.wing || rig.sheets[w].upright || plane.whirls[w] == 0.0 { continue }
+            let there = strip.at.sub(rig.sheets[w].at)
+            sum = sum.sub(geo.vec3(0.0, sinks(there, back, rig.sheets[w].span, plane.whirls[w]), 0.0))
+            // The same whirls below the ground, upside down: the ground stops the air that goes down.
+            if plane.high < LOOKS { sum = sum.add(geo.vec3(0.0, sinks(there.add(geo.vec3(0.0, 2.0 * (plane.high + rig.sheets[w].at.y), 0.0)), back, rig.sheets[w].span, plane.whirls[w]), 0.0)) }
+        }
+        if craft.trunk.len() > 0 { sum = sum.add(craft.trunk[0].bends(strip.at, blows.sub(speed))) }
+        airs.push(sum)
+    }
+    let near = [if sheet.upright { 1.0f32 } else { let far = 16.0 * std.f32.max(plane.high + sheet.at.y, 0.05) / sheet.span; far * far / (1.0 + far * far) } for sheet in rig.sheets]
+    let (now, turns) = (speed, spin)
+    let small = me.seconds / PARTS.to_f32()
+    let lifts = [0.0f32 for _ in rig.sheets]
+    let gones = [0.0f32 for _ in rig.sheets]
+    let angles = [0.0f32 for _ in rig.sheets]
+    let before = [0.0f32 for _ in rig.strips]
+    for part in 0..PARTS {
+        let old = before.clone()
+        let (force, turn) = (steady, steady_turn)
+        let last = part + 1 == PARTS
+        for i in 0..rig.strips.len() {
+            let strip = rig.strips[i]
+            let sheet = rig.sheets[strip.wing.to_u64()]
+            let arm = strip.at.sub(center)
+            let flow = airs[i].sub(now).sub(turns.cross(arm))
+            let (ahead, up) = (-flow.dot(strip.front), flow.dot(strip.top))
+            let fast = ahead * ahead + up * up
+            if fast < 0.01 { continue }
+            let long = std.f32.sqrt(fast)
+            let angle = geo.atan2(up, ahead)
+            if sheet.trimmed { angle += geo.radians(craft.trims) * -plane.rudders.trim }
+            let bent = strip.bent(sheet.section, plane.rudders)
+            let takes = sheet.takes * near[strip.wing.to_u64()] * std.f32.max(ahead / long, 0.0)
+            // The lift of the whole wing pulls the air down before it, so each strip feels less than the angle.
+            let feels = angle
+            let answer = sheet.section.at(feels, bent, long / me.sound)
+            // What one half carries more than the other sits on a wing that is only half as long.
+            let other = if part == 0 || strip.side == 0.0 { 0.0 } else { takes * 0.5 * (old[i] - old[strip.mirror.to_u64()]) }
+            for _ in 0..3u32 { feels += (angle - other - takes * answer.lift - feels) / (1.0 + takes * sheet.section.slope); answer = sheet.section.at(feels, bent, long / me.sound) }
+            before[i] = answer.lift
+            let area = strip.broad * strip.deep
+            let press = 0.5 * me.heavy * fast * area
+            let lift = strip.top.scale(ahead).add(strip.front.scale(up)).scale(press * answer.lift / long)
+            let drag = strip.top.scale(up).sub(strip.front.scale(ahead)).scale(press * (answer.drag + answer.lift * (answer.lift * takes + other)) / long)
+            let push = lift.add(drag)
+            let twist = arm.cross(push).add(strip.front.cross(strip.top).scale(press * strip.deep * answer.turns))
+            force = force.add(push)
+            turn = turn.add(twist)
+            if last {
+                let w = strip.wing.to_u64()
+                let old = plane.forces[w]
+                plane.forces[w] = Force { push: old.push.add(push), turn: old.turn.add(twist) }
+                lifts[w] += long * area * answer.lift
+                gones[w] += answer.gone * area
+                angles[w] += angle * area
+                if answer.gone > 0.3 && w == 0 { plane.note_stall(strip, angle, geo.atan2(-me.basis.x.y, me.basis.y.y), me.time) }
+            }
+        }
+        for i in 0..craft.trunk.len() {
+            let trunk = craft.trunk[i]
+            let (push, twist) = trunk.meets(blows.sub(now), turns, center, washes, me.heavy)
+            force = force.add(push)
+            turn = turn.add(twist)
+            if last { plane.forces[trunks + i] = Force { push, turn: twist } }
+        }
+        now = now.add(force.scale(small / plane.heavy))
+        // What turns already keeps its axis: a propeller and the aircraft itself.
+        let keeps = turns.cross(turns.mul(plane.swings).add(whirls))
+        turns = turns.add(turn.sub(keeps).div(plane.swings).scale(small))
+    }
+    for w in 0..rig.sheets.len() {
+        let sheet = rig.sheets[w]
+        plane.forces[w].angle = angles[w] / sheet.area / geo.radians(1.0)
+        plane.forces[w].stalled = gones[w] / sheet.area
+        let whirl = 0.5 * lifts[w] / (WHIRLS * sheet.span)
+        plane.whirls[w] += (whirl - plane.whirls[w]) * std.f32.min(me.seconds * std.f32.max(plane.speed, 1.0) / (3.0 * sheet.area / sheet.span), 1.0)
+    }
+    if rig.sheets.len() > 0 { plane.stalled = plane.forces[0].stalled }
+    let lifted: f32 = 0.0
+    for w in 0..rig.sheets.len() { lifted += plane.forces[w].push.y }
+    plane.carries = lifted / (plane.heavy * GRAVITY)
+    space.set_speed(plane.body, me.basis.apply(now), me.basis.apply(turns))
+    let count = me.stand(mut plane, craft, layers, mut space, legs, ground)
+    plane.wet = if water is .Some(level) { me.swim(mut plane, craft, mut space, level, floats) } else { 0.0 }
+    plane.flies = if count > 0 || plane.wet > 0.0 { 0.0 } else { plane.flies + me.seconds }
+    plane.watch(me, began, turned, space)
+    let still = plane.stick.gas == 0.0 && plane.wet == 0.0 && count == craft.leg.len() && (plane.stick.brake > 0.0 || !plane.motors.any(|one| one.runs)) && began.sub(space.gravity.scale(me.seconds * RESTS)).length() < SLOW && turned.length() < SLOW
+    plane.calm = if still { plane.calm + me.seconds } else { 0.0 }
+    if plane.calm > CALM { space.rest(plane.body) }
+}
+
+/// Metres from the wheels to the ground or the water below, or `LOOKS`.
+fn Go.look_down(me: Go, plane: Plane, layers: u32, water: Option<f64>, space: bump.Space) -> f32 {
+    let from_ = me.place.add(me.basis.y.scale(0.5))
+    let high = LOOKS
+    if space.ray(from_, geo.vec3(0.0, -LOOKS, 0.0), layers: layers, but: plane.body) is .Some(hit) { high = hit.distance - 0.5 }
+    if water is .Some(level) { high = std.f32.min(high, (me.place.y - level).to_f32()) }
+    std.f32.max(high, 0.0)
+}
+
+/// The two whirls behind a wing and the one inside of it, by the law of Biot and Savart: how fast the air goes down at a place beside the middle of the wing.
+fn sinks(there: geo.Vec3, back: geo.Vec3, span: f32, whirl: f32) -> f32 {
+    let half = span * WHIRLS * 0.5
+    let (along, high) = (there.dot(back), there.y - there.dot(back) * back.y)
+    let core = 0.0025 * span * span
+    let sum: f32 = 0.0
+    for side in [-1.0f32, 1.0] {
+        let beside = side * half - there.x
+        let square = beside * beside + high * high + core
+        sum += side * beside / square * (1.0 + along / std.f32.sqrt(along * along + square))
+        let near = along * along + high * high + core
+        sum += side * beside * along / (near * std.f32.sqrt(near + beside * beside))
+    }
+    sum * whirl / (4.0 * geo.PI)
+}
+
+/// What the flaps and the rudders change on this strip now.
+fn Strip.bent(me: Strip, section: Section, rudders: Rudders) -> Bent {
+    let bent = Bent {}
+    for pull in me.pulls {
+        if pull.moves == .Brakes { bent.spoils += rudders.plates * pull.share; continue }
+        let much = pull.side * match pull.moves { .Pitch => rudders.pitch, .Roll => rudders.roll, .Yaw => rudders.yaw, _ => rudders.flaps }
+        if much == 0.0 { continue }
+        let angle = much * if much > 0.0 { pull.down } else { pull.up }
+        // Behind a flap that is far out the air no longer follows.
+        let counts = angle * pull.works * pull.share * 0.85 / (1.0 + angle * angle * 1.5)
+        bent.zero -= counts
+        let more = section.slope * counts
+        bent.most += more * pull.holds
+        bent.turns += more * pull.nose
+        let sine = geo.sin(angle)
+        bent.drag += pull.drag * sine * sine * pull.share
+    }
+    bent
+}
+
+/// `flow` is how the air goes by the middle of the aircraft, without the wash.
+fn Trunk.meets(me: Trunk, flow: geo.Vec3, turns: geo.Vec3, center: geo.Vec3, washes: Vec<Wash>, heavy: f32) -> (geo.Vec3, geo.Vec3) {
+    let middle = me.at.add(geo.vec3(0.0, 0.0, me.size.z * 0.5))
+    let blown = flow
+    for wash in washes { blown = blown.add(wash.at(middle, me.size.x)) }
+    let force = blown.scale(0.5 * heavy * me.drag * blown.length())
+    let turn = middle.sub(center).cross(force)
+    for k in 0..4u32 {
+        let arm = me.at.add(geo.vec3(0.0, 0.0, me.size.z * (k.to_f32() + 0.5) * 0.25)).sub(center)
+        let air = flow.sub(turns.cross(arm))
+        let across = std.f32.sqrt(air.x * air.x + air.y * air.y)
+        // Narrow at its nose and at its tail.
+        let press = 0.5 * heavy * across * me.blunt * me.size.z * 0.25 * if k == 0 || k == 3 { 0.6 } else { 1.0f32 }
+        let push = geo.vec3(air.x * me.size.y, air.y * me.size.x, 0.0).scale(press)
+        force = force.add(push)
+        turn = turn.add(arm.cross(push))
+    }
+    // The air that goes round a long body wants to turn it across (M. Munk).
+    let room = 0.52 * me.size.x * me.size.y * me.size.z
+    (force, turn.add(flow.cross(geo.Vec3.BACK).scale(heavy * room * 0.8 * std.f32.max(flow.z, 0.0))))
+}
+
+/// How the air goes round the trunk to a wing: more of it from below beside a body that flies nose up, and from the side it lifts one half of a high wing and presses the other.
+fn Trunk.bends(me: Trunk, at: geo.Vec3, flow: geo.Vec3) -> geo.Vec3 {
+    let along = (at.z - me.at.z) / me.size.z
+    let round = (me.size.x + me.size.y) * 0.25 * geo.smooth_step(0.0, 0.15, along) * (1.0 - geo.smooth_step(0.5, 0.85, along))
+    if round <= 0.0 { return geo.Vec3.ZERO }
+    let (x, y) = (at.x, at.y - me.at.y)
+    let far = std.f32.max(x * x + y * y, round * round)
+    let much = round * round / (far * far)
+    geo.vec3(-(flow.x * (x * x - y * y) + 2.0 * flow.y * x * y) * much, (flow.y * (x * x - y * y) - 2.0 * flow.x * x * y) * much, 0.0)
+}
+
+/// Takes fuel from all tanks alike. Without any the motors stop.
+fn Plane.drink(mut me: Plane, craft: Craft, much: f32, time: f32) {
+    let sum: f32 = 0.0
+    let tanks = false
+    for i in 0..craft.load.len() { if craft.load[i].fuel { sum += me.loads[i]; tanks = true } }
+    if !tanks { return }
+    if sum <= much {
+        for i in 0..craft.load.len() { if craft.load[i].fuel { me.loads[i] = 0.0 } }
+        if me.motors.any(|one| one.runs) { me.log.dry = .Some(time); for motor in mut me.motors { motor.runs = false } }
+        return
+    }
+    for i in 0..craft.load.len() { if craft.load[i].fuel { me.loads[i] -= much * me.loads[i] / sum } }
+}
