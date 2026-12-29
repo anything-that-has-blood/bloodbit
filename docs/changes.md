@@ -33,6 +33,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `app.keep_picture(path)` writes the window of this turn into a PNG file.
 - `app.stay()` keeps the window open that the player just closed.
 - `input.any_pressed()` is the key that was pressed now, for a menu that changes keys.
+- `app.show_folder(name)` shows the player where a file of `app.write_file` lies.
 - **Corners at the rim of the picture**: `scene.occlusion` made a dark band along the upper edge over flat ground, because it took the last row for what is beside the picture. The band is gone.
 - **Reflections** come from the exact table of rough facets, no longer from a formula near it: rough dark things get a little brighter along their rim. A surface with `SPECULAR = 0.0` mirrors nothing, also not at a flat angle.
 - `Light.wide` gives the sun a width: a shadow is sharp at the foot of a house and soft at the end of a tower.
