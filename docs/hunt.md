@@ -1,7 +1,9 @@
 # A search: who saw what, and where they look
 
 The optional package `hunt` lets guards look for somebody, in a village, a castle or a city. A witness knows only what they could see, a guard knows only what they saw or heard, and each guard acts by that. So another coat behind a house helps, and a circle on the map does not exist.
-In [`examples/thorp`](../examples/thorp/thorp.blood) two guards of a village look for the thief of a cup by [their file](../examples/thorp/watch.toml).
+In [`examples/thorp`](../examples/thorp/thorp.blood) two guards of a village look for the thief of a cup by [their file](../examples/thorp/watch.toml). [`examples/dragnet`](../examples/dragnet/dragnet.blood) is a town at night: the police look for a red car or for you on foot, in cars and with a helicopter.
+
+![The light of a helicopter follows a red car in a street at night, a policeman runs behind it, and two police cars come from the other side](pictures/dragnet.png)
 
 ```blood
 hunt: hunt.Hunt                                                              // a field of the game; `call.part(mut me.hunt, mut app)` in `parts`
@@ -16,7 +18,11 @@ me.hunt.step(app.seconds, { a, b => clear(space, a, b) })                    // 
 for event in me.hunt.take_events() { ... }                                   // Sees, Lost, Level, Comes, Goes, Asked, Caught, Ended
 ```
 
-The package has no picture and no body. `goal(who)` says where a guard wants to be and how fast, `task` and `words` what for, and the game moves them. Guards out of a post move by themselves, until the game calls `put` for them.
+A mark is whatever the file names: a coat, a face, a car and its colour, a number plate, or `wear(who, "company", "two others")`. `inside` says from how far each is seen when somebody sits in a car.
+
+The package has no picture and no body. `goal(who)` says where a guard wants to be and how fast, `task` and `words` what for, and the game moves them. Guards out of a post move by themselves, until the game calls `put` for them. The rules do not care who moves a guard and whether they walk or drive.
+
+**Guards in the traffic**: when `Comes(who)` brings a car, put one on the road with `traffic.send`, lead it to `hunt.goal(who)` with `traffic.lead`, and say with `put` where it is. A road is shut by a thing in `traffic.things`. [`night.blood`](../examples/dragnet/night.blood) does all this, with drivers who turn round there. `Goes(who)` comes when the game brought the car near its post.
 
 ## The file
 
@@ -82,7 +88,7 @@ The last known place is the beginning. From there the places where somebody can 
 
 `ground.add_roads(net)` takes the streets of the package `roads`, `ground.spot` and `ground.join` anything else. Guards with `moves = "road"` stay on roads. `places(who)` gives the open places for a map in the game.
 
-With the levels some guards do more than run and search. **Cut**: one goes to a place ahead that they reach first. **Block**: one with `blocks` shuts a road on a way out before the one can be there; `stands(who)` says when they are in place, and the game puts the barrier. **Wait**: one stands at an exit. They leave a place that no way out goes through any more.
+With the levels some guards do more than run and search. **Cut**: one goes to a place ahead that they reach first. **Block**: one with `blocks` shuts a road on a way out before the one can be there; `stands(who)` says when they are in place, and the game puts the barrier. Who shuts a road stays there, also when the one comes. **Wait**: one stands at an exit. They leave a place that no way out goes through any more.
 
 ## How it ends
 
@@ -92,7 +98,7 @@ With the levels some guards do more than run and search. **Cut**: one goes to a 
 | leave | at an `[exit.NAME]` while nobody sees them |
 | pay | `pay(who)` is false when the level does not allow it |
 | give up | `give_up(who)`: a guard comes, and it ends with `Caught` and `Ended(GaveUp)` |
-| caught | `Caught(guard, who)` when a guard is near enough for half a second. The game says what follows, and `close(who)` ends it |
+| caught | `Caught(guard, who)` when a guard is near enough for half a second. Nobody holds a car that drives, so it must stand. The game says what follows, and `close(who)` ends it |
 
 After hiding or leaving the guards still remember for `remembers` seconds (an hour). When they see the same look again, it goes on. Guards out of a post go back into it.
 
@@ -112,5 +118,5 @@ tools/bit thorp "hunt wear player coat green"
 
 - `hunt.faults()` tells wrong names with the nearest right one, and posts and exits beside the ground. `tools/bit GAME check` asks for it.
 - The rules run without a picture, and the same steps give the same search on each system, so a server or [`peers`](peers.md) can run it. The search is `papers.Kept`, and a saved one goes on where it was.
-- `tools/bit thorp.cases open` shows three moments alone, see [the sandbox](sandbox.md).
-- 200 guards who all look for one of 1,000 people, in a town of 400 x 400 m with 256 houses: about 0.5 ms for a turn, 2 ms for 95 of 100 turns and 3.4 ms for 99 of 100 (Intel Xeon at 2.3 GHz, one thread, a computer with other work): `blood bench packages/hunt/hunt_bench.blood`.
+- `tools/bit thorp.cases open` and `tools/bit dragnet.cases open` show seven moments alone, see [the sandbox](sandbox.md). No true card compared the picture of `dragnet` yet.
+- 200 guards who all look for one of 1,000 people, in a town of 400 x 400 m with 256 houses: 0.8 ms for a turn in the middle and 1.2 ms for 95 of 100 (Intel Xeon at 2.3 GHz, one thread, a computer with other work): `blood bench packages/hunt/hunt_bench.blood`.

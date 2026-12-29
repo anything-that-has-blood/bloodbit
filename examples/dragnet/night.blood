@@ -1,0 +1,226 @@
+/// Who walks and who drives, and how the police do what `hunt` wants of them. The same steps give the same night on each system.
+namespace dragnet
+
+const PLAYER: u32 = 0
+const ROBBER: u32 = 1
+const PEOPLE: u32 = 44
+const WATCH: u32 = 8
+const CARS: u32 = 30
+const STROLL: f32 = 1.5
+/// The first numbers of those who walk, of the cars, and the marks of cars that are no usual ones.
+const WALKS: u32 = 10
+const DRIVES: u32 = 1000
+const FLEES: u32 = 100
+const POLICE: u32 = 200
+
+/// Where the usual cars come from and go to.
+const ENDS: [geo.Vec3; 6] = [geo.Vec3 { x: -90.0, y: 0.0, z: -118.0 }, geo.Vec3 { x: 90.0, y: 0.0, z: -118.0 }, geo.Vec3 { x: 118.0, y: 0.0, z: -30.0 }, geo.Vec3 { x: -118.0, y: 0.0, z: -90.0 }, geo.Vec3 { x: -90.0, y: 0.0, z: 118.0 }, geo.Vec3 { x: 118.0, y: 0.0, z: 90.0 }]
+
+struct Walker { who: u32, at: geo.Vec3, coat: u64 = 0, watch: bool = false, way: Vec<geo.Place> = [], to: geo.Vec3 = geo.Vec3.ZERO }
+
+/// A car of the police. It drives in the traffic under a number, or it stands. `shuts` is the middle of the road that it shuts, and it opens it for the others.
+struct Patrol { who: u32, at: geo.Vec3, ahead: geo.Vec3 = geo.Vec3.FORWARD, number: Option<u32> = Option.None, starts: bool = false, shuts: Option<geo.Vec3> = Option.None, opens: bool = false }
+
+struct Night {
+    town: Town
+    hunt: hunt.Hunt
+    traffic: roads.Traffic = roads.Traffic {}
+    people: Vec<Walker> = []
+    patrols: Vec<Patrol> = []
+    hero: geo.Vec3 = SHOP
+    coat: u64 = 0
+    /// The red car, when it is on its way, and the exit that it goes to.
+    robber: Option<u32> = Option.None
+    exit: u64 = 0
+    /// So many seconds until those who saw a robbery have the police on the phone.
+    calls: f32 = 0.0
+    chance: geo.Chance = geo.Chance.new(5)
+}
+
+fn Night.of(move town: Town, move police: hunt.Hunt) -> Night {
+    let me = Night { town: move town, hunt: move police }
+    me.hunt.set_light(0.35)
+    me.hunt.lamps = [(at, 12.0) for at in me.town.lamps]
+    me.hunt.ground = std.mem.replace(mut me.town.ground, hunt.Ground {})
+    for i in 0..PEOPLE + WATCH {
+        let one = Walker { who: WALKS + i, at: if i == 0 { SHOP.add(.{ x: -2.0 }) } else { beside(mut me.chance) }, coat: me.chance.below(5).to_u64(), watch: i >= PEOPLE }
+        if one.watch { me.hunt.guard(one.who, "watch", one.at) } else { me.hunt.wear(one.who, "coat", COLOURS[one.coat].0) }
+        me.people.push(move one)
+    }
+    me.hunt.wear(PLAYER, "coat", COLOURS[me.coat].0)
+    me.hunt.wear(ROBBER, "car", "red")
+    me.hunt.name(PLAYER, "player")
+    me.hunt.name(ROBBER, "robber")
+    for _ in 0..CARS * 2 { me.send_cars(true) }
+    me.say_where()
+    me
+}
+
+fn Night.exits(me: Night) -> [geo.Vec3; 3] { [on(-HALF, 30.0), on(30.0, HALF), on(-30.0, -HALF)] }
+
+/// Somebody robs the jeweller. All who see it tell the police on the phone, each only what they saw.
+fn Night.rob(mut me: Night, who: u32, at: geo.Vec3) {
+    let space = me.town.space
+    let _ = me.hunt.happens("robbery", who, at, { a, b => clear(space, a, b) })
+    me.calls = 4.0
+}
+
+/// A red car goes away from the jeweller. False when no room is there now.
+fn Night.flee(mut me: Night) -> bool {
+    if me.robber.is_some() { return false }
+    let (from_, to) = (me.town.net.goal(SHOP.add(.{ z: -8.0 })) ?? return false, me.town.net.goal(me.exits()[0]) ?? return false)
+    let number = me.traffic.send(me.town.net, from_, to, 4.4, FLEES) ?? return false
+    me.robber = .Some(number)
+    me.exit = 0
+    me.hunt.put(ROBBER, from_.at, true)
+    me.rob(ROBBER, from_.at)
+    true
+}
+
+/// One step of the whole town. It gives the events of the search.
+fn Night.step(mut me: Night, seconds: f32) -> Vec<hunt.Event> {
+    for i in 0..me.people.len() { me.walk(i, seconds) }
+    me.send_cars(false)
+    me.lie_on_roads()
+    me.traffic.step(me.town.net, seconds)
+    let _ = me.traffic.take_arrived()
+    for i in 0..me.patrols.len() { me.drive(i) }
+    me.turn_cars()
+    if me.robber is .Some(number) { if me.traffic.find(number).is_none() { me.robber = .None; me.hunt.close(ROBBER, .Left); me.hunt.remove(ROBBER) } }
+    me.say_where()
+    if me.calls > 0.0 {
+        me.calls -= seconds
+        if me.calls <= 0.0 { for i in 0..PEOPLE { me.hunt.tell(WALKS + i, WALKS + PEOPLE) } }
+    }
+    let space = me.town.space
+    me.hunt.step(seconds, { a, b => clear(space, a, b) })
+    let events = me.hunt.take_events()
+    for event in events { me.follow(event) }
+    events
+}
+
+fn Night.follow(mut me: Night, event: hunt.Event) {
+    match event {
+        .Comes(who) => { if me.hunt.kind(who) == "car" { me.patrols.push(Patrol { who, at: me.hunt.at(who) }) } }
+        .Goes(who) => { for one in me.patrols { if one.who == who { if one.number is .Some(number) { let _ = me.traffic.take(me.town.net, number) } } }; me.patrols.retain({ (one: Patrol) -> bool => one.who != who }) }
+        .Caught(_, ROBBER) => { me.hunt.close(ROBBER); if me.robber is .Some(number) { let _ = me.traffic.take(me.town.net, number) }; me.robber = .None }
+        .Caught(_, who) => me.hunt.close(who)
+        _ => {}
+    }
+}
+
+/// The jeweller stays in the door, people stroll, and the watch goes where the search needs it.
+fn Night.walk(mut me: Night, i: u64, seconds: f32) {
+    if i == 0 { return }
+    let one = me.people[i].clone()
+    let order = me.hunt.goal(one.who)
+    let (goal, pace) = order ?? (one.to, STROLL)
+    if order is .None && one.way.len() == 0 { goal = stroll(mut me.chance, one.at) }
+    if goal.distance_to(one.to) > 1.5 || one.way.len() == 0 && goal.distance_to(one.at) > 1.6 {
+        me.people[i].to = goal
+        me.people[i].way = me.town.map.path(one.at.place(), goal.place())
+    }
+    let left = pace * seconds
+    while left > 0.0 && me.people[i].way.len() > 0 {
+        let (here, corner) = (me.people[i].at, me.people[i].way[0].vec3())
+        let far = here.distance_to(corner)
+        if far > left { me.people[i].at = here.add(corner.sub(here).scale(left / far)); break }
+        me.people[i].at = corner
+        left -= far
+        let _ = me.people[i].way.remove(0) ?? { break }
+    }
+}
+
+/// The usual cars, each one from a place of the net to an exit or to another place.
+fn Night.send_cars(mut me: Night, begins: bool) {
+    let used = [car.tag for car in me.traffic.cars if car.tag < FLEES]
+    if used.len().to_u32() >= CARS || me.town.net.ways.len() == 0 || !begins && me.chance.below(20) > 0 { return }
+    let tag: u32 = 0
+    while used.contains(tag) { tag += 1 }
+    let start = if begins { beside(mut me.chance) } else { ENDS[me.chance.below(6).to_u64()] }
+    let end = ENDS[me.chance.below(6).to_u64()]
+    if start.distance_to(end) < 60.0 { return }
+    let (from_, to) = (me.town.net.goal(start) ?? return, me.town.net.goal(end) ?? return)
+    if me.traffic.send(me.town.net, from_, to, 4.4, tag) is .Some(number) { me.hunt.wear(DRIVES + tag, "car", COLOURS[paint(number)].0) }
+}
+
+/// The number of the colour of a usual car.
+fn paint(number: u32) -> u64 { (number * 7 % 5).to_u64() }
+
+/// Who walks over a road, which cars stand there, and which roads are shut.
+fn Night.lie_on_roads(mut me: Night) {
+    me.traffic.things = []
+    // Nobody of the watch stays before a car that flees.
+    for one in me.people { if me.town.net.on_road(one.at) && me.hunt.task(one.who) != .Chase { me.traffic.things.push(roads.Thing { at: one.at }) } }
+    if me.town.net.on_road(me.hero) { me.traffic.things.push(roads.Thing { at: me.hero }) }
+    let drives = [(me.traffic.place(me.town.net, car).0, if car.tag == POLICE { 13.0f32 } else { 8.0 }) for car in me.traffic.cars]
+    for one in mut me.patrols {
+        if one.shuts is .Some(road) {
+            // The bar goes down when nobody is below it, and stays down until one of the police wants to pass.
+            let was = one.opens
+            one.opens = false
+            for (at, room) in drives { if at.distance_to(road) < room && (was || room > 10.0) { one.opens = true } }
+            one.at = road.add(one.ahead.scale(if one.opens { 8.0 } else { 2.2 }))
+            if !one.opens { me.traffic.things.push(roads.Thing { at: road, ahead: one.ahead, long: 9.0, wide: 2.0, stays: true }) }
+        } else if one.number.is_none() && !one.starts { me.traffic.things.push(roads.Thing { at: one.at.sub(one.ahead.scale(2.2)), ahead: one.ahead, long: 4.4, wide: 2.0, stays: true }) }
+    }
+}
+
+/// Who drives towards a road that is shut brakes, turns round, and goes somewhere else.
+fn Night.turn_cars(mut me: Night) {
+    for one in me.patrols.clone() {
+        let road = one.shuts ?? { continue }
+        for car in me.traffic.cars.clone() {
+            if car.tag == POLICE { continue }
+            let (at, ahead) = me.traffic.place(me.town.net, car)
+            let before = road.sub(at)
+            if before.dot(ahead) < 0.0 || before.dot(ahead) > 36.0 || std.f32.abs(before.cross(ahead).y) > 5.0 { continue }
+            me.traffic.hold(car.number, 0.3)
+            if car.speed > 1.0 || !me.traffic.turn_back(me.town.net, car.number) { continue }
+            if car.tag == FLEES { me.exit = (me.exit + 1) % 3 }
+            let end = if car.tag == FLEES { me.exits()[me.exit] } else { ENDS[me.chance.below(6).to_u64()] }
+            if me.town.net.goal(end) is .Some(to) { me.traffic.lead(car.number, to) }
+        }
+    }
+}
+
+/// A car of the police goes through the traffic to where `hunt` wants it, and stands across the road there to shut it.
+fn Night.drive(mut me: Night, i: u64) {
+    let one = me.patrols[i].clone()
+    let (goal, _) = me.hunt.goal(one.who) ?? (one.at, 0.0)
+    let task = me.hunt.task(one.who)
+    if one.number is .Some(number) {
+        if me.traffic.find(number) is .Some(k) {
+            let (at, ahead) = me.traffic.place(me.town.net, me.traffic.cars[k])
+            me.patrols[i].at = at
+            me.patrols[i].ahead = ahead
+            if me.town.net.goal(goal) is .Some(to) { me.traffic.lead(number, to) }
+            return
+        }
+        me.patrols[i].number = .None
+        return
+    }
+    if one.shuts is .Some(road) { if task == .Block && goal.distance_to(road) < 1.0 { return }; me.patrols[i].shuts = .None; me.patrols[i].at = road; return }
+    if task == .Block && goal.distance_to(one.at) < 9.0 {
+        me.patrols[i].shuts = .Some(goal)
+        me.patrols[i].opens = true
+        me.patrols[i].ahead = geo.vec3(-one.ahead.z, 0.0, one.ahead.x)
+        return
+    }
+    if goal.distance_to(one.at) < 9.0 { me.patrols[i].starts = false; return }
+    if !one.starts { me.patrols[i].starts = true; return }
+    let (from_, to) = (me.town.net.goal(one.at) ?? return, me.town.net.goal(goal) ?? return)
+    if me.traffic.send(me.town.net, from_, to, 4.4, POLICE) is .Some(number) { me.patrols[i].number = .Some(number); me.patrols[i].starts = false }
+}
+
+fn Night.say_where(mut me: Night) {
+    me.hunt.put(PLAYER, me.hero)
+    for one in me.people { me.hunt.put(one.who, one.at) }
+    for one in me.patrols { me.hunt.put(one.who, one.at) }
+    let there = [car.tag for car in me.traffic.cars]
+    for tag in 0..CARS { if !there.contains(tag) { me.hunt.remove(DRIVES + tag) } }
+    for car in me.traffic.cars {
+        if car.tag >= POLICE { continue }
+        me.hunt.put(if car.tag == FLEES { ROBBER } else { DRIVES + car.tag }, me.traffic.place(me.town.net, car).0, true)
+    }
+}

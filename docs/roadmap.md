@@ -191,7 +191,6 @@ Core:
 
 Optional packages:
 
-- **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)): the package `hunt` has the rules. Open is an example with cars, roadblocks and a helicopter.
 - **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): people with more than one form, in and out of cars, and what happens spreads. Cars do it already ([bustle.md](bustle.md)).
 
 An example:

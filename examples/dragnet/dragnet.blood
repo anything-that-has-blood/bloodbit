@@ -1,0 +1,141 @@
+/// A town at night. R lets a robber flee in a red car, and F robs the jeweller yourself. The police know what people saw: get another coat from a rail, or be out of the town before the roads are shut.
+/// W, A, S, D walk, Shift runs, Q and E turn the view, F takes what is near, T lets six seconds go by, and M shows where the police think that you can be.
+/// Shows: A search by the police. Witnesses tell a colour and a place, the search grows along the streets from there, cars shut roads on the ways out, and a helicopter brings light. Other red cars are stopped too.
+namespace dragnet
+
+const POLICE_FILE: str = "examples/dragnet/police.toml"
+const STREETS_FILE: str = "examples/dragnet/streets.toml"
+
+/// The light of the helicopter.
+const BEAM: bloodbit.Light = bloodbit.Light { colour: 0xdce8ff, energy: 2600.0, reach: 80.0, angle: 0.36, soft: 0.25 }
+
+struct Dragnet {
+    night: Night
+    walker: bump.Walker
+    shapes: Shapes
+    sheet: bloodbit.Sheet = .{}
+    sight: roads.Sight = roads.Sight {}
+    beam: bloodbit.Node
+    view: bloodbit.Follow = bloodbit.Follow { distance: 72.0, farthest: 90.0, lift: 0.92, turn: 0.5 }
+    marks: bool = true
+    /// Whom the camera follows and the words tell of: the one whom they look for.
+    whom: u32 = PLAYER
+    state: bloodbit.Control
+    news: bloodbit.Control
+}
+
+impl bloodbit.Game for Dragnet {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Dragnet", width: 1280, height: 720 } }
+    fn start(mut app: bloodbit.App) -> Dragnet { build_town(mut app, app.content(STREETS_FILE), app.content(POLICE_FILE)) }
+    fn parts(mut me: Dragnet, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.night.hunt, mut app) }
+
+    fn turn(mut me: Dragnet, mut app: bloodbit.App) {
+        me.night.hunt.renew(mut app, POLICE_FILE)
+        me.walk(mut app)
+        if app.input.did("take") { me.take(mut app) }
+        if app.input.did("robber") && me.night.flee() { app.menu.say(me.news, "A red car flees from the jeweller.") }
+        if app.input.did("marks") { me.marks = !me.marks }
+        if app.input.did("later") { for _ in 0..120u32 { for event in me.night.step(0.05) { me.tell(mut app, event) } } }
+        for event in me.night.step(std.f32.min(app.seconds, 0.05)) { me.tell(mut app, event) }
+        me.show(mut app)
+    }
+
+    fn promises(me: Dragnet, _app: bloodbit.App, mut told: bloodbit.Promises) {
+        for one in me.night.people { told.between("somebody is in the town", std.f32.max(std.f32.abs(one.at.x), std.f32.abs(one.at.z)), 0.0, HALF + 4.0) }
+    }
+}
+
+fn build_town(mut app: bloodbit.App, move streets: roads.Kinds, move police: hunt.Text) -> Dragnet {
+    app.hints(true, way: "Walk")
+    app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder])
+    app.action("take", "Rob, or take a coat", keys: [.F], pad: [.South])
+    app.action("robber", "A robber flees", keys: [.R], pad: [.North])
+    app.action("later", "Six seconds later", keys: [.T], pad: [.East])
+    app.action("marks", "Show the search", keys: [.M], pad: [.West])
+    app.scene.camera(angle: 42.0)
+    app.scene.sky = .Some(.{ top: 0x0a1230, horizon: 0x1d2c52, ground: 0x0c1220, energy: 1.1 })
+    app.scene.occlusion = .Some(bloodbit.Occlusion {})
+    app.scene.bloom = .Some(bloodbit.Bloom {})
+    app.scene.sun(at: .{ x: -30.0, y: 60.0, z: 24.0 }, colour: 0x93aaf0, energy: 0.9, reach: 200.0)
+    let night = Night.of(Town.of(move streets), hunt.Hunt.of(move police))
+    night.town.draw(mut app.scene)
+    let panel = app.menu.panel(.TopLeft)
+    Dragnet {
+        night: move night, shapes: Shapes.new(mut app.scene), walker: bump.Walker { at: SHOP.add(.{ x: 3.0, y: 0.1, z: 1.5 }).place(), height: 1.7, radius: 0.4 }
+        beam: app.scene.spot(BEAM)
+        state: app.menu.text(panel, " ", 380.0), news: app.menu.text(panel, " ", 380.0)
+    }
+}
+
+fn Dragnet.walk(mut me: Dragnet, mut app: bloodbit.App) {
+    me.view.look(app.input.axis(.Q, .E) * app.seconds * 1.8, 0.0)
+    let way = app.input.way()
+    let wish = bloodbit.turned(bloodbit.UP, me.view.turn).apply(geo.vec3(way.x, 0.0, -way.y)).scale(if app.input.does("run") { 5.0 } else { 2.2 })
+    me.walker.walk(me.night.town.space, wish, std.f32.min(app.seconds, 0.05))
+    me.night.hero = me.walker.at.vec3()
+    if wish.length() > 0.1 || me.whom == ROBBER && me.night.robber.is_none() { me.whom = PLAYER }
+    me.view.update(mut app, if me.whom == ROBBER { me.night.hunt.at(ROBBER).place() } else { me.walker.at })
+}
+
+fn Dragnet.take(mut me: Dragnet, mut app: bloodbit.App) {
+    let at = me.night.hero
+    for (rail, coat) in RAILS {
+        if at.distance_to(rail) > 3.5 { continue }
+        me.night.coat = coat
+        me.night.hunt.wear(PLAYER, "coat", COLOURS[coat].0)
+        app.menu.say(me.news, "You wear a ${COLOURS[coat].0} coat now.")
+        return
+    }
+    if at.distance_to(SHOP) > 6.0 { app.menu.say(me.news, "Nothing to take here. The jeweller has a blue stone over the door, and coats hang on three rails."); return }
+    me.whom = PLAYER
+    me.night.rob(PLAYER, at)
+    app.menu.say(me.news, "You robbed the jeweller. Who saw it calls the police.")
+}
+
+fn Dragnet.tell(mut me: Dragnet, mut app: bloodbit.App, event: hunt.Event) {
+    if event is .Level(case, _) { me.whom = me.night.hunt.case(case).0 }
+    let words = match event {
+        .Level(_, _) => if me.night.hunt.calm(me.whom) > 0.5 { "Fewer look now." } else { "The police know of it." }
+        .Sees(_, _) => "They see ${me.night.hunt.looks(me.whom)}!"
+        .Lost(_) => "They lost it out of sight."
+        .Asked(_, _) => "They stopped somebody else who looks like it."
+        .Caught(_, who) => { if who == PLAYER { me.walker.at = geo.place(84.0, 0.1, 66.0) }; "They have the one they looked for." }
+        .Ended(_, .Hidden) => "The police gave up, but they remember."
+        .Ended(_, .Left) => "Out of the town. Nobody follows."
+        _ => { return }
+    }
+    app.menu.say(me.news, words)
+}
+
+fn Dragnet.show(mut me: Dragnet, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let (shapes, time) = (me.shapes, me.night.traffic.time)
+    me.sight.show(mut app.scene, me.night.town.net, { _, _ => 0.0 })
+    for one in me.night.people { shapes.person(mut sheet, one.at, if one.watch { 0x2848b8 } else { COLOURS[one.coat].1 }, if one.watch { .Some(0x182a6a) } else { .None }) }
+    shapes.person(mut sheet, me.night.hero, COLOURS[me.night.coat].1, .Some(0x15161a))
+    for car in me.night.traffic.cars {
+        if car.tag >= POLICE { continue }
+        let (at, ahead) = me.night.traffic.place(me.night.town.net, car)
+        shapes.drives(mut sheet, at, ahead, if car.tag == FLEES { COLOURS[0].1 } else { COLOURS[paint(car.number)].1 })
+    }
+    for one in me.night.patrols {
+        shapes.drives(mut sheet, one.at, one.ahead, 0xe8ecf4, .Some(time.to_f32()))
+        if one.shuts is .Some(road) { if !one.opens { for side in [-3.7f32, 3.7] { shapes.barrier(mut sheet, road.add(one.ahead.scale(side)), one.ahead) } } }
+    }
+    let flies = Option<u32>.None
+    for who in me.night.hunt.guards() { if me.night.hunt.kind(who) == "copter" { flies = .Some(who) } }
+    app.scene.set_light(me.beam, if flies.is_some() { BEAM } else { bloodbit.Light { energy: 0.0, ..BEAM } })
+    if flies is .Some(who) {
+        let (at, lamp) = (me.night.hunt.at(who), me.night.hunt.lamp(who))
+        shapes.flies(mut sheet, at, me.night.hunt.speed(who), time.to_f32())
+        app.scene.move_to(me.beam, at.sub(.{ y: 2.4 }).place())
+        app.scene.look_at(me.beam, lamp.place())
+    }
+    if me.marks { for at in me.night.hunt.places(me.whom) { sheet.put(shapes.patch, at: at.add(.{ y: 0.14 }).place()) } }
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    let level = me.night.hunt.level(me.whom)
+    app.menu.say(me.state, if level == 0 { "Nobody looks for you. You wear a ${COLOURS[me.night.coat].0} coat." } else { "${me.night.hunt.level_words(me.whom)} ${me.night.hunt.looks(me.whom)}. Without a trace: ${(me.night.hunt.calm(me.whom) * 100.0).to_u32()} percent." })
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Dragnet>() } }
