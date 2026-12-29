@@ -115,3 +115,54 @@ fn a_probe_sees_the_clouds(mut renderer: Renderer, mut scene: stage.Stage) needs
     for i in 0..240u32 { scene.clouds = .Some(stage.Clouds { moved: geo.vec3(i.to_f32() * 20.0, 0.0, 0.0) }); let _ = renderer.look_at_two(mut scene, 8)? }
     assert renderer.air_changes > paints && renderer.air_changes < paints + 4
 }
+
+/// How light each pixel is after so many pictures from one place.
+fn Renderer.after_pictures(mut me: Renderer, mut scene: stage.Stage, count: u32, wide: u32, high: u32) -> Vec<f32> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let pixels: Vec<u8> = []
+    for i in 0..count {
+        me.device.start()?
+        let picture = me.render(mut scene, wide, high)?
+        me.device.send()?
+        if i + 1 == count { pixels = me.device.read_back(picture)? }
+    }
+    [pixels[i * 4 + 1].to_f32() for i in 0..(wide * high).to_u64()]
+}
+
+/// How much whole pieces of a row differ from the rows above and below, in a picture less a better one.
+fn lines_in(picture: [f32], better: [f32], wide: u64, high: u64) -> f32 {
+    let (sum, count) = (0.0f32, 0u32)
+    for y in 2..high - 2 { for run in 0..wide / 16 {
+        let off = 0.0f32
+        for x in run * 16..run * 16 + 16 {
+            for (row, much) in [(y, 1.0f32), (y - 2, -0.5), (y + 2, -0.5)] { let at = row * wide + x; off += much * (picture[at] - better[at]) / 16.0 }
+        }
+        sum += std.f32.abs(off)
+        count += 1
+    } }
+    sum / count.to_f32()
+}
+
+/// Far banks of clouds, along which the way is long, have no lines when a ray looks into them only a few times.
+fn few_looks_leave_no_lines(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.tone = .Clip
+    scene.atmosphere = .Some(stage.Atmosphere {})
+    scene.camera.far = 1000000.0
+    scene.camera.size = 40.0
+    scene.camera.place = geo.placed(geo.vec3(0.0, 1300.0, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, 0.12), geo.Vec3.ONE)
+    scene.sun = stage.Sun { shadow: false, way: geo.vec3(0.48, 0.8, 0.36), energy: 1.0 }
+    let clouds = stage.Clouds { cover: 0.42, low: 1200.0, high: 8000.0 }
+    scene.clouds = .Some(stage.Clouds { steps: 256, ..clouds })
+    let better = renderer.after_pictures(mut scene, 20, 256, 144)?
+    scene.clouds = .Some(stage.Clouds { steps: 32, ..clouds })
+    let few = renderer.after_pictures(mut scene, 20, 256, 144)?
+    // With parts of the way that stood still it was 1.16.
+    assert lines_in(few, better, 256, 144) < 0.6
+}
+
+test "clouds have no lines when a ray looks into them only a few times" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("lines")?
+        let old = stage.Stage {}
+        few_looks_leave_no_lines(mut renderer, mut a_stage(mut old))?
+    }
+}

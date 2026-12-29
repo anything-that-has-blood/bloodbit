@@ -105,15 +105,19 @@ vec4 cloud_look(vec3 way, float far, float steps, float shift, out float middle)
     float once = 0.7 * cloud_thrown(0.8, ahead) + 0.3 * cloud_thrown(-0.2, ahead), again = cloud_thrown(0.56, ahead);
     vec3 light = vec3(0.0);
     float through = 1.0, weights = 0.0, last = start;
-    // The looks lie close together near the eye. Where one finds a cloud, there are three in its place, and also in the part after it.
+    // The looks lie close together near the eye. Where one finds a cloud, there are some in its place, and also in the part after it.
+    // All parts of the way move together with `shift`. When only the looks move and the parts stay, each row of the picture has another fault, and far clouds get lines.
     float near = max(start * 0.5, 800.0), more = (end - start + near) / near;
     bool found = false, layer = steps < 1.5;
     float side = layer ? cloud_over_layer(way * start) : 0.0;
-    if (layer) steps = 16.0;
-    for (float i = 0.0; i < steps && through > 0.0; i += 1.0) {
-        float next = start + near * (pow(more, (i + 1.0) / steps) - 1.0), span;
-        vec3 there = way * mix(last, next, shift);
-        float parts = 3.0, metres = (next - last) / parts, across = 0.0;
+    // A step that is longer than a cloud goes past it, so few looks become more steps with fewer looks at the light in each.
+    float inner = 3.0;
+    if (layer) { steps = 16.0; shift = 1.0; }
+    else if (steps < 64.0) { steps = min(steps * 2.0, 64.0); inner = 2.0; }
+    for (float i = 0.0; i < steps + 1.0 - shift && through > 0.0; i += 1.0) {
+        float next = start + near * (pow(more, min((i + shift) / steps, 1.0)) - 1.0), span;
+        vec3 there = way * (last + next) * 0.5;
+        float parts = inner, metres = (next - last) / parts, across = 0.0;
         bool here;
         if (layer) {
             // One look where the way goes through the layer, with all that the cloud has there above and below.
@@ -125,7 +129,7 @@ vec4 cloud_look(vec3 way, float far, float steps, float shift, out float middle)
             parts = 1.0;
         } else here = cloud_thick(there, cloud_height(there), 0.0, span) > 0.0;
         for (float part = 0.0; part < parts && (here || found); part += 1.0) {
-            float at = layer ? across : last + (part + shift) * metres;
+            float at = layer ? across : last + (part + 0.5) * metres;
             there = way * at;
             float height = cloud_height(there);
             float lost = cloud_thick(there, height, at < 40000.0 ? -1.0 : 0.5, span) * cloud_room.z;

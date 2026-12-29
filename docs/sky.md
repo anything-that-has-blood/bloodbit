@@ -58,7 +58,7 @@ Clouds with a body, in `scene.air` only. The camera flies into them and out agai
 - `cover`: how much of the sky they take, from 0 to 1. All stand between `low` and `high` over the sea: thin ones become a layer, thick ones heaps.
 - `thick` is how much light they take: 0.2 for a veil, 2 for a thunderstorm. `ragged` is how much the wind tears their edges.
 - `moved`: how far the wind has moved them. Let it grow a little in each turn. The shapes come again after 192 km.
-- `steps`: how many times a ray looks into them. 0 takes 64 on a card with ray queries and 32 on all others, phones and browsers too. 1 is a flat layer with the same shadows: it costs least, but nobody can fly through it.
+- `steps`: how many times a ray looks into them. 0 takes 64 on a card with ray queries and 32 on all others, phones and browsers too. With fewer than 64 a ray makes up to twice as many steps, so that it does not go past a far cloud, and looks at the light less often in each. 1 is a flat layer with the same shadows: it costs least, but nobody can fly through it.
 
 **The weather of each place** is a map that the game writes. Each cell has a cover, two heights and a thickness, and between cells they go over into each other:
 
