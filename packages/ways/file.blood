@@ -1,0 +1,150 @@
+/// Tiles and the coarse map as bytes for a file: made once by a program, read by the game on another thread.
+namespace ways
+
+/// Grows when the form of the bytes changes.
+const FILES: u32 = 1
+
+@derive(Show) pub struct Broken { pub what: str }
+
+/// A tile as it lies in a file. `floors` counts them in each column, `steps` has for each square how high the floor is over the one before,
+/// `beside` the floor to the right and below that one gets to, from 1 on. `costs` is empty when all floors are good.
+@derive(bind.Pack) struct Packed { version: u32, form: Form, tile: Tile, floors: Vec<u8>, steps: Vec<i32>, beside: Vec<u8>, costs: Vec<u32>, rims: Vec<Rim>, outline: Outline }
+
+@derive(bind.Pack) struct Charted { version: u32, form: Form, whole: bool, tiles: Vec<Outline> }
+
+fn sum_of(bytes: [u8]) -> u64 { let sum = std.hash.Xxh64.new(0); sum.update(bytes); sum.finish() }
+
+/// First the sum of the bytes and how many they are, then the bytes themselves, packed.
+fn squeezed(body: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u64_le(sum_of(body))
+    out.push_u64_le(body.len())
+    out.push_bytes(std.compress.zstd.compress(body))
+    out
+}
+
+fn stretched(bytes: [u8]) -> Vec<u8> fails { Broken } {
+    if bytes.len() < 16 { fail Broken { what: "it ends too early" } }
+    let (sum, size): (u64, u64) = (0, 0)
+    for i in 0u64..8 { sum |= bytes[i].to_u64() << (i * 8); size |= bytes[8 + i].to_u64() << (i * 8) }
+    if size > 1u64 << 28 { fail Broken { what: "it is no file of ways" } }
+    let body = std.compress.zstd.decompress(bytes[16..].to_vec(), size) ?? fail Broken { what: "it cannot be unpacked" }
+    if sum_of(body) != sum { fail Broken { what: "it is damaged" } }
+    body
+}
+
+fn opened<T: bind.Pack>(bytes: Vec<u8>) -> T fails { Broken } {
+    try {
+        let cursor = bind.reader(bytes)?
+        let value = bind.Pack.unpack<T>(bytes, mut cursor)?
+        bind.finished(bytes, cursor)?
+        value
+    } catch { _ => fail Broken { what: "it is damaged, or another version of bloodbit made it" } }
+}
+
+/// The tile for a file, some tens of kilobytes.
+pub fn Sheet.bytes(me: Sheet, form: Form) -> Vec<u8> {
+    let packed = Packed { version: FILES, form, tile: me.tile, floors: [], steps: [], beside: [], costs: [], rims: me.rims.clone(), outline: me.outline.clone() }
+    let first = me.slot * (me.side * me.side).to_u32()
+    let before: i32 = 0
+    let good = true
+    for chunk in me.chunks {
+        for column in 0..chunk.columns.len() - 1 { packed.floors.push((chunk.columns[column + 1] - chunk.columns[column]).to_u8()) }
+        for cell in chunk.cells {
+            let y = std.f32.round(cell.y * FINE).to_i32()
+            packed.steps.push(y - before)
+            before = y
+            packed.costs.push(cell.cost)
+            if cell.cost != 1 { good = false }
+            for side in 0u64..2 {
+                let to = cell.sides[side]
+                if to == NOTHING { packed.beside.push(0); continue }
+                let there = me.chunks[((to >> 16) - first).to_u64()]
+                packed.beside.push(((to & 0xFFFF) - there.columns[column_of(cell.x + STEP_X[side], cell.z + STEP_Z[side])] + 1).to_u8())
+            }
+        }
+    }
+    if good { packed.costs.clear() }
+    let out: Vec<u8> = []
+    bind.Pack.pack<Packed>(packed, mut out.items)
+    squeezed(out)
+}
+
+/// A tile from a file. It fails when the file is for another person or for tiles of another size.
+pub fn Sheet.read(bytes: [u8], form: Form) -> Sheet fails { Broken } {
+    let packed = opened<Packed>(stretched(bytes)?)?
+    if packed.version != FILES || packed.form != form { fail Broken { what: "it was made for another form" } }
+    let side = form.side().to_u64()
+    let making = form.begin(packed.tile)
+    let (column, k): (u64, u64) = (0, 0)
+    let y: i32 = 0
+    for i in 0..side * side {
+        let at = making.own_chunk(i)
+        let (left, top) = making.map.corner(at)
+        let chunk = Chunk {}
+        for place in 0i32..SIDE * SIDE {
+            chunk.columns.push(chunk.cells.len().to_u32())
+            for _ in 0u8..packed.floors[column] {
+                y = std.i32.wrapping_add(y, packed.steps[k])
+                chunk.cells.push(Cell { x: left + place % SIDE, z: top + place / SIDE, y: y.to_f32() / FINE, cost: if packed.costs.is_empty() { 1 } else { packed.costs[k] } })
+                k += 1
+            }
+            column += 1
+        }
+        chunk.columns.push(chunk.cells.len().to_u32())
+        making.map.chunks[at] = move chunk
+    }
+    k = 0
+    for i in 0..side * side {
+        let at = making.own_chunk(i)
+        for one in 0..making.map.chunks[at].cells.len() {
+            let cell = making.map.chunks[at].cells[one]
+            for side in 0u64..2 {
+                let floor = packed.beside[k].to_u32()
+                k += 1
+                if floor == 0 { continue }
+                let (x, z) = (cell.x + STEP_X[side], cell.z + STEP_Z[side])
+                let there = making.map.chunk_at(x, z).to_u64()
+                let to = making.map.chunks[there].columns[column_of(x, z)] + floor - 1
+                making.map.chunks[at].cells[one].sides[side] = (there.to_u32() << 16) | to
+                making.map.chunks[there].cells[to.to_u64()].sides[side + 2] = (at.to_u32() << 16) | one.to_u32()
+            }
+        }
+    }
+    for i in 0..side * side { making.map.merge(making.own_chunk(i)) }
+    for i in 0..side * side { making.map.open(making.own_chunk(i)) }
+    making.flood()
+    making.done = true
+    let sheet = making.sheet()
+    sheet.rims = move packed.rims
+    sheet.outline = move packed.outline
+    sheet
+}
+
+/// The chunk of a tile among those with the strip round it.
+fn Making.own_chunk(me: Making, i: u64) -> u64 { let side = me.form.side().to_u64(); (i / side + 1) * (side + 2) + i % side + 1 }
+
+/// The coarse map for a file: the only part of the ways that a game must have from its start.
+pub fn Chart.bytes(me: Chart) -> Vec<u8> {
+    let tiles: Vec<Outline> = []
+    for tile in me.in_order() { tiles.push(me.of(tile).to_owned()) }
+    let out: Vec<u8> = []
+    bind.Pack.pack<Charted>(Charted { version: FILES, form: me.form, whole: me.whole, tiles }, mut out.items)
+    squeezed(out)
+}
+
+pub fn Chart.read(bytes: [u8], form: Form) -> Chart fails { Broken } {
+    let charted = opened<Charted>(stretched(bytes)?)?
+    if charted.version != FILES || charted.form != form { fail Broken { what: "it was made for another form" } }
+    let chart = Chart.new(form)
+    chart.whole = charted.whole
+    for one in charted.tiles { let _ = chart.learn(one) }
+    chart
+}
+
+/// All tiles that it knows, row by row.
+pub fn Chart.in_order(me: Chart) -> Vec<Tile> {
+    let all = [tile for tile in me.tiles.keys()]
+    all.sort_by({ (a: Tile, b: Tile) -> std.Ordering => if (a.z, a.x) < (b.z, b.x) { .Less } else if a == b { .Equal } else { .Greater } })
+    all
+}

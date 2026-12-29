@@ -1,0 +1,101 @@
+/// For who makes a land: why no way leads somewhere, and which places nobody can reach.
+namespace ways
+
+/// A piece of floor from which no way leads to the rest. `metres` are square metres.
+@derive(Copy, Eq, std.Show) pub struct Island { pub at: geo.Place, pub metres: f32 }
+
+/// The floors that one reaches from there over all tiles that the coarse map knows, and whether one of them goes on where it knows nothing.
+fn Chart.flood(me: Chart, tile: Tile, area: u32, can: u32, by: By) -> (std.Set<(Tile, u32)>, bool) {
+    let seen: std.Set<(Tile, u32)> = std.Set.new()
+    let open: Vec<(Tile, u32)> = [(tile, area)]
+    let unknown = false
+    let _ = seen.insert((tile, area))
+    while (try open.pop()).ok() is .Some(one) {
+        let (here, part) = one
+        for i in 0..me.of(here).gates.len() {
+            if me.of(here).gates[i].area != part { continue }
+            for (next, gate, _) in me.beyond(here, i.to_u32(), can, by) {
+                if !me.knows(next) { unknown = true; continue }
+                let to = (next, me.of(next).gates[gate.to_u64()].area)
+                if seen.insert(to) { open.push(to) }
+            }
+        }
+    }
+    (seen, unknown)
+}
+
+fn Chart.island(me: Chart, all: std.Set<(Tile, u32)>) -> Island {
+    let (squares, widest): (u32, u32) = (0, 0)
+    let at = geo.Place.ZERO
+    for (tile, area) in all.items_view() {
+        let one = me.of(tile).areas[area.to_u64()]
+        squares += one.squares
+        let place = me.form.corner(tile).add(one.at)
+        if one.squares > widest || (one.squares == widest && (place.z, place.x) < (at.z, at.x)) { widest = one.squares; at = place }
+    }
+    Island { at, metres: squares.to_f32() * me.form.person.cell * me.form.person.cell }
+}
+
+/// The part of the land in which a place is: exact where the tile is in memory.
+fn Atlas.part_at(me: Atlas, at: geo.Place) -> Option<(Tile, u32)> {
+    let tile = me.form.tile(at)
+    if me.has(tile) { let area = me.area_at(at)?; return .Some((tile, area)) }
+    if !me.chart.knows(tile) { return .None }
+    let area = me.chart.mostly_at(at)
+    if area == NOTHING { .None } else { .Some((tile, area)) }
+}
+
+/// All floors of at least so many square metres that nobody reaches from a place, the largest first. Floors that go on into an unknown tile are not among them.
+pub fn Atlas.cut_off(me: Atlas, from_: geo.Place, least: f32 = 4.0, can: u32 = 0) -> Vec<Island> {
+    let (tile, area) = me.part_at(from_) ?? return []
+    let (seen, _) = me.chart.flood(tile, area, can, .Open)
+    let islands: Vec<Island> = []
+    for here in me.chart.in_order() {
+        for i in 0..me.chart.of(here).areas.len() {
+            if seen.contains((here, i.to_u32())) { continue }
+            let (more, unknown) = me.chart.flood(here, i.to_u32(), can, .Floor)
+            let island = me.chart.island(more)
+            for one in more.items_view() { let _ = seen.insert(one) }
+            if !unknown && island.metres >= least { islands.push(island) }
+        }
+    }
+    islands.sort_by({ (a: Island, b: Island) -> std.Ordering => if a.metres > b.metres { .Less } else if a.metres < b.metres { .Greater } else { .Equal } })
+    islands
+}
+
+/// Says in words how one gets from a place to another one, or what is missing.
+pub fn Atlas.why(me: Atlas, from_: geo.Place, to: geo.Place, can: u32 = 0) -> str {
+    for (name, at) in [("the start", from_), ("the goal", to)] {
+        let tile = me.form.tile(at)
+        if !me.chart.knows(tile) { if me.chart.whole { return "no way: $name is in tile ${tile.x} ${tile.z}, which the land does not have" }; continue }
+        if me.part_at(at).is_none() { return "no way: no floor is within 2 m of $name, or it is too steep or too low there" }
+    }
+    let (trip, _) = me.trip(from_, to, can)
+    while !trip.work(me.chart, 100000) {}
+    if trip.best < std.f32.INFINITY {
+        let guessed = if trip.stops.any({ one => one.done && !me.chart.knows(one.tile) }) { ", as far as it is known: some tiles between them were never made" } else { "" }
+        let rough = if me.has(me.form.tile(from_)) && me.has(me.form.tile(to)) { "" } else { " (rough: a tile at one end is not in memory)" }
+        return "a way of ${trip.best.to_i32()} m leads there$guessed$rough"
+    }
+    let (start, goal) = (me.part_at(from_) ?? return "no way: the start is on no known floor", me.part_at(to) ?? return "no way: the goal is on no known floor")
+    let (free, _) = me.chart.flood(start.0, start.1, can, .Open)
+    let (all, _) = me.chart.flood(start.0, start.1, can, .All)
+    if all.contains(goal) {
+        let names: Vec<str> = []
+        for (tile, area) in free.items_view() { for gate in me.chart.of(tile).gates {
+            if gate.area != area || gate.side < BEGIN { continue }
+            let link = me.chart.of(tile).links[gate.link.to_u64()].clone()
+            if (gate.side == END && !link.back) || !me.chart.barred(link, can) { continue }
+            let what = if me.chart.shut.contains(link.name) { "'${link.name}' is shut" } else { "'${link.name}' needs ${link.needs} and the walker can ${can}" }
+            if !names.contains(what) { names.push(what) }
+        } }
+        names.sort()
+        return "no way: ${std.text.join(names, ", ")}"
+    }
+    let (round, _) = me.chart.flood(goal.0, goal.1, can, .Floor)
+    let island = me.chart.island(round)
+    let own = me.chart.island(free)
+    if own.metres < island.metres { "no way: the start is on a floor of ${own.metres.to_i32()} square metres that is cut off, round ${short(own.at)}" } else { "no way: the goal is on a floor of ${island.metres.to_i32()} square metres that is cut off, round ${short(island.at)}" }
+}
+
+fn short(at: geo.Place) -> str { "${at.x.to_i32()} ${at.y.to_i32()} ${at.z.to_i32()}" }
