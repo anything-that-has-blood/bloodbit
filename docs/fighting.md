@@ -24,8 +24,8 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 
 | | steel | sinew |
 | --- | --- | --- |
-| Lines for the way of moving | 560 lines of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | 630 lines of Blood |
-| Lines that both share, in `fray` | 1,080 | the same |
+| Lines for the way of moving | 580 lines of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | 640 lines of Blood |
+| Lines that both share, in `fray` | 1,110 | the same |
 | The rules and bodies of one turn | 0.29 ms, and 0.15 ms for the bones | 1.29 ms, and 0.15 ms for the bones |
 | A picture on an RTX 3070, 1280 x 720 | 0.67 ms, worst 1 % 3.5 ms | 1.67 ms, worst 1 % 4 ms |
 | Two bots of equal skill | the middle one of 20 fights takes 41 s, the shortest 16 s | the middle one of 20 fights takes 28 s, the shortest 9 s: one cut can end it |
@@ -41,7 +41,7 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 
 - **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.soften`.
 - **A body on muscles** gets an aim for each joint 240 times in a second. The arm: `fray.bent` gives the ways of upper and lower arm to the hand, `fray.hung` the turns, `space.hold` the muscle. The aim of the mouse is spread over the four steps of a turn; else the arm gets one jerk and three steps of nothing. A muscle comes to its aim late: at 22 radians a second the blade was 1.7 radians behind the hand. So the arm plans its way: `led` goes to the aim no faster than an arm can, and the muscles get the place where it will be a moment later. Then the blade is 0.4 to 0.9 radians behind.
-- **No single trick may win.** The first version lost against a player who pressed only one button, and nobody saw it before a test played that way. Now a test in both games does it: only light strikes win 4 of 24 fights in steel, only hard ones 7 of 24, and a shield alone never wins. In sinew a sword that only waves to and fro wins 8 of 24 at the height of the chest and 1 of 24 higher up, and thrusts or a shield alone win none.
+- **No single trick may win.** The first version lost against a player who pressed only one button, and nobody saw it before a test played that way. Now a test in both games does it: only light strikes win 6 of 40 fights in steel, only hard ones 1 of 40, and a shield alone never wins. In sinew a sword that only waves to and fro wins 8 of 24 at the height of the chest and 1 of 24 higher up, and thrusts or a shield alone win none.
 - **Tests**: a fast blade never goes through a raised shield (27 strikes in steel, 15 swings in sinew at 19 to 32 m/s), the same input gives the same fight, no joint opens by more than 8 cm, a player wins and loses with a mouse and with a gamepad (`fray.Hands` presses what a player presses), and the opponent beats a player who stands still.
 
 ## What is still weak
@@ -49,7 +49,7 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 - **sinew walks because the hidden hand carries it**, not because its legs do. In a close look the feet follow the body and do not drive it.
 - The arms of sinew are slower than the hand of a player. The blade is 0.4 to 0.9 radians behind the aim, so a new player will feel a heavy sword and may think that the game is late.
 - The opponent of both is simple. It does not feint. In sinew it does not aim at a limb, so a cut that takes one off is luck: 21 in 20 fights.
-- In steel the hips stay stiff while a fighter walks in guard, and 14 % of the way is still a slide.
+- In steel the hips stay stiff while a fighter walks in guard: it is one clip of legs for all ways.
 - In steel two blades meet only while both strike. A blade that hangs in guard lets another one through.
 - A death in steel begins with a clip. A strong blow and a weak one start the same fall.
 - On a phone a finger drags the sword of sinew. The page plays, but no person tried how that feels.
@@ -67,9 +67,9 @@ The most valuable first. "Built" names the commit, "open" the issue.
 | 5 | A blade that a clip turns between two turns | the first touch on the way | `space.sweep` moves, but it does not turn | Built: `space.swing` C_SWING |
 | 6 | A blow against a figure that plays a clip | the arm gives way and comes back | a clip or a ragdoll, nothing between | Built: `scene.jolt`, `scene.give_way` C_JOLT |
 | 7 | A clip that something stopped goes on | no jump | the blade jumped 0.7 m in one turn, through the shield | Built: `scene.soften` C_SOFT |
-| 8 | Take the lower arm off a skinned figure | two closed shapes, and the sword goes along | a skin could only hide or stretch | Built: `scene.sever` C_SEVER, with a flat cut C_FLAT |
+| 8 | Take the lower arm off a skinned figure | two closed shapes, and the sword goes along | a skin could only hide or stretch | Built: `scene.sever` C_SEVER. The cut goes through the triangles in one plane, with a closed face C_FLAT C_PLANE |
 | 9 | A clip from words with a sword in the fist | "the sword points up" | only the place of the hand, so each sword pointed anywhere | Built: `hand.r holds`, `hand.l shows`, clips `over` clips C_POSES |
-| 10 | A figure that walks in guard, 1.6 m/s to the side | it steps, and the hips go along | the feet slid a third to a half of the way | `scene.plant` takes steps now, 14 % is left C_STEP. Clips for a walk in guard are open, [#172](https://github.com/anything-that-has-blood/bloodbit/issues/172) |
+| 10 | A figure that walks in guard, 1.6 m/s to the side | it steps, and the hips go along | the feet slid a third to a half of the way | `scene.plant` takes steps now C_STEP, one foot after the other, and a standing foot keeps its direction C_FEET. `check motion` found 65 faults in 157 parts of fights before, and 2 in 289 after. Clips for a walk in guard are open, [#172](https://github.com/anything-that-has-blood/bloodbit/issues/172) |
 | 11 | Blood on a coat that moves | it stays on the skin | a `Decal` lies still, and the body slides through | Built: `scene.stain` C_SWING |
 | 12 | A knee that bends to one side only, an arm that does not turn round itself | limits for each way | `high` is one limit for all ways, so a limp knee also bends forward | open, [#168](https://github.com/anything-that-has-blood/bloodbit/issues/168) |
 | 13 | One arm hangs down limp while the legs play a clip | a doll for a part of a figure | `scene.fall` takes the whole figure | open, [#169](https://github.com/anything-that-has-blood/bloodbit/issues/169) |
@@ -86,6 +86,9 @@ Small faults of the engine on the way, all repaired:
 
 - `geo.angle_between(0.226, 0.2259999)` gave -6.28 in place of -0.0000001, so a fighter who looked at the other shook by 7 degrees and his foot by 19 mm in each turn. C_STEP
 - `scene.plant` on a figure whose pose stands still lifted a foot up to the hip, because it took its own result as the clip. The game asks for no `plant` while a blow holds the figure.
+- `scene.soften` and `scene.plant` in one turn counted the same bend twice, so a foot stepped a second time where it already stood. C_FEET
+- A thing on bones was hidden when the box of its rest pose left the picture, so a cut arm close to the camera was gone. It is drawn now when its box, larger by the reach of the scene, is in sight. C_PLANE
+- `tools/bit feel` measures no answer for a sword that the mouse steers: it presses buttons only. A test measures it in place of that: the point of the sword moves one turn after the mouse or the stick, and after five turns it is 10 cm away.
 - A limb that came off needed a new shader in the middle of the fight. `scene.severable` names it at the start. C_SEVER
 - The shield that a player sees stood up to 11 cm before the shield of the physics, and no picture of `tools/bit` showed that. The shape of the physics now follows the look.
 - The turn of a hand round its own length is free when the blade and the lower arm lie in one line, so a sword that points up began to spin. The game now gives the arm a second way that never lies along the blade.
