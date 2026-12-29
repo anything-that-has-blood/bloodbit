@@ -18,6 +18,9 @@ You do nothing for them. A point of a menu is as large as a point of the system,
 window, `app.label(words, x, y)` and `menu.move_to` keep away from the notch and the bars, also after the phone turns, while the picture and a control that fills the window reach its edges. Both sides
 keep the same distance, so the middle stays the middle. A press on a `menu.field` opens the keyboard above which the field stays; Enter, the back button and a press elsewhere close it.
 
+The small buttons for the pause and the view lie in the upper right corner. A panel at `.TopRight` leaves it to them by itself: it stands below them on a phone that stands, and beside them on one that lies.
+What you put there by hand (`move_to`, a wide panel at `.Top`) does not: `app.thumbs()` has the places of all buttons for fingers, and `check menus` names what is under one.
+
 `tools/bit GAME resize 1688 780 phone look` shows a phone that lies, `resize 780 1688 phone` one that stands: two pixels for each point, a notch, and the stick and buttons of `app.touch`.
 `check menus` looks at both. Such a window is only 390 points wide, so a long row needs `menu.columns(grid, 1)` there, and with `app.fingers()` the buttons on the glass may do the work of a list.
 
