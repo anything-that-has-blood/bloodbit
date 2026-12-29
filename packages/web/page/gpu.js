@@ -152,6 +152,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
 
     return {
         gpu_complaints: nothing,
+        gpu_now: nothing,
         gpu_grower: nothing,
         gpu_free_grower: nothing,
         gpu_grow: nothing,

@@ -111,6 +111,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | Call | What the port does |
 | --- | --- |
 | `gpu_open`, `gpu_close` | Takes the best card and its queue, and tells its name |
+| `gpu_now` | The pass and the thing that the engine draws at the moment, to name them in a message. May do nothing |
 | `gpu_complaints` | How many mistakes the checking library found. May say 0 |
 | `gpu_reads` | Whether the card reads pictures of this form (BC3, ASTC) |
 | `gpu_samples` | 1, 2, 4 or 8 samples for each pixel, for light and depth both: what is asked for, or what the card can paint in its place |

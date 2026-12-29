@@ -22,15 +22,24 @@ static NriSwapChainInterface chains;
 static NriUpscalerInterface growers;
 static int trying;
 static uint32_t complaints;
+static _Thread_local char now[200];
 
 static void on_message(NriMessage kind, const char* file, uint32_t line, const char* message, void* arg) {
     (void)file, (void)line, (void)arg;
     if (kind == NriMessage_INFO || trying) return;
     if (kind == NriMessage_ERROR) complaints++;
-    fprintf(stderr, "gpu: %s\n", message);
+    if (now[0]) fprintf(stderr, "gpu: %s: %s\n", now, message);
+    else fprintf(stderr, "gpu: %s\n", message);
 }
 
 static void go_on(void* arg) { (void)arg; }
+
+// What the thread works on, for the messages of the checking library.
+void gpu_now(const char* text, uint32_t length) {
+    size_t size = length < sizeof(now) - 1 ? length : sizeof(now) - 1;
+    memcpy(now, text, size);
+    now[size] = 0;
+}
 
 uint32_t gpu_complaints(void) { return complaints; }
 

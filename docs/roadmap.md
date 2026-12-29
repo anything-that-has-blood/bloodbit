@@ -76,8 +76,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 What works is in the table above. Open:
 
 - **Everything as text files**: scenes, materials, settings. No binary project files.
-- **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
-  request, if RenderDoc is installed.
+- **A RenderDoc capture on request**, if RenderDoc is installed. Overdraw, wires, one pass alone and the validation with names are there ([games.md](games.md#the-loop)).
 
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game

@@ -1,0 +1,148 @@
+/// `layers overdraw` and `layers wires`: how many surfaces lie over each other in a pixel, and how fine the triangles are. Both are counted without the graphics card,
+/// so they are the same on each computer. They know the nodes of the scene, not the crowds and not what a shader moves.
+namespace agent
+
+/// From black (nothing) over blue, green and yellow to red (`HOT` surfaces and more).
+const HEAT: [u32; 6] = [0x101018, 0x2040c0, 0x20a060, 0xc0c020, 0xe08020, 0xe02020]
+const HEAT_AT: [u32; 6] = [0, 1, 2, 4, 7, 12]
+/// A triangle that covers fewer pixels than this costs much more than it shows.
+const FINE: f32 = 2.0
+const SMALLISH: f32 = 16.0
+
+/// What the nodes of one name add to a number.
+struct Density { name: str, amount: f64 = 0.0, fine: f64 = 0.0 }
+
+fn add_density(mut to: Vec<Density>, name: str, amount: f64, fine: f64) {
+    for one in mut to { if one.name == name { one.amount += amount; one.fine += fine; return } }
+    to.push(Density { name: name.clone(), amount, fine })
+}
+
+fn heat(count: u32) -> u32 {
+    let at: u64 = 0
+    while at + 1 < HEAT.len() && HEAT_AT[at + 1] <= count { at += 1 }
+    if at + 1 == HEAT.len() { return HEAT[at] }
+    let part = (count - HEAT_AT[at]).to_f32() / (HEAT_AT[at + 1] - HEAT_AT[at]).to_f32()
+    let colour: u32 = 0
+    for shift in [16u32, 8, 0] { colour = colour << 8 | geo.mix(((HEAT[at] >> shift) & 255).to_f32(), ((HEAT[at + 1] >> shift) & 255).to_f32(), part).to_u32() }
+    colour
+}
+
+fn put_colour(mut to: Vec<u8>, at: u64, colour: u32) {
+    to[at * 4] = (colour >> 16).to_u8()
+    to[at * 4 + 1] = ((colour >> 8) & 255).to_u8()
+    to[at * 4 + 2] = (colour & 255).to_u8()
+    to[at * 4 + 3] = 255
+}
+
+/// How many surfaces each pixel has, also those behind another one, and how many each shape brings.
+fn Sight.piled(me: Sight, shapes: [Shape]) -> (Vec<u32>, Vec<u64>) {
+    let piled: Vec<u32> = Vec.filled(me.width * me.height, 0u32)
+    let brought: Vec<u64> = []
+    for shape in shapes {
+        let own: u64 = 0
+        for t in 0..shape.turned.len() {
+            if shape.turned[t] && !shape.both { continue }
+            let (a, b, c) = (shape.triangles[t * 3], shape.triangles[t * 3 + 1], shape.triangles[t * 3 + 2])
+            let span = me.span(a, b, c) ?? continue
+            for y in span.top..span.bottom { for x in span.left..span.right { if depth_at(a, b, c, span.whole, x, y) >= 0.0 { piled[y * me.width + x] += 1; own += 1 } } }
+        }
+        brought.push(own)
+    }
+    (piled, brought)
+}
+
+/// The names of the largest parts: `grass[200] 61 %, floor 20 %`.
+fn parts_text(all: [Density], sum: f64) -> str { shares([(one.name.clone(), one.amount) for one in all], sum) }
+
+/// The picture beside this one, small enough to look at.
+fn Run.shapes_seen<G: bloodbit.Game + std.Storable>(me: Run<G>, across: u64) -> (Sight, Vec<Shape>, Names) {
+    let (sight, shapes) = Sight.shaped(me.play.app.scene, me.play.app.aspect(), me.play.app.menu.ui.stage, me.play.app.shown.meshes, across)
+    (sight, shapes, me.names())
+}
+
+fn Run.names_what_is_missing<G: bloodbit.Game + std.Storable>(mut me: Run<G>) {
+    let many = [one.name.clone() for one in crowds(me.play.app, me.facts())]
+    if many.len() > 0 { me.say("without the crowds ${std.text.join(many, ", ")}, which are no nodes") }
+}
+
+fn Run.overdraw<G: bloodbit.Game + std.Storable>(mut me: Run<G>) needs { engine.Os } {
+    let (sight, shapes, names) = me.shapes_seen(SMALL)
+    let (piled, brought) = sight.piled(shapes)
+    let (solid, clear): (Vec<Density>, Vec<Density>) = ([], [])
+    let (all, blended) = (0.0f64, 0.0f64)
+    for i in 0..shapes.len() {
+        let name = without_numbers(names.name(shapes[i].node))
+        let count = brought[i].to_f64()
+        all += count
+        if shapes[i].clear { blended += count; add_density(mut clear, name, count, 0.0) } else { add_density(mut solid, name, count, 0.0) }
+    }
+    let bytes: Vec<u8> = Vec.zeroed_u8(piled.len() * 4)
+    let (most, where_) = (0u32, 0u64)
+    for at in 0..piled.len() { put_colour(mut bytes, at, heat(piled[at])); if piled[at] > most { most = piled[at]; where_ = at } }
+    let mean = all / piled.len().to_f64()
+    let screen = me.play.app.menu.ui.screen.size
+    let scale = screen.x / sight.width.to_f32()
+    me.felt.retain({ (one: (str, f64)) -> bool => !one.0.starts_with("overdraw.") })
+    me.felt.push(("overdraw.mean", mean))
+    me.felt.push(("overdraw.most", most.to_f64()))
+    me.felt.push(("overdraw.clear", blended / piled.len().to_f64()))
+    me.show(Sheet { width: sight.width, height: sight.height, bytes: move bytes }, "", "surfaces in each pixel: black 0, blue 1, green 2, yellow 4, orange 7, red 12 and more, ${me.when()}")
+    me.say("${rounded(mean, 2)} surfaces in a pixel, the most $most at ${((where_ % sight.width).to_f32() * scale).to_u64()} ${((where_ / sight.width).to_f32() * scale).to_u64()}")
+    if solid.len() > 0 { me.say("solid, of which the card paints what is not behind another one: ${parts_text(solid, all)}") }
+    if clear.len() > 0 { me.say("with alpha, of which the card paints each one: ${parts_text(clear, all)}") }
+    me.names_what_is_missing()
+}
+
+/// A line of the picture from one corner to the next, where nothing is before it.
+fn Sight.line(me: Sight, a: Point, b: Point, colour: u32, mut to: Vec<u8>) {
+    let steps = std.f32.max(std.f32.abs(b.x - a.x), std.f32.abs(b.y - a.y))
+    if steps > 100000.0 { return }
+    let count = std.num.max(steps.to_u64(), 1)
+    for i in 0..=count {
+        let part = i.to_f32() / count.to_f32()
+        let (x, y, z) = (geo.mix(a.x, b.x, part), geo.mix(a.y, b.y, part), geo.mix(a.z, b.z, part))
+        if x < 0.0 || y < 0.0 || x >= me.width.to_f32() || y >= me.height.to_f32() { continue }
+        let at = y.to_u64() * me.width + x.to_u64()
+        if z >= me.depth[at] * (1.0 - TOUCHING * 8.0) { put_colour(mut to, at, colour) }
+    }
+}
+
+fn Run.wires<G: bloodbit.Game + std.Storable>(mut me: Run<G>) needs { engine.Os } {
+    let screen = me.play.app.menu.ui.screen.size
+    let (sight, shapes, names) = me.shapes_seen(std.num.clamp(screen.x.to_u64(), 16, 4096))
+    let bytes: Vec<u8> = Vec.zeroed_u8(sight.width * sight.height * 4)
+    for at in 0..sight.width * sight.height { put_colour(mut bytes, at, 0x101018) }
+    let parts: Vec<Density> = []
+    let (all, fine) = (0.0f64, 0.0f64)
+    for shape in shapes {
+        let (own, own_fine) = (0.0f64, 0.0f64)
+        for t in 0..shape.turned.len() {
+            if shape.turned[t] && !shape.both { continue }
+            let (a, b, c) = (shape.triangles[t * 3], shape.triangles[t * 3 + 1], shape.triangles[t * 3 + 2])
+            if beside_view(sight, a, b, c) { continue }
+            let pixels = std.f32.abs(area(a, b, c)) / 2.0
+            own += 1.0
+            if pixels < FINE { own_fine += 1.0 }
+            let colour: u32 = if pixels < FINE { 0xe02020 } else if pixels < SMALLISH { 0xe0c020 } else { 0x60c080 }
+            for (from_, to) in [(a, b), (b, c), (c, a)] { sight.line(from_, to, colour, mut bytes) }
+        }
+        all += own
+        fine += own_fine
+        add_density(mut parts, without_numbers(names.name(shape.node)), own, own_fine)
+    }
+    me.felt.retain({ (one: (str, f64)) -> bool => !one.0.starts_with("wires.") })
+    me.felt.push(("wires.triangles", all))
+    me.felt.push(("wires.fine", if all > 0.0 { fine / all } else { 0.0 }))
+    let whole = Sheet { width: sight.width, height: sight.height, bytes: move bytes }
+    me.show(whole, "", "the triangles: red covers less than ${FINE.to_u32()} pixels, yellow less than ${SMALLISH.to_u32()}, green more, ${me.when()}")
+    me.say("${all.to_u64()} triangles look this way, ${percent(fine.to_u64(), std.num.max(all.to_u64(), 1))} cover less than ${FINE.to_u32()} pixels")
+    parts.sort_by({ (a: Density, b: Density) -> std.Ordering => if a.amount > b.amount { .Less } else if a.amount < b.amount { .Greater } else { .Equal } })
+    let rows: Vec<Vec<str>> = [["triangles", "too fine", "name"]]
+    for one in parts { if rows.len() < 9 && one.amount > 0.0 { rows.push(["${one.amount.to_u64()}", percent(one.fine.to_u64(), one.amount.to_u64()), one.name.clone()]) } }
+    if rows.len() > 1 { me.say(table(rows)) }
+    me.names_what_is_missing()
+}
+
+fn beside_view(sight: Sight, a: Point, b: Point, c: Point) -> bool {
+    std.f32.max(a.x, std.f32.max(b.x, c.x)) < 0.0 || std.f32.max(a.y, std.f32.max(b.y, c.y)) < 0.0 || std.f32.min(a.x, std.f32.min(b.x, c.x)) >= sight.width.to_f32() || std.f32.min(a.y, std.f32.min(b.y, c.y)) >= sight.height.to_f32()
+}
