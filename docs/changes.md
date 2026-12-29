@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A picture with a shape of its own**: `app.shape_picture(16.0 / 9.0)` keeps the picture 16:9 in a window or on a screen of any shape, with black bars at the sides or above and below. The menus and the mouse count in the picture. 0 fills the window again.
 - **A part of a pack comes from the server only once**, also when several models need it in the same moment, and nothing between two parts comes along. `convoy` brings 238 KB in place of 371 KB ([packs.md](packs.md#from-a-server)).
 - **A town whose cars change their form**: with the new package `bustle` a car is a number far away, a box that can be touched near a player, and a body with wheels, dents and weight when somebody hits it. Later it is a number again, with the same place, speed, colour, damage and driver.
   How many drive where at which hour stands in a text file. **[crosstown](../examples/crosstown/crosstown.blood)** has 200 of them, see [bustle.md](bustle.md).
