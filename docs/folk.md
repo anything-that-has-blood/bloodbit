@@ -53,7 +53,7 @@ places = [{ name = "bed", at = [-18, 0, -11] }, { name = "work", at = [-1.5, 0, 
 
 | A deed has | |
 | --- | --- |
-| `at`, `goes`, `round` | a place; or `guards`, `suspect`, `away` from an enemy, the `noise`; or places one after the other, for a patrol |
+| `at`, `goes`, `round` | a place; or `guards`, `suspect`, `away` from an enemy, the `noise`; or places one after the other, for a patrol; `goes = "stroll"` goes from one place of their own to the next |
 | `when`, `until`, `over`, `lasts` | when it begins and ends by itself, what it goes before, and for how many minutes at least |
 | `asleep`, `talks` | sees and hears nothing; tells the others at the same place what happened |
 | `eases`, `pace` | what needs lose in an hour, and metres in a second |
@@ -93,6 +93,14 @@ me.folk.owes(folk.PLAYER)                                                    // 
 ```
 
 Only who is near, awake and has a free line to the place sees a crime (`happens` for one without a thing). They tell it where they talk, or run to a guard with `goes = "guards"`. A guard runs only after somebody whose crime they know. `noise(at, reach)` lets people look what was there. `likes`, `change_likes`, `who_knows` and `news` are for shops, talks and quests.
+
+## Somebody else says where they are
+
+- `hold(who, at)` takes a person out of their day: they sit in a car, or lie on the ground. Call it again when the place changes. `let_go(who)` gives them back, and they go on from there.
+- `stay(who, 2.0)` lets a near person wait, and `corners(who)` has the next two corners of their way, for a red light.
+- `lead(who, .Some(at), 3.0)` sends a person to a place, whatever the day says, and they stay there until `lead(who, .None)`. `shove(who, by)` moves a near one a little, as a push does.
+- A `noise` sends people away when a deed says so: `goes = "away"` with `when = "heard"`. They run until they are 40 metres away from it.
+- `others` has the places of more players, and `replace` gives the number of a stranger whom nobody needs any more to a new one.
 
 ## For agents
 

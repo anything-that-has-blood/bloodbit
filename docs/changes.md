@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **People in other hands**: `hold` and `let_go` of the package `folk` take somebody out of their day, `stay` lets them wait on the way, `lead` sends them to a place, a noise can send them away, and `goes = "stroll"` leads from one place of their own to the next ([folk.md](folk.md#somebody-else-says-where-they-are)).
 - **Cars see what is on the road**: `traffic.things` of the package `roads` says where people, wrecks and boxes are. Cars wait, go round on the other lane, let each other through, or turn back. `traffic.may_walk` says whether somebody can cross in peace,
   `take` and `join` give a car to the game and back, and `hold` lets one wait ([roads.md](roads.md#what-stands-on-the-road)). Where a small road meets a wide one, cars now stop before the crossing, so the white line there lies a little farther back.
 - **A city that loads in parts**: with the new package `quarters` near houses are houses, and far ones are blocks and districts, each one mesh with one picture. The change is soft, the speed of the player decides what comes first, and there is never a hole.

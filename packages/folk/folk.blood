@@ -46,6 +46,11 @@ pub const PLAYER: u32 = 4294967294
     noise: Option<geo.Vec3> = Option.None
     /// The hour at which something changes.
     next: f64 = 0.0
+    /// Somebody else says where the person is: they sit in a car, or lie on the ground.
+    held: bool = false
+    /// Somebody else sends them to this place.
+    led: Option<geo.Vec3> = Option.None
+    led_pace: f32 = 1.3
 }
 
 /// All that a saved game keeps.
@@ -78,7 +83,7 @@ pub const PLAYER: u32 = 4294967294
 }
 
 /// A person who is near and walks.
-struct Walker { who: u32, at: geo.Vec3, way: Vec<geo.Vec3> = [], speed: geo.Vec3 = geo.Vec3.ZERO, thinks: f32 = 0.0, asks: f32 = 0.0, suspect: u32 = NONE, enemy: Option<geo.Vec3> = Option.None, quiet: f32 = 0.0 }
+struct Walker { who: u32, at: geo.Vec3, way: Vec<geo.Vec3> = [], speed: geo.Vec3 = geo.Vec3.ZERO, thinks: f32 = 0.0, asks: f32 = 0.0, suspect: u32 = NONE, enemy: Option<geo.Vec3> = Option.None, quiet: f32 = 0.0, stays: f32 = 0.0 }
 
 @derive(Copy, Eq, Ord) struct Next { saved: u64, who: u32 }
 
@@ -92,6 +97,8 @@ pub struct Folk {
     pub near: f32 = 45.0
     /// Far people take so many times the straight way.
     pub detour: f32 = 1.25
+    /// The places of more players: people near them walk too.
+    pub others: Vec<geo.Vec3> = []
     player: geo.Vec3 = geo.Vec3.ZERO
     walkers: Vec<Walker> = []
     walks: std.Map<u32, u64> = std.Map.new()
@@ -203,7 +210,7 @@ pub fn Folk.at(me: Folk, who: u32) -> geo.Vec3 {
 /// How fast a near person goes, for the clips of a figure. Far ones have no speed.
 pub fn Folk.speed(me: Folk, who: u32) -> geo.Vec3 { if me.walker_of(who) is .Some(i) { me.walkers[i].speed } else { geo.Vec3.ZERO } }
 /// The name of what the person does, and whether they are at its place already.
-pub fn Folk.does(me: Folk, who: u32) -> (str, bool) { let one = me.life.people[who.to_u64()]; if one.deed == NONE { ("", true) } else { (me.laws.text.deed.names[one.deed.to_u64()].clone(), one.here) } }
+pub fn Folk.does(me: Folk, who: u32) -> (str, bool) { let one = me.life.people[who.to_u64()]; if one.deed == NONE { ("", one.here) } else { (me.laws.text.deed.names[one.deed.to_u64()].clone(), one.here) } }
 /// The same in the words of the file, for a sign: "goes to the well". Without words it is the name.
 pub fn Folk.words(me: Folk, who: u32) -> str {
     let (name, _) = me.does(who)
@@ -335,10 +342,13 @@ fn Folk.goal(me: Folk, who: u32, deed: u32) -> geo.Vec3 {
         .Round => law.text.round[one.leg.to_u64() % law.text.round.len()]
         .Guards => { let guard = me.nearest_guard(here, who); if guard == NONE { here } else { me.at(guard) } }
         .Suspect => if me.walker_of(who) is .Some(i) { if me.walkers[i].suspect == NONE { here } else { me.at(me.walkers[i].suspect) } } else { here }
+        .Stroll => if one.places.is_empty() { here } else { one.places[one.leg.to_u64() % one.places.len()].1 }
         .Away => {
-            let from_ = if me.walker_of(who) is .Some(i) { me.walkers[i].enemy ?? here } else { here }
+            let from_ = if me.walker_of(who) is .Some(i) { me.walkers[i].enemy ?? one.noise ?? here } else { one.noise ?? here }
             let way = geo.vec3(here.x - from_.x, 0.0, here.z - from_.z)
-            here.add((if way.length() > 0.01 { way.normalized() } else { geo.Vec3.FORWARD }).scale(14.0))
+            let goal = here.add((if way.length() > 0.01 { way.normalized() } else { geo.Vec3.FORWARD }).scale(14.0))
+            if one.noise.is_some() { if me.map is .Some(map) { return map.walk(here.place(), goal.sub(here)).vec3() } }
+            goal
         }
         .Noise => one.noise ?? here
     }
@@ -366,9 +376,11 @@ fn Folk.begin(mut me: Folk, who: u32, deed: u32, cause: Cause) {
     me.go(who, here, me.goal(who, deed))
 }
 
+fn Folk.pace(me: Folk, one: Person) -> f32 { if one.led.is_some() { one.led_pace } else { me.laws.deeds[one.deed.to_u64()].text.pace } }
+
 fn Folk.go(mut me: Folk, who: u32, from_: geo.Vec3, to: geo.Vec3) {
     let i = who.to_u64()
-    let pace = std.f32.max(me.laws.deeds[me.life.people[i].deed.to_u64()].text.pace, 0.1)
+    let pace = std.f32.max(me.pace(me.life.people[i]), 0.1)
     let hour = me.life.hour
     let far = from_.distance_to(to)
     me.life.people[i].from_ = from_
@@ -463,6 +475,7 @@ fn Folk.next_change(me: Folk, who: u32) -> f64 {
     if one.deed != NONE && one.cause is .Own(_) { next = sooner(one.began + me.laws.deeds[one.deed.to_u64()].text.lasts.to_f64() / 60.0, now, next) }
     for known in one.knows { next = sooner(me.life.news[known.news].hour + me.laws.text.crime.all[me.life.news[known.news].crime.to_u64()].forgets.to_f64(), now, next) }
     if me.value(who, .Untold) > 0.0 { next = std.f64.min(next, now + 0.1) }
+    if one.here && one.deed != NONE && one.places.len() > 1 && me.laws.deeds[one.deed.to_u64()].goes == .Stroll { next = now }
     std.f64.max(next + 0.0001, now + 0.0005)
 }
 
@@ -470,14 +483,17 @@ fn Folk.next_change(me: Folk, who: u32) -> f64 {
 fn Folk.think(mut me: Folk, who: u32) {
     me.thoughts += 1
     let i = who.to_u64()
+    if me.life.people[i].held { return }
+    if me.life.people[i].led.is_some() { if !me.is_near(who) && me.life.people[i].there <= me.life.hour { me.arrive(who) }; me.life.people[i].next = std.f64.INFINITY; return }
     if me.life.people[i].knows.len() > 0 { me.forget(i) }
     if !me.life.people[i].here && !me.is_near(who) && me.life.people[i].there <= me.life.hour { me.arrive(who) }
+    if me.life.people[i].here && me.life.people[i].deed != NONE && me.laws.deeds[me.life.people[i].deed.to_u64()].goes == .Away && !me.still_runs(who) { me.life.people[i].noise = .None }
     let (deed, cause) = me.choose(who)
     let (now, here) = (me.life.people[i].deed, me.life.people[i].here)
     let goes = me.laws.deeds[deed.to_u64()].goes
     if deed != now { me.begin(who, deed, cause) } else {
         me.life.people[i].cause = cause
-        if here && goes == .Round { me.life.people[i].leg += 1; me.begin(who, deed, cause) } else if here && goes == .Guards || goes == .Suspect && me.is_near(who) { me.begin(who, deed, cause) }
+        if here && (goes == .Round || goes == .Stroll) { me.life.people[i].leg += 1; me.begin(who, deed, cause) } else if here && goes == .Guards || goes == .Suspect && me.is_near(who) { me.begin(who, deed, cause) } else if here && goes == .Away { me.begin(who, deed, cause) }
     }
     let next = me.next_change(who)
     me.life.people[i].next = next
@@ -497,6 +513,7 @@ fn Folk.catch_up(mut me: Folk, to: f64) {
     while true {
         let next = me.queue.pop() ?? { break }
         if next.saved < key(to) { me.queue.push(next); break }
+        if next.who.to_u64() >= me.life.people.len() { continue }
         if key(me.life.people[next.who.to_u64()].next) != next.saved { continue }
         me.life.hour = std.f64.max(me.life.hour, std.f64.min(me.life.people[next.who.to_u64()].next, to))
         me.think(next.who)

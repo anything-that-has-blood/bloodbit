@@ -88,7 +88,7 @@ me.traffic.things = [roads.Thing { at: walker, speed }]                         
 me.traffic.things.push(roads.Thing { at: wreck, ahead, long: 4.4, wide: 1.8, stays: true, tag })
 ```
 
-`traffic.take(net, number)` takes a car off the road when the game moves it in another way, for example as a body, and `traffic.join(net, car, at, ahead)` puts it back on the lane where it stands. `hold(number, seconds)` lets one wait, `turn_back(net, number)` turns it round.
+`traffic.take(net, number)` takes a car off the road when the game moves it in another way, for example as a body, and `traffic.join(net, car, at, ahead)` puts it back on the lane where it stands. `hold(number, seconds)` lets one wait, `turn_back(net, number)` turns it round. `net.lane_by(at, ahead, 7.0)` is the lane that a car there would take, 7 metres on.
 
 ## Trains
 
