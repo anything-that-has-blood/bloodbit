@@ -339,7 +339,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.input.next_frame()
     for event in events { let used = if play.app.passes_menus(event) { false } else { play.machine.take_event(event, mut play.app.menu.ui)? }; play.app.feel(event, used) }
     for wish in std.mem.take(mut play.app.wishes) { play.machine.change_window(wish) }
-    for words in std.mem.take(mut play.app.speech.waiting) { play.machine.tell(words) }
+    let said = std.mem.take(mut play.app.speech.waiting)
+    play.machine.tell(said, lines)
     for shake in std.mem.take(mut play.app.shakes) { play.machine.rumble(shake.0, shake.1, shake.2, shake.3) }
     if std.mem.take(mut play.app.ear.orders) is .Some(yes) { play.machine.listen(yes) }
     for one in std.mem.take(mut play.app.lights) { play.machine.light(one.0, one.1) }
@@ -353,6 +354,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.press_hints()
     play.app.scene.window_aspect = play.app.aspect()
     play.app.desk = play.machine.desk()
+    play.app.say_keyed()
     if !play.machine.hidden { play.app.read_clock() }
     let stands = play.app.menus_first()
     play.app.seconds = if stands { 0.0 } else { seconds.to_f32() * play.app.speed }
@@ -438,6 +440,7 @@ fn Play.watch_still<G>(mut play: Play<G>, move paper: stage.Paper, seconds: f64)
 
 fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
     let play = open<G>()?
+    play.machine.open_reader(G.window().title, lines)
     while play.frame(lines, turn)? {}
     play.end_shop()
     if play.session { no_file(play.tape) }
@@ -488,9 +491,9 @@ pub fn web_shaders<G: Game>(folder: str) -> u8 needs { engine.Os, std.sys.Env, s
 pub bundle Machine = { gpu.Nri, gpu.Maker, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.
-pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } { play_with<G> { mut game, mut app => G.turn(mut game, mut app) } }
+pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } { play_with<G> { mut game, mut app => G.turn(mut game, mut app) } }
 
-fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } {
     if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
         return try { compile_shaders<G>(folder)?; put_file("$folder/version", std.bytes.of_str(G.window().version)); put_file("$folder/window", std.bytes.of_str(G.window().paper())); 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
@@ -505,6 +508,7 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         let warmer = fork { lines.warm() }
         let workers = fork { work_for<G>(lines) }
         let far_readers = fork { lines.fetch_far() }
+        let screen_reader = fork { lines.attend() }
         let reader = fork { lines.fetch { number => G.grow(number) } }
         let other_reader = fork { lines.fetch { number => G.grow(number) } }
         try { run<G>(lines, turn)? } catch {
@@ -522,6 +526,8 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move far_readers)
         std.tasks.Task.join_ok(move other_reader)
+        // It waits for a bus that may never speak again.
+        std.tasks.Task.cancel(move screen_reader)
     }
     window.close_speaker()
     host.Lines.release(move lines)

@@ -745,7 +745,11 @@ uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
 }
 
 #endif
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
+void window_keyed(uint32_t kind, double value, const uint8_t* text, uint64_t length) { (void)kind, (void)value, (void)text, (void)length; }
+int32_t window_wire(const uint8_t* place, uint64_t length) { return (void)place, (void)length, -1; }
+#endif
 
 uint64_t window_languages(uint8_t* text, uint64_t room) {
     int count = 0;

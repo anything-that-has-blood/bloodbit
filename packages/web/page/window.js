@@ -363,6 +363,10 @@ export function windowCalls({ memory, canvas }) {
     let clock = { at: -1, since: 0, moved: false };
 
     const spoken = document.querySelector("#spoken") ?? document.createElement("div");
+    const tell = (text, length) => {
+        spoken.append(Object.assign(document.createElement("p"), { textContent: memory.text(text, length) }));
+        while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
+    };
     const written = document.querySelector("#written") ?? document.createElement("input");
     let writes = false;
     let before = FILLER;
@@ -576,11 +580,8 @@ export function windowCalls({ memory, canvas }) {
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
-        window_tell(text, length) {
-            const words = memory.text(text, length);
-            spoken.append(Object.assign(document.createElement("p"), { textContent: words }));
-            while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
-        },
+        window_tell: tell,
+        window_keyed(kind, value, text, length) { if (kind) tell(text, length); },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),

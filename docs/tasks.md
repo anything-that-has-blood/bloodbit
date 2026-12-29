@@ -139,7 +139,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **The body is not where the game thinks it is** (root motion, a clip slides, attack moves the character): `scene.play` with `travels: true`, and `tools/bit GAME check clips` finds it, see [api.md](api.md)
 - **Signs over things** (name tag, floating text, damage number, marker, range circle, ring on the ground, decal, debug line): `app.sign`, `scene.decal`, `scene.lines`, see [menus.md](menus.md), [signs](../examples/signs/signs.blood)
 - **Charts and tables** (graph, statistics, list, history): `menu.chart`, `menu.table`, see [menus.md](menus.md), [loaf](../examples/loaf/loaf.blood)
-- **Languages, large words, subtitles** (translate, localisation, accessibility, colour blind, screen reader): `app.languages`, `app.subtitle`, see [people.md](people.md), [coins](../examples/coins/coins.blood)
+- **Languages, large words, subtitles** (translate, localisation, accessibility, colour blind, screen reader, blind player, Orca): `app.languages`, `app.subtitle`, see [people.md](people.md), [coins](../examples/coins/coins.blood)
 
 ## Look
 

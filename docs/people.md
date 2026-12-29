@@ -46,8 +46,21 @@ For the letters of each language see [Icons and languages](menus.md#icons-and-la
 
 ## Screen readers
 
-In a browser a screen reader says which part of a menu has the keys, with its label and its state: `Sound, 100 %`. `app.announce("You found a key")` says more. The window of a computer does not
-reach a screen reader yet.
+A screen reader says which part of a menu has the keys, with its label and its state, and what `app.announce("You found a key")` says. A game does nothing for it: `app.pause_menu()` and all of `app.menu` have it.
+Pressing Escape in `coins` gives "Paused, Go on, button", then "Settings, button" and "Sound, slider, 100 %".
+
+| | How | Tried with |
+| --- | --- | --- |
+| Browser | the page has the words in a part that screen readers watch (`aria-live`) | the text of the page |
+| Linux | AT-SPI ([`reader.blood`](../packages/window/reader.blood)) | Orca 46.1 on X11 |
+| Windows, macOS, phones | not yet | |
+
+- **What is there**: the window with its title, and in it the one control that has the keys, as a button, check box, slider or field. Words that nobody can reach with the keys are not there, so say what matters with `app.announce`.
+- **Without a screen reader nothing happens**: on Linux one thread sleeps until the system says that one is on, also while the game runs already. A game without a window opens no connection, and without a bus it plays as always.
+- **Why not AccessKit**, which has all three systems behind one C interface: it is written in Rust, so each release would need one more ready library for each system. For Linux alone it brings about 110 packages of others and 2 MB for each finished game.
+  D-Bus is a socket with simple messages, so Blood speaks it itself, without a library.
+- `sh tools/hidden.sh sh tools/speech/linux.sh dist/coins` asks the bus for the names in the pause menu, as a screen reader does. It needs `at-spi2-core` and `gdbus`. The CI runs it.
+- To hear a game yourself: `orca --debug-file=orca.log`, then the game. The lines with `SPEECH OUTPUT` in the log are what Orca said.
 
 ## Checks
 

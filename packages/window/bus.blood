@@ -1,0 +1,176 @@
+/// D-Bus, the way in which programs on Linux call each other: the messages as bytes, and a line to one bus.
+namespace window
+
+@derive(Copy) enum BusKind { Call, Answer, Fault, Signal }
+
+/// `from` and `to` are names on the bus, `shape` says in the letters of D-Bus what `body` has. `answers` is the number of the call that this one answers.
+struct BusMessage { kind: BusKind, number: u32 = 0, answers: u32 = 0, from: str = "", to: str = "", path: str = "", face: str = "", name: str = "", shape: str = "", body: Vec<u8> = [], wakes: bool = true }
+
+/// Longer messages come from nobody that is well.
+const LONGEST_MESSAGE: u64 = 1 << 20
+const BUS_HEAD: u64 = 16
+
+fn bus_align(mut to: std.bytes.Bytes, step: u64) { while to.len() % step != 0 { to.push_byte(0) } }
+fn bus_number(mut to: std.bytes.Bytes, value: u32) { bus_align(mut to, 4); to.push_u32_le(value) }
+fn bus_text(mut to: std.bytes.Bytes, text: str) { bus_number(mut to, text.len().to_u32()); to.push_str(text); to.push_byte(0) }
+fn bus_shape(mut to: std.bytes.Bytes, shape: str) { to.push_byte(shape.len().to_u8()); to.push_str(shape); to.push_byte(0) }
+
+fn bus_field(mut to: std.bytes.Bytes, code: u8, shape: str, text: str) {
+    if text == "" { return }
+    bus_align(mut to, 8)
+    to.push_byte(code)
+    bus_shape(mut to, shape)
+    if shape == "g" { bus_shape(mut to, text) } else { bus_text(mut to, text) }
+}
+
+fn BusMessage.bytes(one: BusMessage) -> std.bytes.Bytes {
+    let fields = std.bytes.Bytes.new()
+    bus_field(mut fields, 1, "o", one.path)
+    bus_field(mut fields, 2, "s", one.face)
+    bus_field(mut fields, if one.kind is .Fault { 4 } else { 3 }, "s", one.name)
+    if one.answers != 0 {
+        bus_align(mut fields, 8)
+        fields.push_byte(5)
+        bus_shape(mut fields, "u")
+        bus_number(mut fields, one.answers)
+    }
+    bus_field(mut fields, 6, "s", one.to)
+    bus_field(mut fields, 8, "g", one.shape)
+    let whole = std.bytes.Bytes.new()
+    whole.push_bytes(['l', match one.kind { .Call => 1, .Answer => 2, .Fault => 3, .Signal => 4 }, if one.wakes { 0 } else { 2 }, 1])
+    whole.push_u32_le(one.body.len().to_u32())
+    whole.push_u32_le(one.number)
+    whole.push_u32_le(fields.len().to_u32())
+    whole.push_bytes(fields)
+    bus_align(mut whole, 8)
+    whole.push_bytes(one.body)
+    whole
+}
+
+/// Reads the parts of a message. After the end, and where the bytes are no sense, it gives nothing and is `broken`.
+struct BusReader { bytes: Vec<u8>, at: u64 = 0, broken: bool = false }
+
+fn BusReader.take(mut from: BusReader, count: u64) -> [u8] {
+    if from.broken || count > from.bytes.len() - from.at { from.broken = true; return from.bytes[0..0] }
+    from.at += count
+    from.bytes[from.at - count..from.at]
+}
+
+fn BusReader.align(mut from: BusReader, step: u64) { let _ = from.take((step - from.at % step) % step) }
+fn BusReader.byte(mut from: BusReader) -> u8 { let one = from.take(1); if from.broken { 0 } else { one[0] } }
+
+fn BusReader.number(mut from: BusReader) -> u32 {
+    from.align(4)
+    let four = from.take(4)
+    if from.broken { 0 } else { number_at(four, 0) }
+}
+
+fn BusReader.letters(mut from: BusReader, count: u64) -> str {
+    let text = from.take(count).to_vec()
+    let _ = from.take(1)
+    text.into_str() ?? { from.broken = true; "" }
+}
+
+fn BusReader.text(mut from: BusReader) -> str { let count = from.number(); from.letters(count.to_u64()) }
+fn BusReader.shape(mut from: BusReader) -> str { let count = from.byte(); from.letters(count.to_u64()) }
+
+fn number_at(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() | bytes[at + 1].to_u32() << 8 | bytes[at + 2].to_u32() << 16 | bytes[at + 3].to_u32() << 24 }
+
+@derive(Copy) struct NoBus {}
+
+/// The first whole message of what came, and how long it is. None when a part is still to come.
+fn first_message(came: [u8]) -> Option<(BusMessage, u64)> fails { NoBus } {
+    if came.len < BUS_HEAD { return .None }
+    let body = number_at(came, 4).to_u64()
+    let fields = number_at(came, 12).to_u64()
+    if came[0] != 'l' || body > LONGEST_MESSAGE || fields > LONGEST_MESSAGE { fail NoBus {} }
+    let begins = (BUS_HEAD + fields + 7) / 8 * 8
+    if came.len < begins + body { return .None }
+    let one = BusMessage { kind: match came[1] { 1 => .Call, 2 => .Answer, 3 => .Fault, _ => .Signal }, number: number_at(came, 8), body: came[begins..begins + body].to_vec() }
+    let head = BusReader { bytes: came[0..BUS_HEAD + fields].to_vec(), at: BUS_HEAD }
+    while head.at < head.bytes.len() && !head.broken {
+        head.align(8)
+        let code = head.byte()
+        match head.shape() {
+            "s" | "o" => {
+                let text = head.text()
+                match code { 1 => { one.path = text }, 2 => { one.face = text }, 3 | 4 => { one.name = text }, 7 => { one.from = text }, _ => {} }
+            }
+            "g" => { one.shape = head.shape() }
+            "u" => { let number = head.number(); if code == 5 { one.answers = number } }
+            _ => { fail NoBus {} }
+        }
+    }
+    if head.broken { fail NoBus {} }
+    .Some((one, begins + body))
+}
+
+/// The places in an address such as `unix:path=/run/user/1000/bus,guid=1f;tcp:host=...`. One with `abstract=` is no file, and begins with `@` here.
+fn bus_places(address: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for way in address.split(";") {
+        if !way.starts_with("unix:") { continue }
+        for part in way[5..way.len()].clone().split(",") { if part.starts_with("path=") { found.push(part[5..part.len()].clone()) } else if part.starts_with("abstract=") { found.push("@${part[9..part.len()]}") } }
+    }
+    found
+}
+
+/// A line to a bus. What came of a message that is not whole waits in `came`.
+linear struct Bus { socket: std.os.Fd, bell: std.sys.Poller, came: std.bytes.Bytes, sent: u32 }
+
+pub bundle Wires = { Sdl, std.sys.Net, std.sys.Poll }
+
+fn Bus.open(address: str) -> Bus needs { Wires } fails { NoBus } {
+    for place in bus_places(address) {
+        let number = Sdl.wire(std.bytes.of_str(place))
+        if number < 0 { continue }
+        let socket = std.os.from_raw(number)
+        if (try greet(socket)) is .Ok(bell) { return Bus { socket: move socket, bell, came: std.bytes.Bytes.new(), sent: 0 } }
+        std.sys.Net.close_quiet(move socket)
+    }
+    fail NoBus {}
+}
+
+/// Says who we are, as the bus wants it before the first message, and its first message, for a name on the bus.
+fn greet(socket: std.os.Fd) -> std.sys.Poller needs { Wires } fails { NoBus } {
+    let who = std.bytes.Bytes.new()
+    who.push_byte(0)
+    who.push_str("AUTH EXTERNAL ")
+    for digit in std.bytes.of_str("${std.os.current_euid() ?? 0}") { who.push_hex(digit.to_u64(), 2, .Lower) }
+    who.push_str("\r\n")
+    std.sys.Net.send(socket, who) ?? { fail NoBus {} }
+    let said = std.bytes.Bytes.new()
+    while said.len() < 2 || said.byte(said.len() - 1) != '\n' { if said.len() > 1000 || (std.sys.Net.recv(socket, mut said) ?? 0) == 0 { fail NoBus {} } }
+    if said.byte(0) != 'O' || said.byte(1) != 'K' { fail NoBus {} }
+    std.sys.Net.send(socket, std.bytes.of_str("BEGIN\r\n")) ?? { fail NoBus {} }
+    try {
+        let bell = std.sys.Poll.open()?
+        std.sys.Poll.register_fd(mut bell, socket.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        bell
+    } catch { std.sys.IoError { .. } => fail NoBus {} }
+}
+
+/// Sends a message and gives its number.
+fn Bus.send(mut bus: Bus, move one: BusMessage) -> u32 needs { std.sys.Net } fails { NoBus } {
+    bus.sent += 1
+    one.number = bus.sent
+    std.sys.Net.send(bus.socket, one.bytes()) ?? { fail NoBus {} }
+    bus.sent
+}
+
+/// Waits until something comes, at most so many nanoseconds, and gives the messages.
+fn Bus.read(mut bus: Bus, most: Option<u64>) -> Vec<BusMessage> needs { Wires } fails { NoBus } {
+    let rung: Vec<std.sys.PollEvent> = []
+    let count = std.sys.Poll.wait(mut bus.bell, mut rung, most) ?? { fail NoBus {} }
+    let found: Vec<BusMessage> = []
+    if count == 0 { return found }
+    if (std.sys.Net.recv(bus.socket, mut bus.came) ?? 0) == 0 { fail NoBus {} }
+    while first_message(bus.came)? is .Some((one, length)) { found.push(one); bus.came.consume(length) }
+    found
+}
+
+fn Bus.close(move bus: Bus) needs { Wires } {
+    let Bus { socket, bell, came: _, sent: _ } = move bus
+    std.sys.Poll.close(mut bell) ?? {}
+    std.sys.Net.close_quiet(move socket)
+}

@@ -1,0 +1,340 @@
+/// The way to a screen reader. On Linux it is AT-SPI: the game answers on a bus of its own what stands in its window, and tells what changed. Windows and macOS have it in `said.c` and `said.m`.
+namespace window
+
+/// What a control is for a screen reader, which has its own words for it. A check box is on or off, a slider stands somewhere from 0 to 100.
+@derive(Copy, Eq) pub enum Kind { Words, Button, Check(bool), Slider(f64), Field }
+
+/// The control that has the keys. `state` are the words of the game for how it stands, where nobody has better ones.
+pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "" }
+
+/// What a screen reader learns. `On`: this part of a menu has the keys now, or says something new. `Off`: none has them. `News` are words that stand nowhere.
+pub enum Said { On(Spot), Off, News(str), Keyed(bool) }
+
+/// All of it in words.
+pub fn Spot.words(spot: Spot) -> str { if spot.state == "" { spot.name.clone() } else { "${spot.name}, ${spot.state}" } }
+
+/// What stands in the window for a screen reader: its title, whether it has the keys of the player, and the one control that has them. `last` had them before.
+pub struct Told { title: str = "", keyed: bool = true, spot: Option<Spot> = Option.None, last: Option<Spot> = Option.None }
+
+/// What the game and the thread of the screen reader share. `news` gathers only while one listens.
+pub struct Reading { told: Told = Told {}, news: Vec<Said> = [], listens: bool = false }
+
+/// Words that come in the same turn as a new part of the menu belong to it: a screen reader would break them off for the part.
+pub fn joined(said: [Said]) -> Vec<Said> {
+    let all: Vec<Said> = []
+    let waits: Vec<str> = []
+    for one in said {
+        match one {
+            .News(words) => { waits.push(words.clone()) }
+            .On(spot) => { waits.push(spot.name.clone()); all.push(.On(Spot { name: std.text.join(std.mem.take(mut waits), ", "), ..spot.clone() })) }
+            _ => { all.push(one.clone()) }
+        }
+    }
+    for words in move waits { all.push(.News(words)) }
+    all
+}
+
+fn Told.take(mut told: Told, one: Said) {
+    match one {
+        .On(spot) => {
+            if told.spot is .Some(old) && old.node != spot.node { told.last = .Some(old.clone()) }
+            told.spot = .Some(spot.clone())
+        }
+        .Off => { if told.spot is .Some(old) { told.last = .Some(old.clone()) }; told.spot = .None }
+        .Keyed(yes) => { told.keyed = yes }
+        .News(_) => {}
+    }
+}
+
+/// The words on the frame of the window for a screen reader. Gives the address of the bus of the player.
+pub fn begin_reading(reading: std.sync.Mutex<Reading>, title: str, address: Option<str>, folder: Option<str>) -> str {
+    reading.with { mut now => now.told.title = title.clone() }
+    if address is .Some(place) { place.clone() } else if folder is .Some(path) { "unix:path=$path/bus" } else { "" }
+}
+
+/// The game says something to the thread of the screen reader.
+pub fn tell_reader(reading: std.sync.Mutex<Reading>, said: [Said]) {
+    reading.with { mut now => for one in said { now.told.take(one); if now.listens { now.news.push(one.clone()) } } }
+}
+
+const ROOT: str = "/org/a11y/atspi/accessible/root"
+const IN_WINDOW: str = "/org/a11y/atspi/accessible/window"
+const CONTROL: str = "/org/a11y/atspi/accessible/control"
+const NOWHERE: str = "/org/a11y/atspi/null"
+const REGISTRY: str = "org.a11y.atspi.Registry"
+const ACCESSIBLE: str = "org.a11y.atspi.Accessible"
+const VALUE: str = "org.a11y.atspi.Value"
+const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+const BUS: str = "org.freedesktop.DBus"
+const STATUS_BUS: str = "org.a11y.Bus"
+const STATUS_PATH: str = "/org/a11y/bus"
+
+/// Numbers of AT-SPI for what a thing is.
+const CHECK_BOX: u32 = 7
+const FRAME: u32 = 23
+const LABEL: u32 = 29
+const BUTTON: u32 = 43
+const SLIDER: u32 = 51
+const APPLICATION: u32 = 75
+const ENTRY: u32 = 79
+
+/// And for its state: each is one bit.
+const ACTIVE: u32 = 1 << 1
+const FOCUSED: u32 = 1 << 12
+const SEEN: u32 = 1 << 8 | 1 << 24 | 1 << 25 | 1 << 30
+const FOCUSABLE: u32 = 1 << 11
+const CHECKED: u32 = 1 << 4
+const EDITABLE: u32 = 1 << 7
+/// This one is in the second number.
+const CHECKABLE: u32 = 1 << 9
+
+enum Thing { Program, Frame, Control(Spot) }
+
+fn Told.thing(told: Told, path: str) -> Option<Thing> {
+    if path == ROOT { return .Some(.Program) }
+    if path == IN_WINDOW { return .Some(.Frame) }
+    for one in [told.spot.clone(), told.last.clone()] { if one is .Some(spot) && path == "$CONTROL${spot.node}" { return .Some(.Control(spot.clone())) } }
+    .None
+}
+
+fn Told.has(told: Told, spot: Spot) -> bool { if told.spot is .Some(now) { now.node == spot.node } else { false } }
+
+fn Told.state(told: Told, thing: Thing) -> (u32, u32) {
+    match thing {
+        .Program => (0, 0),
+        .Frame => (SEEN | (if told.keyed { ACTIVE } else { 0 }), 0),
+        .Control(spot) => {
+            let here = if told.has(spot) { SEEN | FOCUSABLE | (if told.keyed { FOCUSED } else { 0 }) } else { FOCUSABLE }
+            match spot.kind { .Check(on) => (here | (if on { CHECKED } else { 0 }), CHECKABLE), .Field => (here | EDITABLE, 0), _ => (here, 0) }
+        }
+    }
+}
+
+fn Thing.role(thing: Thing) -> (u32, str) {
+    match thing {
+        .Program => (APPLICATION, "application"),
+        .Frame => (FRAME, "frame"),
+        .Control(spot) => match spot.kind { .Words => (LABEL, "label"), .Button => (BUTTON, "push button"), .Check(_) => (CHECK_BOX, "check box"), .Slider(_) => (SLIDER, "slider"), .Field => (ENTRY, "entry") },
+    }
+}
+
+/// Who the game is on the bus, and who stands above it there.
+struct Names { me: str = "", above: str = "", above_path: str = "" }
+
+/// A part of a message: what it has in the letters of D-Bus, and its bytes.
+struct Part { shape: str, bytes: std.bytes.Bytes }
+
+fn part(shape: str) -> Part { Part { shape: shape.clone(), bytes: std.bytes.Bytes.new() } }
+fn words_part(words: str) -> Part { let one = part("s"); bus_text(mut one.bytes, words); one }
+fn number_part(shape: str, number: u32) -> Part { let one = part(shape); bus_number(mut one.bytes, number); one }
+fn push_place(mut to: std.bytes.Bytes, name: str, path: str) { bus_align(mut to, 8); bus_text(mut to, name); bus_text(mut to, path) }
+fn real_part(number: f64) -> Part { let one = part("d"); one.bytes.push_u64_le(std.f64.to_bits(number)); one }
+fn place_part(name: str, path: str) -> Part { let one = part("(so)"); push_place(mut one.bytes, name, path); one }
+
+/// An array with a part for each thing. `step` is the edge on which its things begin.
+fn list_part(shape: str, step: u64, fill: |mut std.bytes.Bytes| -> ()) -> Part {
+    let one = part(shape)
+    bus_number(mut one.bytes, 0)
+    bus_align(mut one.bytes, step)
+    let begins = one.bytes.len()
+    fill(mut one.bytes)
+    one.bytes.put_u32_le(0, (one.bytes.len() - begins).to_u32())
+    one
+}
+
+/// A value that brings its shape with it.
+fn push_variant(mut to: std.bytes.Bytes, inner: Part) {
+    bus_shape(mut to, inner.shape)
+    bus_align(mut to, if inner.shape.starts_with("(") || inner.shape == "d" { 8 } else { 4 })
+    to.push_bytes(inner.bytes)
+}
+
+fn variant_part(inner: Part) -> Part { let one = part("v"); push_variant(mut one.bytes, inner); one }
+
+/// The things under this one, as their places on the bus.
+fn Told.under(told: Told, thing: Thing) -> Vec<str> { match thing { .Program => [IN_WINDOW], .Frame => if told.spot is .Some(spot) { ["$CONTROL${spot.node}"] } else { [] }, .Control(_) => [] } }
+
+fn Told.properties(told: Told, names: Names, thing: Thing, face: str) -> Vec<(str, Part)> {
+    if face == VALUE { return if thing is .Control(spot) && spot.kind is .Slider(at) { [("MinimumValue", real_part(0.0)), ("MaximumValue", real_part(100.0)), ("MinimumIncrement", real_part(0.0)), ("CurrentValue", real_part(at)), ("Text", words_part(spot.state))] } else { [] } }
+    if face != ACCESSIBLE { return if thing is .Program { [("ToolkitName", words_part("bloodbit")), ("Version", words_part("")), ("ToolkitVersion", words_part("")), ("AtspiVersion", words_part("2.1")), ("InterfaceVersion", number_part("u", 1)), ("Id", number_part("i", 0))] } else { [] } }
+    let (name, above) = match thing {
+        .Program => (told.title.clone(), place_part(names.above, names.above_path)),
+        .Frame => (told.title.clone(), place_part(names.me, ROOT)),
+        .Control(spot) => (spot.name.clone(), place_part(names.me, IN_WINDOW)),
+    }
+    [("Name", words_part(name)), ("Description", words_part("")), ("Parent", above), ("ChildCount", number_part("i", told.under(thing).len().to_u32())), ("Locale", words_part("")), ("AccessibleId", words_part("")), ("HelpText", words_part(""))]
+}
+
+/// The answer to a question of a screen reader. None when the game does not know what it means.
+fn Told.answer(told: Told, names: Names, call: BusMessage) -> Option<Part> {
+    if call.name == "Ping" { return .Some(part("")) }
+    if call.name == "GetItems" { return .Some(list_part("a((so)(so)(so)iiassusau)", 8) { mut _ => {} }) }
+    let .Some(thing) = told.thing(call.path) else { return .None }
+    let asked = BusReader { bytes: call.body.clone() }
+    if call.face == PROPERTIES {
+        let all = told.properties(names, thing, asked.text())
+        match call.name {
+            "Get" => { let wanted = asked.text(); for one in all { if one.0 == wanted { return .Some(variant_part(one.1)) } } }
+            "GetAll" => { return .Some(list_part("a{sv}", 8) { mut to => for one in all { bus_align(mut to, 8); bus_text(mut to, one.0); push_variant(mut to, one.1) } }) }
+            "Set" => { return .Some(part("")) }
+            _ => {}
+        }
+        return .None
+    }
+    if call.face != ACCESSIBLE { return .None }
+    let under = told.under(thing)
+    match call.name {
+        "GetRole" => .Some(number_part("u", thing.role().0)),
+        "GetRoleName" | "GetLocalizedRoleName" => .Some(words_part(thing.role().1)),
+        "GetState" => { let state = told.state(thing); .Some(list_part("au", 4) { mut to => bus_number(mut to, state.0); bus_number(mut to, state.1) }) },
+        "GetIndexInParent" => .Some(number_part("i", 0)),
+        "GetChildAtIndex" => { let i = asked.number().to_u64(); .Some(if i < under.len() { place_part(names.me, under[i]) } else { place_part("", NOWHERE) }) },
+        "GetChildren" => .Some(list_part("a(so)", 8) { mut to => for one in under { push_place(mut to, names.me, one) } }),
+        "GetApplication" => .Some(place_part(names.me, ROOT)),
+        "GetInterfaces" => .Some(list_part("as", 4) { mut to => bus_text(mut to, ACCESSIBLE); if thing is .Program { bus_text(mut to, "org.a11y.atspi.Application") }; if thing is .Control(spot) && spot.kind is .Slider(_) { bus_text(mut to, VALUE) } }),
+        "GetAttributes" => .Some(list_part("a{ss}", 8) { mut to => bus_align(mut to, 8); bus_text(mut to, "toolkit"); bus_text(mut to, "bloodbit") }),
+        "GetRelationSet" => .Some(list_part("a(ua(so))", 8) { mut _ => {} }),
+        _ => .None,
+    }
+}
+
+fn event(path: str, group: str, name: str, what: str, number: u32, value: Part) -> BusMessage {
+    let body = std.bytes.Bytes.new()
+    bus_text(mut body, what)
+    bus_number(mut body, number)
+    bus_number(mut body, 0)
+    push_variant(mut body, value)
+    bus_number(mut body, 0)
+    bus_align(mut body, 8)
+    BusMessage { kind: .Signal, path: path.clone(), face: "org.a11y.atspi.Event.$group", name: name.clone(), shape: "siiva{sv}", body: std.bytes.Bytes.into_vec(move body) }
+}
+
+fn changed(path: str, state: str, yes: bool) -> BusMessage { event(path, "Object", "StateChanged", state, if yes { 1 } else { 0 }, number_part("i", 0)) }
+
+/// What the screen reader must hear of it. `told` is how things stood before.
+fn Told.events(told: Told, names: Names, one: Said) -> Vec<BusMessage> {
+    let old: Option<str> = if told.spot is .Some(spot) { .Some("$CONTROL${spot.node}") } else { .None }
+    let all: Vec<BusMessage> = []
+    match one {
+        .News(words) => { all.push(event(ROOT, "Object", "Announcement", "", 1, words_part(words))) }
+        .Keyed(yes) => {
+            all.push(event(IN_WINDOW, "Window", if yes { "Activate" } else { "Deactivate" }, "", 0, words_part(told.title)))
+            all.push(changed(IN_WINDOW, "active", yes))
+            if old is .Some(path) { all.push(changed(path, "focused", yes)) }
+        }
+        .On(spot) => {
+            let path = "$CONTROL${spot.node}"
+            if told.spot is .Some(was) && was.node == spot.node {
+                if was.name != spot.name { all.push(event(path, "Object", "PropertyChange", "accessible-name", 0, words_part(spot.name))) }
+                if spot.kind != was.kind { match spot.kind { .Check(on) => all.push(changed(path, "checked", on)), .Slider(at) => all.push(event(path, "Object", "PropertyChange", "accessible-value", 0, real_part(at))), _ => {} } }
+                return all
+            }
+            if old is .Some(before) { all.push(changed(before, "focused", false)); all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "remove", 0, place_part(names.me, before))) }
+            all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "add", 0, place_part(names.me, path)))
+            all.push(changed(path, "focused", true))
+        }
+        .Off => { if old is .Some(before) { all.push(changed(before, "focused", false)); all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "remove", 0, place_part(names.me, before))) } }
+    }
+    all
+}
+
+/// So long the game waits for a question before it looks whether it has something to say itself, in nanoseconds. Only while a screen reader listens.
+const LOOKS: u64 = 15000000
+
+/// The thread of the screen reader. It sleeps until somebody turns one on, and ends when `buses` is closed and somebody cancels it, or when there is no bus. The first address in `buses` is that of the bus of the player.
+pub fn attend(buses: std.sync.Channel<str>, reading: std.sync.Mutex<Reading>) needs { Wires } {
+    let address = try { buses.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+    let status = try { Bus.open(address)? } catch { NoBus {} => return }
+    let asks = true
+    while (try reader_place(mut status, asks, buses)) is .Ok(place) {
+        asks = false
+        let bus = try { Bus.open(place)? } catch { NoBus {} => continue }
+        let _ = try serve(mut bus, reading, buses)
+        reading.with { mut now => now.listens = false; now.news.clear() }
+        bus.close()
+    }
+    status.close()
+}
+
+fn call(to: str, path: str, face: str, name: str, move body: Part, wakes: bool) -> BusMessage {
+    BusMessage { kind: .Call, to: to.clone(), path: path.clone(), face: face.clone(), name: name.clone(), shape: body.shape.clone(), body: std.bytes.Bytes.into_vec(body.bytes), wakes }
+}
+
+/// Waits until a screen reader is there, and gives the address of its bus. It never starts one, and does not wake the service that would tell.
+fn reader_place(mut bus: Bus, asks: bool, buses: std.sync.Channel<str>) -> str needs { Wires } fails { NoBus } {
+    if bus.sent == 0 {
+        let _ = bus.send(call(BUS, "/org/freedesktop/DBus", BUS, "Hello", part(""), true))?
+        for rule in ["type='signal',interface='$PROPERTIES',path='$STATUS_PATH'", "type='signal',sender='$BUS',member='NameOwnerChanged',arg0='$STATUS_BUS'"] {
+            let _ = bus.send(call(BUS, "/org/freedesktop/DBus", BUS, "AddMatch", words_part(rule), true))?
+        }
+    }
+    let states: u32 = if asks { bus.ask_state()? } else { 0 }
+    let place: u32 = 0
+    while !buses.is_closed() {
+        for one in bus.read(.None)? {
+            match one.kind {
+                .Signal => { if one.path == STATUS_PATH || one.name == "NameOwnerChanged" { states = bus.ask_state()? } }
+                .Answer if one.answers == states => { if says_yes(one.body) { place = bus.send(call(STATUS_BUS, STATUS_PATH, STATUS_BUS, "GetAddress", part(""), true))? } }
+                .Answer if one.answers == place && one.shape == "s" => { let answer = BusReader { bytes: one.body.clone() }; return answer.text() }
+                _ => {}
+            }
+        }
+    }
+    fail NoBus {}
+}
+
+fn Bus.ask_state(mut bus: Bus) -> u32 needs { std.sys.Net } fails { NoBus } { bus.send(call(STATUS_BUS, STATUS_PATH, PROPERTIES, "GetAll", words_part("org.a11y.Status"), false))? }
+
+/// Whether one of the two states is true: a screen reader runs, or another program wants to know what stands in windows.
+fn says_yes(body: [u8]) -> bool {
+    let from = BusReader { bytes: body.to_vec() }
+    let _ = from.number()
+    let yes = false
+    while from.at < from.bytes.len() && !from.broken {
+        from.align(8)
+        let _ = from.text()
+        if from.shape() != "b" { return yes }
+        yes = from.number() == 1 || yes
+    }
+    yes
+}
+
+/// Answers a screen reader until its bus or the game ends.
+fn serve(mut bus: Bus, reading: std.sync.Mutex<Reading>, buses: std.sync.Channel<str>) needs { Wires } fails { NoBus } {
+    let hello = bus.send(call(BUS, "/org/freedesktop/DBus", BUS, "Hello", part(""), true))?
+    let names = Names {}
+    let told = Told {}
+    let embeds: u32 = 0
+    while !buses.is_closed() {
+        for one in bus.read(.Some(LOOKS))? {
+            if one.kind is .Call { bus.reply(told, names, one)? }
+            if one.kind is .Answer && one.answers == hello {
+                let from = BusReader { bytes: one.body.clone() }
+                names.me = from.text()
+                embeds = bus.send(call(REGISTRY, ROOT, "org.a11y.atspi.Socket", "Embed", place_part(names.me, ROOT), true))?
+            }
+            if one.kind is .Answer && embeds != 0 && one.answers == embeds {
+                let from = BusReader { bytes: one.body.clone() }
+                names.above = from.text()
+                names.above_path = from.text()
+                told = reading.with { mut now => now.listens = true; now.told.clone() }
+                let first = std.mem.replace(mut told.spot, .None)
+                bus.say(mut told, names, .Keyed(told.keyed))?
+                if first is .Some(spot) { bus.say(mut told, names, .On(spot))? }
+            }
+        }
+        for one in reading.with({ mut now => std.mem.take(mut now.news) }) { bus.say(mut told, names, one)? }
+    }
+}
+
+fn Bus.say(mut bus: Bus, mut told: Told, names: Names, one: Said) needs { std.sys.Net } fails { NoBus } {
+    let events = told.events(names, one)
+    told.take(one)
+    for event in move events { let _ = bus.send(event)? }
+}
+
+fn Bus.reply(mut bus: Bus, told: Told, names: Names, asked: BusMessage) needs { std.sys.Net } fails { NoBus } {
+    let answer = BusMessage { kind: .Answer, answers: asked.number, to: asked.from.clone(), wakes: false }
+    if told.answer(names, asked) is .Some(part) { answer.shape = part.shape.clone(); answer.body = part.bytes.view_of().to_vec() } else { answer.kind = .Fault; answer.name = "org.freedesktop.DBus.Error.UnknownMethod" }
+    let _ = bus.send(answer)?
+}
