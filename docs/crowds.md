@@ -44,3 +44,22 @@ Models of one maker often have the same limbs, such as those of [KayKit](assets.
 - A figure keeps its place among the bones as long as it is seen. Only rows that changed go to the card.
 - A figure that stands still, or that `scene.show` hides, costs nothing until it moves again.
 - Limbs that carry nothing to see are not looked at for a picture.
+
+## Far figures
+
+From 65 figures with clips on, small ones take a new pose less often. Their place is new in each picture, and head, hat and sword ride along; only the limbs wait.
+
+| Part of the height of the picture | A new pose |
+| --- | --- |
+| one of the 64 largest, or more than a tenth | in each turn |
+| up to a tenth | in every 2nd turn |
+| up to a twentieth | in every 4th turn |
+| up to a fortieth | in every 8th turn |
+
+500 figures that walk need 4.6 ms in place of 12.3 ms on one thread that way (Xeon with 2.3 GHz), and most of it runs [on all threads](jobs.md#what-the-engine-does-on-all-threads-by-itself).
+
+- `app.scene.sparing = .{ whole: 200, small: 0.05 }` says how many always move fully, and what counts as small. With `whole: 1000000` each figure moves in each turn.
+- The largest view counts when more than one camera shows the scene.
+- `gaze`, `reach`, `plant`, `sway` and `drape` do nothing in a turn in which the pose waits, so a game calls them in each turn as always. `stride`, `stepped`, `marked` and `moved` count in each turn, whatever the pose does.
+- Where a hand or a foot of a small figure is depends on the camera then. A game whose rules ask for that, and that must be the same on several computers, sets `whole` high enough.
+- `tools/bit GAME report` has a line that starts with `figures`, and `app.scene.figures()` gives the same numbers.

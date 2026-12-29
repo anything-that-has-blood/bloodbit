@@ -1,0 +1,145 @@
+/// Figures that are small in the picture take a new pose less often, and in between only ride along with their node.
+namespace bloodbit
+
+/// How a crowd saves work: `app.scene.sparing = .{ whole: 200 }`. The place of a small figure is always new, only its limbs wait.
+@derive(Copy, Eq, std.Show) pub struct Sparing {
+    /// So many figures, those that are largest in the picture, always move fully. A scene with no more than these saves nothing.
+    pub whole: u32 = 64
+    /// A figure that is smaller than this part of the height of the picture takes a new pose in every second turn, at half of that in every fourth, and at a quarter in every eighth.
+    pub small: f32 = 0.1
+}
+
+/// How many figures with clips there are, by how often they take a new pose, and how many took one in the last turn.
+@derive(Copy, Eq, std.Show) pub struct Figures { pub whole: u32 = 0, pub second: u32 = 0, pub fourth: u32 = 0, pub eighth: u32 = 0, pub posed: u32 = 0 }
+
+/// For tools, and for a game that wants to know what its crowd saves: `tools/bit GAME report` says it too.
+pub fn Scene.figures(me: Scene) -> Figures {
+    let all = Figures {}
+    for i in 0..me.puppets.len() {
+        if me.puppets[i].players.is_empty() || !me.alive(me.puppets[i].node) { continue }
+        match me.puppets[i].every { 1 => all.whole += 1, 2 => all.second += 1, 4 => all.fourth += 1, _ => all.eighth += 1 }
+        if !me.puppets[i].still { all.posed += 1 }
+    }
+    all
+}
+
+/// The part of the height of a picture that something so tall takes there.
+fn Eye.share_of(eye: Eye, tall: f32, at: geo.Place) -> f32 {
+    if !eye.perspective { return tall / std.f32.max(eye.size, 0.001) }
+    tall / std.f32.max(eye.place.origin.sub(at).length() * 2.0 * std.f32.tan(geo.radians(eye.size) * 0.5), 0.001)
+}
+
+/// Says for each figure in how many turns it takes one new pose.
+fn Scene.choose_paces(mut me: Scene) {
+    let figures: Vec<u64> = [i for i in 0..me.puppets.len() if me.puppets[i].players.len() > 0 && me.puppet_of(me.puppets[i].node) is .Some(_)]
+    let eyes: Vec<Eye> = []
+    if me.guest is .Some(_) || me.alive(me.eye) { eyes.push(me.seen_through()) }
+    for show in me.shows { if me.alive(show.from_) { eyes.push(me.camera_at(show.from_, 0.0)) } }
+    let whole = me.sparing.whole.to_u64()
+    if figures.len() <= whole || eyes.is_empty() { for i in figures { me.puppets[i].every = 1 }; return }
+    let shares: Vec<f32> = Vec.with_capacity(figures.len())
+    for i in figures {
+        let node = me.puppets[i].node
+        let tall = me.kits[me.puppets[i].model.index.to_u64()].tall * me.entries[node.index.to_u64()].stretch.y
+        let (at, largest) = (me.world_position(node), 0.0f32)
+        for eye in eyes { largest = std.f32.max(largest, eye.share_of(tall, at)) }
+        shares.push(largest)
+    }
+    let limit = me.sparing.small
+    if whole > 0 {
+        let sorted = shares.clone()
+        std.slice.sort_f32_stable(mut sorted)
+        limit = std.f32.min(limit, sorted[sorted.len() - whole])
+    }
+    for k in 0..figures.len() {
+        let i = figures[k]
+        let small = me.sparing.small
+        let every: u32 = if shares[k] >= limit { 1 } else if shares[k] >= small * 0.5 { 2 } else if shares[k] >= small * 0.25 { 4 } else { 8 }
+        if me.puppets[i].every == 1 && every > 1 { me.puppets[i].waits = i.to_u32() % every }
+        me.puppets[i].every = every
+    }
+}
+
+/// Whether a figure takes a new pose in this turn.
+fn Puppet.renews(mut puppet: Puppet) -> bool {
+    puppet.still = puppet.every > 1 && puppet.waits > 0
+    if puppet.still { puppet.waits -= 1 } else { puppet.waits = puppet.every - 1 }
+    !puppet.still
+}
+
+/// All copies of a figure that keeps its pose, and where each one is, seen from the node of the figure. When only that node moves, they follow without a look at the limbs.
+struct Train { ready: bool = false, rides: Vec<(u32, geo.Transform)> = [] }
+
+/// Forgets the trains with a figure of which something else changed than its place.
+fn Scene.check_trains(me: Scene, mut shown: Shown) {
+    if shown.trains.is_empty() { return }
+    for node in me.touched {
+        let one = me.entries[node.to_u64()]
+        let at = if one.alive && one.slid && one.puppet is .Some(_) { one.parent } else { Node { index: node, age: one.age } }
+        while me.alive(at) {
+            if me.entries[at.index.to_u64()].puppet is .Some(puppet) { if puppet.to_u64() < shown.trains.len() { shown.trains[puppet.to_u64()].ready = false } }
+            at = me.entries[at.index.to_u64()].parent
+        }
+    }
+}
+
+/// The figure whose copies only have to follow this node.
+fn Scene.train_of(me: Scene, i: u64, shown: Shown) -> Option<u32> {
+    if !me.entries[i].slid || !me.entries[i].shown || me.entries[i].away { return .None }
+    let puppet = me.entries[i].puppet ?? return .None
+    if puppet.to_u64() < shown.trains.len() && shown.trains[puppet.to_u64()].ready { .Some(puppet) } else { .None }
+}
+
+/// Notes how the copies that a walk found hang on a figure that keeps its pose for some turns. Lines round it, lamps and flocks on it do not ride along: then each walk looks at all of it.
+fn Scene.couple(me: Scene, one: Start, first: u64, copies: u64, mut walked: Walked) {
+    let puppet = me.entries[one.node].puppet ?? return
+    if me.puppets[puppet.to_u64()].every <= 1 { return }
+    let own = me.entries[one.node]
+    let place = one.above.mul(geo.Where.of(own.at, own.turn, own.stretch)).from_place(me.middle)
+    let back = geo.Where { basis: place.basis, origin: place.origin.place() }
+    let train = Train { ready: true }
+    let at = copies
+    for k in first..walked.sights.len() {
+        let (node, sight) = walked.sights[k]
+        match sight {
+            .Copy { clear, line, .. } => {
+                if line is .Some(_) && !clear { train.ready = false }
+                let n = walked.numbers
+                let to = geo.Where { basis: geo.Basis { x: geo.vec3(n[at], n[at + 4], n[at + 8]), y: geo.vec3(n[at + 1], n[at + 5], n[at + 9]), z: geo.vec3(n[at + 2], n[at + 6], n[at + 10]) }, origin: geo.vec3(n[at + 3], n[at + 7], n[at + 11]).place() }
+                train.rides.push((node, back.sees(to)))
+                at += stage.INSTANCE
+            }
+            .Gone { flock } => if flock is .Some(_) { train.ready = false }
+            .Nothing => {}
+            _ => train.ready = false
+        }
+    }
+    walked.trains.push((puppet, move train))
+}
+
+/// The numbers of the places of all copies of a train.
+fn Scene.pull(me: Scene, one: Start, train: Train, mut walked: Walked) {
+    let own = me.entries[one.node]
+    let place = one.above.mul(geo.Where.of(own.at, own.turn, own.stretch))
+    walked.looked_at += 1
+    for (node, way) in train.rides {
+        let to = place.carry(way).from_place(me.middle)
+        walked.slides.push(node)
+        for number in [to.basis.x.x, to.basis.y.x, to.basis.z.x, to.origin.x, to.basis.x.y, to.basis.y.y, to.basis.z.y, to.origin.y, to.basis.x.z, to.basis.y.z, to.basis.z.z, to.origin.z] { walked.moved.push(number) }
+    }
+}
+
+const PLACE_NUMBERS: u64 = 12
+
+fn Shown.show_slides(mut me: Shown, walked: Walked, mut to: stage.Stage) {
+    for k in 0..walked.slides.len() {
+        let seat = me.places[walked.slides[k].to_u64()].shape
+        if seat.batch == NONE { continue }
+        let batch = seat.batch.to_u64()
+        let thing = me.batches[batch].thing.to_u64()
+        let first = seat.row.to_u64() * stage.INSTANCE
+        let same = true
+        for j in 0..PLACE_NUMBERS { let number = walked.moved[k * PLACE_NUMBERS + j]; if to.things[thing].instances[first + j] != number { same = false; to.things[thing].instances[first + j] = number } }
+        if !same { me.batches[batch].news.push(seat.row); me.note(seat.batch) }
+    }
+}
