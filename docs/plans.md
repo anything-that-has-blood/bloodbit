@@ -33,6 +33,7 @@ me.plan.say(mut app, "9, price 900")                                            
 - `Snap`: `Squares` pulls to a grid, `Line` to a road (`beside` it, and the thing looks at it) or an edge (`beside: 0.0`), `Neighbour` to the sides of what stands there. The first in the list that reaches the pointer counts.
 - `ground` gives the height at a place: `fn ground(x: f32, z: f32) -> f32`. The pointer meets it without a body and without a mesh.
 - Mouse: press, drag, let go. Gamepad: the right stick moves the pointer from the middle of the window, and the lower button is the mouse button. Fingers: a finger draws, the plan then waits (`plan.asks()`), and the button "Build" says yes.
+- Another tool with a mark on the ground takes the same pointer: `pointer: plans.Pointer`, then `pointer.ray(app)` once in each turn, and `pointer.pad` says that a gamepad points now.
 - A test or a bot gives a `plans.Hand` to `plan.feel(hand, ground)`. `trial.drag([(480.0, 160.0), (760.0, 420.0)])` drags the mouse in a test.
 - With `true` as its last value `give_row` does the orders of a row that fit and leaves the others out. `Offer.fits` says which ones, and `Offer.gone` has the numbers of the things that go away, so that the game can paint them.
 
