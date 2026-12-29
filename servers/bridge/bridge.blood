@@ -4,22 +4,26 @@
 ///   BLOODBIT_MESSAGES=1 dist/cove < down | dist/bridge ws://127.0.0.1:8080/play dist/cove.key > down
 ///
 /// The file has the key of the player, and is made at the first start. When the connection ends, it comes back by itself.
+/// With `rooms` as the last word the server is one with rooms (`gate.serve_rooms`, `gate.serve_worlds`), and the player says the code in the window of `lobby`.
 namespace bridge
 
 const SECOND: u64 = 1_000_000_000
 /// So long one look at the socket waits, in nanoseconds.
 const LOOK: u64 = 4_000_000
+/// The lines of the game that go to the server. All others are for somebody else.
+const CARRIES: [str; 3] = ["realm ", "peers ", "lobby "]
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let words = std.os.args()
-    if words.len() != 2 { std.sys.Stdio.eprintln("bridge ws://HOST:PORT/play FILE-OF-THE-KEY"); return 2 }
+    let rooms = words.len() == 3 && words[2] == "rooms"
+    if words.len() != 2 && !rooms { std.sys.Stdio.eprintln("bridge ws://HOST:PORT/play FILE-OF-THE-KEY [rooms]"); return 2 }
     let key = key_in(words[1]) catch { _ => { std.sys.Stdio.eprintln("The key of the player is not in ${words[1]}, and cannot be written there."); return 1 } }
     provide { std.tasks.PoolTasks, http.DnsLookup } {
         let said = std.sync.Channel.new<str>(256)
         defer said.release()
         scope {
             let ears = fork { listen(said) }
-            carry(words[0], key, said)
+            carry(words[0], key, rooms, said)
             // The game may never say anything again, and nobody can wake who reads.
             if !said.is_closed() { std.sys.Process.exit(0) }
             std.tasks.Task.join_ok(move ears)
@@ -40,7 +44,7 @@ fn listen(said: std.sync.Channel<str>) needs { std.sys.Stdio } {
     let rest = std.bytes.Bytes.new()
     loop {
         if (std.sys.Stdio.read_in(mut rest) ?? 0) == 0 { said.close(); return }
-        for line in lines_of(mut rest) { if line.starts_with("realm ") { let _ = said.try_send(line.clone()) } }
+        for line in lines_of(mut rest) { if CARRIES.any({ head => line.starts_with(head) }) { let _ = said.try_send(line.clone()) } }
     }
 }
 
@@ -54,16 +58,19 @@ fn lines_of(mut bytes: std.bytes.Bytes) -> Vec<str> {
 }
 
 /// Holds the connection until the game ends or the player goes on somewhere else.
-fn carry(address: str, key: str, said: std.sync.Channel<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, std.tasks.Tasks } {
+fn carry(address: str, key: str, rooms: bool, said: std.sync.Channel<str>) needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, std.tasks.Tasks } {
     let wait: u64 = 500
+    let hello = if rooms { "lobby hello $key" } else { "realm hello $key" }
+    if rooms { if std.sys.Env.var("BLOODBIT_REGION") is .Some(area) { tell_game("lobby region $area") } }
     while !said.is_closed() {
         match (try http.WsConn.connect(address, [], .None, http.WsDialConfig { allow_insecure: true, allow_private_ips: true })) {
             .Ok(wire) => {
-                let stays = talk(mut wire, key, said, mut wait)
+                let stays = talk(mut wire, hello, said, mut wait)
+                if rooms { hello = "lobby again $key"; if !said.is_closed() { tell_game("lobby lost") } }
                 http.WsConn.abort(move wire)
                 if !stays { return }
             }
-            .Err(e) => std.sys.Stdio.eprintln("no connection: $e")
+            .Err(e) => { std.sys.Stdio.eprintln("no connection: $e"); if rooms { tell_game("lobby lost") } }
         }
         wait = std.num.min(wait * 2, 10_000)
         std.tasks.sleep(std.time.millis(wait.to_i64())) ?? return
@@ -72,15 +79,15 @@ fn carry(address: str, key: str, said: std.sync.Channel<str>) needs { std.sys.Ne
 }
 
 /// One connection. False when the player went on in another window.
-fn talk(mut wire: http.WsConn, key: str, said: std.sync.Channel<str>, mut wait: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    wire.send_text("realm hello $key", std.sys.Clock.now() + SECOND) ?? return true
-    tell_game("realm open")
+fn talk(mut wire: http.WsConn, hello: str, said: std.sync.Channel<str>, mut wait: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    wire.send_text(hello, std.sys.Clock.now() + SECOND) ?? return true
+    if hello.starts_with("realm ") { tell_game("realm open") }
     while !said.is_closed() {
         match (try wire.next_event(std.sys.Clock.now() + LOOK)) {
             .Ok(.Some(.Message(.Text(line)))) => {
                 tell_game(line)
-                if line == "realm elsewhere" { return false }
-                if line.starts_with("realm view") { wait = 500 }
+                if line == "realm elsewhere" || line == "lobby elsewhere" { return false }
+                if line.starts_with("realm view") || line == "lobby open" { wait = 500 }
             }
             .Ok(.None) => return true
             .Ok(_) => {}

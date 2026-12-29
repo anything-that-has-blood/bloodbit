@@ -6,13 +6,14 @@ namespace stage
 /// One picture, or several layers of the same size.
 @derive(Copy, Eq) pub enum Flat { Plain, Array }
 
-/// `Bc5` (two numbers) and `Bc7` (a colour with its cover) are packed already: `Picture.ready` has their blocks of 16 bytes for 4 x 4 pixels.
-@derive(Copy, Eq) pub enum Pixels { R8, Rg8, Rgba8, R32, Rgba16, Rgba32, Bc5, Bc7 }
+/// `Half1` and `Rgba16` have 16 bits after a point, `Whole16` has four numbers of 16 bits from 0 to 1. `Bc5` (two numbers) and `Bc7` (a colour with its cover) are packed already:
+/// `Picture.ready` has their blocks of 16 bytes for 4 x 4 pixels.
+@derive(Copy, Eq) pub enum Pixels { R8, Rg8, Rgba8, Half1, R32, Rgba16, Whole16, Rgba32, Bc5, Bc7 }
 
 /// Whether the bytes are blocks that came packed.
 pub fn Pixels.in_blocks(pixels: Pixels) -> bool { pixels == .Bc5 || pixels == .Bc7 }
 
-pub fn Pixels.size(pixels: Pixels) -> u32 { match pixels { .R8 | .Bc5 | .Bc7 => 1, .Rg8 => 2, .Rgba8 | .R32 => 4, .Rgba16 => 8, .Rgba32 => 16 } }
+pub fn Pixels.size(pixels: Pixels) -> u32 { match pixels { .R8 | .Bc5 | .Bc7 => 1, .Rg8 | .Half1 => 2, .Rgba8 | .R32 => 4, .Rgba16 | .Whole16 => 8, .Rgba32 => 16 } }
 
 /// Where a texture of a look comes from: a picture of the material, or what the solid things left on the screen.
 @derive(Copy, Eq) pub enum Source { Given, Depth, Normal, Light }
@@ -43,6 +44,10 @@ pub struct Look {
     pub triples: Vec<str> = []
     pub textures: Vec<TextureSlot> = []
     pub modes: Vec<str> = []
+    /// The arrays of one to three numbers, which are kept as `vec4`, and how many of those count.
+    pub narrow: Vec<(str, Kind)> = []
+    /// `fragment()` or `light()` reads where the copy stands.
+    pub knows_place: bool = false
     /// What the corners hand to the pixels.
     pub kept: Vec<str> = []
     pub has_vertex: bool = false
@@ -70,6 +75,7 @@ pub fn Look.loud(look: Look) -> Look {
     loud.code = "#ifdef IN_FRAGMENT\nvoid look_fragment() { $paint = $whole; }\n#endif\n"
     loud.kept = []
     loud.triples = []
+    loud.knows_place = false
     loud.has_vertex = false
     loud.has_fragment = true
     loud.has_light = false
@@ -116,11 +122,38 @@ fn given_numbers(parts: [str], from_: u64, kind: Kind) -> Vec<f32> {
 fn Look.count_of(mut look: Look, parts: [str], line: u64) -> u64 {
     if !parts.to_vec().contains("[") { return 0 }
     let count = if parts.len() > 5 && parts[3] == "[" && parts[5] == "]" { std.num.parse_u64(parts[4]) ?? 0 } else { 0 }
-    if count == 0 { look.fault(line, "an array of a uniform has a number as its length: `uniform vec4 places[8];`") } else if !QUADS.to_vec().contains(parts[1]) { look.fault(line, "an array of a uniform holds `vec4`, `ivec4` or `mat4`, not `${parts[1]}`: put up to four numbers into each `vec4`") }
+    if count == 0 { look.fault(line, "an array of a uniform has a number as its length: `uniform vec4 places[8];`") }
     count
 }
 
-const QUADS: [str; 3] = ["vec4", "ivec4", "mat4"]
+/// Arrays keep each value in four numbers, so narrower ones get the rest cut off where the shader reads them.
+fn wide(kind: Kind) -> Kind { match kind { .Number | .Pair | .Triple => .Quad, .Bool | .Whole | .WholePair => .WholeQuad, _ => kind } }
+
+/// Cuts the numbers that do not count from each value that the text reads of such an array.
+fn cut_to(text: str, name: str, kind: Kind) -> str {
+    let made = ""
+    let at: u64 = 0
+    while true {
+        let found = text.find_from(name, at) ?? text.len
+        if found == text.len { break }
+        let end = found + name.len
+        let whole = (found == 0 || !wordy(text.byte(found - 1))) && end < text.len && text.byte(end) == 91
+        made.push(text[at..end])
+        at = end
+        if !whole { continue }
+        let (close, depth) = (end, 0u64)
+        while close < text.len {
+            if text.byte(close) == 91 { depth += 1 }
+            if text.byte(close) == 93 { depth -= 1; if depth == 0 { break } }
+            close += 1
+        }
+        made.push(cut_to(text[end..std.num.min(close + 1, text.len)].clone(), name, kind))
+        made.push(match kind { .Pair | .WholePair => ".xy", .Triple => ".xyz", _ => ".x" })
+        at = std.num.min(close + 1, text.len)
+    }
+    made.push(text[at..text.len])
+    made
+}
 
 fn Look.uniform(mut look: Look, parts: [str], global: bool, line: u64) {
     let kind = parts[1]
@@ -154,7 +187,9 @@ fn Look.uniform(mut look: Look, parts: [str], global: bool, line: u64) {
     }
     for i in 3..equals { if parts[i] == "source_color" { hinted = true } }
     if Kind.named(kind) is .Some(kind) {
-        let field = look.numbers.add(name, kind, hinted && !look.canvas, count)
+        if count > 0 && wide(kind) != kind { look.narrow.push((name.clone(), kind)) }
+        let field = look.numbers.add(name, if count > 0 { wide(kind) } else { kind }, hinted && !look.canvas, count)
+        if count > 0 { look.numbers.fields[field].each = kind.size() }
         if equals < parts.len() { let _ = look.numbers.set(field, given_numbers(parts, equals + 1, kind)) }
     }
 }
@@ -254,7 +289,8 @@ pub fn Look.read(text: str) -> Look {
                 let named = statement.clone()
                 if statement.contains("void vertex()") { look.has_vertex = true; named = "#ifdef IN_VERTEX\n#line $first_line 1\n${statement.replace("void vertex()", "void look_vertex()")}\n#endif\n" }
                 if !look.canvas && (statement.contains("void fragment()") || statement.contains("void light()")) {
-                    for name in ["MODEL_MATRIX", "MODELVIEW_MATRIX", "MODEL_NORMAL_MATRIX", "NODE_POSITION_WORLD"] { if pieces(statement).contains(name) { look.fault(first_line, "only `vertex()` knows `$name`: put what you need into a `varying` there") } }
+                    for name in ["MODEL_MATRIX", "MODELVIEW_MATRIX"] { if pieces(statement).contains(name) { look.knows_place = true } }
+                    for name in ["MODEL_NORMAL_MATRIX", "NODE_POSITION_WORLD"] { if pieces(statement).contains(name) { look.fault(first_line, "only `vertex()` knows `$name`: put what you need into a `varying` there") } }
                 }
                 if statement.contains("void fragment()") { look.has_fragment = true; named = "#ifdef IN_FRAGMENT\n#line $first_line 1\n${statement.replace("void fragment()", "void look_fragment()")}\n#endif\n" }
                 if statement.contains("void light()") { look.has_light = true; named = "#ifdef IN_FRAGMENT\n#line $first_line 1\n${statement.replace("void light()", "void look_light()")}\n#endif\n" }
@@ -263,6 +299,7 @@ pub fn Look.read(text: str) -> Look {
             _ => code.push(statement),
         }
     }
+    for (name, kind) in look.narrow { code = cut_to(code, name, kind) }
     look.code = move code
     look.settle()
     look

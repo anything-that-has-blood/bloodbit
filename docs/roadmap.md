@@ -22,7 +22,7 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
-2. The core that much other work builds on: worlds that load in parts, now that places are exact as `f64` ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
+2. The core that much other work builds on: work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
 3. Phones: all that needs no true phone is done, also in the iPhone simulator. True phones are next ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
@@ -39,7 +39,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
-- **The picture**: tone mapping, exposure, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
+- **The picture**: tone mapping (neutral, filmic, and the curves of Godot), exposure, contrast, saturation, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
 - **Drawn looks**: ink from filters in a chain that know edges, roughness and places, light from all round that a shader counts itself, fog by the distance, the curve of ACES, numbers for all shaders, pictures with layers ([vale](../examples/vale/vale.blood)).
 - **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
 - **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
@@ -54,15 +54,16 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); 256 colours ([retro.md](retro.md)).
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
-- **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; hang on a ledge, pull up, jump over a low wall ([feats.md](feats.md)).
+- **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
 - **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer ([rides.md](rides.md)).
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
-- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
-- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); a program or a page round the game ([messages.md](messages.md)).
-- **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
+- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), lands of any size that load in parts, with plants, wind and weather, and places that are exact on a whole planet ([worlds.md](worlds.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses with stairs, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
+- **Armies**: units that a player chooses and sends with a mouse, a gamepad or fingers, formations that go through a gate, fights, and fog over land that nobody sees ([army.md](army.md)).
+- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); rooms with a code of five letters or a link, or with strangers who play as well, with a server that each developer runs ([lobby.md](lobby.md)); a program or a page round the game ([messages.md](messages.md)).
+- **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, statistics after a yes of the player, settings from a server and experiments ([tally.md](tally.md)), upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
 - **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update; the Windows program with Wine on Linux ([platforms.md](platforms.md#windows-programs-with-wine)).
 - **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
 
@@ -164,14 +165,13 @@ For large role-playing games, colonies, cities and factories. **Optional package
 - **Terraforming** ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)): brushes that raise, lower, level and smooth the land, and level ground under a building. Cuts and embankments beside roads are there already ([roads](roads.md)).
 - Example: **a whole city builder** ([#77](https://github.com/anything-that-has-blood/bloodbit/issues/77)): `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
 
-## Action, films, vehicles, armies
+## Action, films, vehicles
 
 **Optional packages** too, with the [contract for packages](packages.md).
 
-- **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows and ledges work ([feats.md](feats.md)). Open: weapons that shoot; climb a whole wall, swim, slide, take cover.
+- **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows, weapons that shoot, ledges, climbing, swimming, sliding and cover work ([feats.md](feats.md)). Open: a person must judge how it feels, and fair hits over a network ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43)).
 - **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): the package is there. Left: lips that follow the sound of a voice and not its letters, and people who find their own way round walls.
 - **Vehicles** ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)): cars and drivers of the computer work ([rides.md](rides.md)). Open: an example with all kinds.
-- **Armies** ([#73](https://github.com/anything-that-has-blood/bloodbit/issues/73)): selection, orders, formations, and fog over land that nobody sees.
 
 ## An open world the size of a large city
 
@@ -192,7 +192,7 @@ Optional packages:
 
 A tool and an example:
 
-- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): many people in one world, and a walk through more than houses. Districts from rules ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
+- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): ground that is not flat, and a walk through more than houses. Districts from rules with changes of many people ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
 - **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
 ## A world the size of a planet
@@ -201,7 +201,6 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 
 Core, because many games use them:
 
-- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. It is built ([worlds.md](worlds.md)): `tower` falls the same way 6,400 km away, bit for bit. Open is the rest of 12 below.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
@@ -221,13 +220,16 @@ Core:
 Optional packages:
 
 - **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
-- **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
-- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): statistics that go to a server when the player agrees, remote settings, experiments. A game can note numbers on the computer of the player already ([tally.md](tally.md)). Purchases go through the App Store and Google Play; those of Steam, subscriptions and a check by a server are open.
+- **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): chat, voice. [Rooms with a code or a link, and strangers who play as well](lobby.md) are there. The state of the game over a network is 14 below.
+- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). Open: settings on phones, which need a text back from `window.ask`; the right to the network on Android and the paper for Apple without `reports`; purchases on Steam, subscriptions and a check of a purchase by a server.
 
 ## Next for tarn
 
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
+- **Villages from rules** (`layout`) need ground that is not flat and houses of blocks that a player can break. Tarn's land is both, so first `layout` must ask for the height under a street.
+- **Land that loads in parts** ([worlds.md](worlds.md#land-that-loads-in-parts)) is made of heights, and Tarn is made of blocks with caves. Its blocks need tiles of their own before it can lose its rim.
+- **Statistics and settings** (`tally`): Tarn has no levels to end. First decide what its maker wants to know, such as when somebody finds the first cave.
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
@@ -251,7 +253,7 @@ Optional packages:
   Rays do not run the shader of its blocks yet (8 below).
   Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
-- **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
+- **Shadows and views without a limit** (3 below): a view of more than 200 metres.
 - **Already in the engine, not yet in the game**: `scene.occlusion`, `app.share` for a picture of what the player built, `app.rumble` when a block breaks, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
   models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
 - **Fire that spreads**: the package `wreck` breaks models, and the houses of `tarn` are blocks of the land. A fire there must take blocks away one by one.
@@ -298,16 +300,16 @@ that here.
 
 The ordinary renderer can add one bounce from visible walls to the sky and environment light. The separate path tracer already follows light between walls. Use it as a reference for steps 4 to 7.
 
-4. **Light from walls** (global illumination, [#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
+4. **Light from walls** (global illumination, [#162](https://github.com/anything-that-has-blood/bloodbit/issues/162)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - `Scene.indirect` covers visible walls. Next, keep the colour when the wall leaves the picture.
+   - `Scene.indirect` covers visible walls on all systems, and with ray queries `scene.irradiance_cache` keeps the colour when the wall leaves the picture. Next: the same without ray queries.
    - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: turn away from the coloured wall in the same room and compare with the path tracer.
    - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
-5. **Ray queries for moving objects and raster shadows** ([#18](https://github.com/anything-that-has-blood/bloodbit/issues/18)).
+5. **Ray queries for moving objects and raster shadows** ([#163](https://github.com/anything-that-has-blood/bloodbit/issues/163)).
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
-   - The card moves the triangles of models with bones by itself. Still open are ray shadows in the raster renderer, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
-   - Small step: the sun shadow of the `lights` example by rays, beside the shadow map.
+   - The card moves the triangles of models with bones by itself. The sun has ray shadows in the raster renderer (`scene.hybrid`). Still open are those of lamps, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
+   - Small step: one lamp of the `lights` example by rays, beside its shadow map.
 6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)), also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
@@ -316,9 +318,9 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The CPU example uses initial weighted sampling from [ReSTIR](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) and spatial filtering inspired by [SVGF](https://research.nvidia.com/labs/rtr/publication/schied2017spatiotemporal/). The GPU path reprojects lamp choices and diffuse light and rejects history by surface depth and normal. Still open are sharing reservoirs between neighbours, off-screen visibility for the raster path and specular light reuse. The path tracer also follows each thing and the camera, and its filter is as wide as the noise that is left; mirrors and glass keep few pictures, so they have noise while something moves.
    - References for the GPU passes include [web-gi’s temporal resampling](https://github.com/nemolize/web-gi/blob/HEAD/src/gi/shaders/restir-di.wgsl) and [WebGPU temporal denoisers](https://pmndrs.github.io/denoiser/docs/guides/realtime-denoisers).
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
-8. **Path tracing for moving games**: the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
+8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
-   - Models play their clips in it. Still open are fog, shaders of a game, area lights, and the way of what a mirror shows, for less noise in it.
+   - Models play their clips in it. Still open are shaders of a game, and the way of what a mirror shows, for less noise in it.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
@@ -336,15 +338,10 @@ Use the same room and camera for each comparison. Measure time on the card and m
 ### Worlds
 
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
-12. **Large worlds that load in parts.** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41))
-    - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-    - First: a land that comes in parts from the disk, and places that stay exact on a whole planet. The form of these places comes before all else.
-    - Platforms: all; the web has one thread and less memory, so it sees less far.
-    - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
-13. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
+12. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
+13. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
     The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
     - Gives: the server holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     The second one too: a server that decides, see [realm.md](realm.md). It was tried on one computer, with 40 players over sockets.

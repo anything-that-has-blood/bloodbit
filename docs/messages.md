@@ -13,6 +13,7 @@ app.post("clicked ada")                                    // to the outside
 - While a menu of `app.pause` stands before the game, messages wait for the next turn.
 - Say `app.post("ready")` in `start`. Then the other side knows when it can send what the game must know first.
 - Messages are input, like keys: a tape has them, so `load`, `same` and a report after a crash play them again. A report shows them to whoever reads it, so send no secrets.
+- What other people wrote does not belong on a tape: a line that begins with `private ` is not among `app.messages()` but in `app.private_messages()`, without this word, and nothing keeps it. [The lobby](lobby.md) says the names of players this way.
 
 ## A program
 
@@ -48,3 +49,14 @@ A page in a hidden tab stands still, and all messages come in the first turn aft
 - `tools/bit errands 'message {"who": "ada", "to": "forge"}' wait 4` sends one, and the answer has a line `posted ...` for what the game said.
 - In Blood: `trial.turn([.Message("...")])`, then `trial.app.posted()`.
 - In a file of `BLOODBIT_HANDS`: `10 message {"who":"ada","to":"forge"}` in frame 10.
+
+## A server
+
+`app.send_letter(bloodbit.Letter { name: "news", to: "https://example.org/news.txt" })` asks a server for a text. With `words: "..."` it sends them as a `POST`. The answer is a message in a later turn: `news 200`, and the text behind the end of this line.
+
+- The number is that of HTTP. `news 000` says that no whole answer came within 40 seconds, or that it was longer than 64 KB. It follows no address to another place.
+- The game never waits, and [a tape](games.md#the-loop) has the answer.
+- At most four letters are on their way at once. It is for short texts now and then, not for a game over a network: that is [peers.md](peers.md) and [realm.md](realm.md).
+- A phone can only send, and `news 000` is its answer to a question. On Android the app needs `reports` in `Window` for the right to use the network. A page needs a server that allows other sites (CORS).
+- A hidden game sends nothing, except to the server in `BLOODBIT_SERVER`. In a test `trial.letters` has what the game wrote, and `trial.exchange_letters()` sends it to a server that the test started.
+- What you send says something about a player. Ask them first, as [tally](tally.md#the-player-decides) does.

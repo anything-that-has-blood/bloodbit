@@ -1,4 +1,4 @@
-/// The inside of a house: rooms that share its floor, doors that join all of them, windows, and things that leave a way.
+/// The inside of a house: rooms that share a floor, doors that join all of them, windows, and things that leave a way.
 namespace layout
 
 /// The number of nothing: a door to the outside, a thing without a house.
@@ -11,7 +11,7 @@ const DOOR_HIGH: f32 = 2.1
 const GLASS: f32 = 1.2
 
 /// Places in a house count from its middle: x to the right and z to its front, as one sees it from above with the front below.
-pub struct Room { pub name: str, pub kind: str, pub low: geo.Vec2, pub high: geo.Vec2 }
+pub struct Room { pub name: str, pub kind: str, pub floor: u32 = 0, pub low: geo.Vec2, pub high: geo.Vec2 }
 
 /// From one room to another; `to` is `NONE` for the front door. `along_x`: its wall runs along x.
 @derive(Copy, Eq, std.Show) pub struct Door { pub from_: u32, pub to: u32, pub at: geo.Vec2, pub along_x: bool }
@@ -19,16 +19,19 @@ pub struct Room { pub name: str, pub kind: str, pub low: geo.Vec2, pub high: geo
 @derive(Copy, std.Show) pub struct Window { pub room: u32, pub at: geo.Vec2, pub along_x: bool, pub wide: f32 }
 
 /// A thing in a house, or outside when `house` is `NONE`. `at` is its foot, and counts from the middle of the house or of the world. `hand` is the line that changed it.
-pub struct Thing { pub name: str, pub kind: str, pub house: u32 = NONE, pub room: u32 = NONE, pub at: geo.Vec3, pub turn: f32 = 0.0, pub size: geo.Vec3, pub hand: str = "" }
+pub struct Thing { pub name: str, pub kind: str, pub house: u32 = NONE, pub room: u32 = NONE, pub at: geo.Vec3, pub turn: f32 = 0.0, pub size: geo.Vec3, pub hand: str = "", pub hard: geo.Vec3 = geo.Vec3.ZERO }
 
-struct Inside { rooms: Vec<Room> = [], doors: Vec<Door> = [], windows: Vec<Window> = [], things: Vec<Thing> = [], missing: Vec<str> = [] }
+/// The box that stops somebody.
+pub fn Thing.body(me: Thing) -> geo.Vec3 { if me.hard == geo.Vec3.ZERO { me.size } else { me.hard } }
+
+struct Inside { rooms: Vec<Room> = [], doors: Vec<Door> = [], windows: Vec<Window> = [], things: Vec<Thing> = [], missing: Vec<str> = [], stairs: Option<Stairs> = Option.None }
 
 @derive(Copy) struct Part { low: geo.Vec2, high: geo.Vec2 }
 
 fn Part.size(me: Part) -> geo.Vec2 { me.high.sub(me.low) }
 
-/// Cuts a floor into parts, one for each share. The first share stays at the front.
-fn cut(part: Part, shares: [f32], mut dice: Dice, mut to: Vec<Part>) {
+/// Cuts a floor into parts, one for each share. The first share stays at the front. A part is cut across its longer side, and near a square by chance: `near` says how near.
+fn cut(part: Part, shares: [f32], near: (f32, f32), mut dice: Dice, mut to: Vec<Part>) {
     if shares.len() == 1 { to.push(part); return }
     let sum: f32 = 0.0
     for share in shares { sum += share }
@@ -39,7 +42,7 @@ fn cut(part: Part, shares: [f32], mut dice: Dice, mut to: Vec<Part>) {
     for i in 0..first { before += shares[i] }
     let size = part.size()
     let share = before / sum * dice.within(0.9, 1.1)
-    let (one, two) = if size.x > size.y * dice.within(0.8, 1.25) {
+    let (one, two) = if size.x > size.y * dice.within(near.0, near.1) {
         let left = dice.below(2) == 0
         let at = even(if left { part.low.x + size.x * share } else { part.high.x - size.x * share }, 0.1)
         let (a, b) = (Part { low: part.low, high: geo.vec2(at, part.high.y) }, Part { low: geo.vec2(at, part.low.y), high: part.high })
@@ -48,8 +51,8 @@ fn cut(part: Part, shares: [f32], mut dice: Dice, mut to: Vec<Part>) {
         let at = even(part.high.y - size.y * share, 0.1)
         (Part { low: geo.vec2(part.low.x, at), high: part.high }, Part { low: part.low, high: geo.vec2(part.high.x, at) })
     }
-    cut(one, shares[0..first], mut dice, mut to)
-    cut(two, shares[first..shares.len()], mut dice, mut to)
+    cut(one, shares[0..first], near, mut dice, mut to)
+    cut(two, shares[first..shares.len()], near, mut dice, mut to)
 }
 
 /// The wall between two parts: its ends, and whether it runs along x.
@@ -106,29 +109,54 @@ fn windows_of(parts: [Part], whole: Part, front: Door) -> Vec<Window> {
     all
 }
 
+/// Whether each part is wide enough for its room, and none is a corridor.
+fn all_fit(parts: [Part], laws: [RoomKind], attempt: u32) -> bool {
+    for i in 0..parts.len() { let size = parts[i].size(); if std.f32.min(size.x, size.y) < laws[i].narrow || std.f32.max(size.x, size.y) >= std.f32.min(size.x, size.y) * (2.4 + attempt.to_f32() * 0.05) { return false } }
+    true
+}
+
 /// The inside of one house. `name` stands before the names of its things.
-fn inside(rules: Rules, seed: u32, name: str, kind: HouseKind, wide: f32, deep: f32) -> Inside {
+fn inside(rules: Rules, seed: u32, name: str, kind: HouseKind, wide: f32, deep: f32, floors: u32) -> Inside {
+    if floors > 1 && !kind.upstairs.is_empty() {
+        let made = inside_with(rules, seed, name, kind, wide, deep, floors)
+        if !made.rooms.is_empty() { return made }
+        let flat = inside_with(rules, seed, name, kind, wide, deep, 1)
+        if !flat.rooms.is_empty() { flat.missing.push("its stairs and the rooms above do not fit into ${wide} x ${deep} metres") }
+        return flat
+    }
+    inside_with(rules, seed, name, kind, wide, deep, 1)
+}
+
+/// With more than one floor all of them have rooms.
+fn inside_with(rules: Rules, seed: u32, name: str, kind: HouseKind, wide: f32, deep: f32, floors: u32) -> Inside {
     let whole = Part { low: geo.vec2(wide * -0.5, deep * -0.5), high: geo.vec2(wide * 0.5, deep * 0.5) }
     let laws = [rules.room.get(one) ?? RoomKind {} for one in kind.rooms]
     let me = Inside {}
     let dice = Dice.of(seed, name, "rooms")
     let shares = [law.share for law in laws]
+    if floors > 1 { shares = with_stairs(shares, whole, kind.high) }
     let tries: u32 = 0
-    for attempt in 0..60u32 {
+    for attempt in 0..(if floors > 1 { 1000u32 } else { 60 }) {
         if shares.is_empty() { break }
         let parts: Vec<Part> = []
-        cut(whole, shares, mut dice, mut parts)
-        let fits = parts[0].high.y == whole.high.y && parts[0].size().x > DOOR + 0.8
-        for i in 0..parts.len() { let size = parts[i].size(); fits = fits && std.f32.min(size.x, size.y) >= laws[i].narrow && std.f32.max(size.x, size.y) < std.f32.min(size.x, size.y) * (2.4 + attempt.to_f32() * 0.05) }
-        if !fits { continue }
+        cut(whole, shares, if floors > 1 { ANY } else { (0.8, 1.25) }, mut dice, mut parts)
+        if parts[0].high.y != whole.high.y || parts[0].size().x <= DOOR + 0.8 || !all_fit(parts, laws, std.num.min(attempt, 60)) { continue }
         let doors = doors_of(parts, mut dice) ?? continue
         let edge = DOOR * 0.5 + THICK + 0.1
         let front = Door { from_: 0, to: NONE, at: geo.vec2(even(dice.within(parts[0].low.x + edge, parts[0].high.x - edge), 0.05), whole.high.y), along_x: true }
-        me = Inside { windows: windows_of(parts, whole, front) }
+        let stairs: Option<Stairs> = .None
+        if floors > 1 {
+            let near = [door for door in doors if door.from_ == 0]
+            near.push(front)
+            stairs = .Some(stairs_in(parts[0], whole, near, kind.high, mut dice) ?? continue)
+        }
+        me = Inside { windows: windows_of(parts, whole, front), stairs }
+        if stairs is .Some(one) { me.windows = [window for window in me.windows if !one.hides(window)] }
         me.doors = [front]
         for door in doors { me.doors.push(door) }
         for i in 0..parts.len() { me.rooms.push(Room { name: numbered(kind.rooms, i), kind: kind.rooms[i].clone(), low: parts[i].low, high: parts[i].high }) }
-        for i in 0..me.rooms.len() { me.furnish(rules, seed, name, i, laws[i]) }
+        for i in 0..me.rooms.len() { me.furnish(rules, seed, name, i, laws[i], if i == 0 { stairs } else { .None }, 0.0) }
+        if stairs is .Some(one) && !me.storeys(rules, seed, name, kind, whole, floors, one) { me = Inside {}; continue }
         tries += 1
         if me.missing.is_empty() || tries == 8 { break }
     }
@@ -149,10 +177,11 @@ const BODY: f32 = 0.55
 const EDGE: f32 = 0.4
 
 /// The things of one room, each where it leaves a way to all doors.
-fn Inside.furnish(mut me: Inside, rules: Rules, seed: u32, name: str, at: u64, law: RoomKind) {
+fn Inside.furnish(mut me: Inside, rules: Rules, seed: u32, name: str, at: u64, law: RoomKind, stairs: Option<Stairs>, foot: f32) {
     let room = Part { low: me.rooms[at].low.add(geo.vec2(THICK, THICK)), high: me.rooms[at].high.sub(geo.vec2(THICK, THICK)) }
     let doors = [door for door in me.doors if door.from_.to_u64() == at || door.to.to_u64() == at]
     let taken: Vec<(Part, str)> = []
+    if stairs is .Some(one) { taken.push((one.part(), "stairs")); for door in one.doors(at.to_u32()) { doors.push(door) } }
     for i in 0..law.things.len() {
         let kind = law.things[i].clone()
         let thing = rules.thing.get(kind) ?? continue
@@ -167,7 +196,7 @@ fn Inside.furnish(mut me: Inside, rules: Rules, seed: u32, name: str, at: u64, l
             if walkable(room, doors, taken) { found = .Some(spot); break }
             let _ = taken.pop() ?? (part, "")
         }
-        if found is .Some((spot, quarter)) { me.things.push(Thing { name: full, kind, room: at.to_u32(), at: geo.vec3(spot.x, 0.0, spot.y), turn: quarter.to_f32() * geo.PI * 0.5, size: thing.size }) }
+        if found is .Some((spot, quarter)) { me.things.push(Thing { name: full, kind, room: at.to_u32(), at: geo.vec3(spot.x, foot, spot.y), turn: quarter.to_f32() * geo.PI * 0.5, size: thing.size }) }
         else if thing.needed { me.missing.push("there is no room for `$full`") }
     }
 }

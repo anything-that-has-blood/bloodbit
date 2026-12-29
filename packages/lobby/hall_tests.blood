@@ -1,0 +1,228 @@
+/// The hall alone, and with players whose lines come late or are wrong.
+namespace lobby
+
+/// A hall with codes that a test can repeat, and a lobby for each connection.
+struct Party { hall: Hall, all: Vec<Lobby> = [], heard: Vec<Vec<str>> = [], clock: u64 = 0 }
+
+fn party(move rules: Rules = Rules {}) -> Party {
+    let hall = Hall { rules: move rules }
+    let chance = geo.Chance.new(5)
+    hall.stock([chance.below(256).to_u8() for _ in 0..4000])
+    Party { hall: move hall }
+}
+
+/// Somebody comes in, with a wire of the number of their place and one.
+fn Party.enter(mut me: Party, game: str = "puck-1", from_: str = "", key: str = "", gathers: bool = true, seats: u64 = 2) -> u64 {
+    let at = me.all.len()
+    me.all.push(open(game, seats, gathers))
+    me.heard.push([])
+    me.hall.meet(at + 1, if from_ == "" { "10.0.0.$at" } else { from_ })
+    me.hall.hear(at + 1, "lobby hello ${if key == "" { "the-key-of-player-$at" } else { key }}")
+    me.run()
+    at
+}
+
+/// Carries all lines, there and back, for some turns.
+fn Party.run(mut me: Party, turns: u64 = 2) {
+    for _ in 0..turns {
+        me.clock += 1
+        for i in 0..me.all.len() { for line in me.all[i].tell() { me.hall.hear(i + 1, line) } }
+        me.hall.step()
+        for (wire, line) in me.hall.tell() {
+            let at = wire - 1
+            me.heard[at].push(line.clone())
+            if line.starts_with("private ") { me.all[at].hear_private(line[8..]) } else { me.all[at].hear(line) }
+        }
+    }
+}
+
+test "two players meet by a code of five letters, and the match begins for both" {
+    let party = party()
+    let (ada, bob) = (party.enter(), party.enter())
+    assert party.all[ada].wire == .Open
+    party.all[ada].call_me("Ada")
+    party.all[ada].make()
+    party.run()
+    let code = party.all[ada].code.clone()
+    assert code.len() == CODE && party.all[ada].others.len() == 1 && !party.heard[ada].contains("peers seat 0 of 2")
+    party.all[bob].call_me("Bob [coin]")
+    party.all[bob].join(std.text.ascii_lower_str(code))
+    party.run()
+    assert party.all[bob].code == code && party.all[bob].seat == 1 && party.all[bob].others.len() == 2
+    assert party.heard[ada].contains("peers seat 0 of 2") && party.heard[bob].contains("peers seat 1 of 2")
+    assert party.all[ada].name_of(1) == "Bob (coin)" && party.all[bob].name_of(0) == "Ada"
+    party.hall.hear(1, "peers 0 5 1 0,3 0,0 3 1,2,0")
+    party.run(1)
+    assert party.heard[bob].contains("peers 0 5 1 0,3 0,0 3 1,2,0") && !party.heard[ada].contains("peers 0 5 1 0,3 0,0 3 1,2,0")
+    party.all[ada].leave()
+    party.run()
+    assert party.all[ada].code == "" && party.heard[bob].contains("peers alone") && party.heard[ada].contains("peers alone") && party.all[bob].others.len() == 1
+    let carl = party.enter()
+    party.all[carl].join(code)
+    party.run()
+    assert party.all[carl].seat == 0 && party.heard[carl].contains("peers seat 0 of 2")
+    party.all[carl].leave()
+    party.all[bob].leave()
+    party.run()
+    let (people, rooms) = party.hall.count()
+    assert people == 3 && rooms == 0
+}
+
+test "a link brings a friend into the room, also before the server answers" {
+    let party = party()
+    let ada = party.enter()
+    party.all[ada].hear("lobby link https://play.example.org/puck/?rooms#join=")
+    party.all[ada].make()
+    party.run()
+    let code = party.all[ada].code.clone()
+    assert party.all[ada].invitation() == "https://play.example.org/puck/?rooms#join=$code"
+    party.all[ada].hear("lobby link javascript:alert(1)//")
+    assert party.all[ada].invitation() == "https://play.example.org/puck/?rooms#join=$code"
+    let bob = party.all.len()
+    party.all.push(open("puck-1"))
+    party.heard.push([])
+    party.all[bob].hear("lobby invited $code")
+    party.run()
+    assert party.all[bob].code == ""
+    party.hall.meet(bob + 1, "10.0.0.7")
+    party.hall.hear(bob + 1, "lobby hello the-key-of-bob-00001")
+    party.run()
+    assert party.all[bob].code == code && party.heard[ada].contains("peers seat 0 of 2")
+}
+
+test "a wrong code, another version and a full game say why" {
+    let party = party()
+    let (ada, bob, carl, old) = (party.enter(), party.enter(), party.enter(), party.enter("puck-0"))
+    party.all[ada].make()
+    party.run()
+    let code = party.all[ada].code.clone()
+    party.all[bob].join("nonsense")
+    assert party.all[bob].no == .Some(.Code)
+    party.all[bob].join(if code == "BBBBB" { "CCCCC" } else { "BBBBB" })
+    party.all[old].join(code)
+    party.run()
+    assert party.all[bob].no == .Some(.Code) && party.all[old].no == .Some(.Game)
+    party.all[bob].join(code)
+    party.run()
+    party.all[carl].join(code)
+    party.run()
+    assert party.all[bob].no is .None && party.all[carl].no == .Some(.Full) && party.all[carl].code == ""
+}
+
+test "who tries one code after the other has to wait, also under other keys, and the others do not" {
+    let party = party()
+    let (ada, bob) = (party.enter("puck-1", "10.0.0.1"), party.enter("puck-1", "10.0.0.2"))
+    party.all[bob].make()
+    party.run()
+    let code = party.all[bob].code.clone()
+    let tried: u64 = 0
+    let thief = party.enter("puck-1", "10.0.0.9")
+    for i in 0..60u64 {
+        let guess = "BCD${LETTERS[i / 20..i / 20 + 1]}${LETTERS[i % 20..i % 20 + 1]}"
+        if guess == code { continue }
+        if i % 5 == 0 { thief = party.enter("puck-1", "10.0.0.9") }
+        party.all[thief].join(guess)
+        party.run()
+        if party.all[thief].no == .Some(.Code) { tried += 1 } else { assert party.all[thief].no == .Some(.Wait) }
+    }
+    assert tried == TRIES
+    party.all[thief].join(code)
+    party.run()
+    assert party.all[thief].no == .Some(.Wait) && party.all[thief].code == ""
+    party.run(EACH_TRY)
+    party.all[thief].join(code)
+    party.run()
+    assert party.all[thief].code == code
+    party.all[ada].join("ZZZZZ")
+    party.run()
+    assert party.all[ada].no == .Some(.Code)
+}
+
+test "a connection that breaks keeps its seat for a while, and a new start gives it up" {
+    let party = party()
+    let (ada, bob) = (party.enter(), party.enter())
+    party.all[ada].make()
+    party.run()
+    let code = party.all[ada].code.clone()
+    party.all[bob].join(code)
+    party.run()
+    party.hall.gone(2)
+    party.run()
+    assert party.all[ada].others.len() == 2 && party.all[ada].others[1].away && !party.heard[ada].contains("peers alone")
+    // The same program comes back over a new wire. It still knows its match, so nobody tells it to begin again.
+    party.hall.meet(3, "10.0.0.1")
+    party.all.push(std.mem.replace(mut party.all[bob], open("puck-1")))
+    party.heard.push([])
+    party.hall.hear(3, "lobby again the-key-of-player-1")
+    party.run()
+    assert party.all[2].code == code && !party.all[ada].others[1].away && !party.heard[2].any({ line => line.starts_with("peers seat") })
+    party.hall.hear(1, "peers 0 5 1 0,3 0,0 3 1,2,0")
+    party.run()
+    assert party.heard[2].contains("peers 0 5 1 0,3 0,0 3 1,2,0")
+    party.hall.gone(3)
+    party.run(GRACE + 2 * SECOND)
+    assert party.all[ada].others.len() == 1 && party.heard[ada].contains("peers alone")
+    party.hall.meet(4, "10.0.0.1")
+    party.all.push(std.mem.replace(mut party.all[2], open("puck-1")))
+    party.heard.push([])
+    party.hall.hear(4, "lobby again the-key-of-player-1")
+    party.run()
+    assert party.all[3].wire == .Open && party.all[3].code == "" && party.heard[3] == ["lobby open", "lobby out", "peers alone"]
+}
+
+test "the same key in a second window ends the first one" {
+    let party = party()
+    let ada = party.enter("puck-1", "", "the-key-of-ada-0001")
+    party.all[ada].make()
+    party.run()
+    let again = party.enter("puck-1", "", "the-key-of-ada-0001")
+    assert party.all[ada].no == .Some(.Elsewhere) && party.all[ada].code == "" && party.hall.ended() == [1]
+    assert party.all[again].wire == .Open && party.all[again].code == ""
+    let (people, rooms) = party.hall.count()
+    assert people == 1 && rooms == 0
+}
+
+test "lines that somebody made up change nothing, and nobody speaks for another seat" {
+    let party = party()
+    let (ada, bob, eve) = (party.enter(), party.enter(), party.enter())
+    party.all[ada].make()
+    party.run()
+    let code = party.all[ada].code.clone()
+    party.all[bob].join(code)
+    party.run()
+    let before = party.heard[bob].len()
+    party.hall.meet(9, "10.0.0.9")
+    for line in ["", " ", "lobby", "lobby ", "lobby hello", "lobby hello short", "lobby make", "lobby make puck-1", "lobby make puck-1 1", "lobby make puck-1 99", "lobby make puck-1 -2", "lobby make PUCK\u{202e} 2", "lobby join", "lobby join puck-1", "lobby leave x y z", "lobby room BCDFG 0 2",
+        "peers seat 0 of 2", "peers alone", "peers 1 5 1 0,3 0,0 3 1,2,0", "peers 0 private chat hello", "peers", "peers 0 \u{7}", "realm hello x", "private name 0 Eve", "peers 0 ${std.text.repeat("1", LONGEST)}"] {
+        for wire in [3u64, 9, 77] { party.hall.hear(wire, line) }
+        if !line.starts_with("lobby leave") { party.hall.hear(1, line) }
+    }
+    party.run()
+    assert party.heard[bob].len() == before && party.all[ada].code == code && party.all[eve].code == ""
+    let (_, rooms) = party.hall.count()
+    assert rooms == 1
+}
+
+test "a hall takes only so many people, and only its own games" {
+    let party = party(Rules { games: ["puck-1"], most: 2 })
+    let (ada, bob) = (party.enter(), party.enter("other-1"))
+    party.all[bob].make()
+    party.run()
+    assert party.all[bob].no == .Some(.Game)
+    let carl = party.enter()
+    assert party.all[carl].no == .Some(.Busy) && party.hall.ended() == [3]
+    assert party.all[ada].wire == .Open
+}
+
+test "a room with a world takes players at any time, and says who comes and goes" {
+    let party = party(Rules { worlds: true })
+    let ada = party.enter("cove-1", "", "", false, 8)
+    party.all[ada].make()
+    party.run()
+    assert party.heard[ada].contains("realm open")
+    let came = party.hall.moved()
+    assert came.len() == 1 && came[0] is .In { room: 1, wire: 1, .. } && party.hall.room_of(1) == .Some(1)
+    party.all[ada].leave()
+    party.run()
+    assert party.heard[ada].contains("realm alone") && party.hall.moved() == [.Out { room: 1, wire: 1 }] && party.hall.room_of(1) is .None
+}

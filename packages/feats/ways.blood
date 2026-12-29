@@ -1,0 +1,270 @@
+/// The other ways of a mover: up a whole wall, through water, low under a beam, and beside a wall in cover.
+namespace feats
+
+/// How deep the feet are when it begins to swim, as a part of its height, and how deep they are when it floats.
+const DEEP: f32 = 0.62
+const FLOATS: f32 = 0.74
+/// Deep in the water it comes up by itself with this part of its speed.
+const RISES: f32 = 0.3
+/// The eyes, as a part of its height. A wall that is lower counts as a low one.
+const EYES: f32 = 0.86
+
+/// The walker while it is low.
+fn Mover.lower(me: Mover) -> bump.Walker { bump.Walker { height: std.f32.max(me.walker.height * me.low, me.walker.radius * 2.02), ..me.walker } }
+
+/// Something to climb before it, at the height of its chest.
+fn Mover.face(me: Mover, space: bump.Space, feet: geo.Place, out: geo.Vec3, high: f32) -> Option<bump.Hit> {
+    if me.climbs == 0 { return .None }
+    let hit = space.ray(feet.add(.{ y: high }), out.scale(-me.walker.radius - me.reach), layers: me.climbs, but: me.walker.but) ?? return .None
+    if std.f32.abs(hit.normal.y) < 0.55 { .Some(hit) } else { .None }
+}
+
+fn Mover.hold_wall(mut me: Mover, space: bump.Space, hit: bump.Hit) {
+    let out = hit.normal.with_y(0.0).normalized()
+    me.keep_edge(space, Edge { body: hit.body, at: hit.at, out, high: 0.0, thick: 1.0, stands: false })
+    me.front = out.neg()
+}
+
+fn Mover.begin_climb(mut me: Mover, space: bump.Space, hit: bump.Hit) {
+    me.hold_wall(space, hit)
+    me.stance = .Climb
+    me.pointed = geo.Vec3.ZERO
+    me.share = 0.0
+    me.went = 0.0
+    me.rose = 0.0
+    me.walker.ground = bump.Body.NONE
+    me.walker.speed = geo.Vec3.ZERO
+}
+
+/// On a wall that it can climb: up, down and to the sides, over the top, and down to the ground.
+fn Mover.climbs_on(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let held = me.edge_now(space) ?? { me.let_go(); return }
+    let much = std.f32.min(wish.go.with_y(0.0).length(), 1.0)
+    let flat = wish.go.with_y(0.0).normalized().scale(much)
+    if much < 0.1 || flat.normalized().dot(me.pointed) < 0.75 { me.pointed = geo.Vec3.ZERO }
+    let (up, across): (f32, f32) = if me.pointed != geo.Vec3.ZERO { (0.0, me.sideways * much) } else { (-flat.dot(held.out), flat.dot(geo.Vec3.UP.cross(held.out))) }
+    if wish.drop { me.let_go(); return }
+    if wish.jump {
+        me.let_go()
+        me.walker.speed = held.out.scale(4.0).with_y(std.f32.sqrt(2.0 * me.walker.gravity * me.leap * 0.6))
+        me.front = held.out
+        return
+    }
+    let before = me.walker.at
+    let along = geo.Vec3.UP.cross(held.out)
+    let step = along.scale(across * me.shuffle * seconds).with_y(up * me.climbing * seconds)
+    let feet = held.at.add(held.out.scale(me.near)).add(.{ y: -me.chest }).add(step)
+    me.share = std.f32.min(me.share + seconds / 0.15, 1.0)
+    if up > 0.1 {
+        let from_ = bump.Walker { at: feet, ..me.walker }
+        for edge in edges(space, from_, held.out.neg(), me.walker.radius + me.reach, me.chest * 0.8, me.hands + 0.05) {
+            if edge.flaw == .Fine && edge.stands { me.walker.at = feet; me.begin(space, edge, .Rise, edge.at.add(edge.out.scale(-std.f32.min(me.walker.radius, edge.thick * 0.5))), geo.Vec3.ZERO, 0.75); return }
+        }
+    }
+    if up < -0.1 {
+        if space.ray(feet.add(.{ y: 0.3 }), geo.vec3(0.0, -0.32, 0.0), layers: me.walker.layers, but: me.walker.but) is .Some(floor) {
+            me.let_go()
+            me.walker.at = floor.at.add(held.out.scale(me.walker.radius + 0.03 - me.near))
+            me.walker.ground = floor.body
+            me.tired = 0.6
+            return
+        }
+    }
+    let found = me.face(space, feet, held.out, me.chest)
+    if std.f32.abs(across) > 0.1 && found is .None { found = me.round_corner(space, feet, held.out, along.scale(if across > 0.0 { 1.0 } else { -1.0 })) }
+    if std.f32.abs(across) > 0.1 { if space.ray(feet.add(.{ y: me.chest }), along.scale((if across > 0.0 { 1.0f32 } else { -1.0 }) * (me.walker.radius + 0.05)), layers: me.climbs, but: me.walker.but) is .Some(wall) { if std.f32.abs(wall.normal.y) < 0.55 { found = .Some(wall) } } }
+    let next = if found is .Some(hit) { hit } else { me.walker.speed = geo.Vec3.ZERO; me.walker.at = feet.add(step.neg()); return }
+    let old = held.out
+    me.hold_wall(space, next)
+    me.went += across * me.shuffle * seconds
+    me.rose += up * me.climbing * seconds
+    let goal = next.at.add(me.front.scale(-me.near)).add(.{ y: -me.chest })
+    let turned = old.dot(me.front.neg()) < 0.98
+    if turned {
+        me.share = 0.0
+        if std.f32.abs(across) > 0.1 { me.pointed = flat.normalized(); me.sideways = if across > 0.0 { 1.0 } else { -1.0 } }
+    }
+    me.walker.at = before.lerp(goal, if me.share < 1.0 { 1.0 - std.f32.exp(-seconds * 18.0) } else { 1.0 })
+    me.walker.speed = me.walker.at.sub(before).over(seconds)
+}
+
+/// The wall goes on behind a corner that points to the figure.
+fn Mover.round_corner(me: Mover, space: bump.Space, feet: geo.Place, out: geo.Vec3, along: geo.Vec3) -> Option<bump.Hit> {
+    let from_ = feet.add(.{ y: me.chest }).add(out.scale(-me.near - 0.2)).add(along.scale(0.45))
+    let hit = space.ray(from_, along.scale(-0.6), layers: me.climbs, but: me.walker.but) ?? return .None
+    if std.f32.abs(hit.normal.y) < 0.55 { .Some(hit) } else { .None }
+}
+
+/// How far the feet are below the water; below 0 they are over it.
+fn Mover.depth(me: Mover) -> f32 { if me.water is .Some(high) { (high - me.walker.at.y).to_f32() } else { -1000.0 } }
+
+fn Mover.swims_on(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let deep = me.depth()
+    let flat = wish.go.with_y(0.0)
+    if flat.length() > 0.1 { me.front = flat.normalized() }
+    if wish.jump && deep < me.walker.height * (FLOATS + 0.12) {
+        me.look(space)
+        for edge in me.seen { if edge.flaw == .Fine && edge.stands && edge.high < me.hands + me.leap * 0.5 { me.begin(space, edge, .Rise, edge.at.add(edge.out.scale(-std.f32.min(me.walker.radius, edge.thick * 0.5))), geo.Vec3.ZERO, 0.75); return } }
+    }
+    let float = (deep - me.walker.height * FLOATS) * 3.0
+    let rise = if wish.drop { -me.swims * 0.8 } else { geo.clamp(float, -me.swims, if wish.jump || deep < me.walker.height * FLOATS + 0.3 { me.swims } else { me.swims * RISES }) }
+    let soft = 1.0 - std.f32.exp(-seconds * 5.0)
+    let speed = me.walker.speed
+    let goal = if flat.length() > me.swims { flat.normalized().scale(me.swims) } else { flat }
+    let body = bump.Walker { gravity: 0.0, ground: bump.Body.NONE, speed: geo.vec3(speed.x, speed.y + (rise - speed.y) * soft, speed.z), step: 0.0, ..me.walker }
+    body.walk(space, geo.vec3(speed.x + (goal.x - speed.x) * soft, 0.0, speed.z + (goal.z - speed.z) * soft), seconds)
+    me.walker = bump.Walker { gravity: me.walker.gravity, step: me.walker.step, ..body }
+    me.under = if me.depth() > me.walker.height * 1.05 { me.under + seconds } else { 0.0 }
+    if me.depth() < me.walker.height * (DEEP - 0.06) && me.walker.stands() { me.stance = .Walk; me.under = 0.0 }
+}
+
+/// Low on the ground: it slides out of a run, and then it creeps as long as the player wants it or no room is over it.
+fn Mover.goes_low(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let flat = wish.go.with_y(0.0)
+    let body = me.lower()
+    if me.stance == .Slide {
+        let speed = me.speed.with_y(0.0)
+        let hill = me.walker.slope.with_y(0.0).scale(me.walker.gravity * 0.7)
+        speed = speed.add(hill.scale(seconds))
+        let fast = speed.length()
+        speed = speed.scale(std.f32.max(fast - me.brakes * seconds, 0.0) / std.f32.max(fast, 0.001))
+        me.speed = speed
+        body.walk(space, speed, seconds)
+        let went = body.speed.with_y(0.0).length()
+        if went < speed.length() * 0.5 { me.speed = body.speed.with_y(0.0) }
+        if me.speed.length() < me.creeps { me.stance = .Creep }
+    } else {
+        if flat.length() > 0.1 { me.front = flat.normalized() }
+        body.walk(space, if flat.length() > me.creeps { flat.normalized().scale(me.creeps) } else { flat }, seconds)
+    }
+    me.walker = bump.Walker { height: me.walker.height, ..body }
+    let free = room_at(space, me.walker, me.walker.at.add(.{ y: 0.03 }))
+    me.squeezed = !free
+    if free && (!wish.low || wish.jump || !me.walker.stands() && me.stance == .Creep) { me.stance = .Walk; if wish.jump { me.walker.jump(me.leap) } }
+}
+
+/// A wall beside which it can hide, at the height of its hips.
+fn Mover.wall_near(me: Mover, space: bump.Space, way: geo.Vec3) -> Option<bump.Hit> {
+    let best: Option<bump.Hit> = .None
+    for turn in [0.0f32, 0.5, -0.5, 1.0, -1.0] {
+        let line = geo.Quat.turned(geo.Vec3.UP, turn).apply(way).scale(me.walker.radius + me.reach)
+        let hit = space.ray(me.walker.at.add(.{ y: me.walker.height * 0.3 }), line, layers: me.walker.layers, but: me.walker.but) ?? continue
+        if std.f32.abs(hit.normal.y) > 0.3 { continue }
+        if best is .Some(old) { if old.distance <= hit.distance { continue } }
+        best = .Some(hit)
+    }
+    best
+}
+
+fn Mover.begin_cover(mut me: Mover, space: bump.Space) -> bool {
+    let hit = me.wall_near(space, me.front) ?? return false
+    me.hold_wall(space, hit)
+    me.stance = .Cover
+    me.share = 0.0
+    me.went = 0.0
+    me.pulls = 0.0
+    me.peeks = 0.0
+    true
+}
+
+/// With its back to a wall. It goes along it, stops at its end, and looks round the corner or over the top while the player aims.
+fn Mover.in_cover(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let held = me.edge_now(space) ?? { me.let_go(); return }
+    let much = wish.go.with_y(0.0).length()
+    let (away, across) = (wish.go.dot(held.out), wish.go.dot(geo.Vec3.UP.cross(held.out)))
+    me.pulls = if much > 0.1 && away > much * 0.8 { me.pulls + seconds } else { 0.0 }
+    if wish.cover || wish.jump || me.pulls > 0.2 { me.stance = .Walk; me.edge = .None; me.front = held.out; me.ends = 0.0; me.leans = geo.Vec3.ZERO; return }
+    let along = geo.Vec3.UP.cross(held.out)
+    let high = me.walker.at.add(.{ y: me.walker.height * EYES })
+    me.crouched = space.ray(high, held.out.scale(-me.walker.radius - 0.4), layers: me.walker.layers, but: me.walker.but) is .None
+    let at = held.at
+    if much > 0.1 && std.f32.abs(across) > much * 0.4 && !wish.aim {
+        let side: f32 = if across > 0.0 { 1.0 } else { -1.0 }
+        let far = me.creeps * 1.2 * seconds
+        let feet = me.walker.at.add(along.scale(side * (far + me.walker.radius)))
+        let ahead = space.ray(feet.with_y(at.y), held.out.scale(-me.walker.radius - 0.4), layers: me.walker.layers, but: me.walker.but)
+        me.ends = 0.0
+        if ahead is .Some(hit) {
+            if hit.normal.dot(held.out) > 0.9 && room_at(space, me.lower(), me.walker.at.add(along.scale(side * far)).add(.{ y: 0.03 })) {
+                me.went += side * far
+                at = at.add(along.scale(side * far))
+                if space.ray(at.add(held.out.scale(0.3)), held.out.scale(-0.7), layers: me.walker.layers, but: me.walker.but) is .Some(next) { me.hold_wall(space, next); held.out = next.normal.with_y(0.0).normalized(); at = next.at }
+            }
+        } else { me.ends = side }
+    }
+    me.front = if me.peeks > 0.4 { held.out.neg() } else { held.out }
+    let goal = if !wish.aim { 0.0 } else { 1.0 }
+    me.peeks += (goal - me.peeks) * (1.0 - std.f32.exp(-seconds * 10.0))
+    let lean = if me.ends != 0.0 { along.scale(me.ends * (me.walker.radius * 2.0 + 0.1)) } else if me.crouched { geo.vec3(0.0, me.walker.height * (1.0 - me.low), 0.0) } else { geo.Vec3.ZERO }
+    me.leans = lean.scale(me.peeks)
+    me.share = std.f32.min(me.share + seconds / 0.2, 1.0)
+    let spot = at.add(held.out.scale(me.walker.radius + 0.02)).with_y(me.walker.at.y)
+    let body = me.lower()
+    body.walk(space, spot.sub(me.walker.at).with_y(0.0).scale((1.0 - std.f32.exp(-seconds * 16.0)) / seconds), seconds)
+    me.walker = bump.Walker { height: me.walker.height, ..body }
+    if !me.walker.stands() { me.stance = .Walk; me.edge = .None; me.leans = geo.Vec3.ZERO }
+}
+
+/// How far the figure and its weapon are out of the cover now, seen from its place: put the camera and the muzzle there while the player aims.
+pub fn Mover.lean(me: Mover) -> geo.Vec3 { if me.stance == .Cover { me.leans } else { geo.Vec3.ZERO } }
+
+/// Whether it looks out of its cover far enough to shoot.
+pub fn Mover.looks_out(me: Mover) -> bool { me.stance == .Cover && me.peeks > 0.8 && me.leans.length() > 0.05 }
+
+/// The place of a weapon that shoots out of the cover: over a low wall it is as high as the eyes, because arms hang lower than the wall.
+pub fn Mover.muzzle(me: Mover, at: geo.Place) -> geo.Place { if me.stance == .Cover && me.crouched { at.with_y(std.f64.max(at.y, me.walker.at.y + (me.walker.height * EYES).to_f64())) } else { at } }
+
+/// Whether it is low now, behind a wall that covers only half of it or under a beam.
+pub fn Mover.is_low(me: Mover) -> bool { me.stance == .Slide || me.stance == .Creep || me.stance == .Cover && me.crouched && me.peeks < 0.5 }
+
+/// Out of a run it slides, else it creeps.
+fn Mover.begin_low(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let speed = me.walker.speed.with_y(0.0)
+    me.stance = if speed.length() > me.runs { .Slide } else { .Creep }
+    me.speed = speed.scale(1.25)
+    me.goes_low(space, wish, seconds)
+}
+
+/// Turns the whole figure forward round a place of it that is `high` over its feet and comes to `at`.
+fn tilt(mut scene: bloodbit.Scene, figure: bloodbit.Node, at: geo.Place, high: f32, yaw: f32, angle: f32, seconds: f32) {
+    let turn = scene.turn(figure).slerp(geo.Quat.from_euler(geo.vec3(-angle, yaw, 0.0)), 1.0 - std.f32.exp(-seconds * 10.0))
+    scene.set_turn(figure, turn)
+    scene.move_to(figure, at.sub(turn.apply(geo.vec3(0.0, high, 0.0)).place()).place())
+}
+
+/// The clips and the place of the figure in the water, low, and in cover.
+fn Mover.show_way(me: Mover, mut scene: bloodbit.Scene, figure: bloodbit.Node, space: bump.Space, seconds: f32) {
+    let tall = me.walker.height
+    let fast = me.walker.speed.with_y(0.0).length()
+    let (clip, speed) = match me.stance {
+        .Swim => if fast > 0.4 { (me.clips.swim.clone(), geo.clamp(fast / me.swims, 0.5, 1.2)) } else { (me.clips.float.clone(), 1.0f32) }
+        .Slide => (me.clips.slide.clone(), 1.0f32)
+        _ => if me.stance == .Cover && !me.crouched && fast < 0.2 { (me.clips.cover.clone(), 1.0f32) } else if fast > 0.2 { (me.clips.creep.clone(), fast / me.creeps) } else { (me.clips.crouch.clone(), 1.0f32) }
+    }
+    let looks = me.stance == .Cover && me.peeks > 0.4
+    if looks { scene.stride(figure, geo.Vec3.ZERO) } else if scene.clip_length(figure, clip) > 0.0 && scene.playing(figure) != clip { scene.play(figure, clip, fade: 0.15, speed: speed) }
+    let yaw = me.yaw()
+    match me.stance {
+        .Swim => tilt(mut scene, figure, me.walker.at.add(.{ y: tall * 0.55 }), tall * 0.45, yaw, if fast > 0.4 { 1.15 } else { 0.12 }, seconds)
+        .Slide => tilt(mut scene, figure, me.walker.at.add(.{ y: tall * 0.13 }), tall * 0.24, yaw, -0.95, seconds)
+        _ => { tilt(mut scene, figure, me.walker.at.add(me.lean().with_y(0.0)), 0.0, yaw, 0.0, seconds); if me.leans.length() < 0.05 { scene.plant(figure, space, layers: me.walker.layers, but: me.walker.but) } }
+    }
+}
+
+/// Hands and feet on a wall, each one step after the other, up and to the side.
+fn Mover.hold_wall_by(me: Mover, mut scene: bloodbit.Scene, figure: bloodbit.Node, space: bump.Space, held: Edge) {
+    let along = geo.Vec3.UP.cross(held.out)
+    let wide = me.walker.radius * 0.75
+    for i in 0..me.limbs.len() {
+        if me.limbs[i] == "" { continue }
+        let side: f32 = if i < 2 { -1.0 } else { 1.0 }
+        let hand = i % 2 == 0
+        let phase: f32 = if hand == (side > 0.0) { 0.0 } else { 0.5 }
+        let (up, lift) = pace_of(me.rose, wide * 2.0, phase)
+        let (off, aside) = pace_of(me.went, wide * 2.0, phase)
+        let high = if hand { me.chest + (me.hands - me.chest) * 0.6 } else { me.walker.height * 0.14 }
+        let from_ = me.walker.at.add(along.scale(side * wide + off)).add(.{ y: high + up })
+        let wall = space.ray(from_, held.out.scale(-me.walker.radius - 0.4), layers: me.climbs, but: me.walker.but) ?? continue
+        scene.reach(figure, me.limbs[i], wall.at.add(held.out.scale((if hand { 0.03 } else { me.walker.height * 0.07 }) + std.f32.max(lift, aside))), geo.clamp(me.share, 0.0, 1.0))
+    }
+}

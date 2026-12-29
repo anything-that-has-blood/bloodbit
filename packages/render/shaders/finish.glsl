@@ -37,6 +37,9 @@ vec3 aces(vec3 light, float white) {
     return aces_curve(light * 1.8 * INTO) * BACK / aces_curve(vec3(white * 1.8));
 }
 
+// The curve of John Hable, with the numbers that Godot (MIT) takes for what it calls Filmic.
+vec3 hable_curve(vec3 light) { return (light * (0.88 * light + 0.06) + 0.002) / (light * (0.88 * light + 0.6) + 0.06) - 0.01 / 0.3; }
+
 void main() {
     vec4 found = texelFetch(light, ivec2(gl_FragCoord.xy), 0);
 #ifdef CLEAR
@@ -54,9 +57,13 @@ void main() {
     seen *= exp(texelFetch(level, ivec2(0), 0).r);
 #endif
     vec3 bright = max(seen * screen_tone.x, 0.0);
-    if (screen_tone.y > 3.5) bright = aces(bright, screen_tone.y - 3.0); else if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
+    if (screen_tone.y > 3.5) bright = hable_curve(bright * 2.0) / hable_curve(vec3(screen_shade.x * 2.0)); else if (screen_tone.y > 2.5) bright = aces(bright, screen_shade.x); else if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
     vec3 linear = clamp(bright, 0.0, 1.0);
     vec3 shown = mix(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92, lessThan(linear, vec3(0.0031308)));
+    if (screen_shade.y != 1.0 || screen_shade.z != 1.0) {
+        shown = mix(vec3(0.5), shown, screen_shade.y);
+        shown = clamp(mix(vec3((shown.r + shown.g + shown.b) / 3.0), shown, screen_shade.z), 0.0, 1.0);
+    }
     float side = float(textureSize(grades, 0).x);
     if (side > 1.0 && screen_bloom.w > 0.0) shown = mix(shown, textureLod(sampler3D(grades, smooth_sampler), (shown * (side - 1.0) + 0.5) / side, 0.0).rgb, screen_bloom.w);
     // A little noise, so that slow changes of light have no steps.

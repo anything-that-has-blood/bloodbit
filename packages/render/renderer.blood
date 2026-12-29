@@ -8,7 +8,7 @@ const FRAME_FACETS: u64 = 324
 /// So many of them come before those about the lamps.
 const FRAME_START: u64 = 176
 /// The numbers of `screen.glsl`.
-const SCREEN: u64 = 108
+const SCREEN: u64 = 112
 const SAMPLED: u64 = 4 + 256 * 8
 /// The bytes for the numbers that every look can read.
 const GLOBALS: u64 = 4096
@@ -20,6 +20,8 @@ struct Program {
     /// Paints the motion of each pixel too.
     moving: bool
     sampled: bool = false
+    /// Reads what only corners in the rich form have.
+    rich: bool = false
     hybrid: bool = false
     sifted: Sifted
     /// How the solid picture and the shadow are drawn; the records of the corners are missing.
@@ -159,7 +161,7 @@ pub struct Renderer {
     blank_array: gpu.Picture
     programs: Vec<Option<Program>> = []
     /// For each program its pipelines, once a mesh has the form.
-    made: Vec<[Option<Made>; 3]> = []
+    made: Vec<[Option<Made>; 4]> = []
     /// What is wrong with the shaders of the game, and how much of that somebody took.
     complaints: Vec<str> = []
     told: u64 = 0
@@ -267,7 +269,7 @@ fn Renderer.drop_program(mut me: Renderer, at: u64) {
         me.device.free_pipeline(made.solid)
         if made.shadow is .Some(shadow) { me.device.free_pipeline(shadow) }
     } }
-    me.made[at] = [.None, .None, .None]
+    me.made[at] = [.None, .None, .None, .None]
     me.programs[at] = .None
 }
 
@@ -285,16 +287,20 @@ pub fn Renderer.brighten(mut me: Renderer, much: f32) { me.brightness = much }
 fn flat_of(flat: stage.Flat) -> gpu.Flat { match flat { .Plain => .Plain, .Array => .Array } }
 
 /// The corners as `stage.Form` lays them. The zero at the end of a plain one is its second uv and its custom numbers.
-fn records(form: stage.Form) -> Vec<gpu.Record> {
+/// A look that reads what only the rich form has gets other bytes of the corner from the other forms, so that it draws at all.
+fn records(form: stage.Form, rich: bool) -> Vec<gpu.Record> {
+    let start = (stage.CORNER * 4).to_u32()
     let corner = match form {
         .Full => gpu.Record { fields: [.Triple, .Triple, .Bytes, .Pair, .Pair, .Quad] },
         .Plain => gpu.Record { fields: [.Triple, .SignedQuad, .Bytes, .Pair, .HalfPair], again: .Some(.Bytes) },
         .Half => gpu.Record { fields: [.Triple, .SignedBytes, .Bytes, .HalfPair, .HalfPair, .HalfQuad] },
+        .Rich => gpu.Record { fields: [.Triple, .Triple, .Bytes, .Pair, .Pair, .Quad], more: (form.size() * 4).to_u32() - start },
     }
+    if rich { corner.late = if form == .Rich { [(.SignedBytes, start), (.Quad, start + 4), (.Quad, start + 20), (.Quad, start + 36)] } else { [(.SignedBytes, 0), (.SignedBytes, 0), (.SignedBytes, 0), (.SignedBytes, 0)] } }
     [corner, gpu.Record { fields: [.Count], instance: true }]
 }
 
-fn place_of(form: stage.Form) -> u64 { match form { .Full => 0, .Plain => 1, .Half => 2 } }
+fn place_of(form: stage.Form) -> u64 { match form { .Full => 0, .Plain => 1, .Half => 2, .Rich => 3 } }
 
 fn Renderer.pipeline(me: Renderer, look: u32, form: stage.Form, for_shadow: bool) -> Option<gpu.Pipeline> {
     let made = me.made[look.to_u64()][place_of(form)] ?? return .None
@@ -309,7 +315,7 @@ fn Renderer.sync_forms(mut me: Renderer, scene: stage.Stage) needs { gpu.Native,
         let look = scene.materials[thing.material.to_u64()].look.to_u64()
         if me.made[look][place_of(form)] is .Some(_) { continue }
         if me.programs[look] is .Some(program) {
-            let corners = if scene.looks[look].canvas { program.solid.records } else { records(form) }
+            let corners = if scene.looks[look].canvas { program.solid.records } else { records(form, program.rich) }
             me.made[look][place_of(form)] = .Some(program.made(me.device, corners)?)
         }
     }
@@ -345,7 +351,7 @@ fn shape_of(picture: stage.Picture, packing: stage.Packing) -> gpu.TextureShape 
         height: picture.height
         layers: std.num.max(std.num.max(picture.layers.len(), picture.ready.len()).to_u32(), 1)
         mips: stage.copies(picture.width, picture.height, picture.mips)
-        format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if !picture.packed { .Rgba8 } else { match packing { .Bc3 => .Packed, .Astc => .Astc, .Plain => .Rgba8 } }, .R32 => .R32, .Rgba16 => .Rgba16, .Rgba32 => .Rgba32, .Bc5 => if packing == .Bc3 { .Bc5 } else { .Rg8 }, .Bc7 => if packing == .Bc3 { .Bc7 } else { .Rgba8 } }
+        format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if !picture.packed { .Rgba8 } else { match packing { .Bc3 => .Packed, .Astc => .Astc, .Plain => .Rgba8 } }, .Half1 => .RHalf, .R32 => .R32, .Rgba16 => .Rgba16, .Whole16 => .Whole16, .Rgba32 => .Rgba32, .Bc5 => if packing == .Bc3 { .Bc5 } else { .Rg8 }, .Bc7 => if packing == .Bc3 { .Bc7 } else { .Rgba8 } }
         flat: flat_of(picture.flat)
         drawn: picture.painted
         lit: picture.painted
@@ -358,13 +364,19 @@ const MOST_PARTS: u64 = 64
 /// So many layers of a picture are made ready beside each other.
 const LAYERS_AT_ONCE: u64 = 8
 
+/// Another picture on the card has this number from now on. The menus look it up again.
+fn Renderer.place_picture(mut me: Renderer, at: u32, shown: Option<Shown>) {
+    me.pictures[at.to_u64()] = shown
+    for key in sheet_keys(.Some(at)) { if me.printer.groups.remove(key) is .Some(old) { me.device.free_group(old) } }
+}
+
 fn Renderer.sync_pictures(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     for i in 0..scene.pictures.len() {
         let picture = scene.pictures[i]
         if i >= me.pictures.len() { me.pictures.push(.None) }
         if me.pictures[i] is .Some(old) && old.made != picture.made {
             me.device.free_picture(old.picture)
-            me.pictures[i] = .None
+            me.place_picture(i.to_u32(), .None)
         }
         if picture.made == 0 { continue }
         if me.pictures[i] is .Some(old) {
@@ -386,7 +398,7 @@ fn Renderer.sync_pictures(mut me: Renderer, scene: stage.Stage) needs { gpu.Nati
             for i in 0..some { me.fill_layer(shown, layer + i, made[i], picture); me.device.unload()? }
             layer += some
         }
-        me.pictures[i] = .Some(Shown { picture: shown, version: picture.version, made: picture.made })
+        me.place_picture(i.to_u32(), .Some(Shown { picture: shown, version: picture.version, made: picture.made }))
     }
 }
 
@@ -398,7 +410,7 @@ pub fn Renderer.new_complaints(mut me: Renderer) -> Vec<str> {
 }
 
 fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    while me.programs.len() < scene.looks.len() { me.programs.push(.None); me.made.push([.None, .None, .None]) }
+    while me.programs.len() < scene.looks.len() { me.programs.push(.None); me.made.push([.None, .None, .None, .None]) }
     for i in 0..scene.materials.len() {
         let material = scene.materials[i]
         if i >= me.skins.len() { me.skins.push(.None) }
@@ -754,7 +766,7 @@ fn Renderer.write_screen(mut me: Renderer, scene: stage.Stage, seen: geo.Matrix,
     let numbers = size.to_vec()
     let projection = turned_over(seen)
     for matrix in [projection, projection.unproject(), scene.camera.place.matrix(), me.seat.before ?? geo.Matrix {}] { push_matrix(mut numbers, matrix) }
-    for number in [me.brightness * scene.exposure, match scene.tone { .Clip => 0.0f32, .Neutral => 1.0, .Filmic => 2.0, .Aces => 3.0 + std.f32.max(scene.white, 1.0) }, scene.effects.motion_blur, scene.time] { numbers.push(number) }
+    for number in [me.brightness * scene.exposure, match scene.tone { .Clip => 0.0f32, .Neutral => 1.0, .Filmic => 2.0, .Aces => 3.0, .Hable => 4.0 }, scene.effects.motion_blur, scene.time] { numbers.push(number) }
     let bloom = scene.effects.bloom ?? stage.Bloom { strength: 0.0, threshold: 1.0, radius: 0.0 }
     let contact = scene.effects.contact ?? stage.Contact { length: 0.0, strength: 0.0 }
     let occlusion = scene.effects.occlusion ?? stage.Occlusion { radius: 1.0, strength: 0.0 }
@@ -770,6 +782,7 @@ fn Renderer.write_screen(mut me: Renderer, scene: stage.Stage, seen: geo.Matrix,
     let diffuse = me.seat.view is .Some(view) && view.wish.diffuse
     for number in [scene.effects.indirect, (me.pictures_drawn % 256).to_f32(), if reuse { 1.0 } else { 0.0 }, if !diffuse { 0.0 } else if scene.effects.spatial_reuse { 2.0 } else { 1.0 }] { numbers.push(number) }
     for number in [occlusion.samples.to_f32(), if occlusion.drawn { 2.0 } else if occlusion.hemisphere { 1.0 } else { 0.0 }, if occlusion.filter { 1.0 } else { 0.0 }, occlusion.sunlight, occlusion.power, occlusion.fades, occlusion.ends, me.quality.softness] { numbers.push(number) }
+    for number in [std.f32.max(scene.white, 1.0), scene.contrast, scene.saturation, 0.0] { numbers.push(number) }
     me.device.write_floats(me.seat.screen, 0, numbers)
 }
 
@@ -850,7 +863,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     for look in scene.looks { for slot in look.textures { if slot.source != .Given { looks_read = true } } }
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
-    if scene.clear { return Wish { sun_shadow: scene.sun.shadow, samples: quality.samples, clear: true } }
+    if scene.clear { return Wish { sun_shadow: scene.sun.shadow, looks_read, samples: quality.samples, clear: true } }
     Wish { rays: ray_room(scene), indirect: scene.effects.indirect > 0.0, sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, quick: quality.quick && !quality.smooth, grows: quality.scale != 1.0, growth: if quality.scale > 1.0 { .Stretched } else if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), adapts: scene.effects.adapt is .Some(_), light_filters: filter_row(scene, 0), filters: filter_row(scene, 1), first_filters: filter_row(scene, 2), view: scene.effects.view }
 }
 

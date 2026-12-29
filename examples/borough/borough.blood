@@ -1,15 +1,22 @@
 /// Twenty houses from one page of rules and a seed. Somebody moved one of them by hand: throw the dice again as often as you want, that one stays.
-/// W, A, S, D walk, Shift runs, Q and E turn the view. N throws the dice again, B goes back, R lifts all roofs, V looks from above.
+/// W, A, S, D walk, Shift runs, Q and E turn the view. N throws the dice again, B goes back, R lifts all roofs, V looks from above. C makes a city of hundreds of houses from the same rules, and shows what is near.
 /// Shows: A world from rules. A text file says what a district must have, a seed makes streets, houses, rooms and furniture, and changes by hand stay in files of their own.
 namespace borough
 
 const RULES: str = "examples/borough/borough.toml"
-const HALF: f32 = 90.0
+const GROUND: f32 = 1200.0
+/// So far the city shows houses, and so far they have walls, in metres.
+const SEEN: f32 = 240.0
+const HARD: f32 = 50.0
 
 struct Borough {
     town: layout.Town
     sight: layout.Sight = layout.Sight {}
     space: bump.Space = bump.Space {}
+    walls: layout.Walls = layout.Walls {}
+    /// The borough while the city is there, and the city before it was asked for.
+    other: Option<layout.Town> = Option.None
+    city: bool = false
     me: bump.Walker = bump.Walker { height: 1.7, radius: 0.28 }
     hero: bloodbit.Node
     view: bloodbit.Follow = bloodbit.Follow { distance: 15.0, lift: 0.8, turn: 0.5 }
@@ -28,6 +35,7 @@ impl bloodbit.Game for Borough {
         app.action("back", "Back", keys: [.B], pad: [.West])
         app.action("roofs", "Roofs", keys: [.R], pad: [.South])
         app.action("above", "From above", keys: [.V], pad: [.East])
+        app.action("city", "City", keys: [.C], pad: [.LeftShoulder])
         app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder])
         app.scene.camera(angle: 42.0)
         light(mut app.scene)
@@ -44,21 +52,35 @@ impl bloodbit.Game for Borough {
     fn parts(mut me: Borough, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.town, mut app) }
 
     fn turn(mut me: Borough, mut app: bloodbit.App) {
-        if me.town.renew(mut app, RULES) { me.build(mut app) }
+        if app.input.did("city") {
+            let next = std.mem.replace(mut me.other, Option.None) ?? layout.make(grown(me.town.rules), [])
+            me.other = .Some(std.mem.replace(mut me.town, move next))
+            me.city = !me.city
+            me.me.at = me.street_before("mill_4")
+            me.build(mut app)
+        }
+        if !me.city && me.town.renew(mut app, RULES) { me.build(mut app) }
         let seed = me.town.seed()
         if app.input.did("dice") { me.town.throw(seed + 1); me.build(mut app) }
         if app.input.did("back") && seed > 1 { me.town.throw(seed - 1); me.build(mut app) }
         if app.input.did("roofs") { me.open = !me.open }
         if app.input.did("above") { me.above = !me.above }
         me.view.look(app.input.axis(.Q, .E) * app.seconds * 1.8, 0.0)
+        if me.city {
+            me.sight.near(mut app.scene, me.town, me.me.at.vec3(), SEEN)
+            me.walls.near(mut me.space, me.town, me.me.at.vec3(), HARD)
+        }
         let way = app.input.way()
         me.me.walk(me.space, bloodbit.turned(bloodbit.UP, me.view.turn).apply(geo.vec3(way.x, 0.0, -way.y)).scale(if app.input.does("run") { 7.0 } else { 2.6 }), std.f32.min(app.seconds, 0.05))
         app.scene.move_to(me.hero, me.me.at)
         me.view.distance = if me.above { 105.0 } else { 15.0 }
         me.view.lift = if me.above { 1.05 } else { 0.8 }
-        me.view.update(mut app, if me.above { geo.Place.ZERO } else { me.me.at })
+        me.view.update(mut app, if me.above && !me.city { geo.Place.ZERO } else { me.me.at })
         let here = me.town.inside_of(me.me.at.vec3())
-        for i in 0..me.town.houses.len() { let shown = me.sight.of(me.town.houses[i].name) ?? continue; app.scene.show(shown.above, !me.open && here != .Some(i.to_u32())) }
+        for i in 0..me.town.houses.len() {
+            let floor: Option<u32> = if here == .Some(i.to_u32()) { .Some(me.town.houses[i].floor_at(me.me.at.vec3().y)) } else if me.open { .Some(0) } else { .None }
+            me.sight.open(mut app.scene, me.town.houses[i].name, floor)
+        }
     }
 }
 
@@ -67,20 +89,31 @@ fn light(mut scene: bloodbit.Scene) {
     scene.ambient = 0x707c90
     scene.occlusion = .Some(bloodbit.Occlusion {})
     scene.sun(at: .{ x: 34.0, y: 60.0, z: 42.0 }, colour: 0xfff0d6, energy: 1.35, reach: 130.0)
-    let _ = scene.plane(400.0, 400.0, at: .{ y: -0.02 }, colour: 0x66854a, roughness: 1.0)
+    let _ = scene.plane(GROUND, GROUND, at: .{ y: -0.02 }, colour: 0x66854a, roughness: 1.0)
 }
 
 /// Makes the picture and the walls after a change.
 fn Borough.build(mut me: Borough, mut app: bloodbit.App) {
-    me.sight.show(mut app.scene, me.town)
+    me.walls.clear(mut me.space)
     me.space = bump.Space {}
-    let _ = me.space.add(.Box(geo.vec3(HALF * 4.0, 1.0, HALF * 4.0)), geo.vec3(0.0, -0.5, 0.0).place())
-    me.town.fill(mut me.space)
+    let _ = me.space.add(.Box(geo.vec3(GROUND, 1.0, GROUND)), geo.vec3(0.0, -0.5, 0.0).place())
+    if me.city { me.sight.near(mut app.scene, me.town, me.me.at.vec3(), SEEN) } else {
+        me.sight.show(mut app.scene, me.town)
+        me.town.fill(mut me.space)
+    }
     if me.town.inside_of(me.me.at.vec3()) is .Some(_) { me.me.at = me.street_before("mill_4") }
     for node in me.signs { app.scene.remove(node) }
     me.signs = []
     for house in me.town.houses { if house.hand != "" { me.signs.push(app.scene.words("${house.name}\nmoved by hand", .{ at: geo.vec3(house.at.x, house.floors.to_f32() * house.high + 4.6, house.at.y).place(), height: 2.0, colour: 0xffd75e })) } }
-    app.menu.say(me.news, "Seed ${me.town.seed()}: ${me.town.houses.len()} houses, ${me.sight.made} of them new.${if me.town.faults.is_empty() { "" } else { "\n${std.text.join(me.town.faults, "\n")}" }}")
+    app.menu.say(me.news, "Seed ${me.town.seed()}: ${me.town.houses.len()} houses, ${if me.city { "and here are those that are near" } else { "${me.sight.made} of them new" }}.${if me.town.faults.is_empty() { "" } else { "\n${std.text.join(me.town.faults, "\n")}" }}")
+}
+
+/// The same rules for a hundred blocks. The changes by hand belong to the borough.
+fn grown(rules: layout.Rules) -> layout.Rules {
+    let made = rules.clone()
+    made.hands = []
+    for law in mut made.district.all { law.size = geo.vec2(714.0, 608.0); law.across = 10; law.down = 10; law.greens = 1500 }
+    made
 }
 
 /// On the street before a house.

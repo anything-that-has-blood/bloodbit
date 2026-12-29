@@ -1,0 +1,396 @@
+/// A land without an end in the scene. Tiles of it come from other threads while the player moves, and each one takes the place of a tile that is far behind.
+/// How far the squares of a level reach depends on the tiles that are there, so a late tile makes the ground coarser for a moment and never leaves a gap.
+namespace land
+
+/// Tiles of each level along one side of the pictures.
+const ACROSS: u64 = 5
+/// Tiles are asked for this much before their squares are drawn. With more than 1.6 two tiles would want the same place.
+const EARLY: f64 = 1.5
+/// So many tiles are with the other threads at once, and so many go to the card in one frame.
+const MOST_ASKED: u64 = 12
+const MOST_COME: u64 = 1
+/// Files that are kept for the next tiles.
+const MOST_FILES: u64 = 24
+
+/// The place of a tile in the pictures.
+struct Slot { tile: Option<Tile> = Option.None, numbers: Vec<f32> = [], ends: Vec<(f32, f32)> = [] }
+
+struct Asked<G> { tile: Tile, bare: bool, away: Option<bloodbit.Away<Shaping<G>>> = Option.None }
+
+struct Known { path: str, bytes: Vec<u8>, used: u64 }
+
+/// The ground of level 0 below a place of `carry`, as a body.
+struct Footing { tile: Tile, body: bump.Body, shape: bump.Shape }
+
+/// A square that is drawn. `x` and `z` count squares of its level.
+@derive(Copy, Eq) struct Drawn { level: u32, x: i64, z: i64, low: f32, high: f32 }
+
+pub struct Tiles<G> {
+    pub ground: G
+    pub weather: Weather = Weather {}
+    form: Form
+    paints: Vec<Paint>
+    flora: Vec<Flora>
+    looks: Vec<bloodbit.Material> = []
+    stamps: Vec<bloodbit.Stamp> = []
+    material: bloodbit.Material
+    square: bloodbit.Geometry
+    /// Heights, slopes, paints, and the paints of the next level.
+    pictures: [bloodbit.Texture; 4]
+    paint_pictures: [bloodbit.Texture; 8] = [bloodbit.Texture.NONE; 8]
+    slots: Vec<Slot>
+    asked: Vec<Asked<G>> = []
+    files: Vec<Known> = []
+    /// How far the squares of each level reach now, in metres.
+    reaches: Vec<f64>
+    nodes: Vec<bloodbit.Node> = []
+    drawn: Vec<Drawn> = []
+    grown: Vec<Grown> = []
+    footings: Vec<Footing> = []
+    bares: Vec<(Tile, Vec<f32>)> = []
+    layer: u32
+    turns: u64 = 0
+    /// Every tile that the first view needs was there once.
+    whole: bool = false
+    /// The tiles that came and went since the last turn.
+    came: Vec<Tile> = []
+    went: Vec<Tile> = []
+}
+
+/// Shows a land of tiles: `land.Tiles.new(mut app, Hills { .. }, land.Form { levels: 6 }, [grass, rock], [tree, tuft], start)`. Call it in `Game.start`, and give it to `Game.parts`.
+pub fn Tiles.new<G: Ground + std.Clone + std.Portable + std.Storable>(mut app: bloodbit.App, move ground: G, form: Form, paints: [Paint], flora: [Flora] = [], at: geo.Place = geo.Place.ZERO, layer: u32 = 1) -> Tiles<G> requires paints.len() > 0 && paints.len() <= PAINTS && form.levels > 0 && form.levels <= 12 && form.high > form.low {
+    let (width, height) = ((SLOT * ACROSS).to_u32(), (SLOT * ACROSS).to_u32() * form.levels)
+    let size = width.to_u64() * height.to_u64() * 4
+    let pictures = [bloodbit.Texture.NONE; 4]
+    for i in 0..4u64 { pictures[i] = app.scene.texture(bloodbit.Pixels { width, height, bytes: Vec.filled(size, 0u8), single: true }) }
+    let material = app.scene.shader(tiles_text(paints))
+    app.scene.give(material, "size", [width.to_f32(), height.to_f32(), form.cell, 0.0])
+    app.scene.give(material, "depth", [form.low, form.high - form.low])
+    for (i, name) in [(0u64, "heights"), (1, "slopes"), (2, "covers"), (3, "fars")] { app.scene.give_texture(material, name, pictures[i]) }
+    colour_paints(mut app.scene, material, paints)
+    let slots: Vec<Slot> = []
+    for _ in 0..form.levels.to_u64() * ACROSS * ACROSS { slots.push(Slot {}) }
+    let me = Tiles<G> { ground: move ground, form, paints: paints.to_vec(), flora: flora.to_vec(), material, square: app.scene.geometry(square_mesh()), pictures, slots: move slots, reaches: Vec.filled(form.levels.to_u64(), 0.0f64), layer }
+    for one in flora {
+        let look = app.scene.shader(FLORA)
+        app.scene.give(look, "rough", [one.roughness])
+        me.looks.push(look)
+        let stamp = app.scene.stamp_of(one.geometry, look)
+        stamp.shadow = one.shadow
+        stamp.traced = false
+        me.stamps.push(stamp)
+    }
+    for (_, tile) in me.wanted(at) { let _ = me.bytes_for(mut app, tile) }
+    me
+}
+
+pub fn Tiles.form<G>(me: Tiles<G>) -> Form { me.form }
+
+fn slot_of(tile: Tile) -> u64 { (tile.level.to_u64() * ACROSS + std.i64.rem_floor(tile.z, ACROSS.to_i64()).to_u64()) * ACROSS + std.i64.rem_floor(tile.x, ACROSS.to_i64()).to_u64() }
+
+fn Tiles.has<G>(me: Tiles<G>, tile: Tile) -> bool { me.slots[slot_of(tile)].tile == Option.Some(tile) }
+
+/// How far the smallest squares of a level reach when all tiles are there.
+fn Form.reach(form: Form, level: u32) -> f64 { FINE.to_f64() * form.step(level) }
+
+/// Metres from the eye to a square of ground, also when the eye is high above all ground.
+fn Form.away(form: Form, eye: geo.Place, left: f64, back: f64, wide: f64) -> f64 {
+    let by_x = std.f64.max(std.f64.max(left - eye.x, eye.x - left - wide), 0.0)
+    let by_z = std.f64.max(std.f64.max(back - eye.z, eye.z - back - wide), 0.0)
+    let up = std.f64.max(eye.y - form.high.to_f64(), 0.0)
+    std.f64.sqrt(by_x * by_x + by_z * by_z + up * up)
+}
+
+fn Form.far(form: Form, eye: geo.Place, tile: Tile) -> f64 { let corner = form.corner(tile); form.away(eye, corner.x, corner.z, form.wide(tile.level)) }
+
+/// All tiles that an eye there needs now or soon, the widest first, then the nearest.
+fn Tiles.wanted<G>(me: Tiles<G>, eye: geo.Place) -> Vec<(f64, Tile)> {
+    let all: Vec<(f64, Tile)> = []
+    for i in 0..me.form.levels {
+        let level = me.form.levels - 1 - i
+        let reach = me.form.reach(level) * EARLY
+        let first = me.form.tile(level, eye.x - reach, eye.z - reach)
+        let last = me.form.tile(level, eye.x + reach, eye.z + reach)
+        let some: Vec<(f64, Tile)> = []
+        for z in first.z..last.z + 1 { for x in first.x..last.x + 1 {
+            let tile = Tile { level, x, z }
+            let far = me.form.far(eye, tile)
+            if far < reach && me.form.has(tile) { some.push((far, tile)) }
+        } }
+        some.sort_by({ (a: (f64, Tile), b: (f64, Tile)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+        for one in some { all.push(one) }
+    }
+    all
+}
+
+/// The files of a tile, when all of them are read.
+fn Tiles.bytes_for<G: Ground>(mut me: Tiles<G>, mut app: bloodbit.App, tile: Tile) -> Option<Vec<Vec<u8>>> {
+    let all: Vec<Vec<u8>> = []
+    let paths = Ground.files<G>(me.ground, me.form, tile)
+    for path in paths {
+        let at = me.known(path)
+        if at is .None { if app.bytes(path) is .Some(bytes) { me.files.push(Known { path: path.clone(), bytes, used: me.turns }); at = .Some(me.files.len() - 1) } }
+        if at is .Some(i) { me.files[i].used = me.turns; all.push(me.files[i].bytes.clone()) }
+    }
+    if all.len() == paths.len() { .Some(move all) } else { .None }
+}
+
+fn Tiles.known<G>(me: Tiles<G>, path: str) -> Option<u64> { for i in 0..me.files.len() { if me.files[i].path == path { return .Some(i) } }; .None }
+
+/// Files that no tile wanted for the longest time go.
+fn Tiles.forget_files<G>(mut me: Tiles<G>) {
+    while me.files.len() > MOST_FILES {
+        let old: u64 = 0
+        for i in 1..me.files.len() { if me.files[i].used < me.files[old].used { old = i } }
+        if me.files[old].used == me.turns { return }
+        let _ = me.files.remove(old) ?? return
+    }
+}
+
+fn Tiles.ask<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, tile: Tile, bare: bool, now: bool) {
+    if me.asked.any({ one => one.tile == tile && one.bare == bare }) { return }
+    let files = me.bytes_for(mut app, tile) ?? return
+    me.asked.push(Asked { tile, bare, away: .Some(app.beside(Shaping { ground: me.ground.clone(), form: me.form, tile, files, stamps: me.stamps.clone(), bare }, now: now, name: "a tile")) })
+}
+
+/// Asks for the tiles that the eye needs. While the land under the eye is not there at all, the picture waits for them.
+fn Tiles.look_ahead<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, eye: geo.Place) {
+    me.turns += 1
+    if !me.stands(eye) { me.whole = false }
+    for (_, tile) in me.wanted(eye) {
+        if me.whole && me.asked.len() >= MOST_ASKED { break }
+        if !me.has(tile) { me.ask(mut app, tile, false, !me.whole) }
+    }
+    me.forget_files()
+}
+
+/// Whether the widest tile under a place is there, or no land is.
+fn Tiles.stands<G>(me: Tiles<G>, at: geo.Place) -> bool { let tile = me.form.tile(me.form.levels - 1, at.x, at.z); !me.form.has(tile) || me.has(tile) }
+
+/// Takes tiles back from the other threads. Those that the eye left behind meanwhile do not get a place.
+fn Tiles.take<G: Ground + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, eye: geo.Place) {
+    let taken: u64 = 0
+    let left: Vec<Asked<G>> = []
+    for one in move std.mem.take(mut me.asked) {
+        let away = one.away ?? continue
+        if me.whole && !one.bare && taken >= MOST_COME { left.push(move one); continue }
+        let (shaped, _) = app.back(away) ?? { left.push(move one); continue }
+        let Shaping { made, .. } = move shaped
+        if one.bare { me.bares.push((one.tile, std.mem.take(mut made.numbers))); continue }
+        if me.form.far(eye, one.tile) >= me.form.reach(one.tile.level) * EARLY { continue }
+        me.place(mut app, one.tile, move made)
+        taken += 1
+    }
+    me.asked = move left
+}
+
+fn Tiles.place<G>(mut me: Tiles<G>, mut app: bloodbit.App, tile: Tile, move made: Made) {
+    let slot = slot_of(tile)
+    let x = (slot % ACROSS * SLOT).to_u32()
+    let y = (slot / ACROSS * SLOT).to_u32()
+    let side = SLOT.to_u32()
+    app.scene.repaint_piece(me.pictures[0], std.mem.take(mut made.heights), x, y, side, side)
+    app.scene.repaint_piece(me.pictures[1], std.mem.take(mut made.slopes), x, y, side, side)
+    app.scene.repaint_piece(me.pictures[2], std.mem.take(mut made.covers), x, y, side, side)
+    app.scene.repaint_piece(me.pictures[3], std.mem.take(mut made.fars), x, y, side, side)
+    if me.slots[slot].tile is .Some(old) { me.went.push(old) }
+    me.came.push(tile)
+    me.grow(mut app, slot, std.mem.take(mut made.piles))
+    me.slots[slot] = Slot { tile: .Some(tile), numbers: std.mem.take(mut made.numbers), ends: std.mem.take(mut made.ends) }
+}
+
+fn Tiles.grow<G>(mut me: Tiles<G>, mut app: bloodbit.App, slot: u64, move piles: Vec<bloodbit.Pile>) {
+    let kind: u64 = 0
+    for fresh in move piles {
+        let old = me.pile_of(slot, kind)
+        if old is .None && fresh.count() > 0 { me.grown.push(Grown { slot, kind, pile: bloodbit.pile(me.stamps[kind]) }); old = .Some(me.grown.len() - 1) }
+        if old is .Some(at) { me.grown[at].pile.refill(move fresh); app.pile(mut me.grown[at].pile) }
+        kind += 1
+    }
+}
+
+fn Tiles.pile_of<G>(me: Tiles<G>, slot: u64, kind: u64) -> Option<u64> { for i in 0..me.grown.len() { if me.grown[i].slot == slot && me.grown[i].kind == kind { return .Some(i) } }; .None }
+
+/// How far each level reaches with the tiles that are there. Two neighbours fit together only when a level ends well before the next one begins to change.
+fn Tiles.stretch<G>(mut me: Tiles<G>, eye: geo.Place, seconds: f32) {
+    let top = me.form.levels - 1
+    let wide: Vec<f64> = [me.form.reach(level) for level in 0..me.form.levels]
+    for (far, tile) in me.wanted(eye) { if far < wide[tile.level.to_u64()] && !me.has(tile) { wide[tile.level.to_u64()] = far } }
+    wide[top.to_u64()] = me.form.reach(top)
+    for i in 0..top {
+        let level = top - 1 - i
+        let at = level.to_u64()
+        let grown = if me.whole { me.reaches[at] + me.form.reach(level) * seconds.to_f64() } else { wide[at] }
+        me.reaches[at] = std.f64.min(wide[at], grown)
+        if level + 1 < top { me.reaches[at] = std.f64.max(std.f64.min(me.reaches[at], me.reaches[at + 1] * 0.8 - me.form.step(level) * 91.0), 0.0) }
+    }
+    me.reaches[top.to_u64()] = wide[top.to_u64()]
+}
+
+fn Tiles.squares<G>(me: Tiles<G>, eye: geo.Place) -> Vec<Drawn> {
+    let drawn: Vec<Drawn> = []
+    let top = me.form.levels - 1
+    for (far, tile) in me.wanted(eye) {
+        if tile.level != top { break }
+        if far < me.reaches[top.to_u64()] && me.has(tile) { for z in 0..4i64 { for x in 0..4i64 { me.split(eye, top, tile.x * 4 + x, tile.z * 4 + z, mut drawn) } } }
+    }
+    drawn
+}
+
+fn Tiles.split<G>(me: Tiles<G>, eye: geo.Place, level: u32, x: i64, z: i64, mut drawn: Vec<Drawn>) {
+    let wide = me.form.step(level) * SIDE.to_f64()
+    if level > 0 {
+        if me.form.away(eye, x.to_f64() * wide, z.to_f64() * wide, wide) < me.reaches[level.to_u64() - 1] {
+            for (dx, dz) in [(0i64, 0i64), (1, 0), (0, 1), (1, 1)] { me.split(eye, level - 1, x * 2 + dx, z * 2 + dz, mut drawn) }
+            return
+        }
+    }
+    let slot = slot_of(Tile { level, x: std.i64.div_floor(x, 4), z: std.i64.div_floor(z, 4) })
+    let (low, high) = me.slots[slot].ends[(std.i64.rem_floor(z, 4) * 4 + std.i64.rem_floor(x, 4)).to_u64()]
+    drawn.push(Drawn { level, x, z, low, high })
+}
+
+/// Lays the squares for an eye, and tells the looks what they must know of it.
+fn Tiles.lay<G>(mut me: Tiles<G>, mut app: bloodbit.App, eye: geo.Place) {
+    wear(mut app.scene, me.material, me.paints, mut me.paint_pictures)
+    // The shader counts whole cells from a place near the eye, in steps of 1024 cells.
+    let long = me.form.cell.to_f64() * 1024.0
+    let (across, along) = (std.f64.floor(eye.x / long + 0.5), std.f64.floor(eye.z / long + 0.5))
+    let base = geo.place(across * long, 0.0, along * long)
+    let whole = TILE.to_i64() * ACROSS.to_i64() * (1i64 << (me.form.levels - 1).to_i64())
+    let own = eye.sub(base)
+    let middle = app.scene.picture_middle()
+    let to_base = base.sub(middle)
+    let up = std.f32.max(own.y - me.form.high, 0.0)
+    app.scene.give(me.material, "eye", [own.x, up, own.z, 0.0])
+    app.scene.give(me.material, "middle", [to_base.x, to_base.y, to_base.z])
+    app.scene.give(me.material, "turn", [std.i64.rem_floor(across.to_i64() * 1024, whole).to_f32(), std.i64.rem_floor(along.to_i64() * 1024, whole).to_f32()])
+    let told: Vec<f32> = [reach.to_f32() for reach in me.reaches]
+    // The widest squares do not change: nothing comes after them.
+    told[told.len() - 1] = 1000000000.0
+    while told.len() < 12 { told.push(1000000000.0) }
+    app.scene.give(me.material, "near_reach", told[0..4])
+    app.scene.give(me.material, "far_reach", told[4..8])
+    app.scene.give(me.material, "last_reach", told[8..12])
+    app.scene.give(me.material, "weather", [me.weather.wet, me.weather.snow])
+    for i in 0..me.paints.len() {
+        if me.paint_pictures[i * 2] == bloodbit.Texture.NONE && me.paint_pictures[i * 2 + 1] == bloodbit.Texture.NONE && me.paints[i].material is .None { continue }
+        let metres = me.paints[i].metres.to_f64()
+        app.scene.give(me.material, "phase$i", [phase(base.x / metres), phase(base.z / metres), phase(base.x / metres * 0.13), phase(base.z / metres * 0.13)])
+    }
+    let seen = eye.sub(middle)
+    for i in 0..me.flora.len() {
+        let one = me.flora[i]
+        let reach = std.f32.min(me.form.reach(one.level).to_f32(), one.reach)
+        app.scene.give(me.looks[i], "eye", [seen.x, seen.y, seen.z, reach])
+        app.scene.give(me.looks[i], "bends", [me.weather.wind.x * 0.1 * one.sway, me.weather.wind.y * 0.1 * one.sway, 0.0, 0.0])
+        app.scene.give(me.looks[i], "weather", [me.weather.wet, me.weather.snow])
+    }
+    let drawn = me.squares(eye)
+    if drawn == me.drawn { return }
+    for i in 0..drawn.len() {
+        if i < me.drawn.len() && me.drawn[i] == drawn[i] { continue }
+        let one = drawn[i]
+        let wide = me.form.step(one.level) * SIDE.to_f64()
+        if i == me.nodes.len() { me.nodes.push(app.scene.mesh(me.square, material: me.material)) } else if i >= me.drawn.len() { app.scene.show(me.nodes[i], true) }
+        app.scene.move_to(me.nodes[i], geo.place((one.x.to_f64() + 0.5) * wide, ((one.low + one.high) * 0.5).to_f64(), (one.z.to_f64() + 0.5) * wide))
+        app.scene.stretch_to(me.nodes[i], geo.vec3(wide.to_f32(), std.f32.max(one.high - one.low, 0.01), wide.to_f32()))
+    }
+    for i in drawn.len()..me.drawn.len() { app.scene.show(me.nodes[i], false) }
+    me.drawn = move drawn
+}
+
+fn phase(at: f64) -> f32 { (at - std.f64.floor(at)).to_f32() }
+
+fn eye_of(app: bloodbit.App) -> geo.Place { if app.scene.alive(app.scene.eye) { app.scene.world_position(app.scene.eye) } else { geo.Place.ZERO } }
+
+impl<G: Ground + std.Clone + std.Portable + std.Storable> bloodbit.Part for Tiles<G> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "tiles", fits: "0.1", asks: "height X Z, size" } }
+    fn before(mut me: Tiles<G>, mut app: bloodbit.App) { me.came.clear(); me.went.clear() }
+    fn after(mut me: Tiles<G>, mut app: bloodbit.App) { me.look_ahead(mut app, eye_of(app)) }
+
+    fn worked(mut me: Tiles<G>, mut app: bloodbit.App) {
+        let eye = eye_of(app)
+        me.take(mut app, eye)
+        me.stretch(eye, app.seconds)
+        if !me.whole && me.asked.is_empty() && me.stands(eye) { me.whole = !me.wanted(eye).any({ one => !me.has(one.1) }) }
+        me.lay(mut app, eye)
+    }
+
+    fn answer(mut me: Tiles<G>, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 1 && words[0] == "size" {
+            let there: u64 = 0
+            for one in me.slots { if one.tile.is_some() { there += 1 } }
+            let plants: u64 = 0
+            for one in me.grown { plants += one.pile.count() }
+            return .Some("$there of ${me.slots.len()} tiles in ${me.form.levels} levels, ${me.asked.len()} on their way, ${me.drawn.len()} squares in the picture, $plants plants, ${me.footings.len()} tiles as bodies, sight ${me.form.reach(me.form.levels - 1)} m")
+        }
+        if words.len() != 3 || words[0] != "height" { return .None }
+        let height = me.height(geo.place(std.num.parse_f64(words[1]) ?? return .None, 0.0, std.num.parse_f64(words[2]) ?? return .None)) ?? return .Some("no tile is there")
+        .Some("${std.f32.round(height * 10000.0) / 10000.0}")
+    }
+}
+
+/// The height of the ground at a place, from the finest tile that is there: exactly as a body meets it near the eye, and coarser far away.
+pub fn Tiles.height<G>(me: Tiles<G>, at: geo.Place) -> Option<f32> {
+    for level in 0..me.form.levels {
+        let tile = me.form.tile(level, at.x, at.z)
+        if !me.has(tile) { continue }
+        let corner = me.form.corner(tile)
+        return .Some(height_in(me.slots[slot_of(tile)].numbers, (at.x - corner.x) / me.form.step(level), (at.z - corner.z) / me.form.step(level)))
+    }
+    .None
+}
+
+/// The tiles of a level that came or went in the last turn, so that a game puts houses and people there or takes them away.
+pub fn Tiles.arrived<G>(me: Tiles<G>, level: u32) -> Vec<Tile> { [one for one in me.came if one.level == level] }
+pub fn Tiles.left<G>(me: Tiles<G>, level: u32) -> Vec<Tile> { [one for one in me.went if one.level == level] }
+
+/// Keeps the ground as a body so many metres round each of these places, and takes it away behind them. Call it in each turn, before the bodies move.
+/// It is false as long as a file for the ground below one of the places is not read: let nothing fall there until then.
+pub fn Tiles.carry<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, mut space: bump.Space, places: [geo.Place], radius: f32 = 24.0) -> bool {
+    let old: Vec<Footing> = []
+    for one in move std.mem.take(mut me.footings) {
+        let near = places.any({ at => me.form.near(one.tile, at, radius.to_f64() * 3.0) })
+        if near { old.push(move one) } else { space.remove(one.body); space.forget(one.shape) }
+    }
+    me.footings = move old
+    let ready = true
+    for at in places {
+        let first = me.form.tile(0, at.x - radius.to_f64(), at.z - radius.to_f64())
+        let last = me.form.tile(0, at.x + radius.to_f64(), at.z + radius.to_f64())
+        for z in first.z..last.z + 1 { for x in first.x..last.x + 1 {
+            let tile = Tile { level: 0, x, z }
+            if !me.form.has(tile) || me.footings.any({ one => one.tile == tile }) { continue }
+            let numbers = me.found(tile) ?? {
+                if !me.form.near(tile, at, 2.0) { me.ask(mut app, tile, true, false); continue }
+                let files = me.bytes_for(mut app, tile) ?? { ready = false; continue }
+                let shaping = Shaping { ground: me.ground.clone(), form: me.form, tile, files, bare: true }
+                while !shaping.over() { bloodbit.Job.work<Shaping<G>>(mut shaping) }
+                std.mem.take(mut shaping.made.numbers)
+            }
+            let shape = space.land(move numbers, TILE + 1, me.form.cell)
+            let half = (me.form.wide(0) * 0.5).to_f32()
+            me.footings.push(Footing { tile, shape, body: space.add(shape, me.form.corner(tile).add(geo.vec3(half, 0.0, half)), layer: me.layer, grip: 0.8) })
+        } }
+    }
+    me.bares.clear()
+    ready
+}
+
+/// The heights of a tile of level 0 that is there already.
+fn Tiles.found<G>(me: Tiles<G>, tile: Tile) -> Option<Vec<f32>> {
+    for one in me.bares { if one.0 == tile { return .Some(one.1.clone()) } }
+    if me.has(tile) { .Some(me.slots[slot_of(tile)].numbers.clone()) } else { .None }
+}
+
+fn Form.near(form: Form, tile: Tile, at: geo.Place, radius: f64) -> bool { form.far(at.with_y(form.low.to_f64()), tile) < radius }
+
+/// Takes the land out of the scene. `carry` with no places takes its bodies away before.
+pub fn Tiles.leave<G>(move me: Tiles<G>, mut scene: bloodbit.Scene) {
+    for node in me.nodes { scene.remove(node) }
+    scene.free_geometry(me.square)
+    scene.free_material(me.material)
+    for look in me.looks { scene.free_material(look) }
+    for texture in me.pictures { scene.free_texture(texture) }
+}

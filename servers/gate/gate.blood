@@ -6,6 +6,7 @@ const TURN: u64 = 1_000_000_000 / 60
 /// Who does not say who they are for so many turns has to go.
 const MOST_SILENT: u64 = 300
 /// So many connections more than players may wait for a place or say nothing.
+const MOST_BEHIND: u64 = 1024
 const SPARE: u64 = 64
 
 pub struct Plan {
@@ -20,11 +21,15 @@ pub struct Plan {
     /// So many players there are at least, with the computer as the missing ones.
     pub computers: u64 = 0
     pub most: u64 = 64
+    /// So many connections of one address at once. More players than one can sit behind an address, as in a school. 0 is for no limit.
+    pub from_one: u64 = 32
+    /// A proxy stands before this server and says in `X-Forwarded-For` who comes. Without a proxy each player could write there what they like, and with one all come from the same address when this is false.
+    pub proxy: bool = false
     /// Other sites whose pages may connect, such as `https://example.org`. The pages of this server always may.
     pub origins: Vec<str> = []
 }
 
-/// The plan with what the environment says: `GATE_ADDRESS=0.0.0.0`, `GATE_PORT`, `GATE_KEEPS`, `GATE_MOST`, and `GATE_ORIGINS` with a comma between two.
+/// The plan with what the environment says: `GATE_ADDRESS=0.0.0.0`, `GATE_PORT`, `GATE_KEEPS`, `GATE_MOST`, `GATE_FROM_ONE`, `GATE_PROXY=1`, and `GATE_ORIGINS` with a comma between two.
 pub fn plan(move first: Plan = Plan {}) -> Plan needs { std.sys.Env, bl.Log } fails { WrongPlan } {
     if std.sys.Env.var("GATE_ADDRESS") is .Some(text) {
         let parts = [std.num.parse_u64(part) ?? 256 for part in text.split(".")]
@@ -37,6 +42,8 @@ pub fn plan(move first: Plan = Plan {}) -> Plan needs { std.sys.Env, bl.Log } fa
         first.port = port.to_u16()
     }
     if std.sys.Env.var("GATE_MOST") is .Some(text) { first.most = std.num.parse_u64(text) ?? fail wrong("GATE_MOST", text) }
+    if std.sys.Env.var("GATE_FROM_ONE") is .Some(text) { first.from_one = std.num.parse_u64(text) ?? fail wrong("GATE_FROM_ONE", text) }
+    if std.sys.Env.var("GATE_PROXY") is .Some(text) { first.proxy = if text == "1" { true } else if text == "0" { false } else { fail wrong("GATE_PROXY", text) } }
     if std.sys.Env.var("GATE_KEEPS") is .Some(text) { first.keeps = text }
     if std.sys.Env.var("GATE_ORIGINS") is .Some(text) { first.origins = [origin.trim().clone() for origin in text.split(",")] }
     first
@@ -51,16 +58,46 @@ fn wrong(name: str, value: str) -> WrongPlan needs { bl.Log } { bl.Log.error("$n
 @derive(std.Show) pub struct WrongWorld { pub file: str, pub faults: Vec<str> }
 
 /// Serves the world until somebody ends the program with Ctrl+C or SIGTERM, and saves it then.
-pub fn serve<W: realm.World<V> + papers.Kept, V: papers.Kept>(move first: W, move plan: Plan) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
-    let text = ""
-    if plan.keeps != "" && std.sys.Fs.exists(plan.keeps)? {
-        text = std.sys.Fs.read_text(plan.keeps) catch { std.Malformed { .. } => "", other => fail other }
-        if text == "" { fail refused(plan.keeps, ["the file is empty or no text"]) }
-    }
-    let (world, faults) = realm.opened(move first, text)
+pub fn serve<W: realm.World<V> + papers.Kept, V: papers.Kept>(move first: W, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
+    let (world, faults) = realm.opened(move first, kept_in(plan.keeps)?)
     if !faults.is_empty() { fail refused(plan.keeps, faults) }
     world.computers = plan.computers
     world.most = plan.most
+    hold(mut world, plan)?
+}
+
+/// What the last server kept in this file. Empty without a file.
+fn kept_in(file: str) -> str needs { bl.Log, std.sys.Fs } fails { std.sys.IoError, WrongWorld } {
+    if file == "" || !std.sys.Fs.exists(file)? { return "" }
+    let text = std.sys.Fs.read_text(file) catch { std.Malformed { .. } => "", other => fail other }
+    if text == "" { fail refused(file, ["the file is empty or no text"]) }
+    text
+}
+
+fn hall_of(move rules: lobby.Rules, plan: Plan) -> lobby.Hall needs { bl.Log, std.sys.Fs } fails { std.sys.IoError, WrongWorld } {
+    let (hall, faults) = lobby.opened(move rules, kept_in(plan.keeps)?)
+    if !faults.is_empty() { fail refused(plan.keeps, faults) }
+    hall
+}
+
+/// Serves a hall with rooms for games of `peers`: players meet by a code, and the lines between them go through this server. `Plan.keeps` is a file for how well they play.
+pub fn serve_rooms(move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
+    rules.most = plan.most
+    rules.worlds = false
+    let relay = Relay { hall: hall_of(move rules, plan)? }
+    hold(mut relay, plan)?
+}
+
+/// Serves a hall with rooms that have a world of `realm` each. `first` makes the world of a new room, and it ends when nobody is in it any more, so no file keeps it. `Plan.keeps` is for what the hall knows of the players.
+pub fn serve_worlds<W: realm.World<V> + papers.Kept, V: papers.Kept>(first: fn() -> W, move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
+    rules.most = plan.most
+    rules.worlds = true
+    let worlds: Worlds<W, V> = Worlds { hall: hall_of(move rules, plan)?, first, computers: plan.computers }
+    hold(mut worlds, plan)?
+}
+
+/// The threads of the server, until somebody ends it.
+fn hold<H: Held>(mut held: H, plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let a = plan.address
@@ -69,14 +106,16 @@ pub fn serve<W: realm.World<V> + papers.Kept, V: papers.Kept>(move first: W, mov
     defer handle.release()
     let arrived = std.sync.Channel.new<Arrived>(SPARE)
     defer arrived.release()
+    let announced = std.sync.Channel.new<Announced>(SPARE)
+    defer announced.release()
     bl.Log.line("The world is on http://${a[0]}.${a[1]}.${a[2]}.${a[3]}:${handle.port()}")
     // A job cannot take the server from here, only out of a channel.
     let bound = std.sync.Channel.new<http.BoundServer>(1)
     defer bound.close_drain({ move left => http.BoundServer.close(move left) })
     match bound.send(move server) { .Ok(_) => {}, .Err(.Full { item }) => http.BoundServer.close(move item), .Err(.Closed { item }) => http.BoundServer.close(move item) }
     scope {
-        let listens = fork { listen(bound, arrived, plan.origins, handle) }
-        play(mut world, plan, arrived, signals, handle)
+        let listens = fork { listen(bound, arrived, announced, plan.origins, handle) }
+        play(mut held, plan, arrived, announced, signals, handle)
         handle.shutdown()
         let _ = std.tasks.Task.join_ok(move listens)
     }
@@ -89,9 +128,9 @@ fn refused(file: str, faults: Vec<str>) -> WrongWorld needs { bl.Log } {
 }
 
 /// The thread of HTTP.
-fn listen(bound: std.sync.Channel<http.BoundServer>, arrived: std.sync.Channel<Arrived>, origins: Vec<str>, handle: http.ServerHandle) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn listen(bound: std.sync.Channel<http.BoundServer>, arrived: std.sync.Channel<Arrived>, announced: std.sync.Channel<Announced>, origins: Vec<str>, handle: http.ServerHandle) needs { bl.Web, bl.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let server = bound.recv() ?? return
-    provide { bl.server.Adapter, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None, Door(arrived, origins) } {
+    provide { bl.server.Adapter, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None, Door(arrived, announced, origins) } {
         let ended: Option<()> = try http.BoundServer.run(move server)
         if ended is .None { bl.Log.error("The server cannot listen any more.") }
     }
@@ -99,34 +138,47 @@ fn listen(bound: std.sync.Channel<http.BoundServer>, arrived: std.sync.Channel<A
 }
 
 /// The world, turn after turn, until the server stops.
-fn play<W: realm.World<V> + papers.Kept, V: papers.Kept>(mut world: realm.Realm<W, V>, plan: Plan, arrived: std.sync.Channel<Arrived>, signals: std.sys.SignalWatcher, handle: http.ServerHandle) needs { bl.Log, std.sys.Net, std.sys.Clock, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } {
+fn play<H: Held>(mut held: H, plan: Plan, arrived: std.sync.Channel<Arrived>, announced: std.sync.Channel<Announced>, signals: std.sys.SignalWatcher, handle: http.ServerHandle) needs { bl.Log, Addresses, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } {
+    let limits = Limits { most: plan.from_one }
+    let behind: Vec<Announced> = []
     let callers: Vec<Caller> = []
     let next: u64 = 1
     let turns: u64 = 0
     let due = std.sys.Clock.now()
     while !handle.is_stopping() && !handle.is_done() && (std.sys.Signals.wait(signals, .Some(0)) ?? .None) is .None {
         while arrived.try_recv() is .Ok(new) {
-            let caller = Caller { socket: new.socket, wire: next, came: new.said, since: turns }
+            let from_ = if plan.proxy { address_of(mut behind, announced, new.conn) } else { Addresses.of(new.socket) }
+            let caller = Caller { socket: new.socket, wire: next, came: new.said, since: turns, from_: from_.clone() }
             next += 1
-            if callers.len() >= plan.most + SPARE { caller.say_goodbye(http.WS_CLOSE_GOING_AWAY) }
+            if !limits.let_in(from_) { caller.from_ = ""; caller.say_goodbye(http.WS_CLOSE_POLICY_VIOLATION) } else if callers.len() >= plan.most + SPARE { caller.say_goodbye(http.WS_CLOSE_GOING_AWAY) }
+            Held.meet<H>(mut held, caller.wire, from_)
             callers.push(move caller)
         }
         for caller in mut callers {
             caller.read()
+            caller.purse.fill(1)
             for _ in 0..MOST_LINES {
+                if caller.purse.bytes == 0 || !limits.may(caller.from_) { caller.flood += 2; break }
                 let line = caller.line() ?? break
                 caller.greeted = true
-                world.hear(caller.wire, line)
+                caller.purse.pay(line.len())
+                limits.pay(caller.from_, line.len())
+                Held.take_line<H>(mut held, caller.wire, move line)
             }
+            caller.flood -= std.num.min(caller.flood, 1)
+            if caller.flood > MOST_FLOOD { caller.say_goodbye(http.WS_CLOSE_POLICY_VIOLATION) }
             if !caller.greeted && turns > caller.since + MOST_SILENT { caller.say_goodbye(http.WS_CLOSE_POLICY_VIOLATION) }
-            if caller.over || caller.leaves { world.gone(caller.wire) }
+            if caller.over || caller.leaves { Held.lose<H>(mut held, caller.wire) }
         }
-        world.step()
+        limits.step()
+        if Held.wants_noise<H>(held) { Held.take_noise<H>(mut held, std.sys.Random.bytes(1024) ?? []) }
+        Held.go<H>(mut held)
+        if turns % 60 == 0 { Held.date<H>(mut held, (std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000).to_u64()) }
         turns += 1
-        for one in world.tell() { if callers.find_index({ caller => caller.wire == one.0 }) is .Some(i) { callers[i].tell(one.1) } }
-        for wire in world.ended() { if callers.find_index({ caller => caller.wire == wire }) is .Some(i) { callers[i].say_goodbye(http.WS_CLOSE_NORMAL) } }
-        part_ways(mut callers)
-        if plan.keeps != "" && turns % (std.num.max(plan.each, 1) * 60) == 0 { save(world, plan.keeps) }
+        for one in Held.lines<H>(mut held) { if caller_of(callers, one.0) is .Some(i) { callers[i].tell(one.1) } }
+        for wire in Held.over<H>(mut held) { if caller_of(callers, wire) is .Some(i) { callers[i].say_goodbye(http.WS_CLOSE_NORMAL) } }
+        part_ways(mut callers, mut limits)
+        if plan.keeps != "" && turns % (std.num.max(plan.each, 1) * 60) == 0 { save<H>(held, plan.keeps) }
         due += TURN
         let now = std.sys.Clock.now()
         // A computer that slept or is too slow does not play the lost turns.
@@ -134,22 +186,40 @@ fn play<W: realm.World<V> + papers.Kept, V: papers.Kept>(mut world: realm.Realm<
         if now < due { std.tasks.sleep(std.time.nanos(due - now)) ?? () }
     }
     for caller in mut callers { caller.say_goodbye(http.WS_CLOSE_GOING_AWAY); caller.write(); SOCKETS.close(caller.socket) }
-    if plan.keeps != "" { save(world, plan.keeps) }
+    if plan.keeps != "" { save<H>(held, plan.keeps) }
+}
+
+/// The address that the proxy said for this connection. All of whom it said nothing count as one.
+fn address_of(mut behind: Vec<Announced>, announced: std.sync.Channel<Announced>, conn: u64) -> str {
+    while announced.try_recv() is .Ok(one) { behind.push(one) }
+    let from_ = "unknown"
+    for one in behind { if one.conn == conn { from_ = one.from_.clone() } }
+    behind.retain({ one => one.conn != conn })
+    if behind.len() > MOST_BEHIND { behind.clear() }
+    from_
+}
+
+/// The callers stand in the order of their wires.
+fn caller_of(callers: [Caller], wire: u64) -> Option<u64> {
+    let (low, high) = (0u64, callers.len())
+    while low < high { let middle = (low + high) / 2; if callers[middle].wire < wire { low = middle + 1 } else { high = middle } }
+    if low < callers.len() && callers[low].wire == wire { .Some(low) } else { .None }
 }
 
 /// Writes what waits, and closes the sockets that are done.
-fn part_ways(mut callers: Vec<Caller>) needs { std.sys.Net } {
+fn part_ways(mut callers: Vec<Caller>, mut limits: Limits) needs { std.sys.Net } {
     let i: u64 = 0
     while i < callers.len() {
         callers[i].write()
         if callers[i].over || callers[i].leaves && callers[i].goes.len() == 0 {
             SOCKETS.close(callers[i].socket)
+            limits.let_out(callers[i].from_)
             let _ = callers.remove(i) ?? return
         } else { i += 1 }
     }
 }
 
 /// Writes the file beside the old one and then takes its place, so a crash leaves one of the two whole.
-fn save<W: realm.World<V> + papers.Kept, V: papers.Kept>(world: realm.Realm<W, V>, file: str) needs { bl.Log, std.sys.Fs } {
-    if (try std.sys.Fs.write_atomic(file, std.bytes.of_str(world.text()))) is .Err(e) { bl.Log.error("The world is not saved: $e") }
+fn save<H: Held>(held: H, file: str) needs { bl.Log, std.sys.Fs } {
+    if (try std.sys.Fs.write_atomic(file, std.bytes.of_str(Held.kept<H>(held)))) is .Err(e) { bl.Log.error("The world is not saved: $e") }
 }

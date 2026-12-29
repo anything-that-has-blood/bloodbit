@@ -1,0 +1,106 @@
+/// What the program of a server holds for its callers: one world for all, or a hall with rooms.
+namespace gate
+
+/// The callers are numbers, and the lines are text. Nothing here knows a socket.
+trait Held {
+    fn meet(mut me: Self, wire: u64, from_: str) {}
+    fn take_line(mut me: Self, wire: u64, move line: str)
+    fn lose(mut me: Self, wire: u64)
+    /// One turn of 1/60 s.
+    fn go(mut me: Self)
+    fn lines(mut me: Self) -> Vec<(u64, str)>
+    fn over(mut me: Self) -> Vec<u64>
+    /// Bytes that nobody can guess, when it wants some.
+    fn wants_noise(me: Self) -> bool { false }
+    fn take_noise(mut me: Self, noise: [u8]) {}
+    /// Seconds since 1970, once each second.
+    fn date(mut me: Self, seconds: u64) {}
+    /// What a file keeps for the next start. Empty for nothing.
+    fn kept(me: Self) -> str { "" }
+}
+
+impl<W: realm.World<V> + papers.Kept, V: papers.Kept> Held for realm.Realm<W, V> {
+    fn take_line(mut me: realm.Realm<W, V>, wire: u64, move line: str) { me.hear(wire, line) }
+    fn lose(mut me: realm.Realm<W, V>, wire: u64) { me.gone(wire) }
+    fn go(mut me: realm.Realm<W, V>) { me.step() }
+    fn lines(mut me: realm.Realm<W, V>) -> Vec<(u64, str)> { me.tell() }
+    fn over(mut me: realm.Realm<W, V>) -> Vec<u64> { me.ended() }
+    fn kept(me: realm.Realm<W, V>) -> str { me.text() }
+}
+
+/// Rooms in which the players send each other what they press.
+struct Relay { hall: lobby.Hall }
+
+impl Held for Relay {
+    fn meet(mut me: Relay, wire: u64, from_: str) { me.hall.meet(wire, from_) }
+    fn take_line(mut me: Relay, wire: u64, move line: str) { me.hall.hear(wire, line) }
+    fn lose(mut me: Relay, wire: u64) { me.hall.gone(wire) }
+    fn go(mut me: Relay) { me.hall.step() }
+    fn lines(mut me: Relay) -> Vec<(u64, str)> { me.hall.tell() }
+    fn over(mut me: Relay) -> Vec<u64> { me.hall.ended() }
+    fn date(mut me: Relay, seconds: u64) { me.hall.date(seconds) }
+    fn kept(me: Relay) -> str { me.hall.text() }
+    fn wants_noise(me: Relay) -> bool { me.hall.wants() }
+    fn take_noise(mut me: Relay, noise: [u8]) { me.hall.stock(noise) }
+}
+
+/// Rooms with a world each. A world begins with its room, and ends when nobody is in it any more.
+struct Worlds<W, V> { hall: lobby.Hall, first: fn() -> W, computers: u64 = 0, all: Vec<Place<W, V>> = [], came: Vec<(u64, str)> = [] }
+
+struct Place<W, V> { room: u64, world: realm.Realm<W, V> }
+
+fn new_world<W>(first: fn() -> W) -> W { first() }
+
+/// Lets the players into the worlds of their rooms and out of them.
+fn Worlds.follow<W: realm.World<V> + papers.Kept, V: papers.Kept>(mut me: Worlds<W, V>) {
+    for one in me.hall.moved() {
+        match one {
+            .In { room, wire, key } => {
+                let at = me.all.find_index({ one => one.room == room }) ?? {
+                    let (world, _): (realm.Realm<W, V>, Vec<str>) = realm.opened(new_world(me.first))
+                    world.computers = me.computers
+                    me.all.push(Place { room, world: move world })
+                    me.all.len() - 1
+                }
+                me.all[at].world.hear(wire, "realm hello $key")
+            }
+            .Out { room, wire } => if me.all.find_index({ one => one.room == room }) is .Some(at) { me.all[at].world.gone(wire) }
+        }
+    }
+}
+
+fn Worlds.obey<W: realm.World<V> + papers.Kept, V: papers.Kept>(mut me: Worlds<W, V>, wire: u64, line: str) { if line.starts_with("realm ") { me.press(wire, line) } else { me.hall.hear(wire, line); me.follow() } }
+
+/// What a player presses goes into the world of their room. Who they are the hall says, because the player could take the place of somebody else.
+fn Worlds.press<W: realm.World<V> + papers.Kept, V: papers.Kept>(mut me: Worlds<W, V>, wire: u64, line: str) {
+    let room = me.hall.room_of(wire) ?? 0
+    if room == 0 || !line.starts_with("realm hands ") { return }
+    for i in 0..me.all.len() { if me.all[i].room == room { me.all[i].world.hear(wire, line) } }
+}
+
+impl<W: realm.World<V> + papers.Kept, V: papers.Kept> Held for Worlds<W, V> {
+    fn meet(mut me: Worlds<W, V>, wire: u64, from_: str) { me.hall.meet(wire, from_) }
+    fn take_line(mut me: Worlds<W, V>, wire: u64, move line: str) { me.came.push((wire, line)) }
+    fn lose(mut me: Worlds<W, V>, wire: u64) { me.hall.gone(wire); me.follow() }
+    fn go(mut me: Worlds<W, V>) {
+        for (wire, line) in std.mem.take(mut me.came) { me.obey(wire, line) }
+        me.hall.step()
+        me.follow()
+        let i: u64 = 0
+        while i < me.all.len() { if me.hall.has(me.all[i].room) { me.all[i].world.step(); i += 1 } else { let _ = me.all.remove(i) ?? return } }
+    }
+    fn lines(mut me: Worlds<W, V>) -> Vec<(u64, str)> {
+        let lines = me.hall.tell()
+        for one in mut me.all { for line in one.world.tell() { lines.push(line.clone()) } }
+        lines
+    }
+    fn over(mut me: Worlds<W, V>) -> Vec<u64> {
+        let wires = me.hall.ended()
+        for one in mut me.all { for wire in one.world.ended() { wires.push(wire) } }
+        wires
+    }
+    fn date(mut me: Worlds<W, V>, seconds: u64) { me.hall.date(seconds) }
+    fn kept(me: Worlds<W, V>) -> str { me.hall.text() }
+    fn wants_noise(me: Worlds<W, V>) -> bool { me.hall.wants() }
+    fn take_noise(mut me: Worlds<W, V>, noise: [u8]) { me.hall.stock(noise) }
+}

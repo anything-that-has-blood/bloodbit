@@ -7,6 +7,7 @@
 #   tools\bloodbit.ps1 run cube         builds it and opens it
 #   tools\bloodbit.ps1 bit pack cube    makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
+#   tools\bloodbit.ps1 check 2/3        runs the tests of every third folder only, as tools/check.sh does
 #   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
 #   tools\bloodbit.ps1 bit web cube     makes the page of a game for browsers in dist\cube-web
 #   tools\bloodbit.ps1 bit add fox.glb  brings an asset into the game, `bit search fox` looks for one (see docs/assets.md)
@@ -154,11 +155,17 @@ try {
         "run" { Build-Program; if (-not $env:BLOODBIT_METER) { $env:BLOODBIT_METER = "1" }; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
         "bit" { Start-Bit @(@($Name) + $Steps | Where-Object { $_ -ne "" }); exit $LASTEXITCODE }
         "check" {
-            Start-Bit "api", "--check"; Stop-OnFailure "tools/bit api --check"
-            Start-Bit "sizes"; Stop-OnFailure "tools/bit sizes"
-            blood check; Stop-OnFailure "blood check"
-            blood lint; Stop-OnFailure "blood lint"
-            blood test --release; Stop-OnFailure "blood test"
+            [int]$part, [int]$parts = if ($Name) { $Name -split "/" } else { 1, 1 }
+            if ($part -eq 1) {
+                Start-Bit "api", "--check"; Stop-OnFailure "tools/bit api --check"
+                Start-Bit "sizes"; Stop-OnFailure "tools/bit sizes"
+                blood check; Stop-OnFailure "blood check"
+                blood lint; Stop-OnFailure "blood lint"
+            }
+            if ($parts -eq 1) { blood test --release; Stop-OnFailure "blood test"; break }
+            $folders = @(git grep -l -E "^test ." -- packages examples recipes servers checks | ForEach-Object { ($_ -split "/")[0..1] -join "/" } | Sort-Object -Unique)
+            $mine = @(for ($i = $part - 1; $i -lt $folders.Count; $i += $parts) { $folders[$i] })
+            blood test --release --all-reaching --slowest 15 @mine; Stop-OnFailure "blood test"
         }
     }
 } finally { Pop-Location }

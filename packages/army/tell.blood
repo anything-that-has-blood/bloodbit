@@ -1,0 +1,143 @@
+/// What an agent can ask of an army, in words: `tools/bit GAME "orders tell why 12"`.
+namespace army
+
+fn near(value: f32) -> str { let tenths = geo.round_whole(value * 10.0); "${if tenths < 0 { "-" } else { "" }}${tenths.abs() / 10}.${tenths.abs() % 10}" }
+fn spot_words(at: geo.Place) -> str { "${near(at.x.to_f32())} ${near(at.z.to_f32())}" }
+fn percent(part: u64, all: u64) -> str { "${part * 100 / std.num.max(all, 1)}%" }
+
+/// The unit whose entity has this number.
+pub fn Army.unit(me: Army, number: u32) -> Option<ecs.Entity> {
+    for part in me.units.parts { for id in part.ids { if id.index == number { return .Some(id) } } }
+    .None
+}
+
+const DEED_WORDS: [(str, Deed); 7] = [("move", Deed.Move), ("attack", Deed.Attack), ("guard", Deed.Guard), ("patrol", Deed.Patrol), ("follow", Deed.Follow), ("stop", Deed.Stop), ("form", Deed.Form)]
+const SHAPE_WORDS: [(str, Shape); 3] = [("line", Shape.Line), ("column", Shape.Column), ("wedge", Shape.Wedge)]
+
+pub fn Deed.word(deed: Deed) -> str { for (word, one) in DEED_WORDS { if one == deed { return word.clone() } }; "" }
+pub fn Shape.word(shape: Shape) -> str { for (word, one) in SHAPE_WORDS { if one == shape { return word.clone() } }; "" }
+
+fn Order.words(order: Order) -> str {
+    match order.deed {
+        .Stop | .Form => "nothing"
+        _ => if order.whom != ecs.Entity.NONE { "${order.deed.word()} unit ${order.whom.index}" } else { "${order.deed.word()} ${spot_words(order.to)}" }
+    }
+}
+
+/// Why a unit does what it does, and above all why it stands still.
+pub fn Army.why(me: Army, id: ecs.Entity) -> str {
+    let unit = Unit.get(me.units, id) ?? return "it is not there any more"
+    let band = me.field.bands[unit.band.to_u64()]
+    let kind = me.field.kinds[unit.kind.to_u64()]
+    let order = if band.row.get_cloned(0) is .Some(order) { "the order is ${order.words()}" } else { "its band has no order and guards the place" }
+    let foe = if Unit.get(me.units, unit.foe) is .Some(foe) { "unit ${unit.foe.index}, ${near(foe.at.distance_to(unit.at))} m away" } else { "nobody" }
+    let words = match unit.doing {
+        .Stands => "it stands at its place in the ${band.shape.word()}: $order"
+        .Marches => "it goes to its place in the ${band.shape.word()}, ${near(std.f32.abs(band.front - unit.along))} m behind the first row: $order"
+        .Waits => "it waits, because it is ahead of its place, and the band is ${near(band.late)} m late as a mean: $order"
+        .Returns => "it goes a way of its own round a wall, back to its band: $order"
+        .Chases => "it goes for $foe, and its reach is ${near(kind.reach)} m: $order"
+        .Fights => "it fights $foe, and the next blow comes in ${near(unit.rest)} s"
+        .Lost => "no way leads from ${spot_words(unit.at)} to its place: $order"
+    }
+    if unit.stuck > 1.0 { words.push(". It came no further for ${near(unit.stuck)} s, because others or a wall are in its way") }
+    if unit.foe == ecs.Entity.NONE && !band.hunts() { words.push(". This order lets it fight nobody on the way") }
+    words
+}
+
+fn Army.tell_side(me: Army, side: u32) -> str {
+    let (count, sees, knows, foes) = (0u64, 0u64, 0u64, 0u64)
+    let sight = me.field.sights[side.to_u64()]
+    let does: Vec<u64> = Vec.filled(7, 0u64)
+    for part in me.units.parts {
+        for i in 0..part.ids.len() {
+            if part.side[i] == side { count += 1; does[part.doing[i].number()] += 1 } else if sight.sees(me.field.ground.square(part.at[i])) { foes += 1 }
+        }
+    }
+    for one in sight.counts { if one > 0 { sees += 1 } }
+    for one in sight.known { knows += one.to_u64() }
+    let words = "side $side: $count units, and it sees $foes enemies. It sees ${percent(sees, sight.counts.len())} of the land and knows ${percent(knows, sight.counts.len())}.\n"
+    for i in 0..7 { if does[i] > 0 { words.push("  ${does[i]} ${DOINGS[i].0}\n") } }
+    for i in 0..me.field.bands.len() { if me.field.bands[i].side == side && me.field.bands[i].members.len() > 0 { words.push("  ${me.tell_band(i)}\n") } }
+    words
+}
+
+const DOINGS: [(str, Doing); 7] = [("stand", Doing.Stands), ("march", Doing.Marches), ("wait", Doing.Waits), ("come back", Doing.Returns), ("chase", Doing.Chases), ("fight", Doing.Fights), ("find no way", Doing.Lost)]
+fn Doing.number(doing: Doing) -> u64 { for i in 0..DOINGS.len() { if DOINGS[i].1 == doing { return i } }; 0 }
+
+fn Army.tell_band(me: Army, number: u64) -> str {
+    let band = me.field.bands[number]
+    if band.members.is_empty() { return "band $number is empty" }
+    let words = "band $number of side ${band.side}: ${band.members.len()} units as a ${band.shape.word()}, first row at ${spot_words(band.trail.spot(band.front).at)}"
+    if band.ends { words.push(", at its goal") } else { words.push(", ${near(band.trail.long() - band.front)} m to go") }
+    words.push(", ${near(band.late)} m late, ${band.fights} fight. Orders:")
+    if band.row.is_empty() { words.push(" none, it guards the place") }
+    for order in band.row { words.push(" ${order.words()};") }
+    if band.fights * 5 > band.members.len() { words.push(" The first row waits for those who fight.") } else if band.late > 4.4 { words.push(" The first row waits for those who are late.") }
+    words
+}
+
+fn Army.tell_sees(me: Army, id: ecs.Entity) -> str {
+    let unit = Unit.get(me.units, id) ?? return "it is not there any more"
+    if unit.square == NOWHERE { return "it stands beside the ground of the army, so it sees nothing" }
+    let range = me.field.ground.range(me.field.kinds[unit.kind.to_u64()].sight)
+    let view = me.field.ground.look(unit.square.to_i32(), range)
+    let squares: u64 = 0
+    for row in view.rows { squares += std.u64.popcount(row) }
+    let across = me.field.ground.across
+    let foes: Vec<str> = []
+    for part in me.units.parts {
+        for i in 0..part.ids.len() {
+            if part.side[i] == unit.side || part.square[i] == NOWHERE { continue }
+            let (one, two) = (unit.square.to_i32(), part.square[i].to_i32())
+            if view.sees(two % across - one % across, two / across - one / across) { foes.push("${part.ids[i].index}") }
+        }
+    }
+    let cell = me.field.ground.cell
+    "it sees ${near(squares.to_f32() * cell * cell)} square metres up to ${near(range.to_f32() * cell)} m, and ${foes.len()} enemies${if foes.is_empty() { "" } else { ": ${std.text.join(foes, " ")}" }}"
+}
+
+/// `side 0`, `band 2`, `unit 12`, `why 12`, `sees 12`, `sight 10 -20`.
+pub fn Army.tell(me: Army, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .Some("side N, band N, unit N, why N, sees N, sight X Z") }
+    if words.len() < 2 { return .None }
+    let number = std.num.parse_u32(words[1]) ?? 0
+    match words[0] {
+        "side" => if number.to_u64() < me.field.sights.len() { .Some(me.tell_side(number)) } else { .Some("there are ${me.field.sights.len()} sides, from 0") }
+        "band" => if number.to_u64() < me.field.bands.len() { .Some(me.tell_band(number.to_u64())) } else { .Some("there are ${me.field.bands.len()} bands, from 0") }
+        "sight" => {
+            if words.len() < 3 { return .None }
+            let at = geo.place(std.num.parse_f64(words[1]) ?? { return .None }, 0.0, std.num.parse_f64(words[2]) ?? { return .None })
+            let all = ""
+            for side in 0..me.field.sights.len() { all.push("side $side ${if me.sees(side.to_u32(), at) { "sees it now" } else if me.knows(side.to_u32(), at) { "saw it before" } else { "never saw it" }}. ") }
+            .Some(all)
+        }
+        "unit" | "why" | "sees" => {
+            let id = me.unit(number) ?? return .Some("no unit has the number $number")
+            if words[0] == "why" { return .Some(me.why(id)) }
+            if words[0] == "sees" { return .Some(me.tell_sees(id)) }
+            let unit = Unit.get(me.units, id) ?? return .None
+            .Some("unit $number: ${me.field.kinds[unit.kind.to_u64()].name} of side ${unit.side} in band ${unit.band} at ${spot_words(unit.at)}, health ${near(unit.health)}, ${near(unit.way.length())} m/s. ${me.why(id)}")
+        }
+        _ => .None
+    }
+}
+
+/// `band 0 move 10 -20`, and behind it `later` or a formation: `band 0 patrol 5 5 wedge`. `band 0 attack unit 12` and `band 0 follow unit 12` name somebody by the number of the entity.
+fn command_of(words: [str]) -> Option<Command> {
+    if words.len() < 3 || words[0] != "band" { return .None }
+    let band = std.num.parse_u32(words[1]) ?? { return .None }
+    let deed = [one for (word, one) in DEED_WORDS if word == words[2]].get_cloned(0) ?? { return .None }
+    let command = Command { who: [], band: .Some(band), order: Order { deed } }
+    let next: u64 = 3
+    if deed != .Stop && deed != .Form {
+        if words.len() < 5 { return .None }
+        if words[3] == "unit" { command.order.whom = ecs.Entity { index: std.num.parse_u32(words[4]) ?? { return .None }, age: 0 } } else { command.order.to = geo.place(std.num.parse_f64(words[3]) ?? { return .None }, 0.0, std.num.parse_f64(words[4]) ?? { return .None }) }
+        next = 5
+    }
+    for word in words[next..words.len()] {
+        if word == "later" { command.later = true; continue }
+        command.shape = .Some([one for (name, one) in SHAPE_WORDS if name == word].get_cloned(0) ?? { return .None })
+    }
+    .Some(command)
+}

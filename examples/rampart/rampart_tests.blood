@@ -1,0 +1,195 @@
+namespace rampart
+
+fn started() -> bloodbit.Trial<Rampart> needs { std.sys.Host, std.tasks.Tasks } {
+    let trial = bloodbit.trial<Rampart>()
+    trial.wait(0.3)
+    trial
+}
+
+/// Where a place of the land is on the window, in points.
+fn point(trial: bloodbit.Trial<Rampart>, x: f32, z: f32, up: f32 = 0.0) -> (f32, f32) {
+    let seen = trial.app.scene.seen(geo.place(x.to_f64(), (height(x, z) + up).to_f64(), z.to_f64()), trial.app.aspect())
+    let size = trial.app.menu.ui.screen.size
+    (seen.x * size.x, seen.y * size.y)
+}
+
+fn seen(trial: bloodbit.Trial<Rampart>) -> army.Shown { trial.game.war.look { one => one.show(BLUE) } ?? two_sides().show(BLUE) }
+fn orders_of(trial: bloodbit.Trial<Rampart>) -> Vec<army.Order> {
+    let all: Vec<army.Order> = []
+    for way in seen(trial).ways { for order in way.row { all.push(order) } }
+    all
+}
+
+fn send(mut trial: bloodbit.Trial<Rampart>, a: (f32, f32), b: (f32, f32)) needs { engine.Os } {
+    let right = window.Held { buttons: 2 }
+    trial.turn([.Motion { x: a.0, y: a.1, across: 0.0, down: 0.0, held: window.Held {} }, .Button { button: 2, pressed: true, twice: false, x: a.0, y: a.1, held: right }])
+    trial.turn([.Motion { x: b.0, y: b.1, across: b.0 - a.0, down: b.1 - a.1, held: right }])
+    trial.turn([.Button { button: 2, pressed: false, twice: false, x: b.0, y: b.1, held: window.Held {} }])
+    trial.wait(0.3)
+}
+
+test "a mouse takes one, all of a kind, a frame and a group, and sends them with a row of orders" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        let bow = [unit for unit in seen(trial).units if unit.kind == 1][0]
+        let at = point(trial, bow.at.x.to_f32(), bow.at.z.to_f32(), 1.0)
+        trial.click(at.0, at.1)
+        assert trial.game.choice.picked == [bow.id]
+        trial.click(at.0, at.1)
+        assert trial.game.choice.picked.len() == 60
+        trial.hold_all([.Control, .One], 0.05)
+        let (low, high) = (point(trial, -34.0, 34.0), point(trial, 34.0, 46.0))
+        trial.drag([low, high])
+        let swords = trial.game.choice.picked.len()
+        assert swords > 100 && swords <= 140
+        trial.press(.One)
+        assert trial.game.choice.picked.len() == 60
+        let goal = point(trial, 8.0, 12.0)
+        trial.press(.R)
+        send(mut trial, goal, goal)
+        let near = orders_of(trial)
+        assert near.len() == 1 && near[0].deed == .Attack && near[0].to.distance_to(on(8.0, 12.0)) < 1.5
+        trial.down(.Shift)
+        send(mut trial, point(trial, -20.0, 20.0), point(trial, -12.0, 20.0))
+        trial.up(.Shift)
+        let row = orders_of(trial)
+        assert row.len() == 2 && row[1].deed == .Move && row[1].looks.length() > 0.9
+        trial.press(.X)
+        trial.wait(0.3)
+        assert orders_of(trial).is_empty()
+        trial.press(.C)
+        assert trial.game.choice.picked.len() == 200
+    }
+}
+
+test "a gamepad alone takes a circle of units, sends them and changes the formation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        trial.turn([.Seat { seat: 0, here: true }, .Stick { seat: 0, axis: 3, value: 0.6 }])
+        for _ in 0..200 { if trial.game.choice.at is .Some(at) && at.z > 40.0 { break }; trial.turn([]) }
+        trial.turn([.Stick { seat: 0, axis: 3, value: 0.0 }, .Pad { seat: 0, button: 0, pressed: true }])
+        trial.wait(1.2)
+        trial.turn([.Pad { seat: 0, button: 0, pressed: false }])
+        let count = trial.game.choice.picked.len()
+        assert count > 20 && count < 200
+        trial.turn([.Stick { seat: 0, axis: 3, value: -0.6 }])
+        for _ in 0..200 { if trial.game.choice.at is .Some(at) && at.z < 15.0 { break }; trial.turn([]) }
+        trial.turn([.Stick { seat: 0, axis: 3, value: 0.0 }])
+        trial.turn([.Pad { seat: 0, button: 1, pressed: true }])
+        trial.turn([.Pad { seat: 0, button: 1, pressed: false }])
+        trial.wait(0.3)
+        let sent = orders_of(trial)
+        assert sent.len() == 1 && sent[0].to.z < 20.0
+        trial.turn([.Pad { seat: 0, button: 3, pressed: true }])
+        trial.turn([.Pad { seat: 0, button: 3, pressed: false }])
+        assert trial.game.choice.shape == .Column
+    }
+}
+
+test "a finger draws a frame and taps where they go" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        trial.fingers()
+        trial.wait(0.1)
+        trial.drag([point(trial, -34.0, 34.0), point(trial, 34.0, 46.0)])
+        let count = trial.game.choice.picked.len()
+        assert count > 100
+        let goal = point(trial, 0.0, 14.0)
+        trial.click(goal.0, goal.1)
+        trial.wait(0.3)
+        assert orders_of(trial).len() == 1 && trial.game.choice.picked.len() == count
+    }
+}
+
+test "the fog hides the red ones until somebody is behind the wall" {
+    let war = two_sides()
+    for _ in 0..200 { war.step(EACH) }
+    let before = war.show(BLUE)
+    assert before.units.len() == 200
+    war.give(army.Command { who: [], band: .Some(0), order: army.Order { deed: .Attack, to: on(0.0, -30.0) } })
+    for _ in 0..600 { war.step(EACH) }
+    assert war.show(BLUE).units.any({ (one: army.Look) -> bool => one.side == RED })
+}
+
+test "each case begins, and its units move" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (name, _) in CASES {
+            let trial = bloodbit.trial<Cases>()
+            trial.app.go_to(name)
+            trial.wait(2.0)
+            let play = trial.game.play ?? { assert false; return }
+            assert play.war.steps() > 20 && play.war.look { one => one.show(BLUE).units.any({ (unit: army.Look) -> bool => unit.went.length() > 0.0 }) } == .Some(true)
+        }
+    }
+}
+
+/// The numbers of the buttons of a gamepad, as the system gives them.
+const LEFT_SHOULDER: u32 = 9
+const RIGHT_SHOULDER: u32 = 10
+const UP: u32 = 11
+const RIGHT: u32 = 14
+
+fn pad(mut trial: bloodbit.Trial<Rampart>, button: u32) needs { engine.Os } {
+    trial.turn([.Pad { seat: 0, button, pressed: true }])
+    trial.turn([.Pad { seat: 0, button, pressed: false }])
+}
+
+test "the cross of a gamepad keeps groups and takes the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        trial.turn([.Seat { seat: 0, here: true }])
+        let bows = [unit.id for unit in seen(trial).units if unit.kind == BOW]
+        trial.game.choice.picked = bows.clone()
+        pad(mut trial, UP)
+        pad(mut trial, LEFT_SHOULDER)
+        assert trial.game.choice.picked.len() == 200
+        pad(mut trial, UP)
+        pad(mut trial, RIGHT)
+        assert trial.game.choice.picked == bows
+        pad(mut trial, RIGHT)
+        assert trial.game.choice.picked.len() == 200
+    }
+}
+
+test "a finger puts an order behind another one while the button for it is down" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        trial.fingers()
+        trial.press(.C)
+        for (x, z, later) in [(0.0f32, 14.0f32, false), (-12.0, 18.0, true)] {
+            if later { trial.turn([.Pad { seat: 0, button: RIGHT_SHOULDER, pressed: true }]) }
+            let goal = point(trial, x, z)
+            trial.click(goal.0, goal.1)
+            trial.wait(0.2)
+        }
+        assert orders_of(trial).len() == 2
+    }
+}
+
+test "the right button on an enemy is an attack, and on somebody of the own side it follows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = started()
+        let all = new_army()
+        let _ = all.muster(BLUE, 0, 20, on(0.0, 34.0), geo.vec2(0.0, -1.0))
+        let _ = all.muster(BLUE, 1, 20, on(0.0, 42.0), geo.vec2(0.0, -1.0))
+        let _ = all.muster(RED, 0, 20, on(0.0, 6.0), geo.vec2(0.0, 1.0))
+        trial.game.war = orders.Simulation.new<army.Army, army.Command, army.Shown>(move all, EACH)
+        trial.wait(0.3)
+        let units = seen(trial).units.clone()
+        let foe = [unit for unit in units if unit.side == RED][0]
+        trial.press(.C)
+        let at = point(trial, foe.at.x.to_f32(), foe.at.z.to_f32(), 1.0)
+        send(mut trial, at, at)
+        let attack = orders_of(trial)
+        assert attack.len() == 1 && attack[0].deed == .Attack && [unit for unit in units if unit.id == attack[0].whom && unit.side == RED].len() == 1
+        trial.press(.X)
+        trial.wait(0.2)
+        let units = seen(trial).units.clone()
+        trial.game.choice.picked = [unit.id for unit in units if unit.kind == BOW]
+        let friend = [unit for unit in units if unit.side == BLUE && unit.kind == 0][0]
+        let at = point(trial, friend.at.x.to_f32(), friend.at.z.to_f32(), 1.0)
+        send(mut trial, at, at)
+        let follow = [order for order in orders_of(trial) if order.deed == .Follow]
+        assert follow.len() == 1 && [unit for unit in units if unit.id == follow[0].whom && unit.side == BLUE].len() == 1
+    }
+}

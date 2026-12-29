@@ -1,0 +1,118 @@
+/// Strangers who look for each other: first those from the same part of the world who play as well, then others.
+namespace lobby
+
+/// How far two skills may be apart at first, and how much more with each second that somebody waits.
+const NEAR_SKILL: f32 = 100.0
+const EACH_SECOND: f32 = 15.0
+/// After so long somebody from another part of the world will do.
+const FAR: u64 = 20 * SECOND
+/// Who leaves so soon in a round loses nothing.
+const EARLY_END: u64 = 20 * SECOND
+/// So many choose in one second.
+const MOST_CHOOSERS: u64 = 256
+/// What a player says at the end of a round when nobody won.
+const DRAW: u64 = 99
+
+struct Look { game: str, seats: u64, area: str, since: u64, skill: f32 }
+
+/// A part of the world is a small word, such as `europe`.
+fn good_area(text: str) -> bool { text.len() <= 16 && std.bytes.of_str(text).all({ letter => letter >= 'a' && letter <= 'z' }) }
+
+fn Hall.look(mut hall: Hall, at: u64, game: str, seats: u64, area: str) {
+    let wire = hall.people[at].wire
+    if !good_game(game, hall.rules.games) { hall.say(wire, "no game"); return }
+    if seats < 2 || seats > hall.most_seats() || !good_area(area) { return }
+    hall.leave(at)
+    if hall.rules.worlds { hall.look_in(at, game, seats, area); return }
+    let skill = hall.skill_of(hall.people[at].who, game).value
+    hall.people[at].looks = .Some(Look { game: game.clone(), seats, area: area.clone(), since: hall.turn, skill })
+    hall.say(wire, "looks")
+}
+
+/// Worlds that are open for strangers take them at once: the fullest one of the same part of the world, or of another, or a new one.
+fn Hall.look_in(mut hall: Hall, at: u64, game: str, seats: u64, area: str) {
+    let best: u64 = 0
+    let points: u64 = 0
+    for room in hall.rooms {
+        let here = hall.those_in(room.number).len()
+        if !room.strangers || room.game != game || here >= room.seats { continue }
+        let worth = 1 + here + if room.area == area { MOST_SEATS } else { 0 }
+        if worth > points { best = room.number; points = worth }
+    }
+    if best == 0 { best = hall.new_room(at, game, seats, true) ?? return; let last = hall.rooms.len() - 1; hall.rooms[last].area = area.clone() }
+    hall.take_in(at, best)
+}
+
+fn fits(one: Look, other: Look, turn: u64) -> bool {
+    let waited = turn - std.num.min(one.since, other.since)
+    if one.game != other.game || one.seats != other.seats { return false }
+    if one.area != other.area && one.area != "" && other.area != "" && waited < FAR { return false }
+    std.f32.abs(one.skill - other.skill) <= NEAR_SKILL + EACH_SECOND * (waited / SECOND).to_f32()
+}
+
+/// Brings those together who fit. Who waits longest chooses first, and gets whose skill is nearest.
+fn Hall.pair(mut hall: Hall) {
+    let waiting: Vec<(u64, u64)> = []
+    for i in 0..hall.people.len() { if hall.people[i].looks is .Some(look) { waiting.push((look.since, i)) } }
+    waiting.sort()
+    let all = [one.1 for one in waiting]
+    let looks: Vec<Look> = []
+    for i in all { if hall.people[i].looks is .Some(look) { looks.push(look.clone()) } }
+    let taken = [false for _ in all]
+    for first in 0..std.num.min(all.len(), MOST_CHOOSERS) {
+        if taken[first] { continue }
+        let group: Vec<u64> = [first]
+        while group.len() < looks[first].seats {
+            let best: Option<u64> = .None
+            let least: f32 = 1.0e9
+            for i in first + 1..all.len() {
+                let apart = std.f32.abs(looks[i].skill - looks[first].skill)
+                if !taken[i] && apart < least && !group.contains(i) && group.all({ one => fits(looks[one], looks[i], hall.turn) }) { best = .Some(i); least = apart }
+            }
+            let one = best ?? break
+            group.push(one)
+        }
+        if group.len() < looks[first].seats { continue }
+        let number = hall.new_room(all[first], looks[first].game, looks[first].seats, true) ?? return
+        for i in group { taken[i] = true; hall.take_in(all[i], number) }
+    }
+}
+
+/// What a player says about the end of a round. It counts when all in the room say the same, and only between strangers: friends could give each other wins.
+fn Hall.hear_end(mut hall: Hall, at: u64, winner: u64) {
+    let number = hall.people[at].room
+    let room = hall.rooms.find_index({ room => room.number == number }) ?? return
+    if !hall.rooms[room].strangers || !hall.rooms[room].begun || hall.turn < hall.rooms[room].round + EARLY_END { return }
+    if winner != DRAW && winner >= hall.rooms[room].seats { return }
+    hall.people[at].ends = .Some(winner)
+    let all = hall.those_in(number)
+    if !all.all({ i => hall.people[i].ends == .Some(winner) }) { return }
+    hall.rooms[room].round = hall.turn
+    for i in all { hall.people[i].ends = .None }
+    if winner == DRAW { hall.count_round(all, all[0], 0.5) } else { for i in all { if hall.people[i].seat == winner { hall.count_round(all, i, 1.0) } } }
+}
+
+/// Counts a round of one player against each of the others.
+fn Hall.count_round(mut hall: Hall, all: [u64], one: u64, part: f32) {
+    let game = hall.game_of(hall.people[one].room)
+    let old = [hall.skill_of(hall.people[i].who, game) for i in all]
+    let first = all.find_index({ i => i == one }) ?? return
+    let share = 1.0 / (std.num.max(all.len(), 2) - 1).to_f32()
+    let sum: f32 = 0.0
+    for k in 0..all.len() {
+        if k == first { continue }
+        sum += gain(old[first], old[k], part) * share
+        hall.set_skill(hall.people[all[k]].who, Skill { game: old[k].game.clone(), value: old[k].value + gain(old[k], old[first], 1.0 - part) * share, rounds: old[k].rounds + 1 })
+    }
+    hall.set_skill(hall.people[one].who, Skill { game: old[first].game.clone(), value: old[first].value + sum, rounds: old[first].rounds + 1 })
+}
+
+fn Hall.game_of(hall: Hall, number: u64) -> str { for room in hall.rooms { if room.number == number { return room.game.clone() } }; "" }
+
+/// Who goes in the middle of a round among strangers has lost it.
+fn Hall.count_flight(mut hall: Hall, at: u64) {
+    let number = hall.people[at].room
+    let room = hall.rooms.find_index({ room => room.number == number }) ?? return
+    if !hall.rooms[room].strangers || !hall.rooms[room].begun || hall.turn < hall.rooms[room].round + EARLY_END { return }
+    hall.count_round(hall.those_in(number), at, 0.0)
+}
