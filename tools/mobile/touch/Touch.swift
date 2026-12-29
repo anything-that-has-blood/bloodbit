@@ -149,6 +149,9 @@ final class Touch: XCTestCase {
         let reminder = system.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The chest is full'")).firstMatch
         XCTAssertTrue(reminder.waitForExistence(timeout: 30), "no reminder comes")
         try keep("pocket-4-reminded", away: true)
+        // It is found before it has slid into the picture.
+        usleep(1_500_000)
+        if reminder.exists { try keep("pocket-4-reminded", away: true) }
         game.activate()
         sleep(20)
         for _ in 0..<10 { tapBelow(126) }
