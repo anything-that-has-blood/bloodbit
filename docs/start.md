@@ -20,7 +20,7 @@ Your own game, with bloodbit as a Git submodule. A third word such as `shooter` 
 
 ```sh
 sh tools/new.sh ../my-game
-cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
+cd ../my-game && sh run.sh   # the first time it also gets the libraries
 ```
 
 On Windows: `tools\bloodbit.ps1 new ..\my-game`, then in its folder `bloodbit\tools\bloodbit.ps1 setup` and `bloodbit\tools\bloodbit.ps1 run game`.

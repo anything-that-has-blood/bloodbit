@@ -17,6 +17,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
   The new package `trails` ([trails.md](trails.md)) does all of it for a game: tiles from files or from other threads for people, dogs and carts, and a wall that falls makes only its own tile again. `tools/bit trails GAME` writes the files. **[pilgrim](../examples/pilgrim/pilgrim.blood)** is a country of 4 km with 300 travellers, carts, a bridge that breaks and a ferry.
 - **Links between floors**: `map.set_links` with doors, ladders, lifts and jumps, each with a price and with what a walker must be able to do. `map.shut` closes one ([ways.md](ways.md#links-doors-ladders-lifts-jumps-crossings)).
   `net.crossings` of the package `roads` has places where people cross a road, and `net.may_walk` says when the cars have red ([roads.md](roads.md#people-who-cross)).
+- **A new game starts with one command**: `sh run.sh` or `make` gets the engine, Blood and the libraries when they are missing, and `make check` runs the tests and the linter. An older game can take `setup.sh`, `run.sh` and `Makefile` from `template`.
 - **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **An empty check box** has a line round it, so that a player sees it on a dark menu too.

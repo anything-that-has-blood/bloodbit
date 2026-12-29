@@ -73,7 +73,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
 - `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
   with it, `tools/bit together remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
-- `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston` or `xvfb`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - `sh tools/hidden.sh sh tools/wine.sh [NAMES]`: plays the Windows program of the CI with Wine and compares its pictures, see [platforms.md](platforms.md#windows-programs-with-wine). Run it after a change that touches Windows.
 - `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
