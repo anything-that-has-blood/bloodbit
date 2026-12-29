@@ -104,7 +104,7 @@ tools/bit serve dist/packs port 8123 slow 100 lost 10     # a true server here: 
 BLOODBIT_BUNDLE=http://127.0.0.1:8123 tools/bit convoy wait 5 look report     # or tools/run.sh convoy
 ```
 
-The step `net` holds back the models, pictures and clips that the game asks for from then on, also those of loose files, always in the same way, and a tape has it. It does not hold back sounds. `BLOODBIT_NET=slow` before the command does the same from the first turn. `report` tells what came from where and what came too late, and `app.traffic()` gives it to the code of a game:
+The step `net` holds back the models, pictures, clips and sounds that the game asks for from then on, also those of loose files, always in the same way, and a tape has it. `BLOODBIT_NET=slow` before the command does the same from the first turn. `report` tells what came from where and what came too late, and `app.traffic()` gives it to the code of a game:
 
 ```
 network    0 KB from the server, 82.9 MB from the store, 0 KB from the packs of the game; 54 answers were lost
@@ -115,7 +115,7 @@ late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/co
 
 ### Which systems
 
-- **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. Only Linux was tried.
+- **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. The tests with a true server run on Linux and Windows in the CI.
 - **A page of the web** always gets its parts from its own server and has the store of the browser, with the limit of the browser. It needs no `packs`, and `app.download` works there too.
 - **Phones** have no `curl`, so `packs` does nothing there yet: such a game has its files with it.
 
