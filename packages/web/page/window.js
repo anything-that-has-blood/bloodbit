@@ -43,6 +43,8 @@ const GEAR = 14;
 const AXIS = 15;
 const KNOB = 16;
 const PEN = 19;
+/// A fifth of a second: the parts of a browser have 128 numbers.
+const MOST_PARTS_HEARD = 68;
 /// The state of a pen, as in `packages/window/sdl.c`: it touches, it erases, its button is down, it is here.
 const PEN_STATES = [[1, 1], [32, 2], [2, 4]];
 const PEN_HERE = 8;
@@ -196,6 +198,32 @@ function gearWatcher(waiting) {
     };
 }
 
+/// The microphone, as `window_listen` in `packages/window/sdl.c` has it. The browser asks the player.
+function openEar(rate) {
+    const parts = [];
+    let sound = null;
+    let stream = null;
+    let closed = false;
+    const collect = "registerProcessor('ear', class extends AudioWorkletProcessor { process([one]) { if (one[0]) this.port.postMessage(one[0].slice()); return true; } });";
+    navigator.mediaDevices?.getUserMedia({ audio: true }).then(async (given) => {
+        stream = given;
+        sound = new AudioContext({ sampleRate: rate });
+        const address = URL.createObjectURL(new Blob([collect], { type: "text/javascript" }));
+        await sound.audioWorklet.addModule(address);
+        URL.revokeObjectURL(address);
+        const ear = new AudioWorkletNode(sound, "ear", { numberOfOutputs: 0 });
+        ear.port.onmessage = ({ data }) => { parts.push(data); if (parts.length > MOST_PARTS_HEARD) parts.shift(); };
+        sound.createMediaStreamSource(stream).connect(ear);
+        if (closed) end();
+    }).catch(() => {});
+    const end = () => {
+        closed = true;
+        for (const track of stream?.getTracks() ?? []) track.stop();
+        sound?.close().catch(() => {});
+    };
+    return { parts, end };
+}
+
 /// The stick among the numbers of the buttons, as in `packages/bloodbit/glass.blood`.
 const STICK_PIECE = 99;
 
@@ -316,6 +344,7 @@ export function windowCalls({ memory, canvas }) {
     const watchPads = padWatcher(waiting);
     const phone = phoneWatcher(waiting);
     const gear = gearWatcher(waiting);
+    let ear = null;
     const layGlass = makeGlass(waiting, canvas);
     let watched = false;
     let typed = "";
@@ -552,6 +581,20 @@ export function windowCalls({ memory, canvas }) {
         window_gear: (yes) => gear.want(yes),
         window_force() {},
         window_light() {},
+        window_listen(wanted) {
+            ear?.end();
+            ear = wanted ? openEar(wanted) : null;
+            return Number(ear !== null);
+        },
+        window_heard(to, room) {
+            let count = 0;
+            while (ear?.parts.length && count + ear.parts[0].length <= room) {
+                const part = ear.parts.shift();
+                memory.bytes(to + count * 4, part.length * 4).set(new Uint8Array(part.buffer));
+                count += part.length;
+            }
+            return BigInt(count);
+        },
         // A browser tells no heat, and it chooses the pace itself.
         window_heat: () => 0,
         window_pace() {},

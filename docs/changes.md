@@ -17,6 +17,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
   The ready SDL has the part for motors now: run `sh tools/setup.sh` once in the engine to get it. Without it a game works, but nothing pushes.
 - `app.tilts()` turns the gyroscope of a gamepad on too: `input.swung` and `bloodbit.Walk` aim with it. `input.pad_finger()` is the touchpad and `app.pad_light(colour)` the light. A game with `Walk` that calls `app.tilts()` for a phone must not add `input.swung` to it a second time.
 - `input.pen()` and `input.pen_strokes()`: a pen with its pressure and its tilt, also in a page. **[brush](../examples/brush/brush.blood)** draws ink with it.
+- `app.microphone(true)` asks the player for the microphone, then `input.loudness` tells how loud it is and `app.microphone_sound()` has the numbers. No tape has the sound. **[hum](../examples/hum/hum.blood)** is played with the voice.
 
 ### What your game must do
 

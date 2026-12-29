@@ -1025,6 +1025,27 @@ int32_t window_speaker(uint32_t rate) {
 
 uint32_t window_speaking(void) { return speaker != NULL; }
 
+// The microphone. The game opens it only after the player agreed. A phone would end the game, because its app does not say yet what it wants the microphone for.
+static SDL_AudioStream* ear;
+
+uint32_t window_listen(uint32_t rate) {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    rate = 0;
+#endif
+    if (ear) SDL_DestroyAudioStream(ear);
+    ear = NULL;
+    if (!rate || !SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
+    const SDL_AudioSpec spec = {SDL_AUDIO_F32, 1, (int)rate};
+    ear = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, NULL, NULL);
+    if (ear) SDL_ResumeAudioStreamDevice(ear);
+    return ear != NULL;
+}
+
+uint64_t window_heard(float* to, uint64_t room) {
+    const int bytes = ear ? SDL_GetAudioStreamData(ear, to, (int)(room * sizeof(float))) : 0;
+    return bytes > 0 ? (uint64_t)bytes / sizeof(float) : 0;
+}
+
 uint32_t window_queued(void) { return speaker ? (uint32_t)(SDL_GetAudioStreamQueued(speaker) / 8) : 0; }
 
 void window_sound(const float* sound, uint64_t count) {
@@ -1032,6 +1053,7 @@ void window_sound(const float* sound, uint64_t count) {
 }
 
 void window_silence(void) {
+    window_listen(0);
     if (speaker) SDL_DestroyAudioStream(speaker);
     speaker = NULL;
     SDL_Quit();

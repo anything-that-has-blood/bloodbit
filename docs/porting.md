@@ -51,13 +51,15 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_rumble` | Shakes the pad of a seat: heavy motor, light motor, seconds |
 | `window_glass` | A stick and buttons on a screen that is touched. 0 where nobody touches |
 | `window_sense` | Starts and stops `TILT` and `SWING` of a phone, and `SPIN` of the pads. 0 without the sensors of a phone |
+| `window_listen` | Opens the microphone with so many numbers a second, one channel. 0 closes it. 0 comes back without one |
+| `window_heard` | Copies what the microphone heard since the last call, at most as much as there is room, and says how many numbers. May do nothing |
 | `window_light` | The colour of the light of a pad: seat, 0xrrggbb. May do nothing |
 | `window_gear` | Starts and stops `GEAR`, `AXIS` and `KNOB`: steering wheels, pedals, flight sticks and throttles. 0 without them |
 | `window_force` | Pushes a wheel or a stick in this turn: six numbers, a push, a spring to the middle and a damper, each for the first axis and the second one. It must end by itself when the calls end. May do nothing |
 | `window_heat` | 0 to 6, the numbers of Android; from 3 on the system makes the game slower, and the engine paints less. May say 0 |
 | `window_pace` | How many pictures a second come, for a screen that can change its own number. May do nothing |
 | `window_rest` | Waits so many seconds, and ends at once when something happens |
-| `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks`, `SDL_SendJoystickVirtualSensorData`, `SDL_SetJoystickVirtualTouchpad`, `SDL_PushEvent`, `SDL_malloc`, `SDL_memcpy` | Only for tests: gamepads, wheels and pens that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
+| `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks`, `SDL_SendJoystickVirtualSensorData`, `SDL_SetJoystickVirtualTouchpad`, `SDL_PushEvent`, `SDL_SetHint`, `SDL_malloc`, `SDL_memcpy` | Only for tests: gamepads, wheels and pens that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
 | `window_languages` | What the player reads, the best first: `de-DE en` |
 | `window_tell` | Words for a screen reader. May do nothing |
 | `window_ask` | Asks the system: a page (0), share (1), a review (2), remind (3), forget (4), send a file (5). 0 where it cannot |

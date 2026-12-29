@@ -93,3 +93,23 @@ if app.input.pen() is .None { }                                // no pen is near
 - An agent: `tools/bit brush pen 300 200 700 400 hard 0.9 for 1 look`, and in a page `tools/bit browser brush drag 300 200 700 400 hard 0.9 look`.
 
 No person has tried a true gyroscope, touchpad or pen yet: the tests use the virtual ones of SDL and of Chrome.
+
+## A microphone, after the player agreed
+
+![A paper bird flies to a ring over the bars of a voice](pictures/hum.png)
+
+```blood
+app.microphone(true, about: "Hum or sing to fly.")             // in `start`: asks the player once
+
+if app.input.loudness > 0.4 { }                                // 0 is silence, speech is about 0.5, and 1 is as loud as it gets
+if !app.hears() { }                                            // no: leave another way to play
+let sound = app.microphone_sound()                             // the numbers since the last turn, 44,100 a second, from -1 to 1
+```
+
+- **The player agrees first.** The engine asks in the window, the game stands still until the answer, and the answer stays. `app.ask_microphone()` asks again, for a button in the menu of the game. `app.microphone(false)` closes it. A browser asks once more by itself.
+- **No tape has what the microphone hears.** The tape has only `input.loudness`, when it changes. So take `loudness` for the rules of the game, and `microphone_sound()` only to show it or to send it. While a tape or an agent plays, it is empty, and the true microphone stays closed.
+- Say in `about` when the sound leaves the computer. `bloodbit.MicrophoneWords` has the words for another language.
+- A room is never silent: count from about 0.35 on, as [`hum`](../examples/hum/hum.blood) does, or measure the room in the first second.
+- `bloodbit.loudness_of(sound)` gives the loudness of any numbers.
+- An agent: `tools/bit hum loud 0.7 for 1 look`; a test: `trial.sing(0.7, 1.0)`. Both say yes to the question. `tools/bit browser` gives the page a false microphone that beeps.
+- Phones have no microphone for games yet: the packed apps ask for no permission, so `loudness` stays 0 there. Nobody tried a packed app on macOS with a microphone.
