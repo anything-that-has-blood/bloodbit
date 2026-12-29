@@ -85,6 +85,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[furnace](https://anything-that-has-blood.github.io/bloodbit/furnace/)** Return light lost between rough facets and check white metal and paint in a white furnace. ([code](../examples/furnace/furnace.blood))
 - **[gates](https://anything-that-has-blood.github.io/bloodbit/gates/)**: three levels with plates, gates, guards and slow motion ([code](../examples/gates/gates.blood))
 - **[glare](https://anything-that-has-blood.github.io/bloodbit/glare/)** Compare a lens scattering profile with bloom at different exposures and spreads. ([code](../examples/glare/glare.blood))
+- **[fells](https://anything-that-has-blood.github.io/bloodbit/fells/)**: a walk of 4 km through an island that loads in parts, with woods and grass in the wind, rain and snow ([code](../examples/fells/fells.blood))
 - **[golem](https://anything-that-has-blood.github.io/bloodbit/golem/)**: a stone figure that came without bones and walks ([code](../examples/golem/golem.blood))
 - **[golf](https://anything-that-has-blood.github.io/bloodbit/golf/)**: three small holes from a text file ([code](../examples/golf/golf.blood))
 - **[hamlet](https://anything-that-has-blood.github.io/bloodbit/hamlet/)**: houses for money with undo, and 50,000 people at up to 64 times the speed ([code](../examples/hamlet/hamlet.blood))

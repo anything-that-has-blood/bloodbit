@@ -22,7 +22,7 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
-2. The core that much other work builds on: worlds that load in parts, now that places are exact as `f64` ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
+2. The core that much other work builds on: work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
 3. Phones: all that needs no true phone is done, also in the iPhone simulator. True phones are next ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
@@ -60,7 +60,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
-- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
+- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), lands of any size that load in parts, with plants, wind and weather, and places that are exact on a whole planet ([worlds.md](worlds.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
 - **Armies**: units that a player chooses and sends with a mouse, a gamepad or fingers, formations that go through a gate, fights, and fog over land that nobody sees ([army.md](army.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); rooms with a code of five letters, with a server that each developer runs ([lobby.md](lobby.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
@@ -201,7 +201,6 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 
 Core, because many games use them:
 
-- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. It is built ([worlds.md](worlds.md)): `tower` falls the same way 6,400 km away, bit for bit. Open is the rest of 12 below.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
@@ -229,6 +228,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Villages from rules** (`layout`) need ground that is not flat and houses of blocks that a player can break. Tarn's land is both, so first `layout` must ask for the height under a street.
+- **Land that loads in parts** ([worlds.md](worlds.md#land-that-loads-in-parts)) is made of heights, and Tarn is made of blocks with caves. Its blocks need tiles of their own before it can lose its rim.
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
@@ -252,7 +252,7 @@ Optional packages:
   Rays do not run the shader of its blocks yet (8 below).
   Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
-- **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
+- **Shadows and views without a limit** (3 below): a view of more than 200 metres.
 - **Already in the engine, not yet in the game**: `scene.occlusion`, `app.share` for a picture of what the player built, `app.rumble` when a block breaks, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
   models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
 - **Fire that spreads**: the package `wreck` breaks models, and the houses of `tarn` are blocks of the land. A fire there must take blocks away one by one.
@@ -337,15 +337,10 @@ Use the same room and camera for each comparison. Measure time on the card and m
 ### Worlds
 
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
-12. **Large worlds that load in parts.** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41))
-    - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-    - First: a land that comes in parts from the disk, and places that stay exact on a whole planet. The form of these places comes before all else.
-    - Platforms: all; the web has one thread and less memory, so it sees less far.
-    - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
-13. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
+12. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
+13. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
     The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
     - Gives: the server holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     The second one too: a server that decides, see [realm.md](realm.md). It was tried on one computer, with 40 players over sockets.

@@ -1,0 +1,161 @@
+namespace land
+
+struct Downs { tall: f32 = 1.0 }
+
+fn wave(x: f64, z: f64) -> f32 { (std.f64.sin(x * 0.011) * 21.0 + std.f64.cos(z * 0.017) * 13.0 + std.f64.sin((x + z) * 0.13) * 1.5).to_f32() }
+
+impl Ground for Downs {
+    fn height(me: Downs, x: f64, z: f64) -> f32 { wave(x, z) * me.tall }
+    fn cover(me: Downs, site: Site) -> [f32; 4] { [1.0 - site.slope, site.slope, 0.0, 0.0] }
+    fn plants(me: Downs, form: Form, tile: Tile) -> Vec<Plant> {
+        if tile.level != 1 { return [] }
+        let corner = form.corner(tile)
+        [Plant { kind: 0, at: corner.add(geo.vec3(i.to_f32() * 30.0, wave(corner.x + i.to_f64() * 30.0, corner.z), 0.0)) } for i in 0..6i32]
+    }
+}
+
+const WALK: Form = Form { cell: 1.0, levels: 6, low: -60.0, high: 60.0 }
+
+fn made(tile: Tile, form: Form = WALK) -> Shaping<Downs> {
+    let shaping = Shaping { ground: Downs {}, form, tile }
+    while !shaping.over() { bloodbit.Job.work<Shaping<Downs>>(mut shaping) }
+    shaping
+}
+
+test "tiles have the same heights and slopes where they meet, beside each other and from one level to the next" {
+    let (left, right) = (made(Tile { level: 2, x: -1, z: 3 }), made(Tile { level: 2, x: 0, z: 3 }))
+    let above = made(Tile { level: 3, x: -1, z: 1 })
+    let row = TILE + 1
+    for z in 0..row {
+        assert left.made.numbers[z * row + TILE] == right.made.numbers[z * row]
+        let (a, b) = (((z + 1) * SLOT + TILE + 1) * 4, ((z + 1) * SLOT + 1) * 4)
+        for k in 0..4u64 {
+            assert left.made.heights[a + k] == right.made.heights[b + k] && left.made.slopes[a + k] == right.made.slopes[b + k]
+            assert left.made.covers[a + k] == right.made.covers[b + k] && left.made.fars[a + k] == right.made.fars[b + k]
+        }
+        if z % 2 == 1 { continue }
+        for x in 0..TILE / 2 + 1 {
+            let fine = ((z + 1) * SLOT + x * 2 + 1) * 4
+            let wide = ((z / 2 + 64 + 1) * SLOT + x + 64 + 1) * 4
+            for k in 0..3u64 { assert left.made.heights[fine + k] == above.made.heights[wide + k] }
+            for k in 0..2u64 { assert left.made.slopes[fine + 2 + k] == above.made.slopes[wide + k] }
+            for k in 0..4u64 { assert left.made.fars[fine + k] == above.made.covers[wide + k] }
+        }
+    }
+}
+
+struct Walk { tiles: Tiles<Downs>, space: bump.Space = bump.Space {}, at: geo.Place = geo.Place.ZERO, pace: f32 = 0.0, ready: bool = false, form: Form = WALK }
+
+impl bloodbit.Game for Walk {
+    fn start(mut app: bloodbit.App) -> Walk {
+        app.scene.camera()
+        let tree = Flora { geometry: app.scene.geometry(stage.box(geo.vec3(1.0, 1.0, 1.0))), level: 1 }
+        Walk { tiles: Tiles.new(mut app, Downs {}, WALK, [Paint {}, Paint { colour: 0x808080 }], [tree]) }
+    }
+    fn job(box: u64) { let _ = work_on<Downs>(box) }
+    fn parts(mut me: Walk, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tiles, mut app) }
+    fn turn(mut me: Walk, mut app: bloodbit.App) {
+        me.at = me.at.add(geo.vec3(me.pace * app.seconds, 0.0, 0.0))
+        me.ready = me.tiles.carry(mut app, mut me.space, [me.at])
+        app.scene.move_to(app.scene.eye, me.at.with_y((me.tiles.height(me.at) ?? 0.0).to_f64() + 1.7))
+    }
+}
+
+fn held(app: bloodbit.App) -> u64 { let sum: u64 = 0; for one in app.holdings() { sum += one.memory + one.card }; sum }
+
+/// Each place in sight has one square, and neighbours are of one level or of two that fit together.
+fn check_squares(tiles: Tiles<Downs>, eye: geo.Place) {
+    let levels: std.Map<(i64, i64), u32> = std.Map.new()
+    for one in tiles.drawn {
+        let count = 1i64 << one.level.to_i64()
+        for z in one.z * count..(one.z + 1) * count { for x in one.x * count..(one.x + 1) * count { assert !levels.contains((x, z)); let _ = levels.put((x, z), one.level) } }
+    }
+    let wide = tiles.form.step(0) * SIDE.to_f64()
+    let near = tiles.form.tile(0, eye.x, eye.z)
+    for z in near.z * 4 - 100..near.z * 4 + 100 { for x in near.x * 4 - 100..near.x * 4 + 100 {
+        let level = levels.lookup((x, z)) ?? { assert false; 0 }
+        for (dx, dz) in [(1i64, 0i64), (0, 1)] {
+            let next = levels.lookup((x + dx, z + dz)) ?? level
+            assert std.num.max(level, next) - std.num.min(level, next) <= 1
+            if level == next { continue }
+            // Along the line between them the finer one must be wholly changed, and the wider one not begun.
+            let fine = std.num.min(level, next).to_u64()
+            for end in 0..2i64 {
+                let corner = geo.place((x + dx + (if dx == 0 { end } else { 0 })).to_f64() * wide, 0.0, (z + dz + (if dz == 0 { end } else { 0 })).to_f64() * wide)
+                let far = std.f64.sqrt((corner.x - eye.x) * (corner.x - eye.x) + (corner.z - eye.z) * (corner.z - eye.z))
+                assert far >= tiles.reaches[fine] - 0.001 && (fine + 2 == tiles.reaches.len() || far <= tiles.reaches[fine + 1] * 0.8 + 0.001)
+            }
+        }
+    } }
+}
+
+test "a walk of 4 km needs no more memory at its end than at its start, and the ground is always there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Walk>()
+        trial.turn([])
+        trial.turn([])
+        let (memory, nodes) = (held(trial.app), trial.game.tiles.nodes.len())
+        assert trial.game.tiles.whole && trial.game.ready
+        check_squares(trial.game.tiles, trial.game.at)
+        trial.game.pace = 400.0
+        let (solids, most): (u64, u64) = (0, 0)
+        for turn in 0..600u32 {
+            trial.turn([])
+            assert trial.game.tiles.whole && trial.game.ready
+            let ground = trial.game.space.ray(trial.game.at.with_y(100.0), geo.vec3(0.0, -200.0, 0.0))
+            assert ground is .Some(hit) && std.f64.abs(hit.at.y - wave(hit.at.x, hit.at.z).to_f64()) < 0.02
+            assert std.f32.abs((trial.game.tiles.height(trial.game.at) ?? 1000.0) - wave(trial.game.at.x, trial.game.at.z)) < 0.02
+            most = std.num.max(most, trial.game.tiles.nodes.len())
+            solids = std.num.max(solids, trial.game.tiles.footings.len())
+            if turn % 60 == 0 { check_squares(trial.game.tiles, trial.game.at) }
+        }
+        assert trial.game.at.x > 3990.0
+        assert held(trial.app) == memory && most <= nodes + nodes / 4 && solids <= 4
+        assert trial.game.tiles.slots.len() == 150 && trial.game.tiles.grown.len() <= 25
+    }
+}
+
+test "a tile that is late makes the ground coarser and leaves no gap" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Walk>()
+        trial.turn([])
+        trial.turn([])
+        let chance = geo.Chance.new(5)
+        for _ in 0..12 {
+            let eye = geo.place((chance.single() * 60.0).to_f64(), 0.0, (chance.single() * 60.0).to_f64())
+            let kept = trial.game.tiles.slots.clone()
+            for _ in 0..6 { let slot = (chance.single() * 125.0).to_u64(); trial.game.tiles.slots[slot].tile = .None }
+            trial.game.tiles.stretch(eye, 1000.0)
+            trial.game.tiles.drawn = trial.game.tiles.squares(eye)
+            check_squares(trial.game.tiles, eye)
+            for one in trial.game.tiles.drawn { assert trial.game.tiles.has(Tile { level: one.level, x: std.i64.div_floor(one.x, 4), z: std.i64.div_floor(one.z, 4) }) }
+            trial.game.tiles.slots = move kept
+        }
+    }
+}
+
+test "tiles from files give back the ground that they were cut from" {
+    let form = Form { cell: 1.0, levels: 5, low: -60.0, high: 60.0, first: .Some((0, 0)), last: .Some((1, 1)) }
+    let files: std.Map<str, Vec<u8>> = std.Map.new()
+    for one in move cut(form, 3, "fells", Downs {}) { let (path, bytes) = move one; let _ = files.put(move path, move bytes) }
+    assert files.len() == 5
+    let sheets = Sheets { folder: "fells", level: 3 }
+    let chance = geo.Chance.new(4)
+    for level in [0u32, 1, 3, 4] {
+        for _ in 0..20 {
+            let (x, z) = ((chance.single() * 2048.0).to_f64(), (chance.single() * 2048.0).to_f64())
+            let tile = form.tile(level, x, z)
+            let paths = Ground.files<Sheets>(sheets, form, tile)
+            assert paths.len() == 1
+            let own = sheets.clone()
+            Ground.read<Sheets>(mut own, form, tile, [files.lookup(paths[0]) ?? []])
+            let step = form.step(std.num.max(level, 3))
+            let (left, back) = (std.f64.floor(x / step) * step, std.f64.floor(z / step) * step)
+            assert std.f32.abs(Ground.height<Sheets>(own, left, back) - wave(left, back)) < 0.002
+            if level < 4 { assert std.f32.abs(Ground.height<Sheets>(own, x, z) - wave(x, z)) < 0.4 }
+        }
+    }
+    let lost = sheets.clone()
+    Ground.read<Sheets>(mut lost, form, Tile { level: 0, x: 0, z: 0 }, [[]])
+    assert Ground.height<Sheets>(lost, 5.0, 5.0) == 0.0
+}

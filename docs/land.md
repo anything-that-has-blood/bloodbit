@@ -38,6 +38,6 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 ## What it cannot do
 
 - No caves and no overhangs: one height for each place. Put a mesh there, or use [`voxel`](voxel.md).
-- All of the map is in memory. A world without an end is on the [roadmap](roadmap.md).
+- All of the map is in memory. For a larger land, or one without an end, take `land.Tiles`: [land that loads in parts](worlds.md#land-that-loads-in-parts).
 - Of a material only the colours and the normals count, with one roughness for each paint.
 - It makes no rivers, no wear by rain, and no grass; it has the heights for them.

@@ -104,6 +104,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `Survey.right: false` leaves the right button to the game. `map.free(at, way, most)` of `ways` tells how much floor lies ahead before a wall, and `map.clear(from_, to)` whether a straight way is free. An `ecs.Entity` can be a field of a saved game.
 - `plans.Pointer` is the pointer of `plans.Plan` alone, for other tools: `pointer.part(app)` is the point of the window that a mouse, a finger or the right stick means, and `pointer.ray(app)` the line through it. Before, the stick moved the mark of a plan down when the player pushed it up.
 - `tools/bit add` needs no other program for ZIP files, DDS pictures, and KTX2 pictures that are not of Basis. ZIP files with names in the letters of old computers come in too.
+- `land.Tiles`: a land of any size that loads in parts while the player walks, from rules or from files, with plants in the wind, wet ground and snow. **[fells](../examples/fells/fells.blood)** is a walk of 4 km, and [worlds.md](worlds.md#land-that-loads-in-parts) has all about it.
+- `scene.repaint_piece(texture, bytes, x, y, width, height)` puts a small picture into a large one without the bytes of the rest. An optional package can have `worked`, which comes after the jobs of the turn.
 
 ### What your game must do
 
