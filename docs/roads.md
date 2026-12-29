@@ -44,6 +44,7 @@ holds = 10.0             # what flows through at most
 
 - `lay` draws a smooth line through the points. It cuts hills and fills valleys as far as the climb asks for it. Its ends join what is near, and go on without a bend from the end of another way.
 - At the same height a way of the same net gets a junction. `roads.CLEAR` (4.6 m) higher or deeper, the new one goes over or under it. Between them it says which height it needs. Road and rail never cross at one height.
+  Pipes and cables with `under = true` pass each other and lie beside each other, and what lies in the ground of another net never hinders them.
 - `Laid` has the price, the length, the metres on bridges and in tunnels, the new ways, and `back`. `net.put(laid.back)` takes the way back and gives what does it again: this is the undo of an order.
 - `try_lay` asks without a change. For a picture of what would come, do `lay` on a `clone` and show `way_mesh` of the new ways, as the example does.
 - `remove`, `shut` and `set_lights` give a `Change` too. `near(place)` finds a way, `goal(place)` a place on one.
@@ -89,6 +90,15 @@ me.traffic.things.push(roads.Thing { at: wreck, ahead, long: 4.4, wide: 1.8, sta
 ```
 
 `traffic.take(net, number)` takes a car off the road when the game moves it in another way, for example as a body, and `traffic.join(net, car, at, ahead)` puts it back on the lane where it stands. `hold(number, seconds)` lets one wait, `turn_back(net, number)` turns it round. `net.lane_by(at, ahead, 7.0)` is the lane that a car there would take, 7 metres on.
+
+### How far it is along the ways
+
+`net.reach(goals)` measures the metres along the ways from everywhere to the nearest of some places: the reach of a fire station, a school or a shop. `net.path(from, to)` has the places of the shortest way for somebody on foot.
+
+```blood
+let reach = me.net.reach([one.door for one in schools])                // `door`: a `Goal` of `net.goal(place)`
+if reach.at(me.net, house.door) < 560.0 { .. }                         // infinite when no open way leads there
+```
 
 ## Trains
 

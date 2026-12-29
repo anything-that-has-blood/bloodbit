@@ -25,9 +25,9 @@ const HOUSE_AHEAD: f32 = 3.0
 const MOST_LESS: u32 = 3
 
 /// A part that is in the scene, hidden or not.
-@derive(Copy) struct Held { node: bloodbit.Node, shape: bloodbit.Geometry, material: bloodbit.Material, picture: bloodbit.Texture = bloodbit.Texture.NONE, triangles: u64 = 0, memory: u64 = 0, card: u64 = 0, less: u32 = 0 }
+@derive(Copy) struct Held { node: bloodbit.Node, shape: bloodbit.Geometry, material: bloodbit.Material, picture: bloodbit.Texture = bloodbit.Texture.NONE, triangles: u64 = 0, memory: u64 = 0, card: u64 = 0, less: u32 = 0, print: u64 = 0 }
 
-struct Asked<P> { part: u32, less: u32, rooms: bool = false, away: bloodbit.Away<Making<P>> }
+struct Asked<P> { part: u32, less: u32, print: u64 = 0, rooms: bool = false, away: bloodbit.Away<Making<P>> }
 
 /// Parts that take the place of others. `top` is the part that holds all of them.
 struct Swap { top: u32, old: Vec<u32>, new: Vec<u32>, share: f32 = 0.0, looks: Vec<(u32, bloodbit.Material)> = [] }
@@ -38,6 +38,8 @@ pub struct Quarters<P> {
     form: Form
     lots: Vec<Lot> = []
     blocks: Vec<Block> = []
+    /// What each part should look like. A part that was made for something else is old, and stays until it is made again.
+    prints: Vec<u64> = []
     held: Vec<Option<Held>> = []
     /// The parts that are in the picture as they are, and those that are there as their children.
     shown: Vec<bool> = []
@@ -107,6 +109,7 @@ fn Quarters.far_look<P>(me: Quarters<P>, picture: bloodbit.Texture) -> bloodbit.
 fn Quarters.grow<P: Plots>(mut me: Quarters<P>) {
     me.lots = Plots.lots<P>(me.plots)
     me.blocks = blocks_of(me.lots, me.form.block)
+    me.prints = prints_of(me.lots, me.blocks)
     let count = me.blocks.len()
     me.held = [Option.None for _ in 0..count]
     me.shown = Vec.filled(count, false)
@@ -118,21 +121,63 @@ fn Quarters.grow<P: Plots>(mut me: Quarters<P>) {
     while me.log.came.len() < steps { me.log.came.push(0); me.log.went.push(0) }
 }
 
-/// Another world in the place of this one, after somebody changed it. Houses that look the same and stand at the same place stay in the scene.
+/// Another world in the place of this one, after somebody changed it, also many times a minute in a city that grows. Houses that look the same and stand at the same place stay in the scene.
+/// A new house near by is there in the same turn. A far part of which something changed stays as it was until another thread made it again.
 pub fn Quarters.change<P: Plots>(mut me: Quarters<P>, mut app: bloodbit.App, move plots: P) {
     for part in [one for one in me.homes.keys()] { me.drop_home(mut app, part) }
     me.bare = std.Map.new()
-    let known: std.Map<str, Held> = std.Map.new()
-    for i in 0..me.lots.len() { if move std.mem.take(mut me.held[i]) is .Some(held) { let key = lot_key(me.lots[i]); if known.contains(key) { me.free(mut app.scene, held) } else { known.insert(key, held) } } }
-    for i in me.lots.len()..me.held.len() { if move std.mem.take(mut me.held[i]) is .Some(held) { me.free(mut app.scene, held) } }
-    for swap in me.swaps { for (_, look) in swap.looks { app.scene.free_material(look) } }
-    me.swaps = []
-    me.asked = []
+    let known: std.Map<u64, u32> = std.Map.new()
+    for i in 0..me.blocks.len() { known.insert(me.key(i), i.to_u32()) }
+    let (count, whole, swaps, asked) = (me.blocks.len(), me.whole, std.mem.take(mut me.swaps), std.mem.take(mut me.asked))
+    let (held, shown, open) = (std.mem.take(mut me.held), std.mem.take(mut me.shown), std.mem.take(mut me.open))
     me.plots = move plots
     me.grow()
-    for i in 0..me.lots.len() { if move known.remove(lot_key(me.lots[i])) is .Some(held) { app.scene.set_material(held.node, held.material); app.scene.show(held.node, false); me.held[i] = .Some(move held) } }
-    for (_, held) in known.entries() { me.free(mut app.scene, held) }
+    let new: Vec<Option<u32>> = Vec.filled(count, Option.None)
+    for i in 0..me.blocks.len() {
+        let old = known.remove(me.key(i)) ?? continue
+        new[old.to_u64()] = .Some(i.to_u32())
+        me.held[i] = held[old.to_u64()]
+        me.shown[i] = shown[old.to_u64()]
+        me.open[i] = open[old.to_u64()]
+        if old.to_u64() != i && me.held[i] is .Some(there) { app.scene.name(there.node, me.name_of(i)) }
+    }
+    // The parts lie in the order of their steps, so a new part above others knows already whether these are in the picture.
+    for i in me.lots.len()..me.blocks.len() { if !me.shown[i] { me.open[i] = me.blocks[i].children.any({ child => me.shown[child.to_u64()] || me.open[child.to_u64()] }) } }
+    // A part can come below another one, because the square of a part follows from its middle.
+    let covered = Vec.filled(me.blocks.len(), false)
+    for k in 0..me.blocks.len() {
+        let i = me.blocks.len() - 1 - k
+        if covered[i] { if me.shown[i] && me.held[i] is .Some(there) { app.scene.show(there.node, false) }; me.shown[i] = false; me.open[i] = false }
+        if covered[i] || me.shown[i] { for child in me.blocks[i].children { covered[child.to_u64()] = true } }
+    }
+    for swap in swaps {
+        let (top, old, fresh) = (new[swap.top.to_u64()], [new[part.to_u64()] ?? continue for part in swap.old], [new[part.to_u64()] ?? continue for part in swap.new])
+        if top is .Some(part) && !covered[part.to_u64()] && old.len() == swap.old.len() && fresh.len() == swap.new.len() {
+            me.swaps.push(Swap { top: part, old, new: fresh, share: swap.share, looks: [(new[one.to_u64()] ?? continue, look) for (one, look) in swap.looks] })
+            continue
+        }
+        for (parts, there) in [(swap.old.clone(), false), (swap.new.clone(), true)] { for part in parts { if held[part.to_u64()] is .Some(one) { app.scene.set_material(one.node, one.material); app.scene.show(one.node, there && new[part.to_u64()] is .Some(now) && me.shown[now.to_u64()]) } } }
+        for (_, look) in swap.looks { app.scene.free_material(look) }
+    }
+    for i in 0..count { if new[i] is .None && held[i] is .Some(one) { me.free(mut app.scene, one) } }
+    for one in move asked { if new[one.part.to_u64()] is .Some(part) && !one.rooms { one.part = part; me.asked.push(move one) } }
+    me.whole = whole && me.shown.any({ (one: bool) -> bool => one })
     me.changed = true
+}
+
+/// What a part is called from one world to the next: a house by its place and look, all others by their step and their square.
+fn Quarters.key<P>(me: Quarters<P>, part: u64) -> u64 {
+    let one = me.blocks[part]
+    if one.step == 0 { me.prints[part] } else { mixed(mixed(mixed(one.step.to_u64(), one.cell[0].to_bits()), one.cell[1].to_bits()), 77) }
+}
+
+/// Whether a part shows something that is not so any more.
+fn Quarters.stale<P>(me: Quarters<P>, part: u64) -> bool { if me.held[part] is .Some(held) { held.print != me.prints[part] } else { false } }
+
+/// Whether nothing stands for a part: it is new, and all round it is in the picture.
+fn Quarters.hole<P>(me: Quarters<P>, part: u64) -> bool {
+    if me.held[part] is .Some(_) || me.open[part] { return false }
+    if me.blocks[part].parent is .Some(parent) { me.open[parent.to_u64()] } else { true }
 }
 
 fn lot_key(lot: Lot) -> str { "${lot.print} ${lot.at} ${lot.turn} ${lot.low} ${lot.high}" }
@@ -144,7 +189,7 @@ fn Quarters.reach<P>(me: Quarters<P>, step: u32) -> f32 { me.form.reach(step) * 
 
 fn Quarters.ready<P>(me: Quarters<P>, part: u32) -> bool {
     let at = part.to_u64()
-    me.held[at] is .Some(_) || !me.blocks[at].children.is_empty() && !me.blocks[at].children.any({ child => !me.ready(child) })
+    me.held[at] is .Some(_) && !me.stale(at) || !me.blocks[at].children.is_empty() && !me.blocks[at].children.any({ child => !me.ready(child) })
 }
 
 /// Whether an eye is near enough for the children of a part.
@@ -165,9 +210,9 @@ fn Quarters.wish<P>(me: Quarters<P>, eye: geo.Place, part: u32, mut to: Vec<u32>
 /// Compares what is in the picture with what should be there.
 fn Quarters.settle<P>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place, part: u32) {
     let at = part.to_u64()
-    if me.swaps.any({ swap => swap.top == part }) { return }
+    if me.swaps.any({ swap => swap.top == part }) { if me.open[at] { me.fill(mut app, eye, part) }; return }
     if me.open[at] {
-        if me.nears(eye, part) || me.held[at] is .None { for child in me.blocks[at].children.clone() { me.settle(mut app, eye, child) }; return }
+        if me.nears(eye, part) || me.held[at] is .None || me.stale(at) { for child in me.blocks[at].children.clone() { me.settle(mut app, eye, child) }; return }
         let old: Vec<u32> = []
         if me.leaves(part, mut old) { me.swap(mut app, part, old, [part]) }
         return
@@ -176,6 +221,13 @@ fn Quarters.settle<P>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place
     me.wish(eye, part, mut new)
     if new.any({ one => me.held[one.to_u64()] is .None }) || me.shown[at] && new.len() == 1 && new[0] == part { return }
     me.swap(mut app, part, if me.shown[at] { [part] } else { [] }, new)
+}
+
+/// Shows what is new below a part that changes its form at the moment.
+fn Quarters.fill<P>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place, part: u32) {
+    if me.shown[part.to_u64()] { return }
+    if !me.open[part.to_u64()] { me.settle(mut app, eye, part); return }
+    for child in me.blocks[part.to_u64()].children.clone() { me.fill(mut app, eye, child) }
 }
 
 /// The parts below one that are in the picture. False while some of them change.
@@ -275,15 +327,19 @@ fn Quarters.ask<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quar
     let list: Vec<(f32, u32)> = []
     me.reading = 0
     for i in 0..me.blocks.len() {
-        if me.needs[i] == std.f32.INFINITY || me.asked.any({ one => !one.rooms && one.part.to_u64() == i }) { continue }
-        if me.held[i] is .None && me.must_wait(app.time, i) { continue }
+        let (hole, old) = (me.hole(i), me.stale(i))
+        if me.needs[i] == std.f32.INFINITY && !hole && !(old && me.shown[i]) || me.asked.any({ one => !one.rooms && one.part.to_u64() == i }) { continue }
+        if me.held[i] is .None && !hole && me.must_wait(app.time, i) { continue }
+        if hole { list.push((-AGAIN, i.to_u32())); continue }
+        if old { if !me.open[i] || !me.nears(eye, i.to_u32()) { list.push((if me.shown[i] { 0.0 } else { std.f32.min(me.rank(i, eye, way), AGAIN) }, i.to_u32())) }; continue }
         // A picture that is too large for the limit is made again first, and a finer one when nothing else is needed.
         let again = if me.held[i] is .Some(held) { if held.less == me.less || held.picture == bloodbit.Texture.NONE { continue }; if held.less < me.less { -AGAIN } else { AGAIN } } else { 0.0 }
         list.push((me.rank(i, eye, way) + again, i.to_u32()))
     }
     list.sort_by({ (a: (f32, u32), b: (f32, u32)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.1 < b.1 { .Less } else { .Greater } })
     for (_, part) in list {
-        if me.whole && me.asked.len() >= MOST_ASKED { break }
+        let hole = me.hole(part.to_u64())
+        if me.whole && !hole && me.asked.len() >= MOST_ASKED { break }
         let one = me.blocks[part.to_u64()]
         let lots = [me.lots[number.to_u64()] for number in one.lots]
         let file: Vec<u8> = []
@@ -293,7 +349,7 @@ fn Quarters.ask<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quar
             if file.is_empty() { me.log.without_file += 1 }
         }
         let making = Making { file, plots: Plots.some<P>(me.plots, one.lots), lots, foot: one.foot(), step: one.step, fine: if one.step == 0 { 1.0 } else { me.form.fine(one.step) / (1u32 << me.less).to_f32() } }
-        me.asked.push(Asked { part, less: me.less, away: app.beside(move making, now: !me.whole, name: if one.step == 0 { "a house" } else { "far houses" }) })
+        me.asked.push(Asked { part, less: me.less, print: me.prints[part.to_u64()], away: app.beside(move making, now: !me.whole || hole, name: if one.step == 0 { "a house" } else { "far houses" }) })
     }
 }
 
@@ -321,18 +377,19 @@ fn Quarters.take<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Qua
     let left: Vec<Asked<P>> = []
     let taken: u64 = 0
     for one in move std.mem.take(mut me.asked) {
-        if me.whole && taken >= MOST_COME { left.push(move one); continue }
+        let hole = !one.rooms && me.hole(one.part.to_u64())
+        if me.whole && !hole && taken >= MOST_COME { left.push(move one); continue }
         let (making, _) = app.back(one.away) ?? { left.push(move one); continue }
-        let Making { made, rooms, read, .. } = move making
+        let Making { made, rooms, read, foot, .. } = move making
         if read { me.log.from_files += 1 }
         if one.rooms { me.take_rooms(mut app, one.part, move rooms); continue }
         let part = one.part.to_u64()
-        if me.needs[part] == std.f32.INFINITY { continue }
+        if me.needs[part] == std.f32.INFINITY && !hole && !me.shown[part] { continue }
         let more = made.weight()
         taken += more.card
-        if me.held[part] is .Some(old) { if !me.changes(part) { me.replace(mut app.scene, part, old, move made, more, one.less) }; continue }
-        if me.blocks[part].parent is .Some(_) && !me.has_room(mut app, more, me.needs[part] + me.blocks[part].away(me.eye ?? geo.Place.ZERO) / 400.0) { if me.needs[part] < URGENT { me.log.refused += 1 }; me.full_until = app.time + REFUSED; continue }
-        me.place(mut app.scene, part, move made, more, one.less)
+        if me.held[part] is .Some(old) { if !me.changes(part) { me.replace(mut app.scene, part, old, move made, more, one.less, foot, one.print) }; continue }
+        if me.blocks[part].parent is .Some(_) && !hole && !me.has_room(mut app, more, me.needs[part] + me.blocks[part].away(me.eye ?? geo.Place.ZERO) / 400.0) { if me.needs[part] < URGENT { me.log.refused += 1 }; me.full_until = app.time + REFUSED; continue }
+        me.place(mut app.scene, part, move made, more, one.less, foot, one.print)
     }
     me.asked = move left
 }
@@ -343,27 +400,31 @@ fn Baked.weight(me: Baked) -> bloodbit.Weight {
     bloodbit.Weight { memory: corners + me.mesh.indices.len() * 4, card: corners + picture }
 }
 
-fn Quarters.place<P: Plots>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, move made: Baked, weight: bloodbit.Weight, less: u32) {
+fn Quarters.place<P: Plots>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, move made: Baked, weight: bloodbit.Weight, less: u32, foot: geo.Place, print: u64) {
     let triangles = made.mesh.indices.len() / 3
     let picture = bloodbit.Texture.NONE
     let material = me.look
     if move made.picture is .Some(pixels) { picture = scene.texture(move pixels); material = scene.material(me.far_look(picture)) }
     let shape = scene.geometry(std.mem.replace(mut made.mesh, stage.Mesh {}))
     let one = me.blocks[part]
-    let (at, turn) = if one.step == 0 { (me.lots[part].at, me.lots[part].turn) } else { (one.foot(), 0.0f32) }
+    let (at, turn) = if one.step == 0 { (me.lots[part].at, me.lots[part].turn) } else { (foot, 0.0f32) }
     let node = scene.mesh(shape, .{ at, turn: .{ y: turn }, material })
-    scene.name(node, if one.step == 0 { "house $part" } else { "part $part, ${step_name(one.step)}" })
+    scene.name(node, me.name_of(part))
     if one.step == 0 { me.hang(mut scene, part.to_u32(), node) }
     scene.show(node, false)
-    me.held[part] = .Some(Held { node, shape, material, picture, triangles, memory: weight.memory, card: weight.card, less })
+    me.held[part] = .Some(Held { node, shape, material, picture, triangles, memory: weight.memory, card: weight.card, less, print })
     me.log.came[one.step.to_u64()] += 1
     me.changed = true
 }
 
-/// The same part with a picture of another size.
-fn Quarters.replace<P>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, old: Held, move made: Baked, weight: bloodbit.Weight, less: u32) {
+fn Quarters.name_of<P>(me: Quarters<P>, part: u64) -> str { if me.blocks[part].step == 0 { "house $part" } else { "part $part, ${step_name(me.blocks[part].step)}" } }
+
+/// The same part with a picture of another size, or after something in it changed.
+fn Quarters.replace<P>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, old: Held, move made: Baked, weight: bloodbit.Weight, less: u32, foot: geo.Place, print: u64) {
+    let triangles = made.mesh.indices.len() / 3
     let picture = scene.texture(move made.picture ?? return)
-    let fresh = Held { node: old.node, shape: scene.geometry(move made.mesh), material: scene.material(me.far_look(picture)), picture, triangles: old.triangles, memory: weight.memory, card: weight.card, less }
+    let fresh = Held { node: old.node, shape: scene.geometry(move made.mesh), material: scene.material(me.far_look(picture)), picture, triangles, memory: weight.memory, card: weight.card, less, print }
+    scene.move_to(old.node, foot)
     scene.set_geometry(old.node, fresh.shape)
     scene.set_material(old.node, fresh.material)
     scene.free_geometry(old.shape)

@@ -109,6 +109,9 @@ quarters.Quarters.new(mut app, town, quarters.Form { near: 110.0, block: 64.0, s
 
 `me.homes.count(0)` says how many houses are in the picture, 1 the blocks, 2 the districts. `me.homes.change(mut app, town)` takes another world after somebody changed the rules: houses that are the same stay.
 
+It is cheap enough for a town that grows each second. A new house near by is there in the same turn. A far block, district or skyline of which something changed
+stays in the picture as it was until another thread made it again, and only those that are seen are made again. The numbers of the houses may change from one world to the next: a house is known by its place, its room and its `print`, so give it another `print` when it looks different.
+
 ## Ask it
 
 ```text
