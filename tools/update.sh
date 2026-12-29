@@ -17,7 +17,7 @@ main() {
     [ "$old" != "$new" ] || { echo "The engine is at ${tag#v} already."; exit 0; }
     # A version stands one commit beside main, so the commit before it tells which one is newer.
     before=$(git -C "$engine" rev-parse "$new^")
-    if [ -z "$1" ] && [ "$old" != "$before" ] && git -C "$engine" merge-base --is-ancestor "$before" "$old"; then echo "The engine is newer than ${tag#v}, the newest version. \`update ${tag#v}\` goes back to it."; exit 0; fi
+    if [ -z "$1" ] && [ "$old" != "$before" ] && has_already "$before"; then echo "The engine is newer than ${tag#v}, the newest version. \`update ${tag#v}\` goes back to it."; exit 0; fi
     echo "bloodbit ${was:-of an old commit} -> ${tag#v}"
     tell_changes "$was" "${tag#v}"
     git -C "$engine" checkout -q "$tag"
@@ -35,6 +35,12 @@ main() {
         echo "The game does not fit bloodbit ${tag#v} yet: repair the errors above, bloodbit/docs/changes.md has the new names. Back to the old engine: $back" >&2
         exit 1
     fi
+}
+
+# Whether the old commit comes after this one. A clone with only the last commits cannot tell that by its history, so the dates do.
+has_already() {
+    git -C "$engine" merge-base --is-ancestor "$1" "$old" && return 0
+    [ "$(git -C "$engine" rev-parse --is-shallow-repository)" = true ] && [ "$(git -C "$engine" log -1 --format=%ct "$1")" -le "$(git -C "$engine" log -1 --format=%ct "$old")" ]
 }
 
 version_at() { git -C "$engine" show "$1:packages/bloodbit/parts.blood" 2>/dev/null | sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p'; }
