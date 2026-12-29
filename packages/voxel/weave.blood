@@ -2,8 +2,9 @@
 namespace voxel
 
 /// The voxels of a chunk as the weaver sees them. `solid` has a column of bits for each x and z, one more on each side; bit 0 is below the chunk.
+/// `light` has the light of each voxel, also of those round the chunk; without it all have the `even` one.
 /// `own` has the voxels that get faces when they are not those of `solid`: clear ones, which have no shade in their corners.
-struct Slab { size: Spot, solid: Vec<u64>, cells: Vec<u8>, fill: u8 = 0, own: Vec<u64> = [] }
+struct Slab { size: Spot, solid: Vec<u64>, cells: Vec<u8>, fill: u8 = 0, own: Vec<u64> = [], light: Vec<u16> = [], even: u16 = SKY }
 
 /// How a side of a paint goes to the shader: light in red, green and blue, the number of its picture, how solid it is.
 @derive(Copy) struct Tint { red: f32, green: f32, blue: f32, picture: f32, roughness: f32, metalness: f32, glow: f32, solid: f32 }
@@ -33,9 +34,9 @@ fn flat_across(shade: u32) -> bool { (shade ^ shade >> 2) & 0x33 == 0 }
 fn flat_along(shade: u32) -> bool { (shade ^ shade >> 4) & 0x0f == 0 }
 
 /// Memory that is used again for each slice.
-struct Loom { shades: Vec<u8>, rows: Vec<u32>, keys: Vec<u16>, tints: Vec<Tint> }
+struct Loom { shades: Vec<u8>, rows: Vec<u32>, keys: Vec<u16>, tints: Vec<Tint>, glows: Vec<u64> }
 
-fn Loom.new(paints: [Paint]) -> Loom { Loom { shades: shades(), rows: Vec.filled(1024, 0), keys: Vec.filled(1024, 0), tints: tints(paints) } }
+fn Loom.new(paints: [Paint]) -> Loom { Loom { shades: shades(), rows: Vec.filled(1024, 0), keys: Vec.filled(1024, 0), tints: tints(paints), glows: Vec.filled(1024, 0) } }
 
 /// A direction that faces look to: along x, y or z, and forwards or back.
 @derive(Copy) struct Side { axis: u32, ahead: bool }
@@ -85,6 +86,38 @@ fn Slab.around(slab: Slab, side: Side, slice: u64, u: u64, v: u64) -> u32 {
     }
 }
 
+/// The light at the four corners of a face: for each the mean of the open voxels that meet there before it, 16 bits.
+fn Slab.glow(slab: Slab, side: Side, slice: u64, u: u64, v: u64, around: u32) -> u64 {
+    let before = side.spot(if side.ahead { slice.to_i32() + 2 } else { slice.to_i32() }, u.to_i32() + 1, v.to_i32() + 1)
+    let sum: u64 = 0
+    for corner in 0..4u32 {
+        let (i, k) = (if corner & 1 == 0 { -1i32 } else { 1 }, if corner >> 1 == 0 { -1i32 } else { 1 })
+        let lights = [slab.lit(before), 0u16, 0, 0]
+        let count: u32 = 1
+        let shut: u32 = 0
+        for (du, dv) in [(i, 0i32), (0, k), (i, k)] {
+            if shut == 2 { break }
+            if around >> ((dv + 1) * 3 + du + 1).to_u32() & 1 == 1 { shut += 1; continue }
+            lights[count.to_u64()] = slab.lit(before.add(side.spot(0, du, dv)))
+            count += 1
+        }
+        let mean: u64 = 0
+        for shift in [0u32, 4, 8, 12] {
+            let part: u32 = 0
+            for light in lights { part += light.to_u32() >> shift & 15 }
+            mean = mean | ((part + count / 2) / count).to_u64() << shift
+        }
+        sum = sum | mean << (corner * 16)
+    }
+    sum
+}
+
+/// The light at a place counted from the voxel before the chunk.
+fn Slab.lit(slab: Slab, at: Spot) -> u16 { slab.light[((at.x * (slab.size.z + 2) + at.z) * (slab.size.y + 2) + at.y).to_u64()] }
+
+fn glow_across(glow: u64) -> bool { (glow ^ glow >> 16) & 281470681808895 == 0 }
+fn glow_along(glow: u64) -> bool { (glow ^ glow >> 32) & 4294967295 == 0 }
+
 fn Slab.paint(slab: Slab, at: Spot) -> u8 { if slab.cells.is_empty() { slab.fill } else { slab.cells[((at.x * slab.size.z + at.z) * slab.size.y + at.y).to_u64()] } }
 
 /// Where a slab lies: its corner in voxels, how many voxels each of its cells is wide, and the metres of a voxel.
@@ -94,6 +127,9 @@ fn Slab.paint(slab: Slab, at: Spot) -> u8 { if slab.cells.is_empty() { slab.fill
 fn Loom.side(mut me: Loom, slab: Slab, side: Side, place: Place, mut mesh: stage.Mesh, mut indices: Vec<u32>) {
     me.mark(slab, side)
     let kind: u64 = if side.axis != 1 { 0 } else if side.ahead { 1 } else { 2 }
+    let uneven = !slab.light.is_empty()
+    let even = slab.even.to_u64()
+    if !uneven { std.slice.fill(mut me.glows, even | even << 16 | even << 32 | even << 48) }
     let slices = match side.axis { 0 => slab.size.x, 1 => slab.size.y, _ => slab.size.z }.to_u64()
     for slice in 0..slices {
         let first = slice * 32
@@ -102,7 +138,9 @@ fn Loom.side(mut me: Loom, slab: Slab, side: Side, place: Place, mut mesh: stage
             while bits != 0 {
                 let u = bits.trailing_zeros().to_u64()
                 bits = bits & (bits - 1)
-                let shade = if slab.own.is_empty() { me.shades[slab.around(side, slice, u, v).to_u64()] } else { 255u8 }
+                let around = if slab.own.is_empty() || uneven { slab.around(side, slice, u, v) } else { 0 }
+                let shade = if slab.own.is_empty() { me.shades[around.to_u64()] } else { 255u8 }
+                if uneven { me.glows[v * 32 + u] = slab.glow(side, slice, u, v, around) }
                 me.keys[v * 32 + u] = slab.paint(side.spot(slice.to_i32(), u.to_i32(), v.to_i32())).to_u16() | shade.to_u16() << 8
             }
         }
@@ -112,41 +150,43 @@ fn Loom.side(mut me: Loom, slab: Slab, side: Side, place: Place, mut mesh: stage
                 let u = bits.trailing_zeros().to_u64()
                 let key = me.keys[v * 32 + u]
                 let shade = (key >> 8).to_u32()
+                let glow = me.glows[v * 32 + u]
                 let wide: u64 = 1
-                if flat_across(shade) { while u + wide < 32 && bits >> (u + wide).to_u32() & 1 == 1 && me.keys[v * 32 + u + wide] == key { wide += 1 } }
+                if flat_across(shade) && glow_across(glow) { while u + wide < 32 && bits >> (u + wide).to_u32() & 1 == 1 && me.keys[v * 32 + u + wide] == key && me.glows[v * 32 + u + wide] == glow { wide += 1 } }
                 let mask = (((1u64 << wide.to_u32()) - 1) << u.to_u32()).to_u32()
                 bits = bits & ~mask
                 let high: u64 = 1
-                if flat_along(shade) {
-                    while v + high < 32 && me.rows[first + v + high] & mask == mask && me.same((v + high) * 32 + u, wide, key) {
+                if flat_along(shade) && glow_along(glow) {
+                    while v + high < 32 && me.rows[first + v + high] & mask == mask && me.same((v + high) * 32 + u, wide, key, glow) {
                         me.rows[first + v + high] = me.rows[first + v + high] & ~mask
                         high += 1
                     }
                 }
-                push_face(mut mesh, mut indices, side, place, me.tints[((key & 255).to_u64() - 1) * 3 + kind], shade, [slice.to_i32(), u.to_i32(), v.to_i32(), wide.to_i32(), high.to_i32()])
+                push_face(mut mesh, mut indices, side, place, me.tints[((key & 255).to_u64() - 1) * 3 + kind], shade, glow, [slice.to_i32(), u.to_i32(), v.to_i32(), wide.to_i32(), high.to_i32()])
             }
         }
     }
 }
 
-fn Loom.same(me: Loom, first: u64, count: u64, key: u16) -> bool {
-    for i in first..first + count { if me.keys[i] != key { return false } }
+fn Loom.same(me: Loom, first: u64, count: u64, key: u16, glow: u64) -> bool {
+    for i in first..first + count { if me.keys[i] != key || me.glows[i] != glow { return false } }
     true
 }
 
 /// `room` is the slice, u and v of the first voxel and how many voxels the face has along u and v.
-fn push_face(mut mesh: stage.Mesh, mut indices: Vec<u32>, side: Side, place: Place, tint: Tint, shade: u32, r#room: [i32; 5]) {
+fn push_face(mut mesh: stage.Mesh, mut indices: Vec<u32>, side: Side, place: Place, tint: Tint, shade: u32, glow: u64, r#room: [i32; 5]) {
     let slice = if side.ahead { r#room[0] + 1 } else { r#room[0] }
     let towards = if side.ahead { 1.0f32 } else { -1.0 }
     let normal = match side.axis { 0 => geo.vec3(towards, 0.0, 0.0), 1 => geo.vec3(0.0, towards, 0.0), _ => geo.vec3(0.0, 0.0, towards) }
     let first = mesh.corners()
     let step = place.step.to_f32() * place.metres
-    let white = geo.rgba(1.0, 1.0, 1.0, tint.solid).packed()
     let from_ = place.corner.vec3().scale(place.metres)
     for corner in 0..4i32 {
         let at = side.spot(slice, r#room[1] + (corner & 1) * r#room[3], r#room[2] + (corner >> 1) * r#room[4]).vec3().scale(step).add(from_)
-        let light = 0.4 + (shade >> (corner * 2).to_u32() & 3).to_f32() * 0.2
-        mesh.push(at, normal, white, geo.vec4(tint.roughness, tint.metalness, tint.glow, light), geo.vec4(tint.red, tint.green, tint.blue, tint.picture))
+        let dim = 0.4 + (shade >> (corner * 2).to_u32() & 3).to_f32() * 0.2
+        let light = (glow >> (corner * 16).to_u32() & 65535).to_u16()
+        let lamp = lamp_of(light)
+        mesh.push(at, normal, geo.rgba(lamp.r * dim, lamp.g * dim, lamp.b * dim, tint.solid).packed(), geo.vec4(tint.roughness, tint.metalness, tint.glow, dim * bright_of(light >> 12)), geo.vec4(tint.red, tint.green, tint.blue, tint.picture))
     }
     let turned = (side.axis == 0) == side.ahead
     let (b, c) = if turned { (first + 2, first + 1) } else { (first + 1, first + 2) }
@@ -212,7 +252,15 @@ fn Grid.slab(me: Grid, kinds: Kinds, chunk: u64) -> Slab {
     let size = me.chunks[chunk].size
     let solid: Vec<u64> = Vec.with_capacity(((size.x + 2) * (size.z + 2)).to_u64())
     for x in -1..size.x + 1 { for z in -1..size.z + 1 { solid.push(me.column(kinds.full, kinds.all_full, corner.x + x, corner.z + z, corner.y, corner.y + size.y)) } }
-    Slab { size, solid, cells: me.chunks[chunk].cells.clone(), fill: me.chunks[chunk].fill }
+    Slab { size, solid, cells: me.chunks[chunk].cells.clone(), fill: me.chunks[chunk].fill, light: me.lights(corner, size, 1), even: me.chunks[chunk].even }
+}
+
+/// The light of a chunk and round it, from the middle of cells of `step` voxels. Nothing when it is the same everywhere.
+fn Grid.lights(me: Grid, corner: Spot, size: Spot, step: i32) -> Vec<u16> {
+    if !me.lit { return [] }
+    let all: Vec<u16> = Vec.with_capacity(((size.x + 2) * (size.y + 2) * (size.z + 2)).to_u64())
+    for x in -1..size.x + 1 { for z in -1..size.z + 1 { for y in -1..size.y + 1 { all.push(me.light_at(corner.add(spot(x, y, z).times(step)).add(spot(step / 2, step / 2, step / 2)))) } } }
+    all
 }
 
 const SIDES: [Side; 6] = [Side { axis: 0, ahead: true }, Side { axis: 0, ahead: false }, Side { axis: 1, ahead: true }, Side { axis: 1, ahead: false }, Side { axis: 2, ahead: true }, Side { axis: 2, ahead: false }]
@@ -251,7 +299,7 @@ fn Grid.coarse(me: Grid, kinds: Kinds, chunk: u64, step: i32) -> Slab {
         for y in 0..size.y { if me.all_full(kinds, spot(beside, corner.y + y * step, along), spot(if inside_x { step } else { 1 }, step, if inside_z { step } else { 1 })) { bits = bits | 1u64 << (y + 1).to_u32() } }
         solid.push(bits)
     } }
-    Slab { size, solid, cells }
+    Slab { size, solid, cells, light: me.lights(corner, size, step), even: me.chunks[chunk].even }
 }
 
 /// True when a box of the grid has only full voxels. What sticks out of the grid does not count.
@@ -355,7 +403,7 @@ fn Grid.small_slab(me: Grid, kinds: Kinds, at: Spot, paint: u8) -> Slab {
         let (part, shift) = (((x + 7) % 8).to_u64(), ((z + 7) % 8 * 8).to_u32())
         solid.push(forms[first].parts[part] >> shift >> 7 & 1 | (forms[first + 1].parts[part] >> shift & 255) << 1 | (forms[first + 2].parts[part] >> shift & 1) << 9)
     } }
-    Slab { size: spot(PARTS, PARTS, PARTS), solid, cells: [], fill: paint }
+    Slab { size: spot(PARTS, PARTS, PARTS), solid, cells: [], fill: paint, even: me.light_at(at) }
 }
 
 /// The part of the usual size on the screen at which coarse cells take over.

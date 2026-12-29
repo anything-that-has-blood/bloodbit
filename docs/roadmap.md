@@ -164,7 +164,6 @@ In optional packages, when a game needs it:
 - **Voxels**, most of it found while `tarn` was made:
   - strain (a beam that breaks under its load);
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
-  - light that walls stop: a lamp without a shadow shines through rock, and `tarn` only guesses how dark a cave is from nine rays;
   - the bodies of small parts in the ground on other threads.
 
 ## Worlds that live
@@ -276,7 +275,7 @@ Known problems of `tarn`:
 
 - **Memory**: about 380 MB at the start and 410 MB after a long way on Linux (it was 510 and 840 MB). The driver of the card has about 200 MB of it, the grid 10 MB. A corner has 36 bytes (it was 60);
   places in whole voxels could make it smaller still. `tools/bit` needs some hundred MB more for the same game, not examined yet.
-- **Light and water**: lamps shine through rock, and water stands still. Both wait for the points above.
+- **Water** stands still.
 - **Not tried yet**: a computer with Windows or macOS, a true phone, and the sounds and the tune by a person who listens.
 
 ## Large goals

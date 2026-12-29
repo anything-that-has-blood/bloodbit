@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Light that walls stop**: after `voxel.World.light_up()`, caves are dark, and voxels with `Paint.lamp` shine in their colour round corners and not through rock. `World.bright` tells the rules how bright a place is. `COLOR.rgb` in a look of your own for voxels is the light of lamps now and no longer white ([voxel.md](voxel.md#light-that-walls-stop)).
 - **Models as voxels**: `voxel.Grid.of_model(bytes, metres)` turns a whole model with its pictures, bones, glass and glow into one grid, and `Grid.of_mesh` takes a picture ([voxel.md](voxel.md#files-of-magicavoxel-and-meshes)).
 - **Aircraft that fly by the forces on each part**: the new package `flight` cuts wings, tails and propellers into strips, so lift, stall, spin and the pull of the propeller come from the form of the aircraft. Four kinds are ready, a trainer, a glider, a jet and one on floats, each in a text file with the numbers of its book, and `tools/bit GAME flight fly trainer` flies a test beside them. Helps for the player have a switch each ([flight.md](flight.md)).
 - **A body gets another weight while it moves**: `space.set_weight(body, heavy, middle, swings)`, for fuel that burns and a load that falls off ([bump.md](bump.md)).

@@ -1,0 +1,119 @@
+namespace voxel
+
+/// The light of all voxels, found the slow way: again and again until nothing changes.
+fn slow_light(grid: Grid) -> Vec<u16> {
+    let dims = Dims.of(grid.paints)
+    let size = grid.size
+    let lights: Vec<u16> = Vec.filled(size.count().to_u64(), 0)
+    let changed = true
+    while changed {
+        changed = false
+        for x in 0..size.x { for z in 0..size.z { for y in 0..size.y {
+            let at = spot(x, y, z)
+            let paint = grid.get(at).to_u64()
+            let light = dims.gives[paint]
+            if dims.steps[paint] != WALL { for way in AROUND {
+                let from_ = at.add(way)
+                if !grid.holds(from_) { if way.y > 0 && dims.steps[paint] == 0 { light = brighter(light, SKY) }; continue }
+                let beside = lights[((from_.x * size.z + from_.z) * size.y + from_.y).to_u64()]
+                light = brighter(light, dimmer(beside, dims.steps[paint] + 1))
+                if way.y > 0 && dims.steps[paint] == 0 && beside & SKY == SKY { light = light | SKY }
+            } }
+            let i = ((x * size.z + z) * size.y + y).to_u64()
+            if lights[i] != light { lights[i] = light; changed = true }
+        } } }
+    }
+    lights
+}
+
+fn lights_agree(grid: Grid) -> bool {
+    let slow = slow_light(grid)
+    let i: u64 = 0
+    for x in 0..grid.size.x { for z in 0..grid.size.z { for y in 0..grid.size.y {
+        if grid.light_at(spot(x, y, z)) != slow[i] { return false }
+        i += 1
+    } } }
+    true
+}
+
+test "light after many changes is the light of a grid that was made so" {
+    let grid = Grid.new(spot(40, 38, 36))
+    let paints = [grid.paint(Paint { colour: geo.hex(0x808080) }), grid.paint(Paint { colour: geo.hex(0xff8040), lamp: 13 }), grid.paint(Paint { colour: geo.hex(0x4080ff), lamp: 9 }), grid.paint(Paint { clear: 0.5, soft: true }), grid.paint(Paint { clear: 0.8 })]
+    let _ = grid.fill(spot(0, 0, 0), spot(39, 20, 35), paints[0])
+    grid.light_up()
+    grid.relight()
+    assert lights_agree(grid)
+    let chance = geo.Chance.new(5)
+    for round in 0..24i32 {
+        for _ in 0..1 + round % 4 {
+            let at = spot(chance.below(40), chance.below(38), chance.below(36))
+            match chance.below(5) {
+                0 => { let _ = grid.cut_ball(at.vec3(), 3.0 + chance.single() * 5.0) }
+                1 => grid.set(at, paints[1 + chance.below(2).to_u64()])
+                2 => { let _ = grid.fill(at, at.add(spot(6, 1, 7)), paints[chance.below(5).to_u64()]) }
+                3 => { let _ = grid.cut(at, spot(at.x, 37, at.z)) }
+                _ => { let _ = grid.fill(at, at, 0) }
+            }
+        }
+        grid.relight()
+        assert lights_agree(grid)
+    }
+    let _ = grid.cut(spot(0, 0, 0), spot(39, 37, 35))
+    grid.relight()
+    assert lights_agree(grid) && grid.bright(spot(3, 0, 3)).sky == 1.0
+}
+
+test "a lamp shines round a corner and not through a wall" {
+    let grid = Grid.new(spot(20, 5, 20))
+    let stone = grid.paint(Paint {})
+    let lamp = grid.paint(Paint { colour: geo.hex(0xffffff), lamp: 15 })
+    let _ = grid.fill(spot(0, 0, 0), spot(19, 4, 19), stone)
+    let _ = grid.cut(spot(2, 1, 2), spot(17, 2, 4))
+    let _ = grid.cut(spot(2, 1, 6), spot(17, 2, 8))
+    let _ = grid.cut(spot(16, 1, 5), spot(17, 2, 5))
+    grid.light_up()
+    grid.set(spot(14, 1, 3), lamp)
+    grid.relight()
+    let (near, behind, round) = (grid.bright(spot(12, 1, 4)).lamp.r, grid.bright(spot(14, 1, 6)).lamp.r, grid.bright(spot(16, 1, 6)).lamp.r)
+    assert near > 0.6 && behind < round && round > 0.3 && behind < 0.4
+    assert grid.bright(spot(14, 1, 3)).sky == 0.0 && grid.bright(spot(3, 1, 7)).lamp.r < 0.01
+}
+
+test "faces have the light before them, and equal light joins them" {
+    let grid = Grid.new(spot(32, 16, 32))
+    let stone = grid.paint(Paint {})
+    let _ = grid.fill(spot(0, 0, 0), spot(31, 3, 31), stone)
+    let plain = grid.mesh(0, 1.0)
+    grid.light_up()
+    grid.relight()
+    let lit = grid.mesh(0, 1.0)
+    assert lit.indices.len() == plain.indices.len()
+    let _ = grid.fill(spot(8, 8, 8), spot(23, 8, 23), stone)
+    grid.set(spot(16, 4, 16), grid.paint(Paint { colour: geo.hex(0xff0000), lamp: 14 }))
+    grid.relight()
+    let mesh = grid.mesh(0, 1.0)
+    assert faces_out(mesh) && area(mesh) == area(plain) + 2.0 * 16.0 * 16.0 + 4.0 * 16.0 + 4.0
+    let (dark, red) = (1.0f32, 0u32)
+    for i in 0..mesh.corners() {
+        if mesh.normal(i).y < 0.5 || mesh.place(i).y != 4.0 { continue }
+        dark = std.num.min(dark, mesh.uvs(i).w)
+        red = std.num.max(red, mesh.light(i) & 255)
+        assert (mesh.light(i) >> 8 & 255) * 3 <= (mesh.light(i) & 255) + 3
+    }
+    assert dark < 0.4 && red > 150
+}
+
+test "a world tells how bright it is, and a part keeps the light of its place" {
+    let scene = bloodbit.Scene {}
+    let grid = Grid.new(spot(32, 32, 32))
+    let stone = grid.paint(Paint {})
+    let _ = grid.fill(spot(0, 0, 0), spot(31, 31, 31), stone)
+    let _ = grid.cut(spot(4, 4, 4), spot(27, 12, 27))
+    let _ = grid.fill(spot(15, 8, 15), spot(16, 12, 16), stone)
+    let world = World.new(mut scene, move grid, 1.0)
+    world.light_up()
+    world.show(mut scene, geo.Place.ZERO)
+    assert world.bright(scene, geo.place(8.5, 6.5, 8.5)).sky == 0.0 && world.bright(scene, geo.place(8.5, 40.0, 8.5)).sky == 1.0
+    let _ = world.hit(mut scene, geo.place(16.0, 11.5, 16.0), 1.4, 0.0)
+    assert world.parts.len() == 1 && world.parts[0].model.grid.light_at(spot(0, 0, 0)) == 0
+}

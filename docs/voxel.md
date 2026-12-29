@@ -69,6 +69,20 @@ world.pictures(mut app.scene, [app.pixels("turf.png") ?? return, app.pixels("ban
 - `world.wear(material, clear)` takes a second material for the clear ones, where `COLOR.a` says how solid a voxel is. With pictures in a look of your own, see `Model.pictures`.
 - `tools/bit breach.cases level looks` shows them. In `tarn` the mod [Workshop](../examples/tarn/mods/workshop/add/blocks.toml) adds glass, steps and fences.
 
+## Light that walls stop
+
+```blood
+let lamp = land.paint(voxel.Paint { colour: geo.hex(0xffc27a), glow: 3.0, lamp: 14 })   // it lights 14 voxels far, in its colour
+world.light_up()                                                                      // in `start`
+if world.bright(app.scene, walker.at).sky < 0.15 { }                                  // deep in a cave; `.lamp` is the light of lamps there
+```
+
+- The sky shines down into each column, and from there and from lamps the light goes from voxel to voxel, one of 15 steps darker each time. So it goes round corners, and not through rock. A change of the voxels changes the light in the same turn.
+- It is made for blocks of about a metre, because 15 voxels are the farthest. Caves get no light from the sky of the scene, and `Paint.lamp` needs no lamps of the scene. The sun has its shadow as before.
+- Glass and forms let the light through, and each voxel of water takes one step more.
+- Things that are no voxels know nothing of it: tint them by `world.bright`, as `tarn` does in `shade`. A loose part keeps the light of the place that it came from.
+- A look of your own gets the lamps in `COLOR.rgb`, and the part of the sky is in the shade that goes to `AO`. `tools/bit breach.cases level light` shows three rooms.
+
 ## A land that is made while the player walks
 
 `examples/tarn` is a game of blocks, a metre each. Its grid has 4096 x 96 x 4096 voxels and is empty at the start: a chunk of air costs almost nothing. `raise` in
@@ -121,6 +135,9 @@ The first number comes from a quieter run, the second from one with three progra
 | --- | --- | --- |
 | Mesh of a chunk, with its coarse levels | 0.4 to 0.9 ms | 0.06 ms |
 | A hit of 12 voxels across in a land of 512 x 128 x 512, with the search for loose parts | 0.1 to 0.3 ms | 0.04 ms |
+| Light after a lamp was put down in that land, on an Intel Xeon with 2.3 GHz and four times as many programs as threads | 0.5 ms | 0.14 ms |
+| Light after a hit of 12 voxels across, on the same busy Xeon | 2.2 ms | 0.5 ms |
+| Light of the whole land, 32 MB, on the same busy Xeon | 1,100 ms | |
 | Its new meshes (at most 9 chunks), on one thread | 1.7 to 3.4 ms | 0.4 ms |
 | A step of 200 loose parts that all roll on hills (up to 1,200 contacts), on one thread | 4.6 to 12 ms | 0.4 ms |
 | A line across the whole land | 0.006 to 0.03 ms | |
