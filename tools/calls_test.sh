@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tries `tools/bit` with callers that go away and with two at the same time: the steps of a caller that somebody ends are dropped, a history that
+# Tries `tools/bit` with callers that go away, also when only the shell round them ends, and with two at the same time: the steps of a caller that somebody ends are dropped, a history that
 # plays again says so, and each caller has a game of its own that no other one closes.
 # The CI does it on Linux.
 set -e
@@ -30,6 +30,20 @@ tools/bit coins stop
 tools/bit coins again wait 1 > "$work/said" 2>&1 || fail "no answer after a stop"
 says said "^1 s, turn 60," "again does not start from the beginning"
 ! grep -q "plays .* again" "$work/said" || fail "again as the first step plays the history"
+
+sh -c 'tools/bit coins wait 100000 > "$1" 2>&1; echo "never comes here"' sh "$work/said-shell" &
+shell=$!
+for _ in $(seq 100); do [ "$(sed -n 2p "$(of "$BLOODBIT_CALLER")/call")" != asks ] || break; sleep 0.1; done
+inner=$(sed -n 1p "$(of "$BLOODBIT_CALLER")/call")
+sleep 1
+kill -9 "$shell"
+wait "$shell" 2> /dev/null || true
+ends "$inner"
+says said-shell "the shell of this call went away" "a call does not say that its shell went away"
+ends "$(cat "$(of "$BLOODBIT_CALLER")/pid")"
+tools/bit coins turns 0 > "$work/said" 2>&1 || fail "no answer after a shell that went away"
+says said "the game dropped its steps: .wait 100000." "the steps of a shell that went away continue"
+says said "^1 s, turn 60," "the game does not stand where it stood before the steps of that shell"
 
 tools/bit coins again wait 1500 turns 7 > "$work/said" 2>&1 &
 ada=$!
