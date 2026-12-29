@@ -1,0 +1,219 @@
+/// The rooms of a house: they come when somebody is near, and cost nothing while nobody can look in.
+namespace quarters
+
+/// A house with its rooms and all things in them. It takes the place of its shape while somebody can look in. Places count from the place of its lot.
+pub struct Rooms {
+    /// Everything but the doors, which move, and the glass.
+    pub shape: stage.Mesh = stage.Mesh {}
+    /// The panes through which one sees.
+    pub glass: stage.Mesh = stage.Mesh {}
+    /// Where somebody can look in beside the doors.
+    pub openings: Vec<Opening> = []
+    pub lamps: Vec<Lamp> = []
+    pub hums: Vec<Hum> = []
+    /// Ways through the rooms for somebody who lives there, in places of the world: `homes.way_in(number, here, there)`.
+    pub map: Option<ways.Map> = Option.None
+}
+
+/// A window or a hole in a wall. `out` looks away from the house.
+@derive(Copy, std.Show) pub struct Opening { pub at: geo.Vec3, pub out: geo.Vec3 }
+
+/// A door in an outer wall: the middle of its threshold, and the way out. It opens before those whom `carry` names, as soon as the rooms behind it are there, and is a wall until then.
+@derive(Copy, std.Show) pub struct Door { pub at: geo.Vec3, pub out: geo.Vec3, pub wide: f32 = 1.0, pub high: f32 = 2.1, pub colour: u32 = 0x7a4b32 }
+
+/// A light inside. It has no shadow, so keep its reach as small as its room.
+@derive(Copy, std.Show) pub struct Lamp { pub at: geo.Vec3, pub colour: u32 = 0xffd9a0, pub energy: f32 = 1.2, pub reach: f32 = 5.0 }
+
+/// A sound that goes on while somebody can look in: a file, or a name of `homes.sound`.
+@derive(std.Show) pub struct Hum { pub at: geo.Vec3, pub sound: str, pub volume: f32 = 1.0, pub reach: f32 = 14.0 }
+
+/// Words at a house: its sign.
+@derive(std.Show) pub struct Sign { pub at: geo.Vec3, pub words: str, pub height: f32 = 0.36, pub colour: u32 = 0xf4e3b4 }
+
+/// Rooms in the scene. `share` is how much of them the picture shows: 0 is the house from outside.
+struct Home { root: bloodbit.Node, mesh: bloodbit.Node, shapes: Vec<bloodbit.Geometry>, openings: Vec<Opening>, hums: Vec<Hum>, places: Vec<bloodbit.Node>, voices: Vec<bloodbit.Voice> = [], hinges: Vec<bloodbit.Node>, map: Option<ways.Map>, share: f32 = 0.0, memory: u64, card: u64 }
+
+struct Leaf { door: Door, open: f32 = 0.0, body: Option<bump.Body> = Option.None }
+
+/// So near the rooms are asked for, and so far away they go.
+const ROOMS_COME: f32 = 26.0
+const ROOMS_GO: f32 = 45.0
+/// So near somebody looks through a window or a door. Farther away the picture of a room on its glass is enough.
+const LOOKS_IN: f32 = 14.0
+const LOOKS_ON: f32 = 17.0
+/// Who is faster than this, in metres a second, only passes by.
+const PASSES: f32 = 12.0
+const DOOR_NEAR: f32 = 1.9
+const DOOR_SECONDS: f32 = 0.45
+const DOOR_ANGLE: f32 = 1.55
+
+/// A place in the world as the house sees it.
+fn Lot.inner(lot: Lot, at: geo.Place) -> geo.Vec3 { geo.Quat.turned(geo.Vec3.UP, -lot.turn).apply(at.sub(lot.at)) }
+
+fn Lot.has(lot: Lot, at: geo.Place) -> bool { let one = lot.inner(at); one.x > lot.low.x && one.y > lot.low.y && one.z > lot.low.z && one.x < lot.high.x && one.y < lot.high.y && one.z < lot.high.z }
+
+/// The houses so near to a place.
+fn Quarters.close<P>(me: Quarters<P>, at: geo.Place, reach: f32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for k in 0..me.blocks.len() { let i = me.blocks.len() - 1 - k; if me.blocks[i].parent is .Some(_) { break }; me.close_in(i.to_u32(), at, reach, mut found) }
+    found
+}
+
+fn Quarters.close_in<P>(me: Quarters<P>, part: u32, at: geo.Place, reach: f32, mut to: Vec<u32>) {
+    let one = me.blocks[part.to_u64()]
+    if one.away(at) >= reach { return }
+    if one.step == 0 { to.push(part); return }
+    for child in one.children { me.close_in(child, at, reach, mut to) }
+}
+
+/// Asks for the rooms of the houses round the eye. Who passes by fast does not get them.
+fn Quarters.ask_rooms<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place) {
+    if !me.whole || me.over || app.time < me.full_until || me.speed.length() > PASSES { return }
+    for part in me.close(eye, ROOMS_COME) {
+        if !me.shown[part.to_u64()] || me.homes.contains(part) || me.bare.contains(part) || me.asked.any({ one => one.rooms && one.part == part }) { continue }
+        let making = Making { plots: Plots.some<P>(me.plots, [part]), lots: [me.lots[part.to_u64()]], foot: me.lots[part.to_u64()].at, step: 0, fine: 1.0, inside: true }
+        me.asked.push(Asked { part, less: me.less, rooms: true, away: app.beside(move making, name: "rooms") })
+    }
+}
+
+fn mesh_weight(mesh: stage.Mesh) -> u64 { (mesh.numbers.len() + mesh.indices.len()) * 4 }
+
+/// Puts rooms that are ready into the scene, still hidden.
+fn Quarters.take_rooms<P: Plots>(mut me: Quarters<P>, mut app: bloodbit.App, part: u32, move rooms: Option<Rooms>) {
+    let made = move rooms ?? { me.bare.insert(part, true); return }
+    let at = part.to_u64()
+    if !me.shown[at] || me.homes.contains(part) || me.blocks[at].away(me.eye ?? geo.Place.ZERO) > ROOMS_GO { return }
+    let card = mesh_weight(made.shape) + mesh_weight(made.glass)
+    let more = bloodbit.Weight { memory: card * 2, card }
+    me.tell(mut app)
+    while !app.has_room(more) {
+        let far = me.farthest_home() ?? { me.full_until = app.time + REFUSED; me.log.no_rooms += 1; return }
+        me.drop_home(mut app, far)
+        me.tell(mut app)
+    }
+    let Rooms { shape, glass, openings, lamps, hums, map } = move made
+    let lot = me.lots[at]
+    let root = app.scene.group(at: lot.at, turn: .{ y: lot.turn })
+    let shapes: Vec<bloodbit.Geometry> = [app.scene.geometry(move shape)]
+    let mesh = app.scene.mesh(shapes[0], .{ material: me.look, parent: root })
+    if !glass.indices.is_empty() {
+        shapes.push(app.scene.geometry(move glass))
+        let _ = app.scene.mesh(shapes[1], .{ material: me.glass, parent: root })
+    }
+    let hinges: Vec<bloodbit.Node> = []
+    let holes = move openings
+    for door in Plots.doors<P>(me.plots, part) {
+        let side = geo.Vec3.UP.cross(door.out)
+        let hinge = app.scene.group(at: door.at.sub(side.scale(door.wide * 0.5)).place(), turn: .{ y: std.f32.atan2(door.out.x, door.out.z) }, parent: root)
+        app.scene.box(door.wide, door.high, 0.06, at: geo.place(door.wide.to_f64() * 0.5, door.high.to_f64() * 0.5, 0.0), colour: door.colour, roughness: 0.8, parent: hinge)
+        app.scene.box(0.05, 0.05, 0.2, at: geo.place(door.wide.to_f64() * 0.88, door.high.to_f64() * 0.48, 0.0), colour: 0xc9b27a, roughness: 0.3, metalness: 1.0, parent: hinge)
+        hinges.push(hinge)
+        holes.push(Opening { at: door.at.add(geo.vec3(0.0, door.high * 0.6, 0.0)), out: door.out })
+    }
+    for lamp in lamps { let _ = app.scene.lamp(at: lamp.at.place(), colour: lamp.colour, energy: lamp.energy, reach: lamp.reach, shadow: false, parent: root) }
+    let places = [app.scene.group(at: one.at.place(), parent: root) for one in hums]
+    me.hang(mut app.scene, part, root)
+    app.scene.name(root, "rooms $part")
+    app.scene.show(root, false)
+    me.homes.insert(part, Home { root, mesh, shapes: move shapes, openings: move holes, hums: move hums, places: move places, hinges: move hinges, map: move map, memory: more.memory, card })
+    me.log.rooms_came += 1
+    me.changed = true
+}
+
+/// Hangs the signs of a house on its node.
+fn Quarters.hang<P: Plots>(me: Quarters<P>, mut scene: bloodbit.Scene, part: u32, parent: bloodbit.Node) {
+    for one in Plots.signs<P>(me.plots, part) { let _ = scene.words(one.words, .{ at: one.at.place(), height: one.height, colour: one.colour, facing: false, lit: true, rim_width: 0.0, parent }) }
+}
+
+/// Rooms that nobody sees now, the farthest first.
+fn Quarters.farthest_home<P>(me: Quarters<P>) -> Option<u32> {
+    let (best, far): (Option<u32>, f32) = (.None, -1.0)
+    for (part, home) in me.homes.entries() { if home.share > 0.0 { continue }; let away = me.blocks[part.to_u64()].away(me.eye ?? geo.Place.ZERO); if away > far { far = away; best = .Some(part) } }
+    best
+}
+
+fn Quarters.drop_home<P>(mut me: Quarters<P>, mut app: bloodbit.App, part: u32) {
+    let home = me.homes.remove(part) ?? return
+    for voice in home.voices { app.sounds.stop(voice) }
+    app.scene.remove(home.root)
+    for shape in home.shapes { app.scene.free_geometry(shape) }
+    if home.share > 0.0 && me.held[part.to_u64()] is .Some(held) { app.scene.set_material(held.node, held.material); app.scene.show(held.node, me.shown[part.to_u64()]) }
+    me.log.rooms_went += 1
+    me.changed = true
+}
+
+/// Whether somebody at the eye sees something of the rooms, or somebody of the game is in them.
+fn Quarters.looks_in<P>(me: Quarters<P>, part: u32, home: Home, eye: geo.Place) -> bool {
+    let lot = me.lots[part.to_u64()]
+    if lot.has(eye) || me.people.any({ one => lot.has(one) }) { return true }
+    let at = lot.inner(eye)
+    let far = if home.share > 0.0 { LOOKS_ON } else { LOOKS_IN }
+    home.openings.any({ one => let way = at.sub(one.at); way.length() < far && way.dot(one.out) > 0.0 })
+}
+
+/// Shows and hides rooms softly, turns the doors, and lets go what is far away.
+fn Quarters.live_in<P: Plots>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place) {
+    for part in [one for one in me.homes.keys()] {
+        let at = part.to_u64()
+        let away = me.blocks[at].away(eye)
+        if !me.shown[at] || away > ROOMS_GO { me.drop_home(mut app, part); continue }
+        let home = me.homes.remove(part) ?? continue
+        let held = me.held[at] ?? { me.homes.insert(part, move home); continue }
+        let wish = !me.changes(at) && me.looks_in(part, home, eye)
+        let to = if wish { std.f32.min(home.share + app.seconds / std.f32.max(me.form.fade, 0.001), 1.0) } else { std.f32.max(home.share - app.seconds / std.f32.max(me.form.fade, 0.001), 0.0) }
+        if to != home.share {
+            if home.share == 0.0 {
+                app.scene.show(home.root, true)
+                for i in 0..home.hums.len() { home.voices.push(app.play(me.sounds.lookup(home.hums[i].sound) ?? app.sound(home.hums[i].sound), bloodbit.Playback { volume: home.hums[i].volume, repeat: true, from: home.places[i], near: 2.0, reach: home.hums[i].reach })) }
+            }
+            if home.share == 0.0 || home.share == 1.0 { app.scene.set_material(home.mesh, me.fading); app.scene.set_material(held.node, me.fading); app.scene.show(held.node, true) }
+            home.share = to
+            app.scene.give_node(home.mesh, geo.vec4(to, 0.0, 0.0, 0.0))
+            app.scene.give_node(held.node, geo.vec4(1.0 - to, 1.0, 0.0, 0.0))
+            if to == 0.0 || to == 1.0 {
+                app.scene.set_material(home.mesh, me.look)
+                app.scene.set_material(held.node, held.material)
+                app.scene.show(home.root, to == 1.0)
+                app.scene.show(held.node, to == 0.0)
+                if to == 0.0 { for voice in std.mem.take(mut home.voices) { app.sounds.stop(voice) } }
+            }
+        }
+        if me.leaves.get_view(part) is .Some(leaves) { for i in 0..std.num.min(leaves.len(), home.hinges.len()) { app.scene.turn_to(home.hinges[i], y: std.f32.atan2(leaves[i].door.out.x, leaves[i].door.out.z) + smooth(leaves[i].open) * DOOR_ANGLE) } }
+        me.homes.insert(part, move home)
+    }
+}
+
+fn smooth(share: f32) -> f32 { share * share * (3.0 - 2.0 * share) }
+
+/// Opens the doors before somebody, and shuts them behind. A door whose rooms are not in the picture stays shut and is a wall.
+fn Quarters.turn_doors<P>(mut me: Quarters<P>, seconds: f32) {
+    for part in [one for one in me.leaves.keys()] {
+        let leaves = me.leaves.remove(part) ?? continue
+        let lot = me.lots[part.to_u64()]
+        let there = if me.homes.get_view(part) is .Some(home) { home.share == 1.0 } else { false }
+        for leaf in mut leaves {
+            let near = there && me.people.any({ one => let way = lot.inner(one).sub(leaf.door.at); std.f32.abs(way.y) < leaf.door.high && way.with_y(0.0).length() < DOOR_NEAR })
+            leaf.open = geo.clamp(leaf.open + (if near { seconds } else { -seconds }) / DOOR_SECONDS, 0.0, 1.0)
+        }
+        me.leaves.insert(part, move leaves)
+    }
+}
+
+/// A sound that the game made, under the name by which rooms call it: `homes.sound("fire", app.sounds.make(crackle()))`.
+pub fn Quarters.sound<P>(mut me: Quarters<P>, name: str, sound: bloodbit.Sound) { me.sounds.insert(name.clone(), sound) }
+
+/// The houses whose rooms are in the picture now. Hang what lives there on `room_node`.
+pub fn Quarters.rooms<P>(me: Quarters<P>) -> Vec<u32> { let all = [part for (part, home) in me.homes.entries() if home.share > 0.0]; all.sort(); all }
+
+/// The node of the rooms of a house. It is hidden while nobody can look in, and gone when they are far away, with all that hangs on it.
+pub fn Quarters.room_node<P>(me: Quarters<P>, number: u32) -> Option<bloodbit.Node> { if me.homes.get_view(number) is .Some(home) { .Some(home.root) } else { .None } }
+
+/// The shortest way through the rooms of a house, while they are there: its corners, the goal last. Empty when there is none.
+pub fn Quarters.way_in<P>(me: Quarters<P>, number: u32, from_: geo.Place, to: geo.Place) -> Vec<geo.Place> {
+    let home = me.homes.get_view(number) ?? return []
+    let map = home.map ?? return []
+    map.path(map.near(from_) ?? return [], map.near(to) ?? return [])
+}
+
+/// The house in which this place is.
+pub fn Quarters.house_at<P>(me: Quarters<P>, at: geo.Place) -> Option<u32> { for part in me.close(at, 1.0) { if me.lots[part.to_u64()].has(at) { return .Some(part) } }; .None }

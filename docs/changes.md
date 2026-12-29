@@ -12,6 +12,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **A city that loads in parts**: with the new package `quarters` near houses are houses, and far ones are blocks and districts, each one mesh with one picture. The change is soft, the speed of the player decides what comes first, and there is never a hole.
   **[suburb](../examples/suburb/suburb.blood)** rides through a thousand houses at 200 km/h, and [quarters.md](quarters.md) has all about it.
+- **Rooms that are there only while somebody can look in**: houses of `quarters` get their rooms with lamps, sounds and ways when the player comes near, doors open by themselves, and from outside each window shows a painted room. In the rules of `layout` a room has a `lamp` and a `sound`.
 - `app.limit` counts what a game keeps too: `app.weighs` puts shapes and pictures under it with a name, and `app.has_room` asks whether more fits. `Part.report` lets a package add lines to `tools/bit GAME report`.
 - `bloodbit.packed(width, height, bytes)` makes a picture of the game a quarter as large on the card, in a job. `town.shell(house)` is a house of `layout` from outside with its door shut.
 - **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` and `Tiles.follow` bring it into the picture, the bodies and the plants, also in a land that loads in parts ([land.md](land.md#ground-that-the-player-changes)).

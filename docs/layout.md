@@ -64,6 +64,7 @@ sign = "BAKERY"                    # words over the door
 share = 1.2                        # how large it is beside the others
 narrow = 2.4                       # so wide at least
 things = ["stove", "sink", "table", "chair", "chair"]
+lamp = 0xffd9a0                    # the colour of its light, and `sound = "fire"`: only in a city in parts, see quarters.md
 
 [thing.chair]
 size = [0.44, 0.9, 0.44]           # its front looks along z

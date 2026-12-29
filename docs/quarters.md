@@ -34,6 +34,31 @@ The camera of the scene is the one who sees. Everything else follows from it, tu
 - **The change.** For 0.4 s each pixel shows either the old form or the new one, more and more the new one. Both have the same colours, the same light and the same shadow. `Form.fade` is this time.
 - **A wall that is missing.** `carry` makes the walls near the player in the same turn, and those of the next second of the way before. They wait for no picture.
 
+## Rooms
+
+![An inn from the street: behind the panes upstairs are painted rooms, below one looks through true rooms and out at the back](pictures/suburb-rooms.png)
+
+A house has three forms from near by:
+
+1. **From outside** each pane shows a room that is not there: the look of the house works out what the eye would meet in a box behind the glass. It costs no corner and no second picture.
+2. **26 metres away its rooms are made** by another thread, when the player is slower than 12 metres a second. They wait hidden, and cost memory but no time.
+3. **While somebody can look in**, through a door or a window at most 14 metres away, the true rooms take the place of the painted ones, with their lamps, their sounds and whoever lives there. The change is as soft as the others.
+   When nobody can look in any more, all of it hides again. 45 metres away it is gone.
+
+**Doors** open by themselves before those whom `carry` names, and shut behind them. A door is a wall in the space until its rooms are in the picture, so nobody walks into a house that is not there. With a full memory it stays shut.
+
+For a town of `layout` each house with furniture has rooms. In the rules, `lamp = 0xffe6c0` and `sound = "fire"` of a kind of room are its light and its sound: a file, or a name that the game gives to a sound of its own:
+
+```blood
+me.homes.sound("fire", app.sounds.make(crackle()))
+for number in me.homes.rooms() { .. }                                // the houses whose rooms are in the picture now
+let way = me.homes.way_in(number, host.at, kitchen)                  // through the doors of this house, for somebody who lives there
+let node = me.homes.room_node(number)                                // what hangs on it hides and goes with the rooms
+me.homes.house_at(me.legs.at)                                        // the house in which the player is
+```
+
+`examples/suburb/hosts.blood` has a host for each house, who is there only while somebody can see it.
+
 ## What comes first
 
 What is needed soonest, by the place and the speed of the camera. For equal times what lies in the picture goes before what lies behind the camera, the near before the far, and a coarse form before the finer one.
@@ -44,7 +69,7 @@ Who drives at 200 km/h asks for the blocks of the next 8 seconds (`Form.ahead`),
 `app.limit` counts the city too, beside the models, clips and sounds. When it is full:
 
 1. models that nobody shows go,
-2. then the parts of the city that are needed last,
+2. then rooms into which nobody looks, and the parts of the city that are needed last,
 3. then the pictures of the far blocks are made again, half as fine, up to three times,
 4. and at last the houses begin nearer, down to a fifth of their distance.
 
@@ -74,11 +99,12 @@ quarters.Quarters.new(mut app, town, quarters.Form { near: 110.0, block: 64.0, s
 $ tools/bit suburb press G wait 8 "quarters size"
 in parts   103 of 1178 houses (199 there, 25.3 MB, 243 came, 44 went), 153 of 170 blocks (170 there, 24.0 MB, 170 came, 0 went), ..
            260222 triangles, 55.4 MB on the card, 0 on their way
+rooms      1 of 4 houses with their rooms are in the picture (1.4 MB, 4 came, 0 went)
 $ tools/bit suburb "quarters late"
 nothing came too late
 ```
 
-`tools/bit suburb report` has the same lines with its times, and names `houses` and `far houses` among what holds the memory. A package of your own adds such lines with `Part.report`.
+`tools/bit suburb report` has the same lines with its times, and names `houses`, `rooms` and `far houses` among what holds the memory. A package of your own adds such lines with `Part.report`.
 
 ## Another world than that of `layout`
 
@@ -97,13 +123,15 @@ impl quarters.Plots for Camp {
 - `some` gives another thread a small world with only these houses, so that it never waits for the game.
 - Without `simple` the far form is a box with the picture of each side. A roof wants its own faces there: see `House.simple` in [`packages/layout/parts.blood`](../packages/layout/parts.blood). Each face gets the picture of the house from the side to which it looks, front, back, left, right or from above.
 - `Simple.plain` is for what a picture on a face does not fit, such as the crown of a tree: a few corners with their colours.
-- `walls` gives the bodies for `carry`.
+- `walls` gives the bodies for `carry`, `doors` the doors that stand in their holes, and `signs` the words outside.
+- `rooms` gives the inside: a shape without doors and glass, the glass, the windows through which one looks in, lamps, sounds and a `ways.Map`. `quarters.room_pane` puts a pane with a painted room into a shape.
 
 ## Limits
 
 - The colours of a house are those of its corners. A house with pictures on its walls does not get them into its far form yet.
-- The far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
-- Rooms are not there yet: a door of a house in the city stays shut.
+- The far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
+- A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either.
+- Bodies of the game that lie in a house, and who lives there, are the work of the game: the package `records` keeps what somebody changed.
 - A saved game does not hold the city. `start` makes it again, as it does with `land.Tiles`.
 - A browser has one thread. It makes the parts between its pictures, so there a fast ride shows simple forms for longer.
-- No true graphics card drew the picture above: it comes from a program that draws on the processor.
+- No true graphics card drew the pictures above: they come from a program that draws on the processor.

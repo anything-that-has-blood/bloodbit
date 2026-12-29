@@ -181,7 +181,7 @@ Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones and the places of all nodes in the world are there, see [jobs.md](jobs.md). Left: the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Who is pushed keeps the balance, takes a step, grabs a rail or falls with the hands first ([balance.md](balance.md)). Left: far figures without bones.
-- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: far parts as files, and rooms that come when the player is near.
+- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: far parts as files, and the pictures of materials in far parts.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
 
 Optional packages:
