@@ -1,0 +1,294 @@
+/// Plays film scenes from a text. In `start`: `cutscene.open(mut app, "meeting")` reads `assets/meeting.scene`, and `person` and `place` name what the text speaks of.
+/// `begin` plays one of its scenes from where all people stand.
+namespace cutscene
+
+@derive(papers.Kept) struct Person { name: str, node: bloodbit.Node, walk: f32, run: f32, high: f32, gait: bloodbit.Gait, lively: bool = false }
+@derive(papers.Kept) struct Lamp { name: str, node: bloodbit.Node, light: bloodbit.Light }
+
+/// The box with the words, and the button that skips.
+struct Box { panel: bloodbit.Control = bloodbit.Control {}, who: bloodbit.Control = bloodbit.Control {}, words: bloodbit.Control = bloodbit.Control {}, said: Option<u64> = Option.None, skip: bloodbit.Control = bloodbit.Control {}, corner: bloodbit.Control = bloodbit.Control {}, left: f32 = 0.0, voice: Option<bloodbit.Voice> = Option.None }
+
+/// The film scenes of one file, a field of the game. `cutscene.open` gives it.
+@derive(papers.Kept) pub struct Cutscene {
+    @papers.Kept(how: "stays") pub script: Script = Script {}
+    /// The seconds in which the camera goes back to that of the game at the end.
+    pub back: f32 = 0.8
+    /// How wide the words are.
+    pub width: f32 = 620.0
+    people: Vec<Person> = []
+    spots: Vec<(str, Vec<geo.Place>)> = []
+    lamps: Vec<Lamp> = []
+    @papers.Kept(how: "stays") voices: std.Map<str, bloodbit.Sound> = std.Map.new()
+    @papers.Kept(how: "stays") sounds: std.Map<str, bloodbit.Sound> = std.Map.new()
+    values: std.Map<str, f32> = std.Map.new()
+    plan: Option<Plan> = Option.None
+    time: f32 = 0.0
+    /// All that begins until here has begun.
+    was: f32 = -1.0
+    /// The values and the lights as they were at the start of the scene.
+    first: std.Map<str, f32> = std.Map.new()
+    eye: bloodbit.Node = bloodbit.Node.NONE
+    old: bloodbit.Node = bloodbit.Node.NONE
+    films: bool = false
+    hurry: bool = false
+    over: bool = false
+    dark: f32 = 0.0
+    @papers.Kept(how: "stays") cover: Option<u64> = Option.None
+    @papers.Kept(how: "stays") box: Box = Box {}
+}
+
+const DARK: str = "vec3 paint(vec2 at) { return picture(at) * (1.0 - value(0)); }"
+/// The button to skip stays so many seconds after a key.
+const OFFERS: f32 = 3.0
+
+/// Reads a file with film scenes, in `start`. Its mistakes go to `app.faults`.
+pub fn open(mut app: bloodbit.App, name: str) -> Cutscene {
+    let path = if name.contains(".") { name.clone() } else { "assets/$name.scene" }
+    let bytes = app.bytes(path) ?? return Cutscene {}
+    from_text(mut app, path, std.text.from_utf8(bytes) ?? "")
+}
+
+fn from_text(mut app: bloodbit.App, path: str, text: str) -> Cutscene {
+    let made = Cutscene { script: read(path, text) }
+    for fault in made.script.faults { tell(mut app, fault) }
+    let folder = ""
+    let parts = path.split("/")
+    for i in 0..parts.len() - 1 { folder.push("${parts[i]}/") }
+    let words: Vec<(str, str)> = [("cutscene.skip", "Skip")]
+    for take in made.script.takes {
+        for cue in take.cues {
+            match cue.deed {
+                .Say(line) => if line.id != "" {
+                    let key = "${take.name}.${line.id}"
+                    words.push((key.clone(), line.words.clone()))
+                    if line.voiced { let _ = made.voices.insert(key.clone(), app.sound("${folder}voices/$key.ogg")) }
+                }
+                .Sound { name, .. } | .Music { name, .. } => if name != "" { let _ = made.sounds.insert(name.clone(), app.sound_at("$folder$name.ogg")) }
+                .Cover { .. } => if made.cover is .None { made.cover = .Some(app.scene.filters.len()); app.scene.filters.push(.{ shader: DARK, on: false, values: [0.0] }) }
+                _ => {}
+            }
+        }
+    }
+    app.other_words(words)
+    made
+}
+
+fn tell(mut app: bloodbit.App, fault: str) { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+
+/// How somebody of a scene is.
+@derive(Eq, std.Show) pub struct Manner {
+    /// Metres in a second.
+    pub walk: f32 = 1.5
+    pub run: f32 = 3.8
+    /// How high the figure is, for the cameras. 0 measures it, with all that it holds up.
+    pub high: f32 = 0.0
+    /// The clips to stand and to walk, when their names do not tell.
+    pub gait: bloodbit.Gait = bloodbit.Gait {}
+}
+
+/// Names a figure for the text, in `start`: `film.person("Ada", ada)`. The same name again changes it.
+pub fn Cutscene.person(mut me: Cutscene, name: str, node: bloodbit.Node, move manner: Manner = Manner {}) {
+    let made = Person { name: name.clone(), node, walk: manner.walk, run: manner.run, high: manner.high, gait: manner.gait }
+    if me.who(name) is .Some(at) { me.people[at] = made } else { me.people.push(made) }
+}
+
+/// Names a place for the text: `film.place("well", geo.place(2.0, 0.0, 5.0))`.
+pub fn Cutscene.place(mut me: Cutscene, name: str, at: geo.Place) { me.path(name, [at]) }
+
+/// Names a way through some places, for a camera that rides along it or for somebody who walks it.
+pub fn Cutscene.path(mut me: Cutscene, name: str, places: [geo.Place]) {
+    for i in 0..me.spots.len() { if me.spots[i].0 == name { me.spots[i].1 = places.to_vec(); return } }
+    me.spots.push((name.clone(), places.to_vec()))
+}
+
+/// Names a light for the text, with all that it was made with: `light lantern 0.2 in 1` changes only how strong it is.
+pub fn Cutscene.lamp(mut me: Cutscene, name: str, node: bloodbit.Node, light: bloodbit.Light) {
+    let made = Lamp { name: name.clone(), node, light }
+    if me.lamp_at(name) is .Some(at) { me.lamps[at] = made } else { me.lamps.push(made) }
+}
+
+/// Whether a scene plays now. Then the game leaves its people, its camera and its keys alone.
+pub fn Cutscene.busy(me: Cutscene) -> bool { me.plan is .Some(_) }
+
+/// True in one turn, when a scene has ended or was skipped. The game goes on from where its people stand now: `me.walker.at = app.scene.position(ada)`.
+pub fn Cutscene.ended(me: Cutscene) -> bool { me.over }
+
+/// A value that a scene sets with `set door = 1`. 0 until then.
+pub fn Cutscene.number(me: Cutscene, name: str) -> f32 { me.values.lookup_str(name) ?? 0.0 }
+
+/// The name of the scene that plays now, or "".
+pub fn Cutscene.now(me: Cutscene) -> str { if me.plan is .Some(plan) { plan.name.clone() } else { "" } }
+
+/// Ends the scene in the next turn, with everybody and everything where the scene would have left them. The player has a button for it.
+pub fn Cutscene.skip(mut me: Cutscene) { me.hurry = me.busy() }
+
+/// Plays a scene of the file. One that plays already ends first.
+pub fn Cutscene.begin(mut me: Cutscene, mut app: bloodbit.App, scene: str) {
+    let at = me.script.take(scene) ?? { tell(mut app, "${me.script.file}: there is no scene `$scene`${meant(scene, me.script.names())}"); return }
+    if me.busy() { me.finish(mut app, true) }
+    let plan = me.lay(app, me.script.takes[at])
+    me.first = me.values.clone()
+    for lamp in me.lamps { let _ = me.first.insert("light ${lamp.name}", lamp.light.energy) }
+    if !app.scene.alive(me.eye) { me.eye = app.scene.camera() }
+    me.old = app.scene.eye
+    me.films = false
+    me.time = 0.0
+    me.was = -1.0
+    me.over = false
+    me.hurry = false
+    me.box = Box {}
+    me.plan = .Some(plan)
+    me.show(mut app, true)
+}
+
+/// How much wider than high the window is.
+fn shape_of(app: bloodbit.App) -> f32 { let size = app.size(); if size.y > 0.0 { size.x / size.y } else { 1.6 } }
+
+fn put(mut scene: bloodbit.Scene, node: bloodbit.Node, at: geo.Place, turn: geo.Quat) {
+    let parent = scene.parent(node)
+    if !scene.alive(parent) { scene.move_to(node, at); scene.set_turn(node, turn); return }
+    let world = scene.world(parent)
+    scene.move_to(node, world.basis.inverse().apply(at.sub(world.origin)).place())
+    scene.set_turn(node, scene.world_turn(parent).inverse().mul(turn))
+}
+
+/// Puts all things where they are at `time`. `plays` is false for the turn of a skip: then no sound and no clip begins that would be over.
+fn Cutscene.show(mut me: Cutscene, mut app: bloodbit.App, plays: bool) {
+    let plan = std.mem.replace(mut me.plan, Option.None) ?? return
+    let (time, was) = (me.time, me.was)
+    for i in 0..plan.tracks.len() { if plan.tracks[i].on { me.pose(mut app, plan, i, plays) } }
+    for lamp in me.lamps {
+        let name = "light ${lamp.name}"
+        let now = slid(plan.lights, lamp.name, me.first.lookup(name) ?? lamp.light.energy, time)
+        if plan.lights.any({ (one: Slide) -> bool => one.name == lamp.name }) { app.scene.set_light(lamp.node, bloodbit.Light { energy: now, ..lamp.light }) }
+    }
+    for one in plan.values { if one.at <= time { let _ = me.values.insert(one.name.clone(), slid(plan.values, one.name, me.first.lookup(one.name) ?? 0.0, time)) } }
+    if plan.covers.len() > 0 { me.dark = slid(plan.covers, "", 0.0, time) }
+    for (at, mark) in plan.marks {
+        if at <= was || at > time { continue }
+        match mark {
+            .Send(name) => app.send(name),
+            .Sound(name, from_) => if plays { if me.sounds.lookup(name) is .Some(sound) { let _ = app.play(sound, waits: true, from: if from_ is .Person(who) { me.people[who.to_u64()].node } else { bloodbit.Node.NONE }) } }
+            .Music(name, seconds) => { let layers: Vec<bloodbit.Sound> = if me.sounds.lookup(name) is .Some(sound) { [sound] } else { [] }; app.music(layers, when: .Now, fade: if seconds > 0.0 { seconds } else { 1.0 }) }
+        }
+    }
+    if plays { if plan.view(time, shape_of(app)) is .Some(view) {
+        if !me.films { me.films = true; app.scene.look_through(me.eye, plan.cuts[0].lasts) }
+        app.scene.set_lens(me.eye, .{ angle: view.angle })
+        app.scene.move_to(me.eye, view.place)
+        app.scene.set_turn(me.eye, view.turn)
+    } }
+    if plays { me.tell(mut app, plan) }
+    me.was = time
+    me.plan = .Some(plan)
+}
+
+fn Cutscene.pose(mut me: Cutscene, mut app: bloodbit.App, plan: Plan, i: u64, plays: bool) {
+    let track = plan.tracks[i]
+    let node = me.people[i].node
+    if !app.scene.alive(node) { return }
+    put(mut app.scene, node, track.spot(me.time), track.facing(me.time))
+    if track.shown(me.time) is .Some(shown) { app.scene.show(node, shown) }
+    if !me.people[i].lively { me.people[i].lively = app.scene.clips(node).len() > 0 }
+    if !me.people[i].lively { return }
+    let keeps = track.keeps(me.time)
+    let before = if me.was < 0.0 { "" } else { track.keeps(me.was) }
+    if keeps != "" && keeps != before { app.scene.play(node, keeps) }
+    if plays { for one in track.motions { if one.at > me.was && one.at <= me.time && !one.stays && one.clip != "" { app.scene.play(node, one.clip, once: true) } } }
+    if keeps == "" { app.scene.stride(node, track.speed(me.time), me.people[i].gait.clone()) }
+    let goal = track.glance(me.time)
+    if goal != .None && app.scene.head(node) is .Some(_) { app.scene.gaze(node, plan.face(goal, me.time)) }
+}
+
+/// The words that are said now.
+fn Cutscene.tell(mut me: Cutscene, mut app: bloodbit.App, plan: Plan) {
+    let now: Option<u64> = .None
+    for i in 0..plan.said.len() { if plan.said[i].at <= me.time && me.time < plan.said[i].at + plan.said[i].lasts { now = .Some(i) } }
+    if now == me.box.said && !app.language_changed() { return }
+    let old = me.box.said
+    me.box.said = now
+    let at = now ?? { me.close_box(mut app); return }
+    let one = plan.said[at]
+    let wide = std.f32.min(me.width, app.size().x - 80.0)
+    if !app.menu.there(me.box.panel) {
+        me.box.panel = app.menu.panel(.Bottom, 24.0, 14.0)
+        me.box.who = app.menu.label(me.box.panel, " ")
+        me.box.words = app.menu.text(me.box.panel, " ", wide)
+    }
+    let words = me.in_words(mut app, one)
+    let who = if app.has_word("people.${one.who}") { app.word("people.${one.who}") } else { one.who.clone() }
+    app.menu.show(me.box.who, who != "")
+    app.menu.say(me.box.who, "[b]$who[/]")
+    app.menu.say(me.box.words, words)
+    app.menu.size(me.box.words, wide, app.menu.count_lines(me.box.words, words, wide).to_f32() * app.menu.line_height(me.box.words))
+    if old == now { return }
+    app.announce(if who == "" { words } else { "$who: $words" })
+    if me.box.voice is .Some(voice) { app.sounds.stop(voice) }
+    me.box.voice = if me.voices.lookup(one.voice) is .Some(sound) { Option.Some(app.play(sound, waits: true)) } else { Option<bloodbit.Voice>.None }
+}
+
+fn Cutscene.in_words(me: Cutscene, mut app: bloodbit.App, one: Said) -> str {
+    let values: Vec<(str, str)> = [(name.clone(), "$value") for (name, value) in me.values.entries()]
+    if one.key == "" { app.fill(one.words, values) } else { app.word(one.key, values) }
+}
+
+fn Cutscene.close_box(mut me: Cutscene, mut app: bloodbit.App) { if app.menu.there(me.box.panel) { app.menu.remove(me.box.panel) }; me.box.panel = bloodbit.Control {} }
+
+/// The end is the same, whether all was seen or not.
+fn Cutscene.finish(mut me: Cutscene, mut app: bloodbit.App, skipped: bool) {
+    let end = if me.plan is .Some(plan) { plan.end } else { return }
+    me.time = end
+    me.show(mut app, !skipped)
+    me.close_box(mut app)
+    if skipped { if me.box.voice is .Some(voice) { app.sounds.stop(voice) } }
+    if app.menu.there(me.box.corner) { app.menu.remove(me.box.corner) }
+    if me.films && app.scene.alive(me.old) && app.scene.eye == me.eye { app.scene.look_through(me.old, if skipped { 0.0 } else { me.back }) }
+    me.box = Box {}
+    me.plan = .None
+    me.hurry = false
+    me.over = true
+}
+
+/// One press shows the button, and the next one skips. So nobody loses a scene by a key.
+fn Cutscene.offer(mut me: Cutscene, mut app: bloodbit.App) {
+    if app.menu.there(me.box.skip) {
+        if app.menu.clicked(me.box.skip) { me.hurry = true; return }
+        me.box.left = if app.input.any() { OFFERS } else { me.box.left - app.seconds }
+        if me.box.left <= 0.0 { app.menu.remove(me.box.corner); me.box.skip = bloodbit.Control {}; me.box.corner = bloodbit.Control {} }
+        return
+    }
+    if !app.input.any() { return }
+    me.box.left = OFFERS
+    me.box.corner = app.menu.panel(.TopRight, 16.0, 6.0)
+    me.box.skip = app.menu.button(me.box.corner, app.word("cutscene.skip"))
+    app.menu.focus(me.box.skip)
+}
+
+impl bloodbit.Part for Cutscene {
+    fn about() -> bloodbit.About { bloodbit.About { name: "cutscene", fits: "0.1", asks: "where, scenes" } }
+
+    fn start(mut me: Cutscene, mut app: bloodbit.App) { for fault in me.strangers() { tell(mut app, fault) } }
+
+    fn before(mut me: Cutscene, mut app: bloodbit.App) {
+        me.over = false
+        if me.busy() {
+            me.offer(mut app)
+            let end = if me.plan is .Some(plan) { plan.end } else { 0.0 }
+            if me.hurry || me.time + app.seconds >= end { let skipped = me.hurry; me.finish(mut app, skipped) } else { me.time += app.seconds; me.show(mut app, true) }
+        } else if me.dark > 0.0 { me.dark = std.f32.max(me.dark - app.seconds * 2.0, 0.0) }
+        if me.cover is .Some(at) { if at < app.scene.filters.len() { app.scene.filters[at].on = me.dark > 0.0; app.scene.filters[at].values = [me.dark] } }
+    }
+
+    fn answer(mut me: Cutscene, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 { return .None }
+        match words[0] {
+            "where" => .Some(if me.plan is .Some(plan) { "${plan.name}, ${tenths(me.time)} of ${tenths(plan.end)} seconds" } else { "no scene plays" }),
+            "scenes" => .Some(std.text.join(me.script.names(), " ")),
+            _ => .None,
+        }
+    }
+}
+
+fn tenths(value: f32) -> str { let all = (value * 10.0 + 0.5).to_i64(); "${all / 10}.${all % 10}" }
+
+impl std.Show for Cutscene { fn show(me: Cutscene, mut out: str) { out.push(if me.plan is .Some(plan) { "${plan.name} ${tenths(me.time)}/${tenths(plan.end)}" } else { "nothing" }) } }

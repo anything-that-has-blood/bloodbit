@@ -1,0 +1,209 @@
+/// The text of a film scene becomes cues. One comes after the other; `and` begins with the line above it, and what stands further in happens meanwhile.
+namespace cutscene
+
+/// How a camera sees its people.
+@derive(Copy, Eq, std.Show, papers.Kept) enum Frame { Close, Whole, Over, Both, From, Along }
+
+@derive(std.Show, papers.Kept) struct Shot { frame: Frame = Frame.Close, whom: Vec<str> = [], at: str = "", seconds: f32 = 0.0, other: bool = false }
+
+@derive(std.Show) enum Deed {
+    Walk { who: str, stops: Vec<str>, runs: bool }
+    Stand { who: str, at: str }
+    Turn { who: str, to: str }
+    /// Without a goal the eyes go ahead again.
+    Look { who: str, to: str }
+    Play { who: str, clip: str, stays: bool }
+    Rest { who: str }
+    Show { who: str, shown: bool }
+    Say(story.Line)
+    Wait(f32)
+    Camera(Shot)
+    Light { name: str, energy: f32, seconds: f32 }
+    Set { name: str, to: f32, seconds: f32 }
+    Sound { name: str, from_: str }
+    Music { name: str, seconds: f32 }
+    Send(str)
+    Cover { dark: bool, seconds: f32 }
+}
+
+@derive(std.Show) struct Cue { row: u32, level: u32, joined: bool, deed: Deed }
+
+/// A scene of the file, in the order of its lines.
+struct Take { name: str, row: u32, cues: Vec<Cue> = [] }
+
+/// What stands in a file with film scenes.
+pub struct Script {
+    file: str = ""
+    takes: Vec<Take> = []
+    /// Mistakes, each with its line.
+    pub faults: Vec<str> = []
+}
+
+const LINES: str = "`Ada walks to well`, `Ada: words`, `camera close on Ada`, `wait 1`"
+const DEEDS: [str; 11] = ["walks to", "runs to", "stands at", "turns to", "looks at", "looks ahead", "plays", "keeps", "rests", "comes", "goes"]
+const ORDERS: [str; 9] = ["camera", "wait", "light", "set", "sound", "music", "send", "black", "clear"]
+
+/// Reads film scenes: `== name` begins one. The mistakes are in `faults`.
+pub fn read(file: str, text: str) -> Script {
+    let me = Script { file: file.clone() }
+    let number: u32 = 0
+    let depths: Vec<u64> = []
+    for line in text.replace("\t", "    ").replace("\r", "").split("\n") {
+        number += 1
+        let deep: u64 = 0
+        while deep < line.len() && line.byte(deep) == ' ' { deep += 1 }
+        let words = line.trim().clone()
+        if words == "" || words == "#" || words.starts_with("# ") { continue }
+        if words.starts_with("== ") {
+            let name = words[3..words.len()].trim().clone()
+            if me.take(name) is .Some(at) { let row = me.takes[at].row; me.fault(number, "there is a scene `$name` already, in line $row") }
+            me.takes.push(Take { name, row: number })
+            depths = []
+            continue
+        }
+        if me.takes.len() == 0 { me.fault(number, "there is no scene yet: `== name` begins one"); continue }
+        while depths.len() > 1 && deep <= depths[depths.len() - 2] { let _ = depths.pop() ?? 0 }
+        if depths.len() == 0 { depths.push(deep) }
+        let last = depths[depths.len() - 1]
+        if deep > last { depths.push(deep) } else if deep < last { me.fault(number, "this line stands beside no other line: use the same spaces as one above it"); depths[depths.len() - 1] = deep }
+        let level = (depths.len() - 1).to_u32()
+        let joined = words.starts_with("and ")
+        if joined {
+            words = words[4..words.len()].trim().clone()
+            let cues = me.takes[me.takes.len() - 1].cues
+            if cues.len() == 0 || cues[cues.len() - 1].level != level { me.fault(number, "`and` stands right below the line that it begins with, and before all that stands further in"); joined = false }
+        }
+        let deed = me.deed(number, words) ?? { continue }
+        me.takes[me.takes.len() - 1].cues.push(Cue { row: number, level, joined, deed })
+    }
+    if me.takes.len() == 0 && me.faults.len() == 0 { me.fault(1, "there is no scene: `== name` begins one") }
+    me
+}
+
+fn Script.fault(mut me: Script, row: u32, words: str) { me.faults.push("${me.file}:$row: $words") }
+
+fn Script.take(me: Script, name: str) -> Option<u64> { for i in 0..me.takes.len() { if me.takes[i].name == name { return .Some(i) } }; .None }
+
+/// The names of its scenes, in their order.
+pub fn Script.names(me: Script) -> Vec<str> { [one.name.clone() for one in me.takes] }
+
+/// All that is said in it.
+pub fn Script.lines(me: Script) -> Vec<story.Line> {
+    let said: Vec<story.Line> = []
+    for take in me.takes { for cue in take.cues { if cue.deed is .Say(line) { said.push(line.clone()) } } }
+    said
+}
+
+fn meant(name: str, names: [str]) -> str { let near = papers.near_name(name, names); if near == "" { "" } else { ". Did you mean `$near`?" } }
+
+/// The words before and after a word that stands between them.
+fn cut(text: str, word: str) -> Option<(str, str)> {
+    let at = " $text ".find(" $word ") ?? return .None
+    .Some((if at == 0 { "" } else { text[0..at - 1].trim().clone() }, if at + word.len() >= text.len() { "" } else { text[at + word.len()..text.len()].trim().clone() }))
+}
+
+fn number_in(text: str) -> Option<f32> { let value = std.num.parse_f32(text) ?? return .None; if value.is_finite() { .Some(value) } else { .None } }
+
+/// The seconds at the end, as in `in 2`, and the text without them.
+fn Script.lasting(mut me: Script, row: u32, text: str) -> (str, f32) {
+    let words = text.split(" ")
+    if words.len() < 2 || words[words.len() - 2] != "in" { return (text.clone(), 0.0) }
+    let seconds = number_in(words[words.len() - 1]) ?? { me.fault(row, "after `in` stands a number of seconds, such as `in 2`"); return (text.clone(), 0.0) }
+    if seconds < 0.0 { me.fault(row, "nothing lasts ${words[words.len() - 1]} seconds") }
+    (std.text.join(words[0..words.len() - 2].to_vec(), " "), std.f32.max(seconds, 0.0))
+}
+
+fn names_in(text: str) -> Vec<str> { [one.trim().clone() for one in text.split(",") if one.trim() != ""] }
+
+fn Script.deed(mut me: Script, row: u32, text: str) -> Option<Deed> {
+    if text.contains(": ") || text.starts_with(": ") {
+        let line = story.line_of(text)
+        if line.words == "" { me.fault(row, "nothing is said here") }
+        return .Some(.Say(line))
+    }
+    let space = text.find(" ") ?? text.len()
+    let first = text[0..space].clone()
+    let rest = text[space..text.len()].trim().clone()
+    if ORDERS.to_vec().contains(first) { return me.order(row, first, rest) }
+    if first == "show" || first == "hide" { if rest != "" { return .Some(.Show { who: rest, shown: first == "show" }) } }
+    for (word, runs) in [("walks to", false), ("runs to", true)] {
+        if cut(text, word) is .Some((who, to)) {
+            let stops = names_in(to)
+            if stops.len() == 0 { me.fault(row, "where to? `Ada $word well`, or by more places, `Ada $word well, gate`"); return .None }
+            return .Some(.Walk { who, stops, runs })
+        }
+    }
+    if cut(text, "stands at") is .Some((who, at)) { return .Some(.Stand { who, at }) }
+    if cut(text, "turns to") is .Some((who, to)) { return .Some(.Turn { who, to }) }
+    if cut(text, "looks at") is .Some((who, to)) { return .Some(.Look { who, to }) }
+    if cut(text, "looks ahead") is .Some((who, _)) { return .Some(.Look { who, to: "" }) }
+    if cut(text, "plays") is .Some((who, clip)) { return .Some(.Play { who, clip, stays: false }) }
+    if cut(text, "keeps") is .Some((who, clip)) { return .Some(.Play { who, clip, stays: true }) }
+    if text.ends_with(" rests") { return .Some(.Rest { who: text[0..text.len() - 6].trim().clone() }) }
+    let near = meant(first, ORDERS)
+    let words = text.split(" ")
+    if near == "" && words.len() > 1 { near = meant(if words.len() > 2 { "${words[1]} ${words[2]}" } else { words[1].clone() }, DEEDS[0..9]) }
+    me.fault(row, "nobody understands `$text`$near${if near == "" { ". Lines are such as $LINES" } else { "" }}")
+    .None
+}
+
+fn Script.order(mut me: Script, row: u32, first: str, text: str) -> Option<Deed> {
+    if first == "wait" {
+        let seconds = number_in(text) ?? { me.fault(row, "`wait` needs seconds, such as `wait 1.5`"); return .None }
+        if seconds < 0.0 { me.fault(row, "nobody waits $text seconds"); return .None }
+        return .Some(.Wait(seconds))
+    }
+    if first == "send" { if text == "" || text.contains(" ") { me.fault(row, "`send` needs one word, such as `send open_gate`"); return .None }; return .Some(.Send(text.clone())) }
+    let (rest, seconds) = me.lasting(row, text)
+    match first {
+        "camera" => { let shot = me.shot(row, rest) ?? return .None; shot.seconds = seconds; .Some(.Camera(shot)) }
+        "black" | "clear" => if rest == "" { .Some(.Cover { dark: first == "black", seconds }) } else { me.fault(row, "this must be `$first in 1`"); .None },
+        "music" => if rest == "" { me.fault(row, "`music` needs a name, or `off`"); .None } else { .Some(.Music { name: if rest == "off" { "" } else { rest }, seconds }) },
+        "sound" => {
+            let (name, from_) = cut(rest, "from") ?? (rest.clone(), "")
+            if name == "" { me.fault(row, "`sound` needs a name, such as `sound bell from tower`"); return .None }
+            .Some(.Sound { name, from_ })
+        }
+        "light" => {
+            let words = rest.split(" ")
+            let energy = number_in(words[words.len() - 1])
+            if words.len() < 2 || energy is .None { me.fault(row, "this must be `light lantern 0.5`, or `light lantern 0.5 in 2`"); return .None }
+            .Some(.Light { name: std.text.join(words[0..words.len() - 1].to_vec(), " "), energy: std.f32.max(energy ?? 0.0, 0.0), seconds })
+        }
+        _ => {
+            let parts = rest.split("=")
+            let to = if parts.len() == 2 { number_in(parts[1].trim()) } else { Option<f32>.None }
+            if to is .None || parts[0].trim() == "" { me.fault(row, "this must be `set door = 1`, or `set door = 1 in 2`"); return .None }
+            .Some(.Set { name: parts[0].trim().clone(), to: to ?? 0.0, seconds })
+        }
+    }
+}
+
+const SHOTS: str = "`camera close on Ada`, `camera on Ada`, `camera over Ada to Ben`, `camera both Ada, Ben`, `camera from tower to Ada`, `camera along path to Ada in 5`"
+
+fn Script.shot(mut me: Script, row: u32, text: str) -> Option<Shot> {
+    let made = Shot {}
+    let rest = text.clone()
+    if rest.ends_with(", other side") { made.other = true; rest = rest[0..rest.len() - 12].trim().clone() }
+    let space = rest.find(" ") ?? rest.len()
+    let first = rest[0..space].clone()
+    let words = rest[space..rest.len()].trim().clone()
+    let good = true
+    match first {
+        "close" => { made.frame = .Close; if cut(words, "on") is .Some(("", who)) { made.whom = [who] } else { good = false } }
+        "on" => { made.frame = .Whole; made.whom = [words] }
+        "both" => { made.frame = .Both; made.whom = names_in(words); good = made.whom.len() > 1 }
+        "over" => { made.frame = .Over; if cut(words, "to") is .Some((who, to)) { made.whom = [who, to] } else { good = false } }
+        "from" | "along" => {
+            made.frame = if first == "from" { .From } else { .Along }
+            let (at, to) = cut(words, "to") ?? (words.clone(), "")
+            if to != "" { made.whom = [to] } else if first == "from" { good = false }
+            if at == "" { good = false }
+            made.at = at
+        }
+        _ => good = false,
+    }
+    for one in made.whom { if one == "" { good = false } }
+    if !good { me.fault(row, "this camera is not known. There are $SHOTS"); return .None }
+    .Some(made)
+}

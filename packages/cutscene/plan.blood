@@ -1,0 +1,220 @@
+/// A scene with its times. Each place, turn, light and value follows from the time alone, so a scene that plays and one that is skipped end the same.
+namespace cutscene
+
+/// Seconds until somebody walks at full speed, and until somebody has turned.
+const RAMP: f32 = 0.3
+const TURNS: f32 = 0.45
+const FORWARD: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+
+@derive(Copy, Eq, papers.Kept) enum Goal { None, Person(u32), Spot(geo.Place) }
+
+@derive(papers.Kept) struct Trip { at: f32, lasts: f32 = 0.0, ramp: f32 = 0.0, speed: f32 = 0.0, stops: Vec<geo.Place> = [] }
+@derive(Copy, papers.Kept) struct Swing { at: f32, lasts: f32, to: geo.Quat }
+@derive(Copy, papers.Kept) struct Glance { at: f32, goal: Goal, asked: bool }
+@derive(papers.Kept) struct Motion { at: f32, clip: str, stays: bool }
+@derive(Copy, papers.Kept) struct Flip { at: f32, on: bool }
+
+/// One person in a scene.
+@derive(papers.Kept) struct Track {
+    /// Only who has a part in the scene is moved by it.
+    on: bool = false
+    start: geo.Place = geo.Place.ZERO
+    turn: geo.Quat = geo.Quat {}
+    high: f32 = 1.7
+    /// How high the head is, from its neck to its top.
+    head: f32 = 0.35
+    trips: Vec<Trip> = []
+    swings: Vec<Swing> = []
+    glances: Vec<Glance> = []
+    motions: Vec<Motion> = []
+    flips: Vec<Flip> = []
+}
+
+/// A light or a value goes to a number.
+@derive(papers.Kept) struct Slide { at: f32, lasts: f32, name: str, to: f32 }
+
+@derive(papers.Kept) struct Said { at: f32, lasts: f32, row: u32, person: Option<u32>, who: str, mood: str, words: str, key: str, voice: str }
+
+@derive(papers.Kept) enum Mark { Send(str), Sound(str, Goal), Music(str, f32) }
+
+@derive(papers.Kept) struct Cut { at: f32, lasts: f32, row: u32, frame: Frame, whom: Vec<Goal> = [], side: geo.Vec3 = geo.Vec3.RIGHT, way: geo.Vec3 = geo.Vec3.BACK, ride: f32 = 0.0, path: Vec<geo.Place> = [], label: str = "" }
+
+@derive(papers.Kept) struct Plan {
+    name: str = ""
+    end: f32 = 0.0
+    tracks: Vec<Track> = []
+    cuts: Vec<Cut> = []
+    said: Vec<Said> = []
+    marks: Vec<(f32, Mark)> = []
+    lights: Vec<Slide> = []
+    values: Vec<Slide> = []
+    covers: Vec<Slide> = []
+    /// The side of the people on which the cameras stand.
+    side: geo.Vec3 = geo.Vec3.BACK
+}
+
+fn done(at: f32, lasts: f32, time: f32) -> f32 { if time >= at + lasts { 1.0 } else { geo.clamp((time - at) / lasts, 0.0, 1.0) } }
+fn soft(share: f32) -> f32 { share * share * (3.0 - 2.0 * share) }
+
+fn length_of(places: [geo.Place]) -> f32 { let long: f32 = 0.0; for i in 1..places.len { long += places[i - 1].distance_to(places[i]) }; long }
+
+/// The place so many metres along the stops.
+fn along(places: [geo.Place], far: f32) -> geo.Place {
+    let left = far
+    for i in 1..places.len {
+        let long = places[i - 1].distance_to(places[i])
+        if left < long { return places[i - 1].lerp(places[i], left / long) }
+        left -= long
+    }
+    places[places.len - 1]
+}
+
+fn Trip.new(at: f32, move stops: Vec<geo.Place>, speed: f32) -> Trip {
+    let long = length_of(stops)
+    if long < 0.01 || speed <= 0.0 { return Trip { at, stops } }
+    let ramp = std.f32.min(RAMP, long / speed)
+    Trip { at, lasts: long / speed + ramp, ramp, speed, stops }
+}
+
+/// The metres that are gone after so many seconds: slow at both ends, and even between them.
+fn Trip.far(me: Trip, gone: f32) -> f32 {
+    let left = me.lasts - gone
+    if gone < me.ramp { me.speed * gone * gone / (2.0 * me.ramp) } else if left < me.ramp { me.speed * (me.lasts - me.ramp) - me.speed * left * left / (2.0 * me.ramp) } else { me.speed * (gone - me.ramp / 2.0) }
+}
+
+/// When somebody comes to a place so many metres along.
+fn Trip.when(me: Trip, far: f32) -> f32 {
+    let first = me.speed * me.ramp / 2.0
+    if far < first { me.at + std.f32.sqrt(far * 2.0 * me.ramp / me.speed) } else { me.at + far / me.speed + me.ramp / 2.0 }
+}
+
+fn Trip.spot(me: Trip, time: f32) -> geo.Place { if time >= me.at + me.lasts { me.stops[me.stops.len() - 1] } else { along(me.stops, me.far(time - me.at)) } }
+
+fn Track.spot(me: Track, time: f32) -> geo.Place {
+    let best = me.start
+    for trip in me.trips { if trip.at <= time { best = trip.spot(time) } }
+    best
+}
+
+/// Metres in a second.
+fn Track.speed(me: Track, time: f32) -> geo.Vec3 {
+    let best = geo.Vec3.ZERO
+    for trip in me.trips { if trip.at <= time { best = if time >= trip.at + trip.lasts { geo.Vec3.ZERO } else { let old = std.f32.max(time - 0.02, trip.at); let new = old + 0.02; trip.spot(new).sub(trip.spot(old)).scale(50.0) } } }
+    best
+}
+
+fn Track.facing(me: Track, time: f32) -> geo.Quat {
+    let turn = me.turn
+    for one in me.swings { if one.at <= time { turn = turn.slerp(one.to, soft(done(one.at, one.lasts, time))) } }
+    turn
+}
+
+/// Where somebody looks who has turned: flat on the ground.
+fn Track.ahead(me: Track) -> geo.Vec3 { (if me.swings.len() > 0 { me.swings[me.swings.len() - 1].to } else { me.turn }).apply(FORWARD).with_y(0.0).normalized() }
+
+fn Track.shown(me: Track, time: f32) -> Option<bool> { let best: Option<bool> = .None; for one in me.flips { if one.at <= time { best = .Some(one.on) } }; best }
+fn Track.glance(me: Track, time: f32) -> Goal { let best = Goal.None; for one in me.glances { if one.at <= time { best = one.goal } }; best }
+/// The clip that somebody keeps now. Whoever walks on, or plays another one, ends it.
+fn Track.keeps(me: Track, time: f32) -> str {
+    let (best, since) = ("", -1.0f32)
+    for one in me.motions { if one.at <= time { best = if one.stays { one.clip.clone() } else { "" }; since = one.at } }
+    for trip in me.trips { if trip.at <= time && trip.at > since && trip.lasts > 0.0 { return "" } }
+    best
+}
+
+fn Track.face(me: Track, time: f32) -> geo.Place { me.spot(time).add(geo.vec3(0.0, me.high - me.head * 0.5, 0.0)) }
+
+fn Plan.face(me: Plan, goal: Goal, time: f32) -> geo.Place { match goal { .Person(who) => me.tracks[who.to_u64()].face(time), .Spot(at) => at, .None => geo.Place.ZERO } }
+/// How high somebody is, and how high the head. A place counts as somebody small.
+fn Plan.measures(me: Plan, goal: Goal) -> (f32, f32) { if goal is .Person(who) { (me.tracks[who.to_u64()].high, me.tracks[who.to_u64()].head) } else { (1.2, 0.5) } }
+
+/// The number that the slides with this name have reached, from `first` on.
+fn slid(slides: [Slide], name: str, first: f32, time: f32) -> f32 {
+    let value = first
+    for one in slides { if one.at <= time && one.name == name { value = geo.mix(value, one.to, soft(done(one.at, one.lasts, time))) } }
+    if slides.len == 0 { first } else { value }
+}
+
+/// What a camera sees.
+@derive(Copy) struct View { place: geo.Place = geo.Place.ZERO, turn: geo.Quat = geo.Quat {}, angle: f32 = 35.0 }
+
+fn view(place: geo.Place, to: geo.Place, angle: f32) -> View { View { place, turn: geo.Quat.looking(to.sub(place), geo.Vec3.UP), angle } }
+
+/// So far away a camera has so many metres in its picture, down and across.
+fn away(high: f32, wide: f32, angle: f32, aspect: f32) -> f32 { std.f32.max(high, wide / std.f32.max(aspect, 0.1)) / 2.0 / tangent(angle) }
+fn tangent(angle: f32) -> f32 { let half = geo.radians(angle) / 2.0; geo.sin(half) / geo.cos(half) }
+
+/// The camera of one cut at a time. It follows its people.
+fn Plan.framed(me: Plan, cut: Cut, time: f32, aspect: f32) -> View {
+    match cut.frame {
+        .Close => {
+            let face = me.face(cut.whom[0], time)
+            let (_, head) = me.measures(cut.whom[0])
+            view(face.add(cut.way.scale(away(head * 2.0, head * 1.6, 40.0, aspect))).add(geo.vec3(0.0, head * 0.12, 0.0)), face.add(geo.vec3(0.0, -head * 0.2, 0.0)), 40.0)
+        }
+        .Whole => {
+            let (high, head) = me.measures(cut.whom[0])
+            let middle = me.face(cut.whom[0], time).add(geo.vec3(0.0, head * 0.5 - high * 0.48, 0.0))
+            view(middle.add(cut.way.scale(away(high * 1.35, high * 0.9, 35.0, aspect))).add(geo.vec3(0.0, high * 0.12, 0.0)), middle, 35.0)
+        }
+        .Both => {
+            let middle = geo.Place.ZERO
+            let high: f32 = 0.0
+            for one in cut.whom { middle = middle.add(me.face(one, time).sub(geo.Place.ZERO).over(cut.whom.len().to_f32())); high = std.f32.max(high, me.measures(one).0) }
+            let across = cut.side.cross(geo.Vec3.UP)
+            let (wide, deep) = (0.0f32, 0.0f32)
+            for one in cut.whom { let way = me.face(one, time).sub(middle); wide = std.f32.max(wide, std.f32.abs(way.dot(across))); deep = std.f32.max(deep, way.dot(cut.side)) }
+            let to = middle.add(geo.vec3(0.0, -high * 0.22, 0.0))
+            view(to.add(cut.side.scale(deep + away(high * 1.25, wide * 2.0 + high * 0.8, 35.0, aspect))).add(geo.vec3(0.0, high * 0.18, 0.0)), to, 35.0)
+        }
+        .Over => {
+            let (near, far) = (me.face(cut.whom[0], time), me.face(cut.whom[1], time))
+            let (high, head) = me.measures(cut.whom[0])
+            let way = far.sub(near).with_y(0.0).normalized()
+            let place = near.add(way.scale(-high * 0.45)).add(cut.side.scale((high * 0.3 + head * 0.75) * geo.clamp(aspect / 1.8, 0.25, 1.0))).add(geo.vec3(0.0, head * 0.3, 0.0))
+            // The far one stands a little beside the middle, and the near one fills the other side.
+            let beside = place.distance_to(far) * tangent(35.0) * aspect * 0.32
+            view(place, far.add(way.cross(geo.Vec3.UP).scale(if way.cross(geo.Vec3.UP).dot(cut.side) > 0.0 { -beside } else { beside })).add(geo.vec3(0.0, -head * 0.25, 0.0)), 35.0)
+        }
+        .From => view(cut.path[0], me.face(cut.whom[0], time), 40.0),
+        .Along => {
+            let share = if cut.ride <= 0.0 { 1.0 } else { soft(done(cut.at, cut.ride, time)) }
+            let place = along(cut.path, length_of(cut.path) * share)
+            if cut.whom.len() > 0 { return view(place, me.face(cut.whom[0], time), 40.0) }
+            let long = length_of(cut.path)
+            let far = std.f32.min(long * share, long * 0.98)
+            view(place, place.add(along(cut.path, far + long * 0.02).sub(along(cut.path, far))), 40.0)
+        }
+    }
+}
+
+/// The camera now, on its soft way between two cuts too. `.None` before the first one.
+fn Plan.view(me: Plan, time: f32, aspect: f32) -> Option<View> {
+    let best: Option<View> = .None
+    for cut in me.cuts {
+        if cut.at > time { continue }
+        let new = me.framed(cut, time, aspect)
+        let share = soft(done(cut.at, cut.lasts, time))
+        best = if best is .Some(old) { if share < 1.0 { .Some(View { place: old.place.lerp(new.place, share), turn: old.turn.slerp(new.turn, share), angle: geo.mix(old.angle, new.angle, share) }) } else { .Some(new) } } else { .Some(new) }
+    }
+    best
+}
+
+/// A smooth way through some places, as many short straight ones.
+fn curved(places: [geo.Place]) -> Vec<geo.Place> {
+    if places.len < 3 { return places.to_vec() }
+    let made: Vec<geo.Place> = [places[0]]
+    for i in 1..places.len {
+        let (a, b) = (places[i - 1], places[i])
+        let before = if i > 1 { a.sub(places[i - 2]) } else { b.sub(a) }
+        let after = if i + 1 < places.len { places[i + 1].sub(b) } else { b.sub(a) }
+        let way = b.sub(a)
+        let (out, in_) = (before.add(way).scale(0.5), way.add(after).scale(0.5))
+        for k in 1u32..17 {
+            let t = k.to_f32() / 16.0
+            let (t2, t3) = (t * t, t * t * t)
+            made.push(a.add(way.scale(3.0 * t2 - 2.0 * t3)).add(out.scale(t3 - 2.0 * t2 + t)).add(in_.scale(t3 - t2)))
+        }
+    }
+    made
+}

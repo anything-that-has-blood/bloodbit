@@ -68,6 +68,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))
 - **[chrome](https://anything-that-has-blood.github.io/bloodbit/chrome/)**: metal, smooth and rough, that shows the room around it ([code](../examples/chrome/chrome.blood))
 - **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once ([code](../examples/city/city.blood))
+- **[farewell](https://anything-that-has-blood.github.io/bloodbit/farewell/)**: two friends part at the gate: a film scene from a text file, with a skip that leaves the same evening ([code](../examples/farewell/farewell.blood))
 - **[vale](https://anything-that-has-blood.github.io/bloodbit/vale/)**: a drawn valley that goes from summer to winter, with ink from two filters in a chain, fog by the distance and simpler firs far away ([code](../examples/vale/vale.blood))
 - **[comic](https://anything-that-has-blood.github.io/bloodbit/comic/)**: a lighthouse in ink, by an optional package with a filter over the picture ([code](../examples/comic/comic.blood))
 - **[corners](https://anything-that-has-blood.github.io/bloodbit/corners/)** Compare GTAO and hemisphere SSAO on a pile of blocks. ([code](../examples/corners/corners.blood))

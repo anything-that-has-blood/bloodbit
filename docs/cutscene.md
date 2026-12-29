@@ -1,0 +1,112 @@
+# Film scenes as text
+
+The optional package `cutscene` plays a scene from a short text: who goes where, says what, and is seen by which camera. The example [farewell](../examples/farewell/farewell.scene) uses it.
+
+![Ada comes to the gate to say goodbye to Ben](pictures/farewell.png)
+
+```
+== farewell
+camera both Ada, Ben in 1
+and Ada walks to Ben
+and Ben turns to Ada
+Ben: The last light. I must go before they close the gate. #late
+camera over Ben to Ada
+Ada: Then take my lantern. #lantern
+  send lantern
+set gate = 1 in 1.6
+and Ben turns to gate
+Ben walks to gate, wood
+  wait 1.5
+  Ada: You had better come back! #better
+hide Ben
+```
+
+- **Nobody writes times.** A walk lasts as long as the way needs, and a line as long as its voice, or as somebody needs to read it. A scene that somebody changes stays in step.
+- **It begins where all stand** in the game, and the game goes on from where they stand at its end.
+- **Played or skipped, it leaves the same world**: places, turns, lights, values, what is hidden, and all that was sent. Each of them follows from the time alone, and a skip is the last moment of the scene.
+
+## In a game
+
+```blood
+// start: reads assets/meeting.scene, or a path with an ending
+let film = cutscene.open(mut app, "meeting")
+film.person("Ada", ada)
+film.person("Ben", ben, high: 1.75)
+film.place("gate", geo.place(0.0, 0.0, -6.0))
+film.path("wall", [first, second, third])       // for a camera that rides along it
+film.lamp("lantern", lantern, light)            // the light that the lamp was made with
+
+// parts
+call.part(mut me.film, mut app)
+
+// turn
+if near && app.input.did("talk") { me.film.begin(mut app, "meeting") }
+if me.film.ended() { me.walker.at = app.scene.position(me.ada) }
+if !me.film.busy() { me.walk(mut app) }
+```
+
+- `busy()` is true while a scene plays. Then the game leaves its people, its camera and its keys alone. It can hide its hints: `app.hints(!me.film.busy())`.
+- `ended()` is true for one turn, after the end and after a skip. A walker of the game takes the new place there.
+- `number("gate")` is the value of `set gate = 1`, also between and after scenes. `send lantern` is `app.heard("lantern")`, once, also after a skip.
+- `now()` is the name of the scene. `skip()` ends it in the next turn. `begin` while a scene plays ends that one first.
+- `person` takes `walk` and `run` in metres a second, `gait` for the names of clips as in `scene.stride`, and `high`, the height for the cameras. Without `high` the figure is measured with all that it holds up.
+- **Skip**: the first key, click or finger shows a button for three seconds, and the next press on it skips, so nobody loses a scene by a key. Escape stays the pause menu, and a pause stops the scene, its voices and its sounds.
+- The camera of the game comes back in `film.back` seconds, or at once after a skip. A scene without a line `camera` leaves it alone.
+
+## Times
+
+One line comes after the other: it begins when the line above it has ended.
+
+- `and` before a line: it begins together with the line above it. The next line waits for both.
+- **What stands further in** happens meanwhile, one after another, and begins with the line above it. The next line waits for all of that too.
+- `wait 1.5` is a rest. `camera`, `send`, `show`, `sound` and `music` take no time, and neither does what has no `in SECONDS`.
+
+## People
+
+| Line | What it does |
+| --- | --- |
+| `Ada walks to well`, `Ada runs to gate, wood` | goes there, by all these places in a straight line. To a person: stops before them |
+| `Ada stands at well` | is there at once |
+| `Ada turns to Ben` | turns, to a person or a place |
+| `Ada looks at Ben`, `Ada looks ahead` | only the head. Without it all look at who speaks |
+| `Ada plays Wave` | a clip once, for as long as it is |
+| `Ada keeps Sit_Idle`, `Ada rests` | a clip again and again, until they walk, play another one or rest. A clip that is kept stays after the scene |
+| `hide Ada`, `show Ada` | |
+| `Ada (glad): words #id voice` | says it, in the form of a [story](story.md). `: words` alone is a voice without a person |
+
+A line with an `#id` has the name `SCENE.ID` for [other languages](people.md), and the name of a person can stand there as `people.Ada`. With `voice` it is `voices/SCENE.ID.ogg` beside the file.
+
+## Cameras
+
+They know people, not numbers. Each follows its people, fits a wide and a narrow window, and stays on one side of them, so that nobody seems to change places.
+
+| Line | What it shows |
+| --- | --- |
+| `camera close on Ada` | her face, from beside the one she talks to |
+| `camera on Ada` | all of her |
+| `camera over Ben to Ada` | Ada over the shoulder of Ben |
+| `camera both Ada, Ben` | all of these, also more than two |
+| `camera from tower to Ada` | from a place, and it turns with her |
+| `camera along wall to Ada in 6` | rides along a path. Without `to` it looks where it goes |
+
+`in 2` at the end of the others makes a soft way from the camera before instead of a cut. `, other side` stands on the other side of the two.
+
+## Everything else
+
+| Line | What it does |
+| --- | --- |
+| `light lantern 0.2 in 1` | how strong a light is |
+| `set gate = 1 in 2` | a value of the game goes there |
+| `sound bell from Ada` | `bell.ogg` beside the file, from a person or from everywhere |
+| `music evening`, `music off in 3` | other music, `evening.ogg` beside the file |
+| `send lantern` | tells the game |
+| `black in 1`, `clear in 1` | the picture goes and comes back. After the scene it comes back by itself |
+
+A line with `#` and a space is a remark.
+
+## For agents
+
+- Mistakes in the text stand in `app.faults` at the start, with the line and the name that was meant: also people, places and lights that the game has not named.
+- `tools/bit GAME "cutscene where"` says which scene plays and how far it is, `"cutscene scenes"` which there are.
+- A figure without clips glides, so a scene can be made with boxes first.
+- People walk straight from place to place and do not see walls: give them the places round a corner.

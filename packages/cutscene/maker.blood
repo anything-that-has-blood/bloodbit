@@ -1,0 +1,265 @@
+/// Lays the lines of a scene on their times, from where all people stand now.
+namespace cutscene
+
+/// Whoever walks to somebody stops so many metres before them.
+const NEAR: f32 = 1.5
+/// People see who talks from so many metres.
+const HEARS: f32 = 9.0
+/// A word of silence after each line.
+const BREATH: f32 = 0.25
+
+fn Cutscene.who(me: Cutscene, name: str) -> Option<u64> { for i in 0..me.people.len() { if me.people[i].name == name { return .Some(i) } }; .None }
+fn Cutscene.spots(me: Cutscene, name: str) -> Vec<geo.Place> { for one in me.spots { if one.0 == name { return one.1.clone() } }; [] }
+fn Cutscene.lamp_at(me: Cutscene, name: str) -> Option<u64> { for i in 0..me.lamps.len() { if me.lamps[i].name == name { return .Some(i) } }; .None }
+
+fn Cutscene.goal(me: Cutscene, name: str) -> Goal {
+    if me.who(name) is .Some(who) { return .Person(who.to_u32()) }
+    let places = me.spots(name)
+    if places.len() > 0 { .Spot(places[0]) } else { .None }
+}
+
+/// The names in the text that the game has not given.
+fn Cutscene.strangers(me: Cutscene) -> Vec<str> {
+    let people: Vec<str> = [one.name.clone() for one in me.people]
+    let places: Vec<str> = [one.0.clone() for one in me.spots]
+    let lamps: Vec<str> = [one.name.clone() for one in me.lamps]
+    let all = people.clone()
+    for one in places { all.push(one.clone()) }
+    let told: Vec<str> = []
+    for take in me.script.takes {
+        for cue in take.cues {
+            let (whom, spots, goals, lights): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = match cue.deed {
+                .Walk { who, stops, .. } => ([who.clone()], [], stops.clone(), []),
+                .Stand { who, at } => ([who.clone()], [at.clone()], [], []),
+                .Turn { who, to } | .Look { who, to } => ([who.clone()], [], if to == "" { [] } else { [to.clone()] }, []),
+                .Play { who, .. } | .Rest { who } => ([who.clone()], [], [], []),
+                .Show { who, .. } => (if lamps.contains(who) { [] } else { [who.clone()] }, [], [], []),
+                .Camera(shot) => ([], if shot.at == "" { [] } else { [shot.at.clone()] }, shot.whom.clone(), []),
+                .Light { name, .. } => ([], [], [], [name.clone()]),
+                .Sound { from_, .. } => ([], [], if from_ == "" || lamps.contains(from_) { [] } else { [from_.clone()] }, []),
+                _ => ([], [], [], []),
+            }
+            let row = "${me.script.file}:${cue.row}:"
+            for one in whom { if !people.contains(one) { told.push("$row nobody is called `$one`${meant(one, people)}. The game names people with `person(\"$one\", node)`") } }
+            for one in spots { if !places.contains(one) { told.push("$row there is no place `$one`${meant(one, places)}. The game names places with `place(\"$one\", at)`") } }
+            for one in goals { if !all.contains(one) { told.push("$row there is neither a person nor a place `$one`${meant(one, all)}. The game names them with `person` and `place`") } }
+            for one in lights { if !lamps.contains(one) { told.push("$row there is no light `$one`${meant(one, lamps)}. The game names lights with `lamp(\"$one\", node, light)`") } }
+        }
+    }
+    told
+}
+
+/// How somebody stands there now.
+fn Cutscene.track(me: Cutscene, scene: bloodbit.Scene, who: u64) -> Track {
+    let person = me.people[who]
+    let track = Track { start: scene.world_position(person.node), turn: scene.world_turn(person.node) }
+    let room = scene.room(person.node)
+    let top = (room.end().y - track.start.y).to_f32()
+    track.high = if person.high > 0.0 { person.high } else if top > 0.1 { top } else { 1.7 }
+    track.head = track.high * 0.2
+    if scene.head(person.node) is .Some(head) { track.head = geo.clamp(track.high - (scene.world_position(head).y - track.start.y).to_f32(), track.high * 0.12, track.high * 0.5) }
+    track
+}
+
+fn Cutscene.lay(me: Cutscene, app: bloodbit.App, take: Take) -> Plan {
+    let made = Plan { name: take.name.clone(), tracks: [me.track(app.scene, i) for i in 0..me.people.len()] }
+    for cue in take.cues {
+        let who = match cue.deed { .Walk { who, .. } | .Stand { who, .. } | .Turn { who, .. } | .Look { who, .. } | .Play { who, .. } | .Rest { who } | .Show { who, .. } => who.clone(), .Say(line) => line.who.clone(), _ => "" }
+        if me.who(who) is .Some(at) { made.tracks[at].on = true }
+    }
+    made.side = me.first_side(app, made)
+    let (_, end) = me.block(app, take, mut made, 0, 0, 0.0)
+    made.end = end
+    made
+}
+
+/// The cameras stand where the player looks from now.
+fn Cutscene.first_side(me: Cutscene, app: bloodbit.App, plan: Plan) -> geo.Vec3 {
+    if !app.scene.alive(app.scene.eye) { return geo.Vec3.BACK }
+    let eye = app.scene.world_position(app.scene.eye)
+    let way = geo.Vec3.ZERO
+    for one in plan.tracks { if one.on { way = way.add(eye.sub(one.start).with_y(0.0).normalized()) } }
+    if way.length() < 0.01 { geo.Vec3.BACK } else { way.normalized() }
+}
+
+/// The cues from `first` on that stand at least so far in, one after another. Gives the first one after them, and when all are done.
+fn Cutscene.block(me: Cutscene, app: bloodbit.App, take: Take, mut plan: Plan, first: u64, level: u32, begin: f32) -> (u64, f32) {
+    let i = first
+    let time = begin
+    let last = begin
+    while i < take.cues.len() && take.cues[i].level >= level {
+        if !take.cues[i].joined { last = time }
+        let end = std.f32.max(time, last + me.cue(app, take.cues[i], mut plan, last))
+        i += 1
+        if i < take.cues.len() && take.cues[i].level > level {
+            let (next, all) = me.block(app, take, mut plan, i, level + 1, last)
+            i = next
+            end = std.f32.max(end, all)
+        }
+        time = end
+    }
+    (i, time)
+}
+
+fn Plan.turn(mut me: Plan, who: u64, at: f32, way: geo.Vec3, lasts: f32 = TURNS) -> f32 {
+    let flat = way.with_y(0.0)
+    if flat.length() < 0.01 { return 0.0 }
+    if me.tracks[who].ahead().angle_to(flat) < 0.02 { return 0.0 }
+    me.tracks[who].swings.push(Swing { at, lasts, to: geo.Quat.looking(flat, geo.Vec3.UP) })
+    lasts
+}
+
+/// Puts one cue at its time, and gives its seconds.
+fn Cutscene.cue(me: Cutscene, app: bloodbit.App, cue: Cue, mut plan: Plan, at: f32) -> f32 {
+    match cue.deed {
+        .Walk { who, stops, runs } => {
+            let who = me.who(who) ?? return 0.0
+            let from_ = plan.tracks[who].spot(at)
+            let places: Vec<geo.Place> = [from_]
+            for i in 0..stops.len() {
+                if me.goal(stops[i]) is .Person(other) {
+                    let to = plan.tracks[other.to_u64()].spot(at)
+                    let way = to.sub(places[places.len() - 1])
+                    let far = way.length()
+                    if far > NEAR { places.push(places[places.len() - 1].add(way.scale((far - NEAR) / far))) }
+                } else { places.append_copy(me.spots(stops[i])) }
+            }
+            let person = me.people[who]
+            let trip = Trip.new(at, places, if runs { person.run } else { person.walk })
+            let far: f32 = 0.0
+            if trip.lasts > 0.0 { for i in 1..trip.stops.len() {
+                let way = trip.stops[i].sub(trip.stops[i - 1])
+                let _ = plan.turn(who, if i == 1 { at } else { trip.when(far) - TURNS * 0.4 }, way)
+                far += way.length()
+            } }
+            let lasts = trip.lasts
+            plan.tracks[who].trips.push(trip)
+            lasts
+        }
+        .Stand { who, at: spot } => {
+            let who = me.who(who) ?? return 0.0
+            let places = me.spots(spot)
+            if places.len() > 0 { plan.tracks[who].trips.push(Trip { at, stops: [places[0]] }) }
+            0.0
+        }
+        .Turn { who, to } => {
+            let who = me.who(who) ?? return 0.0
+            let goal = me.goal(to)
+            if goal == .None { return 0.0 }
+            plan.turn(who, at, plan.face(goal, at + TURNS).sub(plan.tracks[who].spot(at + TURNS)))
+        }
+        .Look { who, to } => { let who = me.who(who) ?? return 0.0; plan.tracks[who].glances.push(Glance { at, goal: me.goal(to), asked: true }); 0.0 }
+        .Play { who, clip, stays } => {
+            let who = me.who(who) ?? return 0.0
+            plan.tracks[who].motions.push(Motion { at, clip: clip.clone(), stays })
+            if stays { return 0.0 }
+            for (name, seconds) in app.scene.clips(me.people[who].node) { if name == clip { return seconds } }
+            0.0
+        }
+        .Rest { who } => { let who = me.who(who) ?? return 0.0; plan.tracks[who].motions.push(Motion { at, clip: "", stays: false }); 0.0 }
+        .Show { who, shown } => { if me.who(who) is .Some(who) { plan.tracks[who].flips.push(Flip { at, on: shown }) }; 0.0 }
+        .Say(line) => me.speech(app, cue.row, line, mut plan, at),
+        .Wait(seconds) => seconds,
+        .Camera(shot) => me.camera(shape_of(app), cue.row, shot, mut plan, at),
+        .Light { name, energy, seconds } => { plan.lights.push(Slide { at, lasts: seconds, name: name.clone(), to: energy }); seconds }
+        .Set { name, to, seconds } => { plan.values.push(Slide { at, lasts: seconds, name: name.clone(), to }); seconds }
+        .Sound { name, from_ } => { plan.marks.push((at, .Sound(name.clone(), me.goal(from_)))); 0.0 }
+        .Music { name, seconds } => { plan.marks.push((at, .Music(name.clone(), seconds))); 0.0 }
+        .Send(name) => { plan.marks.push((at, .Send(name.clone()))); 0.0 }
+        .Cover { dark, seconds } => { plan.covers.push(Slide { at, lasts: seconds, name: "", to: if dark { 1.0 } else { 0.0 } }); seconds }
+    }
+}
+
+/// So long somebody needs to read a line.
+fn reading(words: str) -> f32 { std.f32.max(1.0 + letters_in(words) * 0.055, 1.8) }
+fn letters_in(words: str) -> f32 { let count: f32 = 0.0; for one in std.bytes.of_str(words) { if one & 0xc0 != 0x80 { count += 1.0 } }; count }
+
+fn Cutscene.speech(me: Cutscene, app: bloodbit.App, row: u32, line: story.Line, mut plan: Plan, at: f32) -> f32 {
+    let person = me.who(line.who)
+    let key = if line.id == "" { "" } else { "${plan.name}.${line.id}" }
+    let long = if me.voices.lookup(key) is .Some(sound) { app.sounds.length(sound) } else { 0.0 }
+    let lasts = (if long > 0.0 { long } else { reading(line.words) }) + BREATH
+    if person is .Some(who) {
+        let partner = plan.partner(who, at)
+        for i in 0..plan.tracks.len() {
+            let glances = plan.tracks[i].glances
+            let asked = glances.len() > 0 && glances[glances.len() - 1].asked && glances[glances.len() - 1].goal != .None
+            if !plan.tracks[i].on || asked { continue }
+            let goal: Goal = if i != who { .Person(who.to_u32()) } else if partner is .Some(other) { .Person(other.to_u32()) } else { .None }
+            if goal is .Person(other) { if plan.tracks[i].spot(at).distance_to(plan.tracks[other.to_u64()].spot(at)) > HEARS { goal = .None } }
+            plan.tracks[i].glances.push(Glance { at, goal, asked: false })
+        }
+    }
+    plan.said.push(Said { at, lasts, row, person: if person is .Some(who) { Option.Some(who.to_u32()) } else { Option<u32>.None }, who: line.who.clone(), mood: line.mood.clone(), words: line.words.clone(), key, voice: if long > 0.0 { key.clone() } else { "" } })
+    lasts
+}
+
+/// The one to whom somebody speaks: who spoke before, or else who stands nearest.
+fn Plan.partner(me: Plan, who: u64, at: f32) -> Option<u64> {
+    let place = me.tracks[who].spot(at)
+    for i in 0..me.said.len() {
+        let one = me.said[me.said.len() - 1 - i]
+        if one.person is .Some(other) { if other.to_u64() != who && me.tracks[other.to_u64()].spot(at).distance_to(place) < HEARS { return .Some(other.to_u64()) } }
+    }
+    let best: Option<u64> = .None
+    let least = HEARS
+    for i in 0..me.tracks.len() { if i != who && me.tracks[i].on { let far = me.tracks[i].spot(at).distance_to(place); if far < least { least = far; best = .Some(i) } } }
+    best
+}
+
+/// The side of a line between two people on which the cameras stood until now, so that nobody seems to change places.
+fn Plan.side_of(me: Plan, way: geo.Vec3) -> geo.Vec3 {
+    let side = way.with_y(0.0).normalized().cross(geo.Vec3.UP)
+    if side.length() < 0.5 { me.side } else if side.dot(me.side) < 0.0 { side.neg() } else { side }
+}
+
+fn Cutscene.camera(me: Cutscene, aspect: f32, row: u32, shot: Shot, mut plan: Plan, at: f32) -> f32 {
+    let cut = Cut { at, lasts: shot.seconds, row, frame: shot.frame, whom: [me.goal(one) for one in shot.whom], label: "${shot.label()}" }
+    for one in cut.whom { if one == .None { return 0.0 } }
+    let late = at + TURNS
+    let way = if cut.whom.len() > 1 { plan.face(cut.whom[cut.whom.len() - 1], late).sub(plan.face(cut.whom[0], late)) } else { plan.toward(cut.whom, late) }
+    cut.side = plan.side_of(way)
+    if shot.other { cut.side = cut.side.neg() }
+    if cut.frame != .From && cut.frame != .Along { plan.side = cut.side }
+    let open: f32 = if cut.frame == .Close { 0.5 } else { 0.75 }
+    if cut.frame == .Close { while open < 1.15 && plan.stands_before(cut, way, open, aspect, late) { open += 0.05 } }
+    cut.way = opened(way, cut.side, open)
+    if shot.at != "" { cut.path = me.spots(shot.at); if cut.path.len() == 0 { return 0.0 } }
+    if cut.frame == .Along { cut.path = curved(cut.path); cut.ride = shot.seconds; cut.lasts = 0.0 }
+    plan.cuts.push(cut)
+    shot.seconds
+}
+
+fn opened(way: geo.Vec3, side: geo.Vec3, angle: f32) -> geo.Vec3 { way.with_y(0.0).normalized().scale(geo.cos(angle)).add(side.scale(geo.sin(angle))).normalized() }
+
+/// Whether the head of somebody else hides a part of a close view from this angle.
+fn Plan.stands_before(me: Plan, cut: Cut, way: geo.Vec3, angle: f32, aspect: f32, at: f32) -> bool {
+    let tried = cut.clone()
+    tried.way = opened(way, cut.side, angle)
+    let from_ = me.framed(tried, at, aspect)
+    for i in 0..me.tracks.len() {
+        if !me.tracks[i].on || cut.whom[0] == .Person(i.to_u32()) { continue }
+        let seen = from_.turn.inverse().apply(me.tracks[i].face(at).sub(from_.place))
+        if seen.z < 0.0 && -seen.z < me.face(cut.whom[0], at).distance_to(from_.place) && std.f32.abs(seen.x) < -seen.z * tangent(from_.angle) * aspect + me.tracks[i].head * 0.5 { return true }
+    }
+    false
+}
+
+/// Where somebody alone in the picture talks to: another one, or where they turned to when that is away from the other one.
+fn Plan.toward(me: Plan, whom: [Goal], at: f32) -> geo.Vec3 {
+    if whom.len == 0 { return geo.Vec3.BACK }
+    let who = if whom[0] is .Person(who) { who.to_u64() } else { return me.side }
+    let ahead = me.tracks[who].ahead()
+    let other = me.partner(who, at) ?? return ahead
+    let way = me.tracks[other].spot(at).sub(me.tracks[who].spot(at)).with_y(0.0).normalized()
+    if way.dot(ahead) < 0.0 { ahead } else { way }
+}
+
+fn Shot.label(me: Shot) -> str {
+    let end = if me.other { ", other side" } else { "" }
+    let to = if me.whom.len() > 0 { " to ${me.whom[me.whom.len() - 1]}" } else { "" }
+    match me.frame {
+        .Close => "close on ${me.whom[0]}$end", .Whole => "on ${me.whom[0]}$end", .Over => "over ${me.whom[0]}$to$end"
+        .Both => "both ${std.text.join(me.whom, ", ")}$end", .From => "from ${me.at}$to", .Along => "along ${me.at}$to"
+    }
+}

@@ -13,6 +13,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it. The program that carries the lines over a network comes next.
 - `papers.difference(old, old_at, now, now_at)` writes the difference between two papers in a line, and `paper.changed(at, line)` makes the new one from it.
+- **Film scenes as text**, the optional package `cutscene` ([cutscene.md](cutscene.md)): who goes where, says what and is seen by which camera, with cameras such as `close on Ada` and `over Ben to Ada`. It begins where all stand, and played or skipped it leaves the same world. [farewell](../examples/farewell/farewell.blood) shows it. New for it, and for all: `app.sounds.length`, `app.input.any()`, `scene.head(node)` and `story.line_of`.
 - **[vale](../examples/vale/vale.blood)**, a drawn valley, shows what is new for games that look drawn:
   - Fog by the distance: `Fog.begin`, `Fog.end` and `Fog.curve`. `Tone.Aces` with `scene.white`, and `Occlusion.sunlight`.
   - Filters with `first: true` come before all other effects, and `note` hands a number for each pixel to the next filter ([packages](packages.md#filters)).

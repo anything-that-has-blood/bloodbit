@@ -1,0 +1,209 @@
+namespace cutscene
+
+const MEETING: str = r#"
+== meeting
+camera both Ada, Ben
+Ada walks to Ben
+Ben turns to Ada
+  camera close on Ben
+  and Ben: You came. #came
+camera over Ben to Ada in 0.5
+Ada: The gate is open now, and the road is long. #road
+  send open_gate
+  set door = 1 in 1
+  light lantern 0.2 in 0.5
+Ben runs to gate, road
+and camera from tower to Ben
+hide Ben
+
+== short
+Ada: Wait. #wait
+"#
+
+struct Yard { film: Cutscene, ada: bloodbit.Node, ben: bloodbit.Node, lantern: bloodbit.Node, eye: bloodbit.Node, open: u32 = 0, ends: u32 = 0 }
+
+impl bloodbit.Game for Yard {
+    fn start(mut app: bloodbit.App) -> Yard {
+        let eye = app.scene.camera(at: .{ x: 0.0, y: 4.0, z: 9.0 }, to: .{ y: 1.0 })
+        app.scene.box(30.0, 0.2, 30.0, at: .{ y: -0.1 })
+        let light = bloodbit.Light { at: .{ y: 3.0 }, energy: 2.0 }
+        let me = Yard { film: from_text(mut app, "yard.scene", MEETING), ada: person(mut app.scene, -5.0), ben: person(mut app.scene, 2.0), lantern: app.scene.lamp(light), eye }
+        me.film.person("Ada", me.ada)
+        me.film.person("Ben", me.ben)
+        me.film.place("gate", geo.place(4.0, 0.0, -4.0))
+        me.film.place("road", geo.place(4.0, 0.0, -9.0))
+        me.film.place("tower", geo.place(0.0, 5.0, 3.0))
+        me.film.lamp("lantern", me.lantern, light)
+        me
+    }
+    fn parts(mut me: Yard, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.film, mut app) }
+    fn turn(mut me: Yard, mut app: bloodbit.App) {
+        if app.heard("open_gate") { me.open += 1 }
+        if me.film.ended() { me.ends += 1 }
+    }
+}
+
+fn person(mut scene: bloodbit.Scene, x: f64) -> bloodbit.Node {
+    let made = scene.group(at: .{ x })
+    scene.box(0.4, 1.8, 0.3, parent: made, at: .{ y: 0.9 })
+    made
+}
+
+/// What is left of a scene: the places, turns, lights and values, and what the game was told.
+fn after(mut trial: bloodbit.Trial<Yard>) -> (u64, f32, u32, u32) needs { engine.Os } {
+    trial.wait(1.0)
+    (trial.app.scene.state(), trial.game.film.number("door"), trial.game.open, trial.game.ends)
+}
+
+test "a scene that is played and one that is skipped at any moment leave the same world" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = bloodbit.trial<Yard>()
+        whole.game.film.begin(mut whole.app, "meeting")
+        while whole.game.film.busy() { whole.turn([]) }
+        let played = after(mut whole)
+        assert whole.app.faults == [] && whole.app.scene.eye == whole.game.eye
+        assert played.1 == 1.0 && played.2 == 1 && played.3 == 1 && !whole.app.scene.shown(whole.game.ben)
+        assert whole.app.scene.position(whole.game.ben) == geo.place(4.0, 0.0, -9.0)
+        assert std.f32.abs(whole.app.scene.position(whole.game.ada).distance_to(geo.place(2.0, 0.0, 0.0)) - NEAR) < 0.001
+        for seconds in [0.0f64, 0.3, 4.9, 6.6, 9.0, 12.0] {
+            let trial = bloodbit.trial<Yard>()
+            trial.game.film.begin(mut trial.app, "meeting")
+            trial.wait(seconds)
+            assert trial.game.film.busy()
+            trial.game.film.skip()
+            trial.turn([])
+            assert !trial.game.film.busy() && trial.app.scene.eye == trial.game.eye
+            assert after(mut trial) == played
+        }
+    }
+}
+
+test "the first key only shows the button that skips, and the button goes away again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        trial.game.film.begin(mut trial.app, "meeting")
+        trial.press(.Space)
+        trial.wait(0.2)
+        assert trial.game.film.busy() && trial.app.menu.there(trial.game.film.box.skip)
+        trial.wait(3.2)
+        assert trial.game.film.busy() && !trial.app.menu.there(trial.game.film.box.skip)
+        trial.press(.J)
+        trial.wait(0.1)
+        trial.press(.Enter)
+        trial.wait(0.1)
+        assert !trial.game.film.busy() && !trial.app.menu.there(trial.game.film.box.skip)
+    }
+}
+
+test "people begin where they stand, and the scene stands still while the game is paused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        trial.app.pause_menu()
+        trial.app.scene.move_to(trial.game.ada, geo.place(-3.0, 0.0, 6.0))
+        trial.game.film.begin(mut trial.app, "meeting")
+        assert trial.app.scene.position(trial.game.ada) == geo.place(-3.0, 0.0, 6.0)
+        trial.wait(1.0)
+        let here = trial.app.scene.position(trial.game.ada)
+        let gone = here.distance_to(geo.place(-3.0, 0.0, 6.0))
+        assert gone > 1.0 && gone < 1.6
+        trial.press(.Escape)
+        trial.wait(2.0)
+        assert trial.app.paused() && trial.app.scene.position(trial.game.ada).distance_to(here) < 0.1
+        trial.press(.Escape)
+        trial.wait(1.0)
+        assert trial.app.scene.position(trial.game.ada).distance_to(here) > 1.0
+    }
+}
+
+test "the text says who speaks, and all cues of one time run beside each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        let plan = trial.game.film.lay(trial.app, trial.game.film.script.takes[0])
+        assert plan.cuts.len() == 4 && plan.said.len() == 2
+        assert plan.cuts[1].at == plan.said[0].at && plan.said[1].at == plan.cuts[2].at + 0.5
+        assert plan.marks[0].0 == plan.said[1].at && plan.values[0].at == plan.said[1].at
+        assert plan.end == plan.tracks[1].trips[0].at + plan.tracks[1].trips[0].lasts
+    }
+}
+
+test "each shot has its people in the picture, in a wide and in a narrow window" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        let plan = trial.game.film.lay(trial.app, trial.game.film.script.takes[0])
+        for aspect in [1.8f32, 0.5] {
+            for cut in plan.cuts {
+                let seen = plan.framed(cut, cut.at + 0.1, aspect)
+                for one in cut.whom {
+                    let way = seen.turn.inverse().apply(plan.face(one, cut.at + 0.1).sub(seen.place))
+                    let high = tangent(seen.angle) * -way.z
+                    assert way.z < 0.0 && std.f32.abs(way.y) < high && std.f32.abs(way.x) < high * aspect
+                }
+            }
+        }
+    }
+}
+
+test "mistakes name the line and the word that was meant" {
+    let script = read("a.scene", "Ada: Hello.\n== one\nAda wals to well\nand wait 1\nwait long\ncamera nea Ada\n   wait 1\n  wait 1\nlight 3\n== one\n")
+    assert script.faults == [
+        "a.scene:1: there is no scene yet: `== name` begins one"
+        "a.scene:3: nobody understands `Ada wals to well`. Did you mean `walks to`?"
+        "a.scene:4: `and` stands right below the line that it begins with, and before all that stands further in"
+        "a.scene:5: `wait` needs seconds, such as `wait 1.5`"
+        "a.scene:6: this camera is not known. There are $SHOTS"
+        "a.scene:8: this line stands beside no other line: use the same spaces as one above it"
+        "a.scene:9: this must be `light lantern 0.5`, or `light lantern 0.5 in 2`"
+        "a.scene:10: there is a scene `one` already, in line 2"
+    ]
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        trial.game.film.script = read("b.scene", "== one\nAdda walks to gat\nlight lantren 1\n")
+        let told = trial.game.film.strangers()
+        assert told.len() == 3 && told[0].contains("Did you mean `Ada`?") && told[1].contains("Did you mean `gate`?") && told[2].contains("Did you mean `lantern`?")
+        trial.forgiving = true
+        trial.game.film.begin(mut trial.app, "two")
+        assert !trial.game.film.busy() && trial.app.faults.len() == 1
+        trial.game.film.begin(mut trial.app, "one")
+        trial.wait(0.2)
+        assert trial.game.film.ended() || !trial.game.film.busy()
+    }
+}
+
+test "no text ends the program" {
+    let words = ["camera", "and", "Ada", "walks to", "in", "2", "both", ",", "on", "  ", "\n", "== a", ": ", "over", "to", "looks ahead", "set", "=", "light", "from", "(", ")", "#", "nan", "-1", "rests", "sound", "wait"]
+    let chance = geo.Chance.new(7)
+    for _ in 0..3000 {
+        let text = "== b\n"
+        for _ in 0..chance.within(1, 9) { text.push(words[chance.below(words.len().to_i32()).to_u64()]); text.push(" ") }
+        assert read("c.scene", text).takes.len() > 0
+    }
+}
+
+/// Whole lines by chance, in any order and as far in as they like.
+test "any lines in any order make a scene with an end that a skip reaches too" {
+    let lines = [
+        "Ada walks to Ben", "Ben walks to gate, road", "Ben runs to Ada", "Ada walks to Ada", "Ben stands at tower", "Ada turns to Ben", "Ada turns to Ada", "Ben looks at gate", "Ben looks ahead", "Ada: Yes.", "Ben (glad): No. #no"
+        ": It was late.", "camera close on Ada", "camera close on gate", "camera on Ben in 0.4", "camera over Ada to Ben, other side", "camera over Ada to Ada", "camera both Ada, Ben in 0.2", "camera both Ada, Ada"
+        "camera from tower to Ada", "camera along road", "camera along wall to Ben in 2", "hide Ada", "show Ada", "wait 0.3", "wait 0", "light lantern 0.3 in 0.5", "set door = 3 in 0.7", "set door = 0", "send open_gate", "Ada keeps Idle", "Ada plays Wave", "Ada rests"
+    ]
+    let chance = geo.Chance.new(11)
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for _ in 0..12 {
+            let text = "== b\n"
+            for _ in 0..chance.within(1, 12) { for _ in 0..chance.below(3) { text.push("  ") }; if chance.below(3) == 0 { text.push("and ") }; text.push(lines[chance.below(lines.len().to_i32()).to_u64()]); text.push("\n") }
+            let left: Vec<u64> = []
+            for skips in [false, true] {
+                let trial = bloodbit.trial<Yard>()
+                trial.game.film.path("wall", [geo.place(-6.0, 1.0, 6.0), geo.place(0.0, 2.0, 7.0), geo.place(6.0, 1.0, 6.0), geo.place(8.0, 3.0, 0.0)])
+                trial.game.film.script = read("d.scene", text)
+                trial.game.film.begin(mut trial.app, "b")
+                if skips { trial.wait(0.4); trial.game.film.skip() }
+                for _ in 0..6000 { if !trial.game.film.busy() { break }; trial.turn([]) }
+                assert !trial.game.film.busy()
+                trial.wait(0.1)
+                left.push(trial.app.scene.state())
+            }
+            assert left[0] == left[1]
+        }
+    }
+}
