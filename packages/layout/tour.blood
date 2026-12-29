@@ -1,0 +1,341 @@
+/// The way through all that is no house: cars on the streets, somebody on foot over the land, what stands there, and what it costs to show it.
+namespace layout
+
+/// The world is looked at in squares of so many metres, and somebody walks a little beyond each.
+const PART: f32 = 48.0
+const RIM: f32 = 12.0
+const WALKER: ways.Person = ways.Person { radius: 0.28, height: 1.7, cell: 0.3 }
+/// Fewer square metres where nobody comes are a gap behind a bush.
+const POCKET: u64 = 10
+/// Half of a car across its way and along it, how high it is, and what its wheels go over.
+const CAR: geo.Vec3 = geo.Vec3 { x: 0.95, y: 1.6, z: 2.1 }
+const WHEEL: f32 = 0.25
+
+/// What a place costs: triangles, and bytes of memory for them.
+@derive(Copy, Eq, std.Show) pub struct Cost { pub triangles: u64 = 0, pub bytes: u64 = 0 }
+
+fn Cost.add(me: Cost, other: Cost) -> Cost { Cost { triangles: me.triangles + other.triangles, bytes: me.bytes + other.bytes } }
+fn cost_of(mesh: stage.Mesh) -> Cost { Cost { triangles: mesh.indices.len() / 3, bytes: (mesh.numbers.len() + mesh.indices.len()) * 4 } }
+
+/// What came of the way through a world. `parts` are squares of the land, and `walked` says through how many houses and parts it went now.
+pub struct Tour { pub found: Vec<Finding> = [], pub houses: u64 = 0, pub parts: u64 = 0, pub walked: u64 = 0, pub dear: Option<Dear> = Option.None }
+
+/// The place from which one sees the most.
+@derive(Copy, std.Show) pub struct Dear { pub at: geo.Vec3, pub cost: Cost }
+
+fn part_at(at: geo.Vec2) -> (i32, i32) { (geo.floor_whole(at.x / PART), geo.floor_whole(at.y / PART)) }
+fn middle_of(part: (i32, i32)) -> geo.Vec2 { geo.vec2((part.0.to_f32() + 0.5) * PART, (part.1.to_f32() + 0.5) * PART) }
+
+/// All squares in which something is, in order.
+fn Town.parts_of(me: Town) -> Vec<(i32, i32)> {
+    let all: std.Set<(i32, i32)> = std.Set.new()
+    for house in me.houses { for corner in house.plot().corners() { let _ = all.insert(part_at(corner)) } }
+    for one in me.things { let _ = all.insert(part_at(geo.vec2(one.at.x, one.at.z))) }
+    for way in me.net.all() { for at in me.net.ways[way.to_u64()].line { let _ = all.insert(part_at(geo.vec2(at.x, at.z))) } }
+    let list = [one for one in all.items_view()]
+    list.sort()
+    list
+}
+
+fn Solid.plot(me: Solid) -> Plot { plot_of(geo.vec2(me.is_.at.x, me.is_.at.z), me.turn, me.is_.size) }
+fn Solid.top(me: Solid) -> f32 { me.is_.at.y + me.is_.size.y * 0.5 }
+fn Solid.foot(me: Solid) -> f32 { me.is_.at.y - me.is_.size.y * 0.5 }
+fn Thing.solid(me: Thing, at: geo.Vec3, turn: f32) -> Solid { Solid { is_: Block { at: at.add(geo.vec3(0.0, me.body().y * 0.5, 0.0)), size: me.body() }, turn, who: told(me.name, me.hand) } }
+
+/// All that stands round a place of the world: houses as one block each, the stones before their doors, and the things outside.
+fn Town.solids_round(me: Town, at: geo.Vec2, reach: f32) -> Vec<Solid> {
+    let all: Vec<Solid> = []
+    for number in me.near(on(at), reach + 12.0) {
+        let house = me.houses[number.to_u64()]
+        all.push(Solid { is_: Block { at: house.place(geo.vec3(0.0, 1.3 - house.drop * 0.5, 0.0)), size: geo.vec3(house.wide, 2.6 + house.drop, house.deep) }, turn: house.turn, who: house.told() })
+        let feet: Vec<Block> = []
+        house.foot(mut feet)
+        for one in feet { all.push(Solid { is_: Block { at: house.place(one.at), size: one.size }, turn: house.turn, who: house.told() }) }
+        for one in house.things { if one.room == NONE && house.is_beside(one.at) { all.push(one.solid(house.place(one.at), house.turn + one.turn)) } }
+    }
+    for number in me.things_near(on(at), reach + 4.0) { let one = me.things[number.to_u64()]; all.push(one.solid(one.at, one.turn)) }
+    all
+}
+
+fn finding(name: str, at: geo.Vec3, words: str) -> Finding { Finding { house: name.clone(), at, words: words.clone(), from_: at.add(geo.vec3(0.0, 22.0, 6.0)) } }
+
+/// A car goes along each lane of the streets in a square.
+fn Town.drive(me: Town, part: (i32, i32), solids: [Solid], mut found: Vec<Finding>) {
+    let told: Vec<(u32, str)> = []
+    let plots = Plots {}
+    for i in 0..solids.len() { plots.add(solids[i].plot(), i.to_u32()) }
+    for way in me.net.all() {
+        let one = me.net.ways[way.to_u64()].clone()
+        let kind = me.net.kind(way)
+        if kind.net != "road" || !one.line.any({ (at: geo.Vec3) -> bool => geo.vec2(at.x, at.z).distance_to(middle_of(part)) < PART }) { continue }
+        for back in [false, true] { for lane in 0..kind.lanes_of(back) {
+            let off = (lane.to_f32() + 0.5) * kind.lane - (if kind.one_way { kind.lanes.to_f32() * kind.lane * 0.5 } else { 0.0 })
+            for step in 0..one.length.to_u32() {
+                let (at, ahead) = me.net.on_edge(roads.edge_of(way, back), step.to_f32() + 0.5)
+                if part_at(geo.vec2(at.x, at.z)) != part { continue }
+                let front = geo.vec2(ahead.x, ahead.z).normalized()
+                let car = Plot { at: geo.vec2(at.x, at.z).add(geo.vec2(-front.y, front.x).scale(off)), half: geo.vec2(CAR.x, CAR.z), front }
+                for number in plots.near(car, 0.0) {
+                    let solid = solids[number.to_u64()]
+                    if solid.top() < at.y + WHEEL || solid.foot() > at.y + CAR.y || told.contains((one.span.kind, solid.who.clone())) { continue }
+                    told.push((one.span.kind, solid.who.clone()))
+                    found.push(finding(me.lanes[one.span.kind.to_u64()].name, solid.is_.at.with_y(at.y), "no car gets through this street: ${solid.who} stands on it"))
+                }
+            }
+        } }
+    }
+}
+
+/// Somebody goes on foot from the streets and from outside over all the land of a square. What stays without a way is a hole, or walled in.
+fn Town.walk_land(me: Town, part: (i32, i32), solids: [Solid], mut found: Vec<Finding>) {
+    let half = PART * 0.5 + RIM
+    let middle = middle_of(part)
+    let low = middle.sub(geo.vec2(half, half))
+    let space = bump.Space {}
+    let (deepest, highest) = (0.0f32, 0.0f32)
+    if me.ground.is_flat() { let _ = space.add(.Box(geo.vec3(half * 2.0 + 2.0, 1.0, half * 2.0 + 2.0)), on(middle).with_y(-0.5).place()) } else {
+        let across = (half * 4.0).to_u64() + 1
+        let numbers: Vec<f32> = Vec.with_capacity(across * across)
+        for z in 0..across { for x in 0..across { numbers.push(me.land(low.x + x.to_f32() * 0.5, low.y + z.to_f32() * 0.5)) } }
+        deepest = numbers[0]
+        highest = numbers[0]
+        for y in numbers { deepest = std.f32.min(deepest, y); highest = std.f32.max(highest, y) }
+        let land = space.land(move numbers, across, 0.5)
+        let _ = space.add(land, on(middle).place())
+    }
+    for one in solids { if one.is_.size.y > 0.0 { let _ = space.add(.Box(one.is_.size), one.is_.at.place(), turn: geo.Quat.turned(geo.Vec3.UP, one.turn)) } }
+    let map = ways.Map.of(space, geo.Room { at: geo.vec3(low.x, deepest - 0.5, low.y).place(), size: geo.vec3(half * 2.0, highest - deepest + 1.2, half * 2.0) }, WALKER)
+    let count = (half * 2.0).to_u64()
+    let spots: Vec<Option<geo.Place>> = []
+    let heights: Vec<f32> = []
+    let starts: Vec<geo.Place> = []
+    for z in 0..count { for x in 0..count {
+        let at = me.over(low.add(geo.vec2(x.to_f32() + 0.5, z.to_f32() + 0.5)))
+        let there = map.near(at.add(geo.vec3(0.0, 0.05, 0.0)).place())
+        if there is .Some(cell) { if cell.vec3().distance_to(at) > 0.45 { there = .None } }
+        if there is .Some(cell) { if x == 0 || z == 0 || x + 1 == count || z + 1 == count || me.off_street(geo.vec2(at.x, at.z)) < 0.0 { starts.push(cell) } }
+        spots.push(there)
+        heights.push(at.y)
+    } }
+    let flow = map.flow(starts)
+    let state = [if one is .Some(cell) { if flow.metres(map, cell) < 1.0e6 { 1u32 } else { 2 } } else { 0 } for one in spots]
+    let plots = Plots {}
+    for i in 0..solids.len() { plots.add(solids[i].plot(), i.to_u32()) }
+    for first in 0..state.len() {
+        if state[first] != 2 { continue }
+        let pocket: Vec<u64> = [first]
+        state[first] = 3
+        let next: u64 = 0
+        while next < pocket.len() { for other in around_spot(pocket[next], count) { if state[other] == 2 { state[other] = 3; pocket.push(other) } }; next += 1 }
+        let spots_of = [low.add(geo.vec2((one % count).to_f32() + 0.5, (one / count).to_f32() + 0.5)) for one in pocket]
+        let mean = geo.Vec2.ZERO
+        for spot in spots_of { mean = mean.add(spot.scale(1.0 / pocket.len().to_f32())) }
+        let near: u64 = 0
+        for i in 0..pocket.len() { if spots_of[i].distance_to(mean) < spots_of[near].distance_to(mean) { near = i } }
+        let at = on(spots_of[near]).with_y(heights[pocket[near]])
+        if pocket.len() < POCKET || part_at(geo.vec2(at.x, at.z)) != part { continue }
+        let (sum, rim) = (0.0f32, -1.0e9f32)
+        for one in pocket { sum += heights[one]; for beside in around_spot(one, count) { for other in around_spot(beside, count) { if state[other] != 3 { rim = std.f32.max(rim, heights[other]) } } } }
+        let deep = rim - sum / pocket.len().to_f32()
+        let names: Vec<str> = []
+        for spot in spots_of {
+            for number in plots.near(Plot { at: spot, half: geo.vec2(0.5, 0.5), front: geo.vec2(0.0, 1.0) }, 1.0) { let who = solids[number.to_u64()].who.clone(); if !names.contains(who) { names.push(who) } }
+        }
+        found.push(finding("land", at, if deep > 0.8 { "a hole ${shown(deep)} metres deep: who falls in does not come out" } else if names.is_empty() { "nobody gets here: the land around it is too steep" } else { "nobody gets to these ${pocket.len()} square metres: they lie between ${std.text.join(names, ", ")}" }))
+    }
+}
+
+fn around_spot(at: u64, count: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    if at % count > 0 { all.push(at - 1) }
+    if at % count + 1 < count { all.push(at + 1) }
+    if at >= count { all.push(at - count) }
+    if at + count < count * count { all.push(at + count) }
+    all
+}
+
+/// Things outside that hang in the air or lie below the land, and things by hand in the houses that stand on nothing.
+fn Town.hang(me: Town, part: (i32, i32), solids: [Solid], mut found: Vec<Finding>) {
+    for number in me.near(on(middle_of(part)), PART) {
+        let house = me.houses[number.to_u64()]
+        if part_at(house.at) != part { continue }
+        let inside = house.solids()
+        for i in 0..house.things.len() {
+            let one = house.things[i].clone()
+            if one.hand == "" || house.is_beside(one.at) || me.hangs(one) { continue }
+            let own = one.solid(one.at, one.turn)
+            let far = one.at.y - house.floor_at(one.at.y).to_f32() * house.high
+            let held = far < 0.15 || inside.any({ (other: Block) -> bool => own.stands_on(Solid { is_: other, turn: 0.0, who: "" }) })
+            for k in 0..house.things.len() { if k != i { let other = house.things[k]; held = held || own.stands_on(Solid { is_: Block { at: other.at.add(geo.vec3(0.0, other.size.y * 0.5, 0.0)), size: other.size }, turn: other.turn, who: "" }) } }
+            if !held { found.push(Finding { house: house.name.clone(), at: house.place(one.at), words: "${told(one.name, one.hand)} floats ${shown(far)} metres above the floor", from_: house.place(one.at).add(geo.vec3(0.0, 9.0, 3.0)) }) }
+        }
+    }
+    let outside = [(one.clone(), one.at, one.turn) for one in me.things if part_at(geo.vec2(one.at.x, one.at.z)) == part]
+    for number in me.near(on(middle_of(part)), PART + 24.0) { let house = me.houses[number.to_u64()]; for one in house.things { let at = house.place(one.at); if house.is_beside(one.at) && part_at(geo.vec2(at.x, at.z)) == part { outside.push((one.clone(), at, house.turn + one.turn)) } } }
+    for (one, at, turn) in outside {
+        if me.hangs(one) { continue }
+        let own = one.solid(at, turn)
+        let (low, high) = (me.land(at.x, at.z), me.land(at.x, at.z))
+        for corner in own.plot().corners() { let y = me.land(corner.x, corner.y); low = std.f32.min(low, y); high = std.f32.max(high, y) }
+        if at.y + one.size.y < low + 0.05 { found.push(finding(one.name.clone(), at.with_y(high), "${own.who} lies below the ground")); continue }
+        if at.y < high + 0.15 || solids.any({ (other: Solid) -> bool => other.who != own.who && own.stands_on(other) }) { continue }
+        found.push(finding(one.name.clone(), at, "${own.who} floats ${shown(at.y - high)} metres above the ground"))
+    }
+}
+
+fn Town.hangs(me: Town, thing: Thing) -> bool { (me.rules.thing.get(thing.kind) ?? return false).hangs }
+
+/// Whether one lies on the other, or is held by it from the side.
+fn Solid.stands_on(me: Solid, other: Solid) -> bool { other.top() > me.foot() - 0.15 && other.foot() < me.top() && me.plot().meets(other.plot(), 0.03) }
+
+/// What the houses and things of a square cost.
+fn Town.cost_of(me: Town, part: (i32, i32)) -> Cost {
+    let sum = Cost {}
+    for number in me.near(on(middle_of(part)), PART) {
+        let house = me.houses[number.to_u64()]
+        if part_at(house.at) != part { continue }
+        let Shapes { ground, above } = me.shapes(house)
+        sum = sum.add(cost_of(ground))
+        for mesh in above { sum = sum.add(cost_of(mesh)) }
+    }
+    let mesh = stage.Mesh {}
+    for number in me.things_near(on(middle_of(part)), PART) { let one = me.things[number.to_u64()]; if part_at(geo.vec2(one.at.x, one.at.z)) == part { let to = turned(one.turn, one.at); for block in me.blocks(one) { push(mut mesh, block, to) } } }
+    sum.add(cost_of(mesh))
+}
+
+/// The way through one square: its streets, its land and its things.
+fn Town.survey_part(me: Town, part: (i32, i32)) -> (Vec<Finding>, Cost) {
+    let found: Vec<Finding> = []
+    let solids = me.solids_round(middle_of(part), (PART * 0.5 + RIM) * 1.42)
+    me.drive(part, solids, mut found)
+    me.walk_land(part, solids, mut found)
+    me.hang(part, solids, mut found)
+    (found, me.cost_of(part))
+}
+
+/// All that the way through a square hangs on.
+fn Town.part_print(me: Town, part: (i32, i32)) -> str {
+    let middle = middle_of(part)
+    let lines: Vec<str> = ["$part"]
+    for one in me.solids_round(middle, (PART * 0.5 + RIM) * 1.42) { lines.push("${one.is_.at} ${one.is_.size} ${one.turn} ${one.who}") }
+    for way in me.net.all() { let one = me.net.ways[way.to_u64()]; if one.line.any({ (at: geo.Vec3) -> bool => geo.vec2(at.x, at.z).distance_to(middle) < PART * 1.5 }) { lines.push("${me.lanes[one.span.kind.to_u64()].name} ${me.net.kind(way)} ${one.line}") } }
+    if !me.ground.is_flat() { for z in 0..25u32 { for x in 0..25u32 { lines.push("${me.ground.height(middle.x - 36.0 + x.to_f32() * 3.0, middle.y - 36.0 + z.to_f32() * 3.0)}") } } }
+    for number in me.near(on(middle), PART) { let house = me.houses[number.to_u64()]; if part_at(house.at) == part { lines.push("${me.print(house)}") } }
+    for number in me.things_near(on(middle), PART) { let one = me.things[number.to_u64()]; lines.push("${one.at} ${me.hangs(one)} ${me.blocks(one)}") }
+    std.text.join(lines, "\n")
+}
+
+/// Streets that do not meet the largest net of them.
+fn Town.apart(me: Town) -> Vec<Finding> {
+    let group: std.Map<u32, u64> = std.Map.new()
+    let nets: Vec<(f32, u32)> = []
+    for way in me.net.all() {
+        if me.net.kind(way).net != "road" { continue }
+        let begin = me.net.ways[way.to_u64()].span.from_
+        if !group.contains(begin) {
+            let open: Vec<u32> = [begin]
+            group.insert(begin, nets.len())
+            while !open.is_empty() {
+                let node = open.pop() ?? break
+                for other in me.net.joins[node.to_u64()] { let span = me.net.ways[other.to_u64()].span; for end in [span.from_, span.to] { if !group.contains(end) { group.insert(end, nets.len()); open.push(end) } } }
+            }
+            nets.push((0.0, way))
+        }
+        let number = group.lookup(begin) ?? 0
+        nets[number].0 += me.net.ways[way.to_u64()].length
+    }
+    let found: Vec<Finding> = []
+    let main: u64 = 0
+    for i in 0..nets.len() { if nets[i].0 > nets[main].0 { main = i } }
+    for i in 0..nets.len() {
+        if i == main { continue }
+        let one = me.net.ways[nets[i].1.to_u64()].clone()
+        found.push(finding(me.lanes[one.span.kind.to_u64()].name, one.at(0.0).0, "no car comes here from `${me.lanes[me.net.ways[nets[main].1.to_u64()].span.kind.to_u64()].name}`: the streets do not meet"))
+    }
+    found
+}
+
+/// Where one sees the most, and what is more than the limits of the rules.
+fn Town.weigh(me: Town, parts: [(i32, i32)], costs: [Cost], mut found: Vec<Finding>) -> Option<Dear> {
+    let limits = me.rules.limits
+    let sums: std.Map<(i32, i32), Cost> = std.Map.new()
+    for i in 0..parts.len() { sums.insert(parts[i], costs[i]) }
+    let most: Option<Dear> = .None
+    let own: u64 = 0
+    let over: Vec<Dear> = []
+    let reach = std.f32.ceil(limits.seen / PART).to_i32()
+    for part in parts {
+        let sum = Cost {}
+        for x in -reach..=reach { for z in -reach..=reach { if geo.vec2(x.to_f32(), z.to_f32()).length() * PART <= limits.seen + PART * 0.5 { if sums.lookup((part.0 + x, part.1 + z)) is .Some(one) { sum = sum.add(one) } } } }
+        let here = Dear { at: me.over(middle_of(part)), cost: sum }
+        let alone = (sums.lookup(part) ?? Cost {}).bytes
+        let better = if most is .Some(best) { best.cost.bytes < sum.bytes || best.cost.bytes == sum.bytes && own < alone } else { true }
+        if better { most = .Some(here); own = alone }
+        if limits.triangles > 0 && sum.triangles > limits.triangles.to_u64() || limits.megabytes > 0 && sum.bytes / 1000000 > limits.megabytes.to_u64() { over.push(here) }
+    }
+    over.sort_by({ (a: Dear, b: Dear) -> std.Ordering => std.Ord.cmp(b.cost.bytes, a.cost.bytes) })
+    let named: Vec<geo.Vec3> = []
+    for one in over {
+        if named.any({ (at: geo.Vec3) -> bool => at.sub(one.at).with_y(0.0).length() < limits.seen }) { continue }
+        named.push(one.at)
+        let many = limits.triangles > 0 && one.cost.triangles > limits.triangles.to_u64()
+        found.push(finding("land", one.at, if many { "a slow place: ${one.cost.triangles} triangles within ${shown(limits.seen)} metres, at most ${limits.triangles}" } else { "too much memory: ${one.cost.bytes / 1000000} megabytes of shapes within ${shown(limits.seen)} metres, at most ${limits.megabytes}" }))
+    }
+    most
+}
+
+/// One thing can stand in two squares, and is told once.
+fn add_new(mut all: Vec<Finding>, more: [Finding]) { for one in more { if !all.any({ (other: Finding) -> bool => other.house == one.house && other.words == one.words && other.at == one.at }) { all.push(one.clone()) } } }
+
+/// The way through all of it: each house, each street, the land between them, and what it costs.
+pub fn Town.tour(me: Town) -> Tour {
+    let (parts, costs): (Vec<(i32, i32)>, Vec<Cost>) = (me.parts_of(), [])
+    let found = me.survey()
+    for one in me.apart() { found.push(one.clone()) }
+    for part in parts { let (some, cost) = me.survey_part(part); add_new(mut found, some); costs.push(cost) }
+    let dear = me.weigh(parts, costs, mut found)
+    Tour { found, houses: me.houses.len(), parts: parts.len(), walked: me.houses.len() + parts.len(), dear }
+}
+
+/// Another number here makes all old answers in the store worthless. Change it with the rules of the way.
+const TOURED: str = "layout tour 1"
+
+/// The same on all threads and with a store: only through the streets and squares where something changed.
+pub fn Town.tour_new(me: Town, store: kiln.Store) -> Tour needs { std.tasks.Tasks, std.sys.Fs } {
+    let (found, walked) = me.survey_new(store)
+    for one in me.apart() { found.push(one.clone()) }
+    let parts = me.parts_of()
+    let answers = std.tasks.par_map_dynamic(parts, 1) { part =>
+        let key = kiln.Key.of(TOURED)
+        key.add(std.bytes.of_str(me.part_print(part)))
+        if store.get(key.text()) is .Some(bytes) { read_part(std.text.from_utf8(bytes) ?? "") } else {
+            let (some, cost) = me.survey_part(part)
+            store.put(key.text(), std.bytes.of_str("${cost.triangles} ${cost.bytes}\n${write_findings(some)}")) ?? {}
+            (some, cost, true)
+        }
+    }
+    let costs: Vec<Cost> = []
+    for (some, cost, new) in answers { add_new(mut found, some); costs.push(cost); if new { walked += 1 } }
+    let dear = me.weigh(parts, costs, mut found)
+    Tour { found, houses: me.houses.len(), parts: parts.len(), walked, dear }
+}
+
+fn read_part(text: str) -> (Vec<Finding>, Cost, bool) {
+    let end = text.find("\n") ?? text.len()
+    let line = text[0..end].clone()
+    let numbers = [std.num.parse_u64(one) ?? 0 for one in line.split(" ")]
+    (read_findings(text[end..text.len()]), Cost { triangles: numbers[0], bytes: if numbers.len() > 1 { numbers[1] } else { 0 } }, false)
+}
+
+/// The findings as lines, each with a number and the step that shows it.
+pub fn Tour.told(me: Tour) -> str {
+    let lines: Vec<str> = []
+    for i in 0..me.found.len() { let one = me.found[i]; lines.push("${i + 1}. ${one.house} at ${shown(one.at.x)} ${shown(one.at.z)}: ${one.words}\n    see it: ${one.look()}") }
+    let all = me.houses + me.parts
+    lines.push("${me.houses} houses and ${me.parts} squares of 48 metres walked through, ${me.found.len()} ${if me.found.len() == 1 { "fault" } else { "faults" }}${if me.walked == all { "" } else { ", ${me.walked} of them now, the rest as before" }}")
+    if me.dear is .Some(one) { lines.push("the most is to be seen at ${shown(one.at.x)} ${shown(one.at.z)}: ${one.cost.triangles} triangles, ${shown(one.cost.bytes.to_f32() / 1.0e6)} megabytes of shapes") }
+    std.text.join(lines, "\n")
+}
+
+/// Steps for `tools/bit GAME` that make a picture of each finding: `survey-1`, `survey-2`.
+pub fn Tour.steps(me: Tour) -> str { std.text.join([("${me.found[i].look()}\nlook as survey-${i + 1}\n") for i in 0..me.found.len()], "") }

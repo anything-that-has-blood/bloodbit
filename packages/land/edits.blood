@@ -1,0 +1,281 @@
+/// What the players changed of a ground, as plain data. Rules, prices, an undo and a saved game work with it on any thread, without a picture.
+namespace land
+
+/// Heights along one side of a square that is kept as soon as one of them changes.
+const PATCH: i64 = 16
+const PATCHED: u64 = 256
+
+/// Where the heights of a ground lie, and how far they can go. `Field.bounds` and `Form.bounds` make it.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Bounds {
+    pub cell: f32 = 1.0
+    /// No change goes below or above this.
+    pub low: f32 = -200.0
+    pub high: f32 = 800.0
+    middle: geo.Place = geo.Place.ZERO
+    /// The counts of a map. With 0 the ground has no end, and place 0 is the middle of the world.
+    across: u64 = 0
+    along: u64 = 0
+    left: i64 = -1099511627776
+    back: i64 = -1099511627776
+    right: i64 = 1099511627776
+    front: i64 = 1099511627776
+}
+
+/// The bounds of a map: changes go at most `room` metres below its lowest and above its highest place, as `Land.new` has it. Ask before anything changes.
+pub fn Field.bounds(me: Field, room: f32 = 50.0) -> Bounds {
+    let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for one in me.numbers { low = std.f32.min(low, one); high = std.f32.max(high, one) }
+    Bounds { cell: me.cell, low: low - room, high: high + room, middle: me.middle, across: me.across, along: me.along, left: 0, back: 0, right: me.across.to_i64(), front: me.along.to_i64() }
+}
+
+/// The height at the place of the map that is nearest: the first heights for `Edits`, when a map has them and no function.
+pub fn Field.nearest(me: Field, x: f64, z: f64) -> f32 {
+    let column = std.f64.round((x - me.middle.x) / me.cell.to_f64() + (me.across - 1).to_f64() * 0.5)
+    let row = std.f64.round((z - me.middle.z) / me.cell.to_f64() + (me.along - 1).to_f64() * 0.5)
+    me.numbers[place_on(row.to_i64(), 0, me.along.to_i64()) * me.across + place_on(column.to_i64(), 0, me.across.to_i64())]
+}
+
+fn place_on(at: i64, first: i64, end: i64) -> u64 { (std.num.min(std.num.max(at, first), end - 1) - first).to_u64() }
+
+fn Bounds.x(me: Bounds, column: i64) -> f64 { if me.across == 0 { column.to_f64() * me.cell.to_f64() } else { me.middle.x + ((column.to_f32() - (me.across - 1).to_f32() * 0.5) * me.cell).to_f64() } }
+fn Bounds.z(me: Bounds, row: i64) -> f64 { if me.along == 0 { row.to_f64() * me.cell.to_f64() } else { me.middle.z + ((row.to_f32() - (me.along - 1).to_f32() * 0.5) * me.cell).to_f64() } }
+fn Bounds.column(me: Bounds, x: f64) -> f64 { if me.across == 0 { x / me.cell.to_f64() } else { (x - me.middle.x) / me.cell.to_f64() + (me.across - 1).to_f64() * 0.5 } }
+fn Bounds.row(me: Bounds, z: f64) -> f64 { if me.along == 0 { z / me.cell.to_f64() } else { (z - me.middle.z) / me.cell.to_f64() + (me.along - 1).to_f64() * 0.5 } }
+
+/// Squares of 16 x 16 heights in the order of their places, so the same changes always give the same lists. A mark is a number of the heights of a square: other heights have another one.
+@derive(Eq) struct Patches { xs: Vec<i32> = [], zs: Vec<i32> = [], heights: Vec<f32> = [], marks: Vec<u64> = [] }
+
+impl papers.Kept for Patches {
+    fn write(me: Patches, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "xs", me.xs)
+        papers.put(mut on, table, "zs", me.zs)
+        papers.put(mut on, table, "heights", me.heights)
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Patches {
+        let me = Patches {}
+        let (xs, zs, heights): (Vec<i32>, Vec<i32>, Vec<f32>) = ([], [], [])
+        papers.other(mut on, at, "xs", mut xs)
+        papers.other(mut on, at, "zs", mut zs)
+        papers.other(mut on, at, "heights", mut heights)
+        if xs.len() != zs.len() || heights.len() != xs.len() * PATCHED { on.wrong(at, "${xs.len()} squares of ground with $PATCHED heights each"); return me }
+        for i in 0..xs.len() { me.push(xs[i], zs[i], heights[i * PATCHED..(i + 1) * PATCHED]) }
+        me
+    }
+}
+
+/// The first square that does not come before this place.
+fn Patches.place(me: Patches, x: i32, z: i32) -> u64 {
+    let (low, high): (u64, u64) = (0, me.xs.len())
+    while low < high {
+        let half = (low + high) / 2
+        if me.zs[half] < z || me.zs[half] == z && me.xs[half] < x { low = half + 1 } else { high = half }
+    }
+    low
+}
+
+fn Patches.is_at(me: Patches, i: u64, x: i32, z: i32) -> bool { i < me.xs.len() && me.xs[i] == x && me.zs[i] == z }
+fn Patches.find(me: Patches, x: i32, z: i32) -> Option<u64> { let i = me.place(x, z); if me.is_at(i, x, z) { .Some(i) } else { .None } }
+fn Patches.push(mut me: Patches, x: i32, z: i32, heights: [f32]) { me.xs.push(x); me.zs.push(z); let mark = 0u64; for one in heights { mark = mark.wrapping_mul(1099511628211).wrapping_add(one.to_bits().to_u64() + 1); me.heights.push(one) }; me.marks.push(mark) }
+fn Patches.take_over(mut me: Patches, other: Patches, i: u64) { me.xs.push(other.xs[i]); me.zs.push(other.zs[i]); me.marks.push(other.marks[i]); for at in i * PATCHED..(i + 1) * PATCHED { me.heights.push(other.heights[at]) } }
+
+fn patch_of(at: i64) -> i32 { std.i64.div_floor(at, PATCH).to_i32() }
+
+/// The height at a column and a row, when a square there is kept.
+fn Patches.at(me: Patches, column: i64, row: i64) -> Option<f32> {
+    if me.xs.is_empty() { return .None }
+    let i = me.find(patch_of(column), patch_of(row)) ?? return .None
+    .Some(me.heights[i * PATCHED + (std.i64.rem_floor(row, PATCH) * PATCH + std.i64.rem_floor(column, PATCH)).to_u64()])
+}
+
+/// Other heights for some places of a ground. `Edits.put` does it, and gives the change that takes it back to the last digit.
+@derive(papers.Kept, Eq) pub struct Change { new: Patches = Patches {}, gone_xs: Vec<i32> = [], gone_zs: Vec<i32> = [] }
+
+impl std.Show for Change { fn show(me: Change, mut s: str) { s.push("${me.new.xs.len() + me.gone_xs.len()} squares of ground") } }
+
+/// Whether nothing would be another height.
+pub fn Change.is_empty(me: Change) -> bool { me.new.xs.is_empty() && me.gone_xs.is_empty() }
+
+/// The ground as it is now: its first heights, which the game knows from a function or a map, and all that was changed since. Each call gets the first heights as `{ x, z => ... }`,
+/// with places of the world in metres. `Land.follow` and `Tiles.follow` bring it into the picture and into the bodies.
+@derive(papers.Kept, Eq) pub struct Edits {
+    /// Not in a saved game: after a load it is what `start` said.
+    @papers.Kept(how: "stays") pub bounds: Bounds = Bounds {}
+    patches: Patches = Patches {}
+}
+
+pub fn Edits.new(bounds: Bounds) -> Edits { Edits { bounds } }
+/// Whether nothing is changed, or all changes were taken back.
+pub fn Edits.is_first(me: Edits) -> bool { me.patches.xs.is_empty() }
+
+fn Edits.cell(me: Edits, column: i64, row: i64, first: |f64, f64| -> f32) -> f32 {
+    let (x, z) = (std.num.min(std.num.max(column, me.bounds.left), me.bounds.right - 1), std.num.min(std.num.max(row, me.bounds.back), me.bounds.front - 1))
+    me.patches.at(x, z) ?? first(me.bounds.x(x), me.bounds.z(z))
+}
+
+/// The height of the ground at a place, as a body meets it. Beside the land it is that of the rim.
+pub fn Edits.height(me: Edits, x: f64, z: f64, first: |f64, f64| -> f32) -> f32 {
+    let (column, u) = me.corner(me.bounds.column(x), me.bounds.left, me.bounds.right)
+    let (row, v) = me.corner(me.bounds.row(z), me.bounds.back, me.bounds.front)
+    let near = me.cell(column, row, first)
+    let far = me.cell(column + 1, row + 1, first)
+    if u > v { let side = me.cell(column + 1, row, first); near + (side - near) * u + (far - side) * v } else { let side = me.cell(column, row + 1, first); near + (side - near) * v + (far - side) * u }
+}
+
+fn Edits.corner(me: Edits, at: f64, first: i64, end: i64) -> (i64, f32) {
+    let inside = std.f64.min(std.f64.max(at, first.to_f64()), (end - 1).to_f64())
+    let whole = std.num.min(std.f64.floor(inside).to_i64(), end - 2)
+    (whole, (inside - whole.to_f64()).to_f32())
+}
+
+/// Does a change, and gives the one that takes it back: `let back = me.ground.put(change)` is the undo of an order.
+pub fn Edits.put(mut me: Edits, change: Change) -> Change {
+    let back = Change {}
+    let made = Patches {}
+    let (i, j, k): (u64, u64, u64) = (0, 0, 0)
+    let old = std.mem.replace(mut me.patches, Patches {})
+    while i < old.xs.len() || j < change.new.xs.len() {
+        let before = i < old.xs.len() && (j == change.new.xs.len() || old.zs[i] < change.new.zs[j] || old.zs[i] == change.new.zs[j] && old.xs[i] <= change.new.xs[j])
+        if before {
+            let (x, z) = (old.xs[i], old.zs[i])
+            while k < change.gone_xs.len() && (change.gone_zs[k] < z || change.gone_zs[k] == z && change.gone_xs[k] < x) { k += 1 }
+            let gone = k < change.gone_xs.len() && change.gone_xs[k] == x && change.gone_zs[k] == z
+            let same = change.new.is_at(j, x, z)
+            if gone || same { back.new.take_over(old, i) } else { made.take_over(old, i) }
+            if same { made.take_over(change.new, j); j += 1 }
+            i += 1
+        } else {
+            let (x, z) = (change.new.xs[j], change.new.zs[j])
+            back.gone_xs.push(x)
+            back.gone_zs.push(z)
+            made.take_over(change.new, j)
+            j += 1
+        }
+    }
+    me.patches = move made
+    back
+}
+
+/// The new heights of all squares between two places. `make` gets the place, and the height there now. With `pieces` of a line, two places for each, only squares that lie within `reach` of one count,
+/// and `make` gets the pieces that come near. With a `step` its last number is the mean height of 25 places that are so many columns and rows apart.
+fn Edits.make(me: Edits, from_: (f64, f64), to: (f64, f64), first: |f64, f64| -> f32, pieces: [geo.Place], reach: f32, step: i64, make: |f64, f64, f32, [geo.Place], f32| -> f32) -> Change {
+    let change = Change {}
+    let bounds = me.bounds
+    let (left, back) = (whole_of(std.f64.ceil(bounds.column(from_.0)), bounds.left, bounds.right), whole_of(std.f64.ceil(bounds.row(from_.1)), bounds.back, bounds.front))
+    let (right, front) = (whole_of(std.f64.floor(bounds.column(to.0)) + 1.0, bounds.left, bounds.right), whole_of(std.f64.floor(bounds.row(to.1)) + 1.0, bounds.back, bounds.front))
+    if left >= right || back >= front { return change }
+    let half = (PATCH - 1).to_f64() * 0.5 * bounds.cell.to_f64()
+    let new: Vec<f32> = Vec.filled(PATCHED, 0.0f32)
+    let near: Vec<geo.Place> = []
+    let far = reach + half.to_f32() * 1.4143
+    for z in patch_of(back)..patch_of(front - 1) + 1 { for x in patch_of(left)..patch_of(right - 1) + 1 {
+        let (column, row) = (x.to_i64() * PATCH, z.to_i64() * PATCH)
+        near.clear()
+        for i in 0..pieces.len() / 2 { if from_piece(pieces[i * 2], pieces[i * 2 + 1], bounds.x(column) + half, bounds.z(row) + half).0 < far * far { near.push(pieces[i * 2]); near.push(pieces[i * 2 + 1]) } }
+        if near.is_empty() && pieces.len() > 0 { continue }
+        let known = me.patches.find(x, z)
+        let other = false
+        for i in 0..PATCH { for k in 0..PATCH {
+            let at = (i * PATCH + k).to_u64()
+            let (c, r) = (column + k, row + i)
+            if c < bounds.left || c >= bounds.right || r < bounds.back || r >= bounds.front { new[at] = 0.0; continue }
+            let (px, pz) = (bounds.x(c), bounds.z(r))
+            let height = if known is .Some(n) { me.patches.heights[n * PATCHED + at] } else { first(px, pz) }
+            new[at] = height
+            if c < left || c >= right || r < back || r >= front { continue }
+            let wanted = make(px, pz, height, near, if step > 0 { me.mean(c, r, step, first) } else { height })
+            if wanted == height { continue }
+            new[at] = geo.clamp(wanted, bounds.low, bounds.high)
+            other = other || new[at] != height
+        } }
+        if other { change.new.push(x, z, new) }
+    } }
+    change
+}
+
+fn Edits.mean(me: Edits, column: i64, row: i64, step: i64, first: |f64, f64| -> f32) -> f32 {
+    let sum = 0.0f32
+    for i in -2..3i64 { for k in -2..3i64 { sum += me.cell(column + k * step, row + i * step, first) } }
+    sum / 25.0
+}
+
+fn whole_of(at: f64, low: i64, high: i64) -> i64 { std.f64.min(std.f64.max(at, low.to_f64()), high.to_f64()).to_i64() }
+
+/// Other heights in a room, whose heights do not count: `me.ground.form(room, first, { x, z, height => height - 1.0 })` digs. For shapes that `Work` does not have, such as a crater or the bed of a road.
+pub fn Edits.form(me: Edits, room: geo.Room, first: |f64, f64| -> f32, make: |f64, f64, f32| -> f32) -> Change {
+    let end = room.end()
+    me.make((room.at.x, room.at.z), (end.x, end.z), first, [], 0.0, 0, { x, z, height, _, _ => make(x, z, height) })
+}
+
+/// Goes through all places that a change makes higher or lower: `me.ground.each(change, first) { x, z, old, new => ... }`. So a game finds out who stands there.
+pub fn Edits.each(me: Edits, change: Change, first: |f64, f64| -> f32, see: |f64, f64, f32, f32| -> ()) {
+    for (column, row, old, new) in me.cells(change, first) { see(me.bounds.x(column), me.bounds.z(row), old, new) }
+}
+
+/// The column and the row of each place that gets another height, with the height before and after.
+fn Edits.cells(me: Edits, change: Change, first: |f64, f64| -> f32) -> Vec<(i64, i64, f32, f32)> {
+    let cells: Vec<(i64, i64, f32, f32)> = []
+    let bounds = me.bounds
+    for i in 0..change.new.xs.len() + change.gone_xs.len() {
+        let gone = i >= change.new.xs.len()
+        let (x, z) = if gone { (change.gone_xs[i - change.new.xs.len()], change.gone_zs[i - change.new.xs.len()]) } else { (change.new.xs[i], change.new.zs[i]) }
+        let known = me.patches.find(x, z)
+        for at in 0..PATCHED {
+            let (column, row) = (x.to_i64() * PATCH + (at % 16).to_i64(), z.to_i64() * PATCH + (at / 16).to_i64())
+            if column < bounds.left || column >= bounds.right || row < bounds.back || row >= bounds.front { continue }
+            let old = if known is .Some(n) { me.patches.heights[n * PATCHED + at] } else { first(bounds.x(column), bounds.z(row)) }
+            let new = if gone { first(bounds.x(column), bounds.z(row)) } else { change.new.heights[i * PATCHED + at] }
+            if new != old { cells.push((column, row, old, new)) }
+        }
+    }
+    cells
+}
+
+/// How much ground a change moves, for its price and for the words why not.
+@derive(papers.Kept, Copy, Eq) pub struct Moved {
+    /// Cubic metres that come and that go, and the square metres on which something changes.
+    pub up: f64 = 0.0
+    pub down: f64 = 0.0
+    pub area: f64 = 0.0
+    /// The steepest place on the changed ground afterwards: 1 is 45 degrees.
+    pub steep: f32 = 0.0
+    /// The new ground touches the lowest or the highest that is possible, so some of it is not as the player wants it.
+    pub cut: bool = false
+}
+
+impl std.Show for Moved { fn show(me: Moved, mut s: str) { s.push("${std.f64.round(me.up).to_i64()} m3 up, ${std.f64.round(me.down).to_i64()} m3 down on ${std.f64.round(me.area).to_i64()} m2, ${std.f32.round(me.steep * 100.0).to_i64()} percent steep") } }
+
+/// How much ground a change would move. Ask it before `put`.
+pub fn Edits.moved(me: Edits, change: Change, first: |f64, f64| -> f32) -> Moved {
+    let moved = Moved {}
+    let (up, down, count) = (0.0f64, 0.0f64, 0.0f64)
+    let bounds = me.bounds
+    for (column, row, old, new) in me.cells(change, first) {
+        if new > old { up += (new - old).to_f64() } else { down += (old - new).to_f64() }
+        count += 1.0
+        if new <= bounds.low || new >= bounds.high { moved.cut = true }
+        for (x, z) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+            let (c, r) = (column + x, row + z)
+            if c < bounds.left || c >= bounds.right || r < bounds.back || r >= bounds.front { continue }
+            let beside = change.new.at(c, r) ?? me.cell(c, r, first)
+            moved.steep = std.f32.max(moved.steep, std.f32.abs(beside - new) / bounds.cell)
+        }
+    }
+    let square = bounds.cell.to_f64() * bounds.cell.to_f64()
+    moved.up = up * square
+    moved.down = down * square
+    moved.area = count * square
+    moved
+}
+
+/// How much ground was moved since the beginning, all changes together.
+pub fn Edits.whole(me: Edits, first: |f64, f64| -> f32) -> Moved { Edits { bounds: me.bounds }.moved(Change { new: me.patches.clone() }, first) }
+
+/// Answers an agent, from `tell` of a world: `moved`, or `height X Z`.
+pub fn Edits.tell(me: Edits, words: [str], first: |f64, f64| -> f32) -> Option<str> {
+    if words.len() == 1 && words[0] == "moved" { return .Some("${me.whole(first)}") }
+    if words.len() != 3 || words[0] != "height" { return .None }
+    let height = me.height(std.num.parse_f64(words[1]) ?? return .None, std.num.parse_f64(words[2]) ?? return .None, first)
+    .Some("${std.f32.round(height * 10000.0) / 10000.0}")
+}

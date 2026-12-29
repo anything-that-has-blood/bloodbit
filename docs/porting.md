@@ -102,7 +102,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | `gpu_open`, `gpu_close` | Takes the best card and its queue, and tells its name |
 | `gpu_complaints` | How many mistakes the checking library found. May say 0 |
 | `gpu_reads` | Whether the card reads pictures of this form (BC3, ASTC) |
-| `gpu_most_samples` | 1, 2, 4 or 8 samples for each pixel, for light and depth both |
+| `gpu_samples` | 1, 2, 4 or 8 samples for each pixel, for light and depth both: what is asked for, or what the card can paint in its place |
 | `gpu_buffer`, `gpu_free_buffer` | Memory: on the card, to write to it, or to read back |
 | `gpu_texture`, `gpu_free_texture`, `gpu_texture_format` | A picture with its smaller copies and layers |
 | `gpu_buffer_view`, `gpu_texture_view`, `gpu_sampler`, `gpu_free_view` | How a shader sees a buffer or a part of a picture, and how it reads between pixels |

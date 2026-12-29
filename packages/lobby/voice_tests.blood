@@ -1,0 +1,146 @@
+namespace lobby
+
+/// A tone of this height, at 44,100 numbers a second.
+fn tone(height: f32, loud: f32, count: u64) -> Vec<f32> { [std.f32.sin(i.to_f32() * height * std.f32.PI * 2.0 / 44100.0) * loud for i in 0..count] }
+
+fn heard(mut mouth: Mouth, sound: [f32]) -> Vec<f32> {
+    let throat = Throat { seat: 0 }
+    let sieve = sieve()
+    let all: Vec<f32> = []
+    for i in 0..sound.len() / 735 {
+        for line in mouth.speak(sound[i * 735..(i + 1) * 735]) { throat.take(line, sieve) }
+        let into = Vec.filled(735, 0.0f32)
+        throat.sing(mut into, 1.0)
+        all.append_move(into)
+    }
+    all
+}
+
+/// How much of `sound` is a tone of this height, from 0 to 1.
+fn share(sound: [f32], height: f32) -> f32 {
+    let (a, b, all) = (0.0f32, 0.0f32, 0.0f32)
+    for i in 0..sound.len() { let at = i.to_f32() * height * std.f32.PI * 2.0 / 44100.0; a += sound[i] * std.f32.sin(at); b += sound[i] * std.f32.cos(at); all += sound[i] * sound[i] }
+    (a * a + b * b) * 2.0 / (all * sound.len().to_f32())
+}
+
+test "a voice comes out as it went in, in lines of 300 letters and 25 a second" {
+    for height in [200.0f32, 700.0, 2000.0, 4000.0] {
+        let mouth = Mouth {}
+        let lines = mouth.speak(tone(height, 0.3, 44100))
+        assert lines.len() == 24 && lines.all({ line => is_voice(line) })
+        let sound = heard(mut Mouth {}, tone(height, 0.3, 44100))
+        assert share(sound[13230..26460], height) > 0.97
+        assert std.f32.abs(loudness_in(sound[13230..26460]) - EVEN) < 0.02
+    }
+    let high = Mouth {}
+    high.speak(tone(9000.0, 0.5, 44100))
+    assert high.speak(tone(9000.0, 0.5, 44100)).is_empty()
+}
+
+test "silence and the noise of a room send nothing, and a word keeps its beginning and its end" {
+    let chance = geo.Chance.new(3)
+    let mouth = Mouth {}
+    assert mouth.speak(Vec.filled(44100, 0.0f32)).is_empty()
+    let _ = mouth.speak([chance.single() * 0.02 - 0.01 for _ in 0..88200])
+    assert mouth.speak([chance.single() * 0.02 - 0.01 for _ in 0..44100]).is_empty()
+    let word = mouth.speak(tone(300.0, 0.3, 8820))
+    word.append_move(mouth.speak([chance.single() * 0.02 - 0.01 for _ in 0..44100]))
+    assert word.len() >= 5 + HOLDS && word.len() <= 8 + HOLDS
+    assert mouth.speak(Vec.filled(PART * 2, 0.0f32), true).len() == 3
+}
+
+test "lines that are no voice give nothing, and any letters give a sound that hurts nobody" {
+    let good = std.text.repeat("A", 300)
+    for bad in ["", "A", good[1..].clone(), "${good}A", "${good[1..]}=", "${good[1..]} ", "${good[1..]}\n", "${good[2..]}é"] { assert unpacked(bad).is_empty() && !is_voice(bad) }
+    let chance = geo.Chance.new(9)
+    let voices = Voices {}
+    let others = [Other { seat: 0 }, Other { seat: 1, volume: 90.0 }, Other { seat: 2 }]
+    for _ in 0..200 {
+        for seat in 0..3u64 { voices.take(seat, papers.sixty_four([chance.below(256).to_u8() for _ in 0..225])) }
+        let sound = voices.sing(1.0 / 25.0, others)
+        assert sound.all({ one => one >= -LOUDEST && one <= LOUDEST }) && loudness_in(sound) < 0.6
+        assert voices.all.all({ one => one.sound.len() <= VOICE_MOST })
+    }
+}
+
+test "loud and quiet people are about equally loud, and each has a volume" {
+    for loud in [0.05f32, 0.2, 1.0] { let sound = heard(mut Mouth {}, tone(500.0, loud, 44100)); assert std.f32.abs(loudness_in(sound[13230..26460]) - std.num.min(EVEN, loud * 0.7071 * MOST_GAIN)) < 0.02 }
+    let voices = Voices {}
+    let lines = Mouth.speak(mut Mouth {}, tone(500.0, 0.3, 44100))
+    for line in lines { voices.take(1, line) }
+    let twice = Voices { all: [Throat { seat: 1, sound: voices.all[0].sound.clone() }] }
+    let (a, b) = (voices.sing(0.05, [Other { seat: 1 }]), twice.sing(0.05, [Other { seat: 1, volume: 0.5 }]))
+    assert std.f32.abs(loudness_in(a) - 2.0 * loudness_in(b)) < 0.001 && loudness_in(b) > 0.03
+    assert voices.sing(0.05, [Other { seat: 1, blocked: true }]).is_empty() && voices.all.is_empty()
+}
+
+fn speakers(count: u64, move rules: Rules = Rules { talks: true }) -> Party {
+    let party = talkers(count, move rules)
+    for one in mut party.all { one.hears = true }
+    party.run()
+    party
+}
+
+fn Party.voices(me: Party, at: u64) -> Vec<str> { [line.clone() for line in me.heard[at] if line.starts_with("private voice ")] }
+
+fn a_line(letter: str = "A") -> str { std.text.repeat(letter, 300) }
+
+test "the hall carries a voice to those who want it, and to nobody else" {
+    let party = speakers(4)
+    party.all[2].hears = false
+    let eve = party.enter()
+    party.all[eve].hears = true
+    party.run()
+    party.hall.hear(1, "voice ${a_line()}")
+    party.run()
+    assert party.voices(1) == ["private voice 0 ${a_line()}"] && party.voices(3).len() == 1
+    assert party.voices(0).is_empty() && party.voices(2).is_empty() && party.voices(eve).is_empty()
+    party.hall.hear(3, "voice ${a_line()}")
+    party.hall.hear(eve + 1, "voice ${a_line()}")
+    party.all[3].block(0)
+    party.run()
+    party.hall.hear(1, "voice ${a_line("B")}")
+    party.hall.hear(4, "voice ${a_line("C")}")
+    party.run()
+    assert party.voices(1).len() == 3 && party.voices(3).len() == 1 && party.voices(0).is_empty()
+    party.all[1].leave()
+    party.run()
+    party.hall.hear(1, "voice ${a_line("D")}")
+    party.run()
+    assert party.voices(1).len() == 3
+}
+
+test "a hall without voices, lines that are no voice, floods and a crowd that all speak at once" {
+    let silent = speakers(2, Rules { chats: true })
+    silent.hall.hear(1, "voice ${a_line()}")
+    silent.run()
+    assert silent.voices(1).is_empty()
+    let party = speakers(8)
+    for bad in ["voice", "voice ", "voice A", "voice ${a_line()} ", "voice ${a_line()}A", "voice ${a_line()[1..]}<", "voice on now", "voice 1 ${a_line()}"] { party.hall.hear(1, bad) }
+    party.run()
+    assert party.voices(1).is_empty()
+    for _ in 0..500 { party.hall.hear(1, "voice ${a_line()}") }
+    party.run()
+    assert party.voices(1).len() == VOICES
+    for _ in 0..60 { for _ in 0..5 { party.hall.hear(1, "voice ${a_line()}") }; party.run(1) }
+    assert party.voices(1).len() <= VOICES + 32
+    party.run(SPEAKS)
+    party.heard[7].clear()
+    for i in 1..8u64 { party.hall.hear(i, "voice ${a_line()}") }
+    party.run()
+    assert party.voices(7).len() == MOST_SPEAKERS
+}
+
+test "somebody who has to be quiet is not heard, and a report about a voice has no sound" {
+    let party = speakers(4)
+    party.hall.date(1_800_000_000)
+    party.hall.hear(1, "voice ${a_line()}")
+    for i in 1..4u64 { party.all[i].report(0, "voice") }
+    party.run()
+    for i in 1..4u64 { party.all[i].block(0, false) }
+    party.run()
+    party.heard[1].clear()
+    party.hall.hear(1, "voice ${a_line()}")
+    party.run()
+    assert party.voices(1).is_empty() && party.all[0].quiet && !party.hall.reports().any({ line => line.contains("AAAA") })
+}

@@ -25,7 +25,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[town](https://anything-that-has-blood.github.io/bloodbit/town/)**: 5,000 people on their way through streets, over stairs and a bridge; close a gate and they find another way ([code](../examples/town/town.blood))
 - **[rocks](https://anything-that-has-blood.github.io/bloodbit/rocks/)**: 14 towers of sandstone with a million triangles each; each part is as fine as the picture needs ([code](../examples/rocks/rocks.blood))
 - **[flyover](https://anything-that-has-blood.github.io/bloodbit/flyover/)**: draw streets, bridges and rails in the hills; 200 cars and two trains find their way at once ([code](../examples/flyover/flyover.blood))
-- **[alps](https://anything-that-has-blood.github.io/bloodbit/alps/)**: mountains of 2.5 x 2.5 km to walk on, to roll boulders down and to blow holes into ([code](../examples/alps/alps.blood))
+- **[alps](https://anything-that-has-blood.github.io/bloodbit/alps/)**: mountains of 2.5 x 2.5 km to walk on, to roll boulders down and to blow holes into, from morning to evening ([code](../examples/alps/alps.blood))
 - **[convoy](https://anything-that-has-blood.github.io/bloodbit/convoy/)**: a ride past towers, giants and songs that come before you see them and go behind you, with a limit for memory ([code](../examples/convoy/convoy.blood), [what makes the 10 GB](../examples/convoy/make/main.blood))
 
 ## Light and looks
@@ -57,13 +57,14 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 
 ## One technique each
 
+- **[aloft](https://anything-that-has-blood.github.io/bloodbit/aloft/)**: a flight from a coast up to the edge of space, through day and night, with mountains 200 km away in true air and the stars of a true place ([code](../examples/aloft/aloft.blood))
 - **[arcade](https://anything-that-has-blood.github.io/bloodbit/arcade/)**: a wall of blocks on an old television, whose glass is an effect over the picture ([code](../examples/arcade/arcade.blood))
 - **[arrive](https://anything-that-has-blood.github.io/bloodbit/arrive/)**: mountains with a million triangles, a statue and a floor come while a knight walks on ([code](../examples/arrive/arrive.blood))
 - **[atrium](https://anything-that-has-blood.github.io/bloodbit/atrium/)** lets you narrow a skylight, switch the baked light off and roll a ball through live sunlight ([code](../examples/atrium/atrium.blood), [baker](../examples/atrium/bake/main.blood)).
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
 - **[bells](https://anything-that-has-blood.github.io/bloodbit/bells/)**: sound that comes from a place, with an echo ([code](../examples/bells/bells.blood))
 - **[bore](https://anything-that-has-blood.github.io/bloodbit/bore/)** Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. ([code](../examples/bore/bore.blood))
-- **[borough](https://anything-that-has-blood.github.io/bloodbit/borough/)**: twenty houses with rooms, stairs and furniture from one page of rules; throw the dice again, and the house that somebody moved stays ([code](../examples/borough/borough.blood))
+- **[borough](https://anything-that-has-blood.github.io/bloodbit/borough/)**: twenty houses with rooms, stairs and furniture from one page of rules; throw the dice again, and the house that somebody moved stays; H lets the ground rise and fall below it ([code](../examples/borough/borough.blood))
 - **[bounce](https://anything-that-has-blood.github.io/bloodbit/bounce/)**: move past a thin divider between red and blue walls. Compare diffuse ray reuse, path tracing and screen-space light ([code](../examples/bounce/bounce.blood)).
 - **[brush](https://anything-that-has-blood.github.io/bloodbit/brush/)**: ink on paper with a pen that has pressure and tilt, a mouse or the touchpad of a gamepad ([code](../examples/brush/brush.blood))
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))

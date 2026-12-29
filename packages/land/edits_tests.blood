@@ -1,0 +1,116 @@
+namespace land
+
+fn slope(x: f64, z: f64) -> f32 { hills(x.to_f32(), z.to_f32()) }
+
+fn downs() -> Field { Field.new(200, 131, 2.0, { x, z => hills(x, z) }) }
+
+/// All heights as text of their bits, so that two grounds are only the same to the last digit.
+fn bits(field: Field) -> u64 {
+    let sum: u64 = 7
+    for one in field.numbers { sum = sum.wrapping_mul(1099511628211).wrapping_add(one.to_bits().to_u64()) }
+    sum
+}
+
+fn line(all: [(f64, f64, f64)]) -> Vec<geo.Place> { [geo.place(x, y, z) for (x, y, z) in all] }
+
+test "a brush raises and digs in metres, fades out at its rim, and leaves the rest alone" {
+    let edits = Edits.new(downs().bounds())
+    let brush = Brush { radius: 12.0, soft: 0.5 }
+    let up = edits.work(.Raise { line: line([(10.0, 0.0, 6.0), (60.0, 0.0, 6.0)]), brush, by: 3.0 }, slope)
+    assert !up.is_empty()
+    let moved = edits.moved(up, slope)
+    assert moved.down == 0.0 && moved.up > 3.0 * 50.0 * 12.0 && moved.up < 3.0 * 74.0 * 24.0 && !moved.cut
+    let before = edits.height(35.0, 6.0, slope)
+    let _ = edits.put(up)
+    assert std.f32.abs(edits.height(35.0, 6.0, slope) - before - 3.0) < 0.001
+    let rim = edits.height(35.0, 14.0, slope) - hills(35.0, 14.0)
+    assert rim > 0.3 && rim < 2.7
+    assert edits.height(35.0, 30.0, slope) == Edits.new(edits.bounds).height(35.0, 30.0, slope)
+    let deep = edits.work(.Raise { line: line([(35.0, 0.0, 6.0)]), brush, by: -500.0 }, slope)
+    assert edits.moved(deep, slope).cut
+    let _ = edits.put(deep)
+    assert edits.height(35.0, 6.0, slope) == edits.bounds.low
+}
+
+test "a line of one height makes level ground, and one of two heights a slope" {
+    let edits = Edits.new(downs().bounds())
+    let brush = Brush { radius: 10.0, soft: 0.4 }
+    let _ = edits.put(edits.work(.Level { line: line([(-40.0, 5.0, 0.0), (0.0, 5.0, 0.0)]), brush }, slope))
+    for x in 0..20 { assert edits.height(-40.0 + x.to_f64() * 2.0, 2.0, slope) == 5.0 }
+    let _ = edits.put(edits.work(.Level { line: line([(0.0, 5.0, 0.0), (40.0, 15.0, 0.0)]), brush }, slope))
+    for x in 1..20 { assert std.f32.abs(edits.height(x.to_f64() * 2.0, 0.0, slope) - 5.0 - x.to_f32() * 0.5) < 0.01 }
+}
+
+fn bumpy(x: f64, z: f64) -> f32 { (x * 0.2).to_f32() + (if (std.f64.round(x / 2.0).to_i64() + std.f64.round(z / 2.0).to_i64()) % 2 == 0 { 1.0 } else { -1.0 }) }
+
+test "a smooth brush takes bumps away and keeps the hill" {
+    let edits = Edits.new(Field.new(101, 101, 2.0, { x, z => bumpy(x.to_f64(), z.to_f64()) }).bounds())
+    let _ = edits.put(edits.work(.Smooth { line: line([(0.0, 0.0, 0.0)]), brush: .{ radius: 24.0 } }, bumpy))
+    for x in -4..5i64 { assert std.f32.abs(edits.height(x.to_f64() * 2.0, 0.0, bumpy) - x.to_f32() * 0.4) < 0.15 }
+}
+
+test "the ground below a building is level to its walls and comes back to the land outside" {
+    let edits = Edits.new(downs().bounds())
+    let corners = line([(20.0, 0.0, 20.0), (33.0, 0.0, 24.0), (30.0, 0.0, 34.0), (17.0, 0.0, 30.0)])
+    let floor = edits.work(.Floor { corners: corners.clone(), height: 4.5, rim: 6.0 }, slope)
+    let _ = edits.put(floor)
+    let chance = geo.Chance.new(9)
+    for _ in 0..400 {
+        let (x, z) = (15.0 + (chance.single() * 20.0).to_f64(), 18.0 + (chance.single() * 18.0).to_f64())
+        if within(corners, x, z) { assert edits.height(x, z, slope) == 4.5 }
+    }
+    for (x, z) in [(45.0f64, 26.0f64), (4.0, 26.0), (25.0, 48.0)] { assert edits.height(x, z, slope) == Edits.new(edits.bounds).height(x, z, slope) }
+}
+
+test "an undo brings back the same ground to the last digit, in each order of work, and a saved game too" {
+    let scene = bloodbit.Scene {}
+    let space = bump.Space {}
+    let land = small(mut scene)
+    let ground = land.body(mut space)
+    let first = bits(land.field)
+    let edits = Edits.new(land.bounds())
+    let works: Vec<Work> = [
+        .Raise { line: line([(10.0, 0.0, 6.0), (60.0, 0.0, 30.0), (20.0, 0.0, 60.0)]), brush: .{ radius: 14.0 }, by: 4.0 }
+        .Smooth { line: line([(40.0, 0.0, 10.0), (90.0, 0.0, 10.0)]), brush: .{ radius: 20.0, strength: 0.7 } }
+        .Level { line: line([(-60.0, 3.0, 0.0), (199.0, 9.0, 129.0)]), brush: .{ radius: 9.0 } }
+        .Floor { corners: line([(20.0, 0.0, 20.0), (40.0, 0.0, 20.0), (40.0, 0.0, 44.0)]), height: 2.0, rim: 5.0 }
+    ]
+    let (backs, states, sums): (Vec<Change>, Vec<Edits>, Vec<u64>) = ([], [], [])
+    for work in works {
+        states.push(edits.clone())
+        sums.push(bits(land.field))
+        backs.push(edits.put(edits.work(work, { x, z => land.first(x, z) })))
+        assert land.follow(mut scene, mut space, edits).len() > 0 && land.follow(mut scene, mut space, edits).is_empty()
+        for (x, z) in [(20.0f64, 30.0f64), (41.0, 12.0), (-31.0, 7.0), (150.0, 90.0)] {
+            assert space.ray(geo.place(x, 100.0, z), geo.vec3(0.0, -200.0, 0.0)) is .Some(hit) && hit.body == ground && std.f64.abs(hit.at.y - edits.height(x, z, { a, b => land.first(a, b) }).to_f64()) < 0.01
+            assert std.f32.abs(land.field.height(x.to_f32(), z.to_f32()) - edits.height(x, z, slope)) < 0.001
+        }
+    }
+    let paper = papers.text_of(edits)
+    let last = bits(land.field)
+    for i in 0..works.len() {
+        let again = edits.put(backs[works.len() - 1 - i])
+        let _ = land.follow(mut scene, mut space, edits)
+        assert edits == states[works.len() - 1 - i] && bits(land.field) == sums[works.len() - 1 - i]
+        let _ = edits.put(again)
+        let _ = edits.put(backs[works.len() - 1 - i])
+    }
+    assert edits.is_first() && bits(land.field) == first && land.firsts.is_first()
+    let read = papers.read_paper("a save", std.bytes.of_str(paper))
+    let saved = papers.at_spot<Edits>(mut read, 0)
+    assert read.faults.is_empty()
+    let other = small(mut scene)
+    let _ = other.follow(mut scene, mut space, saved)
+    assert bits(other.field) == last
+}
+
+test "all that changes at the rim of a map stays inside of it" {
+    let scene = bloodbit.Scene {}
+    let space = bump.Space {}
+    let land = small(mut scene)
+    let edits = Edits.new(land.bounds())
+    let _ = edits.put(edits.work(.Raise { line: line([(-240.0, 0.0, -140.0), (240.0, 0.0, 140.0)]), brush: .{ radius: 30.0 }, by: 5.0 }, slope))
+    for room in land.follow(mut scene, mut space, edits) { let end = room.end(); assert room.at.x >= -199.0 && room.at.z >= -130.0 && end.x <= 199.0 && end.z <= 130.0 }
+    assert std.f32.abs(land.field.height(199.0, 116.0) - edits.height(300.0, 116.0, slope)) < 0.001
+    assert edits.work(.Raise { line: line([(900.0, 0.0, 0.0)]), brush: .{}, by: 5.0 }, slope).is_empty()
+}

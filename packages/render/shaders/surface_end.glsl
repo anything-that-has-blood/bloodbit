@@ -526,6 +526,9 @@ void main() {
     ALBEDO = engine_tinted(ALBEDO, lit_place);
     LIGHT = engine_sun_way.xyz;
     LIGHT_COLOR = engine_sun_colour.rgb * PI;
+#ifdef AIR
+    LIGHT_COLOR *= engine_air_sunlight((INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz);
+#endif
 #ifdef HYBRID
     ATTENUATION = engine_around_at.w < 0.0 ? engine_sunlight(lit_place, lit_normal) : 1.0;
     vec3 before_sun = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
@@ -582,6 +585,24 @@ void main() {
     painted_light = vec4(ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT + EMISSION, ALPHA);
 #endif
 #ifndef NO_FOG
+#ifdef AIR
+    vec3 air_light, air_through;
+    vec3 air_way = mat3(INV_VIEW_MATRIX) * (engine_parallel ? vec3(0.0, 0.0, lit_place.z) : lit_place);
+    engine_air_before(normalize(air_way), length(air_way), air_light, air_through);
+#ifdef ADDED
+    painted_light.rgb *= air_through;
+#elif defined(MULTIPLIED)
+    painted_light.rgb = mix(vec3(1.0), painted_light.rgb, air_through);
+#else
+    painted_light.rgb = painted_light.rgb * air_through + air_light;
+    around *= air_through;
+#ifdef HYBRID
+    painted_sun.rgb *= air_through;
+    painted_glint.rgb *= air_through;
+    painted_environment.rgb *= air_through;
+#endif
+#endif
+#endif
     vec4 fog = engine_fog_before(lit_place);
 #ifdef ADDED
     painted_light.rgb *= 1.0 - fog.a;
@@ -609,6 +630,9 @@ void main() {
     painted_albedo = vec4(ALBEDO * (1.0 - METALLIC), 1.0);
 #ifndef NO_FOG
     painted_albedo.rgb *= 1.0 - fog.a;
+#ifdef AIR
+    painted_albedo.rgb *= air_through;
+#endif
 #endif
 #endif
 #endif

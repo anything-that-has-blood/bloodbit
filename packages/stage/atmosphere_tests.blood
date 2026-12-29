@@ -1,0 +1,100 @@
+namespace stage
+
+/// The same integrals in 20,000 even steps, without the tricks of the fast ones.
+fn slowly_through(air: Atmosphere, height: f64, rise: f64, far: f64) -> [f64; 3] {
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    let radius = air.radius.to_f64()
+    let each = far / 20000.0
+    for i in 0..20000u32 {
+        let at = (i.to_f64() + 0.5) * each
+        let from_ = radius + height
+        let lost = lost_at(air, std.f64.sqrt(from_ * from_ + at * at + 2.0 * from_ * at * rise) - radius).2
+        for c in 0..3u64 { sum[c] += lost[c] * each }
+    }
+    [std.f64.exp(-sum[0]), std.f64.exp(-sum[1]), std.f64.exp(-sum[2])]
+}
+
+fn same_light(a: [f64; 3], b: [f64; 3], most: f64) -> bool {
+    for c in 0..3u64 { if std.f64.abs(a[c] - b[c]) > most { return false } }
+    true
+}
+
+test "the light that comes through the air is that of a slow count" {
+    let air = Atmosphere {}
+    for height in [0.0f64, 0.002, 1.0, 10.0, 60.0] {
+        for rise in [1.0f64, 0.5, 0.1, 0.0] {
+            let far = air.ends(height, rise).1
+            assert same_light(air.through(height, rise, far), slowly_through(air, height, rise, far), 0.002)
+        }
+        assert same_light(air.through(height, -0.03, 100.0), slowly_through(air, height, -0.03, 100.0), 0.002)
+    }
+}
+
+/// A ray of light goes back on its way by chance, meets air or land, and asks at each meeting for the sun. The mean of many is the truth, without a guess about what is scattered again.
+fn slowly_seen(air: Atmosphere, mut chance: geo.Chance, height: f64, way: [f64; 3], sun: [f64; 3], paths: u32) -> [f64; 3] {
+    let radius = air.radius.to_f64()
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3u64 {
+        let most = lost_at(air, 0.0).2[c] + lost_at(air, 25.0).2[c]
+        for _ in 0..paths {
+            let at = [0.0f64, radius + height, 0.0]
+            let along = way
+            let share: f64 = 1.0
+            for _ in 0..40u32 {
+                let size = std.f64.sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2])
+                let rise = (at[0] * along[0] + at[1] * along[1] + at[2] * along[2]) / size
+                let (ground, end) = air.ends(std.f64.max(size - radius, 0.0), rise)
+                let whole = ground ?? end
+                let far: f64 = 0.0
+                let met = false
+                let high: f64 = 0.0
+                while !met {
+                    far -= std.f64.ln(1.0 - chance.real() * 0.9999999) / most
+                    if far >= whole { break }
+                    high = air.height_after(std.f64.max(size - radius, 0.0), rise, far)
+                    met = chance.real() * most < lost_at(air, high).2[c]
+                }
+                let step = std.f64.min(far, whole)
+                for i in 0..3u64 { at[i] += along[i] * step }
+                let now = std.f64.sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2])
+                let over = (at[0] * sun[0] + at[1] * sun[1] + at[2] * sun[2]) / now
+                let z = chance.real() * 2.0 - 1.0
+                let turn = chance.real() * 2.0 * std.f64.PI
+                let wide = std.f64.sqrt(1.0 - z * z)
+                let next = [wide * std.f64.cos(turn), z, wide * std.f64.sin(turn)]
+                if !met {
+                    if ground is .None { break }
+                    let land = [air.land.to_linear().r, air.land.to_linear().g, air.land.to_linear().b][c].to_f64()
+                    sum[c] += share * land / std.f64.PI * std.f64.max(over, 0.0) * air.sunlight(0.0, over)[c]
+                    let up = (at[0] * next[0] + at[1] * next[1] + at[2] * next[2]) / now
+                    if up <= 0.0 { for i in 0..3u64 { next[i] = -next[i] } }
+                    share *= 2.0 * land * std.f64.abs(up)
+                    for i in 0..3u64 { at[i] *= radius / now }
+                } else {
+                    let (clean, haze, lost) = lost_at(air, high)
+                    let to_sun = air.throws(along[0] * sun[0] + along[1] * sun[1] + along[2] * sun[2])
+                    let on = air.throws(along[0] * next[0] + along[1] * next[1] + along[2] * next[2])
+                    sum[c] += share * (clean[c] * to_sun.0 + haze * to_sun.1) / lost[c] * air.sunlight(high, over)[c]
+                    share *= (clean[c] * on.0 + haze * on.1) / lost[c] * 4.0 * std.f64.PI
+                }
+                along = next
+                if share < 0.0001 { break }
+            }
+        }
+        sum[c] /= paths.to_f64()
+    }
+    sum
+}
+
+test "the light of the sky is that of 4000 rays that go their way by chance" {
+    let air = Atmosphere {}
+    let echo = Echo.new(air)
+    let chance = geo.Chance.new(7)
+    for (height, up, sun_up) in [(0.01f64, 0.9f64, 0.8f64), (0.01, 0.1, 0.8), (0.01, 0.3, 0.1), (10.0, -0.4, 0.6), (3.0, 0.05, 0.05)] {
+        let way = [std.f64.sqrt(1.0 - up * up) * 0.6, up, std.f64.sqrt(1.0 - up * up) * 0.8]
+        let sun = [std.f64.sqrt(1.0 - sun_up * sun_up), sun_up, 0.0]
+        let slow = slowly_seen(air, mut chance, height, way, sun, 4000)
+        let quick = echo.seen(height, up, sun_up, way[0] * sun[0] + way[1] * sun[1])
+        for c in 0..3u64 { assert std.f64.abs(quick[c] - slow[c]) < 0.2 * slow[c] }
+    }
+}

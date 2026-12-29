@@ -1,0 +1,220 @@
+/// The air round a planet: what it scatters and swallows, and the light that comes through it. The picture card counts the same with `air_make.glsl`.
+namespace stage
+
+/// Lengths are in kilometres, and what a kilometre does counts at the height of the sea. The numbers are those of the Earth, after Hillaire (2020).
+@derive(Copy, Eq) pub struct Atmosphere {
+    pub radius: f32 = 6360.0
+    pub high: f32 = 100.0
+    /// What clean air scatters of red, green and blue, and how high it would be with the same density everywhere.
+    pub clean: geo.Vec3 = geo.Vec3 { x: 0.005802, y: 0.013558, z: 0.0331 }
+    pub clean_high: f32 = 8.0
+    /// The same for dust and drops, what they swallow, and how far ahead they throw the light, from 0 to 1.
+    pub haze: f32 = 0.003996
+    pub haze_lost: f32 = 0.0044
+    pub haze_high: f32 = 1.2
+    pub ahead: f32 = 0.8
+    /// What the ozone swallows at a height of 25 km. There is none below 10 and above 40.
+    pub ozone: geo.Vec3 = geo.Vec3 { x: 0.00065, y: 0.001881, z: 0.000085 }
+    /// As a screen shows it.
+    pub land: geo.Colour = geo.Colour { r: 0.584, g: 0.584, b: 0.584 }
+    /// The height of the sea in the scene, in metres.
+    pub sea: f32 = 0.0
+    /// The middle of the planet in the scene. Without one, up is up everywhere, and the ground of the scene is flat.
+    pub middle: Option<geo.Vec3> = Option.None
+}
+
+/// The way up at a place of the scene.
+pub fn Atmosphere.up(air: Atmosphere, at: geo.Vec3) -> geo.Vec3 { if air.middle is .Some(middle) { at.sub(middle).normalized() } else { geo.Vec3.UP } }
+
+/// How high a place of the scene is over the sea. Below the sea it counts up again, as a camera in a mirror wants it.
+pub fn Atmosphere.height(air: Atmosphere, at: geo.Vec3) -> f32 {
+    if air.middle is .Some(middle) {
+        let (x, y, z) = ((at.x - middle.x).to_f64(), (at.y - middle.y).to_f64(), (at.z - middle.z).to_f64())
+        return std.f64.abs(std.f64.sqrt(x * x + y * y + z * z) / 1000.0 - air.radius.to_f64() - air.sea.to_f64() / 1000.0).to_f32()
+    }
+    std.f32.abs(at.y - air.sea) / 1000.0
+}
+
+fn lost_at(air: Atmosphere, height: f64) -> ([f64; 3], f64, [f64; 3]) {
+    let high = std.f64.max(height, 0.0)
+    let thin = std.f64.exp(-high / air.clean_high.to_f64())
+    let dust = std.f64.exp(-high / air.haze_high.to_f64())
+    let ozone = std.f64.max(0.0, 1.0 - std.f64.abs(high - 25.0) / 15.0)
+    let clean = [air.clean.x.to_f64() * thin, air.clean.y.to_f64() * thin, air.clean.z.to_f64() * thin]
+    let haze = air.haze.to_f64() * dust
+    let more = haze + air.haze_lost.to_f64() * dust
+    (clean, haze, [clean[0] + more + air.ozone.x.to_f64() * ozone, clean[1] + more + air.ozone.y.to_f64() * ozone, clean[2] + more + air.ozone.z.to_f64() * ozone])
+}
+
+fn Atmosphere.height_after(air: Atmosphere, height: f64, rise: f64, far: f64) -> f64 {
+    let radius = air.radius.to_f64()
+    let more = height * (2.0 * radius + height) + far * (far + 2.0 * (radius + height) * rise)
+    more / (std.f64.sqrt(std.f64.max(radius * radius + more, 0.0)) + radius)
+}
+
+/// How far it is to the ground, or to the end of the air. The first is `.None` for a way that meets no ground.
+fn Atmosphere.ends(air: Atmosphere, height: f64, rise: f64) -> (Option<f64>, f64) {
+    let from_ = air.radius.to_f64() + height
+    let top = air.radius.to_f64() + air.high.to_f64()
+    let past = from_ * from_ * (1.0 - rise * rise)
+    let under = air.radius.to_f64() * air.radius.to_f64() - past
+    let ground = -from_ * rise - std.f64.sqrt(std.f64.max(under, 0.0))
+    (if rise < 0.0 && under >= 0.0 && ground >= 0.0 { .Some(ground) } else { .None }, std.f64.max(-from_ * rise + std.f64.sqrt(std.f64.max(top * top - past, 0.0)), 0.0))
+}
+
+/// Where the steps of a way lie: close together at its lowest place, where the air is thick.
+fn step_at(share: f64, lowest: f64, whole: f64) -> f64 {
+    let turn = std.f64.sqrt(lowest) / (std.f64.sqrt(lowest) + std.f64.sqrt(whole - lowest) + 0.0000001)
+    if share < turn { let left = 1.0 - share / turn; return lowest * (1.0 - left * left) }
+    let right = (share - turn) / std.f64.max(1.0 - turn, 0.0000001)
+    lowest + (whole - lowest) * right * right
+}
+
+fn Atmosphere.lowest(air: Atmosphere, height: f64, rise: f64, whole: f64) -> f64 { std.f64.clamp(-(air.radius.to_f64() + height) * rise, 0.0, whole) }
+
+/// How much of red, green and blue light comes over `far` kilometres from a place at `height`. `rise` is the cosine between the way and the zenith.
+pub fn Atmosphere.through(air: Atmosphere, height: f64, rise: f64, far: f64, steps: u32 = 24) -> [f64; 3] {
+    let lowest = air.lowest(height, rise, far)
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    let last: f64 = 0.0
+    for i in 0..steps {
+        let next = step_at((i + 1).to_f64() / steps.to_f64(), lowest, far)
+        let lost = lost_at(air, air.height_after(height, rise, (last + next) / 2.0)).2
+        for c in 0..3u64 { sum[c] += lost[c] * (next - last) }
+        last = next
+    }
+    [std.f64.exp(-sum[0]), std.f64.exp(-sum[1]), std.f64.exp(-sum[2])]
+}
+
+/// How much of the light of the sun comes to a place at `height`: none behind the planet, and at the horizon only the part of the disc that stands over it.
+pub fn Atmosphere.sunlight(air: Atmosphere, height: f64, rise: f64) -> [f64; 3] {
+    let high = std.f64.max(height, 0.0)
+    let radius = air.radius.to_f64()
+    let edge = -std.f64.sqrt(high * (2.0 * radius + high)) / (radius + high)
+    let part = std.f64.clamp((rise - edge + 0.0047) / 0.0094, 0.0, 1.0)
+    if part == 0.0 { return [0.0, 0.0, 0.0] }
+    let over = std.f64.max(rise, edge)
+    let light = air.through(high, over, air.ends(high, over).1)
+    let share = part * part * (3.0 - 2.0 * part)
+    [light[0] * share, light[1] * share, light[2] * share]
+}
+
+const AGAIN: u64 = 16
+
+/// Light that was scattered more than once, at 16 heights and for 16 heights of the sun: slow to count, and the same as long as the air is.
+pub struct Echo { air: Atmosphere, rows: Vec<[f64; 3]> }
+
+pub fn Echo.new(air: Atmosphere, ways: u32 = 6, steps: u32 = 12) -> Echo {
+    let rows: Vec<[f64; 3]> = []
+    for row in 0..AGAIN {
+        let height = std.f64.clamp(row.to_f64() / 15.0 * air.high.to_f64(), 0.001, air.high.to_f64() - 0.001)
+        for column in 0..AGAIN { rows.push(air.again(height, column.to_f64() / 7.5 - 1.0, ways, steps)) }
+    }
+    Echo { air, rows: move rows }
+}
+
+/// As if each place around got as much light as this one, so all scatterings together are a row that ends (Hillaire 2020, 5.5).
+fn Atmosphere.again(air: Atmosphere, height: f64, sun_rise: f64, ways: u32, steps: u32) -> [f64; 3] {
+    let radius = air.radius.to_f64()
+    let light: [f64; 3] = [0.0, 0.0, 0.0]
+    let share: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..ways { for k in 0..ways {
+        let rise = 1.0 - 2.0 * (i.to_f64() + 0.5) / ways.to_f64()
+        let turn = std.f64.PI * (k.to_f64() + 0.5) / ways.to_f64()
+        let along = rise * sun_rise + std.f64.sqrt((1.0 - rise * rise) * (1.0 - sun_rise * sun_rise)) * std.f64.cos(turn)
+        let (ground, end) = air.ends(height, rise)
+        let far = ground ?? end
+        let lowest = air.lowest(height, rise, far)
+        let through: [f64; 3] = [1.0, 1.0, 1.0]
+        let last: f64 = 0.0
+        for step in 0..steps {
+            let next = step_at((step + 1).to_f64() / steps.to_f64(), lowest, far)
+            let at = (last + next) / 2.0
+            let high = air.height_after(height, rise, at)
+            let sun = air.sunlight(high, ((radius + height) * sun_rise + at * along) / (radius + high))
+            let (clean, haze, lost) = lost_at(air, high)
+            for c in 0..3u64 {
+                let passed = std.f64.exp(-lost[c] * (next - last))
+                let part = through[c] * (clean[c] + haze) * (1.0 - passed) / std.f64.max(lost[c], 0.00000001)
+                light[c] += sun[c] * part / (4.0 * std.f64.PI)
+                share[c] += part
+                through[c] *= passed
+            }
+            last = next
+        }
+        if ground is .Some(_) { let back = air.land_light(height, sun_rise, far, along); for c in 0..3u64 { light[c] += through[c] * back[c] } }
+    } }
+    let count = (ways * ways).to_f64()
+    [light[0] / (count - share[0]), light[1] / (count - share[1]), light[2] / (count - share[2])]
+}
+
+/// What the land throws back at the end of a way.
+fn Atmosphere.land_light(air: Atmosphere, height: f64, sun_rise: f64, far: f64, along: f64) -> [f64; 3] {
+    let over = ((air.radius.to_f64() + height) * sun_rise + far * along) / air.radius.to_f64()
+    let sun = air.sunlight(0.0, over)
+    let much = std.f64.max(over, 0.0) / std.f64.PI
+    let land = air.land.to_linear()
+    [land.r.to_f64() * sun[0] * much, land.g.to_f64() * sun[1] * much, land.b.to_f64() * sun[2] * much]
+}
+
+fn Echo.at(me: Echo, height: f64, rise: f64) -> [f64; 3] {
+    let x = std.f64.clamp(rise * 0.5 + 0.5, 0.0, 1.0) * 15.0
+    let y = std.f64.clamp(height / me.air.high.to_f64(), 0.0, 1.0) * 15.0
+    let (left, low) = (std.num.min(x.to_u64(), 14), std.num.min(y.to_u64(), 14))
+    let (across, up) = (x - left.to_f64(), y - low.to_f64())
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    for (at, share) in [(low * AGAIN + left, (1.0 - across) * (1.0 - up)), (low * AGAIN + left + 1, across * (1.0 - up)), ((low + 1) * AGAIN + left, (1.0 - across) * up), ((low + 1) * AGAIN + left + 1, across * up)] {
+        for c in 0..3u64 { sum[c] += me.rows[at][c] * share }
+    }
+    sum
+}
+
+/// How much of what clean air and haze scatter goes in a way with this cosine to that of the light (Rayleigh, and Cornette and Shanks).
+fn Atmosphere.throws(air: Atmosphere, ahead: f64) -> (f64, f64) {
+    let bent = air.ahead.to_f64()
+    (3.0 / (16.0 * std.f64.PI) * (1.0 + ahead * ahead), 3.0 / (8.0 * std.f64.PI) * (1.0 - bent * bent) * (1.0 + ahead * ahead) / ((2.0 + bent * bent) * std.f64.pow(1.0 + bent * bent - 2.0 * bent * ahead, 1.5)))
+}
+
+/// The light that a way in the air brings to a place at `height`, for a sun of 1. `rise` and `sun_rise` are the cosines of the way and of the sun to the zenith, and `ahead` the one between both.
+/// It ends after `far` kilometres, at the ground or at the end of the air.
+pub fn Echo.seen(me: Echo, height: f64, rise: f64, sun_rise: f64, ahead: f64, far: f64 = std.f64.INFINITY, steps: u32 = 32) -> [f64; 3] {
+    let air = me.air
+    let radius = air.radius.to_f64()
+    let (ground, end) = air.ends(height, rise)
+    let whole = std.f64.min(far, ground ?? end)
+    let lowest = air.lowest(height, rise, whole)
+    let (clean_part, haze_part) = air.throws(ahead)
+    let light: [f64; 3] = [0.0, 0.0, 0.0]
+    let through: [f64; 3] = [1.0, 1.0, 1.0]
+    let last: f64 = 0.0
+    for step in 0..steps {
+        let next = step_at((step + 1).to_f64() / steps.to_f64(), lowest, whole)
+        let at = (last + next) / 2.0
+        let high = air.height_after(height, rise, at)
+        let over = ((radius + height) * sun_rise + at * ahead) / (radius + high)
+        let sun = air.sunlight(high, over)
+        let more = me.at(high, over)
+        let (clean, haze, lost) = lost_at(air, high)
+        for c in 0..3u64 {
+            let passed = std.f64.exp(-lost[c] * (next - last))
+            light[c] += through[c] * (sun[c] * (clean[c] * clean_part + haze * haze_part) + more[c] * (clean[c] + haze)) * (1.0 - passed) / std.f64.max(lost[c], 0.00000001)
+            through[c] *= passed
+        }
+        last = next
+    }
+    if ground is .Some(_) && whole < far { let back = air.land_light(height, sun_rise, whole, ahead); for c in 0..3u64 { light[c] += through[c] * back[c] } }
+    light
+}
+
+/// The light of the sky from above, from the side and from below, for a sun of 1: enough for what is not worth a picture of the sky.
+pub fn Echo.sides(me: Echo, height: f64, sun_rise: f64) -> [[f64; 3]; 3] {
+    let level = std.f64.sqrt(std.f64.max(1.0 - sun_rise * sun_rise, 0.0))
+    let sides: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for (row, rise) in [(0u64, 0.9f64), (1, 0.15), (2, -0.5)] {
+        for turn in [1.0f64, 0.0, 0.0, -1.0] {
+            let one = me.seen(height, rise, sun_rise, std.f64.clamp(rise * sun_rise + std.f64.sqrt(1.0 - rise * rise) * level * turn, -1.0, 1.0), std.f64.INFINITY, 12)
+            for c in 0..3u64 { sides[row][c] += one[c] / 4.0 }
+        }
+    }
+    sides
+}

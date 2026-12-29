@@ -68,7 +68,7 @@ The picture waits for tiles only at the start and after a jump to a far place.
 
 At most one tile goes to the card in a frame, and the other threads make the numbers of its plants too, so the player does not feel it.
 
-Measured with `fells` on a busy computer (1280x720, RTX 3070, 4 km in 200 seconds, down to the snow): 59 frames a second in the middle of all seconds. The slowest frame of a second is 23 ms in the middle, and below 47 ms in 95 of 100 seconds.
-In the woods at the end, with 275,000 plants, a frame takes the processor 3.9 ms and the card 2.1 ms. The card holds 224 MB at the start and 301 MB from the first thick wood to the end; the game itself never holds more than 290 MB.
+Measured with `fells` in a window (1280x720, RTX 3070, 4 km in 200 seconds, down to the snow), while other programs used the computer too: 60 frames a second in the middle of all seconds, and no frame longer than 81 ms after the start. In 95 of 100 seconds no frame is longer than 46 ms, on a quiet computer 23 ms.
+In the woods at the end, with 275,000 plants, a frame takes the processor 3.9 ms and the card 2.1 ms. The card holds 224 MB at the start and 301 MB from the first thick wood to the end; the game itself never holds more than 315 MB.
 
 **What it cannot do**: dig (`form` is only in [`land.Land`](land.md)), caves, a round planet ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)), and saves: a loaded game makes the tiles again in `start`.
