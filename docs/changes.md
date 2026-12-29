@@ -211,6 +211,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - A `uniform sampler2D` in a shader of a game can have a name that the engine also uses, such as `light`.
 - A computer without a graphics card paints a picture with many small things faster: **forest** needs about half the time.
 - A light that is no number stays in its own pixel. A subtitle on a narrow phone stands above the stick.
+- **`land.look(mut scene, text)`** gives a ground a look of your own: one function `ground` changes colour, slope and roughness after the paints, and `land.material` takes its numbers. No game must copy the shader of the land any more ([land.md](land.md#a-look-of-your-own), **[dunes](../examples/dunes/dunes.blood)**).
 - `tools/bit` goes on with the tape of a game that has cases in the sandbox, and a tape knows when the window changed its size.
 
 ## 0.1.0
