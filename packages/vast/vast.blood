@@ -1,0 +1,231 @@
+/// A picture that is too large for the card, such as a map, a wall painting or the ground of a whole island. The card holds only the tiles that the camera sees, as fine as it sees them. A coarse form of the whole is always there.
+/// The processor finds out which tiles are seen, from the triangles that show the picture, so it is the same on each system.
+namespace vast
+
+/// So many tiles are on their way at once, and so many go to the card in one turn.
+const MOST_ASKED: u64 = 16
+const MOST_COME: u64 = 8
+/// The levels that are always there: together up to 5 tiles.
+const ALWAYS: u32 = 2
+
+pub struct Form {
+    /// So many tiles lie on the card at most, 70 KB each. A browser and a phone take up to 256.
+    pub most: u32 = 256
+    /// So many levels finer than the picture needs, or below 0 coarser, for a slow disk or less memory.
+    pub finer: f32 = 0.0
+    pub roughness: f32 = 0.9
+    /// A look of your own, which calls `vast(UV)`. Without a text the picture is the colour of the surface.
+    pub look: str = ""
+}
+
+@derive(Copy) struct Place { tile: u32 = NO_TILE, used: u64 = 0 }
+struct Shown { node: bloodbit.Node, mesh: Option<stage.Mesh>, cells: Vec<Cell> = [] }
+struct Asked<P> { tile: u32, away: Option<bloodbit.Away<Painting<P>>> = Option.None }
+
+/// What came, what went, and what is missing now.
+@derive(Copy, std.Show) pub struct Count { pub there: u32 = 0, pub wanted: u32 = 0, pub missing: u32 = 0, pub came: u64 = 0, pub went: u64 = 0, pub coarser: f32 = 0.0 }
+
+pub struct Vast<P> {
+    painter: P
+    file: str
+    form: Form
+    grid: Grid = Grid {}
+    /// The size of what the painter paints, when there is no file.
+    painted: Option<Grid> = Option.None
+    /// The look of everything that shows the picture.
+    pub material: bloodbit.Material
+    tiles: bloodbit.Texture = bloodbit.Texture.NONE
+    table: bloodbit.Texture = bloodbit.Texture.NONE
+    shown: Vec<Shown> = []
+    /// For each tile the place on the card and the place in the file.
+    places: std.Map<u32, u32> = std.Map.new()
+    order: Vec<u32> = []
+    card: Vec<Place> = []
+    asked: Vec<Asked<P>> = []
+    turn: u64 = 0
+    count: Count = Count {}
+    spoiled: str = ""
+}
+
+/// The work for one tile on another thread.
+pub struct Painting<P> { painter: P, tile: Tile, bytes: Vec<u8> = [] }
+
+impl<P: Painter> bloodbit.Job for Painting<P> { fn work(mut me: Painting<P>) { me.bytes = painted(me.painter, me.tile) } }
+
+/// Lets a tile in a box be painted, when it is one of this picture. A game whose painter paints while it runs writes `fn job(box: u64) { let _ = vast.work_on<Map>(box) }`.
+pub fn work_on<P: Painter + std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Painting<P>>(box) }
+
+/// A picture from a file that `vast.write` made: `vast.open(mut app, "assets/map.vast")`. Call it in `Game.start`, and give it to `Game.parts`.
+pub fn open(mut app: bloodbit.App, path: str, form: Form = Form {}) -> Vast<Nobody> {
+    let me = blank(mut app, Nobody {}, path, form, .None)
+    me.read_head(mut app)
+    me
+}
+
+/// A picture that a rule paints while the game runs, tile by tile on the other threads. With `file` the tiles come from there when it exists, so a game has the same picture with a file and without.
+pub fn painted_by<P: Painter>(mut app: bloodbit.App, move painter: P, width: u32, height: u32, form: Form = Form {}, file: str = "") -> Vast<P> requires fits(width, height) {
+    let me = blank(mut app, move painter, file, form, .Some(Grid { width, height }))
+    if file == "" { me.begin(mut app, Grid { width, height }) } else { me.read_head(mut app) }
+    me
+}
+
+fn blank<P>(mut app: bloodbit.App, move painter: P, file: str, form: Form, painted: Option<Grid>) -> Vast<P> {
+    let material = app.scene.shader(with_functions(if form.look == "" { PLAIN } else { form.look }))
+    if form.look == "" { app.scene.give(material, "vast_rough", [form.roughness]) }
+    Vast { painter: move painter, file: file.clone(), form: form.clone(), material, painted }
+}
+
+fn Vast.read_head<P>(mut me: Vast<P>, mut app: bloodbit.App) {
+    if me.grid.width > 0 || me.spoiled != "" { return }
+    let head = app.bytes_at(me.file, 0, HEAD) ?? return
+    if grid_in(head) is .Some(grid) { me.begin(mut app, grid) } else if head.is_empty() && me.painted is .Some(grid) { me.file = ""; me.begin(mut app, grid) } else { me.spoiled = "${me.file}: it is not there, or no file of `vast.write` from this version of the engine" }
+}
+
+fn Vast.begin<P>(mut me: Vast<P>, mut app: bloodbit.App, grid: Grid) {
+    me.grid = grid
+    let most = std.num.clamp(me.form.most, 16, if std.os.target() is .Wasm || app.fingers() { 256 } else { 2048 }).to_u64()
+    me.card = Vec.filled(most, Place {})
+    let grey = stage.packed(Vec.filled(SIDE.to_u64() * SIDE.to_u64() * 4, 128u8), SIDE.to_u64(), SIDE.to_u64())
+    me.tiles = app.scene.layers(stage.Picture { width: SIDE, height: SIDE, flat: .Array, packed: true, ready: [[grey.clone()] for _ in 0..most] })
+    let side = grid.side()
+    me.table = app.scene.texture(bloodbit.Pixels { width: side, height: side * 2, bytes: Vec.filled(side.to_u64() * side.to_u64() * 8, 0u8), single: true })
+    app.scene.give_texture(me.material, "vast_tiles", me.tiles)
+    app.scene.give_texture(me.material, "vast_table", me.table)
+    app.scene.give(me.material, "vast_size", [grid.width.to_f32(), grid.height.to_f32(), grid.levels().to_f32(), side.to_f32()])
+    me.order = grid.places()
+    me.count.coarser = -me.form.finer
+    app.scene.give(me.material, "vast_coarser", [me.count.coarser])
+    app.weighs("vast ${me.tiles.index}", [], [me.tiles, me.table])
+}
+
+/// Shows the picture on a shape whose UV go from 0 to 1 over it. The node can move, turn, and go away as any other.
+/// The engine looks at the triangles once, so a shape with some thousand of them is fine.
+pub fn Vast.show<P>(mut me: Vast<P>, mut app: bloodbit.App, move mesh: stage.Mesh, thing: bloodbit.Thing = bloodbit.Thing {}) -> bloodbit.Node {
+    let node = app.scene.add(mesh.clone(), .{ material: me.material, ..thing })
+    me.shown.push(Shown { node, mesh: .Some(move mesh) })
+    node
+}
+
+/// How many tiles are there, and how many are still missing for what the camera sees.
+pub fn Vast.count<P>(me: Vast<P>) -> Count { me.count }
+/// The size of the picture in pixels. Zero until the file is there.
+pub fn Vast.grid<P>(me: Vast<P>) -> Grid { me.grid }
+
+/// Takes the picture, its look and its nodes out of the scene.
+pub fn Vast.leave<P>(mut me: Vast<P>, mut app: bloodbit.App) {
+    for one in me.shown { app.scene.remove(one.node) }
+    me.shown.clear()
+    app.weighs("vast ${me.tiles.index}", [], [])
+    if me.grid.width > 0 { app.scene.free_texture(me.tiles); app.scene.free_texture(me.table) }
+    app.scene.free_material(me.material)
+    me.places.clear()
+    me.asked.clear()
+    me.grid = Grid {}
+    me.spoiled = "it left"
+}
+
+/// What the camera sees of all shapes: the tiles with their distance.
+fn Vast.look<P>(mut me: Vast<P>, app: bloodbit.App) -> std.Map<u32, f32> {
+    let found: std.Map<u32, f32> = std.Map.new()
+    let high = std.f32.max(app.menu.ui.screen.size.y * app.menu.ui.screen.sharpness, 1.0)
+    for i in 0..me.shown.len() {
+        if std.mem.take(mut me.shown[i].mesh) is .Some(mesh) { me.shown[i].cells = cells_of(mesh, me.grid) }
+        let node = me.shown[i].node
+        if !app.scene.alive(node) || !app.scene.shown(node) { continue }
+        let place = app.scene.world(node)
+        let camera = app.scene.camera_from(place.origin, app.aspect())
+        let clip = camera.projection(app.aspect()).mul(camera.place.inverse().matrix()).mul(geo.transform(place.basis, geo.Vec3.ZERO).matrix())
+        let metre = std.f32.max(place.basis.x.length(), std.f32.max(place.basis.y.length(), place.basis.z.length()))
+        let pixel = if camera.perspective { 2.0 * std.f32.tan(geo.radians(camera.size) / 2.0) / high } else { camera.size / high }
+        wanted(me.shown[i].cells, me.grid, Watched { clip, eye: place.basis.inverse().apply(camera.place.origin), metre, pixel, flat: !camera.perspective }, me.count.coarser, mut found)
+    }
+    found
+}
+
+/// The tiles that must be there now, the coarse ones first and then the near ones.
+fn Vast.rank<P>(mut me: Vast<P>, mut app: bloodbit.App) -> Vec<u32> {
+    let seen = me.look(app)
+    let most = me.card.len()
+    let old = me.count.coarser
+    if seen.len() > most * 9 / 10 { me.count.coarser = std.f32.min(old + 0.25, 8.0) } else if seen.len() * 100 < most * 60 { me.count.coarser = std.f32.max(old - 0.25, -me.form.finer) }
+    if me.count.coarser != old { app.scene.give(me.material, "vast_coarser", [me.count.coarser]) }
+    let all: Vec<(u32, u32, u32)> = []
+    for number in 0..me.grid.count() { if me.grid.tile(number).level + ALWAYS < me.grid.levels() { break }; all.push((0, number, number)) }
+    for (number, away) in seen.entries() { let level = me.grid.tile(number).level; if level + ALWAYS < me.grid.levels() { all.push((MOST_LEVELS - level, (away * 100.0).to_u32(), number)) } }
+    all.sort()
+    all.truncate(most)
+    [one.2 for one in all]
+}
+
+/// Puts what came to the card, in the place of what nobody saw for the longest time.
+fn Vast.take<P: Painter + std.Portable + std.Storable>(mut me: Vast<P>, mut app: bloodbit.App) -> bool {
+    let came: u64 = 0
+    let left: Vec<Asked<P>> = []
+    for one in move std.mem.take(mut me.asked) {
+        if came >= MOST_COME { left.push(move one); continue }
+        let bytes: Vec<u8> = []
+        if one.away is .Some(away) {
+            let (painting, _) = app.back(away) ?? { left.push(move one); continue }
+            bytes = move painting.bytes
+        } else { bytes = app.bytes_at(me.file, HEAD + me.order[one.tile.to_u64()].to_u64() * TILE_BYTES, TILE_BYTES) ?? { left.push(move one); continue } }
+        if bytes.len() != TILE_BYTES { me.spoiled = "${me.file}: the tile ${me.grid.tile(one.tile)} is not whole"; continue }
+        let at: Option<u64> = .None
+        for i in 0..me.card.len() { if me.card[i].used < me.turn && (at is .None || me.card[i].used < me.card[at ?? 0].used) { at = .Some(i) } }
+        let place = at ?? continue
+        if me.card[place].tile != NO_TILE { let _ = me.places.remove(me.card[place].tile); me.count.went += 1 }
+        me.card[place] = Place { tile: one.tile, used: me.turn }
+        let _ = me.places.insert(one.tile, place.to_u32())
+        app.scene.repaint_layer(me.tiles, place.to_u32(), move bytes)
+        came += 1
+    }
+    me.asked = move left
+    me.count.came += came
+    came > 0
+}
+
+/// For each tile of each level the finest one that is there and covers it: its place on the card in two bytes, and its level.
+fn Vast.lines<P>(me: Vast<P>) -> Vec<u8> {
+    let side = me.grid.side()
+    let bytes: Vec<u8> = Vec.filled(side.to_u64() * side.to_u64() * 8, 0u8)
+    let best: Vec<(u32, u32)> = Vec.filled(me.grid.count().to_u64(), (0u32, 0u32))
+    for number in 0..me.grid.count() {
+        let tile = me.grid.tile(number)
+        let own = if number > 0 { best[me.grid.number(tile.over()).to_u64()] } else { (0u32, tile.level) }
+        if me.places.lookup(number) is .Some(place) { own = (place, tile.level) }
+        best[number.to_u64()] = own
+        let at = ((me.grid.row(tile.level) + tile.y) * side + tile.x).to_u64() * 4
+        bytes[at] = (own.0 % 256).to_u8()
+        bytes[at + 1] = (own.0 / 256).to_u8()
+        bytes[at + 2] = own.1.to_u8()
+    }
+    bytes
+}
+
+impl<P: Painter + std.Clone + std.Portable + std.Storable> bloodbit.Part for Vast<P> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "vast", fits: "0.1" } }
+
+    fn after(mut me: Vast<P>, mut app: bloodbit.App) {
+        if me.spoiled != "" { return }
+        me.read_head(mut app)
+        if me.grid.width == 0 { return }
+        me.turn += 1
+        me.shown.retain { one => app.scene.alive(one.node) }
+        let all = me.rank(mut app)
+        me.count.wanted = all.len().to_u32()
+        me.count.missing = 0
+        for number in all {
+            if me.places.lookup(number) is .Some(place) { me.card[place.to_u64()].used = me.turn; continue }
+            me.count.missing += 1
+            if me.asked.len() >= MOST_ASKED || me.asked.any({ one => one.tile == number }) { continue }
+            me.asked.push(Asked { tile: number, away: if me.file != "" { .None } else { .Some(app.beside(Painting { painter: me.painter.clone(), tile: me.grid.tile(number) }, name: "a tile of a vast picture")) } })
+        }
+        if me.take(mut app) { app.scene.repaint(me.table, me.lines()) }
+        me.count.there = me.places.len().to_u32()
+    }
+
+    fn faults(me: Vast<P>, app: bloodbit.App) -> Vec<str> { if me.spoiled != "" { [me.spoiled.clone()] } else { [] } }
+
+    fn report(me: Vast<P>, app: bloodbit.App) -> Vec<str> {
+        ["${me.grid.width} x ${me.grid.height} pixels from ${if me.file == "" { "a rule" } else { me.file.clone() }}: ${me.count.there} of ${me.grid.count()} tiles are on the card, ${me.count.wanted} are wanted and ${me.count.missing} of them missing${if me.count.coarser > -me.form.finer { ", all ${me.count.coarser} levels coarser, because `Form.most` has no room for more" } else { "" }}"]
+    }
+}

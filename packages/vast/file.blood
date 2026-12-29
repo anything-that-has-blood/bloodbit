@@ -1,0 +1,105 @@
+/// The file of a vast picture, and who paints it.
+namespace vast
+
+const MAGIC: u32 = 0x54534156
+const FORM: u32 = 1
+const HEAD: u64 = 32
+
+/// Who paints a picture. Each tile is painted by a clone on another thread, so keep it small.
+pub trait Painter {
+    /// `wide` x `wide` pixels with four bytes each, from the pixel `x`, `y` of the level on. Of the level 0 the pixels are those of the picture, and each next level has pixels twice as wide.
+    /// Up to 4 pixels lie beside the picture: give those of its edge there, or let the rule go on.
+    fn paint(me: Self, level: u32, x: i32, y: i32, wide: u32) -> Vec<u8>
+}
+
+/// Nobody paints: the tiles come from a file.
+@derive(Copy, std.Show) pub struct Nobody {}
+impl Painter for Nobody { fn paint(me: Nobody, level: u32, x: i32, y: i32, wide: u32) -> Vec<u8> { Vec.filled(wide.to_u64() * wide.to_u64() * 4, 128u8) } }
+
+/// A picture whose pixels are in memory, with four bytes each: `vast.Image.of(width, height, bytes)`.
+pub struct Image { sheets: Vec<(u32, u32, Vec<u8>)> }
+
+pub fn Image.of(width: u32, height: u32, move bytes: Vec<u8>) -> Image requires width > 0 && height > 0 && bytes.len() == width.to_u64() * height.to_u64() * 4 {
+    let sheets: Vec<(u32, u32, Vec<u8>)> = [(width, height, move bytes)]
+    let grid = Grid { width, height }
+    for i in 1..grid.levels().to_u64() { let next = halved(sheets[i - 1]); sheets.push(move next) }
+    Image { sheets: move sheets }
+}
+
+/// Half the size, and one pixel more when it does not come out even. Each pixel is the mean of four.
+fn halved(sheet: (u32, u32, Vec<u8>)) -> (u32, u32, Vec<u8>) {
+    let (wide, high) = (sheet.0.to_u64(), sheet.1.to_u64())
+    let (w, h) = ((wide + 1) / 2, (high + 1) / 2)
+    let small: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let (y0, y1) = (y * 2 * wide, std.num.min(y * 2 + 1, high - 1) * wide)
+        for x in 0..w {
+            let (x0, x1) = (x * 2, std.num.min(x * 2 + 1, wide - 1))
+            for k in 0u64..4 { small.push(((sheet.2[(y0 + x0) * 4 + k].to_u32() + sheet.2[(y0 + x1) * 4 + k].to_u32() + sheet.2[(y1 + x0) * 4 + k].to_u32() + sheet.2[(y1 + x1) * 4 + k].to_u32() + 2) / 4).to_u8()) }
+        }
+    }
+    (w.to_u32(), h.to_u32(), move small)
+}
+
+impl Painter for Image {
+    fn paint(me: Image, level: u32, x: i32, y: i32, wide: u32) -> Vec<u8> {
+        let sheet = me.sheets[level.to_u64()]
+        let all: Vec<u8> = Vec.with_capacity(wide.to_u64() * wide.to_u64() * 4)
+        for row in 0..wide.to_i32() {
+            let start = std.num.clamp(y + row, 0, sheet.1.to_i32() - 1).to_u64() * sheet.0.to_u64()
+            for column in 0..wide.to_i32() {
+                let at = (start + std.num.clamp(x + column, 0, sheet.0.to_i32() - 1).to_u64()) * 4
+                for k in 0u64..4 { all.push(sheet.2[at + k]) }
+            }
+        }
+        all
+    }
+}
+
+/// A tile with its rim, in the form that the card reads.
+fn painted<P: Painter>(painter: P, tile: Tile) -> Vec<u8> {
+    let rim = RIM.to_i32()
+    stage.packed(Painter.paint<P>(painter, tile.level, (tile.x * TILE).to_i32() - rim, (tile.y * TILE).to_i32() - rim, SIDE), SIDE.to_u64(), SIDE.to_u64())
+}
+
+fn head_of(grid: Grid) -> Vec<u8> {
+    let head: Vec<u8> = []
+    for number in [MAGIC, FORM, grid.width, grid.height, TILE, RIM, 0, 0] { head.push_u32_le(number) }
+    head
+}
+
+/// The size of the picture, or none when these are not the first bytes of such a file.
+fn grid_in(head: [u8]) -> Option<Grid> {
+    if head.len() < HEAD { return .None }
+    let numbers = [head[i * 4].to_u32() | head[i * 4 + 1].to_u32() << 8 | head[i * 4 + 2].to_u32() << 16 | head[i * 4 + 3].to_u32() << 24 for i in 0u64..8]
+    let grid = Grid { width: numbers[2], height: numbers[3] }
+    if numbers[0] != MAGIC || numbers[1] != FORM || numbers[4] != TILE || numbers[5] != RIM || !fits(grid.width, grid.height) { .None } else { .Some(grid) }
+}
+
+fn fits(width: u32, height: u32) -> bool { width > 0 && height > 0 && std.num.max(width, height) <= TILE << (MOST_LEVELS - 1) }
+
+/// So many tiles are painted at the same time before they go into the file.
+const AT_ONCE: u64 = 64
+
+/// Paints all tiles on all threads and writes them into a file with the ending `.vast`: 70 KB for each 256 x 256 pixels, and a third more for the coarser levels. The packs make it smaller.
+/// `pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } { provide { std.sys.Host, std.tasks.PoolTasks } { vast.write(Map {}, 16384, 16384, "assets/map.vast")?; 0 } }` is a whole program for it.
+pub fn write<P: Painter + std.Shareable>(painter: P, width: u32, height: u32, path: str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } requires fits(width, height) {
+    let grid = Grid { width, height }
+    let order: Vec<u32> = Vec.filled(grid.count().to_u64(), 0u32)
+    let places = grid.places()
+    for i in 0..places.len() { order[places[i].to_u64()] = i.to_u32() }
+    let file = std.sys.AtomicFile.create(path, 420)?
+    if (try write_tiles(painter, grid, order, file)) is .Err(why) { (move file).abort(); fail why }
+    (move file).commit()?
+}
+
+fn write_tiles<P: Painter + std.Shareable>(painter: P, grid: Grid, order: [u32], file: std.sys.AtomicFile) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    file.write_all(head_of(grid))?
+    let at: u64 = 0
+    while at < order.len() {
+        let some = order[at..std.num.min(at + AT_ONCE, order.len())].to_vec()
+        let made = std.tasks.par_map_dynamic(some, 1) { number => painted(painter, grid.tile(number)) }
+        for bytes in made { file.write_all(bytes)? }
+        at += AT_ONCE
+    }
+}

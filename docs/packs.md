@@ -14,7 +14,7 @@ app.download("coast", ["models/coast/"])  // stays on the disk, for a game with 
 
 ## Packed files
 
-`tools/bit pack NAME` puts the models, clips, materials, pictures (`.picture`) and sounds of the finished game into a few packed files. Nothing changes in the code: `app.model("castle")` finds the model in either form.
+`tools/bit pack NAME` puts the models, clips, materials, pictures (`.picture`, `.vast`) and sounds of the finished game into a few packed files. Nothing changes in the code: `app.model("castle")` finds the model in either form.
 
 - A pack is a file of at most 64 MB with parts of 256 KB. Each part is made small with zstd and has a checksum. The file `table` says what is where.
 - A thread reads only the parts that somebody needs.
@@ -30,6 +30,7 @@ app.download("coast", ["models/coast/"])  // stays on the disk, for a game with 
 | A model in a pack | limbs, clips with their lengths, their way over the ground and their steps, the room | corners, pictures, the turns of the limbs |
 | A clip of more than 16 seconds | the same | pieces of 8 seconds round the moment that plays |
 | A sound in a pack, and each file of more than 512 KB | how long it is | the file, or parts of 4 seconds while it plays |
+| A [vast picture](vast.md) (`.vast`) | its size, and its coarsest form | the tiles that the camera sees |
 
 So `app.scene.play`, `app.scene.playing`, `app.scene.stepped` and a way that comes from a clip give the same answers in the same turn, however late the disk is. **A tape gives the same end on each computer.**
 Two things do wait for the disk: where a limb is (a hand that holds a sword), and the triangles that a ray meets (`app.pick`). Ask `app.ready(node)` before a rule uses them.

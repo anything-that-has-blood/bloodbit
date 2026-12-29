@@ -1,0 +1,230 @@
+/// Vast pictures without a window: how the tiles lie, which ones a camera needs, the file, and what the card shows of them.
+namespace vast
+
+const WALL_SIDE: u32 = 4096
+
+/// Squares of 37 pixels in colours of their own, with a fine line round each. No tile looks like another.
+@derive(Copy, std.Show) struct Squares {}
+
+impl Painter for Squares {
+    fn paint(me: Squares, level: u32, x: i32, y: i32, wide: u32) -> Vec<u8> {
+        let step = (1u32 << level).to_i32()
+        let bytes: Vec<u8> = Vec.with_capacity(wide.to_u64() * wide.to_u64() * 4)
+        for row in 0..wide.to_i32() { for column in 0..wide.to_i32() {
+            let (across, down) = ((x + column) * step + step / 2, (y + row) * step + step / 2)
+            let square = (std.f32.floor(across.to_f32() / 296.0).to_i32(), std.f32.floor(down.to_f32() / 296.0).to_i32())
+            for k in 0i32..3 { bytes.push((60.0 + geo.chance_at(square.0, square.1, k, 5) * 170.0).to_u8()) }
+            bytes.push(255)
+        } }
+        bytes
+    }
+}
+
+struct Gallery { wall: Vast<Squares>, at: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: 12.0 }, turn: geo.Vec3 = geo.Vec3 {} }
+
+fn a_wall() -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let (columns, rows) = (6u32, 3u32)
+    for row in 0..=rows { for column in 0..=columns {
+        let (u, v) = (column.to_f32() / columns.to_f32(), row.to_f32() / rows.to_f32())
+        let _ = mesh.corner(stage.Corner { place: geo.vec3((u - 0.5) * 10.0, (0.5 - v) * 10.0, 0.0), normal: geo.vec3(0.0, 0.0, 1.0), uv: geo.vec2(u, v) })
+    } }
+    for row in 0..rows { for column in 0..columns {
+        let a = row * (columns + 1) + column
+        let b = a + columns + 1
+        mesh.triangle(a, a + 1, b + 1)
+        mesh.triangle(a, b + 1, b)
+    } }
+    mesh
+}
+
+impl bloodbit.Game for Gallery {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "gallery", width: 320, height: 200 } }
+    fn start(mut app: bloodbit.App) -> Gallery {
+        app.scene.camera(angle: 50.0, near: 0.05, far: 100.0)
+        let wall = painted_by(mut app, Squares {}, WALL_SIDE, WALL_SIDE, Form { most: 48 })
+        let _ = wall.show(mut app, a_wall())
+        Gallery { wall }
+    }
+    fn parts(mut me: Gallery, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.wall, mut app) }
+    fn job(box: u64) { let _ = work_on<Squares>(box) }
+    fn turn(mut me: Gallery, mut app: bloodbit.App) {
+        app.scene.move_to(app.scene.eye, me.at.place())
+        app.scene.set_turn(app.scene.eye, geo.Quat.from_euler(me.turn))
+    }
+}
+
+test "each tile has one number, one row of the table and one place in the file" {
+    for (width, height) in [(4096u32, 4096u32), (5000, 700), (256, 256), (257, 1), (1, 3000)] {
+        let grid = Grid { width, height }
+        let places = grid.places()
+        let used: Vec<bool> = Vec.filled(places.len(), false)
+        for number in 0..grid.count() {
+            assert grid.number(grid.tile(number)) == number
+            used[places[number.to_u64()].to_u64()] = true
+            let tile = grid.tile(number)
+            if number > 0 { assert grid.number(tile.over()) < number }
+            assert grid.row(tile.level) + tile.y < grid.side() * 2 && tile.x < grid.side()
+        }
+        assert used.all(|one| one) && places[0] == 0
+    }
+    assert Grid { width: 4096, height: 4096 }.levels() == 5 && Grid { width: 257, height: 1 }.levels() == 2 && fits(65536, 65536) && !fits(65537, 4)
+}
+
+test "a picture from memory has half the size on each level, and its edge goes on" {
+    let bytes: Vec<u8> = []
+    for i in 0..600u32 * 300 { for k in [(i % 600 / 4).to_u8(), (i / 600 / 4).to_u8(), 7, 255] { bytes.push(k) } }
+    let image = Image.of(600, 300, move bytes)
+    let part = Painter.paint(image, 1, -4, 100, 264)
+    assert part[..4] == [0u8, 50, 7, 255] && part[4 * 104] == 50 && part[(264 * 100 + 104) * 4 + 1] == 74
+    assert Painter.paint(image, 0, 590, 0, 264)[263 * 4] == 149
+}
+
+test "a camera needs what it sees, as fine as it sees it, and with few places all is coarser but nothing is missing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Gallery>()
+        trial.wait(3.0)
+        let count = trial.game.wall.count()
+        assert count.missing == 0 && count.wanted > 4 && count.wanted < 20 && count.went == 0
+        assert trial.app.scene.bounds(trial.app.scene.geometry(a_wall())).size.x > 9.9
+        // Near one corner only a few fine tiles are seen, and those of before go when others need their places.
+        trial.game.at = geo.vec3(-4.0, 4.0, 0.6)
+        trial.wait(2.0)
+        let near = trial.game.wall.count()
+        let grid = trial.game.wall.grid()
+        assert near.missing == 0 && near.coarser == 0.0
+        let fine = [grid.tile(number) for number in trial.game.wall.places.keys() if grid.tile(number).level == 0]
+        assert fine.len() > 0 && !fine.any(|tile| tile.x > 5 || tile.y > 5)
+        for i in 0..40i32 { trial.game.at = geo.vec3(-4.0 + i.to_f32() * 0.2, 0.0, 0.6); trial.wait(0.2) }
+        let late = trial.game.wall.count()
+        assert late.went > 0 && late.there <= 48 && late.missing == 0
+        for number in 0..5u32 { assert trial.game.wall.places.lookup(number) is .Some(_) }
+        // From the side at a flat angle more is wanted than there is room for.
+        trial.game.at = geo.vec3(-5.2, 0.0, 0.25)
+        trial.game.turn = geo.vec3(0.0, -1.35, 0.0)
+        trial.wait(4.0)
+        assert trial.game.wall.count().missing == 0 && trial.game.wall.count().wanted <= 48
+        // Behind the camera is nothing.
+        trial.game.turn = geo.vec3(0.0, 3.14, 0.0)
+        trial.game.at = geo.vec3(0.0, 0.0, 1.0)
+        trial.wait(2.0)
+        assert trial.game.wall.count().wanted == 5
+        trial.game.wall.leave(mut trial.app)
+        trial.wait(0.2)
+    }
+}
+
+/// The same look with the whole picture on the card.
+const WHOLE: str = "vec4 vast_at(int level, vec2 at) { return textureLod(vast_whole, at / vast_size.xy, float(level)); }\n"
+
+fn compared(one: [u8], other: [u8]) -> (u64, u8) {
+    let (count, most) = (0u64, 0u8)
+    for i in 0..one.len() { let far = std.num.max(one[i], other[i]) - std.num.min(one[i], other[i]); if far > 8 { count += 1 }; most = std.num.max(most, far) }
+    (count, most)
+}
+
+test "the card shows the same with the tiles as with the whole picture, also at a flat angle" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let trial = bloodbit.trial<Gallery>()
+        let device = gpu.Device.open(false, "", ".cache/vast")?
+        let renderer = render.Renderer.new(move device, render.Texts.read("packages/render/shaders")?, render.Quality { samples: 1, smooth: false, shadow_size: 256, lamp_size: 256, soft_shadow: false })?
+        let look = with_functions("shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vast(UV).rgb; }\n")
+        let start = look.find("vec4 vast_at") ?? 0
+        let end = look.find("vec4 vast_tile") ?? 0
+        let whole = "${look[..start]}uniform sampler2D vast_whole : source_color, filter_linear_mipmap, repeat_disable;\n$WHOLE${look[end..]}"
+        let sheets = [stage.packed(Painter.paint(Squares {}, level, 0, 0, WALL_SIDE >> level), (WALL_SIDE >> level).to_u64(), (WALL_SIDE >> level).to_u64()) for level in 0..5u32]
+        for small in 1..9u32 { let side = std.num.max(256u32 >> small, 1); sheets.push(stage.packed(Vec.filled(side.to_u64() * side.to_u64() * 4, 128u8), side.to_u64(), side.to_u64())) }
+        let scene = stage.Stage {}
+        let wall = Grid { width: WALL_SIDE, height: WALL_SIDE }
+        let grey = stage.packed(Vec.filled(69696u64 * 4, 128u8), 264, 264)
+        let ready: Vec<Vec<Vec<u8>>> = [[grey.clone()] for _ in 0u64..48]
+        let tiles = scene.picture(stage.Picture { width: 264, height: 264, flat: .Array, packed: true, ready: move ready })
+        let table = scene.picture(stage.Picture { width: wall.side(), height: wall.side() * 2, layers: [Vec.filled(wall.side().to_u64() * wall.side().to_u64() * 8, 0u8)] })
+        let full = scene.picture(stage.Picture { width: WALL_SIDE, height: WALL_SIDE, mips: true, packed: true, ready: [move sheets] })
+        let (cut_up, plain) = (scene.material(scene.look(look)), scene.material(scene.look(whole)))
+        for material in [cut_up, plain] { scene.set(material, "vast_size", [wall.width.to_f32(), wall.height.to_f32(), wall.levels().to_f32(), wall.side().to_f32()]) }
+        scene.set_picture(cut_up, "vast_tiles", .Some(tiles))
+        scene.set_picture(cut_up, "vast_table", .Some(table))
+        scene.set_picture(plain, "vast_whole", .Some(full))
+        let walls = [scene.still(a_wall(), cut_up), scene.still(a_wall(), plain)]
+        // The first picture has grey tiles; the true ones come later, as in a game.
+        let _ = shot(mut renderer, mut scene)?
+        for (at, turn) in [(geo.vec3(0.0, 0.0, 12.0), geo.Vec3 {}), (geo.vec3(-3.7, 3.4, 0.7), geo.Vec3 {}), (geo.vec3(-4.5, -1.0, 0.9), geo.vec3(0.1, -1.2, 0.0))] {
+            trial.game.at = at
+            trial.game.turn = turn
+            trial.wait(3.0)
+            assert trial.game.wall.count().missing == 0
+            scene.camera = stage.Camera { place: geo.placed(at, geo.Quat.from_euler(turn), geo.Vec3.ONE), perspective: true, size: 50.0, near: 0.05, far: 100.0 }
+            for (number, place) in trial.game.wall.places.entries() { scene.repaint(tiles, place, painted(Squares {}, wall.tile(number))) }
+            scene.repaint(table, 0, trial.game.wall.lines())
+            let pictures: Vec<Vec<u8>> = []
+            for round in 0u64..2 {
+                scene.set([cut_up, plain][round], "vast_coarser", [trial.game.wall.count().coarser])
+                scene.show(walls[round], true)
+                scene.show(walls[1 - round], false)
+                pictures.push(shot(mut renderer, mut scene)?)
+            }
+            let (count, most) = compared(pictures[0], pictures[1])
+            std.sys.Stdio.eprintln("$count parts are not alike, by up to $most")
+            assert count < 200
+            assert compared(pictures[0], Vec.filled(pictures[0].len(), pictures[0][0])).0 > 20000
+        }
+        renderer.end()
+        renderer.device.settle()
+        assert renderer.device.filled == 0
+        renderer.device.end()
+    }
+}
+
+fn shot(mut renderer: render.Renderer, mut scene: stage.Stage) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    renderer.device.start()?
+    let picture = renderer.render(mut scene, 320, 200)?
+    renderer.device.send()?
+    let _ = scene.unload([])
+    renderer.device.read_back(picture)?
+}
+
+const FOLDER: str = ".cache/test/vast"
+
+struct Archive { wall: Vast<Nobody>, broken: Vast<Nobody> }
+
+impl bloodbit.Game for Archive {
+    fn start(mut app: bloodbit.App) -> Archive {
+        app.scene.camera(angle: 50.0, near: 0.05, far: 100.0)
+        let me = Archive { wall: open(mut app, "$FOLDER/wall.vast"), broken: open(mut app, "$FOLDER/broken.vast") }
+        let _ = me.wall.show(mut app, a_wall())
+        app.scene.move_to(app.scene.eye, geo.place(0.0, 0.0, 3.0))
+        me
+    }
+    fn parts(mut me: Archive, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.wall, mut app) }
+}
+
+test "a file has every tile as the painter paints it, and a game reads only those that it sees" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all(FOLDER)?
+        write(Squares {}, 3000, 2000, "$FOLDER/wall.vast")?
+        std.sys.Fs.write("$FOLDER/broken.vast", Vec.filled(4000, 7u8))?
+        let grid = Grid { width: 3000, height: 2000 }
+        let bytes = std.sys.Fs.read("$FOLDER/wall.vast")?
+        assert bytes.len() == HEAD + grid.count().to_u64() * TILE_BYTES && grid_in(bytes[..HEAD]) == .Some(grid)
+        let places = grid.places()
+        for number in [0u32, 3, grid.count() / 2, grid.count() - 1] { let at = HEAD + places[number.to_u64()].to_u64() * TILE_BYTES; assert bytes[at..at + TILE_BYTES].to_vec() == painted(Squares {}, grid.tile(number)) }
+        let trial = bloodbit.trial<Archive>()
+        trial.wait(3.0)
+        let count = trial.game.wall.count()
+        assert trial.game.wall.grid() == grid && count.missing == 0 && count.there > 5 && count.there < grid.count()
+        assert bloodbit.Part.faults(trial.game.wall, trial.app).is_empty() && bloodbit.Part.faults(trial.game.broken, trial.app).len() == 1
+        std.sys.Fs.remove_tree(FOLDER)?
+    }
+}
+
+test "a look with a vast picture is right for Vulkan and for browsers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sources = render.Texts.read("packages/render/shaders")?.sources([stage.Look.read(with_functions(PLAIN)), stage.Look.read(with_functions("shader_type spatial;\nvoid fragment() { ALBEDO = vast(UV).rgb + vast_tile(UV).rgb; }\n"))], stage.Block {})
+        let folder = "${std.sys.temp_dir()}/bloodbit-vast-${std.sys.Clock.now()}"
+        let count: u32 = 0
+        for one in sources { if one.code.contains("vast_tiles") { count += 1; for web in [false, true] { one.compile(folder, web)? } } }
+        assert count >= 2
+        std.sys.Fs.remove_tree(folder) ?? {}
+    }
+}

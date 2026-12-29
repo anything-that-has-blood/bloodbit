@@ -306,7 +306,7 @@ that here.
 2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs.
 3. **Pictures and shadows without a limit** ([#40](https://github.com/anything-that-has-blood/bloodbit/issues/40)) (virtual textures, virtual shadow maps).
    - Shadows of the sun are there: `pages: true` of `scene.sun`, see [pages.md](pages.md). Still open: their time on a true card, a sun that moves in each picture, things that bend in the wind, a second camera, and browsers.
-   - Next, textures: only the parts of a texture that the picture shows lie on the card.
+   - Pictures larger than the card are there: the package `vast`, see [vast.md](vast.md). Still open: a true card, phones, a file that a page reads from its server, bumps and roughness beside the colour, and the pictures of ordinary materials, which are on the card as a whole.
    - First: 1. Loading while the game runs is there.
 
 ### Light as in nature

@@ -168,6 +168,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `hunt` is optional too: guards who look for somebody by what witnesses saw, see [`docs/hunt.md`](hunt.md), `examples/thorp` and `examples/dragnet`. It stands on `folk`, `ways` and `roads`.
 `trails` is optional too: ways through a large land, with tiles from files or other threads, see [`docs/trails.md`](trails.md) and `examples/pilgrim`.
 `quarters` is optional too: a city that loads in parts, see [`docs/quarters.md`](quarters.md) and `examples/suburb`. `layout` gives its towns to it.
+`vast` is optional too: a picture larger than the card, in tiles, see [`docs/vast.md`](vast.md) and `examples/atlas`. It reads its file with `App.bytes_at`.
 `bustle` is optional too: the people of `folk`, the traffic of `roads` and the cars of `rides` as one town, see [`docs/bustle.md`](bustle.md) and `examples/crosstown`.
 `heavens` is optional too: the sun, the moon and the stars for a date and a place on the Earth, see [`docs/sky.md`](sky.md#sun-moon-and-stars) and `examples/aloft`.
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.

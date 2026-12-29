@@ -1,0 +1,98 @@
+/// Where in the world the tiles of a picture lie, so that a camera can say which ones it sees.
+namespace vast
+
+/// The part of a thing that shows one tile: its box in the space of the thing, and how many pixels of the picture lie on a metre there. Without any it shows nothing of the tile.
+@derive(Copy) struct Cell { low: geo.Vec3 = FAR, high: geo.Vec3 = NEAR, dense: f32 = 0.0 }
+const NEAR: geo.Vec3 = geo.Vec3 { x: -1e30, y: -1e30, z: -1e30 }
+const FAR: geo.Vec3 = geo.Vec3 { x: 1e30, y: 1e30, z: 1e30 }
+
+/// A corner of a triangle: where it is in the thing, and where in the picture, in pixels.
+@derive(Copy) struct Corner { place: geo.Vec3, at: geo.Vec2 }
+
+fn between(a: Corner, b: Corner, share: f32) -> Corner { Corner { place: a.place.lerp(b.place, share), at: a.at.lerp(b.at, share) } }
+
+/// The part of a flat shape on one side of a line across or down.
+fn cut(shape: [Corner], down: bool, line: f32, above: bool) -> Vec<Corner> {
+    let left: Vec<Corner> = []
+    for i in 0..shape.len() {
+        let (a, b) = (shape[i], shape[(i + 1) % shape.len()])
+        let (from_, to) = (if down { a.at.y - line } else { a.at.x - line }, if down { b.at.y - line } else { b.at.x - line })
+        let (inside, next) = (if above { from_ >= 0.0 } else { from_ <= 0.0 }, if above { to >= 0.0 } else { to <= 0.0 })
+        if inside { left.push(a) }
+        if inside != next && from_ != to { left.push(between(a, b, from_ / (from_ - to))) }
+    }
+    left
+}
+
+/// The cells of all tiles for a mesh whose UV go from 0 to 1 over the picture.
+fn cells_of(mesh: stage.Mesh, grid: Grid) -> Vec<Cell> {
+    let cells: Vec<Cell> = Vec.filled(grid.count().to_u64(), Cell {})
+    let top = grid.levels() - 1
+    let size = geo.vec2(grid.width.to_f32(), grid.height.to_f32())
+    for i in 0..mesh.indices.len() / 3 {
+        let shape = [corner_in(mesh, mesh.indices[i * 3 + k], size) for k in 0u64..3]
+        let (a, b) = (shape[1].place.sub(shape[0].place), shape[2].place.sub(shape[0].place))
+        let (c, d) = (shape[1].at.sub(shape[0].at), shape[2].at.sub(shape[0].at))
+        let room = a.cross(b).length()
+        if room <= 0.0 { continue }
+        let dense = std.f32.sqrt(std.f32.abs(c.x * d.y - c.y * d.x) / room)
+        spread(mut cells, grid, Tile { level: top, x: 0, y: 0 }, shape, dense)
+    }
+    cells
+}
+
+fn spread(mut cells: Vec<Cell>, grid: Grid, tile: Tile, shape: [Corner], dense: f32) {
+    if shape.len() < 3 || tile.x >= grid.across(tile.level) || tile.y >= grid.down(tile.level) { return }
+    let at = grid.number(tile).to_u64()
+    let cell = cells[at]
+    for one in shape { cell.low = cell.low.min(one.place); cell.high = cell.high.max(one.place) }
+    cell.dense = std.f32.max(cell.dense, dense)
+    cells[at] = cell
+    if tile.level == 0 { return }
+    let half = (TILE << (tile.level - 1)).to_f32()
+    let (x, y) = (tile.x * 2, tile.y * 2)
+    for (right, half_shape) in [(0u32, cut(shape, false, (x + 1).to_f32() * half, false)), (1, cut(shape, false, (x + 1).to_f32() * half, true))] {
+        if half_shape.len() < 3 { continue }
+        spread(mut cells, grid, Tile { level: tile.level - 1, x: x + right, y }, cut(half_shape, true, (y + 1).to_f32() * half, false), dense)
+        spread(mut cells, grid, Tile { level: tile.level - 1, x: x + right, y: y + 1 }, cut(half_shape, true, (y + 1).to_f32() * half, true), dense)
+    }
+}
+
+/// How a camera sees a thing: `clip` goes from the thing into the picture, `eye` is the camera in the space of the thing, and `metre` is how long a metre of the thing is in the world.
+/// `pixel` is how wide a pixel of the picture is: at a distance of one metre, or everywhere for a camera without a distance.
+struct Watched { clip: geo.Matrix, eye: geo.Vec3, metre: f32, pixel: f32, flat: bool }
+
+/// Whether some of a box can be in the picture.
+fn Watched.sees(me: Watched, cell: Cell) -> bool {
+    let out = [0u32; 5]
+    for i in 0u32..8 {
+        let at = me.clip.apply(geo.vec4(if i & 1 == 0 { cell.low.x } else { cell.high.x }, if i & 2 == 0 { cell.low.y } else { cell.high.y }, if i & 4 == 0 { cell.low.z } else { cell.high.z }, 1.0))
+        if at.x < -at.w { out[0] += 1 }
+        if at.x > at.w { out[1] += 1 }
+        if at.y < -at.w { out[2] += 1 }
+        if at.y > at.w { out[3] += 1 }
+        if at.w <= 0.0 { out[4] += 1 }
+    }
+    !out.any(|one| one == 8)
+}
+
+/// How many metres of the world lie between the eye and a box.
+fn Watched.away(me: Watched, cell: Cell) -> f32 { me.eye.sub(me.eye.max(cell.low).min(cell.high)).length() * me.metre }
+
+/// The tiles that a camera needs, with their distance. All tiles over one that is needed are needed too. `coarser`: so many levels less fine, because there is no room.
+fn wanted(cells: [Cell], grid: Grid, watched: Watched, coarser: f32, mut to: std.Map<u32, f32>) { look_into(cells, grid, Tile { level: grid.levels() - 1, x: 0, y: 0 }, watched, coarser, mut to) }
+
+fn look_into(cells: [Cell], grid: Grid, tile: Tile, watched: Watched, coarser: f32, mut to: std.Map<u32, f32>) {
+    if tile.x >= grid.across(tile.level) || tile.y >= grid.down(tile.level) { return }
+    let number = grid.number(tile)
+    let cell = cells[number.to_u64()]
+    if cell.dense <= 0.0 || !watched.sees(cell) { return }
+    let away = watched.away(cell)
+    let _ = to.insert(number, std.f32.min(away, to.lookup(number) ?? std.f32.INFINITY))
+    if tile.level == 0 { return }
+    let pixels = cell.dense / watched.metre * watched.pixel * (if watched.flat { 1.0 } else { away })
+    if pixels > 0.0 && std.f32.log2(pixels) + coarser >= tile.level.to_f32() { return }
+    for (x, y) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] { look_into(cells, grid, Tile { level: tile.level - 1, x: tile.x * 2 + x, y: tile.y * 2 + y }, watched, coarser, mut to) }
+}
+
+fn corner_in(mesh: stage.Mesh, corner: u32, size: geo.Vec2) -> Corner { let uv = mesh.uvs(corner); Corner { place: mesh.place(corner), at: geo.vec2(uv.x * size.x, uv.y * size.y) } }
