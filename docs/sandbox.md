@@ -123,3 +123,22 @@ An address is `PROGRAM#CASE?KNOB=VALUE&KNOB=VALUE`. Knobs that stand where they 
     tools/bit 'sandbox#assets/hero.model?clip=Walk' "sandbox set at 0.1" look full as a "sandbox set at 0.5" look full as b
 
 Limits: fonts and the `.toml` of an atlas have no room yet. Two clips stand side by side, they are not mixed. Animations from code, such as those of `pen` and `drawn`, need a case of the game.
+
+## From outside: a studio round the game
+
+A page with the game in a frame can show the knobs in its own way, and the sandbox hides its panels. `tools/bit web --try game.cases` makes the page of the cases. It takes 4 s after a changed line, and is larger and slower than the one for players.
+
+```js
+const say = (text) => frame.contentWindow.postMessage({ bloodbit: `sandbox ${text}` }, "*");
+say("outside");                      // hides the panels. From now on each change comes as a message `sandbox {...}`
+say("go stairs?pace=2.5");           // the same address as everywhere
+say("set pace 3");  say("press open");
+say("still");  say("step");  say("still no");  say("again");
+say("pace 0.25");                    // slower
+say("to 2.5");                       // again from the beginning, and the time stands after 2.5 s: two versions show the same moment
+```
+
+- The answer is JSON: `case`, `address`, `about`, `facts`, `still`, `seconds`, `faults`, and `knobs` with `name`, `kind` (`number`, `yes`, `choice`, `press`), `value`, `first`, `low`, `high` and `all`. A mistake comes as `{"error": "..."}`.
+- The game can stand in a frame that is closed to the page round it: `<iframe sandbox="allow-scripts allow-pointer-lock">`. Its server then needs `Access-Control-Allow-Origin: *`.
+- The same moment gives the same picture, byte for byte on one computer: `index.html?BLOODBIT_PICTURE=page&BLOODBIT_FRAMES=90`, with the messages sent in the event `bloodbit` of the document. `lastPicture` has it.
+- A game gets these messages in `app.messages()` too. They all begin with `sandbox `.

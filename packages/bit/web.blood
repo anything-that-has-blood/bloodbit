@@ -1,16 +1,22 @@
 /// `tools/bit web NAME...`: makes games for browsers. Each folder dist/NAME-web is a whole static site.
+/// `tools/bit web --try NAME...` makes the same faster and larger, for the person who changes the game: 4 s after a changed line and not 30. NAME.cases is the page of its cases.
 /// A folder `web` in the package goes there as well: icons and the like, and `head.html` with the title and what else belongs into the head of the page.
 namespace bit
 
 const SERVICES: str = "std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone"
 
 /// Where bloodbit is, and what the called programs find in their environment. Empty: the same as here.
-struct Bench { bloodbit: str, given: Vec<str> }
+struct Bench { bloodbit: str, given: Vec<str>, quick: bool = false }
+
+fn Bench.speed(me: Bench) -> str { if me.quick { "--dev" } else { "--release" } }
+
+/// `game.cases` is the name of a program, and no name for a package.
+fn entry_name(game: Game) -> str { game.name.replace(".", "_") }
 
 /// The package that is the page of one game: its `package.blood` and its code.
 fn page_entry(game: Game) -> (str, str) {
-    let name = "entry_${game.name}"
-    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "bloodbit", game.name.clone()]], ", ")
+    let name = "entry_${entry_name(game)}"
+    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "bloodbit", game.space.clone()]], ", ")
     ("Package {\n    name: \"$name\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [\"start\", \"step\"] }\n}\n",
         "namespace $name\n\n@export(\"start\") pub fn start() -> u64 {\n    provide { $SERVICES } { web.start<${game.kind}>() }\n}\n\n@export(\"step\") pub fn step(at: u64) -> u32 {\n    provide { $SERVICES } { web.step<${game.kind}>(at) }\n}\n")
 }
@@ -20,7 +26,7 @@ fn shaders_entry(games: [Game]) -> (str, str) {
     let deps = "Dep { name: \"bloodbit\", allow_ffi: true }"
     let lines = ""
     for game in games {
-        deps.push(", Dep { name: \"${game.name}\", allow_ffi: true }")
+        deps.push(", Dep { name: \"${game.space}\", allow_ffi: true }")
         lines.push("            \"${game.name}\" => bloodbit.web_shaders<${game.kind}>(words[1])\n")
     }
     ("Package {\n    name: \"entry_shaders\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [] }\n}\n",
@@ -110,8 +116,13 @@ fn Bench.build(me: Bench, game: Game, shaders: str, stop: std.sys.SignalWatcher)
     let to = "dist/${game.name}-web"
     if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
     std.sys.Fs.make_dir_all(to)?
-    me.call("blood", ["build", "entry_${game.name}", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
+    me.call("blood", ["build", "entry_${entry_name(game)}", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", me.speed(), "-o", "$to/game.wasm"], stop)?
     copy_data(me.bloodbit, game.name, to)?
+    if game.sandboxed() {
+        let list = Workshop.find()?.keep_asset_list(game)?
+        std.sys.Fs.make_dir_all("$to/.cache/sandbox")?
+        std.sys.write_text("$to/$ASSET_LIST", list)?
+    }
     warn_of_left(game.name)?
     Workshop.find()?.copy_licences(game.name, to)?
     copy_all("${me.bloodbit}/packages/web/page", to)?
@@ -120,7 +131,7 @@ fn Bench.build(me: Bench, game: Game, shaders: str, stop: std.sys.SignalWatcher)
     bundle_page(game.name, to, text_of("$to/shaders/begun_with")?.lines())?
     std.sys.Fs.remove("$to/shaders/begun_with")?
     let variables: Vec<str> = if is_folder("examples/${game.name}") { ["BLOODBIT_METER=1"] } else { [] }
-    page(to, variables)?
+    page(to, variables, me.quick)?
     say("The game is in $to. Try it: tools/bit browser $to --serve")
 }
 
@@ -130,26 +141,28 @@ fn web(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
     let work = Workshop.find()?
     let games: Vec<Game> = []
     for word in words {
+        if word == "--try" { continue }
         let game = work.game_named(word) ?? fail Trouble { message: "no game `$word`; there are: ${std.text.join(work.names(), " ")}" }
         let known = false
         for one in games { if one.name == game.name { known = true } }
         if !known { games.push(game) }
     }
-    if games.len() == 0 { fail Trouble { message: "tools/bit web NAME...   the games are: ${std.text.join(work.names(), " ")}" } }
+    if games.len() == 0 { fail Trouble { message: "tools/bit web [--try] NAME...   the games are: ${std.text.join(work.names(), " ")}" } }
     std.sys.Fs.make_dir_all("$bloodbit/.tools")?
     let lock = std.sys.Fs.try_lock_path("$bloodbit/.tools/web")? ?? fail Trouble { message: "another `tools/bit web` runs in this checkout" }
     defer std.sys.Fs.Lock.release(move lock)
+    let quick = words.any({ (word: str) -> bool => word == "--try" })
     clear_entries(bloodbit)?
     let stop = std.sys.Signals.open([.Int, .Term])?
     defer { std.sys.Signals.close(move stop) ?? {} }
-    let bench = Bench { bloodbit: bloodbit.clone(), given: [] }
+    let bench = Bench { bloodbit: bloodbit.clone(), given: [], quick }
     bench.given = environment(std.sys.Env.vars(), "BLOOD_WASM_LD", wasm_linker() ?? "")
     defer { clear_entries(bloodbit) ?? {} }
-    for game in games { keep_entry(bloodbit, game.name, page_entry(game))? }
+    for game in games { keep_entry(bloodbit, entry_name(game), page_entry(game))? }
     keep_entry(bloodbit, "shaders", shaders_entry(games))?
     let shaders = "dist/web-shaders${exe()}"
     std.sys.Fs.make_dir_all("dist")?
-    bench.call("blood", ["build", "entry_shaders.main", "-o", shaders.clone()], stop)?
+    bench.call("blood", ["build", "entry_shaders.main", bench.speed(), "-o", shaders.clone()], stop)?
     for game in games { bench.build(game, shaders, stop)? }
     0
 }
