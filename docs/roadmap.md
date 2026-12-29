@@ -25,7 +25,7 @@ The order of the work:
 2. The core that much other work builds on: work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
 3. Phones: all that needs no true phone is done, also in the iPhone simulator. True phones are next ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
-5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
+5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) comes first, because others build on it.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
 This page lists only open work below the list "Have". A finished thing leaves the open lists in the same commit, and gets a few words under "Have" when no line there covers it.
@@ -55,14 +55,14 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
 - **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
-- **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer ([rides.md](rides.md)).
+- **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer. Hits bend them, tear pieces off, burst tyres and set them on fire ([rides.md](rides.md)).
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), lands of any size that load in parts, with plants, wind and weather, and places that are exact on a whole planet ([worlds.md](worlds.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses with stairs, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
 - **Armies**: units that a player chooses and sends with a mouse, a gamepad or fingers, formations that go through a gate, fights, and fog over land that nobody sees ([army.md](army.md)).
-- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); rooms with a code of five letters or a link, or with strangers who play as well, with a server that each developer runs ([lobby.md](lobby.md)); a program or a page round the game ([messages.md](messages.md)).
+- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); rooms with a code of five letters or a link, or with strangers who play as well, and messages with block and report, with a server that each developer runs ([lobby.md](lobby.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, statistics after a yes of the player, settings from a server and experiments ([tally.md](tally.md)), upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
 - **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update; the Windows program with Wine on Linux ([platforms.md](platforms.md#windows-programs-with-wine)).
 - **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
@@ -171,7 +171,6 @@ For large role-playing games, colonies, cities and factories. **Optional package
 
 - **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows, weapons that shoot, ledges, climbing, swimming, sliding and cover work ([feats.md](feats.md)). Open: a person must judge how it feels, and fair hits over a network ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43)).
 - **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): the package is there. Left: lips that follow the sound of a voice and not its letters, and people who find their own way round walls.
-- **Vehicles** ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)): cars and drivers of the computer work ([rides.md](rides.md)). Open: an example with all kinds.
 
 ## An open world the size of a large city
 
@@ -188,7 +187,7 @@ Core:
 Optional packages:
 
 - **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
-- **Cars that break** ([#84](https://github.com/anything-that-has-blood/bloodbit/issues/84)) and **a search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)).
+- **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)).
 
 A tool and an example:
 
@@ -220,7 +219,7 @@ Core:
 Optional packages:
 
 - **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
-- **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): chat, voice. [Rooms with a code or a link, and strangers who play as well](lobby.md) are there. The state of the game over a network is 14 below.
+- **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): voice. [Rooms with a code or a link, strangers who play as well, and messages with block and report](lobby.md) are there. The state of the game over a network is 14 below.
 - **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). Open: settings on phones, which need a text back from `window.ask`; the right to the network on Android and the paper for Apple without `reports`; purchases on Steam, subscriptions and a check of a purchase by a server.
 
 ## Next for tarn

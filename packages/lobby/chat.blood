@@ -1,0 +1,145 @@
+/// What players write to each other, and what protects them from each other: the side of the hall.
+namespace lobby
+
+const LONGEST_WORDS: u64 = 200
+/// So many lines one after the other, and after how long one more.
+const LINES: u64 = 5
+const EACH_WORDS: u64 = 2 * SECOND
+/// What the hall remembers of a talk, for a report: so many lines of each player, for so long.
+const MOST_LAST: u64 = 20
+const LAST_STAYS: u64 = 300 * SECOND
+const MOST_BLOCKS: u64 = 200
+/// Reports of one player in an hour.
+const MOST_REPORTS: u64 = 5
+/// So long somebody is quiet after enough reports, in seconds.
+const QUIET: u64 = DAY
+/// What a report can be about.
+const REASONS: [str; 5] = ["words", "voice", "name", "cheat", "other"]
+
+/// A line that somebody wrote, with those who saw it.
+struct Written { turn: u64, text: str, seen: Vec<str> }
+
+/// Somebody who left a room a moment ago, so that a report still finds them.
+struct Left { room: u64, seat: u64, who: str, name: str, last: Vec<Written>, turn: u64 }
+
+/// Somebody reported somebody. The address is only here and in no file: three reports from one home are one.
+struct Blame { about: str, by: str, from_: str, at: u64 }
+
+/// A report for the developer, as one line of JSON.
+@derive(std.Json) struct Report { at: u64, game: str, about: str, name: str, why: str, by: str, lines: Vec<str> }
+
+/// What the hall wrote down for the developer since the last call: one line of JSON for each report, for a file.
+pub fn Hall.reports(mut hall: Hall) -> Vec<str> { std.mem.take(mut hall.reported) }
+
+fn Hall.quiet(hall: Hall, who: str) -> bool {
+    if hall.rules.quiet.any({ one => one == who }) { return true }
+    if hall.memory.find(who) is .Some(at) { hall.memory.all[at].quiet > hall.now } else { false }
+}
+
+fn Hall.blocks(hall: Hall, who: str, other: str) -> bool { if hall.memory.find(who) is .Some(at) { hall.memory.all[at].blocks.any({ one => one == other }) } else { false } }
+/// Whether one of the two wants nothing from the other one. Then neither hears the other.
+fn Hall.apart(hall: Hall, one: str, other: str) -> bool { hall.blocks(one, other) || hall.blocks(other, one) }
+
+/// Those in the room who hear this player.
+fn Hall.listeners(hall: Hall, at: u64, voice: bool) -> Vec<u64> {
+    let own = hall.people[at].who.clone()
+    [i for i in hall.those_in(hall.people[at].room) if hall.people[i].wire != 0 && (if voice { hall.people[i].talks } else { hall.people[i].chats }) && (i == at || !hall.apart(own, hall.people[i].who))]
+}
+
+fn Hall.hear_chat(mut hall: Hall, at: u64, what: str, text: str) {
+    if what == "on" { hall.people[at].chats = hall.rules.chats; return }
+    if what == "off" { hall.people[at].chats = false; return }
+    if what != "say" || !hall.people[at].chats || hall.people[at].room == 0 { return }
+    let wire = hall.people[at].wire
+    if hall.quiet(hall.people[at].who) { hall.say(wire, "quiet"); return }
+    let more = (hall.turn - hall.people[at].wrote) / EACH_WORDS
+    hall.people[at].lines = std.num.min(hall.people[at].lines + more, LINES)
+    hall.people[at].wrote += more * EACH_WORDS
+    if hall.people[at].lines == 0 { hall.say(wire, "slow"); return }
+    let words = hide(clean(text, LONGEST_WORDS), hall.rules.rude)
+    if words == "" || hall.people[at].last.len() > 0 && hall.people[at].last[hall.people[at].last.len() - 1].text == words { return }
+    hall.people[at].lines -= 1
+    let to = hall.listeners(at, false)
+    hall.people[at].last.push(Written { turn: hall.turn, text: words.clone(), seen: [hall.people[i].who.clone() for i in to] })
+    if hall.people[at].last.len() > MOST_LAST { let _ = hall.people[at].last.remove(0) ?? return }
+    for i in to { hall.say_raw(hall.people[i].wire, "private chat ${hall.people[at].seat} $words") }
+}
+
+/// Puts stars in the place of the words that the developer does not want, however large their letters are and whatever stands round them.
+fn hide(text: str, rude: [str]) -> str {
+    if rude.is_empty() { return text.clone() }
+    std.text.join([if rude.any({ one => one == plain(word) }) { std.text.repeat("*", word.char_count()) } else { word.clone() } for word in text.split(" ")], " ")
+}
+
+/// A word in small letters, without signs, and with letters for the numbers that look like them.
+fn plain(word: str) -> str {
+    let out = ""
+    for letter in word.lower().chars() {
+        let one: u32 = match letter { '0' => 'o', '1' => 'i', '3' => 'e', '4' | '@' => 'a', '5' | '$' => 's', _ => letter }
+        if one >= 'a' && one <= 'z' || one >= 0xc0 && !is_mark(one) { std.text.push_scalar(mut out, one) }
+    }
+    out
+}
+
+/// The one in this seat of the same room, or who sat there until a moment ago.
+fn Hall.neighbour(hall: Hall, at: u64, seat: str) -> Option<Left> {
+    let number = std.num.parse_u64(seat) ?? return .None
+    let room = hall.people[at].room
+    for i in hall.those_in(room) { if hall.people[i].seat == number { return if i == at { .None } else { .Some(hall.leaves_with(i)) } } }
+    for one in hall.left { if room != 0 && one.room == room && one.seat == number && one.who != hall.people[at].who { return .Some(one.clone()) } }
+    .None
+}
+
+fn Hall.leaves_with(hall: Hall, at: u64) -> Left { let one = hall.people[at]; Left { room: one.room, seat: one.seat, who: one.who.clone(), name: one.name.clone(), last: one.last.clone(), turn: hall.turn } }
+
+fn Hall.block(mut hall: Hall, at: u64, who: str, yes: bool) {
+    let own = hall.people[at].who.clone()
+    if !yes && !hall.blocks(own, who) { return }
+    let place = hall.memory.place(own, hall.now / DAY)
+    hall.memory.all[place].blocks.retain({ one => one != who })
+    if yes { hall.memory.all[place].blocks.push(who.clone()); if hall.memory.all[place].blocks.len() > MOST_BLOCKS { let _ = hall.memory.all[place].blocks.remove(0) ?? return } }
+    hall.show_blocked(at)
+}
+
+/// Tells a player whom they blocked. The others never learn it.
+fn Hall.show_blocked(mut hall: Hall, at: u64) {
+    let own = hall.people[at].who.clone()
+    let seats = ["${hall.people[i].seat}" for i in hall.those_in(hall.people[at].room) if i != at && hall.blocks(own, hall.people[i].who)]
+    hall.say_raw(hall.people[at].wire, "private blocked ${std.text.join(seats, " ")}")
+}
+
+/// Writes a report with what the reporter saw, blocks the other one, and makes them quiet for a day when enough homes reported them.
+fn Hall.report(mut hall: Hall, at: u64, other: Left, why: str) {
+    if !REASONS.any({ one => one == why }) { return }
+    let (own, who, from_) = (hall.people[at].who.clone(), other.who.clone(), hall.people[at].from_.clone())
+    hall.block(at, who, true)
+    let wire = hall.people[at].wire
+    let now = hall.now
+    hall.blames.retain({ one => one.at + DAY > now })
+    if hall.blames.any({ one => one.by == own && one.about == who }) { hall.say(wire, "reported"); return }
+    let count: u64 = 0
+    for one in hall.blames { if one.by == own && one.at + 3600 > now { count += 1 } }
+    if count >= MOST_REPORTS { hall.say(wire, "slow"); return }
+    let oldest = hall.turn - std.num.min(hall.turn, LAST_STAYS)
+    let lines = [one.text.clone() for one in other.last if one.turn >= oldest && one.seen.any({ seen => seen == own })]
+    let report = Report { at: now, game: hall.game_of(hall.people[at].room), about: who.clone(), name: other.name.clone(), why: why.clone(), by: own.clone(), lines }
+    hall.reported.push(std.json.encode(report))
+    hall.blames.push(Blame { about: who.clone(), by: own, from_, at: now })
+    hall.say(wire, "reported")
+    let homes: Vec<str> = []
+    for one in hall.blames { if one.about == who && !homes.any({ home => home == one.from_ }) { homes.push(one.from_.clone()) } }
+    if hall.rules.reports > 0 && homes.len() >= hall.rules.reports {
+        let place = hall.memory.place(who, now / DAY)
+        hall.memory.all[place].quiet = now + QUIET
+        for i in 0..hall.people.len() { if hall.people[i].who == who { hall.say(hall.people[i].wire, "quiet") } }
+    }
+}
+
+/// Forgets what was written a while ago.
+fn Hall.forget_words(mut hall: Hall) {
+    let oldest = hall.turn - std.num.min(hall.turn, LAST_STAYS)
+    for one in mut hall.people { one.last.retain({ line => line.turn >= oldest }) }
+    hall.left.retain({ one => one.turn >= oldest })
+    let now = hall.now
+    hall.blames.retain({ one => one.at + DAY > now })
+}

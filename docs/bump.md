@@ -48,6 +48,7 @@ let door = space.hinge(panel, wall, at, axis, low: 0.0, high: 1.5, speed: 2.0, f
 let neck = space.pin(head, chest, at, high: 0.6)                                             // bends to each side, but not farther than so many radians
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
+let old = space.reshape(crate, bump.Shape.Box { size: smaller })                             // a thing that a hit bent, or that grows; its weight stays
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```

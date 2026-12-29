@@ -1,0 +1,345 @@
+/// What hits do to a ride: dents, pieces that hang and fall off, glass, tyres, the motor and fire. All of it is a few numbers, so it stays in a saved game and goes over a network.
+namespace rides
+
+/// How much a kind takes, in its content file. Speeds are those of a hit against a wall, in metres a second: 8 is 30 kilometres an hour, 17 is 60, 25 is 90.
+@derive(Copy, std.Show, bloodbit.Content, papers.Kept) pub struct Tough {
+    /// Slower than this nothing happens.
+    pub least: f32 = 2.5
+    /// How deep a hit bends the body, in metres for each metre a second above `least`.
+    pub dent: f32 = 0.022
+    /// Glass and lamps crack, and fall out at twice of it.
+    pub glass: f32 = 4.5
+    /// A piece hangs, and falls off.
+    pub loose: f32 = 7.5
+    pub falls: f32 = 15.0
+    /// A tyre beside the hit bursts, and a whole wheel goes.
+    pub tyre: f32 = 12.0
+    pub wheel: f32 = 21.0
+    /// What the motor loses for each metre a second above `least`, as a part of it, when the hit is beside it.
+    pub motor: f32 = 0.05
+    /// A hit beside the tank sets it on fire.
+    pub tank: f32 = 17.0
+    /// Seconds from the first flame to the blast. With 0 it burns out without one.
+    pub fuse: f32 = 9.0
+    /// How far the blast reaches, in metres.
+    pub blast: f32 = 9.0
+}
+
+/// A place that a hit pushed in. `at` and `way` are seen from the ride, `deep` and `wide` in metres.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Dent { pub at: geo.Vec3, pub way: geo.Vec3, pub deep: f32, pub wide: f32 }
+
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum State { Whole, Cracked, Loose, Gone }
+
+/// One piece of a ride: how it is, and the number of the blow that did it.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Part { pub state: State = State.Whole, pub by: u32 = NOBODY, worn: f32 = 0.0 }
+
+/// A hit that did something: when, where, how fast, and the ride that it came from, if it was one.
+@derive(Copy, std.Show, papers.Kept) pub struct Blow { pub time: f32, pub at: geo.Vec3, pub speed: f32, pub with_: Option<u64> = Option.None, pub blast: bool = false }
+
+/// How far the box of the body is pressed in at each side, in metres.
+@derive(Copy, Eq, std.Show, papers.Kept) struct Press { left: f32 = 0.0, right: f32 = 0.0, front: f32 = 0.0, rear: f32 = 0.0 }
+
+/// The damage of one ride: `rides.all[car].harm`. Each hit changes it, and the picture follows.
+@derive(papers.Kept) pub struct Harm {
+    pub dents: Vec<Dent> = []
+    /// In the order of `Rides.pieces`.
+    pub parts: Vec<Part> = []
+    /// 1 is a motor as new, and 0 one that stands.
+    pub motor: f32 = 1.0
+    /// Seconds since it burns, or 0.
+    pub fire: f32 = 0.0
+    pub blown: bool = false
+    pub blows: Vec<Blow> = []
+    /// Goes up with each change, for a picture that must be made again.
+    pub turn: u32 = 0
+}
+
+/// What the people inside feel in this step: `speed` is how much slower or faster the hit made them, in metres a second. 10 hurts, and 25 kills without a belt.
+@derive(Copy, std.Show, papers.Kept) pub struct Shock { pub ride: u64, pub speed: f32, pub at: geo.Place, pub blast: bool = false }
+
+/// A piece that fell off and lies on the ground as a body.
+@derive(Copy, std.Show, papers.Kept) pub struct Scrap { pub body: bump.Body, pub ride: u64, pub piece: u32 }
+
+/// No hit did it: a nail, or a hit so long ago that nobody remembers it.
+pub const NOBODY: u32 = 0xffffffff
+const DENTS: u64 = 10
+const BLOWS: u64 = 12
+const SCRAPS: u64 = 40
+/// The layer of pieces that fell off. Wheels do not stand on it.
+pub const SCRAP_LAYER: u32 = 0x0800_0000
+
+@derive(Copy, Eq, std.Show) enum Sort { Lid, Glass, Lamp, Wheel }
+
+/// A piece as the rules see it: a box in the frame of the ride, and the hinge that it hangs on.
+struct Zone { name: str, sort: Sort, at: geo.Vec3, size: geo.Vec3, wheel: u32 = 0 }
+
+/// Metres from a place to a box.
+fn Zone.away(me: Zone, at: geo.Vec3) -> f32 {
+    let off = at.sub(me.at).abs().sub(me.size.scale(0.5))
+    off.max(geo.Vec3.ZERO).length()
+}
+
+/// The pieces of a kind that can break, by the names that `Sight.piece` knows, and then its wheels.
+fn Kind.zones(me: Kind) -> Vec<Zone> {
+    let (half, high, long) = (me.size.x * 0.5, me.size.y, me.size.z)
+    let all: Vec<Zone> = []
+    let put: Vec<(str, Sort, geo.Vec3, geo.Vec3)> = match me.look.style {
+        .Hatch => [
+            ("bonnet", Sort.Lid, geo.vec3(0.0, 0.53, -0.345), geo.vec3(1.6, 0.06, 0.23)), ("boot", .Lid, geo.vec3(0.0, 0.5, 0.49), geo.vec3(1.4, 0.3, 0.06))
+            ("door right", .Lid, geo.vec3(1.0, 0.35, 0.0), geo.vec3(0.1, 0.5, 0.28)), ("door left", .Lid, geo.vec3(-1.0, 0.35, 0.0), geo.vec3(0.1, 0.5, 0.28))
+            ("bumper front", .Lid, geo.vec3(0.0, 0.11, -0.475), geo.vec3(2.0, 0.2, 0.08)), ("bumper rear", .Lid, geo.vec3(0.0, 0.11, 0.475), geo.vec3(2.0, 0.2, 0.08))
+            ("glass front", .Glass, geo.vec3(0.0, 0.78, -0.17), geo.vec3(1.4, 0.35, 0.16)), ("glass rear", .Glass, geo.vec3(0.0, 0.8, 0.37), geo.vec3(1.3, 0.3, 0.14))
+            ("glass right", .Glass, geo.vec3(0.8, 0.8, 0.06), geo.vec3(0.1, 0.3, 0.46)), ("glass left", .Glass, geo.vec3(-0.8, 0.8, 0.06), geo.vec3(0.1, 0.3, 0.46))
+            ("lamp right", .Lamp, geo.vec3(0.62, 0.35, -0.488), geo.vec3(0.3, 0.1, 0.03)), ("lamp left", .Lamp, geo.vec3(-0.62, 0.35, -0.488), geo.vec3(0.3, 0.1, 0.03))
+            ("tail right", .Lamp, geo.vec3(0.79, 0.47, 0.49), geo.vec3(0.15, 0.2, 0.03)), ("tail left", .Lamp, geo.vec3(-0.79, 0.47, 0.49), geo.vec3(0.15, 0.2, 0.03))
+        ]
+        .Lorry => [
+            ("door right", Sort.Lid, geo.vec3(1.0, 0.4, -0.375), geo.vec3(0.05, 0.6, 0.15)), ("door left", .Lid, geo.vec3(-1.0, 0.4, -0.375), geo.vec3(0.05, 0.6, 0.15)), ("bumper front", .Lid, geo.vec3(0.0, -0.07, -0.5), geo.vec3(1.96, 0.12, 0.03))
+            ("glass front", .Glass, geo.vec3(0.0, 0.62, -0.5), geo.vec3(1.62, 0.34, 0.01)), ("glass right", .Glass, geo.vec3(1.0, 0.65, -0.375), geo.vec3(0.05, 0.3, 0.12)), ("glass left", .Glass, geo.vec3(-1.0, 0.65, -0.375), geo.vec3(0.05, 0.3, 0.12))
+            ("lamp right", .Lamp, geo.vec3(0.76, -0.06, -0.514), geo.vec3(0.24, 0.05, 0.01)), ("lamp left", .Lamp, geo.vec3(-0.76, -0.06, -0.514), geo.vec3(0.24, 0.05, 0.01)), ("tail right", .Lamp, geo.vec3(0.84, -0.1, 0.5), geo.vec3(0.24, 0.05, 0.01)), ("tail left", .Lamp, geo.vec3(-0.84, -0.1, 0.5), geo.vec3(0.24, 0.05, 0.01))
+        ]
+        .Racer => [("bumper front", Sort.Lid, geo.vec3(0.0, 0.1, -0.52), geo.vec3(2.3, 0.3, 0.07)), ("bumper rear", .Lid, geo.vec3(0.0, 1.2, 0.5), geo.vec3(1.5, 0.9, 0.08)), ("tail right", .Lamp, geo.vec3(0.0, 0.5, 0.475), geo.vec3(0.15, 0.2, 0.01))]
+        .Bike => [("lamp right", Sort.Lamp, geo.vec3(0.0, 0.54, -0.44), geo.vec3(0.6, 0.1, 0.03)), ("tail right", .Lamp, geo.vec3(0.0, 0.62, 0.45), geo.vec3(0.5, 0.05, 0.02))]
+        .Tank => [("lamp right", Sort.Lamp, geo.vec3(0.8, 0.6, -0.37), geo.vec3(0.13, 0.1, 0.02)), ("lamp left", .Lamp, geo.vec3(-0.8, 0.6, -0.37), geo.vec3(0.13, 0.1, 0.02))]
+        .Trailer => [("tail right", Sort.Lamp, geo.vec3(0.86, -0.04, 0.5), geo.vec3(0.2, 0.1, 0.02)), ("tail left", .Lamp, geo.vec3(-0.86, -0.04, 0.5), geo.vec3(0.2, 0.1, 0.02))]
+        .Plane => [("glass front", Sort.Glass, geo.vec3(0.0, 0.95, -0.22), geo.vec3(1.6, 0.4, 0.1)), ("glass right", .Glass, geo.vec3(0.9, 1.0, -0.05), geo.vec3(0.1, 0.4, 0.3)), ("glass left", .Glass, geo.vec3(-0.9, 1.0, -0.05), geo.vec3(0.1, 0.4, 0.3))]
+        .Copter => [("glass front", Sort.Glass, geo.vec3(0.0, 0.6, -0.3), geo.vec3(1.7, 0.5, 0.32)), ("glass right", .Glass, geo.vec3(0.95, 0.65, 0.03), geo.vec3(0.1, 0.4, 0.24)), ("glass left", .Glass, geo.vec3(-0.95, 0.65, 0.03), geo.vec3(0.1, 0.4, 0.24))]
+        .Boat => [("glass front", Sort.Glass, geo.vec3(0.0, 1.28, -0.085), geo.vec3(1.42, 0.5, 0.06))]
+        .Kart => []
+    }
+    for (name, sort, at, size) in put { all.push(Zone { name: name.clone(), sort, at: geo.vec3(at.x * half, me.low + at.y * high, at.z * long), size: geo.vec3(size.x * half, size.y * high, size.z * long) }) }
+    let number: u32 = 0
+    for i in 0..me.axle.len() {
+        let axle = me.axle[i]
+        let end = if i == 0 { "front" } else if i + 1 == me.axle.len() { "rear" } else { "middle" }
+        for side in if axle.wide > 0.0 { [-1.0f32, 1.0].to_vec() } else { [0.0f32].to_vec() } {
+            all.push(Zone { name: "wheel $end${if side < 0.0 { " left" } else if side > 0.0 { " right" } else { "" }}", sort: .Wheel, at: geo.vec3(side * axle.wide * 0.5, axle.radius, -axle.at), size: geo.vec3(axle.broad, axle.radius * 1.7, axle.radius * 1.7), wheel: number })
+            number += 1
+        }
+    }
+    all
+}
+
+/// Where the motor and the tank are.
+fn Kind.motor_at(me: Kind) -> geo.Vec3 { geo.vec3(0.0, me.low + me.size.y * 0.3, me.size.z * match me.look.style { .Racer => 0.25f32, .Kart => 0.25, .Tank => 0.35, .Bike => 0.0, .Boat => 0.5, .Copter => 0.15, _ => -0.36 }) }
+fn Kind.tank_at(me: Kind) -> geo.Vec3 { geo.vec3(0.0, me.low + me.size.y * 0.25, me.size.z * match me.look.style { .Racer => 0.05f32, .Bike => -0.1, .Plane => -0.05, _ => 0.33 }) }
+
+/// The names of the pieces of a ride, in the order of `harm.parts`.
+pub fn Rides.pieces(me: Rides, ride: u64) -> Vec<str> { [one.name.clone() for one in me.zones_of(ride)] }
+
+fn Rides.zones_of(me: Rides, ride: u64) -> Vec<Zone> { if me.known(ride) { me.garage.ride.all[me.all[ride].kind.to_u64()].zones() } else { [] } }
+
+/// Is its kind there already? In the first round of `start` no file is read yet.
+fn Rides.known(me: Rides, ride: u64) -> bool { me.all[ride].kind.to_u64() < me.garage.ride.all.len() }
+
+/// How a piece is: `rides.state(car, "door left")`.
+pub fn Rides.state(me: Rides, ride: u64, piece: str) -> State {
+    let zones = me.zones_of(ride)
+    for i in 0..zones.len() { if zones[i].name == piece && i < me.all[ride].harm.parts.len() { return me.all[ride].harm.parts[i].state } }
+    .Whole
+}
+
+/// As new again.
+pub fn Rides.mend(mut me: Rides, ride: u64) {
+    let turn = me.all[ride].harm.turn
+    me.all[ride].harm = Harm { turn: turn + 1 }
+    for wheel in mut me.all[ride].wheels { wheel.flat = false; wheel.gone = false; wheel.bent = 0.0 }
+}
+
+/// Lets the air out of a tyre, for a nail, a shot or a trap of the game.
+pub fn Rides.burst(mut me: Rides, ride: u64, wheel: u64) {
+    if wheel >= me.all[ride].wheels.len() || me.all[ride].wheels[wheel].flat { return }
+    me.all[ride].wheels[wheel].flat = true
+    let zones = me.zones_of(ride)
+    me.all[ride].harm.fill(zones.len())
+    for i in 0..zones.len() { if zones[i].sort == .Wheel && zones[i].wheel.to_u64() == wheel && me.all[ride].harm.parts[i].state == .Whole { me.all[ride].harm.parts[i].state = .Cracked } }
+    me.all[ride].harm.turn += 1
+}
+
+fn Harm.fill(mut me: Harm, count: u64) { while me.parts.len() < count { me.parts.push(Part {}) } }
+
+/// Writes a blow down and gives its number. When there are many, the weakest one goes.
+fn Harm.note(mut me: Harm, blow: Blow) -> u32 {
+    if me.blows.len() < BLOWS { me.blows.push(blow); return me.blows.len().to_u32() - 1 }
+    let weakest: u64 = 0
+    for i in 1..BLOWS { if me.blows[i].speed < me.blows[weakest].speed { weakest = i } }
+    if blow.speed <= me.blows[weakest].speed { return NOBODY }
+    me.blows[weakest] = blow
+    for part in mut me.parts { if part.by == weakest.to_u32() { part.by = NOBODY } }
+    weakest.to_u32()
+}
+
+/// A second hit at the same place makes the dent deeper.
+fn Harm.dent(mut me: Harm, dent: Dent, deepest: f32) {
+    for old in mut me.dents {
+        if old.at.distance_to(dent.at) > std.f32.max(old.wide, dent.wide) * 0.5 || old.way.dot(dent.way) < 0.6 { continue }
+        old.deep = std.f32.min(std.f32.max(old.deep, dent.deep) + std.f32.min(old.deep, dent.deep) * 0.3, deepest)
+        old.wide = std.f32.max(old.wide, dent.wide)
+        return
+    }
+    if me.dents.len() < DENTS { me.dents.push(dent); return }
+    let least: u64 = 0
+    for i in 1..DENTS { if me.dents[i].deep < me.dents[least].deep { least = i } }
+    if dent.deep > me.dents[least].deep { me.dents[least] = dent }
+}
+
+/// The body for the physics follows the dents only roughly: a wide one moves its side in, in steps of 5 cm.
+fn Harm.press(me: Harm, kind: Kind) -> Press {
+    let press = Press {}
+    for dent in me.dents {
+        let long = std.f32.abs(dent.way.z) > 0.7
+        if !long && std.f32.abs(dent.way.x) <= 0.7 { continue }
+        let deep = (dent.deep * 0.7 * std.f32.min(dent.wide * 2.0 / if long { kind.size.x } else { kind.size.z }, 1.0) * 20.0).round() / 20.0
+        if long { if dent.way.z > 0.0 { press.front = std.f32.max(press.front, deep) } else { press.rear = std.f32.max(press.rear, deep) } } else if dent.way.x > 0.0 { press.left = std.f32.max(press.left, deep) } else { press.right = std.f32.max(press.right, deep) }
+    }
+    press
+}
+
+fn Rides.press(mut me: Rides, mut space: bump.Space, ride: u64) {
+    let kind = me.garage.ride.all[me.all[ride].kind.to_u64()].clone()
+    let press = me.all[ride].harm.press(kind)
+    if press == me.all[ride].pressed || !space.alive(me.all[ride].body) { return }
+    me.all[ride].pressed = press
+    let shape = space.group(kind.pieces(press))
+    space.forget(space.reshape(me.all[ride].body, shape))
+}
+
+/// A hit against a ride: `at` and `way` in the world, `speed` as against a wall, in metres a second. The hits of `space` come by themselves when `rides.breaks` is on; this is for a hammer, a shot or a stone of the game.
+pub fn Rides.strike(mut me: Rides, mut space: bump.Space, ride: u64, at: geo.Place, way: geo.Vec3, speed: f32, with_: Option<u64> = Option.None) { me.blow(mut space, ride, at, way, speed, with_, false) }
+
+fn Rides.blow(mut me: Rides, mut space: bump.Space, ride: u64, at: geo.Place, way: geo.Vec3, speed: f32, with_: Option<u64>, blast: bool) {
+    if !me.known(ride) { return }
+    let kind = me.garage.ride.all[me.all[ride].kind.to_u64()].clone()
+    let tough = kind.tough
+    if speed < tough.least { return }
+    let zones = kind.zones()
+    let place = space.at(me.all[ride].body)
+    let back = space.turn(me.all[ride].body).inverse()
+    let (here, into) = (back.apply(at.sub(place)), back.apply(way.normalized()))
+    let large = kind.size.x / 1.7
+    let harm = std.mem.replace(mut me.all[ride].harm, Harm {})
+    harm.fill(zones.len())
+    let number = harm.note(Blow { time: me.time, at: here, speed, with_, blast })
+    let deep = std.f32.min((speed - tough.least) * tough.dent, kind.size.z * 0.17)
+    harm.dent(Dent { at: here, way: into, deep, wide: (0.4 + deep * 2.4) * large }, kind.size.z * 0.2)
+    let reach = (0.6 + speed * 0.06) * large
+    let falls: Vec<u64> = []
+    for i in 0..zones.len() {
+        let zone = zones[i]
+        let hard = speed * (1.0 - zone.away(here) / reach)
+        if hard <= 0.0 { continue }
+        let old = harm.parts[i].state
+        let new = match zone.sort {
+            .Glass => if hard > tough.glass * 2.0 { State.Gone } else if hard > tough.glass { State.Cracked } else { State.Whole }
+            .Lamp => if hard > tough.glass { State.Gone } else if hard > tough.glass * 0.7 { State.Cracked } else { State.Whole }
+            .Lid => if hard > tough.falls || old == .Loose && hard > tough.loose { State.Gone } else if hard > tough.loose { State.Loose } else { State.Whole }
+            .Wheel => if hard > tough.wheel { State.Gone } else if hard > tough.tyre { State.Cracked } else { State.Whole }
+        }
+        if zone.sort == .Wheel && kind.form != .Tank {
+            let wheel = zone.wheel.to_u64()
+            if hard > tough.loose { me.all[ride].wheels[wheel].bent = geo.clamp(me.all[ride].wheels[wheel].bent + (hard - tough.loose) * 0.008 * if into.x + into.z * 0.3 * geo.sign(zone.at.x) > 0.0 { 1.0f32 } else { -1.0 }, -0.16, 0.16) }
+            if new.worse(old) { me.all[ride].wheels[wheel].flat = true; me.all[ride].wheels[wheel].gone = new == .Gone }
+        }
+        if !new.worse(old) { continue }
+        harm.parts[i] = Part { state: new, by: number }
+        if new == .Gone && (zone.sort == .Lid || zone.sort == .Wheel) { falls.push(i) }
+    }
+    let at_motor = speed * (1.0 - std.f32.max(here.distance_to(kind.motor_at()) - kind.size.x * 0.35, 0.0) / (reach * 1.4))
+    if at_motor > tough.least { harm.motor = std.f32.max(harm.motor - (at_motor - tough.least) * tough.motor, 0.0) }
+    let at_tank = speed * (1.0 - std.f32.max(here.distance_to(kind.tank_at()) - kind.size.x * 0.35, 0.0) / (reach * 1.4))
+    if harm.fire == 0.0 && at_tank > tough.tank { harm.fire = 0.01 }
+    harm.turn += 1
+    me.all[ride].harm = move harm
+    for i in falls { me.shed(mut space, ride, i, zones[i], into) }
+}
+
+fn State.number(me: State) -> u32 { match me { .Whole => 0, .Cracked => 1, .Loose => 2, .Gone => 3 } }
+fn State.worse(me: State, other: State) -> bool { me.number() > other.number() }
+
+/// The piece becomes a body of its own that flies on.
+fn Rides.shed(mut me: Rides, mut space: bump.Space, ride: u64, piece: u64, zone: Zone, into: geo.Vec3) {
+    let body = me.all[ride].body
+    let turn = space.turn(body)
+    let at = space.at(body).add(turn.apply(zone.at))
+    let size = zone.size.max(geo.vec3(0.08, 0.08, 0.08))
+    let shape = if zone.sort == .Wheel { bump.Shape.Ball { radius: size.y * 0.55 } } else { bump.Shape.Box { size } }
+    let out = zone.at.sub(geo.vec3(0.0, zone.at.y * 0.6, 0.0)).normalized()
+    let speed = space.speed_at(body, at).add(turn.apply(out).scale(2.6)).add(geo.vec3(0.0, 1.2, 0.0)).add(turn.apply(into).scale(-0.8))
+    let made = space.add(shape, at, turn: turn, layer: SCRAP_LAYER, meets: 1, heavy: if zone.sort == .Wheel { 18.0 } else { 9.0 }, speed: speed, spin: space.spin(body).add(turn.apply(out.cross(geo.Vec3.UP)).scale(-3.0)), grip: 0.6, bounce: 0.2, balance: .None)
+    if me.scraps.len() >= SCRAPS { space.remove(me.scraps[0].body); let _ = me.scraps.remove(0) ?? return }
+    me.scraps.push(Scrap { body: made, ride, piece: piece.to_u32() })
+}
+
+/// What the last step of the space did to the rides, and what goes on by itself: pieces that hang get worn, and fire.
+fn Rides.suffer(mut me: Rides, mut space: bump.Space, seconds: f32) {
+    me.shocks = []
+    for knock in space.knocks.clone() {
+        let (one, other) = (me.with_body(knock.one), me.with_body(knock.other))
+        for (ride, by, against, way) in [(one, other, knock.other, knock.normal), (other, one, knock.one, knock.normal.neg())] {
+            let ride = ride ?? continue
+            let (mine, theirs) = (space.weight(me.all[ride].body), space.weight(against))
+            let share = if theirs > 0.0 { theirs / (theirs + mine) } else { 1.0 }
+            if knock.speed * share < me.garage.ride.all[me.all[ride].kind.to_u64()].tough.least { continue }
+            me.shocks.push(Shock { ride, speed: knock.speed * share, at: knock.at })
+            me.blow(mut space, ride, knock.at, way, knock.speed * share, by, false)
+        }
+    }
+    for i in 0..me.all.len() {
+        if me.all[i].gone { continue }
+        me.press(mut space, i)
+        let kind = me.all[i].kind.to_u64()
+        let speed = std.f32.abs(me.all[i].speed)
+        let zones: Vec<Zone> = []
+        for k in 0..me.all[i].harm.parts.len() {
+            if me.all[i].harm.parts[k].state != .Loose { continue }
+            me.all[i].harm.parts[k].worn += speed * speed * seconds * 0.0006
+            if me.all[i].harm.parts[k].worn < 1.0 { continue }
+            if zones.is_empty() { zones = me.zones_of(i) }
+            me.all[i].harm.parts[k].state = .Gone
+            me.all[i].harm.turn += 1
+            me.shed(mut space, i, k, zones[k], geo.Vec3.BACK)
+        }
+        let travel = me.garage.ride.all[kind].travel
+        for k in 0..me.all[i].wheels.len() { let wheel = me.all[i].wheels[k]; if wheel.on && wheel.press > travel * 2.6 && !wheel.flat && me.garage.ride.all[kind].form == .Car { me.burst(i, k) } }
+        if me.all[i].harm.fire <= 0.0 { continue }
+        let (before, tough) = (me.all[i].harm.fire, me.garage.ride.all[kind].tough)
+        me.all[i].harm.fire = before + seconds
+        me.all[i].harm.motor = std.f32.max(me.all[i].harm.motor - seconds * 0.2, 0.0)
+        if tough.fuse > 0.0 && before < tough.fuse && before + seconds >= tough.fuse { me.blast(mut space, i, tough.blast) }
+    }
+}
+
+/// Blows a ride up: `rides.blast(mut space, car, 9.0)`. It throws all that is near, and hurts the rides there.
+pub fn Rides.blast(mut me: Rides, mut space: bump.Space, ride: u64, reach: f32 = 9.0) {
+    let zones = me.zones_of(ride)
+    let body = me.all[ride].body
+    let at = space.middle(body)
+    me.all[ride].harm.fill(zones.len())
+    let number = me.all[ride].harm.note(Blow { time: me.time, at: geo.vec3(0.0, 0.5, 0.0), speed: 30.0, blast: true })
+    me.all[ride].harm.blown = true
+    me.all[ride].harm.motor = 0.0
+    if me.all[ride].harm.fire == 0.0 { me.all[ride].harm.fire = 0.01 }
+    for i in 0..zones.len() {
+        let old = me.all[ride].harm.parts[i].state
+        let new = if zones[i].sort == .Wheel { State.Cracked } else { State.Gone }
+        if !new.worse(old) { continue }
+        me.all[ride].harm.parts[i] = Part { state: new, by: number }
+        if zones[i].sort == .Wheel { me.all[ride].wheels[zones[i].wheel.to_u64()].flat = true }
+        if zones[i].sort == .Lid { me.shed(mut space, ride, i, zones[i], geo.vec3(0.0, -6.0, 0.0)) }
+    }
+    me.all[ride].harm.turn += 1
+    let heavy = space.weight(body)
+    space.push(body, geo.vec3(0.0, heavy * 5.5, 0.0), at.add(geo.vec3(0.35, 0.0, 0.5)))
+    me.shocks.push(Shock { ride, speed: 30.0, at, blast: true })
+    for i in 0..me.all.len() {
+        if i == ride || me.all[i].gone { continue }
+        let way = space.middle(me.all[i].body).sub(at)
+        let hard = 24.0 * (1.0 - std.f32.max(way.length() - 2.0, 0.0) / reach)
+        if hard <= 0.0 { continue }
+        let near = space.middle(me.all[i].body).back(way.normalized().scale(me.garage.ride.all[me.all[i].kind.to_u64()].size.x * 0.5))
+        me.shocks.push(Shock { ride: i, speed: hard * 0.4, at: near, blast: true })
+        space.push(me.all[i].body, way.normalized().add(geo.vec3(0.0, 0.5, 0.0)).scale(std.f32.min(space.weight(me.all[i].body), 3000.0) * hard * 0.3), near)
+        me.blow(mut space, i, near, way, hard, .Some(ride), true)
+    }
+    for scrap in me.scraps { let way = space.at(scrap.body).sub(at); let hard = 9.0 * (1.0 - way.length() / reach); if hard > 0.0 { space.push(scrap.body, way.normalized().add(geo.vec3(0.0, 0.7, 0.0)).scale(hard * space.weight(scrap.body)), space.at(scrap.body)) } }
+}
