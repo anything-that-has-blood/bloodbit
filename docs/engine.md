@@ -23,7 +23,8 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 
 1. Test with `blood check` and with the tests that you wrote or changed. Look at two or three examples that the change touches.
 2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, runs the tests of the packages, examples and recipes that you changed, compares the pictures of the changed examples, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
-   It repeats under "Still to try" what did not end in 15 minutes, and the pictures when more than 12 examples changed: give these words to the lead. A red test that also fails without your commit belongs to somebody else: tell the lead, and push again after the repair.
+   On 4 threads without a graphics card the tests of `bloodbit` take 58 s, those of `render` 38 s, those of `bit` 15 s, and all 104 pictures 8 minutes. What does not end in 15 minutes stands under "Still to try": give these words to the lead.
+   A red test or picture that also fails without your commit belongs to somebody else: tell the lead, and push again after the repair.
 3. Report which tests, pictures and systems the change could alter that you did not try. In the issue, write that the whole check is still to come.
 
 **You are the lead:**
@@ -60,7 +61,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures and those of the examples that you changed, and pushes when all is good.
   A second one on the same computer waits for the first. `sh tools/push.sh part` tries only what you changed, for [several agents at once](#several-agents-at-once).
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
-- `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
+- `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer: more than 12 become one program, which builds in a minute or two. Without a graphics card it draws only the last frames.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `tools/bit web cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.

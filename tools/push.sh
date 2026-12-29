@@ -11,7 +11,7 @@ log="${TMPDIR:-/tmp}/bloodbit-check.$$"
 trap 'rm -f "$log"' EXIT
 changed() { git diff --name-only origin/main HEAD; }
 changed_in() { changed | sed -n "s#^\($1/[^/]*\)/.*#\1#p" | sort -u | while read -r folder; do [ ! -d "$folder" ] || echo "$folder"; done; }
-tell() { grep -v ": advice" "$log" | tail -40; }
+tell() { grep -vE ': advice|far apart$' "$log" | tail -40; }
 limited() { if command -v timeout > /dev/null; then timeout "$@"; else shift; "$@"; fi; }
 if [ "$1" = part ]; then
     tried=
@@ -30,14 +30,12 @@ if [ "$1" = part ]; then
                 esac
             fi
             shown=$(changed_in examples | sed 's|.*/||')
-            if [ "$(echo "$shown" | wc -l)" -gt 12 ]; then
-                left="$left More than 12 examples changed, so nobody compared their pictures: $(echo $shown)."
-            elif [ -n "$shown" ]; then
+            if [ -n "$shown" ]; then
                 limited 900 sh tools/look.sh $shown > "$log" 2>&1
                 case $? in
                     0) ;;
                     124) left="$left The pictures were not ready in 15 minutes: $(echo $shown)." ;;
-                    *) tell; echo "Not pushed: a picture differs. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1 ;;
+                    *) tell; echo "Not pushed: a picture differs or is missing. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1 ;;
                 esac
             fi
             tried=yes
@@ -61,7 +59,7 @@ for _ in 1 2 3 4 5; do
         shown=$(changed_in examples | sed 's|.*/||')
         if changed | grep -qE '^packages/(render|stage|gpu|host|window|bloodbit|engine)/.*\.(blood|glsl|c)$'; then shown=$(printf '%s\n' $shown coins materials mist paint | sort -u); fi
         if [ -n "$shown" ]; then
-            sh tools/look.sh $shown > "$log" 2>&1 9>&- || { tell; echo "Not pushed: a picture differs. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
+            sh tools/look.sh $shown > "$log" 2>&1 9>&- || { tell; echo "Not pushed: a picture differs or is missing. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
         fi
         painted=yes
     fi
