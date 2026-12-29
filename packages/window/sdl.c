@@ -185,7 +185,10 @@ int32_t window_run_library(const uint8_t* path, uint64_t length, uint64_t* state
     return play_on ? play_on(state) : -1;
 }
 
+uint32_t window_gear(uint32_t yes);
+
 void window_close(void) {
+    window_gear(0);
     window_gives(0);
 #if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
     SDL_Metal_DestroyView(metal);
@@ -292,6 +295,11 @@ typedef struct {
     uint32_t moved, met;
     float rests[AXES];
     uint8_t crosses[4];
+    SDL_Haptic* force;
+    bool asked;
+    int effects[3];
+    float pushes[6];
+    uint64_t runs;
 } Gear;
 static Gear gears[GEARS];
 static SDL_JoystickID coming[GEARS];
@@ -321,6 +329,11 @@ static bool rest_of(int gear, int axis, Happening* to) {
     return true;
 }
 
+static void close_gear(int i) {
+    if (gears[i].force) SDL_CloseHaptic(gears[i].force);
+    SDL_CloseJoystick(gears[i].open), gears[i] = (Gear){0};
+}
+
 static int32_t take_gear(SDL_JoystickID which, Happening* to) {
     int free = 0;
     while (free < GEARS && gears[free].open) free++;
@@ -345,13 +358,66 @@ static int32_t take_gear(SDL_JoystickID which, Happening* to) {
 uint32_t window_gear(uint32_t yes) {
     gear_wanted = yes;
     coming_count = 0;
-    for (int i = 0; i < GEARS; i++) if (gears[i].open) SDL_CloseJoystick(gears[i].open), gears[i] = (Gear){0};
+    for (int i = 0; i < GEARS; i++) if (gears[i].open) close_gear(i);
     if (!yes) return 0;
     int count = 0;
     SDL_JoystickID* all = SDL_GetJoysticks(&count);
     for (int i = 0; i < count && coming_count < GEARS; i++) if (is_gear(all[i])) coming[coming_count++] = all[i];
     SDL_free(all);
     return 1;
+}
+
+// A force lasts so many ms and starts again in time, so a game that hangs or crashes lets the wheel go.
+enum { FORCE_LASTS = 500, FORCE_STARTS = 200 };
+
+static bool open_force(Gear* one) {
+    if (one->asked) return one->force != NULL;
+    one->asked = true;
+    if (SDL_InitSubSystem(SDL_INIT_HAPTIC)) one->force = SDL_OpenHapticFromJoystick(one->open);
+    if (one->force) SDL_SetHapticAutocenter(one->force, 0);
+    for (int i = 0; i < 3; i++) one->effects[i] = -1;
+    return one->force != NULL;
+}
+
+static void run_force(Gear* one, int which, bool any, bool starts, SDL_HapticEffect* effect) {
+    int* id = &one->effects[which];
+    if (!any && *id >= 0) SDL_StopHapticEffect(one->force, *id);
+    if (!any || !(SDL_GetHapticFeatures(one->force) & effect->type)) return;
+    if (*id < 0) *id = SDL_CreateHapticEffect(one->force, effect), starts = true; else SDL_UpdateHapticEffect(one->force, *id, effect);
+    if (*id >= 0 && starts) SDL_RunHapticEffect(one->force, *id, 1);
+}
+
+// Three pairs, for the first axis and the second one: a push, a spring to the middle and a damper. Nothing without the keys of the player.
+void window_force(uint32_t gear, const float* pushes, uint64_t count) {
+    if (count != 6 || gear >= GEARS || !gears[gear].open || !open_force(&gears[gear])) return;
+    Gear* one = &gears[gear];
+    float now[6] = {0};
+    if (SDL_GetKeyboardFocus()) memcpy(now, pushes, sizeof(now));
+    const uint64_t time = SDL_GetTicks();
+    const bool starts = time - one->runs >= FORCE_STARTS;
+    if (!starts && !memcmp(now, one->pushes, sizeof(now))) return;
+    if (starts) one->runs = time;
+    for (int which = 0; which < 3; which++) {
+        const float across = now[which * 2], along = now[which * 2 + 1];
+        SDL_HapticEffect effect = {0};
+        if (which == 0) {
+            // SDL names the side from which a force comes.
+            const float much = SDL_min(SDL_sqrtf(across * across + along * along), 1.0f);
+            effect.constant = (SDL_HapticConstant){.type = SDL_HAPTIC_CONSTANT, .length = FORCE_LASTS, .level = (Sint16)(much * 32767)};
+            effect.constant.direction = (SDL_HapticDirection){.type = SDL_HAPTIC_CARTESIAN, .dir = {(Sint32)(across * -10000), (Sint32)(along * -10000), 0}};
+        } else {
+            effect.condition = (SDL_HapticCondition){.type = which == 1 ? SDL_HAPTIC_SPRING : SDL_HAPTIC_DAMPER, .length = FORCE_LASTS};
+            effect.condition.direction = (SDL_HapticDirection){.type = SDL_HAPTIC_CARTESIAN, .dir = {1, 0, 0}};
+            for (int axis = 0; axis < 2; axis++) {
+                const float much = axis ? along : across;
+                effect.condition.right_sat[axis] = effect.condition.left_sat[axis] = (Uint16)(much * 65535);
+                effect.condition.right_coeff[axis] = effect.condition.left_coeff[axis] = (Sint16)(much * 32767);
+            }
+        }
+        const bool was = one->pushes[which * 2] != 0 || one->pushes[which * 2 + 1] != 0;
+        run_force(one, which, across != 0 || along != 0, starts || !was, &effect);
+    }
+    memcpy(one->pushes, now, sizeof(now));
 }
 
 // A wheel can tell its place a thousand times in a second. The game hears the last one of each turn.
@@ -381,7 +447,7 @@ static bool happened_on_gear(const SDL_Event* event, Happening* made) {
     switch (event->type) {
         case SDL_EVENT_JOYSTICK_REMOVED:
             made->kind = GEAR;
-            SDL_CloseJoystick(gears[gear].open), gears[gear] = (Gear){0};
+            close_gear(gear);
             return true;
         case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
         case SDL_EVENT_JOYSTICK_BUTTON_UP:

@@ -52,6 +52,7 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_glass` | A stick and buttons on a screen that is touched. 0 where nobody touches |
 | `window_sense` | Starts and stops `TILT` and `SWING`. 0 without the sensors |
 | `window_gear` | Starts and stops `GEAR`, `AXIS` and `KNOB`: steering wheels, pedals, flight sticks and throttles. 0 without them |
+| `window_force` | Pushes a wheel or a stick in this turn: six numbers, a push, a spring to the middle and a damper, each for the first axis and the second one. It must end by itself when the calls end. May do nothing |
 | `window_heat` | 0 to 6, the numbers of Android; from 3 on the system makes the game slower, and the engine paints less. May say 0 |
 | `window_pace` | How many pictures a second come, for a screen that can change its own number. May do nothing |
 | `window_rest` | Waits so many seconds, and ends at once when something happens |

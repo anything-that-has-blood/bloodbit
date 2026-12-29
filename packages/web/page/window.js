@@ -529,6 +529,7 @@ export function windowCalls({ memory, canvas }) {
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),
+        window_force() {},
         // A browser tells no heat, and it chooses the pace itself.
         window_heat: () => 0,
         window_pace() {},

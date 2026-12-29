@@ -1,0 +1,209 @@
+/// A kart on a short track, seen from its seat. A steering wheel with pedals drives it, and so do A, D, W and S, a gamepad or the fingers on a phone. Escape has the settings of the wheel.
+/// Shows: A wheel that pushes back. The tyres say how hard they hold, and `app.grip` gives that to the hands: a pull to the middle in a bend, less of it when they slide, a shake on the kerb and a heavy wheel on grass.
+namespace kart
+
+const TRACK: [(f32, f32); 11] = [(0.0, 0.0), (0.0, -46.0), (14.0, -66.0), (40.0, -62.0), (46.0, -40.0), (34.0, -22.0), (42.0, -4.0), (66.0, 4.0), (70.0, 30.0), (42.0, 42.0), (8.0, 34.0)]
+/// Half of the road, in metres, and the kerb at each side of it.
+const HALF: f32 = 4.0
+const KERB: f32 = 0.7
+/// Metres in a second for each second: the motor, the brake, and how hard the tyres hold on the road and on grass.
+const MOTOR: f32 = 8.0
+const BRAKE: f32 = 16.0
+const HOLD: f32 = 13.0
+const HOLD_ON_GRASS: f32 = 5.0
+/// The front tyres turn so far, in radians, and stand so far from the rear ones.
+const LOCK: f32 = 0.42
+const LONG: f32 = 1.05
+const SMOKE: u32 = 0x2b2f38
+
+@derive(Copy, std.Eq, std.Show) enum Ground { Road, Kerb, Grass }
+
+struct Kart {
+    track: build.Curve
+    body: bloodbit.Node
+    rim: bloodbit.Node
+    gas: bloodbit.Node
+    brake: bloodbit.Node
+    tyres: [bloodbit.Node; 2]
+    words: bloodbit.Control
+    at: geo.Vec3 = geo.Vec3.ZERO
+    /// Round y, in radians. A bend to the right makes it less.
+    heading: f32 = 0.0
+    speed: f32 = 0.0
+    /// The part of what the tyres can hold that the bend asks for: more than 0 to the right, and beyond 1 they slide.
+    load: f32 = 0.0
+    ground: Ground = .Road
+    along: f32 = 0.0
+    lap: f32 = 0.0
+    best: f32 = 0.0
+    /// The half of the track that comes before the line, so that nobody drives over it backwards for a lap.
+    half: bool = false
+    wave: f32 = 0.0
+}
+
+fn ahead(heading: f32) -> geo.Vec3 { geo.vec3(-std.f32.sin(heading), 0.0, -std.f32.cos(heading)) }
+
+/// Where a kart is on the track: metres from the line, and to the right of the middle.
+fn place(track: build.Curve, at: geo.Vec3) -> (f32, f32) {
+    let near = track.near(at)
+    (near.along, at.sub(near.at).dot(near.side()))
+}
+
+fn Kart.drive(mut me: Kart, steer: f32, gas: f32, brake: f32, seconds: f32) {
+    let grass = me.ground == .Grass
+    let push = gas * MOTOR * (1.0 - me.speed / 24.0) - me.speed * if grass { 0.9f32 } else { 0.06 }
+    me.speed = std.f32.max(me.speed + (push - brake * BRAKE) * seconds, 0.0)
+    let asked = me.speed * me.speed * std.f32.tan(steer * LOCK) / LONG
+    let hold = if grass { HOLD_ON_GRASS } else { HOLD }
+    me.load = asked / hold
+    let held = geo.clamp(asked, -hold, hold)
+    if me.speed > 0.1 { me.heading -= held / me.speed * seconds }
+    if std.f32.abs(me.load) > 1.0 { me.speed -= me.speed * 0.35 * seconds }
+    me.at = me.at.add(ahead(me.heading).scale(me.speed * seconds))
+}
+
+/// Notes where the kart is, and the time of a lap.
+fn Kart.follow(mut me: Kart, seconds: f32) {
+    let (along, side) = place(me.track, me.at)
+    let out = std.f32.abs(side)
+    me.ground = if out < HALF { .Road } else if out < HALF + KERB { .Kerb } else { .Grass }
+    me.lap += seconds
+    let long = me.track.length()
+    if along > long * 0.4 && along < long * 0.6 { me.half = true }
+    if me.half && along < long * 0.2 && me.along > long * 0.8 {
+        me.best = if me.best == 0.0 { me.lap } else { std.f32.min(me.best, me.lap) }
+        me.lap = 0.0
+        me.half = false
+    }
+    me.along = along
+}
+
+/// What the tyres do to the wheel. The pull grows with the load, and gets lighter when they begin to slide: so the hands feel the limit before the eyes see it.
+fn Kart.feel(me: Kart, time: f32) -> bloodbit.Grip {
+    let load = geo.clamp(me.load, -1.6, 1.6)
+    let quick = std.f32.min(me.speed / 6.0, 1.0)
+    let shake = if me.ground == .Kerb { std.f32.sin(time * 95.0) * 0.3 * quick } else { 0.0 }
+    let pull = -load * std.f32.max(1.0 - load * load * 0.36, 0.25)
+    bloodbit.Grip { push: pull * quick + shake, spring: 0.1 + quick * 0.15, damper: if me.ground == .Grass { 0.6 } else { 0.12 } }
+}
+
+/// The motor, from -1 to 1.
+fn Kart.sing(mut me: Kart, count: u64, gas: f32) -> Vec<f32> {
+    let step = (32.0 + me.speed * 7.5) / 44100.0
+    let loud = 0.03 + gas * 0.05
+    let out = Vec.filled(count, 0.0f32)
+    for i in 0..count {
+        me.wave += step
+        if me.wave >= 1.0 { me.wave -= 1.0 }
+        let low = me.wave * 2.0 - 1.0
+        out[i] = (low + std.f32.sin(me.wave * 12.566) * 0.6) * loud
+    }
+    out
+}
+
+/// Red and white pieces beside the road.
+fn kerbs(track: build.Curve, odd: bool) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let pieces = (track.length() / 6.0).to_u64() * 2
+    let long = track.length() / pieces.to_f32()
+    for i in 0..pieces {
+        if (i % 2 == 1) != odd { continue }
+        let part = track.part(i.to_f32() * long, (i + 1).to_f32() * long)
+        for side in [-HALF - KERB, HALF] { mesh.join(part.strip([geo.vec2(side, 0.05), geo.vec2(side + KERB, 0.05)]), geo.Transform.IDENTITY) }
+    }
+    mesh
+}
+
+fn lay_track(mut app: bloodbit.App, track: build.Curve) {
+    app.scene.plane(500.0, 500.0, at: .{ x: 30.0, z: -10.0 }, colour: 0x6f9a4a, roughness: 0.95)
+    app.scene.add(track.strip([geo.vec2(-HALF, 0.03), geo.vec2(HALF, 0.03)]), colour: 0x565a62, roughness: 0.9)
+    app.scene.add(kerbs(track, false), colour: 0xd8362c, roughness: 0.7)
+    app.scene.add(kerbs(track, true), colour: 0xf1f1ee, roughness: 0.7)
+    app.scene.box(HALF * 2.0, 0.02, 0.8, at: .{ y: 0.04 }, colour: 0xf4f4f0)
+    for spot in track.spread(19.0) {
+        for side in [-1.0f32, 1.0] {
+            let far = 11.0 + app.chance.single() * 14.0
+            let foot = spot.beside(side * far)
+            let (_, out) = place(track, foot)
+            if std.f32.abs(out) < 8.0 { continue }
+            let tall = 0.8 + app.chance.single() * 0.6
+            app.scene.cylinder(0.25, 1.6, at: foot.add(geo.vec3(0.0, 0.8, 0.0)), colour: 0x6a4a30)
+            app.scene.cone(1.9 * tall, 4.6 * tall, at: foot.add(geo.vec3(0.0, 1.2 + 2.3 * tall, 0.0)), colour: 0x3f7440, roughness: 0.9)
+        }
+        if spot.along % 57.0 < 19.0 { for k in 0..3 { app.scene.torus(0.42, 0.17, at: spot.beside(HALF + 2.4).add(geo.vec3(0.0, 0.18 + k.to_f32() * 0.34, 0.0)), colour: [SMOKE, 0xe8e8e4, 0xd8362c][k], roughness: 0.9) } }
+    }
+}
+
+/// A pedal that turns round its foot.
+fn pedal(mut app: bloodbit.App, body: bloodbit.Node, x: f32, colour: u32) -> bloodbit.Node {
+    let hinge = app.scene.group(at: .{ x, y: 0.2, z: -0.95 }, parent: body)
+    app.scene.box(0.02, 0.2, 0.02, at: .{ y: 0.1 }, parent: hinge, colour: 0x9aa0aa, metalness: 0.8, roughness: 0.35)
+    app.scene.box(0.1, 0.13, 0.025, at: .{ y: 0.22, z: 0.02 }, parent: hinge, colour: colour, roughness: 0.5)
+    hinge
+}
+
+fn tyre(mut app: bloodbit.App, body: bloodbit.Node, x: f32, z: f32) -> bloodbit.Node {
+    let hub = app.scene.group(at: .{ x, y: 0.17, z }, parent: body)
+    app.scene.cylinder(0.17, 0.16, turn: .{ z: 1.5708 }, parent: hub, colour: SMOKE, roughness: 0.9)
+    app.scene.cylinder(0.09, 0.17, turn: .{ z: 1.5708 }, parent: hub, colour: 0xf2c230, roughness: 0.4)
+    hub
+}
+
+fn build_rim(mut app: bloodbit.App, body: bloodbit.Node) -> bloodbit.Node {
+    let column = app.scene.group(at: .{ y: 0.62, z: -0.3 }, turn: .{ x: 1.0 }, parent: body)
+    app.scene.cylinder(0.018, 0.5, at: .{ y: -0.26 }, parent: column, colour: 0x9aa0aa, metalness: 0.8, roughness: 0.35)
+    let rim = app.scene.group(parent: column)
+    app.scene.torus(0.16, 0.017, parent: rim, colour: SMOKE, roughness: 0.6)
+    app.scene.cylinder(0.045, 0.03, parent: rim, colour: 0xd8362c, roughness: 0.4)
+    for turn in [0.0f32, 2.0944, 4.18879] { app.scene.box(0.15, 0.012, 0.03, at: .{ x: 0.08 * std.f32.cos(turn - 1.5708), z: 0.08 * std.f32.sin(turn - 1.5708) }, turn: .{ y: -turn + 1.5708 }, parent: rim, colour: 0xb9bec8, metalness: 0.7, roughness: 0.35) }
+    app.scene.box(0.035, 0.022, 0.03, at: .{ z: -0.16 }, parent: rim, colour: 0xf2c230)
+    rim
+}
+
+impl bloodbit.Game for Kart {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Kart" } }
+
+    fn start(mut app: bloodbit.App) -> Kart {
+        app.lever("steer", "Steer")
+        app.lever("gas", "Gas")
+        app.lever("brake", "Brake")
+        app.pause_menu()
+        let track = build.curve([geo.vec3(one.0, 0.0, one.1) for one in TRACK], .{ closed: true })
+        lay_track(mut app, track)
+        app.scene.sun(at: .{ x: 18.0, y: 26.0, z: 14.0 }, to: .{})
+        let body = app.scene.group()
+        app.scene.box(0.66, 0.04, 1.7, at: .{ y: 0.14, z: -0.35 }, parent: body, colour: 0x3a3f4a, roughness: 0.6)
+        app.scene.box(0.46, 0.13, 0.32, at: .{ y: 0.25, z: -1.32 }, turn: .{ x: 0.35 }, parent: body, colour: 0xd8362c, roughness: 0.3)
+        for side in [-1.0f32, 1.0] { app.scene.box(0.2, 0.16, 0.8, at: .{ x: side * 0.48, y: 0.2, z: -0.35 }, parent: body, colour: 0xd8362c, roughness: 0.3) }
+        let tyres = [tyre(mut app, body, -0.52, -0.98), tyre(mut app, body, 0.52, -0.98)]
+        for x in [-0.55f32, 0.55] { let _ = tyre(mut app, body, x, 0.3) }
+        let eye = app.scene.camera(at: .{ y: 1.12, z: 0.42 }, to: .{ y: 0.72, z: -1.6 }, angle: 68.0)
+        let _ = app.scene.attach(eye, body)
+        let line = track.at(0.0)
+        Kart {
+            track, body, tyres, rim: build_rim(mut app, body), brake: pedal(mut app, body, -0.17, 0xc9cdd6), gas: pedal(mut app, body, 0.17, 0xf2c230)
+            words: app.menu.label(app.menu.panel(.TopLeft), "")
+            at: line.at, heading: std.f32.atan2(-line.ahead.x, -line.ahead.z)
+        }
+    }
+
+    fn turn(mut me: Kart, mut app: bloodbit.App) {
+        let (steer, gas, brake) = (app.input.lever("steer"), app.input.lever("gas"), app.input.lever("brake"))
+        me.drive(steer, gas, brake, app.seconds)
+        me.follow(app.seconds)
+        let force = me.feel(app.time)
+        app.grip("steer", push: force.push, spring: force.spring, damper: force.damper)
+
+        let shake = if me.ground == .Road { 0.0f32 } else { std.f32.sin(app.time * 60.0) * 0.012 * std.f32.min(me.speed / 6.0, 1.0) }
+        app.scene.move_to(me.body, me.at.add(geo.vec3(0.0, shake, 0.0)))
+        app.scene.turn_to(me.body, .{ y: me.heading })
+        app.scene.turn_to(me.rim, .{ y: -steer * 1.7 })
+        for one in me.tyres { app.scene.turn_to(one, .{ y: -steer * LOCK }) }
+        app.scene.turn_to(me.gas, .{ x: 0.25 - gas * 0.55 })
+        app.scene.turn_to(me.brake, .{ x: 0.25 - brake * 0.55 })
+        app.menu.say(me.words, "${(me.speed * 3.6).to_i32()} km/h   lap ${std.text.fmt_f32_fixed(me.lap, 1)} s${if me.best > 0.0 { "   best ${std.text.fmt_f32_fixed(me.best, 1)} s" } else { "" }}")
+        app.sounds.live(me.sing(app.sounds.wanted(app.seconds), gas))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Kart>() } }
