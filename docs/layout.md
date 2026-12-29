@@ -1,6 +1,6 @@
 # A world from rules
 
-The optional package `layout` makes streets, houses, rooms and furniture from a text file and a seed. What somebody changes by hand lies in files of its own, and stays when the rules run again.
+The optional package `layout` makes streets, houses, rooms, furniture, plants and signs from a text file and a seed. What somebody changes by hand lies in files of its own, and stays when the rules run again.
 [`examples/borough`](../examples/borough/borough.blood) has twenty houses from one page of rules.
 
 ![A district from above without roofs, with rooms and furniture](pictures/borough.png)
@@ -40,7 +40,10 @@ rim = 27                           # from the border to the outer streets
 wander = 3                         # so far a crossing can lie beside its place
 way = "street"
 names = ["mill", "canal", "church", "elm"]
-row = { houses = ["cottage", "cottage", "inn"], gap = [2, 5], back = [3, 5] }
+sign = "NAME Street"               # a board at the start of each street
+row = { houses = ["cottage", "cottage", "inn"], gap = [2, 5], back = [3, 5], yard = ["oak", "bin"] }
+green = ["oak", "oak", "seat"]     # on free ground, by chance from this list, `greens` of them
+greens = 60
 must = { ways_out = 3, houses = 20, kinds = ["bakery", "inn"] }
 
 [street.quay]                      # a street whose places you choose, beside or without districts
@@ -53,6 +56,7 @@ wide = [9, 11]                     # from, to
 deep = [8, 9.5]
 floors = [1, 2]
 rooms = ["hall", "kitchen", "bedroom", "bath"]       # the first one has the front door
+sign = "BAKERY"                    # words over the door
 
 [room.kitchen]
 share = 1.2                        # how large it is beside the others
@@ -64,11 +68,16 @@ size = [0.44, 0.9, 0.44]           # its front looks along z
 stands = "Wall"                    # with its back to a wall, or "Free"
 by = "table"                       # beside this one
 needed = false                     # true: a house without it has a fault
-blocks = [{ at = [0, 0.23, 0], size = [0.4, 0.46, 0.4], colour = 0x8a5c38 }]
+blocks = [{ at = [0, 0.23, 0], size = [0.4, 0.46, 0.4], colour = 0x8a5c38 }]     # `form = "Ball"` or "Pole" too
+
+[thing.oak]
+size = [2.4, 5.2, 2.4]             # the room it takes
+hard = [0.4, 5.2, 0.4]             # what somebody runs into
 ```
 
 - `must` is what the rules have to reach. They change kinds of houses and make gaps smaller for it. What is not possible stands in `town.faults`, and `tools/bit GAME check parts` says it.
 - Each house and each thing has dice of its own, from the seed and its name. So one more chair in the hall moves nothing in the kitchen, and another colour moves no wall.
+- Plants and things outside come last, so they move no house. They leave free the way to each door, the streets, and what stands there by hand.
 - Rooms lie on the ground floor. The floors above have windows, but no rooms and no stairs.
 - Each door is 1.2 m wide, and each thing leaves a way to all doors of its room.
 
@@ -80,7 +89,7 @@ A house has the name of its street and its number, odd ones at one side and even
 [house.mill_7]
 at = [9, -3]
 turn = 150                         # degrees; with 0 the door looks along z
-walls = 0xe8c15a                   # also kind, wide, deep, floors, roofs
+walls = 0xe8c15a                   # also kind, wide, deep, floors, roofs, sign
 why = "from here one sees the whole green"
 
 [house.elm_3]
@@ -96,7 +105,31 @@ kind = "well"
 
 - A house with `at` stands there with each seed, also when the rules would not make it any more. It comes before all others, so they go round it and leave its way to the street free.
 - `tools/bit layout GAME house mill_7` writes this block for a house as it is now, with its rooms and things below it.
-- **Take one file for each street or place.** Then two people seldom change the same file, and Git puts their work together. What it cannot see, `town.faults` names with both lines: the same house changed twice, two houses in each other, a house on a street, a change of something that is not there.
+
+## Many people in one world
+
+- **Take one file for each street or place.** Then two people or agents seldom change the same file, and Git puts their work together.
+- The rules can lie in parts too: `more = ["assets/quay.toml", "assets/hill.toml"]` in the first file, one for each district. Such a file has all the first one can have, and `hands` of its own.
+- What Git cannot see, `town.faults` names with both lines: the same house or thing changed twice, a name that two files give, two houses or things in each other, a house on a street, a change of something that is not there.
+- **After a merge run `tools/bit layout GAME survey`.** It ends with 1 when the two changes do not go together, so it fits into a check before a push.
+
+```
+fault: `your_chair` (hands/elm.toml:4) and `my_chair` (hands/mill.toml:9) stand in each other
+```
+
+## A large world
+
+Making is fast, so a world needs no files beside its rules: 6,847 houses take a second or two. Only the picture and the walls are too much at once. So show what is near, in each turn:
+
+```blood
+walls: layout.Walls = layout.Walls {}
+
+me.sight.near(mut app.scene, me.town, me.walker.at.vec3(), 260.0)    // at most 4 new houses in a turn, the nearest first
+me.walls.near(mut me.space, me.town, me.walker.at.vec3(), 60.0)      // the walls for a walker
+me.walls.clear(mut me.space)                                         // before `me.town` changes
+```
+
+`town.near(at, reach)` and `town.things_near(at, reach)` give the numbers of what is there. In `borough` the key C makes a city of hundreds of houses this way, and the case `city` in `tools/bit borough.cases open` travels over it. The streets are always there as a whole.
 
 ## The walk through all houses
 

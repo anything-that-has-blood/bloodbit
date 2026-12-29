@@ -192,7 +192,7 @@ Optional packages:
 
 A tool and an example:
 
-- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): many people in one world, and a walk through more than houses. Districts from rules ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
+- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): stairs and rooms above the ground floor, ground that is not flat, and a walk through more than houses. Districts from rules with changes of many people ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
 - **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
 ## A world the size of a planet

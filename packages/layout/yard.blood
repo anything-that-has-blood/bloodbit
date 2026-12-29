@@ -1,0 +1,114 @@
+/// What stands outside: plants and things round the houses, on the free ground, and the signs of the streets.
+namespace layout
+
+/// The side of a square of the ground in which houses and things are found, in metres.
+const FIELD: f32 = 64.0
+
+fn square_of(at: geo.Vec2) -> (i32, i32) { (geo.floor_whole(at.x / FIELD), geo.floor_whole(at.y / FIELD)) }
+
+/// The numbers in all squares so near.
+fn numbers_near(squares: std.Map<(i32, i32), Vec<u32>>, at: geo.Vec3, reach: f32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let (low, high) = (square_of(geo.vec2(at.x - reach, at.z - reach)), square_of(geo.vec2(at.x + reach, at.z + reach)))
+    for x in low.0..=high.0 { for z in low.1..=high.1 {
+        let list = squares.get_view((x, z)) ?? continue
+        for number in list { found.push(number) }
+    } }
+    found.sort()
+    found
+}
+
+/// The numbers of the houses whose middle is so near.
+pub fn Town.near(me: Town, at: geo.Vec3, reach: f32) -> Vec<u32> { [number for number in numbers_near(me.squares, at, reach) if me.houses[number.to_u64()].at.distance_to(geo.vec2(at.x, at.z)) < reach] }
+
+/// The same for the things outside.
+pub fn Town.things_near(me: Town, at: geo.Vec3, reach: f32) -> Vec<u32> { [number for number in numbers_near(me.fields, at, reach) if me.things[number.to_u64()].at.distance_to(at) < reach] }
+
+fn titled(name: str) -> str { let words = name.replace("_", " "); if words == "" { words } else { "${std.text.upper(words[0..1])}${words[1..words.len()]}" } }
+
+/// Room round a thing outside.
+const AWAY: f32 = 0.5
+/// How far the yard of a house goes from its walls.
+const YARD: f32 = 5.0
+
+/// Plants round the houses first, then on the free ground.
+fn Maker.plant(mut me: Maker) {
+    let stuff = Plots {}
+    let paths = Plots {}
+    for hand in me.town.hands { for one in hand.thing.all {
+        let at = one.is_.at ?? continue
+        if one.is_.house != "" || one.is_.gone { continue }
+        let law = me.town.rules.thing.get(one.is_.kind)
+        stuff.add(plot_of(geo.vec2(at.x, at.z), (one.is_.turn ?? 0.0) * geo.PI / 180.0, one.is_.size ?? (if law is .Some(law) { law.size } else { continue })), NONE)
+    } }
+    for i in 0..me.town.houses.len() {
+        let house = me.town.houses[i]
+        let door = house.door()
+        paths.add(Plot { at: door.add(house.front.scale(4.0)), half: geo.vec2(0.9, 4.0), front: house.front }, i.to_u32())
+    }
+    for i in 0..me.town.houses.len() {
+        let lane = me.town.houses[i].lane
+        if lane == NONE { continue }
+        let yard = me.town.lanes[lane.to_u64()].row.yard.clone()
+        for k in 0..yard.len() {
+            let law = me.town.rules.thing.get(yard[k]) ?? continue
+            let house = me.town.houses[i].clone()
+            let name = "${house.name}_yard_${numbered(yard, k)}"
+            let dice = Dice.of(me.town.rules.seed, name, "place")
+            for _ in 0..12u32 {
+                let (x, z) = (house.wide * 0.5 + YARD, house.deep * 0.5 + YARD)
+                let spot = geo.vec3(even(dice.within(-x, x), 0.1), 0.0, even(dice.within(-z, z), 0.1))
+                let turn = dice.below(4).to_f32() * geo.PI * 0.5
+                let there = house.place(spot)
+                if !me.has_room(geo.vec2(there.x, there.z), house.turn + turn, law.size, stuff, paths, i.to_u32()) { continue }
+                stuff.add(plot_of(geo.vec2(there.x, there.z), house.turn + turn, law.size), i.to_u32())
+                me.town.houses[i].things.push(Thing { name, kind: yard[k].clone(), house: i.to_u32(), at: spot, turn, size: law.size })
+                break
+            }
+        }
+    }
+    for i in 0..me.town.rules.district.names.len() {
+        let law = me.town.rules.district.all[i].clone()
+        if law.green.is_empty() { continue }
+        for k in 0..law.greens {
+            let name = "${me.town.rules.district.names[i]}_green_${k + 1}"
+            let dice = Dice.of(me.town.rules.seed, name, "place")
+            let kind = law.green[dice.below(law.green.len())].clone()
+            let thing = me.town.rules.thing.get(kind) ?? continue
+            for _ in 0..12u32 {
+                let at = geo.vec2(even(law.at.x + law.size.x * (dice.part() - 0.5), 0.1), even(law.at.y + law.size.y * (dice.part() - 0.5), 0.1))
+                let turn = even(dice.within(0.0, geo.TAU), 0.01)
+                if !me.has_room(at, turn, thing.size, stuff, paths, NONE) { continue }
+                stuff.add(plot_of(at, turn, thing.size), NONE)
+                me.town.things.push(Thing { name, kind, at: on(at), turn, size: thing.size })
+                break
+            }
+        }
+    }
+}
+
+fn plot_of(at: geo.Vec2, turn: f32, size: geo.Vec3) -> Plot { Plot { at, half: geo.vec2(size.x * 0.5, size.z * 0.5), front: geo.vec2(geo.sin(turn), geo.cos(turn)) } }
+
+/// Whether a thing can stand there: not in a house or before its door, not on a street, and not in another thing. On the ground round a house of its own it may stand nearer.
+fn Maker.has_room(me: Maker, at: geo.Vec2, turn: f32, size: geo.Vec3, stuff: Plots, paths: Plots, own: u32) -> bool {
+    let plot = plot_of(at, turn, size)
+    let away = if own == NONE { AWAY * 4.0 } else { AWAY }
+    me.plots.near(plot, away).is_empty() && stuff.near(plot, 0.2).is_empty() && paths.near(plot, 0.1).is_empty() && me.kept.near(plot, 0.1).is_empty() && me.town.is_off_street(plot, 0.4)
+}
+
+/// A board at the right side of each street, where it begins.
+fn Maker.set_signs(mut me: Maker) {
+    for i in 0..me.town.lanes.len() {
+        if me.town.lanes[i].sign == "" { continue }
+        let pieces = me.town.pieces(i.to_u32())
+        if pieces.is_empty() { continue }
+        let (way, back) = pieces[0]
+        let one = me.town.net.ways[way.to_u64()].clone()
+        let node = if back { one.span.to } else { one.span.from_ }
+        let along = std.f32.min(me.town.net.cut(node) + 2.5, one.length * 0.5)
+        let (there, way_on) = one.at(if back { one.length - along } else { along })
+        let ahead = if back { geo.vec2(-way_on.x, -way_on.z) } else { geo.vec2(way_on.x, way_on.z) }
+        let at = geo.vec2(there.x, there.z).add(geo.vec2(-ahead.y, ahead.x).scale(me.town.lanes[i].half + 0.6))
+        me.town.signs.push(Sign { words: me.town.lanes[i].sign.clone(), at: on(at), turn: std.f32.atan2(-ahead.x, -ahead.y) })
+    }
+}

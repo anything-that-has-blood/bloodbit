@@ -15,7 +15,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
 - **Assets in parts**: with the new package `kiln` a text file says what is made from what. `tools/bit kiln GAME` makes only what changed, on all threads, takes from a shared folder what another computer made, and leaves alone what somebody changed by hand.
   `tools/bit kiln GAME count` tells what is large and what is there twice ([kiln.md](kiln.md)).
-- `tools/bit layout GAME survey` walks only through the streets that changed, and `tools/bit layout GAME plan FILE.svg` draws a map.
+- `tools/bit layout GAME survey` walks only through the streets that changed, and `tools/bit layout GAME plan FILE.svg` draws a map. The rules know plants, things round a house, signs and a file for each district, and `sight.near` shows only what is near in a large world.
 - **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it.
