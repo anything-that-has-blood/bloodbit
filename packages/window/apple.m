@@ -6,6 +6,7 @@
 #import <StoreKit/StoreKit.h>
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
+#include "door.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -340,6 +341,183 @@ static void send(NSString* address, NSString* report, NSString* answer) {
         const NSInteger number = [said isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse*)said).statusCode : 0;
         [[NSString stringWithFormat:@"%03ld", (long)number] writeToFile:answer atomically:NO encoding:NSUTF8StringEncoding error:nil];
     }] resume];
+}
+
+// One request at the door. The queue of the session alone touches it.
+@interface Bringing : NSObject
+@property NSURLSessionDataTask* task;
+@property NSString *to, *answer;
+@property uint64_t at, size, most, skip, came;
+@property bool moves, free, whole;
+@property int moved;
+@property NSInteger number;
+@property NSOutputStream* file;
+@end
+@implementation Bringing
+@end
+
+// Only `https`, and `http` to this same device for a test. An address that came by `https` never leads there.
+static bool allowed(NSURL* to, NSURL* from) {
+    if (!to.host.length || to.user || to.password) return false;
+    if ([to.scheme.lowercaseString isEqualToString:@"https"]) return true;
+    const bool here = [to.host isEqualToString:@"localhost"] || [to.host isEqualToString:@"127.0.0.1"];
+    return here && [to.scheme.lowercaseString isEqualToString:@"http"] && (!from || [from.scheme.lowercaseString isEqualToString:@"http"]);
+}
+
+// The server can be a bad one, so nothing that it says is believed. The rules are those of `Fetch.java`.
+@interface Door : NSObject <NSURLSessionDataDelegate>
+@property NSURLSession* session;
+@property NSOperationQueue* row;
+@property NSMutableDictionary<NSString*, Bringing*>* all;
+@end
+
+@implementation Door
+- (instancetype)init {
+    self = [super init];
+    NSURLSessionConfiguration* rules = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    rules.HTTPMaximumConnectionsPerHost = 12;
+    rules.timeoutIntervalForResource = 120;
+    rules.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    rules.URLCache = nil;
+    rules.URLCredentialStorage = nil;
+    rules.HTTPCookieStorage = nil;
+    rules.HTTPAdditionalHeaders = @{@"User-Agent": @"bloodbit", @"Accept-Encoding": @"identity"};
+    self.row = [NSOperationQueue new];
+    self.row.maxConcurrentOperationCount = 1;
+    self.all = [NSMutableDictionary new];
+    self.session = [NSURLSession sessionWithConfiguration:rules delegate:self delegateQueue:self.row];
+    return self;
+}
+
+- (Bringing*)of:(NSURLSessionTask*)task {
+    Bringing* one = self.all[task.taskDescription ?: @""];
+    return one.task == task ? one : nil;
+}
+
+- (void)end:(Bringing*)one with:(NSString*)said {
+    [one.file close];
+    [self.all removeObjectForKey:one.to];
+    if (one.size == 0 && !one.whole) [NSFileManager.defaultManager removeItemAtPath:one.to error:nil];
+    [said writeToFile:one.answer atomically:NO encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (void)begin:(Bringing*)one address:(NSString*)address silence:(uint32_t)silence {
+    NSURL* where = [NSURL URLWithString:address];
+    if (!where || !allowed(where, nil)) { [self end:one with:@"000"]; return; }
+    NSMutableURLRequest* wish = [NSMutableURLRequest requestWithURL:where];
+    wish.timeoutInterval = silence;
+    if (one.size > 0) [wish setValue:[NSString stringWithFormat:@"bytes=%llu-%llu", one.at, one.at + one.size - 1] forHTTPHeaderField:@"Range"];
+    wish.allowsExpensiveNetworkAccess = !one.free;
+    wish.allowsConstrainedNetworkAccess = !one.free;
+    one.task = [self.session dataTaskWithRequest:wish];
+    one.task.taskDescription = one.to;
+    self.all[one.to] = one;
+    [one.task resume];
+}
+
+- (void)stop:(NSString*)to {
+    Bringing* one = self.all[to];
+    if (!one) return;
+    [self.all removeObjectForKey:to];
+    [one.task cancel];
+    [one.file close];
+    [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+}
+
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task willPerformHTTPRedirection:(NSHTTPURLResponse*)said newRequest:(NSURLRequest*)next completionHandler:(void (^)(NSURLRequest*))go {
+    (void)session;
+    Bringing* one = [self of:task];
+    const bool goes = one.moves && one.moved < 5 && allowed(next.URL, said.URL);
+    one.moved += 1;
+    go(goes ? next : nil);
+}
+
+- (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveResponse:(NSURLResponse*)said completionHandler:(void (^)(NSURLSessionResponseDisposition))go {
+    (void)session;
+    Bringing* one = [self of:task];
+    NSHTTPURLResponse* answer = [said isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse*)said : nil;
+    const NSInteger number = answer.statusCode;
+    one.number = number;
+    bool good = number == 200 || number == 206;
+    NSString* range = [NSString stringWithFormat:@"bytes %llu-", one.at];
+    if (number == 206 && (one.size == 0 || ![[answer valueForHTTPHeaderField:@"Content-Range"] hasPrefix:range])) good = false, one.number = 0;
+    if (good && one.size == 0 && said.expectedContentLength > (int64_t)one.most) good = false, one.number = 0;
+    if (one && good) {
+        one.skip = number == 200 && one.size > 0 ? one.at : 0;
+        one.file = [NSOutputStream outputStreamToFileAtPath:one.to append:NO];
+        [one.file open];
+    }
+    go(one && good ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
+}
+
+- (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveData:(NSData*)data {
+    (void)session;
+    Bringing* one = [self of:task];
+    if (!one.file) return;
+    __block bool full = false;
+    [data enumerateByteRangesUsingBlock:^(const void* bytes, NSRange part, BOOL* over) {
+        const uint64_t start = MIN(one.skip, part.length), rest = part.length - start;
+        one.skip -= start;
+        const uint64_t room = (one.size ? one.size : one.most) - one.came, taken = MIN(rest, room);
+        if (one.size == 0 && rest > room) one.number = 0, full = true;
+        for (uint64_t gone = 0; gone < taken && !full;) {
+            const NSInteger count = [one.file write:(const uint8_t*)bytes + start + gone maxLength:taken - gone];
+            if (count <= 0) one.number = 0, full = true;
+            else gone += count, one.came += count;
+        }
+        if (one.size && one.came == one.size) full = true;
+        *over = full;
+    }];
+    if (full) [task cancel];
+}
+
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
+    (void)session;
+    Bringing* one = [self of:task];
+    if (!one) return;
+    const bool pays = one.free && error && error.userInfo[NSURLErrorNetworkUnavailableReasonKey] && [error.userInfo[NSURLErrorNetworkUnavailableReasonKey] integerValue] != NSURLErrorNetworkUnavailableReasonCellular;
+    if (one.file) one.whole = one.number != 0 && (one.size ? one.came == one.size : !error);
+    const bool answered = one.number != 0 && (one.file ? one.whole : true);
+    [self end:one with:pays ? @"pay" : [NSString stringWithFormat:@"%03ld", answered ? (long)one.number : 0L]];
+}
+@end
+
+static Door* door(void) {
+    static Door* only;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ only = [Door new]; });
+    return only;
+}
+
+void phone_fetch(const Fetch* wish) {
+    @autoreleasepool {
+        Bringing* one = [Bringing new];
+        one.to = @(wish->to);
+        one.answer = @(wish->answer);
+        one.at = wish->at, one.size = wish->size, one.most = wish->most;
+        one.moves = wish->moves, one.free = wish->free;
+        NSString* address = @(wish->address);
+        const uint32_t silence = wish->silence;
+        [door().row addOperationWithBlock:^{ [door() begin:one address:address silence:silence]; }];
+    }
+}
+
+void phone_stop(const char* to) {
+    @autoreleasepool {
+        NSString* name = @(to);
+        [door().row addOperationWithBlock:^{ [door() stop:name]; }];
+    }
+}
+
+/* The parts of a server lie beside the saves, where iOS deletes nothing. A backup need not have them. */
+void phone_store_folder(void) {
+    @autoreleasepool {
+        NSURL* folder = [NSURL fileURLWithPath:[@(getenv("XDG_DATA_HOME")) stringByAppendingPathComponent:@"store"] isDirectory:YES];
+        NSError* trouble;
+        [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&trouble]) NSLog(@"a backup will have the store: %@", trouble.localizedDescription);
+        setenv("BLOODBIT_STORE_FOLDER", folder.fileSystemRepresentation, 1);
+    }
 }
 
 // The numbers of Android: its 3 and Apple's "serious" are where the system makes the phone slower.

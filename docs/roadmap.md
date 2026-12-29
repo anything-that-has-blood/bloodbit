@@ -47,7 +47,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
 - **Speed**: many copies in one draw, culling and levels of detail on the card, things with a distance and a simpler shape beyond it, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
 - **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
-- **Packed files from a server**: parts come while somebody plays and stay in a store on the disk with a limit, regions for a journey without a network, a slow, broken or missing network for tests ([packs.md](packs.md#from-a-server)).
+- **Packed files from a server**: parts come while somebody plays and stay in a store on the disk with a limit, regions for a journey without a network, a slow, broken or missing network for tests ([packs.md](packs.md#from-a-server)). Also in the apps for phones, where the player decides about a network that costs money; only the emulator and the simulator tried it.
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
 - **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)), also over a land of many kilometres that loads in parts ([trails.md](trails.md)).
 - **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
@@ -220,7 +220,7 @@ Optional packages:
 
 - **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
 - **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): a direct way between two pages when there is one, so that the server carries less. [Rooms, strangers, messages and voice](lobby.md) are there and go through the server. Friends from a store are [#48](https://github.com/anything-that-has-blood/bloodbit/issues/48). The state of the game over a network is 14 below.
-- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). Open: settings on phones, which need a text back from `window.ask`; the right to the network on Android and the paper for Apple without `reports`; purchases on Steam, subscriptions and a check of a purchase by a server.
+- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). Open: purchases on Steam, subscriptions and a check of a purchase by a server.
 
 ## Next for tarn
 

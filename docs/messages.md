@@ -57,6 +57,6 @@ A page in a hidden tab stands still, and all messages come in the first turn aft
 - The number is that of HTTP. `news 000` says that no whole answer came within 40 seconds, or that it was longer than 64 KB. It follows no address to another place.
 - The game never waits, and [a tape](games.md#the-loop) has the answer.
 - At most four letters are on their way at once. It is for short texts now and then, not for a game over a network: that is [peers.md](peers.md) and [realm.md](realm.md).
-- A phone can only send, and `news 000` is its answer to a question. On Android the app needs `reports` in `Window` for the right to use the network. A page needs a server that allows other sites (CORS).
+- It works in the apps for phones too, there only with `https://`. Say in `start` what your letters tell about the player, or `app.collects([])` when it is nothing: `tools/bit pack` writes it [for Apple](shipping.md#privacy-and-age). A page needs a server that allows other sites (CORS).
 - A hidden game sends nothing, except to the server in `BLOODBIT_SERVER`. In a test `trial.letters` has what the game wrote, and `trial.exchange_letters()` sends it to a server that the test started.
 - What you send says something about a player. Ask them first, as [tally](tally.md#the-player-decides) does.

@@ -25,6 +25,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`tools/bit` says why a hidden game gives no answer**: the signal that ended it with the free memory, or what it waits for and who else uses the card. `tools/bit GAME soft look` draws with the processor when the card or its driver does not answer ([games.md](games.md#the-loop)).
 - **`tools/bit add` is fast after a change of the engine**: it keeps the program that paints the small picture, builds it again only when the form of the files changed, and says what it builds.
 - **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
+- **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
+  A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
+- **Settings from a server on phones**: `tally` and `app.send_letter` get a text there too. `app.collects([.ProductInteraction])` says what a game tells its server: `pack` gives an Android app the right to use the network, and writes the paper for Apple. `tally` says it by itself.
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **An empty check box** has a line round it, so that a player sees it on a dark menu too.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.

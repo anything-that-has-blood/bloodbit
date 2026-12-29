@@ -143,7 +143,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Load while the game runs** (loading screen, streaming, progress bar): `app.loading`, `app.ready`, `app.grow`, [arrive](../examples/arrive/arrive.blood)
 - **More content than memory** (packed files, streaming, memory limit, budget, evict, asset bundle, huge world, patch size): `app.limit`, `app.prepare`, `app.clips`, `tools/bit bundle`, see [packs.md](packs.md), [convoy](../examples/convoy/convoy.blood)
 - **Make only the assets that changed** (asset pipeline, build, bake, cook, convert, cache, incremental, shared cache, team, duplicate files, what is large): the package `kiln`, `tools/bit kiln GAME`, see [kiln.md](kiln.md), [borough](../examples/borough/borough.blood)
-- **Content from a server** (download, streaming from the internet, CDN, offline, cache on the disk, slow network, DLC): `Window { packs, store }`, `app.download`, `app.traffic`, `tools/bit GAME net slow`, see [packs.md](packs.md#from-a-server)
+- **Content from a server** (download, streaming from the internet, CDN, offline, cache on the disk, slow network, DLC): `Window { packs, store }`, `app.download`, `app.traffic`, `tools/bit GAME net slow`, also on phones, see [packs.md](packs.md#from-a-server)
 - **Water** (sea, lake, shore, foam, waves): a shader that reads the depth, [shore](../examples/shore/shore.blood); water that flows in 2D [underbough](../examples/underbough/underbough.blood)
 
 ## On the window
@@ -272,6 +272,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Know what players do** (analytics, telemetry, statistics, metrics, how long a level takes, where players stop, balance, retention, consent, gdpr, privacy): the package `tally`, `me.tally.note("round", seconds)`, `me.tally.begin("level_3")`, then `tools/bit tally GAME`, see [tally.md](tally.md), [orchard](../examples/orchard/orchard.blood), [coins](../examples/coins/coins.blood)
 - **Other values without a new version** (remote settings, remote config, live operations, events, prices, server): `settings` of the package `tally` with `app.renew`, and the server `servers/hub`, see [tally.md](tally.md#settings), [orchard](../examples/orchard/orchard.blood)
 - **Which of two is better** (experiment, a/b test, split test, two groups, significant, chance): `me.tally.tries("cheap_hat")` and `me.tally.result("cheap_hat")`, see [tally.md](tally.md#experiments), [orchard](../examples/orchard/orchard.blood)
+- **Mobile data** (metered network, cellular, wifi only, roaming, ask before a large download): `app.download_waits`, `app.download_anyway`, `tools/bit GAME net paid`, see [packs.md](packs.md#a-journey-without-a-network)
+- **Tell the stores what a game collects** (privacy manifest, PrivacyInfo, data safety, internet permission): `app.collects`, see [shipping.md](shipping.md#privacy-and-age)
 - **Speak with a server of my own** (http, web request, fetch, download a text, upload, rest): `app.send_letter`, the answer is in `app.messages()`, see [messages.md](messages.md#a-server)
 - **Name, icon and version of an app** (app id, bundle, package name, app icon, build number, sign, aab, apk): `bloodbit.Window { id, icon, version }`, see [shipping.md](shipping.md#name-id-icon-and-version)
 - **Screenshots for the stores** (store page, feature graphic, app store pictures, play store): `tools/bit GAME store`, see [shipping.md](shipping.md#pictures-for-the-stores)

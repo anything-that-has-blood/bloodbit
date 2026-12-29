@@ -1,4 +1,4 @@
-/// Brings parts of packed files from a server. A plain server for files is enough. The program `curl` does the work, as for reports.
+/// Brings parts of packed files from a server. A plain server for files is enough. The program `curl` does the work, as for reports, and on a phone the system, see `door.blood`.
 namespace host
 
 /// Where a part was when somebody needed it.
@@ -12,6 +12,8 @@ const SILENCE: u64 = 2
 const MOST_DOUBLED: u32 = 3
 /// How long a request lasts at most, in seconds.
 const LONGEST: str = "120"
+/// No packed table is larger.
+const MOST_TABLE: u64 = 33554432
 const MILLISECOND: u64 = 1000000
 /// So long an answer takes to begin, until the game knows better.
 const FIRST_GUESS: u64 = 500 * MILLISECOND
@@ -43,7 +45,7 @@ fn runs_of(cuts: Vec<assets.Cut>) -> Vec<Run> {
 fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
 fn Source.origin(me: Source, cut: assets.Cut) -> Origin needs { std.sys.Fs } {
-    if me.folder != "" && is_there("${me.folder}/${cut.pack}") { return .Disk }
+    if me.folder != "" && (is_there("${me.folder}/${cut.pack}") || me.door != "" && is_there("${me.folder}/${cut.pack}$INSIDE")) { return .Disk }
     let size = try { std.sys.Fs.stat(part_file(me.store, cut.part.sum))?.len } catch { _ => return .Server }
     if size == cut.part.size.to_u64() { .Store } else { .Server }
 }
@@ -77,22 +79,29 @@ fn curl(words: Vec<str>, files: Vec<str>, patience: u64, stops: || -> bool) -> O
 }
 
 /// Asks the server for parts and puts those that came into the store. Nothing says which ones are missing: whoever needs them looks. `usual` is how long the server takes to begin, and the answer how long it took now.
-fn Source.bring(me: Source, cuts: Vec<assets.Cut>, name: str, usual: u64, tries: u32, stops: || -> bool) -> Option<u64> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn Source.bring(me: Source, cuts: Vec<assets.Cut>, name: str, usual: u64, tries: u32, stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let runs = runs_of(cuts)
-    std.sys.Fs.make_dir_all(me.store) ?? return .None
-    let words: Vec<str> = if runs.len() > 1 { ["--parallel", "--parallel-immediate"] } else { [] }
-    for i in 0..runs.len() {
-        if i > 0 { words.push("--next") }
-        for word in how_to_ask(tries) { words.push(word.clone()) }
-        for word in ["--range", "${runs[i].at}-${runs[i].at + runs[i].size - 1}", "--output", "${me.store}/$COMING$name-$i", "${me.address}/${runs[i].pack}"] { words.push(word.clone()) }
-    }
+    std.sys.Fs.make_dir_all(me.store) ?? return .Lost
     let files: Vec<str> = ["${me.store}/$COMING$name-$i" for i in 0..runs.len()]
-    let took = curl(words, files, patience_for(usual, tries), stops)
+    let way = if me.door == "" { me.bring_by_curl(runs, files, usual, tries, stops) } else {
+        let silence = SILENCE << std.num.min(tries, MOST_DOUBLED).to_u64()
+        by_door(me.door, [Fetch { address: "${me.address}/${runs[i].pack}", to: files[i].clone(), answer: "", at: runs[i].at, size: runs[i].size, silence, moves: true, free: me.free } for i in 0..runs.len()], patience_for(usual, tries), stops)
+    }
     for i in 0..runs.len() {
         let path = files[i].clone()
         if (try std.sys.Fs.read(path)) is .Ok(bytes) { me.keep(runs[i], bytes, path); std.sys.Fs.remove(path) ?? {} }
     }
-    took
+    way
+}
+
+fn Source.bring_by_curl(me: Source, runs: Vec<Run>, files: Vec<str>, usual: u64, tries: u32, stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let words: Vec<str> = if runs.len() > 1 { ["--parallel", "--parallel-immediate"] } else { [] }
+    for i in 0..runs.len() {
+        if i > 0 { words.push("--next") }
+        for word in how_to_ask(tries) { words.push(word.clone()) }
+        for word in ["--range", "${runs[i].at}-${runs[i].at + runs[i].size - 1}", "--output", files[i].clone(), "${me.address}/${runs[i].pack}"] { words.push(word.clone()) }
+    }
+    if curl(words, files, patience_for(usual, tries), stops) is .Some(time) { .Took(time) } else { .Lost }
 }
 
 /// Only whole parts with the right checksum go into the store. A server that knows no ranges gives the whole pack.
@@ -193,16 +202,17 @@ fn Lines.wait_for_server(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.
         let number = errand.number
         let came = errand.origins()
         let usual = lines.far.with { mut far => far.usual }
-        let took = errand.source().bring(far_cuts(came), "$number", usual, errand.tries, { => lines.far_rings.is_closed() || lines.far.with { mut far => far.stops.contains(number) } })
+        let way = errand.source().bring(far_cuts(came), "$number", usual, errand.tries, { => lines.far_rings.is_closed() || lines.far.with { mut far => far.stops.contains(number) } })
         let stopped = lines.far.with { mut far =>
             let stopped = far.stops.contains(number)
-            if took is .Some(time) { far.usual = (far.usual * 3 + time) / 4 }
+            if way is .Took(time) { far.usual = (far.usual * 3 + time) / 4 }
             far.busy.retain({ (one: u64) -> bool => one != number })
             far.stops.retain({ (one: u64) -> bool => one != number })
             stopped
         }
         if lines.far_rings.is_closed() { return }
         if stopped { lines.keep(errand.arrived()); continue }
+        if way is .Pay { lines.keep(errand.arrived()); lines.deliver(Parcel { number, pays: true }); continue }
         if errand.here() {
             let parcel = errand.done { _ => stage.Mesh {} }
             if !parcel.far {
@@ -242,9 +252,11 @@ pub fn Source.table(me: Source, beside: bool) -> Option<Vec<u8>> needs { std.sys
 fn Source.bring_table(me: Source, to: str, stops: || -> bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     std.sys.Fs.make_dir_all(me.store) ?? return
     let path = "${me.store}/${COMING}table"
-    let words = how_to_ask(1)
-    for word in ["--output", path.clone(), "${me.address}/${assets.TABLE}"] { words.push(word.clone()) }
-    let _ = curl(words, [path.clone()], patience_for(FIRST_GUESS, 1), stops)
+    if me.door == "" {
+        let words = how_to_ask(1)
+        for word in ["--output", path.clone(), "${me.address}/${assets.TABLE}"] { words.push(word.clone()) }
+        let _ = curl(words, [path.clone()], patience_for(FIRST_GUESS, 1), stops)
+    } else { let _ = by_door(me.door, [Fetch { address: "${me.address}/${assets.TABLE}", to: path.clone(), answer: "", most: MOST_TABLE, silence: SILENCE * 2, moves: true }], patience_for(FIRST_GUESS, 1), stops) }
     let bytes = std.sys.Fs.read(path) ?? return
     if (try assets.Table.read(move bytes)) is .Ok(_) { std.sys.Fs.rename(path, to) ?? {} } else { std.sys.Fs.remove(path) ?? {} }
 }

@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
@@ -44,6 +45,21 @@ final class Asks {
         return true;
     }
 
+    static { Fetch.ear = words -> Log.w("door", words); }
+
+    /** What a line at the door asks for, see `packages/window/door.c`. */
+    static void fetch(byte[] address, byte[] to, byte[] answer, long at, long size, long most, int silence, boolean moves, boolean free) {
+        new Fetch(text(address), text(to), text(answer), at, size, most, silence, moves, free, Asks::pays).begin();
+    }
+
+    static void stop(byte[] to) { Fetch.stop(text(to)); }
+
+    /** Android says it of a mobile network without a flat rate, and of each network that the player marked as one that costs. */
+    private static boolean pays() {
+        ConnectivityManager networks = SDLActivity.getContext().getSystemService(ConnectivityManager.class);
+        return networks.getActiveNetwork() != null && networks.isActiveNetworkMetered();
+    }
+
     /** The answer is that of `curl`: three digits, and 000 when nobody answered. */
     private static void send(String address, File report, File answer) {
         String number = "000";
@@ -52,6 +68,7 @@ final class Asks {
             line.setConnectTimeout(30000);
             line.setReadTimeout(30000);
             line.setRequestMethod("POST");
+            line.setRequestProperty("User-Agent", "bloodbit");
             line.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
             line.setDoOutput(true);
             line.setFixedLengthStreamingMode(report.length());
