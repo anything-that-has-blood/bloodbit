@@ -12,6 +12,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` brings it into the picture and into the body ([land.md](land.md#ground-that-the-player-changes)).
   `plans.Way.Brush` is the brush at the pointer with a size and a strength, for a mouse, a gamepad and fingers, and the colours of `spread.Sight` follow the ground with `Sight.follow` ([plans.md](plans.md)).
+- **Ways over a large land**: `ways.Atlas` holds only the tiles near the walkers, and they are one map. `ways.Form.begin` makes a tile alone, on another thread ([ways.md](ways.md#a-large-land-in-tiles)).
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
   Nothing goes to a server before the player says yes, a no stays, and a page shows and deletes all that is kept. Settings from a server change values while people play, and experiments with two groups say whether a difference is larger than chance.

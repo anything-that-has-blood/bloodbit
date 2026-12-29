@@ -1,0 +1,148 @@
+/// One square part of a large land, made alone: with other tiles it becomes one map again.
+namespace ways
+
+/// Heights of floors are whole numbers of these parts of a metre, so that a tile from a file is the same as one that was just made.
+const FINE: f32 = 256.0
+
+/// What all tiles of a land have in common. `wide` is the side of a tile in metres: 32 squares of the person, or 64, 96 ...
+@derive(Copy, std.Show) pub struct Form {
+    pub person: Person = Person { cell: 0.5 }
+    pub wide: f32 = 256.0
+    /// All floors lie between these two heights.
+    pub low: f32 = -100.0
+    pub high: f32 = 500.0
+}
+
+/// A tile of the land. Tile (0, 0) begins at the middle of the world, as those of the package `land` do.
+@derive(Copy, Eq, Hash, std.Show) pub struct Tile { pub x: i64, pub z: i64 }
+
+/// A square at the border from which one gets into the next tile, to a floor of this height.
+@derive(Copy, Eq) struct Rim { cell: u32, side: u32, y: f32 }
+
+/// The squares of one tile. `Atlas.put` joins it with those beside it.
+pub struct Sheet { pub tile: Tile, side: i32, chunks: Vec<Chunk>, rims: Vec<Rim>, slot: u32 = 0, left: i32 = 0, top: i32 = 0 }
+
+impl std.Show for Sheet { fn show(me: Sheet, mut s: str) { let sum: u64 = 0; for one in me.chunks { sum += one.cells.len() }; s.push("tile ${me.tile.x} ${me.tile.z} with $sum squares") } }
+
+/// The work for one tile, in parts.
+pub struct Making { pub form: Form, pub tile: Tile, map: Map, next: u64 = 0 }
+
+/// The chunks along a side of a tile.
+fn Form.side(form: Form) -> i32 { (form.wide / form.person.cell / SIDE.to_f32() + 0.5).to_i32() }
+
+/// Whether whole chunks of squares fill a tile.
+fn Form.fits(form: Form) -> bool { form.side() > 0 && std.f32.abs(form.side().to_f32() * SIDE.to_f32() * form.person.cell - form.wide) < 0.001 }
+
+/// The tile in which a place is.
+pub fn Form.tile(form: Form, at: geo.Place) -> Tile { let wide = form.wide.to_f64(); Tile { x: std.f64.floor(at.x / wide).to_i64(), z: std.f64.floor(at.z / wide).to_i64() } }
+
+/// The corner of a tile with the lowest x and z, at height 0.
+pub fn Form.corner(form: Form, tile: Tile) -> geo.Place { let wide = form.wide.to_f64(); geo.place(tile.x.to_f64() * wide, 0.0, tile.z.to_f64() * wide) }
+
+/// What must stand in the space before a tile is made of it: the tile and a strip round it, because a wall behind the border counts too.
+pub fn Form.room(form: Form, tile: Tile) -> geo.Room {
+    let more = form.person.radius * 2.0 + form.person.cell * 6.0
+    geo.Room { at: form.corner(tile).add(geo.vec3(-more, form.low, -more)), size: geo.vec3(form.wide + more * 2.0, form.high - form.low, form.wide + more * 2.0) }
+}
+
+/// Begins a tile. It needs nothing of the other tiles.
+pub fn Form.begin(form: Form, tile: Tile) -> Making requires form.high > form.low {
+    assert form.fits()
+    let more = SIDE.to_f32() * form.person.cell
+    let wide = form.wide + more * 2.0
+    let across = form.side() + 2
+    let map = Map { person: form.person, base: form.corner(tile), at: geo.vec3(-more, form.low, -more), size: geo.vec3(wide, form.high - form.low, wide), wide: across * SIDE, deep: across * SIDE, chunks: [], rim: SIDE - 1 }
+    for _ in 0..across * across { map.chunks.push(Chunk {}) }
+    Making { form, tile, map }
+}
+
+fn Making.inside(me: Making, i: u64) -> bool { let (x, z) = me.map.corner(i); x > 0 && z > 0 && x + SIDE < me.map.wide && z + SIDE < me.map.deep }
+
+/// Goes on for so many parts, and says whether the tile is done. All that stands in `Form.room` must be in the space.
+pub fn Making.work(mut me: Making, space: bump.Space, most: u64 = 1) -> bool {
+    let count = me.map.chunks.len()
+    let all = Vec.filled(count, true)
+    for _ in 0..most {
+        if me.next == count * 3 { return true }
+        let i = me.next % count
+        if me.next < count {
+            me.map.chunks[i] = me.map.look(space, i)
+            for k in 0..me.map.chunks[i].cells.len() { me.map.chunks[i].cells[k].y = std.f32.round(me.map.chunks[i].cells[k].y * FINE) / FINE }
+        } else if me.next < count * 2 {
+            me.map.link(space, i, all)
+            if me.inside(i) { me.map.merge(i) }
+        } else if me.inside(i) { me.map.open(i) }
+        me.next += 1
+    }
+    me.next == count * 3
+}
+
+/// The tile, after `work` said that it is done.
+pub fn Making.sheet(move me: Making) -> Sheet {
+    assert me.next == me.map.chunks.len() * 3
+    let side = me.form.side()
+    let across = (side + 2).to_u32()
+    let sheet = Sheet { tile: me.tile, side, chunks: Vec.with_capacity((side * side).to_u64()), rims: [] }
+    let own: Vec<u32> = [NOTHING for _ in 0..across * across]
+    for z in 0..side { for x in 0..side { own[((z + 1) * (side + 2) + x + 1).to_u64()] = (z * side + x).to_u32() } }
+    for i in 0..me.map.chunks.len() {
+        if own[i] == NOTHING { continue }
+        for k in 0..me.map.chunks[i].cells.len() {
+            let cell = me.map.chunks[i].cells[k]
+            for side in 0u64..4 {
+                let next = cell.sides[side]
+                if next == NOTHING || own[(next >> 16).to_u64()] != NOTHING { continue }
+                sheet.rims.push(Rim { cell: (own[i] << 16) | k.to_u32(), side: side.to_u32(), y: me.map.cell(next).y })
+            }
+        }
+    }
+    for i in 0..me.map.chunks.len() {
+        if own[i] == NOTHING { continue }
+        let chunk = std.mem.replace(mut me.map.chunks[i], Chunk {})
+        for cell in mut chunk.cells {
+            cell.x -= SIDE
+            cell.z -= SIDE
+            cell.plate = renamed(cell.plate, own)
+            for side in 0u64..4 { cell.sides[side] = renamed(cell.sides[side], own) }
+        }
+        for plate in mut chunk.plates { plate.x -= SIDE; plate.z -= SIDE; plate.end_x -= SIDE; plate.end_z -= SIDE }
+        for door in mut chunk.doors { door.to = renamed(door.to, own) }
+        sheet.chunks.push(move chunk)
+    }
+    sheet
+}
+
+/// The number of a square, a plate or a door when its chunk has another number.
+fn renamed(id: u32, own: [u32]) -> u32 {
+    if id == NOTHING { return NOTHING }
+    let to = own[(id >> 16).to_u64()]
+    if to == NOTHING { NOTHING } else { (to << 16) | (id & 0xFFFF) }
+}
+
+/// Gives a tile the numbers of its place in an atlas. The thread that made it does this too, so that the game has nothing to do.
+fn Sheet.settle(mut me: Sheet, slot: u32, corner: (i32, i32), cell: f32) {
+    let more = std.u32.wrapping_sub(slot * (me.side * me.side).to_u32() << 16, me.slot * (me.side * me.side).to_u32() << 16)
+    let (x, z) = (corner.0 - me.left, corner.1 - me.top)
+    let way = geo.vec2(x.to_f32() * cell, z.to_f32() * cell)
+    if more == 0 && x == 0 && z == 0 { return }
+    for chunk in mut me.chunks {
+        for one in mut chunk.cells {
+            one.x += x
+            one.z += z
+            one.plate = std.u32.wrapping_add(one.plate, more)
+            for side in 0u64..4 { if one.sides[side] != NOTHING { one.sides[side] = std.u32.wrapping_add(one.sides[side], more) } }
+        }
+        for plate in mut chunk.plates { plate.x += x; plate.z += z; plate.end_x += x; plate.end_z += z }
+        for door in mut chunk.doors { door.to = std.u32.wrapping_add(door.to, more); door.right = door.right.add(way); door.left = door.left.add(way) }
+    }
+    me.slot = slot
+    me.left = corner.0
+    me.top = corner.1
+}
+
+/// Makes a tile at once: for a test or a program that writes tiles into files. A game does it on another thread, with `begin`.
+pub fn Sheet.of(space: bump.Space, form: Form, tile: Tile) -> Sheet {
+    let making = form.begin(tile)
+    while !making.work(space, 1000) {}
+    making.sheet()
+}

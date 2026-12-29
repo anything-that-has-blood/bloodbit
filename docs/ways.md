@@ -27,3 +27,23 @@ crowd.apart(at); crowd.near(at, { who, place => ... })                          
 - Measured on a busy computer, one thread, 64 x 64 m with 65,000 squares: map 0.1 s, refresh 1.5 to 7 ms, path 20 µs, flow 6 ms,
   `flow.way` 0.4 µs, `Crowd.of` with `apart` for 10,000 people 1.4 ms.
 - Example: [`town`](../examples/town/town.blood), 5,000 people with two flows. Read big values such as a `Flow` through a helper function: `let flow = if a { me.one } else { me.two }` copies all of it.
+
+## A large land in tiles
+
+A `Map` is made whole. A land of some kilometres is a `ways.Atlas` in place of it: square tiles that are made alone, and only those near the walkers are in memory.
+
+```blood
+let form = ways.Form { person: ways.Person { cell: 0.5 }, wide: 256.0, low: -20.0, high: 120.0 }  // wide: 32 squares, or 64, 96 ...
+let atlas = ways.Atlas.new(form, 4)                                                   // at most so many tiles at once
+
+let making = form.begin(form.tile(walker.at))                                         // on another thread: a value for a job
+if making.work(space, 4) { let sheet = making.sheet() }                               // some parts more, until it is done. `space` has all that stands in `form.room(tile)`
+let there = atlas.put(move sheet)                                                     // joins it with its neighbours; false when there is no place
+atlas.drop(tile)                                                                      // the walkers left it
+
+let path = atlas.map.path(from_, to)                                                  // all calls of a `Map` go over the borders of the tiles
+```
+
+- Tiles that were made alone give the same squares and the same ways as one map of all, in whatever order they come. A tile needs nothing of its neighbours, only what stands a few steps behind its border.
+- `atlas.put` with a tile that is there takes its new form, for a wall that fell.
+- Measured with an Intel Xeon at 2.3 GHz, while other programs ran: 4 km through 16 tiles of 256 x 256 m with hills, houses and walls, of which at most 2 are in memory. A tile takes another thread up to 0.9 s, and the slowest turn, in which one comes, takes 1.7 ms.
