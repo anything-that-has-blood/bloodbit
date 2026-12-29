@@ -24,6 +24,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
   - `scene.only_shadow` works for each shape, not only for nodes of `scene.many`.
   - `scene.set_order` says which clear things are drawn after the others.
   - `stage.Mesh.exact`: the engine makes no simpler shapes of this mesh.
+  - `stage.Mesh.card_only`: main memory forgets the corners when the card has them. A city of 22 million triangles needs 1.5 GB less.
+  - `scene.roots()` gives the nodes that hang on no other.
   - `render_mode stays_near`: the card also leaves out copies outside the picture when their shader reads `INSTANCE_CUSTOM`.
   - Shaders know `IRRADIANCE`, `AO_LIGHT_AFFECT`, `BACKLIGHT`, `CAMERA_POSITION_WORLD`, `MAIN_CAM_INV_VIEW_MATRIX`, `NODE_POSITION_WORLD` and `MODEL_NORMAL_MATRIX`.
   - `Surroundings { backdrop: true }` captures only the sky, also one of your own shader, which knows this moment as `AT_CUBEMAP_PASS`. `energy` and `share` mix it with `scene.ambient`, and `scene.ambient_energy` makes that brighter. `Fog.sky` gives the fog the colour of the sky behind it.
