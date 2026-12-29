@@ -54,7 +54,7 @@ $ tools/bit coins hold Right 1.2 wait 1 feel hit found
 0.85 s, turn 51: found 0 -> 1: sound 0, no jolt, a flash
 ```
 
-A jolt is a sudden movement of the camera or of a thing. A flash is a change of the window that is much larger than in the turns before. `feel.hits` counts the changes;
+A jolt is a sudden movement of the camera or of a thing, or a new shake of the camera while an older one still runs. The first 12 changes get a line, and after them each one without a sound or a jolt. A flash is a change of the window that is much larger than in the turns before. `feel.hits` counts the changes;
 `feel.hits.silent`, `still` and `plain` count those without a sound, a jolt and a flash: `expect feel.hits.silent = 0`.
 
 ## Ears: what a player heard
