@@ -2,7 +2,13 @@
 namespace tarn
 
 /// `toil`: seconds of digging with bare hands. `need`: the pick that it wants, from 0 (none) to 3. Those that are no block have no toil.
-pub struct Kind { pub name: str, pub colour: u32, pub toil: f32 = 0.0, pub need: u32 = 0, pub glow: f32 = 0.0, roughness: f32 = 0.9, metalness: f32 = 0.0 }
+pub struct Kind {
+    pub name: str, pub colour: u32, pub toil: f32 = 0.0, pub need: u32 = 0, pub glow: f32 = 0.0, roughness: f32 = 0.9, metalness: f32 = 0.0, clear: f32 = 0.0, form: voxel.Form = voxel.FULL
+    /// Not 0: the same block turned round by a quarter or more. The bag has only the one with this number.
+    first: u8 = 0
+    /// The numbers of the block turned by one, two and three quarters.
+    turns: [u8; 3] = [0, 0, 0]
+}
 
 pub const SLATE: u8 = 1
 pub const LOAM: u8 = 2
@@ -78,6 +84,10 @@ pub fn is_block(what: u8) -> bool { what != 0 && what <= BLOCKS || what >= FIRST
     @bloodbit.Content(low: "0", high: "8") glow: f32 = 0.0
     @bloodbit.Content(low: "0", high: "1") roughness: f32 = 0.9
     @bloodbit.Content(low: "0", high: "1") metalness: f32 = 0.0
+    /// How much light goes through it.
+    @bloodbit.Content(low: "0", high: "0.95") clear: f32 = 0.0
+    /// `steps`, `fence`, `pane` or `slab`. Nothing is a whole block.
+    form: str = ""
     /// Gives light like a lamp, and keeps glooms away.
     lamp: bool = false
     /// What the hands need to make `count` of it, at most three kinds. Without it nobody can make it.
@@ -99,9 +109,19 @@ fn own_blocks() -> str {
 fn Goods.new(book: bloodbit.Book<Block>, move names: Vec<str>) -> Goods {
     let me = Goods { kinds: KINDS.to_vec(), recipes: RECIPES.to_vec() }
     let own = BLOCKS.to_u64()
-    for name in book.names[std.num.min(own, book.names.len())..book.names.len()] { if !names.contains(name) && names.len() + FIRST_MORE.to_u64() < MOST_KINDS { names.push(name.clone()) } }
+    for name in book.names[std.num.min(own, book.names.len())..book.names.len()] {
+        let turns = if book.get(name) is .Some(block) && block.form == "steps" { 4i32 } else { 1 }
+        for quarters in 0..turns { let name = turned_name(name, quarters); if !names.contains(name) && names.len() + FIRST_MORE.to_u64() < MOST_KINDS { names.push(move name) } }
+    }
     for i in 0..std.num.min(own, book.all.len()) { me.kinds[i + 1] = book.all[i].kind(KINDS[i + 1].name) }
     for name in names { me.kinds.push(if book.get(name) is .Some(block) { block.kind(name) } else { Kind { name: "$name (its mod is not here)", colour: 0x8a8a94, toil: 1.0 } }) }
+    for i in 0..names.len() { for quarters in 1..4i32 {
+        let block = book.get(names[i]) ?? continue
+        let wanted = turned_name(names[i], quarters)
+        let at = names.find_index({ (one: str) -> bool => one == wanted }) ?? continue
+        me.kinds[FIRST_MORE.to_u64() + at] = Kind { form: block.shape().turned(quarters), first: FIRST_MORE + i.to_u8(), ..block.kind(names[i]) }
+        me.kinds[FIRST_MORE.to_u64() + i].turns[quarters.to_u64() - 1] = FIRST_MORE + at.to_u8()
+    } }
     for name in names {
         let block = book.get(name) ?? continue
         let number = me.number(name)
@@ -115,15 +135,26 @@ fn Goods.new(book: bloodbit.Book<Block>, move names: Vec<str>) -> Goods {
     me
 }
 
-fn Block.kind(me: Block, name: str) -> Kind { Kind { name: name.clone(), colour: me.colour & 0xffffff, toil: me.toil, need: me.need, glow: me.glow, roughness: me.roughness, metalness: me.metalness } }
+fn Block.kind(me: Block, name: str) -> Kind { Kind { name: name.clone(), colour: me.colour & 0xffffff, toil: me.toil, need: me.need, glow: me.glow, roughness: me.roughness, metalness: me.metalness, clear: me.clear, form: me.shape() } }
+
+fn Block.shape(me: Block) -> voxel.Form { match me.form { "steps" => voxel.Form.steps(4), "fence" => voxel.Form.fence(), "pane" => voxel.Form.pane(), "slab" => voxel.Form.slab(), _ => voxel.FULL } }
+
+/// Steps have a number for each way that they go up.
+fn turned_name(name: str, quarters: i32) -> str { if quarters == 0 { name.clone() } else { "$name, turned $quarters" } }
+
+/// The number of a block that goes up away from somebody who looks this way.
+fn Goods.turned(me: Goods, what: u8, turn: f32) -> u8 {
+    let quarters = (std.f32.round_ties_even(turn / (bloodbit.PI * 0.5)).to_i32() & 3).to_u64()
+    if quarters == 0 || me.kind(what).turns[quarters - 1] == 0 { what } else { me.kind(what).turns[quarters - 1] }
+}
 
 fn Goods.kind(me: Goods, number: u8) -> view Kind from { me } { me.kinds[if number.to_u64() < me.kinds.len() { number.to_u64() } else { 0 }] }
 
 /// 0 for a name that is not there.
-fn Goods.number(me: Goods, name: str) -> u8 { for i in 1..me.kinds.len() { if me.kinds[i].name == name { return i.to_u8() } }; 0 }
+fn Goods.number(me: Goods, name: str) -> u8 { for i in 1..me.kinds.len() { if me.kinds[i].name == name && me.kinds[i].first == 0 { return i.to_u8() } }; 0 }
 
 /// What goes into the bag when a block breaks.
-pub fn yield_of(block: u8) -> (u8, u32) { if block == BUSH { (BERRY, 3) } else { (block, 1) } }
+fn Goods.yield_of(me: Goods, block: u8) -> (u8, u32) { if block == BUSH { (BERRY, 3) } else { (if me.kind(block).first != 0 { me.kind(block).first } else { block }, 1) } }
 
 @derive(Copy) pub struct Recipe { pub makes: u8, pub count: u32 = 1, pub of: [(u8, u32); 3] }
 

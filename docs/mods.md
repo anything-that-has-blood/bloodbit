@@ -1,7 +1,7 @@
 # Mods
 
 A mod is a folder that players make: it adds blocks, weapons or levels to a game, or puts another model, sound or text in the place of one that the game has. It can have code in a closed box. The optional package `mods` finds these folders,
-takes them in a clear order, and leaves out what is broken: it names the mod and the mistake, and the game goes on. [`tarn`](../examples/tarn/tarn.blood) has two: [Moonstone](../examples/tarn/mods/moonstone/add/blocks.toml), a block that shines, and Moon bridge, which is code. Its bag has a switch for each.
+takes them in a clear order, and leaves out what is broken: it names the mod and the mistake, and the game goes on. [`tarn`](../examples/tarn/tarn.blood) has three: [Moonstone](../examples/tarn/mods/moonstone/add/blocks.toml), a block that shines, [Workshop](../examples/tarn/mods/workshop/add/blocks.toml) with glass, steps and fences, and Moon bridge, which is code. Its bag has a switch for each.
 
 ```blood
 struct Tarn { mods: mods.Mods, blocks: bloodbit.Book<Block> }

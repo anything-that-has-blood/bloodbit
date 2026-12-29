@@ -1,10 +1,49 @@
 /// A grid in the scene: one mesh for each chunk, made again when the chunk changes.
 namespace voxel
 
-const LOOK: str = "shader_type spatial;\nvarying vec3 paint;\nvarying vec4 surface;\nvoid vertex() { paint = CUSTOM0.rgb; surface = vec4(UV, UV2); }\nvoid fragment() {\n    ALBEDO = paint * COLOR.rgb * mix(0.55, 1.0, surface.w);\n    ROUGHNESS = surface.x;\n    METALLIC = surface.y;\n    EMISSION = paint * surface.z;\n    AO = surface.w;\n}\n"
+/// The look of voxels. `pictured`: with the pictures of `Model.pictures`, whose pixels stay sharp near by and mix far away.
+fn look_of(pictured: bool, clear: bool) -> str {
+    let modes = if clear { "render_mode cull_disabled;\n" } else { "" }
+    let given = if pictured { "uniform sampler2DArray pictures : source_color, filter_linear_mipmap;
+uniform float metre = 1.0;
+uniform float sharp = 1.0;
+varying vec2 at;
+varying flat float number;
+" } else { "" }
+    let place = if pictured { "
+    vec3 far = VERTEX / metre;
+    at = abs(NORMAL.y) > 0.5 ? vec2(far.x, far.z * sign(NORMAL.y)) : vec2(abs(NORMAL.x) > 0.5 ? -far.z * sign(NORMAL.x) : far.x * sign(NORMAL.z), -far.y);
+    number = CUSTOM0.w;
+" } else { "" }
+    let colour = if pictured { "
+    if (number > 0.5) {
+        vec2 size = vec2(textureSize(pictures, 0).xy);
+        vec2 seam = floor(at * size + 0.5);
+        vec2 crisp = seam + clamp((at * size - seam) / clamp(fwidth(at * size), 0.00001, 1.0), -0.5, 0.5);
+        tint *= textureGrad(pictures, vec3(mix(at, crisp / size, sharp), number - 1.0), dFdx(at), dFdy(at)).rgb;
+    }
+" } else { "" }
+    let through = if clear { "    ALPHA = COLOR.a;\n" } else { "" }
+    "shader_type spatial;
+${modes}${given}varying vec3 paint;
+varying vec4 surface;
+void vertex() {
+    paint = CUSTOM0.rgb;
+    surface = vec4(UV, UV2);${place}
+}
+void fragment() {
+    vec3 tint = paint * COLOR.rgb;${colour}
+    ALBEDO = tint * mix(0.55, 1.0, surface.w);
+    ROUGHNESS = surface.x;
+    METALLIC = surface.y;
+    EMISSION = tint * surface.z;
+    AO = surface.w;
+${through}}
+"
+}
 
 /// The material for all grids of a scene. It takes colour, roughness, metalness and glow from the paints.
-pub fn new_material(mut scene: bloodbit.Scene) -> bloodbit.Material { scene.shader(LOOK) }
+pub fn new_material(mut scene: bloodbit.Scene) -> bloodbit.Material { scene.shader(look_of(false, false)) }
 
 @derive(Copy) struct Piece { geometry: bloodbit.Geometry, node: bloodbit.Node }
 
@@ -15,11 +54,15 @@ pub struct Model {
     /// The side of a voxel.
     pub metres: f32
     material: bloodbit.Material
+    /// For glass and water. It is there when a paint is clear.
+    clear: bloodbit.Material = bloodbit.Material.NONE
     pieces: Vec<Option<Piece>> = []
+    clear_pieces: Vec<Option<Piece>> = []
+    pictures: Option<(bloodbit.Texture, bool)> = Option.None
 }
 
-/// Puts a grid into the scene. Its meshes come with `show`.
-pub fn Model.new(mut scene: bloodbit.Scene, move grid: Grid, metres: f32, material: bloodbit.Material) -> Model {
+/// Puts a grid into the scene. Its meshes come with `show`. `clear` is the material for glass and water; without one, the model makes its own.
+pub fn Model.new(mut scene: bloodbit.Scene, move grid: Grid, metres: f32, material: bloodbit.Material, clear: bloodbit.Material = bloodbit.Material.NONE) -> Model {
     grid.pack()
     grid.changed = []
     for i in 0..grid.chunks.len() {
@@ -27,12 +70,51 @@ pub fn Model.new(mut scene: bloodbit.Scene, move grid: Grid, metres: f32, materi
         if grid.chunks[i].changed { grid.changed.push(i.to_u32()) }
     }
     let pieces: Vec<Option<Piece>> = Vec.filled(grid.chunks.len(), Option.None)
-    Model { node: scene.group(), metres, material, pieces, grid: move grid }
+    let me = Model { node: scene.group(), metres, material, clear, pieces, grid: move grid }
+    if me.has_clear() { me.make_clear(mut scene) }
+    me
+}
+
+fn Model.has_clear(me: Model) -> bool {
+    for paint in me.grid.paints { if paint.clear > 0.0 { return true } }
+    false
+}
+
+fn Model.make_clear(mut me: Model, mut scene: bloodbit.Scene) {
+    if me.clear != bloodbit.Material.NONE { return }
+    me.clear = scene.shader(look_of(false, true))
+    if me.pictures is .Some((texture, sharp)) { dress(mut scene, me.clear, texture, sharp, me.metres, true) }
+}
+
+fn dress(mut scene: bloodbit.Scene, material: bloodbit.Material, texture: bloodbit.Texture, sharp: bool, metres: f32, clear: bool) {
+    if scene.text_of(material) == look_of(false, clear) { scene.set_shader(material, look_of(true, clear)) }
+    scene.give_texture(material, "pictures", texture)
+    scene.give(material, "metre", [metres])
+    scene.give(material, "sharp", [if sharp { 1.0 } else { 0.0 }])
+}
+
+/// The pictures for `Paint.picture`: number 1 is the first one. All have one size, and each covers a side of a voxel, in the colour of the paint. Those with at most 64 pixels keep them sharp.
+/// Call it in `start`. A material of your own needs `uniform sampler2DArray pictures : source_color, filter_linear_mipmap;`, `uniform float metre;` and `uniform float sharp;`, and finds the number in `CUSTOM0.w`.
+pub fn Model.pictures(mut me: Model, mut scene: bloodbit.Scene, move pictures: Vec<bloodbit.Pixels>) {
+    if pictures.is_empty() { return }
+    let (width, height) = (pictures[0].width, pictures[0].height)
+    let layers: Vec<Vec<u8>> = []
+    for one in move pictures {
+        if one.width == width && one.height == height { layers.push(one.bytes.clone()); continue }
+        scene.trouble("The pictures of voxels must have one size: number ${layers.len() + 1} has ${one.width} x ${one.height} pixels, and the first one $width x $height")
+        layers.push(Vec.filled((width * height * 4).to_u64(), 255u8))
+    }
+    let sharp = width <= 64
+    let texture = scene.layers(stage.Picture { width, height, flat: .Array, mips: true, layers })
+    me.pictures = .Some((texture, sharp))
+    dress(mut scene, me.material, texture, sharp, me.metres, false)
+    if me.clear != bloodbit.Material.NONE { dress(mut scene, me.clear, texture, sharp, me.metres, true) }
 }
 
 /// Takes the model out of the scene and gives its grid back.
 pub fn Model.leave(move me: Model, mut scene: bloodbit.Scene) -> Grid {
     for piece in me.pieces { if piece is .Some(piece) { scene.free_geometry(piece.geometry) } }
+    for piece in me.clear_pieces { if piece is .Some(piece) { scene.free_geometry(piece.geometry) } }
     scene.remove(me.node)
     let Model { grid, .. } = move me
     grid
@@ -56,25 +138,39 @@ pub fn Model.next(mut me: Model, scene: bloodbit.Scene, eye: geo.Place, most: u6
 }
 
 /// Gives a chunk its new mesh.
-pub fn Model.take(mut me: Model, mut scene: bloodbit.Scene, chunk: u32, move mesh: stage.Mesh) {
+pub fn Model.take(mut me: Model, mut scene: bloodbit.Scene, chunk: u32, move mesh: stage.Mesh) { me.hang(mut scene, chunk, move mesh, false) }
+
+/// Gives a chunk its new mesh of clear voxels, from `Grid.clear_mesh`.
+pub fn Model.take_clear(mut me: Model, mut scene: bloodbit.Scene, chunk: u32, move mesh: stage.Mesh) {
+    if me.clear_pieces.is_empty() { me.clear_pieces = Vec.filled(me.pieces.len(), Option.None) }
+    if !mesh.empty() { me.make_clear(mut scene) }
+    me.hang(mut scene, chunk, move mesh, true)
+}
+
+fn Model.hang(mut me: Model, mut scene: bloodbit.Scene, chunk: u32, move mesh: stage.Mesh, clear: bool) {
     let at = chunk.to_u64()
-    if me.pieces[at] is .Some(piece) {
+    if (if clear { me.clear_pieces[at] } else { me.pieces[at] }) is .Some(piece) {
         if !mesh.empty() { scene.reshape(piece.geometry, move mesh); return }
         scene.free_geometry(piece.geometry)
         scene.remove(piece.node)
-        me.pieces[at] = .None
+        if clear { me.clear_pieces[at] = .None } else { me.pieces[at] = .None }
         return
     }
     if mesh.empty() { return }
     let geometry = scene.geometry(move mesh)
-    let node = scene.mesh(geometry, material: me.material)
+    let node = scene.mesh(geometry, .{ material: if clear { me.clear } else { me.material }, shadow: !clear })
     let _ = scene.attach(node, me.node)
-    me.pieces[at] = .Some(Piece { geometry, node })
+    let piece: Option<Piece> = .Some(Piece { geometry, node })
+    if clear { me.clear_pieces[at] = piece } else { me.pieces[at] = piece }
 }
 
 /// Makes up to `most` old meshes again on this thread. Call it in each turn.
 pub fn Model.show(mut me: Model, mut scene: bloodbit.Scene, eye: geo.Place, most: u64) {
-    for chunk in me.next(scene, eye, most) { me.take(mut scene, chunk, me.grid.mesh(chunk.to_u64(), me.metres)) }
+    let clear = me.has_clear()
+    for chunk in me.next(scene, eye, most) {
+        me.take(mut scene, chunk, me.grid.mesh(chunk.to_u64(), me.metres))
+        if clear { me.take_clear(mut scene, chunk, me.grid.clear_mesh(chunk.to_u64(), me.metres)) }
+    }
 }
 
 /// The line as the grid sees it, in voxels.

@@ -53,6 +53,22 @@ let bench = land.paint(voxel.Paint { colour, form: voxel.Form.box(voxel.spot(0, 
 - A door opens when the game writes another paint there: `Form.door()` is shut, `Form.door().turned(1)` open.
 - `tools/bit breach.cases open` shows them ([cases.blood](../examples/breach/cases.blood)).
 
+## Pictures, tops, glass and water
+
+```blood
+let turf = land.paint(voxel.Paint { picture: voxel.Faces { side: 2, top: 1, bottom: 3 } })                  // the numbers of pictures, from 1
+let sand = land.paint(voxel.Paint { colour: geo.hex(0x9a8f7c), top: .Some(geo.hex(0xe8d3a2)) })             // another colour above
+let glass = land.paint(voxel.Paint { colour: geo.hex(0xd8f0f4), roughness: 0.05, clear: 0.75 })             // three quarters of the light go through
+let water = land.paint(voxel.Paint { colour: geo.hex(0x2f7f9f), clear: 0.55, soft: true })                  // one walks, falls and shoots through it
+world.pictures(mut app.scene, [app.pixels("turf.png") ?? return, app.pixels("bank.png") ?? return, app.pixels("loam.png") ?? return])   // in `start`
+```
+
+- A picture covers one side of a voxel and gets the colour of its paint, so white shows it as it is. All pictures have one size. Those up to 64 pixels wide keep sharp pixels near by.
+- Clear voxels have a mesh of their own in each chunk and throw no shadow. Faces between two voxels of the same clear paint are left out, so a lake has only a surface.
+- `soft` voxels stop nothing and hold nothing up. Water does not flow by itself.
+- `world.wear(material, clear)` takes a second material for the clear ones, where `COLOR.a` says how solid a voxel is. With pictures in a look of your own, see `Model.pictures`.
+- `tools/bit breach.cases level looks` shows them. In `tarn` the mod [Workshop](../examples/tarn/mods/workshop/add/blocks.toml) adds glass, steps and fences.
+
 ## A land that is made while the player walks
 
 `examples/tarn` is a game of blocks, a metre each. Its grid has 4096 x 96 x 4096 voxels and is empty at the start: a chunk of air costs almost nothing. `raise` in
@@ -71,7 +87,7 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 
 - `Vox.read(file, bytes)` gives `models` (each a `Grid`) and `stands` (name, model, place and turn in the scene). `vox.piece(i)` is one part, turned as in the
   scene; `vox.whole()` is the scene in one grid. The up of the file (`z`) is `y` here, and its front looks to `+z`.
-- It knows models, scenes with groups, turns and hidden parts, colours, and the materials metal, emission and glass (glass has its colour, but is not clear).
+- It knows models, scenes with groups, turns and hidden parts, colours, and the materials metal, emission and glass.
   Of an animation it takes the first picture.
 - A broken file fails with `voxel.Broken`: `town.vox: a voxel lies outside its model`. The tests read 10,000 broken files.
 - `Grid.of_mesh(mesh, metres, paint, hollow)` fills a closed mesh, or makes only its shell. The colours of the corners go over the paint; pictures do not count.
@@ -89,7 +105,7 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 
 - A loose part with more than ten boxes, and all weight, count a form as a full voxel. Far away a chunk keeps the triangles of its forms, so many thousand fences in one view cost more than walls.
 - A part holds as long as one voxel joins it to the floor: there is no strain in the voxels. Rough parts can lie a voxel or two in each other.
-- Clear voxels (glass) are not possible: each voxel hides what is behind it.
+- Clear faces are sorted by chunk and not one by one: of two panes in one chunk, the far one can be drawn over the near one. Clear voxels do not bend light.
 - A side of a grid has at most 4096 voxels, a grid at most 255 paints.
 - In a browser there is one thread, so a `World` makes at most 16 meshes in a frame there. The rest follows in the next frames.
 
