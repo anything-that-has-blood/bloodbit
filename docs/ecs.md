@@ -39,10 +39,14 @@ world.step(mut sea, 1.0 / 60.0)            // on all threads; `step_alone` is fo
 impl bloodbit.Crowd<Fish.Part> for Sea {
     fn start(mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) -> Sea { ... app.scene.stamp(bloodbit.cone(0.1, 0.4), colour: 0x4dabf7) ... }
     fn turn(mut me: Sea, mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) {}                    // before each step
+    fn bodies(mut me: Sea, mut world: ecs.World<Fish.Part>, mut app: bloodbit.App, step: |mut bump.Space, f32| -> ()) { step(mut me.space, app.seconds) }   // bodies with weight, on all threads
     fn draw(part: Fish.Part, me: Sea, mut to: bloodbit.Sheet) { for at in part.at { to.put(me.fish, at: at) } }   // many parts at once
 }
 // in main: bloodbit.play_crowd<Fish.Part, Sea>()
 ```
+
+The order of a turn is `turn`, `bodies`, the step of the world, `draw`. So in `bodies` the places of the bodies go into the entities, and the rules and the picture have those of now: `for part in mut world.parts { for i in 0..part.at.len() { part.at[i] = me.space.at(part.body[i]) } }`.
+`bodies` gives the same numbers with each number of threads ([bump.md](bump.md#bodies-with-weight-on-all-threads)). A game without it pays nothing.
 
 `draw` writes the numbers of each copy straight into the memory that goes to the card. One part makes one draw call for each stamp.
 Clear materials are sorted by part, not by entity.
@@ -61,7 +65,7 @@ When entities rarely go, give the stamp `steady: true`: then `.Gathered` and mot
   `each` and `whole` alternate: stage 0 makes the grid, stage 1 uses it.
 - Changes to the structure go into `part.asks` and happen after the stage, in the order of the parts. A step without them takes no memory.
 - **The result does not depend on the threads**: the parts always have the same size, and the changes always the same order.
-  A test compares the bytes of both ways.
+  A test compares the bytes of both ways, and `tools/bit state` counts the entities, on this computer and in a browser.
 - The web has one thread, and there `step` runs one part after the other.
 
 ## What was measured

@@ -24,8 +24,8 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - More content than memory: `app.limit(400, 700)`, `app.prepare("castle", 5.0)`, `app.clips(hero, "fight")`, `app.drop_clips`, `app.weight()`, `app.holdings()`, `app.weighs("city", shapes, pictures)` puts what the game made under the limit too, `app.has_room(weight)` asks for room, `app.share_of_limit(0.5)` is a part of it, and packed files: [packs.md](packs.md), `examples/convoy`.
 - Packed files from a server: `Window { packs: "https://example.com/convoy", store: 4000 }`, a region that stays on the disk with `app.download("coast", ["models/coast/"])`, `app.downloaded("coast")`, `app.downloads()`, `app.forget_download("coast")`, the player and a network that costs money with `app.download_waits("coast")` and `app.download_anyway("coast")`, what came from where with `app.traffic()`, and a bad network with `app.play_network(.Slow)`: [packs.md](packs.md#from-a-server).
 - What the letters of a game tell a server, for the stores of phones: `app.collects([.ProductInteraction])` in `start`: [shipping.md](shipping.md#privacy-and-age).
-- Long work of the game: `app.beside(move value)` gives it to another thread, `app.back(away)` takes it back; with `now: true` the picture waits and `Game.worked` has the results, `after: [other.number]` waits for another job, `Job.more` cuts a long one into parts ([jobs](jobs.md)).
 - Long work of the game: `app.beside(move value)` gives it to another thread, `app.back(away)` takes it back; with `now: true` the picture waits and `Game.worked` has the results, with `next: true` the next turn waits, `after: [other.number]` waits for another job, `Job.more` cuts a long one into parts ([jobs](jobs.md)).
+- New ways for a crowd from another thread: `bloodbit.Ways.to(map, goals)`, `walks.seek(mut app, map, goals)`, `walks.take(mut app)` in each turn, `walks.seeks()` ([jobs](jobs.md#new-ways-for-a-crowd)).
 - Weapons, levels and prices as text: `let weapons: bloodbit.Book<Weapon> = app.content("weapons")` reads `assets/weapons.toml` into structs with `@derive(bloodbit.Content)`, mistakes come
   with file and line in `app.faults`, and `app.renew("weapons", mut me.weapons)` takes new values while the game runs: [content files](content.md).
 - Even steps for rules and weight: keep a `Steady {}` in the game, then `for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }`. `me.beat.between()` says how
@@ -387,7 +387,7 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 
 **The same state everywhere.** `app.scene.state()` is a number for where all nodes are, how they are turned, and their colours: two computers that play the same game compare it. Cameras are
 not in it, because they follow the shape of the window; `state(true)` has them. `tools/bit state coins` plays the built game for 10,000 turns, with keys of its actions by chance, and says where
-the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower` and `puck` on Linux, Windows, macOS and in a browser. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
+the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower` and `puck` on Linux, Windows, macOS and in a browser. The entities of a `Crowd` count too, and for what neither the scene nor they have, a game gives a number: `fn state_beside(me: Self) -> u64`. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
 
 **Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
 common keys and the mouse.

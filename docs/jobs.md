@@ -1,20 +1,20 @@
 # Work on all threads
 
 A game does its `turn` on one thread. Work that would hold up the picture goes to the others: `app.beside` gives a value away, a thread calls its `work`, and `app.back` returns it.
-[`examples/town`](../examples/town/town.blood) looks for new ways through the town like this when a gate closes, while 5,000 people go on.
+For new ways of a crowd there is a ready job, `bloodbit.Ways`: [below](#new-ways-for-a-crowd).
 
 ```blood
-struct Search { map: ways.Map, flow: ways.Flow, done: bool = false }
+struct River { land: Vec<f32>, water: Vec<f32>, left: u32 = 200 }
 
-impl bloodbit.Job for Search {
-    fn work(mut me: Search) { me.done = me.flow.work(me.map, 12000) }        // it sees only this value
-    fn more(me: Search) -> bool { !me.done }                                 // true: call `work` again for the next part
+impl bloodbit.Job for River {
+    fn work(mut me: River) { me.flow_on(); me.left -= 1 }                    // it sees only this value
+    fn more(me: River) -> bool { me.left > 0 }                               // true: call `work` again for the next part
 }
 
-fn job(box: u64) { let _ = bloodbit.work_on<Search>(box) }                   // in the game: its kinds of jobs, joined with ||
+fn job(box: u64) { let _ = bloodbit.work_on<River>(box) }                    // in the game: its kinds of jobs, joined with ||
 
-me.search = .Some(app.beside(Search { map, flow }))                          // in `turn`
-if me.search is .Some(away) { if move app.back(away) is .Some(back) { let (search, ms) = move back; me.flow = move search.flow; me.search = .None } }
+me.away = .Some(app.beside(River { land, water }))                           // in `turn`
+if me.away is .Some(away) { if move app.back(away) is .Some(back) { let (river, ms) = move back; me.water = move river.water; me.away = .None } }
 ```
 
 ## When it is done
@@ -33,7 +33,20 @@ if me.search is .Some(away) { if move app.back(away) is .Some(back) { let (searc
 - **Bodies with weight** need no job: `fn bodies` of the game comes after `turn` and steps a `bump.Space` on all threads, with the same numbers as on one ([bump.md](bump.md#bodies-with-weight-on-all-threads)).
 - In a test, without a window and for `tools/bit` the picture waits for all jobs, so the same input gives the same game.
 - A browser has one thread. Jobs with `now: true` are done before the picture, and the others in what is left of 5 ms in each frame, at least one part. So there a long job needs `more`.
-- A game of entities ([ecs](ecs.md)) has `job` and `worked` in `bloodbit.Crowd`.
+- A game of entities ([ecs](ecs.md)) has `job`, `worked` and `bodies` in `bloodbit.Crowd`.
+
+## New ways for a crowd
+
+A gate closes or the market moves, and thousands of people need other ways ([ways.md](ways.md)). `bloodbit.Ways` holds a flow and looks for the next one on another thread, while the crowd takes the old one. The game needs no `job` for it. [`examples/town`](../examples/town/town.blood) does it with 5,000 people.
+
+```blood
+let market = bloodbit.Ways.to(map, [goal])                                   // at once, in `start`
+me.market.seek(mut app, me.map, [goal], "ways to the market")                // after `map.refresh` or with another goal; the name is for `report`
+let _ = me.market.take(mut app)                                              // once in each turn. True in the turn in which the new ways are there
+me.market.flow.way(me.map, at)                                               // the ways of now
+```
+
+**The new ways come after 12 turns, on each computer in the same one**, so the same input gives the same game, also with one thread and in a browser. A fifth value of `seek` is another number of turns: more for a very large map. When no thread had time until then, that turn does what is left.
 
 ## What the threads did
 

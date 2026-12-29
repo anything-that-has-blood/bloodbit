@@ -75,7 +75,7 @@ fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ()) {
 }
 ```
 
-A tool or a server that has its threads itself calls `space.step_wide(seconds)`. With little work, about 200 bodies that touch each other, both stay on one thread.
+A game of entities has the same function in `bloodbit.Crowd`, with its world: [ecs.md](ecs.md#in-a-game). A tool or a server that has its threads itself calls `space.step_wide(seconds)`. With little work, about 200 bodies that touch each other, both stay on one thread.
 
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
 `Node.tagged(space.tag(hit.body))` is the node of a body that `scene.body` made. `examples/court` uses all of it.

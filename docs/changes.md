@@ -11,6 +11,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **A picture with a shape of its own**: `app.shape_picture(16.0 / 9.0)` keeps the picture 16:9 in a window or on a screen of any shape, with black bars at the sides or above and below. The menus and the mouse count in the picture. 0 fills the window again.
+- **New ways for a crowd in one line**: `bloodbit.Ways` looks for them on another thread and has them after the same number of turns on each computer, so the same input gives the same game. A game needs no job of its own for it ([jobs.md](jobs.md#new-ways-for-a-crowd)).
+- **Bodies of a game with entities on all threads**: `fn bodies(mut me, mut world, mut app, step)` of `bloodbit.Crowd` comes before the step of the world ([ecs.md](ecs.md#in-a-game)). `tools/bit state` counts the entities now, and a game adds what it wants with `fn state_beside(me: Self) -> u64`.
 - **A part of a pack comes from the server only once**, also when several models need it in the same moment, and nothing between two parts comes along. `convoy` brings 238 KB in place of 371 KB ([packs.md](packs.md#from-a-server)).
 - **A city of `quarters` that grows**: `homes.change` is cheap now. New houses near by are there at once, far parts stay until another thread made them again, and nothing else moves ([quarters.md](quarters.md#the-numbers)). Before, each change made all far parts again and waited for them.
 - **How far it is along the roads**: `net.reach(goals)` of the package `roads` is the reach of a service, and `net.path` a way for somebody on foot. Pipes and cables pass each other in the ground now ([roads.md](roads.md#how-far-it-is-along-the-ways)).
