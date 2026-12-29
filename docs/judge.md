@@ -17,6 +17,8 @@ camera: loses walker.at for 1.05 s, out of the picture or behind something; 100 
 
 - Begin where the player plays: close a start menu first (`press Enter feel`), and stand on flat ground with room on all sides.
 - It finds the player by itself: the place in the fields of the game that goes on as long as a way is down. In 2D the numbers have the unit of the game.
+- A game with very many values, such as a map or a picture in its fields, is measured too: then only the nodes that a field names are followed (`figure`), and no plain places. `impl std.Show` for the type with
+  the largest list makes the values few, and all is followed again. [`checks/ledger`](../checks/ledger/ledger.blood) has 17 million.
 - "A press before the ground" is a jump that the player asks for a little too early. "After an edge" is one that comes a little too late.
 - In a game without actions and ways it says only that nothing answers to the hands.
 - The camera loses the player when the place is outside of the picture, or when something is between. A land (`land.Land`) and figures with bones do not count as something between.
