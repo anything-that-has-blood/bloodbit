@@ -4,9 +4,9 @@ namespace bit
 /// A field that cannot be shown: the full name of its struct, its own name, and its type.
 @derive(Eq, std.Show) struct Hidden { owner: str, field: str, kind: str }
 
-/// The names of the fields in the text of a struct.
-fn field_names(text: str) -> Vec<str> {
-    let names: Vec<str> = []
+/// The names of the fields in the text of a struct, and the types of those that are a list.
+fn fields_told(text: str) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
     let open: u64 = 0
     let start = true
     for line in text.lines() {
@@ -15,12 +15,18 @@ fn field_names(text: str) -> Vec<str> {
             let letter = line.byte(at)
             if line[at..line.len()].starts_with("//") { break }
             if letter == '"' { at = (line.find_from("\"", at + 1) ?? line.len()) + 1; continue }
+            // What a derive reads stands before the name: `@bloodbit.Content(low: "1") par: u32`.
+            if open == 1 && start && letter == '@' {
+                while at < line.len() && line.byte(at) != ' ' && line.byte(at) != '(' { at += 1 }
+                if at < line.len() && line.byte(at) == '(' { at = past_brackets(line, at) }
+                continue
+            }
             if open == 1 && start && in_word(letter) {
                 let word = word_at(line, at)
                 at += word.len()
                 if word == "pub" || word == "priv" { continue }
                 start = false
-                if line[at..line.len()].starts_with(":") { names.push(word) }
+                if line[at..line.len()].starts_with(":") { found.push((word, list_kind(line[at + 1..line.len()].trim()))) }
                 continue
             }
             if letter == '{' || letter == '(' || letter == '[' || letter == '<' { open += 1; if open == 1 { start = letter == '{' } }
@@ -31,7 +37,14 @@ fn field_names(text: str) -> Vec<str> {
         }
         if open == 1 { start = true }
     }
-    names
+    found
+}
+
+/// The function of `packages/bloodbit/told.blood` for a field of this type, or nothing.
+fn list_kind(kind: str) -> str {
+    let bare = if kind.starts_with("std.") { kind[4..kind.len()].clone() } else { kind.clone() }
+    for (start, teller) in [("Vec<", "told_list"), ("Map<", "told_map"), ("Set<", "told_set")] { if bare.starts_with(start) { return teller.clone() } }
+    ""
 }
 
 /// The fields that the compiler refused to show: `chance: `Chance` has no `Show` impl ...`, and in a later line the type with the `@derive`.
@@ -88,30 +101,47 @@ fn fields_shown(line: str) -> Vec<(str, u64)> {
         found.push((word_at(line, next + 5), next))
         at = next + 5
     }
+    at = 0
+    while at < line.len() {
+        let next = line.find_from("bloodbit.told_", at) ?? break
+        found.push((between(line[next..line.len()], "(\"", "\"") ?? "", next))
+        at = next + 14
+    }
     found
 }
 
-/// The line that shows a struct with hidden fields, in place of `@derive(std.Show)`.
-fn shows(name: str, fields: [str], hidden: [Hidden], owner: str) -> str {
-    let parts: Vec<str> = []
-    for field in fields {
+/// The line that shows a struct with hidden fields or with lists, in place of `@derive(std.Show)`.
+fn shows(name: str, fields: [(str, str)], hidden: [Hidden], owner: str) -> str {
+    let steps: Vec<str> = []
+    let text = "$name { "
+    for i in 0..fields.len() {
+        let (field, list) = fields[i]
         let kind = ""
         for one in hidden { if one.owner == owner && one.field == field { kind = one.kind.clone() } }
-        parts.push(if kind == "" { "$field: $${me.$field}" } else { "$field: hidden: $kind has no std.Show" })
+        text.push(if i == 0 { "" } else { ", " })
+        if kind != "" { text.push("$field: hidden: $kind has no std.Show") } else if list == "" { text.push("$field: $${me.$field}") } else {
+            text.push("$field: ")
+            steps.push("out.push(\"$text\"); bloodbit.$list(\"$field\", me.$field, mut out)")
+            text.clear()
+        }
     }
-    "impl std.Show for $name { fn show(me: $name, mut out: str) { out.push(\"$name { ${std.text.join(parts, ", ")} }\") } }"
+    steps.push("out.push(\"$text }\")")
+    "impl std.Show for $name { fn show(me: $name, mut out: str) { ${std.text.join(steps, "; ")} } }"
 }
 
-/// Code of `with_words` where the structs with hidden fields show themselves. The lines keep their numbers.
-fn without_hidden(text: str, hidden: [Hidden]) -> str {
+/// Code of `with_words` where the structs with hidden fields show themselves, and those with lists when `lists` is true: such a list says only what is asked. The lines keep their numbers.
+fn without_hidden(text: str, hidden: [Hidden], lists: bool = false) -> str {
     let lines = text.split("\n")
     for one in parts_of("", text) {
         let concerned = false
         for field in hidden { concerned = concerned || field.owner == one.name }
-        if !concerned { continue }
-        let whole = std.text.join(lines[one.line - 1..one.end].to_vec(), "\n")
+        let plain = one.kind == "struct" && !one.first.contains("${one.last_name()}<")
+        if !concerned && !(lists && plain) { continue }
+        let fields = fields_told(std.text.join(lines[one.line - 1..one.end].to_vec(), "\n"))
+        if !lists || !std.text.join(lines[one.above - 1..one.line].to_vec(), "\n").contains("std.Show)") { for i in 0..fields.len() { fields[i].1 = "" } }
+        if !concerned && !fields.any({ (field: (str, str)) -> bool => field.1 != "" }) { continue }
         for i in one.above - 1..one.line { lines[i] = lines[i].replace("@derive(std.Show) ", "").replace(", std.Show)", ")") }
-        if one.kind == "struct" && !one.first.contains("${one.last_name()}<") { lines[one.end - 1] = "${lines[one.end - 1]} ${shows(one.last_name(), field_names(whole), hidden, one.name)}" }
+        if plain { lines[one.end - 1] = "${lines[one.end - 1]} ${shows(one.last_name(), fields, hidden, one.name)}" }
     }
     std.text.join(lines, "\n")
 }
