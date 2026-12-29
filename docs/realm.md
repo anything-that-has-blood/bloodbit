@@ -142,5 +142,5 @@ that loses some, so WebTransport can take its place later without a change of a 
 - One thread plays the world, and one answers HTTP. A world that needs more must be cut into several servers, each with its file.
 - A message from one address is as good as from another: nothing limits how many connections one computer opens, except the places of the server. The proxy can.
 - Who changes their program can still see what `see` gives, and can let a program press the keys.
-- The bridge works where a shell has pipes: Linux and macOS. Phones have no way for a program yet, but their browsers play the page.
+- The bridge works where a shell has pipes: Linux and macOS. Phones have no way for a program yet. The page has a stick and a button for fingers, but nobody tried it on a true phone.
 - Accounts, a list of rooms and chat are not here ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)). The key is enough to know a player again.
