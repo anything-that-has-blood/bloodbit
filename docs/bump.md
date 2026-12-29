@@ -46,12 +46,29 @@ for knock in space.knocks { knock.one; knock.other; knock.at; knock.hard; knock.
 
 let door = space.hinge(panel, wall, at, axis, low: 0.0, high: 1.5, speed: 2.0, force: 50.0) // also pin, weld, rope; `Body.NONE` is the world
 let neck = space.pin(head, chest, at, high: 0.6)                                             // bends to each side, but not farther than so many radians
+let knee = space.limb(shin, thigh, at, bump.Bends.KNEE)                                      // ends of its own to the front, to the side and round itself, see below
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
 let old = space.reshape(crate, bump.Shape.Box { size: smaller })                             // a thing that a hit bent, or that grows; its weight stays
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```
+
+### The limbs of a person
+
+`space.limb` hangs a limb on the body above it. `bump.Bends` has the ends of the joints of a person: `KNEE`, `ELBOW`, `SHOULDER`, `HIP`, `NECK`, `SPINE`, `WRIST` and `ANKLE`. `scene.fall` finds them by the names of the limbs.
+
+```blood
+let elbow = space.limb(lower, upper, at, bump.Bends.ELBOW, along: way, ahead: front, left: true)
+let robot = bump.Bends { bend: bump.Ends { least: -0.2, most: 1.5 }, twist: bump.Ends { least: -3.0, most: 3.0 } }    // no way to the side
+space.bent(elbow)                                                                            // how far it is turned now: to the front, to the side, round itself
+```
+
+- `along` goes from the joint along the limb when it is straight, `ahead` is where the front is, both in the world and as the body above stands now. The first values fit a person who stands and looks to `-z`.
+- `bend` is above 0 to the front, `side` away from the middle of the body, and `twist` turns the front of the limb away from the middle. `left: true` is the mirror of that, so both arms take the same `Bends`.
+- A limb that is not straight now says so with `turned`. When it is past an end already, it may stay there, but goes no farther.
+- To the front and to the side together it goes at most as far as the largest of these ends. Keep that below 2.6: near half a turn nothing can say how far a limb is turned round itself.
+- A hard blow can bend it 0.1 past an end for a moment, and turn a light arm round itself by some tenths more.
 
 A walker that pushes a crate and can stand on it: the crate is in the layers of the walker, and `shove` comes before `walk`.
 

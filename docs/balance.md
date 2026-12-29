@@ -28,13 +28,14 @@ if mood == .Stands || mood == .Lies { me.walker.at = app.scene.rise(doll, mut me
 
 `Nerve` says how much it can do. `strong` is 1 for an awake grown person, about 0.5 for one who is tired or hurt, and 0 drops like a sack. After `steps` steps in a row it gives up. `grabs` has the layers of bodies that its hands hold on to, and a hand lets go when more than `grip` newtons pull at it.
 
-A grown figure catches a push of about 2.5 metres a second, with half the strength about 1.5. From 3 on it falls, except when a rail is in reach. The same holds at 30, 60 and 144 turns a second.
+A grown figure catches a push of about 2.5 metres a second, with half the strength about 1.5. From about 3.5 on it falls, except when a rail is in reach. The same holds at 30, 60 and 144 turns a second.
 
 ## Good to know
 
 - **Only while something happens.** A figure costs bodies and joints as long as it has a `Doll`, so give it one when the push comes, and take it away with `scene.rise`. Those in peace play their clips. One with 20 bodies costs about 0.1 ms in a turn on one thread of a Xeon with 2.3 GHz, nearly all of it in `space.step`.
 - **A push for the whole body**: `for body in doll.bodies() { space.set_speed(body, space.speed(body).add(push), space.spin(body)) }`. A blow on one limb is `space.push(doll.part(app.scene, "chest"), hard, at)`.
 - **The names of the limbs count.** It looks for `head`, `foot` or `leg`, `arm` and `hand`, as the figures of [folk.md](folk.md) and most packs have them. Without feet it only falls, without arms it does not grab.
+- **Joints bend as those of a person**, by the same names: a knee never to the front, an elbow never to the back, an arm round itself only so far, see [bump.md](bump.md#the-limbs-of-a-person). A limb with another name, such as a tail, bends a little to all sides.
 - **Figures that bump into each other** each need a layer of their own: `layer: own, meets: 5 | others`. Their own limbs do not meet.
 - It gets up with a soft change from how it lies to the clip that plays then. A model with a clip for that looks better: play it in the same turn as `rise`.
 - It is made for even ground. It does not see a hole or a stair before it steps there.

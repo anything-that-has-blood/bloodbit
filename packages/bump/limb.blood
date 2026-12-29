@@ -1,0 +1,135 @@
+/// A joint with ends of its own for each way that a limb can turn: to the front, to the side and round itself.
+namespace bump
+
+/// From where to where an angle may go.
+@derive(Copy, Eq, Hash, std.Show, papers.Kept) pub struct Ends { pub least: f32 = 0.0, pub most: f32 = 0.0 }
+
+/// How far a limb turns against the one above, in radians from how it hangs straight: from the least to the most of each way.
+@derive(Copy, Eq, Hash, std.Show, papers.Kept) pub struct Bends {
+    /// To the front, below 0 to the back.
+    pub bend: Ends = Ends {}
+    /// Away from the middle of the body for an arm or a leg, below 0 towards it.
+    pub side: Ends = Ends {}
+    /// Round its own length: above 0 its front turns away from the middle of the body.
+    pub twist: Ends = Ends {}
+}
+
+pub const Bends.KNEE: Bends = Bends { bend: Ends { least: -2.4, most: 0.05 } }
+pub const Bends.ELBOW: Bends = Bends { bend: Ends { most: 2.4 }, twist: Ends { least: -1.2, most: 1.2 } }
+pub const Bends.SHOULDER: Bends = Bends { bend: Ends { least: -0.9, most: 2.5 }, side: Ends { least: -0.6, most: 2.0 }, twist: Ends { least: -1.2, most: 1.5 } }
+pub const Bends.HIP: Bends = Bends { bend: Ends { least: -0.4, most: 2.0 }, side: Ends { least: -0.4, most: 0.8 }, twist: Ends { least: -0.5, most: 0.7 } }
+pub const Bends.NECK: Bends = Bends { bend: Ends { least: -0.7, most: 0.8 }, side: Ends { least: -0.6, most: 0.6 }, twist: Ends { least: -1.1, most: 1.1 } }
+pub const Bends.SPINE: Bends = Bends { bend: Ends { least: -0.25, most: 0.5 }, side: Ends { least: -0.3, most: 0.3 }, twist: Ends { least: -0.35, most: 0.35 } }
+pub const Bends.WRIST: Bends = Bends { bend: Ends { least: -0.9, most: 0.9 }, side: Ends { least: -0.4, most: 0.4 }, twist: Ends { least: -0.3, most: 0.3 } }
+pub const Bends.ANKLE: Bends = Bends { bend: Ends { least: -0.7, most: 0.4 }, side: Ends { least: -0.3, most: 0.3 }, twist: Ends { least: -0.2, most: 0.2 } }
+
+/// How a limb hangs on a body. The ways are those of the world, as the body above stands now.
+@derive(Copy, std.Show) pub struct Limb {
+    /// From the joint along the limb when it is straight, and where the front is.
+    pub along: geo.Vec3 = geo.Vec3 { x: 0.0, y: -1.0, z: 0.0 }
+    pub ahead: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+    /// How far the limb is turned away from there already.
+    pub turned: geo.Quat = geo.Quat.IDENTITY
+    /// Of a left limb the ways to the side and round itself are those of a mirror.
+    pub left: bool = false
+    /// Breaks when it must hold more than this, in newtons.
+    pub strong: f32 = std.f32.INFINITY
+}
+
+/// Hangs a limb on the body above it, with ends for each way: `space.limb(shin, thigh, knee, bump.Bends.KNEE)`. A limb that is past an end already may stay there.
+pub fn Space.limb(mut space: Space, one: Body, over: Body, at: geo.Place, bends: Bends, how: Limb = Limb {}) -> Link {
+    let along = how.along.normalized()
+    let right = along.cross(how.ahead).normalized()
+    if right == geo.Vec3.ZERO { return space.pin(one, over, at, strong: how.strong) }
+    let frame = geo.Quat.of_basis(geo.Basis { x: right, y: along, z: right.cross(along) })
+    let link = space.tie(.Limb, one, over, at, at, geo.Vec3.UP, Hold { strong: how.strong })
+    if link == Link.NONE { return link }
+    let joint = space.joints[link.index.to_u64()]
+    joint.seen = space.movers[joint.one.to_u64()].motion.turn.inverse().mul(how.turned).mul(frame).normalized()
+    joint.seat = space.movers[joint.other.to_u64()].motion.turn.inverse().mul(frame).normalized()
+    let ends = if how.left { Bends { bend: bends.bend, side: mirrored(bends.side), twist: mirrored(bends.twist) } } else { bends }
+    let now = joint.ways_of(space.movers[joint.one.to_u64()].motion.turn, space.movers[joint.other.to_u64()].motion.turn)
+    joint.bends = Bends { bend: wider(ends.bend, now[0].angle), side: wider(ends.side, now[1].angle), twist: wider(ends.twist, now[2].angle) }
+    space.joints[link.index.to_u64()] = joint
+    link
+}
+
+/// How far the limb is turned now to the front, to the side and round itself, in the ways of `Bends`; zero when the joint is gone. Of a left limb the side and the twist have the other sign.
+pub fn Space.bent(space: Space, link: Link) -> geo.Vec3 {
+    if !space.holds(link) || space.joints[link.index.to_u64()].tie != .Limb { return geo.Vec3.ZERO }
+    let joint = space.joints[link.index.to_u64()]
+    let now = joint.ways_of(space.movers[joint.one.to_u64()].motion.turn, space.movers[joint.other.to_u64()].motion.turn)
+    geo.vec3(now[0].angle, now[1].angle, now[2].angle)
+}
+
+fn mirrored(ends: Ends) -> Ends { Ends { least: -ends.most, most: -ends.least } }
+fn wider(ends: Ends, now: f32) -> Ends { if std.f32.abs(now) < 0.02 { ends } else { Ends { least: less(ends.least, now), most: more(ends.most, now) } } }
+
+/// An angle of a limb, and how a spin of the limb changes it.
+@derive(Copy) struct Veer { angle: f32 = 0.0, way: geo.Vec3 = geo.Vec3.ZERO }
+
+/// The whole turn is first a turn round the limb and then a swing the short way. The two parts of the swing are the first ways, the turn round the limb the third.
+fn Joint.ways_of(joint: Joint, one: geo.Quat, other: geo.Quat) -> [Veer; 3] {
+    let seat = other.mul(joint.seat)
+    let by = seat.inverse().mul(one).mul(joint.seen)
+    let size = std.f32.sqrt(by.y * by.y + by.w * by.w)
+    let round = if size > 0.0001 { geo.Quat { x: 0.0, y: by.y / size, z: 0.0, w: by.w / size } } else { geo.Quat.IDENTITY }
+    let swing = by.mul(round.inverse())
+    let sine = std.f32.sqrt(swing.x * swing.x + swing.z * swing.z)
+    let half = turn_angle(sine, swing.w)
+    let far = geo.vec3(swing.x, 0.0, swing.z).scale(if sine > 0.0001 { 2.0 * half / sine } else { 2.0 })
+    let bow = if half > 0.03 { (1.0 - half * swing.w / sine) / (4.0 * half * half) } else { 1.0f32 / 12.0 }
+    let along = swing.apply(geo.Vec3.UP)
+    let twist = along.add(geo.Vec3.UP).over(more(1.0 + along.y, 0.1))
+    let ahead = swing_way(geo.Vec3.RIGHT, far, bow, along, twist)
+    let right = swing_way(geo.Vec3.BACK, far, bow, along, twist)
+    [Veer { angle: far.x, way: seat.apply(ahead) }, Veer { angle: -far.z, way: seat.apply(right).neg() }, Veer { angle: 2.0 * turn_angle(round.y, round.w), way: seat.apply(twist) }]
+}
+
+/// How a spin changes one part of a swing, without what only turns the limb round itself.
+fn swing_way(part: geo.Vec3, far: geo.Vec3, bow: f32, along: geo.Vec3, twist: geo.Vec3) -> geo.Vec3 {
+    let bent = far.cross(part)
+    let way = part.add(bent.scale(0.5)).add(far.cross(bent).scale(bow))
+    way.sub(twist.scale(way.dot(along)))
+}
+
+fn Joint.start_limb(joint: Joint, mut pair: Pair) {
+    if joint.twist == geo.Vec3.ZERO && joint.stop == 0.0 { return }
+    let ways = joint.ways_of(pair.one.turn, pair.other.turn)
+    pair.twist(ways[0].way.scale(joint.twist.x).add(ways[1].way.scale(joint.twist.y)).add(ways[2].way.scale(joint.twist.z)).add(far_way(ways).way.scale(joint.stop)))
+}
+
+fn Joint.solve_limb(mut joint: Joint, mut pair: Pair, h: f32, rate: f32, share: f32, yields: f32) {
+    let ways = joint.ways_of(pair.one.turn, pair.other.turn)
+    joint.twist.x = ways[0].solve(mut pair, joint.bends.bend, joint.twist.x, h, rate, share, yields)
+    joint.twist.y = ways[1].solve(mut pair, joint.bends.side, joint.twist.y, h, rate, share, yields)
+    joint.stop = far_way(ways).solve(mut pair, Ends { least: -1.0, most: joint.bends.farthest() }, joint.stop, h, rate, share, yields)
+    joint.twist.z = ways[2].solve(mut pair, joint.bends.twist, joint.twist.z, h, rate, share, yields)
+}
+
+/// To the front and to the side together, the short way: without an end of this a limb gets to where a turn round itself has no meaning.
+fn far_way(ways: [Veer; 3]) -> Veer {
+    let far = std.f32.sqrt(ways[0].angle * ways[0].angle + ways[1].angle * ways[1].angle)
+    if far < 0.01 { return Veer { angle: far } }
+    Veer { angle: far, way: ways[0].way.scale(ways[0].angle / far).add(ways[1].way.scale(ways[1].angle / far)) }
+}
+
+fn Bends.farthest(bends: Bends) -> f32 { more(more(-bends.bend.least, bends.bend.most), more(-bends.side.least, bends.side.most)) }
+
+/// Gives the push that keeps the angle between its ends. Two ends at the same place hold it from both sides.
+fn Veer.solve(veer: Veer, mut pair: Pair, ends: Ends, now: f32, h: f32, rate: f32, share: f32, yields: f32) -> f32 {
+    let weight = pair.twist_weight(veer.way)
+    let speed = pair.one.spin.sub(pair.other.spin).dot(veer.way)
+    let next = if ends.most - ends.least < 0.001 { now - weight * share * (speed + held_to(rate * (veer.angle - ends.least), BACK)) - yields * now } else {
+        let (below, above) = (veer.angle - ends.least, ends.most - veer.angle)
+        let side: f32 = if below < above { 1.0 } else { -1.0 }
+        let gap = less(below, above)
+        let old = more(now * side, 0.0)
+        let push = if gap > 0.0 { old - weight * (speed * side + gap / h) } else { old - weight * share * (speed * side + held_to(rate * gap, BACK)) - yields * old }
+        more(push, 0.0) * side
+    }
+    pair.twist(veer.way.scale(next - now))
+    next
+}
+
+fn held_to(number: f32, most: f32) -> f32 { more(less(number, most), -most) }
