@@ -2,7 +2,7 @@
 # Puts the commits of this checkout on `main`: takes the work of others, checks everything, and pushes only when all is good.
 # `sh tools/push.sh site` first puts the pages of the changed examples online, before the checks: see tools/site.sh.
 # It also builds the examples that the commits change, and some more when they touch what paints, and compares their pictures.
-# `sh tools/push.sh part` is for one of several agents at once: before it pushes it compiles, runs the tests of the changed packages, and compares the pictures of the changed examples.
+# `sh tools/push.sh part` is for one of several agents at once: before it pushes it compiles, asks the linter and the check of the documents about the changed files, runs the tests of the changed packages, and compares the pictures of the changed examples.
 # The CI and the lead check the rest for all. See "Several agents at once" in docs/engine.md.
 # A second whole push on this computer waits for the first one: side by side they take an hour in place of minutes.
 cd "$(dirname "$0")/.."
@@ -21,6 +21,9 @@ if [ "$1" = part ]; then
         git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
         blood check > "$log" 2>&1 || { tell; echo "Not pushed: it does not compile."; exit 1; }
         if [ -z "$tried" ]; then
+            { tools/bit api --check; tools/bit sizes; blood lint; } 2>&1 | grep -v ": advice" > "$log"
+            faults=$(changed | grep -Ff - "$log")
+            [ -z "$faults" ] || { echo "$faults"; echo "Not pushed: the linter or the check of the documents names a file that you changed."; exit 1; }
             tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\|servers\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
             if [ -n "$tested" ]; then
                 BLOOD_TEST_TIMEOUT_MS=240000 limited 900 blood test --release $tested > "$log" 2>&1

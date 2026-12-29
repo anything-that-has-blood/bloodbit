@@ -22,7 +22,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 **You do a part:**
 
 1. Test with `blood check` and with the tests that you wrote or changed. Look at two or three examples that the change touches.
-2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, runs the tests of the packages, examples and recipes that you changed, compares the pictures of the changed examples, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
+2. Run `sh tools/push.sh part` after each finished commit. It takes the work of the others, compiles, asks the linter and `tools/bit api --check` about the files that you changed, runs the tests of the packages, examples and recipes that you changed, compares the pictures of the changed examples, and pushes. It takes the place of `tools/push.sh`, `tools/check.sh`, the whole `blood test --release` and `tools/look.sh` for all examples.
    On 4 threads without a graphics card the tests of `bloodbit` take 58 s, those of `render` 38 s, those of `bit` 15 s, and all 104 pictures 8 minutes. What does not end in 15 minutes stands under "Still to try": give these words to the lead.
    A red test or picture that also fails without your commit belongs to somebody else: tell the lead, and push again after the repair.
 3. Report which tests, pictures and systems the change could alter that you did not try. In the issue, write that the whole check is still to come.
