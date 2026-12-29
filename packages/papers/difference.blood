@@ -1,0 +1,142 @@
+/// The difference between two papers as one short line, for a network: only what changed goes to the other side.
+namespace papers
+
+/// What `now` says in other words than `old`, both as places of roots. With `changed` the other side makes `now` out of `old`. `()` when nothing differs.
+/// Only tables are compared name by name. A list with one other value goes as a whole, so things that come and go belong in `papers.Rows` or a map.
+pub fn difference(old: Paper, old_at: u32, now: Paper, now_at: u32) -> str {
+    let text = std.bytes.Bytes.new()
+    if !differ(old, old_at, now, now_at, mut text) { return "()" }
+    text.to_str() ?? ""
+}
+
+/// The whole paper in the same form, for somebody who has nothing yet.
+pub fn Paper.line_of(me: Paper, at: u32) -> str {
+    let text = std.bytes.Bytes.new()
+    me.push_value(at, mut text)
+    text.to_str() ?? ""
+}
+
+/// Writes the difference and says whether there is one.
+fn differ(old: Paper, old_at: u32, now: Paper, now_at: u32, mut text: std.bytes.Bytes) -> bool {
+    let (before, after) = match (old.value(old_at), now.value(now_at)) {
+        (.Table(before), .Table(after)) => (before.clone(), after.clone()),
+        _ => { if alike(old, old_at, now, now_at) { return false }; now.push_value(now_at, mut text); return true }
+    }
+    let start = text.len()
+    text.push_str("(")
+    let first = text.len()
+    for i in 0..after.len() {
+        let (name, spot) = after[i]
+        let end = text.len()
+        if end > first { text.push_str(",") }
+        text.push_str(key(name))
+        text.push_str("=")
+        let changed = if spot_in(before, name, i) is .Some(was) { differ(old, was, now, spot, mut text) } else { now.push_value(spot, mut text); true }
+        if !changed { text.truncate(end) }
+    }
+    for i in 0..before.len() {
+        if spot_in(after, before[i].0, i) is .Some(_) { continue }
+        if text.len() > first { text.push_str(",") }
+        text.push_str(key(before[i].0))
+    }
+    if text.len() == first { text.truncate(start); return false }
+    text.push_str(")")
+    true
+}
+
+/// The place under a name. It is mostly near the place where the other table has it.
+fn spot_in(entries: [(str, u32)], name: str, near: u64) -> Option<u32> {
+    if near < entries.len() && entries[near].0 == name { return .Some(entries[near].1) }
+    for one in entries { if one.0 == name { return .Some(one.1) } }
+    .None
+}
+
+fn alike(a: Paper, a_at: u32, b: Paper, b_at: u32) -> bool {
+    if a_at == NOWHERE || b_at == NOWHERE { return a_at == b_at }
+    match a.spots[a_at.to_u64()].what {
+        .List(x) => {
+            let y = if b.spots[b_at.to_u64()].what is .List(y) { y.clone() } else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !alike(a, x[i], b, y[i]) { return false } }
+            true
+        }
+        .Table(x) => {
+            let y = if b.spots[b_at.to_u64()].what is .Table(y) { y.clone() } else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if x[i].0 != y[i].0 || !alike(a, x[i].1, b, y[i].1) { return false } }
+            true
+        }
+        _ => {
+            if b.spots[b_at.to_u64()].what is .List(_) | .Table(_) { return false }
+            let (one, other) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+            a.push_value(a_at, mut one)
+            b.push_value(b_at, mut other)
+            one.view_of() == other.view_of()
+        }
+    }
+}
+
+fn Paper.push_value(me: Paper, at: u32, mut text: std.bytes.Bytes) {
+    match me.spots[at.to_u64()].what {
+        .Nothing => text.push_str("\"none\""),
+        .Whole(number) => text.push_str("$number"),
+        .Broken(number) => text.push_str("$number"),
+        .Small(number) => text.push_str(short(number)),
+        .Colour(colour) => text.push_str("$colour"),
+        .Truth(yes) => text.push_str("$yes"),
+        .Word(word) => text.push_str(quoted(word)),
+        .List(all) => {
+            text.push_str("[")
+            for i in 0..all.len() { if i > 0 { text.push_str(",") }; me.push_value(all[i], mut text) }
+            text.push_str("]")
+        }
+        .Table(all) => {
+            text.push_str("{")
+            for i in 0..all.len() { if i > 0 { text.push_str(",") }; text.push_str(key(all[i].0)); text.push_str("="); me.push_value(all[i].1, mut text) }
+            text.push_str("}")
+        }
+    }
+}
+
+/// The paper that a `difference` describes, and the place of its root. `.None` when the line is broken or belongs to another paper.
+pub fn Paper.changed(me: Paper, at: u32, line: str) -> Option<(Paper, u32)> {
+    let reader = Reader { text: std.bytes.of_str(line), paper: Paper { file: me.file.clone() } }
+    let root = reader.changed(me, at, 0) ?? return .None
+    if reader.at != reader.text.len() || reader.paper.faults.len() > 0 { return .None }
+    .Some((reader.paper, root))
+}
+
+fn Reader.changed(mut me: Reader, old: Paper, at: u32, deep: u32) -> Option<u32> {
+    if me.here() != '(' { return me.value(deep) }
+    if deep > DEEPEST { return .None }
+    let before = if old.value(at) is .Table(before) { before.clone() } else { return .None }
+    let changes: Vec<(str, u32)> = []
+    me.at += 1
+    while me.here() != ')' {
+        let name = me.name() ?? return .None
+        let spot = NOWHERE
+        if me.here() == '=' { me.at += 1; spot = me.changed(old, spot_in(before, name, changes.len()) ?? NOWHERE, deep + 1) ?? return .None }
+        changes.push((name, spot))
+        if me.here() == ',' { me.at += 1 } else if me.here() != ')' { return .None }
+    }
+    me.at += 1
+    let after: Vec<(str, u32)> = []
+    for i in 0..before.len() {
+        let spot = spot_in(changes, before[i].0, i) ?? me.paper.copied(old, before[i].1)
+        if spot != NOWHERE { after.push((before[i].0.clone(), spot)) }
+    }
+    for one in move changes { if one.1 != NOWHERE && spot_in(before, one.0, 0) is .None { after.push(move one) } }
+    .Some(me.paper.add(1, .Table(move after)))
+}
+
+/// Takes a value of another paper with all that is below it, in the form in which a reader finds it.
+fn Paper.copied(mut me: Paper, from_: Paper, at: u32) -> u32 {
+    let what: Value = match from_.spots[at.to_u64()].what {
+        .List(all) => { let places: Vec<u32> = []; for one in all { places.push(me.copied(from_, one)) }; .List(move places) }
+        .Table(all) => { let places: Vec<(str, u32)> = []; for one in all { places.push((one.0.clone(), me.copied(from_, one.1))) }; .Table(move places) }
+        .Small(number) => if number - number == 0.0 { .Broken(number.to_f64()) } else { .Word(short(number).replace("\"", "")) }
+        .Colour(colour) => .Whole(colour.to_i64())
+        other => other.clone(),
+    }
+    me.add(1, move what)
+}

@@ -1,0 +1,143 @@
+/// All rules of the beach, for the server and for a player who is alone. Nothing here knows a window.
+namespace cove
+
+const LAND: f32 = 17.0
+/// So far a lantern shines. What is farther away no player hears of.
+const SIGHT: f32 = 8.0
+const PACE: f32 = 4.2 / 60.0
+/// So near a hand takes a pearl, and a spade finds a chest.
+const NEAR: f32 = 0.9
+const DIG: u32 = 60
+const MOST_PEARLS: u64 = 30
+/// Where rocks stand, and how wide they are.
+const ROCKS: [(f32, f32, f32); 9] = [(-6.0, 3.0, 1.5), (5.5, 6.5, 1.1), (9.0, -4.0, 1.8), (-3.5, -9.0, 1.3), (-11.5, -3.0, 1.2), (1.5, 12.0, 1.4), (13.0, 5.0, 0.9), (4.0, -12.5, 1.0), (-9.5, 10.0, 1.1)]
+
+@derive(std.Show, papers.Kept) struct Sailor { at: geo.Vec2 = geo.Vec2.ZERO, carries: u32 = 0, digs: u32 = 0, here: bool = false }
+@derive(std.Show, papers.Kept) struct Chest { at: geo.Vec2 = geo.Vec2.ZERO, owner: u32 = 0, pearls: u32 = 0 }
+
+/// The whole truth. It stays on the server.
+@derive(papers.Kept) struct Cove { sailors: Vec<Sailor> = [], pearls: papers.Rows<geo.Vec2> = papers.Rows<geo.Vec2> {}, chests: papers.Rows<Chest> = papers.Rows<Chest> {}, next: u32 = 1, turn: u64 = 0, chance: geo.Chance = geo.Chance.new(43) }
+
+@derive(std.Show, papers.Kept) struct Other { at: geo.Vec2 = geo.Vec2.ZERO, digs: bool = false }
+
+/// What one player knows: what their lantern shows, their own chests, and how much everybody has buried, but not where.
+@derive(std.Show, papers.Kept) struct Sight { who: u32 = 0, at: geo.Vec2 = geo.Vec2.ZERO, carries: u32 = 0, digs: u32 = 0
+    others: papers.Rows<Other> = papers.Rows<Other> {}, pearls: papers.Rows<geo.Vec2> = papers.Rows<geo.Vec2> {}, chests: papers.Rows<Chest> = papers.Rows<Chest> {}
+    /// The five best: who, and how many pearls they have in the ground.
+    best: Vec<(u32, u32)> = [], here: u32 = 0 }
+
+/// Moves a figure or lets it dig. The server and the guess of the player both call it, so they agree.
+fn go(mut at: geo.Vec2, mut digs: u32, hand: peers.Hand) {
+    if hand.holds(0) { digs = std.num.min(digs + 1, DIG); return }
+    digs = 0
+    at = at.add(hand.way().scale(PACE))
+    if at.length() > LAND { at = at.normalized().scale(LAND) }
+    for rock in ROCKS {
+        let gap = at.sub(geo.vec2(rock.0, rock.1))
+        if gap.length() < rock.2 + 0.3 { at = geo.vec2(rock.0, rock.1).add((if gap.length() > 0.001 { gap.normalized() } else { geo.vec2(1.0, 0.0) }).scale(rock.2 + 0.3)) }
+    }
+}
+
+/// A place on the sand that is not in a rock.
+fn Cove.spot(mut me: Cove, most: f32) -> geo.Vec2 {
+    let at = geo.Vec2.ZERO
+    for _ in 0..20 {
+        let (angle, far) = (me.chance.single() * geo.TAU, std.f32.sqrt(me.chance.single()) * most)
+        at = geo.vec2(bloodbit.cos(angle) * far, bloodbit.sin(angle) * far)
+        let free = true
+        for rock in ROCKS { free = free && at.sub(geo.vec2(rock.0, rock.1)).length() > rock.2 + 0.5 }
+        if free { break }
+    }
+    at
+}
+
+/// The spade is deep enough: it finds the chest that is here, or buries what the sailor carries.
+fn Cove.dug(mut me: Cove, who: u32) {
+    let sailor = me.sailors[who.to_u64()]
+    let found = me.chests.all.find_index({ one => one.1.at.sub(sailor.at).length() < NEAR })
+    if found is .Some(i) {
+        if me.chests.all[i].1.owner == who && sailor.carries > 0 { me.chests.all[i].1.pearls += sailor.carries; me.sailors[who.to_u64()].carries = 0; return }
+        me.sailors[who.to_u64()].carries += me.chests.all[i].1.pearls
+        let _ = me.chests.all.remove(i) ?? return
+    } else if sailor.carries > 0 {
+        me.chests.all.push((me.next, Chest { at: sailor.at, owner: who, pearls: sailor.carries }))
+        me.next += 1
+        me.sailors[who.to_u64()].carries = 0
+    }
+}
+
+impl realm.World<Sight> for Cove {
+    fn come(mut me: Cove, who: u32, again: bool) {
+        while me.sailors.len() <= who.to_u64() { let at = me.spot(LAND * 0.75); me.sailors.push(Sailor { at }) }
+        me.sailors[who.to_u64()].here = true
+    }
+
+    fn leave(mut me: Cove, who: u32) { me.sailors[who.to_u64()].here = false; me.sailors[who.to_u64()].digs = 0 }
+
+    fn act(mut me: Cove, who: u32, hand: peers.Hand) {
+        let i = who.to_u64()
+        let before = me.sailors[i].digs
+        go(mut me.sailors[i].at, mut me.sailors[i].digs, hand)
+        if me.sailors[i].digs == DIG && before < DIG { me.dug(who) }
+        let at = me.sailors[i].at
+        if me.pearls.all.find_index({ one => one.1.sub(at).length() < NEAR }) is .Some(k) {
+            let _ = me.pearls.all.remove(k) ?? return
+            me.sailors[i].carries += 1
+        }
+    }
+
+    fn step(mut me: Cove) {
+        me.turn += 1
+        if me.pearls.all.len() >= MOST_PEARLS || me.turn > 60 && me.turn % 60 != 0 { return }
+        let at = me.spot(LAND - 1.0)
+        me.pearls.all.push((me.next, at))
+        me.next += 1
+    }
+
+    fn see(me: Cove, who: u32) -> Sight {
+        let own = me.sailors[who.to_u64()]
+        let sight = Sight { who, at: own.at, carries: own.carries, digs: own.digs }
+        for i in 0..me.sailors.len() {
+            if !me.sailors[i].here { continue }
+            sight.here += 1
+            if i != who.to_u64() && me.sailors[i].at.sub(own.at).length() < SIGHT { sight.others.all.push((i.to_u32(), Other { at: me.sailors[i].at, digs: me.sailors[i].digs > 0 })) }
+        }
+        for one in me.pearls.all { if one.1.sub(own.at).length() < SIGHT { sight.pearls.all.push(one) } }
+        for one in me.chests.all { if one.1.owner == who { sight.chests.all.push(one.clone()) } }
+        let sums: Vec<(u32, u32)> = []
+        for one in me.chests.all { if sums.find_index({ sum => sum.0 == one.1.owner }) is .Some(k) { sums[k].1 += one.1.pearls } else { sums.push((one.1.owner, one.1.pearls)) } }
+        sums.sort_by({ a, b => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) } })
+        sight.best = sums[0..std.num.min(sums.len(), 5)].to_vec()
+        sight
+    }
+
+    fn guess(mut view: Sight, hand: peers.Hand) { go(mut view.at, mut view.digs, hand) }
+
+    fn blend(mut view: Sight, old: Sight, new: Sight, part: f32) {
+        for one in mut view.others.all {
+            let was = old.others.all.find_index({ other => other.0 == one.0 }) ?? continue
+            let next = new.others.all.find_index({ other => other.0 == one.0 }) ?? continue
+            one.1.at = old.others.all[was].1.at.lerp(new.others.all[next].1.at, part)
+        }
+    }
+
+    /// Walks from place to place, goes for the pearls in its light, and buries five of them where nobody looks on.
+    fn think(me: Cove, who: u32) -> peers.Hand {
+        let own = me.sailors[who.to_u64()]
+        let watched = me.sailors.any({ one => one.here && one.at != own.at && one.at.sub(own.at).length() < SIGHT })
+        if own.digs > 0 && own.digs < DIG && own.carries > 0 || own.carries >= 5 && !watched { return peers.Hand { held: 1 } }
+        let part = (me.turn / 400 + who.to_u64() * 7) % 13
+        let angle = part.to_f32() * 2.4
+        let goal = geo.vec2(bloodbit.cos(angle), bloodbit.sin(angle)).scale(4.0 + part.to_f32() * 0.9)
+        let least = SIGHT
+        for one in me.pearls.all { let far = one.1.sub(own.at).length(); if far < least { least = far; goal = one.1 } }
+        let way = goal.sub(own.at)
+        for rock in ROCKS {
+            // Round a rock that stands in the way.
+            let gap = own.at.sub(geo.vec2(rock.0, rock.1))
+            if gap.length() < rock.2 + 0.5 && gap.dot(way) < 0.0 { way = geo.vec2(-gap.y, gap.x).scale(if gap.x * way.y - gap.y * way.x > 0.0 { 1.0 } else { -1.0 }) }
+        }
+        if way.length() < 0.2 { return peers.Hand {} }
+        peers.aimed(way.normalized().scale(0.8))
+    }
+}

@@ -2,7 +2,7 @@
 
 The optional package `peers` lets two to eight computers play one game. They send each other only what the players press. Each computer plays all of the game, guesses what the others do until it hears them,
 and plays the last turns again when it guessed wrong. So the own figure moves at once, however slow the network is. [`examples/puck`](../examples/puck/puck.blood) is air hockey for two with it.
-It is for fights, sport and small groups. All players have the whole state, so a player who changes their program can see secrets. Many players and worlds that stay need a server that decides, which is not here yet.
+It is for fights, sport and small groups. All players have the whole state, so a player who changes their program can see secrets. Many players, secrets and worlds that stay need [a server that decides](realm.md).
 
 ## The game
 

@@ -1,0 +1,178 @@
+/// The side that decides: it holds the world, hears the hands of the players and tells each one what they may see.
+namespace realm
+
+/// Nobody may do more than their hands of so many turns at once, however late they come.
+const MOST_CREDIT: u64 = 30
+/// A connection that says nothing for so many turns ends.
+const MOST_QUIET: u64 = 600
+/// Each so many turns the server looks whether hands wait longer than they must.
+const EACH_LOOK: u64 = 120
+
+/// A view that went to a player, to send only the difference to it.
+struct Sent { number: u64, paper: papers.Paper, at: u32 }
+
+/// One connection with the player who sits there.
+struct Link { wire: u64, who: u32
+    hands: Vec<peers.Hand> = []
+    /// The number of the last hand that counted, and how many more may count now.
+    heard: u64 = 0, credit: u64 = 0
+    /// The fewest hands that waited after a turn since the last look.
+    least: u64 = 0
+    quiet: u64 = 0
+    /// The last view that the player said to have. The differences are to this one.
+    has: u64 = 0, sent: Vec<Sent> = [], number: u64 = 0 }
+
+/// A world with its players.
+pub struct Realm<W, V> {
+    pub world: W
+    pub turn: u64 = 0
+    /// So many players there are at least: the computer plays the missing ones.
+    pub computers: u64 = 0
+    /// Who comes when so many are here is sent away.
+    pub most: u64 = 64
+    /// The key of each player who was ever here, at the place `who`. The computer has empty ones.
+    keys: Vec<str> = []
+    links: Vec<Link> = []
+    /// Players whom the computer plays now.
+    played: Vec<u32> = []
+    answers: Vec<(u64, str)> = []
+    closed: Vec<u64> = []
+}
+
+/// How many people are here now.
+pub fn Realm.count<W, V>(me: Realm<W, V>) -> u64 { me.links.len() }
+
+/// Takes a line that came over the connection `wire`, a number that the program with the connections gives. A wrong line changes nothing.
+pub fn Realm.hear<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>, wire: u64, line: str) {
+    let words = std.text.split_whitespace(line)
+    if words.len() < 3 || words[0] != HEAD { return }
+    let place = me.links.find_index({ link => link.wire == wire })
+    if words[1] == "hello" { if place is .None && words.len() == 3 { me.welcome(wire, words[2]) }; return }
+    let .Some(at) = place else { return }
+    if words[1] != "hands" || words.len() < 4 { return }
+    let has = std.num.parse_u64(words[2]) ?? return
+    let first = std.num.parse_u64(words[3]) ?? return
+    let hands = hands_in(words[4..words.len()]) ?? return
+    me.links[at].quiet = 0
+    if has > me.links[at].has && has <= me.links[at].number { me.links[at].has = has; me.links[at].sent.retain({ one => one.number >= has }) }
+    let known = me.links[at].heard + me.links[at].hands.len()
+    if first > known + 1 || first == 0 { return }
+    for i in 0..hands.len() { if first + i > known { me.links[at].hands.push(hands[i]) } }
+}
+
+/// A player with this key comes in. The same key gives the same `who`, also after a restart of the server.
+fn Realm.welcome<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>, wire: u64, key: str) {
+    let good = key.len() >= 16 && key.len() <= 64
+    for letter in std.bytes.of_str(key) { good = good && (letter >= '0' && letter <= '9' || letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter == '-') }
+    if !good { me.closed.push(wire); return }
+    let old = me.keys.find_index({ one => one == key })
+    if old is .Some(who) {
+        if me.links.find_index({ link => link.who.to_u64() == who }) is .Some(at) {
+            // The same player in a second window: the new one counts.
+            me.closed.push(me.links[at].wire)
+            me.links[at] = Link { wire, who: who.to_u32() }
+            return
+        }
+    }
+    if me.links.len() >= me.most { me.answers.push((wire, "$HEAD full")); me.closed.push(wire); return }
+    let who = old ?? { me.keys.push(key.clone()); me.keys.len() - 1 }
+    me.links.push(Link { wire, who: who.to_u32() })
+    World.come<W>(mut me.world, who.to_u32(), old is .Some(_))
+    me.fill()
+}
+
+/// The connection is gone.
+pub fn Realm.gone<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>, wire: u64) {
+    let at = me.links.find_index({ link => link.wire == wire }) ?? return
+    let who = me.links[at].who
+    let _ = me.links.remove(at) ?? return
+    World.leave<W>(mut me.world, who)
+}
+
+/// Gives the computer as many players as there must be.
+fn Realm.fill<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>) {
+    while me.played.len() > 0 && me.played.len() + me.links.len() > me.computers {
+        let who = me.played.pop() ?? break
+        World.leave<W>(mut me.world, who)
+    }
+    while me.played.len() + me.links.len() < me.computers {
+        let free: Option<u64> = .None
+        for i in 0..me.keys.len() { if me.keys[i] == "" && !me.played.contains(i.to_u32()) { free = .Some(i); break } }
+        let who = free ?? { me.keys.push(""); me.keys.len() - 1 }
+        me.played.push(who.to_u32())
+        World.come<W>(mut me.world, who.to_u32(), free is .Some(_))
+    }
+}
+
+/// One turn of 1/60 s.
+pub fn Realm.step<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>) {
+    me.fill()
+    for i in 0..me.links.len() {
+        let credit = std.num.min(me.links[i].credit + 1, MOST_CREDIT)
+        let count = std.num.min(credit, me.links[i].hands.len())
+        for k in 0..count { World.act<W>(mut me.world, me.links[i].who, me.links[i].hands[k]) }
+        let over = me.links[i].hands.len() - count
+        me.links[i].least = std.num.min(me.links[i].least, over)
+        // The clock of this player is faster, or they cheat: what waits all the time does not count.
+        let lost = if over > MOST_HANDS { over - MOST_HANDS } else if me.turn % EACH_LOOK == 0 { me.links[i].least } else { 0 }
+        if me.turn % EACH_LOOK == 0 { me.links[i].least = over - lost }
+        me.links[i].hands = me.links[i].hands[count + lost..me.links[i].hands.len()].to_vec()
+        me.links[i].heard += count + lost
+        me.links[i].credit = credit - count
+        me.links[i].quiet += 1
+    }
+    for i in 0..me.played.len() { let hand = World.think<W>(me.world, me.played[i]); World.act<W>(mut me.world, me.played[i], hand) }
+    World.step<W>(mut me.world)
+    me.turn += 1
+    let quiet: Vec<u64> = [link.wire for link in me.links if link.quiet > MOST_QUIET]
+    for wire in quiet { me.gone(wire); me.closed.push(wire) }
+}
+
+/// The lines for the players after this turn, each with its connection. Not each turn has one for everybody.
+pub fn Realm.tell<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>) -> Vec<(u64, str)> {
+    let lines = std.mem.take(mut me.answers)
+    for i in 0..me.links.len() {
+        if (me.turn + me.links[i].who.to_u64()) % EACH_VIEW != 0 { continue }
+        let paper = papers.Paper {}
+        let view = World.see<W>(me.world, me.links[i].who)
+        let at = papers.Kept.write<V>(view, mut paper)
+        me.links[i].number += 1
+        let (number, heard) = (me.links[i].number, me.links[i].heard)
+        let base = me.links[i].has
+        let known = me.links[i].sent.find_index({ one => one.number == base })
+        let text = if known is .Some(k) { papers.difference(me.links[i].sent[k].paper, me.links[i].sent[k].at, paper, at) } else { base = 0; paper.line_of(at) }
+        if me.links[i].sent.len() >= MOST_VIEWS { let _ = me.links[i].sent.remove(0) ?? continue }
+        me.links[i].sent.push(Sent { number, paper, at })
+        lines.push((me.links[i].wire, "$HEAD view $number $base ${me.turn} $heard $text"))
+    }
+    lines
+}
+
+/// The connections that the program outside must end now.
+pub fn Realm.ended<W, V>(mut me: Realm<W, V>) -> Vec<u64> { std.mem.take(mut me.closed) }
+
+/// The world with its players as text, for a file: `opened` goes on with it after a restart of the server. It has the keys of the players, so it stays on the server.
+pub fn Realm.text<W: papers.Kept, V>(me: Realm<W, V>) -> str {
+    let on = papers.Paper {}
+    let table = papers.begin(mut on)
+    let here: Vec<u32> = [link.who for link in me.links]
+    for who in me.played { here.push(who) }
+    papers.put<u64>(mut on, table, "turn", me.turn)
+    papers.put<Vec<str>>(mut on, table, "keys", me.keys)
+    papers.put<Vec<u32>>(mut on, table, "here", here)
+    papers.put<W>(mut on, table, "world", me.world)
+    on.print(table)
+}
+
+/// A new world, or the one of a `text`, which whoever was there has left. Mistakes in the text come back as lines, and the world is `first` then.
+pub fn opened<W: World<V> + papers.Kept, V: papers.Kept>(move first: W, text: str = "") -> (Realm<W, V>, Vec<str>) {
+    if text == "" { return (Realm { world: move first }, []) }
+    let paper = papers.read_paper("world", std.bytes.of_str(text))
+    let turn = papers.wanted<u64>(mut paper, 0, "turn")
+    let keys = papers.wanted<Vec<str>>(mut paper, 0, "keys")
+    let here = papers.wanted<Vec<u32>>(mut paper, 0, "here")
+    let world = papers.wanted<W>(mut paper, 0, "world")
+    if paper.faults.len() > 0 { return (Realm { world: move first }, paper.faults.clone()) }
+    for who in here { World.leave<W>(mut world, who) }
+    (Realm { world: move world, turn, keys }, [])
+}

@@ -59,7 +59,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, a screen reader in the browser ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)).
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
-- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a program or a page round the game ([messages.md](messages.md)).
+- **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state and tells each player only what they may see, still without the program that has the connections ([realm.md](realm.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
 - **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update; the Windows program with Wine on Linux ([platforms.md](platforms.md#windows-programs-with-wine)).
 - **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
@@ -340,12 +340,12 @@ Use the same room and camera for each comparison. Measure time on the card and m
 13. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional package `peers`) Built late, but nothing before it may make it impossible.
+14. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
     The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
     - Gives: the server holds the state and sends each player what they may see (many players, secrets, worlds that stay).
-    - First: a game that runs without a window as a server, and the difference between two states in few bytes.
-    - Platforms: all; a browser cannot open plain UDP, so it needs WebRTC or WebTransport. Nobody tried either here.
-    - Small step: `puck` with a server that has the only true state, tested on one computer with late and lost messages.
+    - There: the rules of the server, the difference between two states in few bytes, and `cove`, tested on one computer with late and lost messages ([realm.md](realm.md)).
+    - Next: the program with the connections, a world in a file, many players.
+    - Platforms: all; a browser cannot open plain UDP. [A WebSocket](realm.md#the-way-of-the-lines) carries the lines.
     - Until then a game can use the `http` package of Blood, for example for a list of best scores.
 
 ### Beyond

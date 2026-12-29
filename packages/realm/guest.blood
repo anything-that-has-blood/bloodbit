@@ -1,0 +1,150 @@
+/// The side of a player: it sends hands, shows the last view of the server, and guesses what the own figure does meanwhile.
+namespace realm
+
+/// So many turns the others are shown behind the last view, so that there is a next place to go to when a line is late.
+const BEHIND: f64 = 6.0
+/// After so many turns without a view the player waits.
+const MOST_SILENT: u64 = 40
+
+struct Seen<V> { number: u64, turn: u64, paper: papers.Paper, at: u32, view: V }
+
+/// A world as one player sees it. `now` is what the game draws.
+pub struct Guest<W, V> {
+    pub now: V
+    /// No server is here, so this computer plays the whole world, with the computer as the other players.
+    pub alone: bool = true
+    /// Nothing comes from the server.
+    pub waits: bool = false
+    /// The server has no place for one more.
+    pub full: bool = false
+    /// Why a view could not be read: the server and this game are of two versions.
+    pub fault: str = ""
+    /// How many turns of the own hand the server has not counted yet.
+    pub late: u64 = 0
+    own: Realm<W, V>
+    first: Realm<W, V>
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    views: Vec<Seen<V>> = []
+    /// What this player did since the last view, and the number of the first of these hands.
+    hands: Vec<peers.Hand> = [], from_: u64 = 1
+    /// The turn of the server at which the others are shown.
+    shown: f64 = 0.0
+    silent: u64 = 0
+}
+
+/// What an agent sees of it: not the views and hands on their way.
+impl<W, V: std.Show> std.Show for Guest<W, V> {
+    fn show(me: Guest<W, V>, mut out: str) { out.push("Guest { now: ${me.now}, alone: ${me.alone}, waits: ${me.waits}, full: ${me.full}, fault: ${me.fault}, late: ${me.late} }") }
+}
+
+/// A player of a world. Until the program outside says that there is a server, the world is played here, with so many players of the computer.
+pub fn begin<W: World<V> + std.Clone, V: papers.Kept + std.Clone>(move world: W, computers: u64 = 0) -> Guest<W, V> {
+    let first: Realm<W, V> = Realm { world: move world, computers: computers + 1 }
+    let own = first.clone()
+    own.seat_alone()
+    Guest { now: World.see<W>(own.world, 0), own, first }
+}
+
+fn Realm.seat_alone<W: World<V>, V: papers.Kept>(mut me: Realm<W, V>) {
+    me.keys = ["alone"]
+    me.links = [Link { wire: 0, who: 0 }]
+    World.come<W>(mut me.world, 0, false)
+}
+
+/// Hears the server, plays as many turns of 1/60 s as the clock wants, and tells the server what this player does. Call it once in each `turn` of the game, and draw `now`.
+pub fn Guest.play<W: World<V> + std.Clone, V: papers.Kept + std.Clone>(mut me: Guest<W, V>, mut app: bloodbit.App, hand: peers.Hand) {
+    for line in app.messages() { me.hear(line) }
+    let steps = me.beat.steps(app.seconds)
+    for _ in 0..steps { me.step(hand) }
+    if steps == 0 { return }
+    me.show()
+    if !me.alone { app.post(me.tell()) }
+}
+
+/// One turn without an `app`, for tests. `show` brings `now` up to date.
+pub fn Guest.step<W: World<V>, V: papers.Kept>(mut me: Guest<W, V>, hand: peers.Hand) {
+    if me.alone {
+        me.own.links[0].hands.push(hand)
+        me.own.links[0].quiet = 0
+        me.own.step()
+        return
+    }
+    me.silent += 1
+    me.waits = me.silent > MOST_SILENT
+    if me.hands.len() < MOST_HANDS && !me.waits { me.hands.push(hand) }
+    if me.views.len() == 0 { return }
+    let gap = me.views[me.views.len() - 1].turn.to_f64() - BEHIND - me.shown
+    me.shown += if std.f64.abs(gap) > 30.0 { gap } else { 1.0 + gap * 0.05 }
+}
+
+/// Makes `now`: the last view, the others between two places, and the own figure where its hands will bring it.
+pub fn Guest.show<W: World<V>, V: papers.Kept + std.Clone>(mut me: Guest<W, V>) {
+    if me.alone { me.now = World.see<W>(me.own.world, 0); return }
+    if me.views.len() == 0 { return }
+    let last = me.views.len() - 1
+    let view = me.views[last].view.clone()
+    let next = me.views.find_index({ one => one.turn.to_f64() > me.shown }) ?? last
+    let before = if next > 0 { next - 1 } else { 0 }
+    let length = me.views[next].turn.to_f64() - me.views[before].turn.to_f64()
+    let part = if length > 0.0 { std.f64.min(std.f64.max((me.shown - me.views[before].turn.to_f64()) / length, 0.0), 1.0) } else { 1.0 }
+    World.blend<W>(mut view, me.views[before].view, me.views[next].view, part.to_f32())
+    for hand in me.hands { World.guess<W>(mut view, hand) }
+    me.now = move view
+    me.late = me.hands.len()
+}
+
+/// The line for the server: which view is here, and all hands that it has not counted yet, so that a lost line is no harm.
+pub fn Guest.tell<W, V>(me: Guest<W, V>) -> str {
+    let has = if me.views.len() > 0 { me.views[me.views.len() - 1].number } else { 0 }
+    "$HEAD hands $has ${me.from_} ${written(me.hands)}".trim()
+}
+
+/// Takes a line of the server, or of the program outside: `realm open` when a connection stands, and `realm alone` when there is no server any more.
+/// Everything else is not for the world.
+pub fn Guest.hear<W: World<V> + std.Clone, V: papers.Kept + std.Clone>(mut me: Guest<W, V>, line: str) {
+    let words = line.splitn(" ", 7)
+    if words.len() < 2 || words[0] != HEAD { return }
+    match words[1] {
+        "open" => me.renew(false)
+        "alone" => { me.renew(true); me.own = me.first.clone(); me.own.seat_alone(); me.show() }
+        "full" => me.full = true
+        "view" => if words.len() == 7 && !me.alone { me.look(words) }
+        _ => {}
+    }
+}
+
+fn Guest.renew<W, V>(mut me: Guest<W, V>, alone: bool) {
+    me.alone = alone
+    me.waits = false
+    me.full = false
+    me.fault = ""
+    me.late = 0
+    me.views.clear()
+    me.hands.clear()
+    me.from_ = 1
+    me.shown = 0.0
+    me.silent = 0
+}
+
+fn Guest.look<W: World<V>, V: papers.Kept>(mut me: Guest<W, V>, words: [str]) {
+    let number = std.num.parse_u64(words[2]) ?? return
+    let base = std.num.parse_u64(words[3]) ?? return
+    let turn = std.num.parse_u64(words[4]) ?? return
+    let heard = std.num.parse_u64(words[5]) ?? return
+    let count = me.views.len()
+    if count > 0 && number <= me.views[count - 1].number || heard + 1 < me.from_ || heard >= me.from_ + me.hands.len() { return }
+    let made = if base == 0 { papers.Paper { file: "view" }.changed(papers.NOWHERE, words[6]) } else {
+        let old = me.views.find_index({ one => one.number == base }) ?? return
+        me.views[old].paper.changed(me.views[old].at, words[6])
+    }
+    let .Some((paper, at)) = move made else { return }
+    let view = papers.Kept.read<V>(mut paper, at)
+    if paper.faults.len() > 0 { me.fault = paper.faults[0].clone(); return }
+    if count == 0 { me.shown = turn.to_f64() - BEHIND }
+    me.views.push(Seen { number, turn, paper, at, view })
+    if me.views.len() > MOST_VIEWS { let _ = me.views.remove(0) ?? return }
+    me.hands = me.hands[heard + 1 - me.from_..me.hands.len()].to_vec()
+    me.from_ = heard + 1
+    me.silent = 0
+    me.waits = false
+}

@@ -1,0 +1,115 @@
+namespace cove
+
+const KEYS: [str; 2] = ["the-key-of-ada-0001", "the-key-of-bob-0002"]
+
+/// A server and two whole games with lines between them that come late, twice, in another order or not at all.
+struct Shore { server: realm.Realm<Cove, Sight>, games: Vec<bloodbit.Trial<Beach>>, on_way: Vec<(u64, u64, bool, str)> = [], clock: u64 = 0, chance: geo.Chance, said: Vec<(u64, str)> = [] }
+
+fn Shore.run(mut me: Shore, turns: u64, hands: [Option<bloodbit.Key>]) needs { engine.Os } {
+    for turn in 0..turns {
+        me.clock += 1
+        let heard: Vec<Vec<window.Event>> = [[], []]
+        for one in std.mem.take(mut me.on_way) {
+            if one.0 > me.clock { me.on_way.push(one.clone()) } else if one.2 { me.server.hear(one.1, one.3) } else { heard[one.1].push(.Message(one.3.clone())) }
+        }
+        for i in 0..2u64 {
+            if hands[i] is .Some(key) { if turn == 0 || turn + 1 == turns { heard[i].push(.Key { key: key.number(), pressed: turn == 0, echo: false, held: window.Held {} }) } }
+            me.games[i].turn(heard[i])
+            for line in me.games[i].app.posted() { me.send(i, true, line) }
+        }
+        me.server.step()
+        for one in me.server.tell() { me.said.push(one.clone()); me.send(one.0, false, one.1) }
+    }
+}
+
+fn Shore.send(mut me: Shore, wire: u64, up: bool, line: str) {
+    let copies: u32 = if me.chance.single() < 0.1 { 2 } else { 1 }
+    for _ in 0..copies { if me.chance.single() > 0.25 { me.on_way.push((me.clock + 3 + me.chance.below(6).to_u64(), wire, up, line.clone())) } }
+}
+
+fn shore() -> Shore needs { engine.Os, std.sys.Env } {
+    let (server, _) = realm.opened(Cove {})
+    for i in 0..2u64 { server.hear(i, "realm hello ${KEYS[i]}") }
+    server.world.sailors[0].at = geo.vec2(-3.25, -5.5)
+    server.world.sailors[1].at = geo.vec2(8.0, 9.0)
+    let games: Vec<bloodbit.Trial<Beach>> = [bloodbit.trial<Beach>(), bloodbit.trial<Beach>()]
+    for one in mut games { one.turn([.Message("realm open")]) }
+    Shore { server: move server, games: move games, chance: geo.Chance.new(11) }
+}
+
+test "a player buries pearls, and no line to the other one says where" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let shore = shore()
+        shore.run(30, [.None, .None])
+        shore.server.world.sailors[0].carries = 3
+        shore.run(120, [.Some(bloodbit.Key.Space), .Some(bloodbit.Key.Right)])
+        shore.run(240, [.Some(bloodbit.Key.Up), .None])
+        let chest = shore.server.world.chests.all[0].1.clone()
+        assert chest.owner == 0 && chest.pearls >= 3
+        let place = "${chest.at.x},${chest.at.y}"
+        assert shore.said.any({ one => one.0 == 0 && one.1.contains("$place") })
+        for one in shore.said { if one.0 == 1 { assert !one.1.contains("${chest.at.x}") && !one.1.contains("chests=") } }
+        let (ada, bob) = (shore.games[0].game.guest.now.clone(), shore.games[1].game.guest.now.clone())
+        assert ada.chests.all.len() == 1 && ada.chests.all[0].1.at == chest.at && ada.who == 0
+        assert bob.chests.all.is_empty() && bob.best == [(0, chest.pearls)] && bob.here == 2 && bob.who == 1
+        assert shore.games[0].game.chests.all.len() == 1 && shore.games[1].game.chests.all.is_empty()
+        // Both figures stand where the server has them, although a quarter of the lines was lost.
+        shore.run(60, [.None, .None])
+        for i in 0..2u64 {
+            let (here, there) = (shore.games[i].game.guest.now.at, shore.server.world.sailors[i].at)
+            assert here == there
+        }
+        for line in shore.said { for key in KEYS { assert !line.1.contains(key) } }
+    }
+}
+
+test "the beach stays after a restart of the server, and who comes back finds the own chest" {
+    let (server, _) = realm.opened(Cove {})
+    server.hear(4, "realm hello ${KEYS[0]}")
+    server.hear(5, "realm hello ${KEYS[1]}")
+    server.world.sailors[0].carries = 4
+    for turn in 0..200u64 { server.hear(4, "realm hands 0 ${turn + 1} 0,0,1"); server.step() }
+    let (again, faults) = realm.opened(Cove {}, server.text())
+    assert faults.is_empty() && again.world.chests.all.len() == 1 && again.world.pearls.all.len() == server.world.pearls.all.len()
+    assert !again.world.sailors[0].here && !again.world.sailors[1].here
+    again.hear(1, "realm hello ${KEYS[0]}")
+    let sight = realm.World.see<Cove>(again.world, 0)
+    assert sight.chests.all.len() == 1 && sight.chests.all[0].1.pearls == 4 && sight.here == 1
+    for _ in 0..500 { server.step(); again.step() }
+    assert again.world.pearls.all.len() == server.world.pearls.all.len() && again.world.pearls.all[again.world.pearls.all.len() - 1].1 == server.world.pearls.all[server.world.pearls.all.len() - 1].1
+}
+
+fn Cove.buried(me: Cove, who: u32) -> u32 { let sum: u32 = 0; for one in me.chests.all { if one.1.owner == who { sum += one.1.pearls } }; sum }
+
+fn dig(mut cove: Cove, who: u32) {
+    realm.World.act<Cove>(mut cove, who, peers.Hand {})
+    for _ in 0..DIG { realm.World.act<Cove>(mut cove, who, peers.Hand { held: 1 }) }
+}
+
+test "a spade finds the chest of another one, and a second spade on the own chest adds to it" {
+    let cove = Cove {}
+    realm.World.come<Cove>(mut cove, 0, false)
+    realm.World.come<Cove>(mut cove, 1, false)
+    cove.sailors[0].carries = 2
+    dig(mut cove, 0)
+    cove.sailors[0].carries = 3
+    dig(mut cove, 0)
+    assert cove.chests.all.len() == 1 && cove.buried(0) == 5 && cove.sailors[0].carries == 0
+    cove.sailors[1].at = cove.sailors[0].at
+    dig(mut cove, 1)
+    assert cove.chests.all.is_empty() && cove.sailors[1].carries == 5
+    dig(mut cove, 1)
+    assert cove.buried(1) == 5 && cove.buried(0) == 0
+}
+
+test "alone the computer gathers and buries, and nobody stands in a rock" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Beach>()
+        trial.wait(60.0)
+        let now = trial.game.guest.now
+        assert trial.game.guest.alone && now.here == 6 && now.best.len() >= 2
+        assert trial.app.posted().is_empty()
+        trial.hold(.Up, 6.0)
+        for rock in ROCKS { assert trial.game.guest.now.at.sub(geo.vec2(rock.0, rock.1)).length() >= rock.2 + 0.29 }
+    }
+}
