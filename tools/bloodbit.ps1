@@ -109,7 +109,6 @@ function Start-Script([string]$script, [string[]]$words) {
 function Start-Assets([string[]]$words) {
     $reader = "$tools\reader\build\bloodbit-read.exe"
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
-    if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
     $env:BLOODBIT_HOME = $root
     $env:BLOODBIT_READER = $reader
     $env:BLOODBIT_GETTER = "$root\tools\reader.sh"
