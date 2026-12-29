@@ -44,7 +44,7 @@ The limbs find each other by their names, so one set serves each model with the 
 
 ## A limit that holds
 
-`app.limit(memory, card)` counts models, their pictures and clips, and sounds, with what is on its way. When a new thing needs room:
+`app.limit(memory, card)` counts models, their pictures and clips, and sounds, with what is on its way, and what the game puts under it with `app.weighs`, such as [a city in parts](quarters.md). When a new thing needs room:
 
 1. What nobody showed for the longest time goes. It comes back by itself when a node shows it again.
 2. When all is in use, pictures get half the size, far and large ones first. They grow again when there is room.

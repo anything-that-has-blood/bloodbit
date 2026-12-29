@@ -171,6 +171,8 @@ me.walls.clear(mut me.space)                                         // before `
 
 `town.near(at, reach)` and `town.things_near(at, reach)` give the numbers of what is there. In `borough` the key C makes a city of hundreds of houses this way, and the case `city` in `tools/bit borough.cases open` travels over it. The streets are always there as a whole.
 
+To see the whole city, also what is far away, give the town to [`quarters`](quarters.md): there blocks and districts far away are one mesh each, nothing jumps into the picture, and a limit for memory holds.
+
 ## The walk through all houses
 
     tools/bit borough survey                     # through all of it, with a map and a picture of each finding

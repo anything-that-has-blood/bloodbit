@@ -1,0 +1,533 @@
+/// A city that loads in parts. Far away it is some simple meshes with one picture each, near the player it is houses. What comes first follows from place and speed of the player, and while something is late the simple form stays: there is never a hole.
+namespace quarters
+
+/// So many parts are with the other threads at once.
+const MOST_ASKED: u64 = 10
+/// So many bytes go to the card in one frame at most, and one part always.
+const MOST_COME: u64 = 1500000
+/// An eye that is faster than this, in metres a second, was put somewhere else.
+const JUMP: f32 = 700.0
+/// What is this much farther than its reach goes when nobody needs the memory.
+const SPARE: f32 = 1.6
+/// A form stays until the eye is this much farther away than where it came.
+const STAYS: f32 = 1.08
+/// Seconds that a part loses which is not in the picture.
+const UNSEEN: f32 = 1.5
+const AGAIN: f32 = 100.0
+/// What is needed in fewer seconds may cost the others something, when the memory is full.
+const URGENT: f32 = 0.8
+/// Seconds until something is asked for again after the memory had no room, and the same for what is needed soon.
+const REFUSED: f32 = 1.0
+const REFUSED_SOON: f32 = 0.2
+/// A house is made in a moment, so nobody asks for it so many seconds before.
+const HOUSE_AHEAD: f32 = 3.0
+/// The pictures of far parts get at most so many times half as fine before the finer parts begin nearer.
+const MOST_LESS: u32 = 3
+
+/// A part that is in the scene, hidden or not.
+@derive(Copy) struct Held { node: bloodbit.Node, shape: bloodbit.Geometry, material: bloodbit.Material, picture: bloodbit.Texture = bloodbit.Texture.NONE, triangles: u64 = 0, memory: u64 = 0, card: u64 = 0, less: u32 = 0 }
+
+struct Asked<P> { part: u32, less: u32, away: bloodbit.Away<Making<P>> }
+
+/// Parts that take the place of others. `top` is the part that holds all of them.
+struct Swap { top: u32, old: Vec<u32>, new: Vec<u32>, share: f32 = 0.0, looks: Vec<(u32, bloodbit.Material)> = [] }
+
+/// `homes: quarters.Quarters<layout.Town>` in the game. Make it in `start` with `Quarters.new`, name it in `Game.parts`, and call `quarters.Making` in `Game.job`.
+pub struct Quarters<P> {
+    pub plots: P
+    form: Form
+    lots: Vec<Lot> = []
+    blocks: Vec<Block> = []
+    held: Vec<Option<Held>> = []
+    /// The parts that are in the picture as they are, and those that are there as their children.
+    shown: Vec<bool> = []
+    open: Vec<bool> = []
+    /// In how many seconds each part is needed. Infinite when nobody needs it.
+    needs: Vec<f32> = []
+    /// Since when a part was needed for the picture and not there, in the time of the game.
+    waits: Vec<Option<f32>> = []
+    swaps: Vec<Swap> = []
+    asked: Vec<Asked<P>> = []
+    look: bloodbit.Material
+    fading: bloodbit.Material
+    eye: Option<geo.Place> = Option.None
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    /// Below 1 the limit of memory lets the finer parts begin nearer.
+    pub strain: f32 = 1.0
+    /// The pictures of far parts are made so many times half as fine, because the limit wants it.
+    pub less: u32 = 0
+    /// The first view was there once.
+    whole: bool = false
+    bodies: std.Map<u32, Vec<bump.Body>> = std.Map.new()
+    pub log: Log = Log {}
+    changed: bool = true
+    /// Until this time nothing comes that is needed only later, because the memory is full.
+    full_until: f32 = 0.0
+    /// More is there than the limit allows: nothing new comes, only smaller pictures.
+    over: bool = false
+}
+
+/// What came, went, and came too late, for `tools/bit GAME report`.
+pub struct Log { pub came: Vec<u32> = [], pub went: Vec<u32> = [], pub late: Vec<Late> = [], pub refused: u32 = 0, pub hard: u32 = 0 }
+
+/// A place where the simple form stood in for a finer one.
+@derive(Copy, std.Show) pub struct Late { pub at: geo.Place, pub step: u32, pub seconds: f32 }
+
+/// So many seconds nobody notices.
+const NOTICED: f32 = 0.1
+const MOST_LATE: u64 = 64
+
+/// A world in parts: `quarters.Quarters.new(mut app, town)`. Call it in `Game.start`.
+pub fn Quarters.new<P: Plots>(mut app: bloodbit.App, move plots: P, form: Form = Form {}) -> Quarters<P> requires form.near > 0.0 && form.block > 0.0 && form.sharp > 0.0 {
+    let look = app.scene.material(form.look)
+    let text = faded(form.look.text())
+    let me = Quarters<P> { plots: move plots, form, look, fading: app.scene.shader_of(look, text) }
+    app.scene.shader_later(faded(me.far_look(bloodbit.Texture { index: 0, age: 0 }).text()))
+    me.grow()
+    me
+}
+
+fn Quarters.far_look<P>(me: Quarters<P>, picture: bloodbit.Texture) -> bloodbit.Standard { bloodbit.Standard { picture, ..me.form.look } }
+
+fn Quarters.grow<P: Plots>(mut me: Quarters<P>) {
+    me.lots = Plots.lots<P>(me.plots)
+    me.blocks = blocks_of(me.lots, me.form.block)
+    let count = me.blocks.len()
+    me.held = [Option.None for _ in 0..count]
+    me.shown = Vec.filled(count, false)
+    me.open = Vec.filled(count, false)
+    me.needs = Vec.filled(count, std.f32.INFINITY)
+    me.waits = Vec.filled(count, Option.None)
+    me.whole = false
+    let steps = (me.steps() + 1).to_u64()
+    while me.log.came.len() < steps { me.log.came.push(0); me.log.went.push(0) }
+}
+
+/// Another world in the place of this one, after somebody changed it. Houses that look the same and stand at the same place stay in the scene.
+pub fn Quarters.change<P: Plots>(mut me: Quarters<P>, mut app: bloodbit.App, move plots: P) {
+    let known: std.Map<str, Held> = std.Map.new()
+    for i in 0..me.lots.len() { if move std.mem.take(mut me.held[i]) is .Some(held) { let key = lot_key(me.lots[i]); if known.contains(key) { me.free(mut app.scene, held) } else { known.insert(key, held) } } }
+    for i in me.lots.len()..me.held.len() { if move std.mem.take(mut me.held[i]) is .Some(held) { me.free(mut app.scene, held) } }
+    for swap in me.swaps { for (_, look) in swap.looks { app.scene.free_material(look) } }
+    me.swaps = []
+    me.asked = []
+    me.plots = move plots
+    me.grow()
+    for i in 0..me.lots.len() { if move known.remove(lot_key(me.lots[i])) is .Some(held) { app.scene.set_material(held.node, held.material); app.scene.show(held.node, false); me.held[i] = .Some(move held) } }
+    for (_, held) in known.entries() { me.free(mut app.scene, held) }
+    me.changed = true
+}
+
+fn lot_key(lot: Lot) -> str { "${lot.print} ${lot.at} ${lot.turn} ${lot.low} ${lot.high}" }
+
+/// The highest step: 1 is a world of blocks, 2 one of districts.
+pub fn Quarters.steps<P>(me: Quarters<P>) -> u32 { if me.blocks.is_empty() { 0 } else { me.blocks[me.blocks.len() - 1].step } }
+
+fn Quarters.reach<P>(me: Quarters<P>, step: u32) -> f32 { me.form.reach(step) * me.strain }
+
+fn Quarters.ready<P>(me: Quarters<P>, part: u32) -> bool {
+    let at = part.to_u64()
+    me.held[at] is .Some(_) || !me.blocks[at].children.is_empty() && !me.blocks[at].children.any({ child => !me.ready(child) })
+}
+
+/// Whether an eye is near enough for the children of a part.
+fn Quarters.nears<P>(me: Quarters<P>, eye: geo.Place, part: u32) -> bool {
+    let at = part.to_u64()
+    if me.blocks[at].children.is_empty() { return false }
+    me.blocks[at].away(eye) < me.reach(me.blocks[at].step - 1) * (if me.open[at] { STAYS } else { 1.0 })
+}
+
+/// The parts that should stand for a part now: itself, or finer ones as far as they are there.
+fn Quarters.wish<P>(me: Quarters<P>, eye: geo.Place, part: u32, mut to: Vec<u32>) {
+    let at = part.to_u64()
+    let finer = me.nears(eye, part) || me.held[at] is .None
+    if finer && !me.blocks[at].children.is_empty() && !me.blocks[at].children.any({ child => !me.ready(child) }) { for child in me.blocks[at].children { me.wish(eye, child, mut to) }; return }
+    to.push(part)
+}
+
+/// Compares what is in the picture with what should be there.
+fn Quarters.settle<P>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place, part: u32) {
+    let at = part.to_u64()
+    if me.swaps.any({ swap => swap.top == part }) { return }
+    if me.open[at] {
+        if me.nears(eye, part) || me.held[at] is .None { for child in me.blocks[at].children.clone() { me.settle(mut app, eye, child) }; return }
+        let old: Vec<u32> = []
+        if me.leaves(part, mut old) { me.swap(mut app, part, old, [part]) }
+        return
+    }
+    let new: Vec<u32> = []
+    me.wish(eye, part, mut new)
+    if new.any({ one => me.held[one.to_u64()] is .None }) || me.shown[at] && new.len() == 1 && new[0] == part { return }
+    me.swap(mut app, part, if me.shown[at] { [part] } else { [] }, new)
+}
+
+/// The parts below one that are in the picture. False while some of them change.
+fn Quarters.leaves<P>(me: Quarters<P>, part: u32, mut to: Vec<u32>) -> bool {
+    if me.swaps.any({ swap => swap.top == part }) { return false }
+    if me.shown[part.to_u64()] { to.push(part); return true }
+    for child in me.blocks[part.to_u64()].children { if !me.leaves(child, mut to) { return false } }
+    true
+}
+
+/// Sets which parts are there as they are. It gives true when one of `new` lies in this part.
+fn Quarters.mark<P>(mut me: Quarters<P>, part: u32, new: Vec<u32>) {
+    let at = part.to_u64()
+    me.shown[at] = new.contains(part)
+    me.open[at] = !me.shown[at] && new.len() > 0
+    for child in me.blocks[at].children.clone() { me.mark(child, if me.shown[at] { [] } else { new.clone() }) }
+}
+
+fn Quarters.swap<P>(mut me: Quarters<P>, mut app: bloodbit.App, top: u32, old: Vec<u32>, new: Vec<u32>) {
+    me.mark(top, new.clone())
+    for part in new { app.scene.show((me.held[part.to_u64()] ?? continue).node, true) }
+    if old.is_empty() || me.form.fade <= 0.0 { for part in old { app.scene.show((me.held[part.to_u64()] ?? continue).node, false) }; return }
+    let swap = Swap { top, old: old.clone(), new: new.clone() }
+    for part in old { me.fade(mut app.scene, part, mut swap) }
+    for part in new { me.fade(mut app.scene, part, mut swap) }
+    me.swaps.push(move swap)
+}
+
+fn Quarters.fade<P>(me: Quarters<P>, mut scene: bloodbit.Scene, part: u32, mut swap: Swap) {
+    let held = me.held[part.to_u64()] ?? return
+    if held.picture == bloodbit.Texture.NONE { scene.set_material(held.node, me.fading); return }
+    let look = scene.shader_of(held.material, faded(me.far_look(held.picture).text()))
+    swap.looks.push((part, look))
+    scene.set_material(held.node, look)
+}
+
+fn Quarters.change_softly<P>(mut me: Quarters<P>, mut app: bloodbit.App) {
+    if me.swaps.is_empty() { return }
+    let going: Vec<Swap> = []
+    for swap in move std.mem.take(mut me.swaps) {
+        swap.share += app.seconds / me.form.fade
+        let over = swap.share >= 1.0
+        for (parts, share, other) in [(swap.old.clone(), 1.0 - swap.share, 1.0f32), (swap.new.clone(), swap.share, 0.0)] { for part in parts {
+            let held = me.held[part.to_u64()] ?? continue
+            if over { app.scene.set_material(held.node, held.material); if other > 0.5 { app.scene.show(held.node, false) } } else { app.scene.give_node(held.node, geo.vec4(share, other, 0.0, 0.0)) }
+        } }
+        if over { for (_, look) in swap.looks { app.scene.free_material(look) } } else { going.push(move swap) }
+    }
+    me.swaps = move going
+}
+
+fn eye_of(app: bloodbit.App) -> geo.Place { if app.scene.alive(app.scene.eye) { app.scene.world_position(app.scene.eye) } else { geo.Place.ZERO } }
+
+/// How fast the eye goes, without the moments in which a game puts it elsewhere.
+fn Quarters.follow<P>(mut me: Quarters<P>, eye: geo.Place, seconds: f32) {
+    if me.eye is .Some(old) && seconds > 0.0 {
+        let fresh = eye.sub(old).over(seconds)
+        me.speed = if fresh.length() > JUMP { geo.Vec3.ZERO } else { me.speed.lerp(fresh, std.f32.min(seconds * 6.0, 1.0)) }
+    }
+    me.eye = .Some(eye)
+}
+
+/// In how many seconds each part is needed.
+fn Quarters.look_ahead<P>(mut me: Quarters<P>, eye: geo.Place) {
+    for i in 0..me.needs.len() { me.needs[i] = std.f32.INFINITY }
+    for k in 0..me.blocks.len() {
+        let i = me.blocks.len() - 1 - k
+        if me.blocks[i].parent is .None { me.needs[i] = 0.0 }
+        if me.blocks[i].children.is_empty() { break }
+        if me.needs[i] == std.f32.INFINITY { continue }
+        let soon = if me.nears(eye, i.to_u32()) { Option.Some(0.0f32) } else { me.blocks[i].soon(eye, me.speed, me.reach(me.blocks[i].step - 1), if me.blocks[i].step == 1 { std.f32.min(me.form.ahead, HOUSE_AHEAD) } else { me.form.ahead }) }
+        let seconds = soon ?? continue
+        for child in me.blocks[i].children { me.needs[child.to_u64()] = seconds }
+    }
+}
+
+/// The order in which parts come: soonest first, then what is in the picture, then the nearest. Coarser parts go before the finer ones of the same time.
+fn Quarters.rank<P>(me: Quarters<P>, part: u64, eye: geo.Place, way: geo.Vec3) -> f32 {
+    let one = me.blocks[part]
+    let away = one.away(eye)
+    let middle = geo.place((one.low.x + one.high.x) * 0.5, (one.low.y + one.high.y) * 0.5, (one.low.z + one.high.z) * 0.5).sub(eye)
+    let wide = one.high.sub(one.low).length() * 0.5
+    let seen = middle.length() < wide * 1.5 || middle.dot(way) > middle.length() * 0.5 - wide
+    me.needs[part] + (if seen { 0.0 } else { UNSEEN }) + away / 400.0 - one.step.to_f32() * 0.4
+}
+
+/// Whether a part that is not there yet must wait: at the beginning for what is needed at once, and later for room.
+fn Quarters.waits<P>(me: Quarters<P>, time: f32, part: u64) -> bool {
+    let soon = me.needs[part] < URGENT
+    if !me.whole { return !soon }
+    me.over || time < me.full_until - (if soon { REFUSED - REFUSED_SOON } else { 0.0 })
+}
+
+fn Quarters.ask<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place) {
+    let way = if app.scene.alive(app.scene.eye) { app.scene.world(app.scene.eye).basis.apply(geo.Vec3.FORWARD) } else { geo.Vec3.FORWARD }
+    let list: Vec<(f32, u32)> = []
+    for i in 0..me.blocks.len() {
+        if me.needs[i] == std.f32.INFINITY || me.asked.any({ one => one.part.to_u64() == i }) { continue }
+        if me.held[i] is .None && me.waits(app.time, i) { continue }
+        // A picture that is too large for the limit is made again first, and a finer one when nothing else is needed.
+        let again = if me.held[i] is .Some(held) { if held.less == me.less || held.picture == bloodbit.Texture.NONE { continue }; if held.less < me.less { -AGAIN } else { AGAIN } } else { 0.0 }
+        list.push((me.rank(i, eye, way) + again, i.to_u32()))
+    }
+    list.sort_by({ (a: (f32, u32), b: (f32, u32)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.1 < b.1 { .Less } else { .Greater } })
+    for (_, part) in list {
+        if me.whole && me.asked.len() >= MOST_ASKED { break }
+        let one = me.blocks[part.to_u64()]
+        let lots = [me.lots[number.to_u64()] for number in one.lots]
+        let making = Making { plots: Plots.some<P>(me.plots, one.lots), lots, foot: one.foot(), step: one.step, fine: if one.step == 0 { 1.0 } else { me.form.fine(one.step) / (1u32 << me.less).to_f32() } }
+        me.asked.push(Asked { part, less: me.less, away: app.beside(move making, now: !me.whole, name: if one.step == 0 { "a house" } else { "far houses" }) })
+    }
+}
+
+/// Work of another thread: a house, or many of them in their far form. The game names it in `Game.job`: `let _ = bloodbit.work_on<quarters.Making<layout.Town>>(box)`.
+pub struct Making<P> { plots: P, lots: Vec<Lot>, foot: geo.Place, step: u32, fine: f32, next: u32 = 0, oven: Oven = Oven { fine: 1.0, step: 1 }, made: Baked = Baked {} }
+
+impl<P: Plots> bloodbit.Job for Making<P> {
+    fn work(mut me: Making<P>) {
+        if me.step == 0 { me.made.mesh = Plots.shape<P>(me.plots, 0); me.made.mesh.squeeze(); me.next = 2; return }
+        if me.next == 0 { me.oven = Oven { fine: me.fine, step: me.step } }
+        if me.next.to_u64() < me.lots.len() { me.oven.put(me.plots, me.next, me.lots[me.next.to_u64()]); me.next += 1; return }
+        me.made = std.mem.replace(mut me.oven, Oven { fine: 1.0, step: 1 }).bake(me.foot)
+        me.next += 1
+    }
+    fn more(me: Making<P>) -> bool { me.next.to_u64() <= me.lots.len() }
+}
+
+/// Takes the parts that are ready into the scene. What nobody needs any more goes at once.
+fn Quarters.take<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quarters<P>, mut app: bloodbit.App) {
+    let left: Vec<Asked<P>> = []
+    let taken: u64 = 0
+    for one in move std.mem.take(mut me.asked) {
+        if me.whole && taken >= MOST_COME { left.push(move one); continue }
+        let (making, _) = app.back(one.away) ?? { left.push(move one); continue }
+        let Making { made, .. } = move making
+        let part = one.part.to_u64()
+        if me.needs[part] == std.f32.INFINITY { continue }
+        let more = made.weight()
+        taken += more.card
+        if me.held[part] is .Some(old) { if !me.changes(part) { me.replace(mut app.scene, part, old, move made, more, one.less) }; continue }
+        if me.blocks[part].parent is .Some(_) && !me.has_room(mut app, more, me.needs[part] + me.blocks[part].away(me.eye ?? geo.Place.ZERO) / 400.0) { if me.needs[part] < URGENT { me.log.refused += 1 }; me.full_until = app.time + REFUSED; continue }
+        me.place(mut app.scene, part, move made, more, one.less)
+    }
+    me.asked = move left
+}
+
+fn Baked.weight(me: Baked) -> bloodbit.Weight {
+    let corners = (me.mesh.numbers.len() + me.mesh.indices.len()) * 4
+    let picture: u64 = if me.picture is .Some(pixels) { pixels.width.to_u64() * pixels.height.to_u64() * 4 / 3 } else { 0 }
+    bloodbit.Weight { memory: corners + me.mesh.indices.len() * 4, card: corners + picture }
+}
+
+fn Quarters.place<P>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, move made: Baked, weight: bloodbit.Weight, less: u32) {
+    let triangles = made.mesh.indices.len() / 3
+    let picture = bloodbit.Texture.NONE
+    let material = me.look
+    if move made.picture is .Some(pixels) { picture = scene.texture(move pixels); material = scene.material(me.far_look(picture)) }
+    let shape = scene.geometry(std.mem.replace(mut made.mesh, stage.Mesh {}))
+    let one = me.blocks[part]
+    let (at, turn) = if one.step == 0 { (me.lots[part].at, me.lots[part].turn) } else { (one.foot(), 0.0f32) }
+    let node = scene.mesh(shape, .{ at, turn: .{ y: turn }, material })
+    scene.name(node, if one.step == 0 { "house $part" } else { "part $part, ${step_name(one.step)}" })
+    scene.show(node, false)
+    me.held[part] = .Some(Held { node, shape, material, picture, triangles, memory: weight.memory, card: weight.card, less })
+    me.log.came[one.step.to_u64()] += 1
+    me.changed = true
+}
+
+/// The same part with a picture of another size.
+fn Quarters.replace<P>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64, old: Held, move made: Baked, weight: bloodbit.Weight, less: u32) {
+    let picture = scene.texture(move made.picture ?? return)
+    let fresh = Held { node: old.node, shape: scene.geometry(move made.mesh), material: scene.material(me.far_look(picture)), picture, triangles: old.triangles, memory: weight.memory, card: weight.card, less }
+    scene.set_geometry(old.node, fresh.shape)
+    scene.set_material(old.node, fresh.material)
+    scene.free_geometry(old.shape)
+    scene.free_material(old.material)
+    scene.free_texture(old.picture)
+    me.held[part] = .Some(fresh)
+    me.changed = true
+}
+
+fn Quarters.changes<P>(me: Quarters<P>, part: u64) -> bool { me.swaps.any({ swap => swap.old.contains(part.to_u32()) || swap.new.contains(part.to_u32()) }) }
+
+fn Quarters.free<P>(me: Quarters<P>, mut scene: bloodbit.Scene, held: Held) {
+    scene.remove(held.node)
+    scene.free_geometry(held.shape)
+    if held.picture != bloodbit.Texture.NONE { scene.free_material(held.material); scene.free_texture(held.picture) }
+}
+
+/// A part that is not in the picture and that something else can stand for. A coarse part stays as long as finer ones of it are there: without it they could never give way again.
+fn Quarters.can_go<P>(me: Quarters<P>, part: u64) -> bool {
+    if me.held[part] is .None || me.shown[part] || me.blocks[part].parent is .None { return false }
+    if me.blocks[part].children.any({ child => me.held[child.to_u64()] is .Some(_) }) { return false }
+    !me.changes(part)
+}
+
+fn Quarters.let_go<P>(mut me: Quarters<P>, mut scene: bloodbit.Scene, part: u64) {
+    me.free(mut scene, me.held[part] ?? return)
+    me.held[part] = .None
+    me.log.went[me.blocks[part].step.to_u64()] += 1
+    me.changed = true
+}
+
+/// Makes room for a part: first what no model of the game needs, then the parts that are needed later than this one.
+fn Quarters.has_room<P>(mut me: Quarters<P>, mut app: bloodbit.App, more: bloodbit.Weight, needed: f32) -> bool {
+    while true {
+        me.tell(mut app)
+        if app.has_room(more) { return true }
+        let (last, worst): (Option<u64>, f32) = (.None, needed)
+        for i in 0..me.held.len() { if me.can_go(i) { let need = me.needs[i] + me.blocks[i].away(me.eye ?? geo.Place.ZERO) / 400.0; if need > worst { worst = need; last = .Some(i) } } }
+        me.let_go(mut app.scene, last ?? return false)
+    }
+    false
+}
+
+/// Keeps the memory: what is far behind goes, and with too small a limit the finer parts begin nearer.
+fn Quarters.clean<P>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place) {
+    for i in 0..me.held.len() {
+        if me.needs[i] < std.f32.INFINITY || !me.can_go(i) { continue }
+        let parent = (me.blocks[i].parent ?? continue).to_u64()
+        if me.blocks[parent].away(eye) > me.form.reach(me.blocks[i].step) * SPARE { me.let_go(mut app.scene, i) }
+    }
+    me.over = !me.has_room(mut app, bloodbit.Weight {}, 0.0)
+    let full = me.over || me.log.refused > me.log.hard
+    me.log.hard = me.log.refused
+    if full {
+        // What was asked for the last time must be there before more is taken away.
+        let waits = false
+        for i in 0..me.held.len() { if me.held[i] is .Some(held) && me.needs[i] < std.f32.INFINITY && held.picture != bloodbit.Texture.NONE && held.less < me.less { waits = true; break } }
+        if waits { return }
+        if me.less == MOST_LESS { me.strain = std.f32.max(me.strain - app.seconds * 0.5, 0.2) } else { me.less += 1 }
+        return
+    }
+    if me.strain == 1.0 && me.less == 0 { return }
+    let (now, limit, own) = (app.weight(), app.share_of_limit(1.0), 0u64)
+    for one in me.held { if one is .Some(held) { own += held.card } }
+    let free = limit.memory == 0 || now.memory < limit.memory * 3 / 4
+    if free && (limit.card == 0 || now.card < limit.card * 3 / 4) && me.strain < 1.0 { me.strain = std.f32.min(me.strain + app.seconds * 0.1, 1.0) }
+    if free && (limit.card == 0 || now.card + own * 4 < limit.card) && me.less > 0 && me.strain == 1.0 { me.less -= 1 }
+}
+
+/// Tells the engine what memory the parts have.
+fn Quarters.tell<P>(mut me: Quarters<P>, mut app: bloodbit.App) {
+    if !me.changed { return }
+    me.changed = false
+    let sum: Vec<(Vec<bloodbit.Geometry>, Vec<bloodbit.Texture>)> = [([], []), ([], [])]
+    for i in 0..me.held.len() { if me.held[i] is .Some(held) { let to: u64 = if me.blocks[i].step == 0 { 0 } else { 1 }; sum[to].0.push(held.shape); if held.picture != bloodbit.Texture.NONE { sum[to].1.push(held.picture) } } }
+    for (i, name) in [(0u64, "houses"), (1, "far houses")] { app.weighs(name, sum[i].0, sum[i].1) }
+}
+
+/// Remembers where the picture had to wait for a finer form.
+fn Quarters.watch<P>(mut me: Quarters<P>, eye: geo.Place, time: f32) {
+    for i in me.lots.len()..me.blocks.len() {
+        let late = me.whole && me.needs[i] < std.f32.INFINITY && me.nears(eye, i.to_u32()) && !me.open[i]
+        if late { if me.waits[i] is .None { me.waits[i] = .Some(time) }; continue }
+        let since = std.mem.replace(mut me.waits[i], Option.None) ?? continue
+        if time - since > NOTICED && me.log.late.len() < MOST_LATE { me.log.late.push(Late { at: me.blocks[i].foot(), step: me.blocks[i].step - 1, seconds: time - since }) }
+    }
+}
+
+impl<P: Plots + std.Clone + std.Portable + std.Storable> bloodbit.Part for Quarters<P> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "quarters", fits: "0.1", asks: "size, late" } }
+
+    fn after(mut me: Quarters<P>, mut app: bloodbit.App) {
+        let eye = eye_of(app)
+        me.follow(eye, app.seconds)
+        me.look_ahead(eye)
+        me.ask(mut app, eye)
+    }
+
+    fn worked(mut me: Quarters<P>, mut app: bloodbit.App) {
+        let eye = eye_of(app)
+        me.take(mut app)
+        me.change_softly(mut app)
+        for k in 0..me.blocks.len() { let i = me.blocks.len() - 1 - k; if me.blocks[i].parent is .Some(_) { break }; me.settle(mut app, eye, i.to_u32()) }
+        if !me.whole && me.asked.is_empty() { me.whole = true }
+        me.watch(eye, app.time)
+        me.clean(mut app, eye)
+        me.tell(mut app)
+    }
+
+    fn answer(mut me: Quarters<P>, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 { return .None }
+        match words[0] {
+            "size" => .Some(std.text.join(me.told(), "\n"))
+            "late" => .Some(if me.log.late.is_empty() { "nothing came too late" } else { std.text.join([one.told() for one in me.log.late], "\n") })
+            _ => .None
+        }
+    }
+
+    fn report(me: Quarters<P>, app: bloodbit.App) -> Vec<str> { me.told() }
+
+    fn promises(me: Quarters<P>, app: bloodbit.App, mut told: bloodbit.Promises) { told.holds("each house is in the picture once", !me.whole || me.once() == []) }
+}
+
+/// The houses that are not exactly once in the picture: there are none.
+fn Quarters.once<P>(me: Quarters<P>) -> Vec<u32> {
+    let count = Vec.filled(me.lots.len(), 0u32)
+    for i in 0..me.blocks.len() { if me.shown[i] && me.held[i] is .Some(_) { for lot in me.blocks[i].lots { count[lot.to_u64()] += 1 } } }
+    [i.to_u32() for i in 0..count.len() if count[i] != 1]
+}
+
+fn step_name(step: u32) -> str { match step { 0 => "houses", 1 => "blocks", 2 => "districts", _ => "parts of step $step" } }
+
+fn Late.told(me: Late) -> str { "${step_name(me.step)} at ${me.at.x.to_i32()} ${me.at.y.to_i32()} ${me.at.z.to_i32()} came ${std.f32.round(me.seconds * 10.0) / 10.0} s too late" }
+
+/// What is there, what came too late, and what has the memory.
+pub fn Quarters.told<P>(me: Quarters<P>) -> Vec<str> {
+    let lines: Vec<str> = []
+    let parts: Vec<str> = []
+    let (triangles, card) = (0u64, 0u64)
+    for step in 0..=me.steps() {
+        let (all, there, seen, room) = (0u32, 0u32, 0u32, 0u64)
+        for i in 0..me.blocks.len() {
+            if me.blocks[i].step != step { continue }
+            all += 1
+            let held = me.held[i] ?? continue
+            there += 1
+            room += held.card
+            if me.shown[i] { seen += 1; triangles += held.triangles }
+        }
+        card += room
+        parts.push("$seen of $all ${step_name(step)} ($there there, ${megabytes(room)}, ${me.log.came[step.to_u64()]} came, ${me.log.went[step.to_u64()]} went)")
+    }
+    lines.push("in parts   ${std.text.join(parts, ", ")}")
+    lines.push("           $triangles triangles, ${megabytes(card)} on the card, ${me.asked.len()} on their way${if me.less > 0 { ", the limit of memory makes their pictures ${1u32 << me.less} times less fine" } else { "" }}${if me.strain < 1.0 { ", the limit of memory lets them begin at ${std.f32.round(me.strain * 100.0).to_u32()} % of their distance" } else { "" }}")
+    if !me.log.late.is_empty() {
+        let worst = me.log.late.clone()
+        worst.sort_by({ (a: Late, b: Late) -> std.Ordering => if a.seconds > b.seconds { .Less } else if a.seconds < b.seconds { .Greater } else { .Equal } })
+        lines.push("too late   ${worst.len()} times a simple form stood in: ${std.text.join([one.told() for one in worst[0..std.num.min(worst.len(), 3)]], ", ")}")
+    }
+    lines
+}
+
+/// How many parts of a step are in the picture now: 0 are the houses, 1 the blocks, 2 the districts.
+pub fn Quarters.count<P>(me: Quarters<P>, step: u32) -> u32 { let sum: u32 = 0; for i in 0..me.blocks.len() { if me.blocks[i].step == step && me.shown[i] { sum += 1 } }; sum }
+
+/// Bytes of all parts on the card.
+pub fn Quarters.card<P>(me: Quarters<P>) -> u64 { let sum: u64 = 0; for one in me.held { if one is .Some(held) { sum += held.card } }; sum }
+
+fn megabytes(bytes: u64) -> str { "${std.f64.round(bytes.to_f64() / 104857.6) / 10.0} MB" }
+
+/// Keeps the walls round each of these places in a space, and takes them away behind. Call it in each turn, before the bodies move. Who is fast gets them for the next second of the way.
+/// The walls are always there before somebody comes to them: they do not wait for the picture.
+pub fn Quarters.carry<P: Plots>(mut me: Quarters<P>, mut space: bump.Space, places: [geo.Place], radius: f32 = 40.0) {
+    let ahead = radius + me.speed.length()
+    for number in [one for one in me.bodies.keys()] {
+        if number.to_u64() < me.lots.len() && places.any({ at => me.blocks[number.to_u64()].away(at) < ahead * 1.3 }) { continue }
+        for body in me.bodies.remove(number) ?? [] { space.remove(body) }
+    }
+    for at in places { for k in 0..me.blocks.len() { let i = me.blocks.len() - 1 - k; if me.blocks[i].parent is .Some(_) { break }; me.wall(mut space, i.to_u32(), at, ahead) } }
+}
+
+fn Quarters.wall<P: Plots>(mut me: Quarters<P>, mut space: bump.Space, part: u32, at: geo.Place, reach: f32) {
+    if me.blocks[part.to_u64()].away(at) >= reach { return }
+    if me.blocks[part.to_u64()].step == 0 { if !me.bodies.contains(part) { me.bodies.insert(part, Plots.walls<P>(me.plots, part, mut space)) }; return }
+    for child in me.blocks[part.to_u64()].children.clone() { me.wall(mut space, child, at, reach) }
+}
+
+/// Takes all walls away, before the world changes.
+pub fn Quarters.clear_walls<P>(mut me: Quarters<P>, mut space: bump.Space) { for number in [one for one in me.bodies.keys()] { for body in me.bodies.remove(number) ?? [] { space.remove(body) } } }
+
+/// Takes the city out of the scene.
+pub fn Quarters.leave<P>(move me: Quarters<P>, mut app: bloodbit.App) {
+    for held in me.held { if held is .Some(one) { me.free(mut app.scene, one) } }
+    for swap in me.swaps { for (_, look) in swap.looks { app.scene.free_material(look) } }
+    app.scene.free_material(me.look)
+    app.scene.free_material(me.fading)
+    for name in ["houses", "far houses"] { app.weighs(name, [], []) }
+}
+
+impl<P> std.Show for Quarters<P> { fn show(me: Quarters<P>, mut out: str) { out.push("a city of ${me.lots.len()} houses in ${me.blocks.len()} parts: ask `quarters size`") } }

@@ -10,6 +10,10 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A city that loads in parts**: with the new package `quarters` near houses are houses, and far ones are blocks and districts, each one mesh with one picture. The change is soft, the speed of the player decides what comes first, and there is never a hole.
+  **[suburb](../examples/suburb/suburb.blood)** rides through a thousand houses at 200 km/h, and [quarters.md](quarters.md) has all about it.
+- `app.limit` counts what a game keeps too: `app.weighs` puts shapes and pictures under it with a name, and `app.has_room` asks whether more fits. `Part.report` lets a package add lines to `tools/bit GAME report`.
+- `bloodbit.packed(width, height, bytes)` makes a picture of the game a quarter as large on the card, in a job. `town.shell(house)` is a house of `layout` from outside with its door shut.
 - **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` and `Tiles.follow` bring it into the picture, the bodies and the plants, also in a land that loads in parts ([land.md](land.md#ground-that-the-player-changes)).
   `plans.Way.Brush` is the brush at the pointer with a size and a strength, for a mouse, a gamepad and fingers, and the colours of `spread.Sight` follow the ground with `Sight.follow` ([plans.md](plans.md)).
 - **Ways over a large land**: `ways.Atlas` holds only the tiles near the walkers, and they are one map. `ways.Form.begin` makes a tile alone, on another thread ([ways.md](ways.md#a-large-land-in-tiles)).
