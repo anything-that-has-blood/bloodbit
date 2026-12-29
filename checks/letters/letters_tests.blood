@@ -1,0 +1,150 @@
+/// The whole way: a game, `curl`, and a server on this computer that ends with the test. Nobody tried them on Windows yet.
+namespace letters
+
+@derive(Copy, bloodbit.Content) struct Prices { @bloodbit.Content(low: "0", high: "99") hat: i32 = 3 }
+
+struct Shop { tally: tally.Tally = tally.Tally { version: "1.2.0", settings: ["prices"] }, prices: Prices = Prices {} }
+
+impl bloodbit.Game for Shop {
+    fn start(mut app: bloodbit.App) -> Shop { app.scene.box(1.0, 1.0, 1.0); Shop {} }
+    fn turn(mut me: Shop, mut app: bloodbit.App) { let _ = app.renew("prices", mut me.prices) }
+    fn parts(mut me: Shop, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tally, mut app) }
+}
+
+/// A port that was free a moment ago.
+fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.local_port(listener)?
+}
+
+/// Waits until somebody listens there.
+fn await_server(port: u16) -> bool needs { engine.Os, std.sys.Env, window.Sdl } {
+    let trial = bloodbit.trial<Reader>()
+    for _ in 0..100 {
+        trial.app.send_letter(bloodbit.Letter { name: "ready", to: "http://127.0.0.1:$port/healthz" })
+        trial.turn([])
+        trial.exchange_letters()
+        if trial.game.heard[trial.game.heard.len() - 1].starts_with("ready 200") { return true }
+        std.tasks.sleep(std.time.millis(20)) ?? ()
+    }
+    false
+}
+
+/// Servers that no game should trust. The path says what comes.
+layer Odd: bl.Web {
+    fn respond(req: bl.Req) -> bl.Resp {
+        match req.path {
+            "/huge" => bl.Resp.text(200, std.text.repeat("hat = 7\n", 100000))
+            "/moved" => bl.Resp.empty(302).with_header("location", "/good")
+            "/broken" => bl.Resp.bytes(200, [104, 255, 254, 10], "text/plain")
+            "/angry" => bl.Resp.text(500, "hat = 7\n")
+            "/good" => bl.Resp.text(200, "hat = 5\n")
+            _ => bl.Resp.text(200, req.body.clone())
+        }
+    }
+}
+
+const FOLDER: str = ".cache/test/hub"
+
+test "a player says yes: the entries are on the server once, and its settings are in the game" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Signals.Test, std.tasks.PoolTasks, window.Sdl, bl.Log.Off } {
+        std.sys.Fs.remove_tree(FOLDER) ?? {}
+        std.sys.Fs.make_dir_all("$FOLDER/settings")?
+        std.sys.Fs.write("$FOLDER/settings/prices.toml", std.bytes.of_str("hat = 1\n"))?
+        let port = free_port()?
+        scope {
+            let server = fork { provide { std.sys.Env.Empty } { let served: Option<()> = try hub.serve(hub.Plan { port, folder: FOLDER }); served.is_some() } }
+            let said = play(port)
+            std.sys.Signals.Test.inject(std.sys.Signal.Term)
+            assert std.tasks.Task.join_ok(move server) && said == "good"
+        }
+        let text = std.sys.Fs.read_text("$FOLDER/tally.txt")?
+        let entries = ledger.entries_in(text)
+        assert entries == [ledger.Entry { kind: "note", name: "round", number: 6.5 }, ledger.Entry { kind: "note", name: "round", number: 7.0 }]
+        assert text.contains(" 1.2.0 ")
+    }
+}
+
+fn play(port: u16) -> str needs { engine.Os, std.sys.Env, window.Sdl } {
+    if !await_server(port) { return "no server" }
+    let trial = bloodbit.trial<Shop>()
+    trial.game.tally.server = "http://127.0.0.1:$port"
+    trial.game.tally.note("round", 5.0)
+    trial.wait(6.0)
+    trial.exchange_letters()
+    if trial.game.prices.hat != 1 { return "the price is ${trial.game.prices.hat}" }
+    trial.game.tally.agree(.Yes)
+    trial.game.tally.note("round", 6.5)
+    trial.wait(61.0)
+    // The server gets the first letter twice, as after an answer that was lost.
+    trial.letters.push(trial.letters[0].clone())
+    trial.exchange_letters()
+    trial.game.tally.note("round", 7.0)
+    trial.wait(61.0)
+    trial.exchange_letters()
+    let kept = std.text.from_utf8(trial.app.saved_file("tally.txt") ?? []) ?? ""
+    if kept.contains("+ ") || !kept.ends_with("note round 5.0\nnote round 6.5\nnote round 7.0\n") { return kept }
+    "good"
+}
+
+/// A game that asks for texts and keeps what it hears.
+struct Reader { heard: Vec<str> = [] }
+
+impl bloodbit.Game for Reader {
+    fn start(mut app: bloodbit.App) -> Reader { app.scene.box(1.0, 1.0, 1.0); Reader {} }
+    fn turn(mut me: Reader, mut app: bloodbit.App) { for line in app.messages() { me.heard.push(line.clone()) } }
+}
+
+test "an answer that is too long, broken, an error or another address brings no text" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Signals.Test, std.tasks.PoolTasks, window.Sdl, bl.Log.Off, Odd } {
+        let port = free_port()?
+        scope {
+            let server = fork { provide { std.sys.Env.Empty } { let served: Option<()> = try bl.server.serve(port); served.is_some() } }
+            let said = ask_odd(port)
+            std.sys.Signals.Test.inject(std.sys.Signal.Term)
+            assert std.tasks.Task.join_ok(move server) && said == "good"
+        }
+    }
+}
+
+fn ask_odd(port: u16) -> str needs { engine.Os, std.sys.Env, window.Sdl } {
+    if !await_server(port) { return "no server" }
+    let trial = bloodbit.trial<Reader>()
+    for (path, words, answer) in [
+        ("/good", "", "/good 200\nhat = 5\n"), ("/huge", "", "/huge 000\n"), ("/broken", "", "/broken 000\n"), ("/moved", "", "/moved 302\n"), ("/angry", "", "/angry 500\n")
+        ("/echo?a=1&b=2", "these words", "/echo?a=1&b=2 200\n")
+    ] {
+        trial.app.send_letter(bloodbit.Letter { name: path.clone(), to: "http://127.0.0.1:$port$path", words: words.clone() })
+        trial.turn([])
+        trial.exchange_letters()
+        if trial.game.heard != [answer.clone()] { return "$path: ${trial.game.heard}" }
+        trial.game.heard.clear()
+    }
+    "good"
+}
+
+test "a server that is not there, one that never answers and an address that is none do not hold the game up" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks, window.Sdl } {
+        let trial = bloodbit.trial<Reader>()
+        let port = free_port()?
+        for to in ["http://127.0.0.1:$port/", "file:///etc/hostname", "--version", "http://127.0.0.1/a b", "http://127.0.0.1/{a,b}", ""] {
+            trial.app.send_letter(bloodbit.Letter { name: "a", to: to.clone() })
+            trial.turn([])
+            trial.exchange_letters()
+            assert trial.game.heard == ["a 000\n"]
+            trial.game.heard.clear()
+        }
+        // It listens and says nothing.
+        let silent = http.listen(0)?
+        defer { std.sys.Net.close(move silent) ?? () }
+        trial.app.send_letter(bloodbit.Letter { name: "a", to: "http://127.0.0.1:${std.sys.Net.local_port(silent)?}/" })
+        trial.turn([])
+        let began = std.sys.Clock.now()
+        trial.exchange_letters(0.5)
+        assert trial.game.heard.len() == 0 && std.sys.Clock.now() - began < 5000000000
+    }
+}

@@ -1,0 +1,144 @@
+/// Catch the apples: the arrow keys, a gamepad or a finger move the basket. Each day they fall faster.
+/// Its maker wants to know how it goes: on which day people stop, and whether more of them catch enough with a wider basket. Nothing goes out before the player says yes, and the button shows all that the game keeps.
+/// `tools/bit tally orchard` tells it for this computer. With a server: `sh tools/build.sh hub`, `dist/hub`, then `BLOODBIT_SERVER=http://127.0.0.1:8124 dist/orchard`, and `tools/bit tally hub/tally.txt`.
+/// Shows: Statistics, settings and experiments. The package tally notes places and results, asks the player before anything goes to a server, takes new values from there, and says whether two groups differ by more than chance.
+namespace orchard
+
+const RULES: str = "examples/orchard/orchard.toml"
+const SIDE: f32 = 5.2
+const HIGH: f32 = 6.4
+const DAYS: u32 = 3
+
+/// How hard it is, from `orchard.toml` or from a server.
+@derive(Copy, bloodbit.Content) struct Rules {
+    @bloodbit.Content(low: "1", high: "12") fall: f32 = 3.2
+    @bloodbit.Content(low: "0", high: "5") faster: f32 = 1.1
+    @bloodbit.Content(low: "0.2", high: "5") pause: f32 = 1.0
+    @bloodbit.Content(low: "1", high: "60") apples: u32 = 12
+    @bloodbit.Content(low: "1", high: "60") enough: u32 = 8
+}
+
+/// Between two days the player looks at what they caught.
+@derive(Copy, Eq, std.Show) enum Moment { Picks, Rests, Over }
+
+@derive(Copy) struct Apple { node: bloodbit.Node, falls: bool = false }
+
+struct Orchard {
+    rules: Rules, tally: tally.Tally, basket: bloodbit.Node, rim: bloodbit.Node, apples: Vec<Apple> = [], pop: bloodbit.Sound
+    words: bloodbit.Control, keeps: bloodbit.Control, day: u32 = 0, fell: u32 = 0, caught: u32 = 0, next: f32 = 0.0, last: f32 = 0.0, wide: f32 = 0.0, moment: Moment = Moment.Rests, wait: f32 = 0.0
+}
+
+fn pop() -> Vec<f32> { [bloodbit.sin(i.to_f32() * (0.05 + i.to_f32() * 0.000006)) * std.f32.exp(i.to_f32() / -1400.0) * 0.5 for i in 0..6000] }
+
+/// A round tree: a trunk and some balls of leaves.
+fn tree(mut app: bloodbit.App, x: f32, z: f32, size: f32) {
+    let trunk = app.scene.cylinder(0.32 * size, 5.0 * size, at: bloodbit.place(x.to_f64(), 2.5 * size.to_f64(), z.to_f64()), colour: 0x6b4a2f, roughness: 0.9)
+    for (at, wide, colour) in [(bloodbit.vec3(0.0, 3.0, 0.0), 1.9f32, 0x4f8a34u32), (bloodbit.vec3(-1.5, 2.2, 0.3), 1.4, 0x5d9a3c), (bloodbit.vec3(1.5, 2.3, 0.2), 1.5, 0x457c2f), (bloodbit.vec3(0.3, 2.2, 1.1), 1.3, 0x67a544)] {
+        app.scene.sphere(wide * size, at: at.scale(size).place(), parent: trunk, colour: colour, roughness: 0.95)
+    }
+}
+
+impl bloodbit.Game for Orchard {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Orchard", width: 1200, height: 800, version: "1.0.0" } }
+
+    fn start(mut app: bloodbit.App) -> Orchard {
+        app.scene.background = 0xbfe3f2
+        app.scene.ambient = 0xcfe6f5
+        app.scene.ambient_energy = 0.6
+        app.scene.box(400.0, 1.0, 300.0, at: .{ y: -0.5, z: -120.0 }, colour: 0x55823a, roughness: 1.0)
+        for (x, z, size) in [(-6.6f32, -3.4f32, 1.25f32), (0.0, -4.2, 1.45), (6.6, -3.4, 1.25), (-12.0, -12.0, 1.3), (-4.5, -14.0, 1.2), (4.5, -13.0, 1.3), (12.5, -12.0, 1.2)] { tree(mut app, x, z, size) }
+        app.scene.sun(at: .{ x: 6.0, y: 12.0, z: 9.0 }, reach: 60.0)
+        app.scene.camera(fit: 1.3, at: .{ y: 4.4, z: 13.5 }, to: .{ y: 3.1 })
+        let basket = app.scene.cylinder(0.62, 0.7, at: .{ y: 0.36 }, colour: 0xb8803f, roughness: 0.9)
+        let rim = app.scene.torus(0.62, 0.08, parent: basket, at: .{ y: 0.36 }, colour: 0x8f5d2a, roughness: 0.9)
+        app.pause_menu()
+        let panel = app.menu.panel(.TopLeft)
+        let me = Orchard { rules: app.content(RULES), tally: tally.Tally { version: "1.0.0", settings: [RULES] }, basket, rim, pop: app.sounds.make(pop()), words: app.menu.label(panel, "Orchard"), keeps: app.menu.button(panel, "What this game keeps"), wait: 0.6 }
+        app.menu.letters(me.words, 24)
+        me
+    }
+
+    fn parts(mut me: Orchard, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tally, mut app) }
+
+    fn turn(mut me: Orchard, mut app: bloodbit.App) {
+        if app.clicked(me.keeps) { me.tally.show(mut app) }
+        app.menu.enable(me.keeps, !me.tally.is_open())
+        // New values count from the next apple on. One that is out of its limits changes nothing.
+        let _ = app.renew(RULES, mut me.rules)
+        let x = app.scene.position(me.basket).x.to_f32() + app.input.way().x * 9.0 * app.seconds
+        app.scene.move_to(me.basket, x: bloodbit.clamp(x, -SIDE, SIDE).to_f64(), y: 0.36)
+        if me.moment is .Picks { me.pick(mut app); return }
+        me.wait -= app.seconds
+        if me.wait <= 0.0 { me.begin_day(mut app) }
+    }
+
+    fn promises(me: Orchard, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.between("the basket stays under the trees", std.f32.abs(app.scene.position(me.basket).x.to_f32()), 0.0, SIDE)
+        told.holds("no more apples than fell are caught", me.caught <= me.fell)
+    }
+}
+
+fn Orchard.begin_day(mut me: Orchard, mut app: bloodbit.App) {
+    me.day = if me.moment is .Over { 1 } else { me.day + 1 }
+    me.fell = 0
+    me.caught = 0
+    me.next = 0.3
+    me.moment = .Picks
+    // Half of the players who said yes get a wider basket. All others have the one that everybody knows.
+    me.wide = if me.tally.tries("wide_basket") { 0.85 } else { 0.62 }
+    app.scene.stretch_to(me.basket, bloodbit.vec3(me.wide / 0.62, 1.0, me.wide / 0.62))
+    me.tally.begin("day_${me.day}")
+    app.say(me.words, "Day ${me.day}")
+}
+
+fn Orchard.pick(mut me: Orchard, mut app: bloodbit.App) {
+    me.next -= app.seconds
+    if me.next <= 0.0 && me.fell < me.rules.apples {
+        me.next = me.rules.pause
+        me.fell += 1
+        me.drop_apple(mut app)
+    }
+    let speed = me.rules.fall + me.rules.faster * (me.day - 1).to_f32()
+    let basket = app.scene.position(me.basket).x.to_f32()
+    let flying = false
+    for apple in mut me.apples {
+        if !apple.falls { continue }
+        let at = app.scene.position(apple.node)
+        let y = at.y.to_f32() - speed * app.seconds
+        app.scene.move_to(apple.node, at.with_y(y.to_f64()))
+        let lands = y < 0.75 && at.y.to_f32() >= 0.75
+        if lands && std.f32.abs(at.x.to_f32() - basket) < me.wide {
+            me.caught += 1
+            app.play(me.pop)
+            app.say(me.words, "Day ${me.day}: ${me.caught} of ${me.rules.enough}")
+        }
+        apple.falls = y > 0.26 && !(lands && std.f32.abs(at.x.to_f32() - basket) < me.wide)
+        if !apple.falls && y > 0.3 { app.scene.show(apple.node, false) }
+        flying = flying || apple.falls
+    }
+    if me.fell >= me.rules.apples && !flying { me.end_day(mut app) }
+}
+
+fn Orchard.drop_apple(mut me: Orchard, mut app: bloodbit.App) {
+    // Never so far from the last one that nobody can reach it.
+    me.last = bloodbit.clamp(me.last + app.chance.within(-45, 46).to_f32() / 10.0, -4.8, 4.8)
+    let at = bloodbit.place(me.last.to_f64(), HIGH.to_f64(), 0.0)
+    for apple in mut me.apples { if !apple.falls { app.scene.move_to(apple.node, at); app.scene.show(apple.node, true); apple.falls = true; return } }
+    let node = app.scene.sphere(0.27, at: at, colour: 0xffd84d, roughness: 0.3)
+    app.scene.cylinder(0.03, 0.2, parent: node, at: .{ y: 0.32 }, colour: 0x5a3a1e)
+    me.apples.push(Apple { node, falls: true })
+}
+
+fn Orchard.end_day(mut me: Orchard, mut app: bloodbit.App) {
+    let good = me.caught >= std.num.min(me.rules.enough, me.rules.apples)
+    me.tally.note("caught", me.caught.to_f32())
+    if good { me.tally.end() } else { me.tally.leave() }
+    if me.day == 1 && good { me.tally.result("wide_basket", me.caught.to_f32()) }
+    me.moment = if good && me.day < DAYS { .Rests } else { .Over }
+    me.wait = 3.0
+    app.say(me.words, if !good { "${me.caught} apples, and it takes ${me.rules.enough}. Once more from the first day" } else if me.day == DAYS { "All three days! The cider will be good" } else { "Day ${me.day} is done with ${me.caught} apples" })
+    // Between two days it does not disturb. It asks once, and only when there is a server.
+    me.tally.ask(mut app)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Orchard>() } }

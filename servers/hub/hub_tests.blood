@@ -1,0 +1,64 @@
+/// What a letter must look like, and what the server keeps of it.
+namespace hub
+
+const GOOD: str = "letter 0123456789abcdef\nbloodbit tally 1\nversion 1.2.0\nsystem linux\nend level_1 43.2\ntried hat.b 0.0\n"
+
+fn post(plan: Plan, text: str) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    provide { bl.Log.Off, Post(plan) } { bl.Web.respond(bl.Req.post("/letters", text.clone())).status }
+}
+
+test "a letter gets into the file once, also after a new start of the server" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bl.Log.Off } {
+        std.sys.Fs.make_dir_all("hub/settings")?
+        let plan = Plan {}
+        for _ in 0..3 { assert post(plan, GOOD) == 204 }
+        let text = std.sys.Fs.read_text("hub/tally.txt")?
+        let lines = text.lines()
+        assert lines.len() == 3 && lines[0].starts_with("letter 0123456789abcdef 20") && lines[0].ends_with(" 1.2.0 linux") && lines[1] == "end level_1 43.2" && lines[2] == "tried hat.b 0.0"
+        assert ledger.entries_in(text).len() == 2
+        assert post(plan, GOOD.replace("0123", "4567")) == 204 && ledger.entries_in(std.sys.Fs.read_text("hub/tally.txt")?).len() == 4
+    }
+}
+
+test "what is no letter changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bl.Log.Off } {
+        std.sys.Fs.make_dir_all("hub/settings")?
+        for (from_, to) in [
+            ("letter 0123456789abcdef", "letter 0123"), ("letter 0123456789abcdef", "letter 0123456789ABCDEF"), ("bloodbit tally 1", "bloodbit tally 2"), ("version 1.2.0", "version <b>"), ("version 1.2.0", "name Ada")
+            ("end level_1 43.2", "end level_1 43.2 Ada"), ("end level_1 43.2", "end my name is"), ("end level_1 43.2", "end level_1 nan"), ("end level_1 43.2", "letter 0123456789abcdef"), ("end level_1 43.2", "end level_1 43.2\nversion 2"), ("\n", " ")
+        ] { assert post(Plan {}, GOOD.replace(from_, to)) == 422 }
+        assert post(Plan {}, "") == 422
+        assert post(Plan {}, "$GOOD${std.text.repeat("note a 1\n", 300)}") == 422 && post(Plan {}, "$GOOD${std.text.repeat("note a 1\n", 9000)}") == 413
+        assert post(Plan { most: 50 }, GOOD) == 507
+        assert !std.sys.Fs.exists("hub/tally.txt")?
+    }
+}
+
+test "settings are files of one folder, and each page may read them" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, bl.Log.Off } {
+        std.sys.Fs.make_dir_all("hub/settings")?
+        std.sys.Fs.write("hub/settings/prices.toml", std.bytes.of_str("hat = 3\n"))?
+        std.sys.Fs.write("hub/tally.txt", std.bytes.of_str("secret"))?
+        provide { Post(Plan {}) } {
+            let answer = bl.Web.respond(bl.Req.get("/settings/prices.toml"))
+            assert answer.status == 200 && answer.header("access-control-allow-origin") == .Some("*") && answer.body == "hat = 3\n"
+            for path in ["/settings/", "/settings/.toml", "/settings/doors.toml", "/settings/../tally.txt", "/settings/..%2ftally.toml", "/settings/a/b.toml", "/tally.txt", "/letters", "/", "/../hub/tally.txt"] { assert bl.Web.respond(bl.Req.get(path)).status == 404 }
+            assert bl.Web.respond(bl.Req.get("/healthz")).status == 200
+        }
+        provide { Post(Plan { page: "page" }) } {
+            std.sys.Fs.make_dir_all("page")?
+            std.sys.Fs.write("page/index.html", std.bytes.of_str("<p>game"))?
+            assert bl.Web.respond(bl.Req.get("/")).status == 302 && bl.Web.respond(bl.Req.get("/?server")).status == 200 && bl.Web.respond(bl.Req.get("/../hub/tally.txt")).status == 404
+        }
+    }
+}
+
+test "the environment changes the plan" {
+    provide { bl.Log.Off, std.sys.Env.Empty } { let same = plan()?; assert same.port == 8124 && same.address == [127, 0, 0, 1] }
+    let said = std.sys.EnvMap.from([("HUB_ADDRESS", "0.0.0.0"), ("HUB_PORT", "81"), ("HUB_FOLDER", "room"), ("HUB_PAGE", "dist/page"), ("HUB_MOST", "9")])?
+    provide { bl.Log.Off, std.sys.Env.Fixed(said) } { let plan = plan()?; assert plan.address == [0, 0, 0, 0] && plan.port == 81 && plan.folder == "room" && plan.page == "dist/page" && plan.most == 9 }
+    for (name, value) in [("HUB_PORT", "70000"), ("HUB_ADDRESS", "1.2.3"), ("HUB_MOST", "much")] {
+        let wrong = std.sys.EnvMap.from([(name.clone(), value.clone())])?
+        provide { bl.Log.Off, std.sys.Env.Fixed(move wrong) } { let none: Option<Plan> = try plan(); assert none.is_none() }
+    }
+}

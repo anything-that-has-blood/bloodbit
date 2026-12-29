@@ -161,7 +161,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `realm` is optional too: a server that holds the state and sends each player only what they may see, see [`docs/realm.md`](realm.md) and `examples/cove`.
 `lobby` is optional too: rooms with a code for both of these, and the window for them, see [`docs/lobby.md`](lobby.md). Its server is `servers/hall`.
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
-`tally` is optional too: what players do, as numbers under names, see [`docs/tally.md`](tally.md) and `examples/coins`.
+`tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
@@ -210,6 +210,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_PROBLEMS=1` | F12 writes the folder of a [problem](problems.md) also without a window; `0` turns the key off |
 | `BLOODBIT_SAVES=file` | keeps what `app.save` writes in this file; without a window nothing is kept otherwise |
+| `BLOODBIT_SERVER=http://127.0.0.1:8124` | letters of the game (`app.send_letter`, the package [`tally`](tally.md)) go to this server; without it a hidden game sends none |
 | `BLOODBIT_MESSAGES=1` | standard input and output are `app.messages` and `app.post`, see [`docs/messages.md`](messages.md) |
 | `BLOODBIT_STATE=1000` | writes the number of the state each 1,000 turns, with even turns and with keys pressed by chance (use it with `BLOODBIT_FRAMES=10000`) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |

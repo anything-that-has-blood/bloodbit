@@ -10,7 +10,10 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
-- **What players do**: with the new package `tally` a game notes numbers such as how long a round took, and `tools/bit tally GAME` shows them ([tally.md](tally.md)). `coins` does it.
+- **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
+  Nothing goes to a server before the player says yes, a no stays, and a page shows and deletes all that is kept. Settings from a server change values while people play, and experiments with two groups say whether a difference is larger than chance.
+  `servers/hub` is the program for the server. **[orchard](../examples/orchard/orchard.blood)** has all of it, and `coins` notes its rounds.
+- `app.send_letter` sends a short text to a server or asks it for one, and the answer comes as a message. `app.give_content` gives `app.renew` a text from elsewhere.
 - **A world from rules**: with the new package `layout` a text file says what a district must have, and a seed makes its streets, houses, rooms and furniture. What somebody changed by hand lies in a file of its own and stays when the rules run again.
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
 - **Assets in parts**: with the new package `kiln` a text file says what is made from what. `tools/bit kiln GAME` makes only what changed, on all threads, takes from a shared folder what another computer made, and leaves alone what somebody changed by hand.

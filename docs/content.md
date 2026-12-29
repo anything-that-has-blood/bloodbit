@@ -64,6 +64,8 @@ assert trial.app.faults == []
 `if app.renew("weapons", mut me.weapons) { ... }` in `turn` is true in the turn after somebody saved the file. Then build again what hangs on the values. A file with a mistake is
 told and changes nothing. In a browser the files are part of the page, so nothing changes there.
 
+`app.give_content("weapons", bytes)` brings a text from elsewhere to the same `renew`, with the same types and limits. The package [`tally`](tally.md#settings) does it with settings from a server.
+
 ## The form
 
 The files are [TOML](https://toml.io): `[sword]`, `[sword.sound]`, `[[wave]]` for one more of a list, `{ at = [0, 1] }` on one line, texts in `"` or `'` or three of them, comments with `#`.

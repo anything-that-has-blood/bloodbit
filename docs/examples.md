@@ -109,6 +109,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[outfit](https://anything-that-has-blood.github.io/bloodbit/outfit/)**: helmets and coats that change while a figure moves, and what it does in a text file ([code](../examples/outfit/outfit.blood))
 - **[panel](https://anything-that-has-blood.github.io/bloodbit/panel/)** Change a round ceiling light at fixed power and move a block through its penumbra. ([code](../examples/panel/panel.blood))
 - **[pasture](https://anything-that-has-blood.github.io/bloodbit/pasture/)**: a shepherd and his shy deer, flat as in a picture book and drawn from outlines in the code ([code](../examples/pasture/pasture.blood))
+- **[orchard](https://anything-that-has-blood.github.io/bloodbit/orchard/)**: catch apples, and see what its maker learns from it: statistics after a yes, settings from a server, an experiment with a wider basket ([code](../examples/orchard/orchard.blood))
 - **[plush](https://anything-that-has-blood.github.io/bloodbit/plush/)** Grow a windblown coat on a moving mesh and thin it at a distance. ([code](../examples/plush/plush.blood))
 - **[pocket](https://anything-that-has-blood.github.io/bloodbit/pocket/)**: what a phone can do beside the game: shake, share, remind ([code](../examples/pocket/pocket.blood))
 - **[relight](https://anything-that-has-blood.github.io/bloodbit/relight/)**: 128 moving lamps on the GPU. May freeze slow devices ([code](../examples/relight/relight.blood))

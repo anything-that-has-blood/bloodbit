@@ -1,47 +1,350 @@
 /// In a game: a field `tally: tally.Tally = tally.Tally {}`, and in `fn parts` the line `call.part(mut me.tally, mut app)`. Then `me.tally.note("round", 43.2)`.
 namespace tally
 
-/// What the game notes. It stays on the computer of the player as `tally.txt`, beside the saves.
+/// What the player said to the question whether the game may tell its makers how it is played. `Open`: nobody asked yet, and nothing goes out.
+@derive(Copy, Eq, std.Show) pub enum Answer { Open, Yes, No }
+
+/// What the game notes, the settings from a server, and the experiments. All stays on the computer of the player as `tally.txt`, beside the saves, until the player says yes.
 @derive(papers.Kept) pub struct Tally {
-    @papers.Kept(how: "stays") kept: Vec<Entry> = []
-    /// Something is new since the file was written.
+    /// Where the entries go to and the settings come from, such as `https://tally.example.org`. Without it nothing goes out, and nobody is asked.
+    @papers.Kept(how: "stays") pub server: str = ""
+    /// The version of the game. It goes out with the entries, and nothing else of the game does.
+    @papers.Kept(how: "stays") pub version: str = ""
+    /// Content files that the server may change while the game runs: `["prices"]`. The game takes them with `app.renew("prices", mut me.prices)`. The server knows a file by its name without folders.
+    @papers.Kept(how: "stays") pub settings: Vec<str> = []
+    /// Seconds between two letters to the server, and between two looks at its settings.
+    @papers.Kept(how: "stays") pub every: f32 = 60.0
+    @papers.Kept(how: "stays") pub looks: f32 = 600.0
+    /// A picture that takes longer than so many seconds comes late.
+    @papers.Kept(how: "stays") pub late: f32 = 0.04
+    @papers.Kept(how: "stays") pub words: Words = Words {}
+    @papers.Kept(how: "stays") told: Answer = Answer.Open
+    /// Which half of an experiment the player belongs to comes from this number. There are 16,384 of them, so many players share each one, and it never goes out.
+    @papers.Kept(how: "stays") number: u32 = 0
+    /// Experiments that this player tried, and those that have a result already: `tried hat`, `result hat`.
+    @papers.Kept(how: "stays") knows: Vec<str> = []
+    /// Entries that stay here, and those that wait for the next letter.
+    @papers.Kept(how: "stays") kept: Vec<ledger.Entry> = []
+    @papers.Kept(how: "stays") waits: Vec<ledger.Entry> = []
+    /// The number of the letter that is on its way or was lost, and how many of the waiting entries it has. The server takes each number once.
+    @papers.Kept(how: "stays") letter: str = ""
+    @papers.Kept(how: "stays") count: u64 = 0
+    @papers.Kept(how: "stays") goes: bool = false
+    @papers.Kept(how: "stays") begun: bool = false
+    @papers.Kept(how: "stays") due: f32 = 5.0
+    @papers.Kept(how: "stays") patience: f32 = 0.0
+    @papers.Kept(how: "stays") wait: f32 = 0.0
+    @papers.Kept(how: "stays") looks_in: f32 = 0.0
+    @papers.Kept(how: "stays") texts: std.Map<str, str> = std.Map.new()
+    @papers.Kept(how: "stays") place: Option<Stay> = Option.None
+    @papers.Kept(how: "stays") pretends: Vec<(str, bool)> = []
+    @papers.Kept(how: "stays") minute: f32 = 0.0
+    @papers.Kept(how: "stays") noted: u32 = 0
+    /// Something is new since the file was written, and for how long the file is old.
     @papers.Kept(how: "stays") changed: bool = false
+    @papers.Kept(how: "stays") old: f32 = 0.0
+    @papers.Kept(how: "stays") page: Page = Page {}
     @papers.Kept(how: "stays") faults: Vec<str> = []
 }
 
-/// Notes a number under a name, such as how long a round took: `me.tally.note("round", seconds)`. For things that happen now and then, not in each turn.
-pub fn Tally.note(mut me: Tally, name: str, number: f32 = 1.0) { me.add("note", name, number.to_f64()) }
+/// The place where the player is now, for how long, and how many pictures came there and how many of them late.
+struct Stay { name: str, seconds: f32 = 0.0, pictures: u32 = 0, late: u32 = 0 }
 
-fn Tally.add(mut me: Tally, kind: str, name: str, number: f64) {
-    if !is_name(name) { me.wrong("`$name` is no name for an entry: take letters, digits, _ and -, at most $LONGEST_NAME"); return }
-    if !is_number(number) { me.wrong("the entry `$name` got $number, which is no number to count with"); return }
-    me.kept.push(Entry { kind: kind.clone(), name: name.clone(), number: short(number) })
-    if me.kept.len() > MOST_KEPT { me.kept = me.kept[me.kept.len() - MOST_KEPT..me.kept.len()].to_vec() }
+/// More than this is no list of what happened, but a mistake of the game.
+const MOST_IN_A_MINUTE: u32 = 200
+const MOST_IN_A_LETTER: u64 = 200
+/// After so many seconds without a word a letter counts as lost.
+const PATIENCE: f32 = 90.0
+/// The longest pause after letters that did not arrive, in seconds.
+const LONGEST_PAUSE: f32 = 3600.0
+/// The file knows the place of the player from so many seconds ago, when the system ends the game.
+const OLDEST: f32 = 30.0
+/// Fewer pictures say nothing about how many come late.
+const ENOUGH_PICTURES: u32 = 60
+
+/// Notes a number under a name, such as how long a round took: `me.tally.note("round", seconds)`. For things that happen now and then, not in each turn.
+pub fn Tally.note(mut me: Tally, name: str, number: f32 = 1.0) { let _ = me.add("note", name, number.to_f64()) }
+
+/// The player comes to a place: a level, a chapter, a menu. When they are in another one, they left it without its end.
+pub fn Tally.begin(mut me: Tally, place: str) {
+    me.leave()
+    if !me.add("begin", place, 0.0) { return }
+    me.place = .Some(Stay { name: place.clone() })
+}
+
+/// The player is done with the place: the level is won. It notes how many seconds they needed, without pauses.
+pub fn Tally.end(mut me: Tally) { me.close("end") }
+
+/// The player goes away without its end. A game need not say it when it ends: that is noted too.
+pub fn Tally.leave(mut me: Tally) { me.close("leave") }
+
+fn Tally.close(mut me: Tally, kind: str) {
+    let stay = std.mem.take(mut me.place) ?? return
+    let _ = me.add(kind, stay.name, stay.seconds.to_f64())
+    if stay.pictures >= ENOUGH_PICTURES { let _ = me.add("late", stay.name, stay.late.to_f64() * 1000.0 / stay.pictures.to_f64()) }
+}
+
+/// True for the half of the players who try the other value: `let price = if me.tally.tries("cheap_hat") { 1 } else { 3 }`. The same player always gets the same answer.
+/// Only a player who said yes takes part. All others get false.
+pub fn Tally.tries(mut me: Tally, name: str) -> bool {
+    for (one, yes) in me.pretends { if one == name { return yes } }
+    if !me.begun { me.wrong("`tries(\"$name\")` came in `start`, before the answer of the player was read: ask it in `turn`") }
+    if !me.goes_out() { return false }
+    let second = ledger.in_second(me.number.to_u64(), name)
+    if me.knows.contains("tried $name") || !me.add("tried", group_name(name, second), 0.0) { return second }
+    me.knows.push("tried $name")
+    second
+}
+
+/// What came of an experiment for this player: that they did it, or a number. Only the first one counts, because a player who comes again must not count twice.
+pub fn Tally.result(mut me: Tally, name: str, number: f32 = 1.0) {
+    if !me.goes_out() || !me.knows.contains("tried $name") || me.knows.contains("result $name") { return }
+    if me.add("result", group_name(name, ledger.in_second(me.number.to_u64(), name)), number.to_f64()) { me.knows.push("result $name") }
+}
+
+/// Plays one side of an experiment, for a test or to look at it. It notes nothing.
+pub fn Tally.pretend(mut me: Tally, name: str, second: bool) {
+    me.pretends.retain({ (one: (str, bool)) -> bool => one.0 != name })
+    me.pretends.push((name.clone(), second))
+}
+
+pub fn Tally.answer_now(me: Tally) -> Answer { me.told }
+
+/// What the player says, for a game with a switch of its own. `No` throws away all that was noted, and from then on nothing is noted and nothing goes out.
+pub fn Tally.agree(mut me: Tally, answer: Answer) {
+    me.told = answer
+    if answer is .No { me.forget() }
     me.changed = true
+}
+
+/// Throws away all that was noted, also the half of each experiment. The answer of the player stays.
+pub fn Tally.forget(mut me: Tally) {
+    let still = me.place.clone()
+    me.kept.clear()
+    me.waits.clear()
+    me.knows.clear()
+    me.letter = ""
+    me.count = 0
+    me.goes = false
+    me.place = if me.told is .No { .None } else { still }
+    me.number = ((me.number.to_u64() * 7919 + 1) % ledger.NUMBERS).to_u32()
+    me.changed = true
+}
+
+fn group_name(name: str, second: bool) -> str { if second { "$name.b" } else { "$name.a" } }
+
+fn Tally.goes_out(me: Tally) -> bool { me.told is .Yes && me.server != "" }
+
+/// False when the entry is not there: the player said no, or it is a mistake.
+fn Tally.add(mut me: Tally, kind: str, name: str, number: f64) -> bool {
+    if me.told is .No { return false }
+    let plain = if kind == "tried" || kind == "result" { name[0..name.len() - 2].clone() } else { name.clone() }
+    if !ledger.is_name(plain) { me.wrong("`$plain` is no name for an entry: take letters, digits, _ and -, at most ${ledger.LONGEST_NAME}"); return false }
+    if !ledger.is_number(number) { me.wrong("the entry `$name` got $number, which is no number to count with"); return false }
+    me.noted += 1
+    if me.noted > MOST_IN_A_MINUTE { me.wrong("more than $MOST_IN_A_MINUTE entries in a minute, the last one is `$name`: note what happens now and then, not each turn"); return false }
+    let one = ledger.Entry { kind: kind.clone(), name: name.clone(), number: ledger.short(number) }
+    if me.goes_out() { if me.waits.len() < ledger.MOST_KEPT { me.waits.push(move one) } } else { me.keep([one]) }
+    me.changed = true
+    true
+}
+
+fn Tally.keep(mut me: Tally, entries: [ledger.Entry]) {
+    for one in entries { me.kept.push(one.clone()) }
+    if me.kept.len() > ledger.MOST_KEPT { me.kept = me.kept[me.kept.len() - ledger.MOST_KEPT..me.kept.len()].to_vec() }
 }
 
 fn Tally.wrong(mut me: Tally, words: str) { if !me.faults.contains(words) { me.faults.push(words.clone()) } }
 
-/// The file as it lies beside the saves.
+/// What the package knows of the player beside the entries, a line each.
+fn Tally.state(me: Tally) -> Vec<str> {
+    let lines: Vec<str> = []
+    if !(me.told is .Open) { lines.push("said ${if me.told is .Yes { "yes" } else { "no" }}") }
+    if me.told is .Yes { lines.push("number ${me.number}") }
+    for one in me.knows { lines.push("knows $one") }
+    if me.place is .Some(stay) { lines.push("at ${stay.name} ${ledger.short(stay.seconds.to_f64())} ${stay.pictures} ${stay.late}") }
+    if me.letter != "" { lines.push("letter ${me.letter} ${me.count}") }
+    lines
+}
+
+fn Tally.take_state(mut me: Tally, line: str) {
+    let words = line.split(" ")
+    match words[0] {
+        "said" if words.len() == 2 => me.told = if words[1] == "yes" { .Yes } else { .No }
+        "number" if words.len() == 2 => me.number = ((std.num.parse_u64(words[1]) ?? 0) % ledger.NUMBERS).to_u32()
+        "knows" if words.len() == 3 => me.knows.push("${words[1]} ${words[2]}")
+        "at" if words.len() == 5 && ledger.is_name(words[1]) => me.place = .Some(Stay { name: words[1].clone(), seconds: float_in(words[2]), pictures: count_in(words[3]), late: count_in(words[4]) })
+        "letter" if words.len() == 3 => { me.letter = words[1].clone(); me.count = count_in(words[2]).to_u64() }
+        _ => {}
+    }
+}
+
+fn float_in(word: str) -> f32 { let number = std.num.parse_f64(word) ?? 0.0; if ledger.is_number(number) { number.to_f32() } else { 0.0 } }
+fn count_in(word: str) -> u32 { std.num.min(std.num.parse_u64(word) ?? 0, 1000000000).to_u32() }
+
+/// The file as it lies beside the saves. A `+` stands before an entry that waits for the next letter.
 fn Tally.text(me: Tally) -> str {
-    let lines: Vec<str> = ["bloodbit tally 1"]
+    let lines: Vec<str> = [ledger.HEAD.clone()]
+    for one in me.state() { lines.push(one.clone()) }
     for one in me.kept { lines.push(one.line()) }
+    for one in me.waits { lines.push("+ ${one.line()}") }
     "${std.text.join(lines, "\n")}\n"
 }
 
+fn Tally.read(mut me: Tally, text: str) {
+    for line in text.lines() {
+        let waits = line.starts_with("+ ")
+        let bare = if waits { line[2..line.len()].clone() } else { line.clone() }
+        if waits { me.waits.push(ledger.entry_in(bare) ?? continue) } else if ledger.entry_in(line) is .Some(one) { me.kept.push(one) } else { me.take_state(line) }
+    }
+    if me.count > me.waits.len() { me.count = me.waits.len() }
+}
+
+/// A number that only this letter has. It comes from the clock and says nothing about the player.
+fn letter_number(now: i64, words: str) -> str { let name = ""; std.text.push_hex_u64(mut name, std.hash.xxh64(std.bytes.of_str("$now $words"), 0), 16); name }
+
+/// All that goes to the server: the number of the letter, the version, the system and the entries.
+fn Tally.letter_text(me: Tally) -> str { "${words_before(me.version)}${std.text.join([one.line() for one in me.waits[0..me.count]], "\n")}\n" }
+
+fn words_before(version: str) -> str { let plain = version.replace(".", "-"); "${ledger.HEAD}\n${if ledger.is_name(plain) { "version $version\n" } else { "" }}system ${system()}\n" }
+
+fn system() -> str { match std.os.target() { .Windows => "windows", .MacOs => "macos", .Linux => "linux", .Wasm => "web" } }
+
+fn Tally.address(me: Tally) -> str { if me.server.ends_with("/") { me.server[0..me.server.len() - 1].clone() } else { me.server.clone() } }
+
+/// Writes to the server. A letter that got no answer goes out again with the same number and the same entries.
+fn Tally.write(mut me: Tally, mut app: bloodbit.App) {
+    if me.goes || !me.goes_out() || me.waits.len() == 0 { return }
+    if me.letter == "" {
+        me.count = std.num.min(me.waits.len(), MOST_IN_A_LETTER)
+        me.letter = letter_number(app.now.ns, me.letter_text())
+        me.changed = true
+    }
+    me.goes = true
+    me.wait = 0.0
+    app.send_letter(bloodbit.Letter { name: "tally letter ${me.letter}", to: "${me.address()}/letters", words: "letter ${me.letter}\n${me.letter_text()}" })
+}
+
+/// The server has the letter, or it will never take it. Then its entries only stay here.
+fn Tally.arrived(mut me: Tally, letter: str, number: str) {
+    if letter != me.letter || !me.goes { return }
+    me.goes = false
+    if number.starts_with("2") || number.starts_with("4") && number != "408" && number != "429" {
+        me.keep(me.waits[0..me.count])
+        me.waits = me.waits[me.count..me.waits.len()].to_vec()
+        me.letter = ""
+        me.count = 0
+        me.patience = 0.0
+        me.changed = true
+    } else { me.patience = std.f32.clamp(me.patience * 2.0, me.every, LONGEST_PAUSE) }
+    me.due = std.f32.max(me.every, me.patience)
+}
+
+fn Tally.look(mut me: Tally, mut app: bloodbit.App) {
+    if me.server == "" { return }
+    for path in me.settings {
+        let name = name_of(path)
+        if !ledger.is_name(name) { me.wrong("`$path` in `settings` is no name of a content file: take letters, digits, _ and -"); continue }
+        app.send_letter(bloodbit.Letter { name: "tally settings $name", to: "${me.address()}/settings/$name.toml" })
+    }
+}
+
+/// `prices` for `prices` and for `examples/shop/prices.toml`.
+fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].replace(".toml", "")
+}
+
+/// A text for one of the content files in `settings`. The game takes it like a file that somebody saved: with a mistake in it nothing changes.
+fn Tally.take_settings(mut me: Tally, mut app: bloodbit.App, name: str, number: str, text: str) {
+    let at = me.settings.find_index({ (one: str) -> bool => name_of(one) == name }) ?? return
+    if number != "200" { me.looks_in = std.f32.min(me.looks_in, std.f32.max(me.every, 60.0)); return }
+    if !text.ends_with("\n") || me.texts.lookup_str(name) is .Some(old) && old == text { return }
+    let _ = me.texts.insert(name.clone(), text.clone())
+    app.give_content(me.settings[at], std.bytes.of_str(text))
+}
+
+/// What the server or the page round the game says, as a message.
+fn Tally.hear(mut me: Tally, mut app: bloodbit.App, message: str) {
+    if !message.starts_with("tally ") { return }
+    let end = message.find("\n") ?? message.len()
+    let head = message[0..end].clone()
+    let words = head.split(" ")
+    let text = if end < message.len() { message[end + 1..message.len()].clone() } else { "" }
+    if words.len() == 4 && words[1] == "letter" { me.arrived(words[2], words[3]) }
+    if words.len() == 4 && words[1] == "settings" { me.take_settings(mut app, words[2], words[3], text) }
+    if words.len() == 3 && words[1] == "server" && me.server == "" { me.server = words[2].clone(); me.looks_in = 0.0 }
+}
+
+fn Tally.count_turn(mut me: Tally, seconds: f32, real: f32) {
+    if me.place is .Some(stay) && seconds > 0.0 {
+        me.place = .Some(Stay { name: stay.name.clone(), seconds: stay.seconds + seconds, pictures: stay.pictures + 1, late: stay.late + if real > me.late { 1u32 } else { 0 } })
+        me.old += seconds
+    }
+    me.minute += real
+    if me.minute > 60.0 { me.minute = 0.0; me.noted = 0 }
+}
+
 impl bloodbit.Part for Tally {
-    fn about() -> bloodbit.About { bloodbit.About { name: "tally", fits: "0.1", asks: "log" } }
+    fn about() -> bloodbit.About { bloodbit.About { name: "tally", fits: "0.1", asks: "log, file, page, say yes, say no, try NAME a, try NAME b" } }
 
     fn start(mut me: Tally, mut app: bloodbit.App) {
-        for line in (std.text.from_utf8(app.saved_file(FILE) ?? []) ?? "").lines() { me.kept.push(entry_in(line) ?? continue) }
+        me.number = (std.hash.xxh64(std.bytes.of_str("${app.now.ns}"), 1) % ledger.NUMBERS).to_u32()
+        let (early, now) = (std.mem.take(mut me.kept), std.mem.take(mut me.place))
+        me.read(std.text.from_utf8(app.saved_file(ledger.FILE) ?? []) ?? "")
+        if me.server == "" && app.other_server() != "" { me.server = app.other_server(); app.on_tape("tally server ${me.server}") }
+        app.on_tape("tally begins number ${me.number}|${std.text.join(me.state(), "|")}")
+        // The last session ended without a word, so the player stopped there.
+        me.leave()
+        me.begun = true
+        if me.told is .No { return }
+        for one in early { let _ = me.add(one.kind, one.name, one.number) }
+        me.place = now
+    }
+
+    fn before(mut me: Tally, mut app: bloodbit.App) {
+        for line in app.messages() { me.hear(mut app, line) }
+        me.work_page(mut app)
+        let real = if app.speed > 0.0 { app.seconds / app.speed } else { 0.0 }
+        me.count_turn(app.seconds, real)
+        me.looks_in -= real
+        if me.looks_in <= 0.0 { me.looks_in = me.looks; me.look(mut app) }
+        if me.goes { me.wait += real; if me.wait > PATIENCE { let letter = me.letter.clone(); me.arrived(letter, "000") } }
+        me.due -= real
+        if me.due <= 0.0 { me.due = me.every; me.write(mut app) }
     }
 
     fn after(mut me: Tally, mut app: bloodbit.App) {
+        if app.quitting() { me.leave(); me.write(mut app) }
         for fault in me.faults { if !app.faults.contains("tally: $fault") { app.faults.push("tally: $fault") } }
-        if std.mem.take(mut me.changed) { app.save_file(FILE, std.bytes.of_str(me.text())) }
+        if !std.mem.take(mut me.changed) && me.old < OLDEST { return }
+        me.old = 0.0
+        app.save_file(ledger.FILE, std.bytes.of_str(me.text()))
     }
 
     fn faults(me: Tally, app: bloodbit.App) -> Vec<str> { me.faults.clone() }
 
-    fn answer(mut me: Tally, mut app: bloodbit.App, words: [str]) -> Option<str> { if words.len() == 1 && words[0] == "log" { .Some(told(me.text())) } else { .None } }
+    fn answer(mut me: Tally, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 0 { return .None }
+        match words[0] {
+            "log" => .Some(ledger.told(me.text()))
+            "file" => .Some(me.text())
+            "page" => { me.show(mut app); .Some("the page is open") }
+            "say" if words.len() == 2 && (words[1] == "yes" || words[1] == "no") => { me.agree(if words[1] == "yes" { .Yes } else { .No }); .Some("the player says ${words[1]}") }
+            "try" if words.len() == 3 && ledger.is_name(words[1]) && (words[2] == "a" || words[2] == "b") => { me.pretend(words[1], words[2] == "b"); .Some("the player is in group ${words[2]} of ${words[1]}, and nothing is noted") }
+            "server" if words.len() == 2 => { me.server = words[1].clone(); me.looks_in = 0.0; .Some("the server is ${words[1]}") }
+            "begins" => {
+                me.told = .Open
+                me.knows.clear()
+                me.kept.clear()
+                me.waits.clear()
+                me.place = .None
+                for line in std.text.join(words[1..words.len].to_vec(), " ").split("|") { me.take_state(line) }
+                me.count = 0
+                me.leave()
+                .Some("as the player began")
+            }
+            _ => .None
+        }
+    }
 }
