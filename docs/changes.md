@@ -40,6 +40,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Much new for the card in one turn** (large pictures, many layers of `scene.repaint_layer`, thousands of copies) needs only the room that it takes. From 32 MB on each write made a new buffer, so some hundred MB took ten GB and more.
 - A camera with its own light (`Studio`) stopped the game when the scene had `surroundings`. It draws now, without them.
 - **Ten thousands of `scene.many` nodes and of ranges cost almost no time of the processor** while they stand still. Before, each picture looked at all their copies and places again.
+- **A plain rectangle of a menu is painted once.** It was painted two times, so a half-clear shade was too dark: a shade of 45 % took 70 % of the light.
 - `app.keep_picture(path)` writes the window of this turn into a PNG file.
 - `app.count_cost()` and `app.cost()` tell a game what each picture costs on the processor and on the card.
 - `app.stay()` keeps the window open that the player just closed.
