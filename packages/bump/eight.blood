@@ -1,0 +1,399 @@
+/// Solves the contacts of a step, eight at a time. The eight in a block share no body that moves, so their order does not matter.
+namespace bump
+
+const LANES: u64 = 8
+/// So many groups of contacts that share no body. What is left after them gets blocks of its own.
+const GROUPS: u64 = 64
+
+@inline(always) fn all(number: f32) -> simd<f32, 8> { std.simd.f32x8.splat(number) }
+@inline(always) fn root(numbers: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.sqrt(numbers) }
+@inline(always) fn pick(when: simd<bool, 8>, yes: simd<f32, 8>, no: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.select(when, yes, no) }
+@inline(always) fn above_zero(numbers: simd<f32, 8>) -> simd<f32, 8> { pick(numbers > all(0.0), numbers, all(0.0)) }
+/// One divided by the numbers, and 0 where they are not above 0.
+@inline(always) fn one_over(numbers: simd<f32, 8>) -> simd<f32, 8> { pick(numbers > all(0.0), all(1.0) / numbers, all(0.0)) }
+
+/// Eight ways.
+@derive(Copy) struct Wide { x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8> }
+
+@inline(always) fn wide_zero() -> Wide { Wide { x: all(0.0), y: all(0.0), z: all(0.0) } }
+@inline(always) fn Wide.add(a: Wide, b: Wide) -> Wide { Wide { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline(always) fn Wide.sub(a: Wide, b: Wide) -> Wide { Wide { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline(always) fn Wide.scale(a: Wide, by: simd<f32, 8>) -> Wide { Wide { x: a.x * by, y: a.y * by, z: a.z * by } }
+@inline(always) fn Wide.dot(a: Wide, b: Wide) -> simd<f32, 8> { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline(always) fn Wide.cross(a: Wide, b: Wide) -> Wide { Wide { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+
+/// The three columns of eight inertias.
+@derive(Copy) struct WideBasis { x: Wide, y: Wide, z: Wide }
+@inline(always) fn WideBasis.apply(basis: WideBasis, way: Wide) -> Wide { basis.x.scale(way.x).add(basis.y.scale(way.y)).add(basis.z.scale(way.z)) }
+
+/// Eight turns, the other way round.
+@derive(Copy) struct WideTurn { way: Wide, w: simd<f32, 8> }
+@inline(always) fn WideTurn.apply(turn: WideTurn, way: Wide) -> Wide {
+    let twice = turn.way.cross(way).scale(all(2.0))
+    way.add(twice.scale(turn.w)).add(turn.way.cross(twice))
+}
+
+/// Numbers on their way into lanes or out of them: rows of ways.
+@inline(always) fn put(mut rows: [[f32; 8]; 3], lane: u64, way: geo.Vec3) { rows[0][lane] = way.x; rows[1][lane] = way.y; rows[2][lane] = way.z }
+@inline(always) fn lanes(rows: [[f32; 8]; 3]) -> Wide { Wide { x: std.simd.f32x8.from_array(rows[0]), y: std.simd.f32x8.from_array(rows[1]), z: std.simd.f32x8.from_array(rows[2]) } }
+@inline(always) fn Wide.rows(wide: Wide) -> [[f32; 8]; 3] { [std.simd.f32x8.to_array(wide.x), std.simd.f32x8.to_array(wide.y), std.simd.f32x8.to_array(wide.z)] }
+@inline(always) fn taken(rows: [[f32; 8]; 3], lane: u64) -> geo.Vec3 { geo.vec3(rows[0][lane], rows[1][lane], rows[2][lane]) }
+
+const EMPTY: [[f32; 8]; 3] = [[0.0; 8]; 3]
+
+/// Pushes along one way at eight points: how they turn the bodies, and how hard they are so far.
+@derive(Copy) struct Row { arm_one: Wide, arm_other: Wide, turn_one: Wide, turn_other: Wide, weight: simd<f32, 8>, hard: simd<f32, 8> }
+
+/// One point of each of eight contacts.
+@derive(Copy) struct Points { gap: simd<f32, 8>, closing: simd<f32, 8>, most: simd<f32, 8>, press: Row, across: Row, along: Row }
+
+/// Up to eight contacts. A lane without a contact has no weight, so that nothing pushes in it.
+@derive(Copy) struct Block {
+    contacts: [u32; 8]
+    one: [u32; 8]
+    other: [u32; 8]
+    normal: Wide
+    across: Wide
+    along: Wide
+    light_one: simd<f32, 8>
+    light_other: simd<f32, 8>
+    ease_one: WideBasis
+    ease_other: WideBasis
+    grip: simd<f32, 8>
+    bounce: simd<f32, 8>
+    rate: simd<f32, 8>
+    share: simd<f32, 8>
+    yields: simd<f32, 8>
+    roll: simd<f32, 8>
+    rolled: Wide
+    rolls: bool
+    bounces: bool
+    first: u64
+    count: u64
+}
+
+/// The speeds of the bodies of a block.
+@derive(Copy) struct Speeds { one: Wide, one_spin: Wide, other: Wide, other_spin: Wide }
+
+/// The order in which the contacts are solved: groups that share no body with weight, and in a group first those with many points.
+fn grouped(contacts: Vec<Contact>, busy: Vec<u32>, movers: Vec<Mover>) -> (Vec<u32>, Vec<u32>) {
+    let used: Vec<u64> = Vec.filled(movers.len(), 0)
+    let places: Vec<u32> = Vec.with_capacity(busy.len())
+    let ends: Vec<u32> = Vec.filled((GROUPS + 1) * 4 + 1, 0)
+    for i in busy {
+        let one = contacts[i.to_u64()].one.to_u64()
+        let other = contacts[i.to_u64()].other.to_u64()
+        let taken = (if movers[one].light > 0.0 { used[one] } else { 0 }) | (if movers[other].light > 0.0 { used[other] } else { 0 })
+        let group = std.u64.trailing_zeros(~taken)
+        if group < GROUPS { used[one] |= 1u64 << group; used[other] |= 1u64 << group }
+        let place = group * 4 + 4 - contacts[i.to_u64()].count
+        places.push(place.to_u32())
+        ends[place + 1] += 1
+    }
+    for i in 1..ends.len() { ends[i] += ends[i - 1] }
+    let starts: Vec<u32> = []
+    for group in 0..GROUPS + 1 { starts.push(ends[group * 4]) }
+    starts.push(busy.len().to_u32())
+    let order: Vec<u32> = Vec.filled(busy.len(), 0)
+    for k in 0..busy.len() {
+        let place = places[k].to_u64()
+        order[ends[place].to_u64()] = busy[k]
+        ends[place] += 1
+    }
+    (move order, move starts)
+}
+
+/// How the contacts of a step answer: those between bodies with weight, and those with the world.
+@derive(Copy) struct Answers { soft: Soft, hard: Soft }
+
+/// Makes the blocks, and writes into the contacts what the next step wants to know of this one.
+fn ready(mut contacts: Vec<Contact>, busy: Vec<u32>, movers: Vec<Mover>, motions: Vec<Motion>, answers: Answers) -> (Vec<Block>, Vec<Points>) {
+    let (order, starts) = grouped(contacts, busy, movers)
+    let blocks: Vec<Block> = Vec.with_capacity(busy.len() / LANES + GROUPS)
+    let points: Vec<Points> = Vec.with_capacity(busy.len() / 2 + GROUPS)
+    for group in 0..GROUPS + 1 {
+        let at = starts[group].to_u64()
+        let end = starts[group + 1].to_u64()
+        let step = if group == GROUPS { 1 } else { LANES }
+        while at < end {
+            let next = std.num.min(at + step, end)
+            blocks.push(block_of(order[at..next], mut contacts, movers, motions, answers, mut points))
+            at = next
+        }
+    }
+    (move blocks, move points)
+}
+
+fn block_of(chosen: [u32], mut contacts: Vec<Contact>, movers: Vec<Mover>, motions: Vec<Motion>, answers: Answers, mut points: Vec<Points>) -> Block {
+    let names: [u32; 8] = [NOTHING; 8]
+    let (one, other): ([u32; 8], [u32; 8]) = ([0; 8], [0; 8])
+    let (normal, rolled) = (EMPTY, EMPTY)
+    let ease_one: [[[f32; 8]; 3]; 3] = [EMPTY; 3]
+    let ease_other: [[[f32; 8]; 3]; 3] = [EMPTY; 3]
+    let (turn_one, turn_other) = (EMPTY, EMPTY)
+    let (w_one, w_other): ([f32; 8], [f32; 8]) = ([1.0; 8], [1.0; 8])
+    let (light_one, light_other): ([f32; 8], [f32; 8]) = ([0.0; 8], [0.0; 8])
+    let (grip, bounce, roll): ([f32; 8], [f32; 8], [f32; 8]) = ([0.0; 8], [0.0; 8], [0.0; 8])
+    let (rate, share, yields): ([f32; 8], [f32; 8], [f32; 8]) = ([0.0; 8], [0.0; 8], [0.0; 8])
+    let count: u64 = 0
+    for lane in 0..chosen.len() {
+        let name = chosen[lane].to_u64()
+        let (a, b) = (contacts[name].one.to_u64(), contacts[name].other.to_u64())
+        names[lane] = chosen[lane]
+        one[lane] = contacts[name].one
+        other[lane] = contacts[name].other
+        put(mut normal, lane, contacts[name].normal)
+        put(mut rolled, lane, contacts[name].rolled)
+        put(mut ease_one[0], lane, movers[a].now.x)
+        put(mut ease_one[1], lane, movers[a].now.y)
+        put(mut ease_one[2], lane, movers[a].now.z)
+        put(mut ease_other[0], lane, movers[b].now.x)
+        put(mut ease_other[1], lane, movers[b].now.y)
+        put(mut ease_other[2], lane, movers[b].now.z)
+        let (first, second) = (movers[a].motion.turn, movers[b].motion.turn)
+        put(mut turn_one, lane, geo.vec3(-first.x, -first.y, -first.z))
+        put(mut turn_other, lane, geo.vec3(-second.x, -second.y, -second.z))
+        w_one[lane] = first.w
+        w_other[lane] = second.w
+        light_one[lane] = movers[a].light
+        light_other[lane] = movers[b].light
+        grip[lane] = contacts[name].grip
+        bounce[lane] = contacts[name].bounce
+        roll[lane] = contacts[name].roll
+        let answer = if a == 0 || b == 0 { answers.hard } else { answers.soft }
+        rate[lane] = answer.rate
+        share[lane] = answer.share
+        yields[lane] = answer.yields
+        count = std.num.max(count, contacts[name].count)
+    }
+    let normals = lanes(normal)
+    let (across, along) = wide_sideways(normals)
+    let rolls = std.simd.f32x8.from_array(roll)
+    let bounces = std.simd.f32x8.from_array(bounce)
+    let block = Block {
+        contacts: names, one, other, normal: normals, across, along
+        light_one: std.simd.f32x8.from_array(light_one), light_other: std.simd.f32x8.from_array(light_other)
+        ease_one: WideBasis { x: lanes(ease_one[0]), y: lanes(ease_one[1]), z: lanes(ease_one[2]) }
+        ease_other: WideBasis { x: lanes(ease_other[0]), y: lanes(ease_other[1]), z: lanes(ease_other[2]) }
+        grip: std.simd.f32x8.from_array(grip), bounce: bounces
+        rate: std.simd.f32x8.from_array(rate), share: std.simd.f32x8.from_array(share), yields: std.simd.f32x8.from_array(yields)
+        roll: rolls, rolled: lanes(rolled)
+        rolls: std.simd.f32x8.reduce_max(rolls) > 0.0, bounces: std.simd.f32x8.reduce_max(bounces) > 0.0
+        first: points.len(), count
+    }
+    let (across_rows, along_rows) = (across.rows(), along.rows())
+    for lane in 0..chosen.len() {
+        contacts[chosen[lane].to_u64()].across = taken(across_rows, lane)
+        contacts[chosen[lane].to_u64()].along = taken(along_rows, lane)
+    }
+    let back_one = WideTurn { way: lanes(turn_one), w: std.simd.f32x8.from_array(w_one) }
+    let back_other = WideTurn { way: lanes(turn_other), w: std.simd.f32x8.from_array(w_other) }
+    let speeds = block.speeds(motions)
+    for i in 0..count {
+        let (at_one, at_other) = (EMPTY, EMPTY)
+        let (gap, press, first, second): ([f32; 8], [f32; 8], [f32; 8], [f32; 8]) = ([0.0; 8], [0.0; 8], [0.0; 8], [0.0; 8])
+        let there: [f32; 8] = [0.0; 8]
+        for lane in 0..chosen.len() {
+            let name = chosen[lane].to_u64()
+            if i >= contacts[name].count { continue }
+            put(mut at_one, lane, contacts[name].points[i].one)
+            put(mut at_other, lane, contacts[name].points[i].other)
+            gap[lane] = contacts[name].points[i].gap
+            press[lane] = contacts[name].points[i].press
+            first[lane] = contacts[name].points[i].across
+            second[lane] = contacts[name].points[i].along
+            there[lane] = 1.0
+        }
+        let (arm_one, arm_other) = (lanes(at_one), lanes(at_other))
+        let is = std.simd.f32x8.from_array(there)
+        let closing = speeds.one.add(speeds.one_spin.cross(arm_one)).sub(speeds.other).sub(speeds.other_spin.cross(arm_other)).dot(normals)
+        points.push(Points {
+            gap: std.simd.f32x8.from_array(gap), closing, most: all(0.0)
+            press: block.row(arm_one, arm_other, normals, is, std.simd.f32x8.from_array(press))
+            across: block.row(arm_one, arm_other, across, is, std.simd.f32x8.from_array(first))
+            along: block.row(arm_one, arm_other, along, is, std.simd.f32x8.from_array(second))
+        })
+        let (inner_one, inner_other) = (back_one.apply(arm_one).rows(), back_other.apply(arm_other).rows())
+        for lane in 0..chosen.len() {
+            let name = chosen[lane].to_u64()
+            if i >= contacts[name].count { continue }
+            contacts[name].points[i].inner_one = taken(inner_one, lane)
+            contacts[name].points[i].inner_other = taken(inner_other, lane)
+        }
+    }
+    block
+}
+
+/// The same ways as `sideways`.
+@inline(always)
+fn wide_sideways(normal: Wide) -> (Wide, Wide) {
+    let steep = std.simd.f32x8.abs(normal.x) < all(0.7)
+    let across = Wide { x: pick(steep, all(0.0), -normal.y), y: pick(steep, -normal.z, normal.x), z: pick(steep, normal.y, all(0.0)) }
+    let made = across.scale(one_over(root(across.dot(across))))
+    (made, normal.cross(made))
+}
+
+@inline(always)
+fn Block.row(block: Block, at_one: Wide, at_other: Wide, way: Wide, there: simd<f32, 8>, hard: simd<f32, 8>) -> Row {
+    let (arm_one, arm_other) = (at_one.cross(way), at_other.cross(way))
+    let (turn_one, turn_other) = (block.ease_one.apply(arm_one), block.ease_other.apply(arm_other))
+    let ease = block.light_one + block.light_other + arm_one.dot(turn_one) + arm_other.dot(turn_other)
+    Row { arm_one, arm_other, turn_one, turn_other, weight: one_over(ease) * there, hard }
+}
+
+/// Plus zero makes each minus zero a zero. After that a push of nothing changes no bit, so a contact gives the same numbers with any others beside it.
+@inline(always)
+fn Block.speeds(block: Block, motions: Vec<Motion>) -> Speeds {
+    let (one, one_spin, other, other_spin) = (EMPTY, EMPTY, EMPTY, EMPTY)
+    for lane in 0..LANES {
+        let (a, b) = (block.one[lane].to_u64(), block.other[lane].to_u64())
+        put(mut one, lane, motions[a].speed)
+        put(mut one_spin, lane, motions[a].spin)
+        put(mut other, lane, motions[b].speed)
+        put(mut other_spin, lane, motions[b].spin)
+    }
+    let zero = wide_zero()
+    Speeds { one: lanes(one).add(zero), one_spin: lanes(one_spin).add(zero), other: lanes(other).add(zero), other_spin: lanes(other_spin).add(zero) }
+}
+
+/// Nothing pushes the world and what the game carries.
+@inline(always)
+fn Block.back(block: Block, speeds: Speeds, mut motions: Vec<Motion>) {
+    let (light_one, light_other) = (std.simd.f32x8.to_array(block.light_one), std.simd.f32x8.to_array(block.light_other))
+    let (one, one_spin, other, other_spin) = (speeds.one.rows(), speeds.one_spin.rows(), speeds.other.rows(), speeds.other_spin.rows())
+    for lane in 0..LANES {
+        let (a, b) = (block.one[lane].to_u64(), block.other[lane].to_u64())
+        if light_one[lane] > 0.0 { motions[a].speed = taken(one, lane); motions[a].spin = taken(one_spin, lane) }
+        if light_other[lane] > 0.0 { motions[b].speed = taken(other, lane); motions[b].spin = taken(other_spin, lane) }
+    }
+}
+
+@inline(always)
+fn Row.speed(row: Row, speeds: Speeds, way: Wide) -> simd<f32, 8> { speeds.one.sub(speeds.other).dot(way) + row.arm_one.dot(speeds.one_spin) - row.arm_other.dot(speeds.other_spin) }
+
+@inline(always)
+fn Row.push(row: Row, mut speeds: Speeds, block: Block, way: Wide, hard: simd<f32, 8>) {
+    speeds.one = speeds.one.add(way.scale(hard * block.light_one))
+    speeds.one_spin = speeds.one_spin.add(row.turn_one.scale(hard))
+    speeds.other = speeds.other.sub(way.scale(hard * block.light_other))
+    speeds.other_spin = speeds.other_spin.sub(row.turn_other.scale(hard))
+}
+
+@inline(always)
+fn Speeds.twist(mut speeds: Speeds, block: Block, hard: Wide) {
+    speeds.one_spin = speeds.one_spin.add(block.ease_one.apply(hard))
+    speeds.other_spin = speeds.other_spin.sub(block.ease_other.apply(hard))
+}
+
+/// Begins with the pushes of the step before.
+fn Block.start(block: Block, points: Vec<Points>, mut motions: Vec<Motion>) {
+    let speeds = block.speeds(motions)
+    for i in block.first..block.first + block.count {
+        points[i].press.push(mut speeds, block, block.normal, points[i].press.hard)
+        points[i].across.push(mut speeds, block, block.across, points[i].across.hard)
+        points[i].along.push(mut speeds, block, block.along, points[i].along.hard)
+    }
+    if block.rolls { speeds.twist(block, block.rolled) }
+    block.back(speeds, mut motions)
+}
+
+fn Block.solve(mut block: Block, mut points: Vec<Points>, mut motions: Vec<Motion>, h: f32, pushes: bool) {
+    let speeds = block.speeds(motions)
+    let (way, veer_one, veer_other) = (EMPTY, EMPTY, EMPTY)
+    for lane in 0..LANES {
+        let (a, b) = (block.one[lane].to_u64(), block.other[lane].to_u64())
+        put(mut way, lane, motions[a].way.sub(motions[b].way))
+        put(mut veer_one, lane, motions[a].veer)
+        put(mut veer_other, lane, motions[b].veer)
+    }
+    let (first_veer, second_veer) = (lanes(veer_one), lanes(veer_other))
+    let nearer = lanes(way).dot(block.normal)
+    let (zero, one) = (all(0.0), all(1.0))
+    let sum = zero
+    for i in block.first..block.first + block.count {
+        let row = points[i].press
+        let gap = points[i].gap + nearer + row.arm_one.dot(first_veer) - row.arm_other.dot(second_veer)
+        let free = gap > zero
+        let speed = row.speed(speeds, block.normal)
+        let press = if pushes {
+            let bias = pick(free, gap * all(1.0 / h), std.simd.f32x8.max(block.rate * gap, all(-PUSH)))
+            row.hard - row.weight * pick(free, one, block.share) * (speed + bias) - pick(free, zero, block.yields) * row.hard
+        } else { row.hard - row.weight * (speed + pick(free, gap * all(1.0 / h), zero)) }
+        press = above_zero(press)
+        row.push(mut speeds, block, block.normal, press - row.hard)
+        points[i].press.hard = press
+        points[i].most = std.simd.f32x8.max(points[i].most, press)
+        sum = sum + press
+    }
+    for i in block.first..block.first + block.count {
+        let (first, second) = (points[i].across, points[i].along)
+        let across = first.hard - first.weight * first.speed(speeds, block.across)
+        let along = second.hard - second.weight * second.speed(speeds, block.along)
+        let most = block.grip * points[i].press.hard
+        let size = across * across + along * along
+        let part = pick(size > most * most, most / root(size), one)
+        across = across * part
+        along = along * part
+        first.push(mut speeds, block, block.across, across - first.hard)
+        second.push(mut speeds, block, block.along, along - second.hard)
+        points[i].across.hard = across
+        points[i].along.hard = along
+    }
+    if block.rolls { block.brake(mut speeds, sum * block.roll) }
+    block.back(speeds, mut motions)
+}
+
+/// Brakes what rolls or spins on a round body.
+@inline(always)
+fn Block.brake(mut block: Block, mut speeds: Speeds, most: simd<f32, 8>) {
+    let spin = speeds.one_spin.sub(speeds.other_spin)
+    let fast = root(spin.dot(spin))
+    let way = spin.scale(one_over(fast))
+    let weight = one_over(way.dot(block.ease_one.apply(way)) + way.dot(block.ease_other.apply(way)))
+    let rolled = block.rolled.sub(spin.scale(weight))
+    let size = root(rolled.dot(rolled))
+    let part = pick(size > most, most / size, all(1.0))
+    let turns = (fast > all(1e-6)) & (block.roll > all(0.0))
+    let next = Wide { x: pick(turns, rolled.x * part, block.rolled.x), y: pick(turns, rolled.y * part, block.rolled.y), z: pick(turns, rolled.z * part, block.rolled.z) }
+    speeds.twist(block, next.sub(block.rolled))
+    block.rolled = next
+}
+
+/// Gives the speed of a hit back.
+fn Block.bounce_back(block: Block, mut points: Vec<Points>, mut motions: Vec<Motion>) {
+    if !block.bounces { return }
+    let speeds = block.speeds(motions)
+    let zero = all(0.0)
+    for i in block.first..block.first + block.count {
+        let row = points[i].press
+        let hits = (points[i].closing <= all(-1.0)) & (points[i].most > zero) & (block.bounce > zero)
+        let press = pick(hits, above_zero(row.hard - row.weight * (row.speed(speeds, block.normal) + block.bounce * points[i].closing)), row.hard)
+        row.push(mut speeds, block, block.normal, press - row.hard)
+        points[i].press.hard = press
+        points[i].most = std.simd.f32x8.max(points[i].most, press)
+    }
+    block.back(speeds, mut motions)
+}
+
+/// Writes the pushes into the contacts.
+fn Block.keep(block: Block, points: Vec<Points>, mut contacts: Vec<Contact>) {
+    let rolled = block.rolled.rows()
+    for lane in 0..LANES { if block.contacts[lane] != NOTHING { contacts[block.contacts[lane].to_u64()].rolled = taken(rolled, lane) } }
+    for i in 0..block.count {
+        let closing = std.simd.f32x8.to_array(points[block.first + i].closing)
+        let most = std.simd.f32x8.to_array(points[block.first + i].most)
+        let press = std.simd.f32x8.to_array(points[block.first + i].press.hard)
+        let across = std.simd.f32x8.to_array(points[block.first + i].across.hard)
+        let along = std.simd.f32x8.to_array(points[block.first + i].along.hard)
+        for lane in 0..LANES {
+            if block.contacts[lane] == NOTHING { continue }
+            let name = block.contacts[lane].to_u64()
+            if i >= contacts[name].count { continue }
+            contacts[name].points[i].closing = closing[lane]
+            contacts[name].points[i].most = most[lane]
+            contacts[name].points[i].press = press[lane]
+            contacts[name].points[i].across = across[lane]
+            contacts[name].points[i].along = along[lane]
+        }
+    }
+}

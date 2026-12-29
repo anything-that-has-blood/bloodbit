@@ -16,17 +16,97 @@ fn find_key(keys: Vec<Key>, key: Key) -> u64 {
     if low < keys.len() && keys[low].pair == key.pair && keys[low].piece == key.piece { low } else { keys.len() }
 }
 
+/// A mover and a body near it.
+@derive(Copy, Eq, Ord) struct Beside { mover: u32, item: u32 }
+
+/// The next step looks again at what is near this body.
+fn Space.stir(mut space: Space, index: u32) {
+    if space.all_stirred { return }
+    if space.stirred.len() > space.held.len() { space.all_stirred = true; space.stirred.clear(); return }
+    space.stirred.push(index)
+}
+
+/// The bodies that got another place in the tree, each once, and a mark for each body whether it is one of them.
+struct Stirred { items: Vec<u32> = [], marks: Vec<bool> = [], all: bool = false }
+
+/// Asks the tree only about the bodies that got another place in it.
+fn Space.find_pairs(mut space: Space) {
+    let stirred = space.take_stirred() ?? return
+    space.join_pairs(stirred, space.pairs_round(stirred, 0, stirred.items.len()))
+}
+
+/// Nothing when all is as in the step before.
+fn Space.take_stirred(mut space: Space) -> Option<Stirred> {
+    let all = space.all_stirred
+    if all {
+        space.stirred.clear()
+        for i in 1..space.movers.len() { if space.falls(i.to_u32()) { space.stirred.push(space.movers[i].held) } }
+        space.pairs.clear()
+        space.all_stirred = false
+    }
+    if space.stirred.is_empty() { return .None }
+    let stirred = Stirred { marks: Vec.filled(space.held.len(), false), all }
+    for item in space.stirred { if !stirred.marks[item.to_u64()] { stirred.marks[item.to_u64()] = true; stirred.items.push(item) } }
+    space.stirred.clear()
+    .Some(stirred)
+}
+
+/// The pairs of these bodies, those of two that both are stirred once for each of them.
+fn Space.pairs_round(space: Space, stirred: Stirred, from_: u64, end: u64) -> Vec<Beside> {
+    let new: Vec<Beside> = []
+    let around: Vec<u32> = []
+    let room = geo.vec3(SOON * 3.0, SOON * 3.0, SOON * 3.0)
+    for item in stirred.items[from_..end] {
+        if !space.held[item.to_u64()].alive { continue }
+        let mover = space.held[item.to_u64()].mover
+        let moves = space.falls(mover)
+        let leaf = space.held[item.to_u64()].leaf.to_u64()
+        around.clear()
+        space.tree.near(space.tree.branches[leaf].low.back(room), space.tree.branches[leaf].high.add(room), { other => around.push(other) })
+        for other in around {
+            if other == item { continue }
+            if moves { new.push(Beside { mover, item: other }) }
+            let second = space.held[other.to_u64()].mover
+            if !stirred.all && !stirred.marks[other.to_u64()] && space.falls(second) { new.push(Beside { mover: second, item }) }
+        }
+    }
+    new
+}
+
+/// Sorts new pairs in between those that stay.
+fn Space.join_pairs(mut space: Space, stirred: Stirred, move new: Vec<Beside>) {
+    std.slice.sort_unstable(mut new)
+    let old = std.mem.take(mut space.pairs)
+    let all: Vec<Beside> = Vec.with_capacity(old.len() + new.len())
+    let at: u64 = 0
+    for one in old {
+        if stirred.marks[one.item.to_u64()] || !space.falls(one.mover) || stirred.marks[space.movers[one.mover.to_u64()].held.to_u64()] { continue }
+        while at < new.len() && new[at] < one { all.push(new[at]); at += 1 }
+        all.push(one)
+    }
+    while at < new.len() { all.push(new[at]); at += 1 }
+    space.pairs = move all
+    let starts: Vec<u32> = Vec.filled(space.movers.len() + 1, 0)
+    for pair in space.pairs { starts[pair.mover.to_u64() + 1] += 1 }
+    for i in 1..starts.len() { starts[i] += starts[i - 1] }
+    space.starts = move starts
+}
+
+/// It has a weight, so that `step` moves it.
+fn Space.falls(space: Space, mover: u32) -> bool { space.movers[mover.to_u64()].light > 0.0 }
+
 /// The contacts of the step before that must be found again, sorted by their names.
 struct Before { contacts: Vec<Contact> = [], keys: Vec<Key> = [] }
 
 fn Space.find_contacts(mut space: Space) {
+    space.find_pairs()
     let before = space.keep_resting()
     let resting = space.contacts.len()
     let tied = space.tied()
     let all = std.mem.take(mut space.contacts)
     all.reserve(before.contacts.len() + 16)
-    let (around, parts): (Vec<u32>, Vec<u32>) = ([], [])
-    for i in 1..space.movers.len() { if space.moves(i) { space.meet_around(i, tied, mut around, mut parts, mut all) } }
+    let parts: Vec<u32> = []
+    for i in 1..space.movers.len() { if space.moves(i) { space.meet_around(i, tied, mut parts, mut all) } }
     for i in resting..all.len() { all[i].recall(before, space.movers) }
     space.contacts = move all
     space.name_contacts(resting)
@@ -63,26 +143,19 @@ fn Space.keep_resting(mut space: Space) -> Before {
 const AWAKE: u32 = 0x8000_0000
 
 /// All contacts of a body that moves; those with another one that moves come only once.
-fn Space.meet_around(space: Space, i: u64, tied: Vec<u64>, mut around: Vec<u32>, mut parts: Vec<u32>, mut new: Vec<Contact>) {
-    let mover = space.movers[i]
-    let held = space.held[mover.held.to_u64()]
-    let (low, high) = space.room(held)
+fn Space.meet_around(space: Space, i: u64, tied: Vec<u64>, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+    let mover = space.movers[i].held
+    let held = space.held[mover.to_u64()]
+    let (low, high) = space.rooms[mover.to_u64()]
     let room = geo.vec3(SOON, SOON, SOON)
-    let box = Branch { low, one: 0, high, other: 0 }
-    around.clear()
-    space.tree.near(low.back(room), high.add(room), { item => around.push(item) })
-    std.slice.sort_u32(mut around)
-    for item in around {
-        let other = space.held[item.to_u64()]
-        if item == mover.held || (held.layer & other.meets) == 0 || (other.layer & held.meets) == 0 { continue }
-        let second = space.movers[other.mover.to_u64()]
-        if second.light > 0.0 && !second.asleep && other.mover.to_u64() < i { continue }
-        let (other_low, other_high) = space.room(other)
-        if !box.meets(other_low.back(room), other_high.add(room)) { continue }
-        if holds_two(tied, i.to_u32(), other.mover) { continue }
-        let first = std.num.min(item, mover.held)
-        let last = std.num.max(item, mover.held)
-        space.meet(first, last, mut parts, mut new)
+    for at in space.starts[i].to_u64()..space.starts[i + 1].to_u64() {
+        let item = space.pairs[at].item
+        let (other_low, other_high) = space.rooms[item.to_u64()]
+        if !low.under(other_high.add(room)) || !other_low.back(room).under(high) { continue }
+        let other = space.held[item.to_u64()].mover
+        if other.to_u64() < i && space.moves(other.to_u64()) { continue }
+        if (held.layer & space.held[item.to_u64()].meets) == 0 || (space.held[item.to_u64()].layer & held.meets) == 0 || holds_two(tied, i.to_u32(), other) { continue }
+        space.meet(std.num.min(item, mover), std.num.max(item, mover), mut parts, mut new)
     }
 }
 
@@ -130,11 +203,11 @@ fn Contact.remember(mut contact: Contact, old: Contact, movers: Vec<Mover>) {
         if best == 4 { continue }
         used[best] = true
         let point = old.points[best]
-        let slide = old.across.scale(point.across.hard).add(old.along.scale(point.along.hard))
-        contact.points[i].press.hard = point.press.hard
+        let slide = old.across.scale(point.across).add(old.along.scale(point.along))
+        contact.points[i].press = point.press
         let (across, along) = sideways(contact.normal)
-        contact.points[i].across.hard = slide.dot(across)
-        contact.points[i].along.hard = slide.dot(along)
+        contact.points[i].across = slide.dot(across)
+        contact.points[i].along = slide.dot(along)
     }
 }
 

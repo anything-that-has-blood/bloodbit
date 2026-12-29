@@ -8,7 +8,7 @@ How fast bloodbit is, how large a game is, and how its size and its code stand b
 | **47,600 trees with shadows** | 9.2 ms of the card, 22 million triangles drawn ([forest](https://anything-that-has-blood.github.io/bloodbit/forest/)) |
 | **14 rocks of a million triangles** | 1.9 ms of the card, 2.8 million triangles drawn ([rocks](https://anything-that-has-blood.github.io/bloodbit/rocks/)) |
 | **A million entities** | 1.1 to 1.3 ms for a step on 16 threads ([ECS](ecs.md)) |
-| **1,000 bodies that fall on a heap** | 5.0 ms for a step on one thread ([physics](bump.md)) |
+| **1,000 bodies that fall on a heap** | 2.5 ms for a step on one thread ([physics](bump.md)) |
 | **A changed line** | a new picture after 2.3 seconds |
 | **A page in the browser** | 2.7 MB to load; three.js 0.14 MB, Godot at least 9.7 MB |
 | **The code of the same scene** | 59 % of the characters of three.js, 39 % of a script for Godot ([all results](measures.md#code)) |
@@ -35,11 +35,11 @@ The first second of a run is not in the frames a second. [Large scenes](drawing.
 | A step of 10,000 entities, two systems | 0.08 ms | 0.03 ms |
 | A step of 100,000 entities | 0.77 ms | 0.12 ms |
 | A step of 1,000,000 entities | 8.3 ms | 1.1 to 1.3 ms |
-| A step of 216 falling bodies, 420 contacts | 1.1 ms | |
-| A step of 1,000 falling bodies, 1,650 contacts | 5.0 ms | |
-| A step of 2,744 falling bodies, 4,729 contacts | 14 to 15 ms | |
+| A step of 216 falling bodies, 420 contacts | 0.5 ms | 0.4 ms |
+| A step of 1,000 falling bodies, 1,600 contacts | 2.3 to 2.5 ms | 1.5 to 1.8 ms |
+| A step of 2,744 falling bodies, 4,600 contacts | 8.4 to 9.7 ms | 5.3 to 9.2 ms |
 
-All are the mean. These are times on one thread. `fn bodies` of a game steps on all of them, which was measured only on 4 busy threads so far ([bump.md](bump.md#measured)).
+All are the mean. The falling bodies were measured on 29 December, while other programs used the computer. The step on all threads is `fn bodies` of a game ([bump.md](bump.md#measured)).
 
 ## The size of a game
 

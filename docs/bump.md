@@ -97,9 +97,13 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - Joints between bodies that are tens of metres apart hold too: a light body that a long arm pulls hard is harder to turn in that step, and a joint that was torn apart comes back with at most 8 metres a second.
   Two welds between the same two bodies, or a ring of them, can tremble a little and then never sleep: take one.
 - On all threads: each body looks for its contacts alone, and they come together in the order of the bodies. Heaps that do not touch each other share nothing, so each thread takes some of them, with their joints.
-  One heap that has nearly all contacts is solved by one thread, because each contact needs what the one before it left. The end of a step, with the tree of the boxes, runs on one thread too.
-- Only `+ - * /` and square roots, in a fixed order, so each system must give the same numbers. Two runs and a copy do in the tests; nobody has
-  compared two systems yet.
+  One heap that has nearly all contacts is solved by one thread, because each group of contacts needs what the one before it left. The end of a step, with the tree of the boxes, runs on one thread too.
+- The contacts are solved eight at a time. `grouped` in `eight.blood` puts them in groups that share no body with weight, so the order in a group
+  does not matter, and each system gets the same groups. Box2D 3 and [Fletch](https://jonathanperis.dev/fletch/) do it in this way too.
+- A space keeps the pairs of bodies that are near each other, and asks the tree only about bodies that got another place in it. The pairs change
+  no result: a copy without them finds the same contacts.
+- Only `+ - * /` and square roots, in a fixed order, so each system must give the same numbers. Two runs and a copy do in the tests, and 2,744 bodies
+  that fell for ten seconds were at the same places to the last bit on Linux and in WebAssembly.
 - `Scene.cast` and `App.pick` use the same tree for meshes of 64 triangles or more. They need no bodies.
 
 ## Measured
@@ -115,24 +119,25 @@ and `court.rubble.main` for the bodies with weight (mean of the first three seco
 | A step of a walker on them | 10 µs |
 | A body that moves up to 10 cm, 10,000 in the space | 0.8 µs |
 | All that touch among 10,000 balls (5,400 pairs) | 16 ms; boxes 29 ms |
-| `step` of 216 boxes and balls that fall on a heap (420 contacts) | 1.5 to 2.1 ms |
-| The same with 1,000 (1,650 contacts) and 2,744 (4,729) | 6.4 to 9.5 ms and 20 to 38 ms |
+| `step` of 216 boxes and balls that fall on a heap (420 contacts) | 0.5 to 0.7 ms |
+| The same with 1,000 (1,650 contacts) and 2,744 (4,690) | 2.2 to 3.7 ms and 7.3 to 11.8 ms |
 
-The step on all threads, on an Intel Xeon with 2.3 GHz and 4 threads that other programs used at the same time, so free threads give more. One moment of each scene of `court.rubble.main`, repeated 500 times and more, the fastest (`BLOOD_THREADS=2 dist/rubble` for two threads):
+The step on all threads, on an AMD Ryzen 7 5700X with 16 threads that other programs used at the same time, so free threads give more. One moment of each scene of `court.rubble.main`, repeated 500 times, the fastest.
+"Before" is the solver for one contact after the other, with a question to the tree for each body in each step, on the same computer in the same minutes:
 
-| A step of | `step` | In `bodies`, 2 threads | 4 threads |
-| --- | ---: | ---: | ---: |
-| 216 boxes and balls that fall on one heap | 1.3 ms | 1.1 ms | 1.0 ms |
-| 1,000 | 6.3 ms | 5.2 ms | 4.5 ms |
-| 2,744 | 19.1 ms | 18.0 ms | 13.6 ms |
-| 3,200 in 400 heaps | 15.7 ms | 11.0 ms | 9.1 ms |
-| 100 chains of ten links | 2.0 ms | 1.7 ms | 1.7 ms |
-| 4,900 that rest, and 20 balls that roll | 0.5 ms | 0.5 ms | 0.5 ms |
-| 64 on one heap, or a tower of 54 planks | 0.2 ms | one thread | one thread |
+| A step of | `step` | before | In `bodies`, 16 threads | before |
+| --- | ---: | ---: | ---: | ---: |
+| 216 boxes and balls that fall on one heap | 0.43 ms | 0.99 ms | 0.30 ms | 0.75 ms |
+| 1,000 | 2.2 ms | 4.8 ms | 1.4 ms | 2.9 ms |
+| 2,744 | 6.6 ms | 14.7 ms | 4.0 ms | 8.9 ms |
+| 3,200 in 400 heaps | 5.0 ms | 11.9 ms | 2.6 ms | 3.9 ms |
+| 100 chains of ten links, only joints | 1.4 ms | 1.4 ms | 0.9 ms | 0.8 ms |
+| 4,900 that rest, and 20 balls that roll | 0.34 ms | 0.40 ms | 0.37 ms | 0.43 ms |
+| 64 on one heap | 0.09 ms | 0.19 ms | one thread | one thread |
 
 While other programs use all threads of the computer, a step in `bodies` can also take a quarter longer than on one, because it waits for the last thread.
 
-Where the time of one thread goes: in a heap 55 to 65 % for the search and the contacts, about 30 % for the pushes and 5 % for the end of the step; in towers 40 % and 40 %; in chains that touch nothing half for the joints and 40 % for the end.
+Where the time of one thread goes in a heap: about 60 % for the search and the contacts, about 30 % for the pushes. In chains that touch nothing it is half for the joints and 40 % for the end of the step.
 Vehicles of [rides](rides.md) are cheap here: 100 that drive take 0.14 ms in `space.step`, and 0.9 ms in `rides.step`, which runs on one thread.
 
 Two things made the tree four times faster: `if a < b { a } else { b }` in place of `std.f32.min`, which also has rules for numbers that
