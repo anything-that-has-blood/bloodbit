@@ -21,7 +21,7 @@ if [ "$1" = part ]; then
         git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
         blood check > "$log" 2>&1 || { tell; echo "Not pushed: it does not compile."; exit 1; }
         if [ -z "$tried" ]; then
-            tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
+            tested=$(for folder in $(changed_in '\(packages\|examples\|recipes\|servers\)'); do [ -z "$(find "$folder" -name '*_tests.blood')" ] || echo "$folder"; done)
             if [ -n "$tested" ]; then
                 BLOOD_TEST_TIMEOUT_MS=240000 limited 900 blood test --release $tested > "$log" 2>&1
                 case $? in

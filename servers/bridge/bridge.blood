@@ -1,0 +1,109 @@
+/// The program round a game that is no page. Its standard input is what the game says, its standard output what the game hears:
+///
+///   mkfifo down
+///   BLOODBIT_MESSAGES=1 dist/cove < down | dist/bridge ws://127.0.0.1:8080/play dist/cove.key > down
+///
+/// The file has the key of the player, and is made at the first start. When the connection ends, it comes back by itself.
+namespace bridge
+
+const SECOND: u64 = 1_000_000_000
+/// So long one look at the socket waits, in nanoseconds.
+const LOOK: u64 = 4_000_000
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    if words.len() != 2 { std.sys.Stdio.eprintln("bridge ws://HOST:PORT/play FILE-OF-THE-KEY"); return 2 }
+    let key = key_in(words[1]) catch { _ => { std.sys.Stdio.eprintln("The key of the player is not in ${words[1]}, and cannot be written there."); return 1 } }
+    provide { std.tasks.PoolTasks, http.DnsLookup } {
+        let said = std.sync.Channel.new<str>(256)
+        defer said.release()
+        scope {
+            let ears = fork { listen(said) }
+            carry(words[0], key, said)
+            // The game may never say anything again, and nobody can wake who reads.
+            if !said.is_closed() { std.sys.Process.exit(0) }
+            std.tasks.Task.join_ok(move ears)
+        }
+    }
+    0
+}
+
+fn key_in(file: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    if std.sys.Fs.exists(file)? { return std.sys.Fs.read_text(file)?.trim().clone() }
+    let key = std.text.to_hex(std.sys.Random.bytes(16)?)
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(key))?
+    key
+}
+
+/// Reads what the game says, until it ends.
+fn listen(said: std.sync.Channel<str>) needs { std.sys.Stdio } {
+    let rest = std.bytes.Bytes.new()
+    loop {
+        if (std.sys.Stdio.read_in(mut rest) ?? 0) == 0 { said.close(); return }
+        for line in lines_of(mut rest) { if line.starts_with("realm ") { let _ = said.try_send(line.clone()) } }
+    }
+}
+
+/// Takes the whole lines out of `bytes`.
+fn lines_of(mut bytes: std.bytes.Bytes) -> Vec<str> {
+    let end = bytes.len()
+    while end > 0 && bytes.view_of()[end - 1] != '\n' { end -= 1 }
+    let text = std.text.from_utf8_lossy(bytes.view_of()[0..end])
+    bytes.consume(end)
+    [line.trim().clone() for line in text.lines() if line.trim() != ""]
+}
+
+/// Holds the connection until the game ends or the player goes on somewhere else.
+fn carry(address: str, key: str, said: std.sync.Channel<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, std.tasks.Tasks } {
+    let wait: u64 = 500
+    while !said.is_closed() {
+        match (try http.WsConn.connect(address, [], .None, http.WsDialConfig { allow_insecure: true, allow_private_ips: true })) {
+            .Ok(wire) => {
+                let stays = talk(mut wire, key, said, mut wait)
+                http.WsConn.abort(move wire)
+                if !stays { return }
+            }
+            .Err(e) => std.sys.Stdio.eprintln("no connection: $e")
+        }
+        wait = std.num.min(wait * 2, 10_000)
+        std.tasks.sleep(std.time.millis(wait.to_i64())) ?? return
+        let _ = said.drain(mut Vec<str>.new())
+    }
+}
+
+/// One connection. False when the player went on in another window.
+fn talk(mut wire: http.WsConn, key: str, said: std.sync.Channel<str>, mut wait: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    wire.send_text("realm hello $key", std.sys.Clock.now() + SECOND) ?? return true
+    tell_game("realm open")
+    while !said.is_closed() {
+        match (try wire.next_event(std.sys.Clock.now() + LOOK)) {
+            .Ok(.Some(.Message(.Text(line)))) => {
+                tell_game(line)
+                if line == "realm elsewhere" { return false }
+                if line.starts_with("realm view") { wait = 500 }
+            }
+            .Ok(.None) => return true
+            .Ok(_) => {}
+            .Err(_) => if !(wire.phase() is .Open) { return true }
+        }
+        while said.try_recv() is .Ok(line) { wire.send_text(line, std.sys.Clock.now() + SECOND) ?? return true }
+    }
+    true
+}
+
+fn tell_game(line: str) needs { std.sys.Stdio } { if !line.contains("\n") { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () } }
+
+test "lines come whole out of what the game wrote" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("realm hands 0 1 0,0,0\r\n\nrealm ha")
+    assert lines_of(mut bytes) == ["realm hands 0 1 0,0,0"]
+    bytes.push_str("nds\n")
+    assert lines_of(mut bytes) == ["realm hands"] && bytes.len() == 0
+}
+
+test "the key of a player is made one time" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let key = key_in("key")?
+        assert key.len() == 32 && key_in("key")? == key
+    }
+}

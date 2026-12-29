@@ -1,0 +1,53 @@
+/// What comes in over HTTP: the pages of the game go to Bloodline, and `/play` becomes a WebSocket.
+namespace gate
+
+/// The files of a page that `tools/bit web` made. `/` leads to `/?server`: this tells the page that a server is here.
+/// A game with accounts or a list of rooms puts its own `bl.Web` in this place.
+pub layer Pages(folder: str): bl.Web needs { std.sys.Fs, bl.Log } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            let answer = if req.method != "GET" && req.method != "HEAD" { bl.Fail.NotFound.to_resp() }
+                else if req.path == "/healthz" { bl.Health {}.healthz() }
+                else if folder == "" { bl.Resp.text(404, "This server has no page. The game connects to /play.") }
+                else if req.path == "/" && !req.raw_query.split("&").any({ part => part == "server" }) { bl.Resp.empty(302).with_header("location", if req.raw_query == "" { "/?server" } else { "/?server&${req.raw_query}" }) }
+                else if req.path == "/favicon.ico" { bl.Resp.empty(204) }
+                else { bl.recover(try bl.serve_file(folder, req.path[1..req.path.len()], req)) }
+            answer.with_default_header("x-content-type-options", "nosniff").with_default_header("referrer-policy", "no-referrer")
+        }
+    }
+}
+
+/// A socket on its way from the thread of HTTP to the one of the world, with what it already said.
+struct Arrived { socket: i32, said: std.bytes.Bytes }
+
+/// `origins` are other sites whose pages may connect.
+layer Door(arrived: view std.sync.Channel<Arrived>, origins: Vec<str>): http.Exchange needs { http.App, std.sys.Net } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.path() != std.bytes.of_str("/play") { return .Reply(http.App.handle(mut req)) }
+        if req.method() != .Get || !(req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") || req.header("sec-websocket-version") != .Some("13") { return .Reply(http.Response.text(400, "Here is a WebSocket.")) }
+        let accept = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+        if accept == "" { return .Reply(http.Response.text(400, "The key of the WebSocket is wrong.")) }
+        if req.header("origin") is .Some(origin) {
+            if !may_come(origin, req.header("host") ?? "", origins) { return .Reply(http.Response.text(403, "Another site may not connect.")) }
+        }
+        let head = http.ResponseHead.new(101)
+        head.headers.set("Upgrade", "websocket") ?? return .Abort
+        head.headers.set("Connection", "Upgrade") ?? return .Abort
+        head.headers.set("Sec-WebSocket-Accept", accept) ?? return .Abort
+        .Upgrade { head }
+    }
+
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let (_, socket, said) = http.DetachedConn.into_raw(move detached)
+        if arrived.send(Arrived { socket, said }) is .Err(_) { http.SocketTransport.close(http.SocketTransport { listener: -1 }, socket) }
+        .None
+    }
+}
+
+/// A page may connect to the server that it came from. A program that is no page has no origin.
+fn may_come(origin: str, host: str, origins: [str]) -> bool {
+    let site = if origin.starts_with("https://") { origin[8..origin.len()] } else if origin.starts_with("http://") { origin[7..origin.len()] } else { return false }
+    site == host || origins.any({ one => one == origin })
+}

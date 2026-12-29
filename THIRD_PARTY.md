@@ -34,6 +34,8 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
 | [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.25/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
+| [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.16.0) 0.16.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
+| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
 [`reader`](https://github.com/anything-that-has-blood/bloodbit/releases/tag/reader) has the finished program with the texts of their licences. They are not in this

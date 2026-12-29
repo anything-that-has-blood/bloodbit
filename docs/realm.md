@@ -39,12 +39,65 @@ app.scene.move_to(me.own, on_sand(me.guest.now.at, 0.0))  // draws `now`
 ```
 
 - The own figure moves at once: `now` is the last view of the server and then all hands that it did not count yet. The others are shown 0.1 s later, on their way between two views.
-- `alone`, `waits`, `full` and `fault` tell the player what is going on. `fault` means that the server and the game are of two versions.
+- `alone`, `waits`, `full`, `elsewhere` and `fault` tell the player what is going on. `fault` means that the server and the game are of two versions.
 - `realm.Nodes` keeps one node for each number of a `papers.Rows`, makes it when the thing comes into sight, and takes it away after.
 
-## The server
+## The program of the server
 
-`realm.opened(world, text)` makes the server, or takes it up again where the text of the last one ended. It knows no network: a program gives it lines and carries its answers.
+```sh
+sh tools/build.sh cove_server && tools/bit web cove
+dist/cove_server                                  # then open http://127.0.0.1:8080 in two windows
+```
+
+[`examples/cove/server`](../examples/cove/server/server.blood) is all of it:
+
+```blood
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, gate.WrongWorld, gate.WrongPlan } {
+    provide { std.tasks.PoolTasks, bl.Log.Stderr } {
+        provide { gate.Pages("dist/cove-web") } { gate.serve(cove.Cove {}, gate.plan(gate.Plan { keeps: "dist/cove.world", computers: 4 })?)? }
+    }
+}
+```
+
+- **It needs no window, no graphics card and no SDL**, only the C library of the system: one file to copy.
+- `keeps` is the file of the world. The server saves it every `each` seconds and at the end (Ctrl+C or SIGTERM), and goes on with it at the next start. A crash loses at most 30 seconds.
+  **A file that it cannot read stops the start**, so a wrong version never writes over a world. Give new fields of the world a first value, as for [saves](saving.md).
+- `GATE_ADDRESS`, `GATE_PORT`, `GATE_KEEPS`, `GATE_MOST` and `GATE_ORIGINS` in the environment change the plan. Without `GATE_ADDRESS=0.0.0.0` only this computer reaches the server.
+- **For players outside put a proxy with a certificate in front**, such as Caddy: `play.example.org { reverse_proxy 127.0.0.1:8080 }`. The server speaks plain HTTP, and without TLS everybody on the way can read the key of a player.
+- The file of the world has the keys of all players. Start the server as a user of its own, with `umask 077`.
+- `/healthz` answers while the server lives. The log has each page that somebody asked for, and never a key.
+
+The package is [`servers/gate`](../servers/gate/gate.blood). [Bloodline](https://github.com/anything-that-has-blood/bloodline) serves the pages, and what a game adds: put a `bl.Web` of your own in the place of `gate.Pages`, for accounts or a list of best scores.
+It lies outside `packages`, because no game needs HTTP to run. A game that wants a server names it in its `workspace.blood`, and then calls `blood pkg lock`:
+
+```
+members: ["...", "bloodbit/packages/*", "bloodbit/servers/*", "server"]
+grants: [
+    Grant { via: ["http", "schedule"], caps: [.Clock] }
+    Grant { via: ["http", "tls"], caps: [.Fs] }
+    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+]
+```
+
+### A page and a program as players
+
+- **A page** has the lines of [`examples/cove/web/head.html`](../examples/cove/web/head.html) in its own `web/head.html`. It connects when `?server` stands in the address: the server leads there from `/`. The same page without a server plays alone.
+  The key of the player stays in the browser. A connection that ends comes back by itself.
+- **A program** gets its lines from [`servers/bridge`](../servers/bridge/bridge.blood) (`blood build bridge.main --release -o dist/bridge`), which keeps the key in a file:
+
+```sh
+mkfifo down
+BLOODBIT_MESSAGES=1 dist/cove < down | dist/bridge ws://127.0.0.1:8080/play dist/cove.key > down
+```
+
+### How many players
+
+A turn may take 16.7 ms. On one thread of a Xeon at 2.3 GHz, with all players on the small island of `cove`, a turn takes 0.05 ms for 16 players and 0.5 ms for 64, and each player gets 3 or 9 KB a second.
+Most of it is `see` and the difference, 20 times a second for each player. It grows with the square when all stand together, so in a large world `see` must look only near the player, for example with a grid.
+
+## The server alone
+
+`gate` is made of this, and a program with other connections can use it too. `realm.opened(world, text)` makes the server, or takes it up again where the text of the last one ended. It knows no network.
 
 | Call | What it does |
 | --- | --- |
@@ -61,9 +114,9 @@ app.scene.move_to(me.own, on_sand(me.guest.now.at, 0.0))  // draws `now`
 | --- | --- |
 | `realm open`, `realm alone` | The program round the game, to the game: a connection to a server stands, or is over. |
 | `realm hello KEY` | The program round the game, to the server, first of all: who comes. The same key is the same player, also after a restart. |
-| `realm hands 7 311 0,0 0.5,1,1*3` | The game: it has view 7, and here are its hands from the 311th on. |
+| `realm hands 7 311 0,0,0 90,90,1*3` | The game: it has view 7, and here are its hands from the 311th on: where the stick points, from -127 to 127, and what is held. |
 | `realm view 8 7 900 312 (...)` | The server: view 8, as the difference to view 7, of turn 900, with 312 hands counted. |
-| `realm full` | The server: no place is free. |
+| `realm full`, `realm elsewhere` | The server, before it ends a connection: no place is free, or the same player went on in another window. |
 
 - Lines can come late, twice, in another order or not at all. Each has all that the other side did not confirm. A test loses a quarter of them and lets the others take 3 to 8 turns, in both directions.
 - A line that is wrong changes nothing. Nobody can do more turns than the clock has: hands that come faster wait.
@@ -71,7 +124,7 @@ app.scene.move_to(me.own, on_sand(me.guest.now.at, 0.0))  // draws `now`
 
 ## The way of the lines
 
-A **WebSocket** shall carry them.
+A **WebSocket** carries them.
 
 | | Page | Blood 0.0.25 | |
 | --- | --- | --- | --- |
@@ -84,6 +137,10 @@ that loses some, so WebTransport can take its place later without a change of a 
 
 ## Limits
 
-- The program with the connections is not here yet.
-- `blood test` plays a server and two whole games in one program ([`examples/cove/cove_tests.blood`](../examples/cove/cove_tests.blood)).
-- Accounts, a list of rooms and chat are not here ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)).
+- Tried on one computer with Linux: two and 40 players over sockets in `blood test`, pages in a hidden Chrome, two programs with the bridge, and lines that come late, twice, mixed or not at all without a network between.
+  Nobody tried it between two computers, on Windows, or behind a proxy.
+- One thread plays the world, and one answers HTTP. A world that needs more must be cut into several servers, each with its file.
+- A message from one address is as good as from another: nothing limits how many connections one computer opens, except the places of the server. The proxy can.
+- Who changes their program can still see what `see` gives, and can let a program press the keys.
+- The bridge works where a shell has pipes: Linux and macOS. Phones have no way for a program yet, but their browsers play the page.
+- Accounts, a list of rooms and chat are not here ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)). The key is enough to know a player again.

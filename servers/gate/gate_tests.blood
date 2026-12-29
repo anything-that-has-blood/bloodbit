@@ -1,0 +1,90 @@
+namespace gate
+
+/// The smallest world: it counts who came.
+@derive(papers.Kept) struct Room { came: u32 = 0 }
+@derive(papers.Kept) struct Seen { came: u32 = 0 }
+
+impl realm.World<Seen> for Room {
+    fn come(mut me: Room, _who: u32, _again: bool) { me.came += 1 }
+    fn leave(mut _me: Room, _who: u32) {}
+    fn act(mut _me: Room, _who: u32, _hand: peers.Hand) {}
+    fn step(mut _me: Room) {}
+    fn see(me: Room, _who: u32) -> Seen { Seen { came: me.came } }
+    fn guess(mut _view: Seen, _hand: peers.Hand) {}
+    fn blend(mut _view: Seen, _old: Seen, _new: Seen, _part: f32) {}
+    fn think(_me: Room, _who: u32) -> peers.Hand { peers.Hand {} }
+}
+
+const MASK: [u8; 4] = [7, 90, 200, 33]
+
+fn caller() -> Caller { Caller { socket: -1, wire: 1, came: std.bytes.Bytes.new() } }
+
+fn Caller.gets(mut me: Caller, fin: bool, opcode: u8, text: str) { http.ws_encode_frame_into(mut me.came, fin, opcode, std.bytes.of_str(text), .Some(MASK)) }
+
+test "lines come out of frames, also in parts and with a ping between them" {
+    let caller = caller()
+    caller.gets(true, http.WS_OPCODE_TEXT, "realm hello a")
+    caller.gets(false, http.WS_OPCODE_TEXT, "realm ha")
+    caller.gets(true, http.WS_OPCODE_PING, "?")
+    let whole = caller.came.len()
+    caller.gets(true, http.WS_OPCODE_CONTINUATION, "nds 0 1")
+    let all = std.slice.to_vec(caller.came.view_of())
+    caller.came = std.bytes.Bytes.from_vec(std.slice.to_vec(all[0..whole + 3]))
+    assert caller.line() == .Some("realm hello a") && caller.line() == .None
+    caller.came.push_bytes(all[whole + 3..all.len()])
+    assert caller.line() == .Some("realm hands 0 1") && caller.line() == .None && !caller.leaves
+    assert http.ws_decode_frame(caller.goes.view_of(), LONGEST) == .Frame { frame: http.WsFrame { fin: true, opcode: http.WS_OPCODE_PONG, payload: std.slice.to_vec(std.bytes.of_str("?")) }, consumed: 3 }
+    caller.gets(true, http.WS_OPCODE_CLOSE, "")
+    assert caller.line() == .None && caller.leaves
+}
+
+test "a frame that breaks the rules ends the connection" {
+    let bare = caller()
+    http.ws_encode_frame_into(mut bare.came, true, http.WS_OPCODE_TEXT, std.bytes.of_str("realm hello a"), .None)
+    let long = caller()
+    long.gets(true, http.WS_OPCODE_TEXT, std.text.repeat("a", LONGEST + 1))
+    let piece = caller()
+    piece.gets(true, http.WS_OPCODE_CONTINUATION, "a")
+    let many = caller()
+    for i in 0..5u64 { many.gets(false, if i == 0 { http.WS_OPCODE_TEXT } else { http.WS_OPCODE_CONTINUATION }, std.text.repeat("a", LONGEST / 4)) }
+    let bytes = caller()
+    bytes.gets(true, http.WS_OPCODE_BINARY, "a")
+    let wrong: Vec<Caller> = [bare, long, piece, many, bytes]
+    for one in mut wrong { assert one.line() == .None && one.leaves && one.goes.len() == 4 }
+}
+
+test "who reads slowly misses lines and does not fill the memory" {
+    let caller = caller()
+    for _ in 0..1000 { caller.tell(std.text.repeat("a", 1000)) }
+    assert caller.goes.len() < MOST_WAITING + 1100
+}
+
+test "only the pages of this server and of the sites in the plan may connect" {
+    assert may_come("https://play.example.org", "play.example.org", []) && may_come("http://127.0.0.1:8080", "127.0.0.1:8080", [])
+    assert !may_come("https://other.example.org", "play.example.org", []) && !may_come("null", "null", []) && !may_come("https://play.example.org:81", "play.example.org", [])
+    assert may_come("https://other.example.org", "play.example.org", ["https://other.example.org"])
+}
+
+test "a world that cannot be read stays as it is, and the server does not start" {
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Signals.Test, std.tasks.PoolTasks, bl.Log.Off, Pages("") } {
+        for text in ["", "turn = 5\nkeys = 3", "[world"] {
+            std.sys.Fs.write("room", std.bytes.of_str(text))?
+            let served: Option<()> = try serve(Room {}, Plan { port: 0, keeps: "room" })
+            assert served.is_none() && std.sys.Fs.read_text("room")? == text
+        }
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "the environment changes the plan" {
+    provide { bl.Log.Off, std.sys.Env.Empty } { let same = plan(Plan { port: 5 })?; assert same.port == 5 && same.address == [127, 0, 0, 1] }
+    let said = std.sys.EnvMap.from([("GATE_ADDRESS", "0.0.0.0"), ("GATE_PORT", "81"), ("GATE_MOST", "9"), ("GATE_KEEPS", "room"), ("GATE_ORIGINS", "https://a.example, https://b.example")])?
+    provide { bl.Log.Off, std.sys.Env.Fixed(said) } {
+        let plan = plan()?
+        assert plan.address == [0, 0, 0, 0] && plan.port == 81 && plan.most == 9 && plan.keeps == "room" && plan.origins == ["https://a.example", "https://b.example"]
+    }
+    for (name, value) in [("GATE_PORT", "70000"), ("GATE_ADDRESS", "1.2.3"), ("GATE_ADDRESS", "1.2.3.256")] {
+        let wrong = std.sys.EnvMap.from([(name.clone(), value.clone())])?
+        provide { bl.Log.Off, std.sys.Env.Fixed(move wrong) } { let none: Option<Plan> = try plan(); assert none.is_none() }
+    }
+}

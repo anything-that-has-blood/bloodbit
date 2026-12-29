@@ -1,0 +1,83 @@
+/// One WebSocket: lines come out of its bytes, and lines go into them.
+namespace gate
+
+/// The longest line that a player may send.
+const LONGEST: u64 = 16_384
+/// So much may wait for a player who reads slowly. After that they miss views until it is gone.
+const MOST_WAITING: u64 = 65_536
+/// So many lines of one player count in a turn. The others wait.
+const MOST_LINES: u64 = 8
+
+struct Caller { socket: i32, wire: u64
+    came: std.bytes.Bytes
+    goes: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The parts of a line that came in several frames.
+    parts: std.bytes.Bytes = std.bytes.Bytes.new(), open: bool = false
+    /// The turn in which it came, and whether it said who it is.
+    since: u64 = 0, greeted: bool = false
+    /// Nothing more is read. The socket closes when all is written.
+    leaves: bool = false
+    /// The socket is broken or closed on the other side.
+    over: bool = false }
+
+const SOCKETS: http.SocketTransport = http.SocketTransport { listener: -1 }
+
+fn Caller.read(mut me: Caller) needs { std.sys.Net } {
+    while !me.over && !me.leaves && me.came.len() <= LONGEST * 2 {
+        match SOCKETS.read(me.socket, mut me.came) {
+            .Moved { .. } => {}
+            .Blocked => return
+            _ => me.over = true
+        }
+    }
+}
+
+/// The next whole line, when there is one.
+fn Caller.line(mut me: Caller) -> Option<str> {
+    while !me.leaves {
+        let (frame, size) = match http.ws_decode_frame(me.came.view_of(), LONGEST) {
+            .Incomplete => return .None
+            .Frame { frame, consumed } => (frame, consumed)
+            .TooLarge { .. } => { me.say_goodbye(http.WS_CLOSE_MESSAGE_TOO_BIG); return .None }
+            .Malformed => { me.say_goodbye(http.WS_CLOSE_PROTOCOL_ERROR); return .None }
+        }
+        me.came.consume(size)
+        if !frame.masked { me.say_goodbye(http.WS_CLOSE_PROTOCOL_ERROR); return .None }
+        match frame.opcode {
+            http.WS_OPCODE_PING => if me.goes.len() < MOST_WAITING { http.ws_encode_frame_into(mut me.goes, true, http.WS_OPCODE_PONG, frame.payload, .None) }
+            http.WS_OPCODE_PONG => {}
+            http.WS_OPCODE_CLOSE => me.say_goodbye(http.WS_CLOSE_NORMAL)
+            http.WS_OPCODE_TEXT | http.WS_OPCODE_CONTINUATION => {
+                if (frame.opcode == http.WS_OPCODE_TEXT) == me.open || me.parts.len() + frame.payload.len() > LONGEST { me.say_goodbye(http.WS_CLOSE_PROTOCOL_ERROR); return .None }
+                me.parts.push_bytes(frame.payload)
+                me.open = !frame.fin
+                if frame.fin {
+                    let line = std.mem.take(mut me.parts).to_str() ?? { me.say_goodbye(http.WS_CLOSE_INVALID_PAYLOAD); return .None }
+                    return .Some(line)
+                }
+            }
+            _ => me.say_goodbye(http.WS_CLOSE_UNSUPPORTED_DATA)
+        }
+    }
+    .None
+}
+
+fn Caller.tell(mut me: Caller, line: str) {
+    if !me.leaves && me.goes.len() < MOST_WAITING { http.ws_encode_frame_into(mut me.goes, true, http.WS_OPCODE_TEXT, std.bytes.of_str(line), .None) }
+}
+
+fn Caller.say_goodbye(mut me: Caller, why: u16) {
+    if me.leaves { return }
+    http.ws_encode_frame_into(mut me.goes, true, http.WS_OPCODE_CLOSE, [(why >> 8).to_u8(), (why & 0xff).to_u8()], .None)
+    me.leaves = true
+}
+
+fn Caller.write(mut me: Caller) needs { std.sys.Net } {
+    while !me.over && me.goes.len() > 0 {
+        match SOCKETS.write(me.socket, me.goes, 0) {
+            .Moved { n } => me.goes.consume(n)
+            .Blocked => return
+            _ => me.over = true
+        }
+    }
+}

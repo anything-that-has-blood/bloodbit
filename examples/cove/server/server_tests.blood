@@ -1,0 +1,145 @@
+/// The whole way over sockets of this computer: the server, and players with a WebSocket each. Nobody tried them on Windows yet.
+namespace cove_server
+
+const KEYS: [str; 2] = ["the-key-of-ada-0001", "the-key-of-bob-0002"]
+
+struct Player { wire: http.WsConn, guest: realm.Guest<cove.Cove, cove.Sight>, heard: Vec<str> = [], closed: bool = false }
+
+/// A port that was free a moment ago.
+fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.local_port(listener)?
+}
+
+/// One player more, when the server answers within three seconds.
+fn enter(mut players: Vec<Player>, port: u16, key: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    for _ in 0..300 {
+        match (try http.WsConn.connect("ws://127.0.0.1:$port/play", [], .None, http.WsDialConfig { allow_insecure: true, allow_private_ips: true })) {
+            .Ok(wire) => {
+                wire.send_text("realm hello $key", std.sys.Clock.now() + 1_000_000_000) ?? ()
+                let guest: realm.Guest<cove.Cove, cove.Sight> = realm.begin(cove.Cove {})
+                guest.hear("realm open")
+                players.push(Player { wire, guest })
+                return
+            }
+            .Err(_) => std.tasks.sleep(std.time.millis(10)) ?? ()
+        }
+    }
+}
+
+fn leave(move players: Vec<Player>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for player in move players { let Player { wire, .. } = move player; http.WsConn.abort(move wire) }
+}
+
+/// Plays so many turns in the pace of the clock.
+fn play(mut players: Vec<Player>, turns: u64, hand: peers.Hand) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let wait = 1_000_000 / std.num.max(players.len(), 1)
+    for _ in 0..turns {
+        let due = std.sys.Clock.now() + 1_000_000_000 / 60
+        for player in mut players {
+            while (try player.wire.next_event(std.sys.Clock.now() + wait)) is .Ok(event) {
+                match event {
+                    .Some(.Message(.Text(line))) => { player.guest.hear(line); player.heard.push(line) }
+                    .None => { player.closed = true; break }
+                    _ => {}
+                }
+            }
+            player.guest.step(hand)
+            player.guest.show()
+            if !player.closed { player.wire.send_text(player.guest.tell(), std.sys.Clock.now() + 1_000_000_000) ?? () }
+        }
+        let now = std.sys.Clock.now()
+        if now < due { std.tasks.sleep(std.time.nanos(due - now)) ?? () }
+    }
+}
+
+test "two players over sockets: a chest that only one knows, and a restart of the server" {
+    if std.os.target() is .Windows { return }
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Test, std.sys.MemFs, std.tasks.PoolTasks, http.LiteralLookup, std.sys.TlsRoots.Empty, bl.Log.Off, gate.Pages("")
+    } {
+        let port = free_port()?
+        scope {
+            let client = fork { visit(port) }
+            let first = cove.Cove { sailors: [cove.Sailor { at: geo.vec2(-3.25, -5.5), carries: 3 }, cove.Sailor { at: geo.vec2(8.0, 9.0) }] }
+            let served: Option<()> = try gate.serve(move first, gate.Plan { port, keeps: "beach" })
+            assert std.tasks.Task.join_ok(move client) == "good"
+            assert served.is_some()
+        }
+        assert std.sys.Fs.read_text("beach")?.contains(KEYS[0])
+        scope {
+            let client = fork { visit_again(port) }
+            let served: Option<()> = try gate.serve(cove.Cove {}, gate.Plan { port, keeps: "beach" })
+            assert std.tasks.Task.join_ok(move client) == "good"
+            assert served.is_some()
+        }
+    }
+}
+
+fn visit(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals.TestControl, http.HostLookup, std.tasks.Tasks } {
+    let players = Vec.new_linear<Player>()
+    for key in KEYS { enter(mut players, port, key); play(mut players, 5, peers.Hand {}) }
+    play(mut players, 90, peers.Hand { held: 1 })
+    play(mut players, 30, peers.Hand {})
+    let said = secret(players)
+    leave(move players)
+    std.sys.Signals.Test.inject(std.sys.Signal.Term)
+    said
+}
+
+fn secret(players: Vec<Player>) -> str {
+    if players.len() != 2 { return "not all came in" }
+    let (ada, bob) = (players[0].guest.now.clone(), players[1].guest.now.clone())
+    if ada.chests.all.len() != 1 || ada.chests.all[0].1.pearls != 3 { return "ada has no chest: $ada" }
+    if bob.here != 2 || bob.best != [(0, 3)] || !bob.chests.all.is_empty() { return "bob sees something else: $bob" }
+    let place = "${ada.chests.all[0].1.at.x}"
+    for line in players[1].heard { if line.contains(place) || line.contains("chests=") || line.contains(KEYS[0]) { return "bob heard it: $line" } }
+    if !players[0].heard.any({ line => line.contains(place) }) { return "ada did not hear $place" }
+    "good"
+}
+
+/// The same key in a second window: the first one is told, and its connection ends.
+fn visit_again(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals.TestControl, http.HostLookup, std.tasks.Tasks } {
+    let players = Vec.new_linear<Player>()
+    for _ in 0..2 { enter(mut players, port, KEYS[0]); play(mut players, 30, peers.Hand {}) }
+    let said = if players.len() != 2 { "not all came in" } else {
+        let (first, second) = (players[0].guest.now.clone(), players[1].guest.now.clone())
+        if first.who != 0 || first.chests.all.len() != 1 || first.chests.all[0].1.pearls != 3 { "ada has no chest: $first" }
+        else if !players[0].guest.elsewhere || !players[0].closed || second.chests.all.len() != 1 { "the second window does not count" }
+        else { "good" }
+    }
+    leave(move players)
+    std.sys.Signals.Test.inject(std.sys.Signal.Term)
+    said
+}
+
+test "40 players over sockets, and one who finds no place" {
+    if std.os.target() is .Windows { return }
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Test, std.sys.MemFs, std.tasks.PoolTasks, http.LiteralLookup, std.sys.TlsRoots.Empty, bl.Log.Off, gate.Pages("")
+    } {
+        let port = free_port()?
+        scope {
+            let client = fork { visit_all(port) }
+            let served: Option<()> = try gate.serve(cove.Cove {}, gate.Plan { port, most: 40 })
+            assert std.tasks.Task.join_ok(move client) == "good"
+            assert served.is_some()
+        }
+    }
+}
+
+fn visit_all(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals.TestControl, http.HostLookup, std.tasks.Tasks } {
+    let players = Vec.new_linear<Player>()
+    for i in 0..41u64 { enter(mut players, port, "the-key-of-player-${100 + i}") }
+    play(mut players, 90, peers.aimed(geo.vec2(1.0, 0.0)))
+    let said = if players.len() != 41 { "not all came in" } else { "good" }
+    for i in 0..players.len() {
+        let now = players[i].guest.now.clone()
+        if i < 40 && (now.here != 40 || now.who.to_u64() != i || now.others.all.len() > 39 || players[i].guest.waits) { said = "player $i sees something else: $now" }
+        if i == 40 && !players[i].guest.full { said = "one too many came in" }
+    }
+    leave(move players)
+    std.sys.Signals.Test.inject(std.sys.Signal.Term)
+    said
+}
