@@ -55,6 +55,7 @@ row = { houses = ["cottage"] }
 wide = [9, 11]                     # from, to
 deep = [8, 9.5]
 floors = [1, 2]
+base = 1.5                         # on a slope it stands on a base of so many metres at most
 rooms = ["hall", "kitchen", "bedroom", "bath"]       # the first one has the front door
 upstairs = ["landing", "bedroom", "bath"]            # the rooms on each floor above; the first one has the stairs
 sign = "BAKERY"                    # words over the door
@@ -90,7 +91,35 @@ hard = [0.4, 5.2, 0.4]             # what somebody runs into
 - A room on the first floor has the name `mill_1_up_bedroom`, one on the second floor `mill_1_up_2_bedroom`, and its things `mill_1_up_bedroom_bed`. So a new room below changes no name above.
 - `at` of a thing by hand has the height of its floor in the middle: `at = [1.5, 2.7, 0]` stands on the first floor of a house that is 2.7 metres `high`.
 - One sees steps, but a walker goes over a slope that lies below them (`house.ramps()`). So walkers of `bump` and maps of `ways` go up and down without a jolt.
-- `house.floor_at(y)` says on which floor somebody is, for `sight.open`, and `town.inside_of(place)` in which house.
+- `house.floor_of(place)` says on which floor somebody is, for `sight.open`, and `town.inside_of(place)` in which house.
+
+## Ground that is not flat
+
+![A district on a hill: the streets climb, the houses stand level on their bases, and steps lead to their doors](pictures/borough-hill.png)
+
+Hills and hollows stand in the rules, as many as you want, and where two of them overlap their heights add up:
+
+```toml
+[hill.church]
+at = [-30, -24]                    # its middle
+high = 5                           # metres; less than 0 makes a hollow
+wide = 190                         # from rim to rim
+```
+
+A game with a land of its own gives that instead, and its rules say so with `ground = "Game"` in the first line:
+
+```blood
+let heights = layout.Ground.of(geo.vec2(-200.0, -200.0), geo.vec2(200.0, 200.0), { x, z => hills(x, z) })
+let town = layout.load(mut app, "assets/town.toml", heights)
+```
+
+In both ways the game shows the land and gives it a body, with the heights of `town.land(x, z)`: the streets cut into the hill and fill the hollow there. With the package `land` that is `land.Field.new(401, 401, 1.5, { x, z => town.land(x, z) })`, as in [borough](../examples/borough/borough.blood), where H lets the ground rise and fall. `town.raise(heights)` makes the world again on other ones.
+
+- **A street climbs as much as its kind can**: `climb = 0.1` under `[way.street]` is 10 metres on 100. A steeper one is a fault: "the street `mill` cannot be there: too steep: 34 percent, at most 10". So is one that would need a bridge or a tunnel.
+- **A house stands level** over the highest ground below it, on a base that goes down to the lowest. Where the land before its door is deeper, steps lead down, with a slope below them for walkers. The rules put no house where its base would be higher than `base`, or where its steps would end on the street. When houses are missing for that reason, the fault of `must` says so: a larger `base` helps, more way to the street with `back`, or a lower hill.
+- **What stands by hand** is not moved: "`mill_3` (hands/mill.toml:3) cannot stand at 2.0 1.0: the ground falls 1.9 metres below it, and its base can be 1.5 high at most".
+- The middle number of a thing by hand counts from the land when it stands outside, and from the ground floor in a house.
+- `tools/bit layout GAME survey` walks over the land and the steps too. It knows the hills of the rules. The heights of a game it does not know, and says so: ask the open game then, with `tools/bit GAME "layout survey"`.
 
 ## Changes by hand
 
@@ -166,5 +195,6 @@ It goes over the stairs too: "nobody gets up to `up_landing`: the way over the s
 
 ## Limits
 
-- The ground is flat. Streets of a district form a grid that `wander` bends.
+- Streets of a district form a grid that `wander` bends, also on a hill: they do not go round it. A house stands on its base and is never cut into the slope.
+- On hills the land below a street lies 0.12 metres under its asphalt, so that it never shows through, and a walker goes on the land.
 - Houses are rectangles with walls of boxes, and all floors of one have the same list of rooms, each in another order. For a look of your own read `town.houses`: `rooms`, `doors`, `windows` and `things` are plain data, and `house.place(at)` gives a place of it in the world.
