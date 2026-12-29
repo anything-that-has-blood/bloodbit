@@ -11,7 +11,7 @@ How fast bloodbit is, how large a game is, and how its size and its code stand b
 | **1,000 bodies that fall on a heap** | 5.0 ms for a step on one thread ([physics](bump.md)) |
 | **A changed line** | a new picture after 2.3 seconds |
 | **A page in the browser** | 2.7 MB to load; three.js 0.14 MB, Godot at least 9.7 MB |
-| **The code of the same scene** | 58 % of the characters of three.js, 39 % of a script for Godot ([all results](measures.md#code)) |
+| **The code of the same scene** | 59 % of the characters of three.js, 39 % of a script for Godot ([all results](measures.md#code)) |
 
 26 December 2026, bloodbit 0.1.0 with Blood 0.0.23, release build, 1280 x 720 with 4 samples and no window. NVIDIA RTX 3070 (driver 620.70), AMD Ryzen 7 5700X, Linux.
 Each run began when the processor was less than 12 % busy, and there were two or three runs for each number.
@@ -71,7 +71,7 @@ Characters without comments and without the spaces before a line, for the same s
 | `lights` | 1209 | 2238 | 2957 |
 | `tweens` | 1126 | 2707 | 2789 |
 
-- [15 scenes](sizes.md) have a twin in three.js: together bloodbit has 58 % of the characters. In `coins`, a whole small game, both are the same length.
+- [15 scenes](sizes.md) have a twin in three.js: together bloodbit has 59 % of the characters. In `coins`, a whole small game, both are the same length.
 - The twins for Godot are GDScript in [`compare/godot`](../compare/godot/cube.gd), and they ran in Godot 4.7.2. They make all in code, as an agent does. Most people who use Godot put such a scene together in its editor and write
   only a few lines, so this is no measure for them. The scene files are not counted.
 

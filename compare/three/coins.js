@@ -57,9 +57,11 @@ again.textContent = 'Again';
 document.body.append(words, again);
 
 const speed = new THREE.Vector3();
-let found;
+const rounds = JSON.parse(localStorage.getItem('rounds') ?? '[]');
+let found, began;
 function begin() {
   found = 0;
+  began = performance.now();
   speed.set(0, 0, 0);
   ball.position.set(0, 0.5, 0);
   coins.forEach((coin, i) => {
@@ -106,6 +108,10 @@ renderer.setAnimationLoop(() => {
       coin.scale.setScalar(0.99);
       pad?.vibrationActuator?.playEffect('dual-rumble', { strongMagnitude: 0.6, duration: 100 });
       found++;
+      if (found === 12) {
+        rounds.push((performance.now() - began) / 1000);
+        localStorage.setItem('rounds', JSON.stringify(rounds));
+      }
       words.textContent = found === 12 ? 'All 12 coins!' : `${found} of 12 coins`;
     }
   }

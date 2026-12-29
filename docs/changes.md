@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **What players do**: with the new package `tally` a game notes numbers such as how long a round took, and `tools/bit tally GAME` shows them ([tally.md](tally.md)). `coins` does it.
 - **A world from rules**: with the new package `layout` a text file says what a district must have, and a seed makes its streets, houses, rooms and furniture. What somebody changed by hand lies in a file of its own and stays when the rules run again.
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
 - **Screen readers on Linux**: a game in a window says its menus to Orca, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)).

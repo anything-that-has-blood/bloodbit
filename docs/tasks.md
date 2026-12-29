@@ -234,6 +234,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Vibration, share, rate the game, open a link, notification** (haptics, review, reminder, push): `app.rumble`, `app.share`, `app.ask_review`, `app.open_page`, `app.remind`, see [platforms.md](platforms.md#what-a-phone-does-for-a-game), [pocket](../examples/pocket/pocket.blood)
 - **Web, phone, Windows, macOS** (browser, android, ios, platform, export, build, port): `tools/bit web`, `tools/bit pack`, `tools/bit NAME phone` for an Android phone, its emulator or the iPhone simulator, see [platforms.md](platforms.md)
 - **Release** (steam, itch, testflight, app store, google play, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)
+- **Know what players do** (analytics, telemetry, statistics, metrics, how long a level takes, balance, retention): the package `tally`, `me.tally.note("round", seconds)`, then `tools/bit tally GAME`, see [tally.md](tally.md), [coins](../examples/coins/coins.blood)
 - **Name, icon and version of an app** (app id, bundle, package name, app icon, build number, sign, aab, apk): `bloodbit.Window { id, icon, version }`, see [shipping.md](shipping.md#name-id-icon-and-version)
 - **Screenshots for the stores** (store page, feature graphic, app store pictures, play store): `tools/bit GAME store`, see [shipping.md](shipping.md#pictures-for-the-stores)
 - **Privacy policy, data safety, age rating** (GDPR, data collection, children, privacy label): what the engine keeps and sends, see [shipping.md](shipping.md#privacy-and-age)

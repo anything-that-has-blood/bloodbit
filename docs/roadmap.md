@@ -222,7 +222,7 @@ Optional packages:
 
 - **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
 - **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
-- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): statistics, remote settings, experiments. Purchases go through the App Store and Google Play; those of Steam, subscriptions and a check by a server are open.
+- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): statistics that go to a server when the player agrees, remote settings, experiments. A game can note numbers on the computer of the player already ([tally.md](tally.md)). Purchases go through the App Store and Google Play; those of Steam, subscriptions and a check by a server are open.
 
 ## Next for tarn
 
