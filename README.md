@@ -1,10 +1,10 @@
 # Handover: bloodbit on a computer without a graphics card
 
-State: 29 December 2026. You are the **lead** for the work in "Your work". Another lead works on the other computer at the same time. Delete the branch `handover/notes` when you do not need it any more.
+State: 29 December 2026, 10:45, version 3. **All work that nobody began is yours now, also the issues about light and pictures.** The lead on the other computer begins no new issue. Delete the branch `handover/notes` when you do not need it any more.
 
 **The goal of the owner:** "work on all issues in our github issues list and roadmap. Start subagents to speed up work. Work until all is done."
 
-The other computer has an RTX 3070. It finishes all that is begun, and it keeps the work that needs a card ("What stays there"). Nothing that you get is half finished.
+The other computer has an RTX 3070. It finishes five issues that are begun, and it measures on the card what you ask for.
 
 ## Start
 
@@ -21,9 +21,13 @@ The other computer has an RTX 3070. It finishes all that is begun, and it keeps 
 - Finished work goes directly to `main`: no question, no branch, no pull request, never force.
 - Several agents: each has a worktree of its own and pushes with `sh tools/push.sh part`. Nobody but the lead runs long checks. See "Several agents at once" in `docs/engine.md`.
 - Pull before you begin and before each push. Never remove a comment that exists. Almost no new comments, no casts, exact versions, no emojis, tests without mocks.
-- Before each push run also `blood lint` and `tools/bit api --check`. The CI is red when one of them is, and `push.sh part` does not run them.
+- Before each push run also `blood lint` and `tools/bit api --check`. `push.sh part` asks both about the files that you changed.
 - Close an issue only when each point of its "Done means" is done, pushed and tested. Otherwise tick what is done and write what is left. Do not claim a test or a device that nobody tried.
 - Never put private data into the repository, an issue, or a request to another service. The repository is public.
+
+## Work for the computer with a card
+
+Write into the issue, under the words "For the computer with a card": the commit, the exact command, and what number or picture you want to know. Add the label `card` to the issue. The other lead looks for this label, runs it, and answers in the issue. Go on with other work until then.
 
 ## Without a card
 
@@ -37,33 +41,30 @@ The other computer has an RTX 3070. It finishes all that is begun, and it keeps 
 
 ## Your work
 
-**You can begin these now.** They change other packages than the work on the other computer:
-
-| Issue | Remark |
-| --- | --- |
-| #93 #95 #97 phones | only the simulator of the iPhone is left, in the CI. The plan and the traps are in [phones.md](phones.md) |
-| #71 film scenes as text | |
-| #56 mods | |
-| #86 content for a large world | step 2 (rules and a seed) needs nothing; step 3 waits for #41, #80 and #81 |
-| #43 network | the way with a server; it uses Bloodline |
-| #57 online services, #58 live games | try them with a server of your own, not with accounts |
-| #62 screen reader outside of the browser | Linux can be tried here; Windows and macOS only compile in the CI |
-| #29 Windows at home | needs KVM, and a question about the licence for the owner |
-
-**These wait** until the other computer has its part on `main`. Look at the issue in the second column: when it is closed, or says that this part is pushed, begin.
+You already have #43, #56, #57, #58, #62, #71, #86, #93, #95 and #97. After them, in this order:
 
 | Issue | Waits for | Remark |
 | --- | --- | --- |
-| #80 ways over a large land | #41 | |
+| #105 a sky with true air, and clouds | | begin with the air alone in `alps`. A game that names no air must look and cost the same |
+| #82 many people | | the processor is the limit: clips on the jobs that exist, and only the bones that changed. Keep `OLD_VERTEX` right (c3ccd3a) |
+| #157 packed files on phones | | `curl` is not there on a phone |
+| rest of #76: brushes, level ground, plans, spread colours | #41 | `Scene.repaint_part` and `plans.Pointer` are ready for it; #73 is done |
 | #78 work on all threads | #41 | `Scene.gather` and the step of `bump` |
-| #107 wind and gravity | #41, #72 | the issue needs nothing, but it changes `bump` and the plants |
-| #42 water, cloth, soft bodies | #72, #78 | both change `bump`; convex shapes are part of it |
-| rest of #76: brushes, level ground, plans, spread colours | #41, #73 | both change `land` or `plans` |
-| #79 people and traffic | #72, #78 | the rules here, the many figures on a card |
+| #80 ways over a large land | #41 | `tiles.arrived(level)` and `tiles.left(level)` come with #41 |
+| #107 wind and gravity | #41, #72 | it changes `bump` and the plants |
+| #42 water, cloth, soft bodies | #72, #78 | convex shapes are part of it |
+| #81 a city that loads in parts | #41, #80 | also step 3 of #86 |
+| #83 light for a whole city | #105 | takes the sky and the clouds from #105 |
+| #79 people and traffic | #72, #78, #82 | |
 | #85 a search | #72, #79, #80 | the chase on foot can begin after #72 |
-| #108 a round world | #41 | the rules here, the looks on a card |
-| #77 borough | #76 | |
+| #40 virtual textures and shadow maps | | the largest change of the renderer: alone, not beside #83 |
+| #108 a round world | #41, #105 | |
+| #77 borough | #76, #79 | |
+| #87 downtown | nearly all others | |
 | #109 flight, #110 land from map data | #72 #107, and #86 | their issues say: wait until a game needs it. So take them last |
+| #18 light from walls (parent) | | all its tasks are done: compare it with the roadmap, move what is left into issues of its own, close it |
+
+"Waits for" ends when the issue is closed, or when a comment there says that this part is on `main`.
 
 From `docs/roadmap.md`, also without a card: "Made for agents", "More of it in Blood", the lists for two dimensions and voxels, "Next for tarn" where it is no light, and the conditions in `docs/release.md`.
 
@@ -71,19 +72,17 @@ Give agents that work at the same time different packages. Six agents filled 16 
 
 ## What stays there
 
-**Do not begin these.** Agents work on the first five now:
+Agents finish these now. Do not begin them:
 
 - #41 worlds in parts (`land`, `bloodbit`, `stage`).
 - #72 #84 vehicles and damage (`bump`, `rides`).
-- #73 armies (`army`, `plans`, `ways`, `ecs`).
-- #89 #106 packed files, also from a server (`host`, `agent`, `bit`).
-- #70 action and close combat. It joins with the example `fray`, whose commits are not on GitHub yet.
-- #18, #40, #81, #82, #83, #105: they are about the time and the picture of a card.
-- #87 downtown: the last one, it needs nearly all others.
-- #128: the check of the last examples with `phone`.
-- The comparison of all pictures on a true card, after each group of parts.
+- #70 action and close combat (`feats`). It joins with the example `fray`, whose commits are not on GitHub yet.
+- #89 #106: the code is on `main`, only the last rides on the card are left.
+- #128: only `rally` on a phone is left.
+- #29: a machine with Windows needs KVM, which you do not have.
+- The comparison of all pictures on a true card, and all issues with the label `card`.
 
-Branches `handover/places`, `handover/vehicles` and `handover/armies` belong to these agents, who delete them. Leave them alone.
+Branches `handover/places` and `handover/vehicles` belong to these agents, who delete them. Leave them alone.
 
 **Before you begin an issue, look whether a comment says that somebody works on it, and write one when you begin.** Both computers push to the same `main`.
 
@@ -97,10 +96,8 @@ Branches `handover/places`, `handover/vehicles` and `handover/armies` belong to 
 
 ## State of the checks
 
-- Pictures on the RTX 3070 at `a511237`: 101 of 102 agreed. `mayor` did not, and it agrees since `413f23e`.
-- The last whole green CI on Linux and Windows was at `d3f25e2`, on macOS at `1353827`.
-- Later runs were red for three reasons. Each has a repair: `traces_pictures` (`fda2029`), `mayor` (`413f23e`), and four types of `rides` without an explanation (`e7dbe76`), with a warning of the linter that came to light after it (`b49fcb4`).
-- The CI confirms the first two on Linux and Windows. **No finished run confirms the third one yet, and no run was green as a whole after `d3f25e2`.** The other lead watches this and repairs it. Look at the newest run before you blame a commit of your own.
+- The CI was red for these reasons, and each has a repair on `main`: `traces_pictures`, `mayor`, names without words in `rides` and `feats`, two warnings of the linter, and 14 pictures that changed with a5724fd (`0a60205a`, and `siege` in `124033b3`).
+- No finished run confirmed all of them together at 10:45. Look at the newest finished run of `check` before you blame a commit of your own. Many pushes cancel the runs that wait: push in groups when you can.
 - With Mesa 26.3.2, two checks of the ray tests fail (`packages/render/paint_tests.blood`, lines 394 and 845). The CI has Mesa 25.2.8 and passes. The reason is not known.
 
 ## Small things without an issue
