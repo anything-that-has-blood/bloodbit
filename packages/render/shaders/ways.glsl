@@ -29,12 +29,15 @@ float engine_mirrors(float to_light, float to_eye, float to_half, float square) 
     return spread * 0.5 / max(to_light * sqrt(square + (1.0 - square) * to_eye * to_eye) + to_eye * sqrt(square + (1.0 - square) * to_light * to_light), 0.000001);
 }
 
+// How much a surface throws back at its rim: all, but what throws back less than any real matter (below 2 %) lies in a hollow, and one without shine has none there too.
+float engine_rim(vec3 base) { return clamp(dot(base, vec3(16.5)), 0.0, 1.0); }
+
 // How much light from all sides a surface throws back as shine, after Karis; the numbers are those of DFGApprox in three.js (MIT).
 vec3 engine_shine_of(vec3 base, float roughness, float to_eye) {
     vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float a = min(r.x * r.x, exp2(-9.28 * clamp(to_eye, 0.0, 1.0))) * r.x + r.y;
     vec2 part = vec2(-1.04, 1.04) * a + r.zw;
-    return base * part.x + part.y;
+    return base * part.x + part.y * engine_rim(base);
 }
 
 // The light that comes from a way: a sky over a ground, and rough surfaces see much of it at once.

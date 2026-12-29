@@ -17,6 +17,10 @@ Each picture belongs to a node of `scene.camera`. It moves with the node, it is 
   screen in the world.
 - `app.menu.film(row, app.scene.film(face, .{ width: 96, height: 96, finished: true, only: hero }), 48.0, 48.0)` puts it into a menu. `only` shows one
   node and what it carries, and `finished` gives the picture the tone and the glow of the scene.
+- A portrait has its own light and no background: `let film = app.scene.film(face, .{ width: 320, height: 220, only: house, apart: true, clear: true, once: true,
+  studio: .Some(.{ way: .{ x: 0.6, y: 0.7, z: 0.4 }, sun: 0xfff0d8, energy: 2.1, ambient: 0xcfdcec, ambient_energy: 0.9, tone: .Aces }) })`. With `apart` no other
+  camera sees `only`, so it may stand anywhere. With `once` it is painted one time, when all that it shows has reached the card; from `app.scene.film_ready(film)` on the camera
+  and the house may go, and the texture stays until `app.scene.free_texture(film)`.
 - `app.scene.hide_from(above, roof)`: this camera does not see the node. Its shadow stays.
 - `app.scene.stop_showing(camera)` ends its picture and gives the texture back.
 

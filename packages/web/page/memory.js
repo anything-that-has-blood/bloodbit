@@ -11,6 +11,7 @@ const READERS = {
 };
 const WRITERS = {
     u32: (view, at, value) => view.setUint32(at, value, true),
+    i32: (view, at, value) => view.setInt32(at, value, true),
     f32: (view, at, value) => view.setFloat32(at, value, true),
     u64: (view, at, value) => view.setBigUint64(at, BigInt(value), true),
     i64: (view, at, value) => view.setBigInt64(at, BigInt(value), true),

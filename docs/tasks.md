@@ -13,6 +13,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 - **Begin with a small whole game** (recipe, starter, kit, genre, platformer, shooter, tower defence, puzzle, adventure, house with rooms, horror, stealth): `sh tools/new.sh ../my-game shooter`, see [the recipes](games.md#recipes): [platformer](../recipes/platformer/platformer.blood), [shooter](../recipes/shooter/shooter.blood), [defence](../recipes/defence/defence.blood), [puzzle](../recipes/puzzle/puzzle.blood), [adventure](../recipes/adventure/adventure.blood), [rooms](../recipes/rooms/rooms.blood)
 
+- **The window on the desktop** (borderless, full screen, maximise, position, monitor, remember where the window was, focus, close button, save on quit): `app.desk`, `app.place_window`, `app.largest_window`, `app.cover_screen`, `app.full_screen`, `app.quitting`, see [api.md](api.md)
+
 ## The player moves
 
 - **Walk in first person** (fps, shooter, mouse look, eyes): `app.walk()`, with walls `Walk.step` and a `bump.Walker`, see [bump.md](bump.md), [walk](../examples/walk/walk.blood), whole games [shooter](../recipes/shooter/shooter.blood) and, in a house, [rooms](../recipes/rooms/rooms.blood)
@@ -21,6 +23,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Jump and run in 3D** (3D platformer, obstacle course, obby, moving platform, lift, ferry, falling platform, rolling ball, push a crate, rope bridge, checkpoint, come back after a fall, knock back, best time): `bump.Walker` on bodies that `space.carry` moves, see [bump.md](bump.md), a whole game [climb](../examples/climb/climb.blood), a player of the test that knows the way in `climb_tests.blood`
 - **Jump and run in 2D** (platformer, side scroller, jump, second jump in the air, double jump, late jump, coyote time, one way platform, ladder, slope, tiles): `pixel` paints, `flat` moves the figure, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), a whole game [platformer](../recipes/platformer/platformer.blood)
 - **Move from above in 2D** (top down, stealth, twin stick, maze): `flat.Space` and `input.way`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood)
+- **All keys, a held key again, the name of a key** (Home, plus, minus, numpad, key repeat, echo, shortcut, keymap, show a key): `Key`, `input.repeated`, `Key.shown`, see [api.md](api.md#appinput)
 - **Keys, gamepad and fingers at once** (controls, input, buttons, remap, touch, mobile, controller): `app.action`, `input.way`, `app.hints`, [coins](../examples/coins/coins.blood)
 - **Steer with a wheel, pedals, a flight stick or a throttle** (steering wheel, racing, joystick, hotas, rudder, gas, brake, clutch, analog): `app.lever`, `input.lever`, see [devices.md](devices.md), [kart](../examples/kart/kart.blood)
 - **Drive a car** (vehicle, racing game, wheels, suspension, tyres, grip, drift, hand brake, gears, engine, motor, truck, lorry, trailer, motorbike, motorcycle, tank, kart, race track, skid marks, racing line): the package `rides`, see [rides.md](rides.md), [rally](../examples/rally/rally.blood)
@@ -31,6 +34,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A camera in 2D** (follow the hero, side view, scroll): `screen.follow`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood)
 - **A camera over a town** (strategy, rts, top down, bird, pan, city builder): `app.survey`, `app.look_to`, `app.look_after`, [knoll](../examples/knoll/knoll.blood), [mayor](../examples/mayor/mayor.blood)
 - **Several views** (split screen, minimap, mirror, portal, security camera, two players): `scene.split`, `scene.inset`, `scene.mirror`, `scene.portal`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **A portrait of a thing for a menu** (icon, thumbnail, card of a vehicle or a house, transparent, own light, drawn one time): `scene.film` with `only`, `apart`, `studio`, `clear` and `once`, see [cameras.md](cameras.md#more-cameras-in-a-frame)
 - **Play over a network** (multiplayer, online, coop, versus, lan, rollback): the package `peers`, see [peers.md](peers.md), [puck](../examples/puck/puck.blood)
 
 ## Others in the world
@@ -53,6 +57,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Body parts that come off** (gore, dismember, limbs, blood, headshot): [siege](../examples/siege/gore.blood)
 - **Bodies, shells, blood or debris that stay** (corpses, gore, decals, litter, no limit, nothing vanishes): `bloodbit.pile`, see [api.md](api.md), [siege](../examples/siege/gore.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
+- **A world that steps while its picture is drawn** (simulation thread, tick beside the frame, double buffer, fixed step, large city): `app.beside(move world, next: true)`, see [jobs.md](jobs.md#when-it-is-done)
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
 
@@ -112,9 +117,13 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 ## On the window
 
+- **Saves with a picture, a photo of the game, the date of a save** (screenshot, thumbnail, save slot, album, large save, binary file, today, date and time): `app.snap`, `app.snapped`, `picture.png`, `app.save_file`, `app.write_file`, `app.now`, see [saving.md](saving.md#files-of-your-own)
+- **Play a sound from anywhere** (one shot, by name, limit of voices, cooldown of a sound, bus, mixer groups): `app.sound_at`, `app.sounds.group_of`, `count_in`, `since`, see [sound.md](sound.md#from-anywhere-in-the-game)
 - **Main menu, pause and settings** (title screen, options, start screen, choose a level, quit, volume): `app.pause_menu`, `app.settings`, `menu.panel`, see [menus.md](menus.md), [bazaar](../examples/bazaar/bazaar.blood), start screen and levels [puzzle](../recipes/puzzle/puzzle.blood)
+- **A layout and a look down to the pixel** (theme, style box, border, shadow, container, anchors, port of a Godot interface, Control): `app.menu.ui`, see [menus.md](menus.md#a-menu-built-by-hand)
 - **Words and bars on the window** (hud, ui, gui, interface, label, health bar, button, slider, text, message in the middle, value of a bar): `app.label`, `app.menu`, `menu.set`, see [menus.md](menus.md), [paint](../examples/paint/paint.blood)
 - **Keys after a click on a button** (focus, Enter begins, button keeps the keys, Space): `menu.focus(button)` gives a button the keys, `menu.focus(bloodbit.Control {})` gives them back to the game, see [menus.md](menus.md)
+- **The mouse is over the interface** (wheel on a list, zoom behind a panel, pointer over ui, typing in a field moves the camera): `menu.under_mouse()` and `menu.writes()`, see [menus.md](menus.md)
 - **Menus on a phone** (tall window, portrait, upright, layout, narrow): `menu.anchor` moves a panel, `menu.text` fits its lines again, `app.size` tells the shape, look with `resize 390 844`, see [menus.md](menus.md)
 - **Show the way to the goal** (arrow, marker, compass, objective, map mark): `app.map` with `app.map_mark`, and a beam of light over the thing, [adventure](../recipes/adventure/adventure.blood)
 - **Show where enemies are that nobody sees** (off screen indicator, threat arrow, radar, danger behind): `app.point_to`, see [menus.md](menus.md), [temple](../examples/temple/radar.blood)
@@ -140,6 +149,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Light bouncing around a room** (multiple bounces, world-space irradiance cache, final gather): `scene.indirect`, `scene.irradiance_cache`, [room](../examples/room/room.blood), [api.md](api.md)
 - **Bake light into a static room** (lightmaps, indirect sunlight, colour bleeding, offline global illumination): `lightmap.Room.bake`, [atrium](../examples/atrium/atrium.blood), [api.md](api.md)
 - **Reflect different rooms on shiny tiles** (local reflection probes, glossy metal, box projection, environment maps): `scene.probes`, [gallery](../examples/gallery/gallery.blood), [api.md](api.md)
+- **Marks over glass, water and smoke** (draw order, transparent, clear, sorting, render priority, on top): `scene.set_order(material, 10)`, see [api.md](api.md)
 - **Focus light through glass or water** (caustics, refracted shafts), `Light.caustics`, `stage.Mesh.refraction`, [focuslight](../examples/focuslight/focuslight.blood), [api.md](api.md)
 - **Keep rough metal bright** (GGX, multiple scattering, white furnace), `scene.multiple_scattering`, [furnace](../examples/furnace/furnace.blood), [api.md](api.md)
 - **Spread light around a bright lamp** (glare, lens scattering, bloom), `Bloom.glare`, [glare](../examples/glare/glare.blood), [api.md](api.md)
@@ -147,10 +157,19 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Cast a soft shadow from a ceiling panel** (area light, penumbra), `Light.radius`, [panel](../examples/panel/panel.blood), [api.md](api.md)
 - **Trace shafts of light through dust** (path tracing, fog, scattering), `scene.fog`, [dust](../examples/dust/dust.blood), [api.md](api.md)
 - **Grow fur on a moving mesh** (shells, hair, wind), `fur.Coat`, [plush](../examples/plush/plush.blood), [api.md](api.md)
+- **See ambient occlusion alone** (SSAO, GTAO, ASSAO, hemisphere samples, edge filter, mild drawn corners), `scene.occlusion`, `scene.view`, [corners](../examples/corners/corners.blood), [api.md](api.md)
+- **Smooth edges and the size of the picture** (antialiasing, FXAA, SMAA, MSAA, TAA, upscaling, FSR, render scale, supersampling, sharpness, graphics settings): `screen.samples`, `screen.smooth`, `screen.quick`, `screen.sharpness`, `screen.growth`, `screen.softness`, see [api.md](api.md)
 - **See ambient occlusion alone** (SSAO, GTAO, hemisphere samples, edge filter), `scene.occlusion`, `scene.view`, [corners](../examples/corners/corners.blood), [api.md](api.md)
 - **Shine a flashlight through local fog** (volumetric shafts, slats, mist), `Fog.spots`, `Fog.extent`, [shafts](../examples/shafts/shafts.blood), [api.md](api.md)
 - **Bounce a flashlight off a wall** (indirect spotlight, colour bleeding), `Light.bounce`, [flashlight](../examples/flashlight/flashlight.blood), [api.md](api.md)
 - **Light and shadow** (sun, lamp, night, torch, spot, day and night): `scene.sun`, [lights](../examples/lights/lights.blood), many lamps [relight](../examples/relight/relight.blood), a still picture without the card `scene.direct`, reflections [chrome](../examples/chrome/chrome.blood), path tracing [rays](../examples/rays/rays.blood)
+- **Many copies of one shape** (multimesh, instances, instancing, culling of each copy, forest, grass, crowd of still things, patch, chunk of plants): `scene.many` with `bloodbit.Copies`, one node for each patch, and `scene.range` for simpler far ones, see [api.md](api.md), [vale](../examples/vale/vale.blood)
+- **A drawn look** (ink lines, outline, pen, hand drawn, illustration, comic, seasons, snow on everything, fog in the distance, texture array, bc5, bc7, block compression, global uniform, near and far form of a thing, lod, level of detail of my own, fade a shadow with the distance, sun through leaves, backlight, translucent): filters with `first` and `note`, `scene.everywhere`, `scene.layers`, `scene.range`, see [packages.md](packages.md#filters), [vale](../examples/vale/vale.blood)
+- **Light the scene with a sky of my own shader** (custom sky, dome, sky contribution, ambient energy, aerial perspective, fog like the sky): `Surroundings.backdrop`, `energy`, `share`, `scene.ambient_energy`, `Fog.sky`, `AT_CUBEMAP_PASS`, see [api.md](api.md)
+- **Soft shadows** (penumbra, wide sun, area shadow, pcss, blurry shadow far from the thing): `Light.wide` of `scene.sun`, see [api.md](api.md)
+- **Keep a picture of the running game** (save a screenshot from code, photo mode, album): `app.keep_picture("album/3.png")`, see [api.md](api.md)
+- **Many copies of one shape** (multimesh, instances, instancing, forest, grass, crowd of still things, patch, chunk of plants): `scene.many` with `bloodbit.Copies`, one node for each patch, `scene.range` for simpler far ones, and `scene.only_shadow` for simpler shadows, see [api.md](api.md), [vale](../examples/vale/vale.blood)
+- **A drawn look** (ink lines, outline, pen, hand drawn, illustration, comic, seasons, snow on everything, fog in the distance, texture array, global uniform, near and far form of a thing, lod): filters with `first` and `note`, `scene.everywhere`, `scene.layers`, `scene.range`, see [packages.md](packages.md#filters), [vale](../examples/vale/vale.blood)
 - **Fog, glow and other effects** (bloom, ambient occlusion, depth of field, motion blur, outline, toon, post processing, shader): [mist](../examples/mist/mist.blood), [studio](../examples/studio/studio.blood), [speed](../examples/speed/speed.blood), [comic](../examples/comic/comic.blood), old television [arcade](../examples/arcade/arcade.blood)
 - **Sharp 2D** (sprite, card game, puzzle, vector, parallax, drawing, cartoon): the package `drawn`, see [drawn.md](drawn.md), [stroll](../examples/stroll/stroll.blood)
 - **Sprites from words** (generate, ai, model, animated character, sprite sheet, consistent frames, two resolutions, local): `tools/models/models.sh` makes them on your card, `tools/bit sprites` turns them into pixels, see [sprites.md](sprites.md), [ruckus](../examples/ruckus/ruckus.blood)

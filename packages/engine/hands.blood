@@ -83,27 +83,27 @@ pub fn Engine.feel(mut e: Engine, event: InputEvent) {
 }
 
 /// The control under a point: the topmost one that takes the mouse.
-fn Engine.under(e: Engine, node: u64, above: geo.Vec2, point: geo.Vec2, clip: geo.Rect) -> u64 {
+fn Engine.under(e: Engine, node: u64, above: Spot, point: geo.Vec2, clip: geo.Rect) -> u64 {
     let i = row(node)
     if !e.nodes[i].visible || !e.nodes[i].inside { return 0 }
     let class = e.nodes[i].class
     if class == .CanvasLayer { return 0 }
     let count = e.nodes[i].children.len()
     if !class.canvas_item() {
-        for k in 0..count { let found = e.under(e.nodes[i].children[count - 1 - k], geo.Vec2.ZERO, point, clip); if found != 0 { return found } }
+        for k in 0..count { let found = e.under(e.nodes[i].children[count - 1 - k], Spot {}, point, clip); if found != 0 { return found } }
         return 0
     }
     if e.nodes[i].box.deaf { return 0 }
-    let at = above.add(e.nodes[i].box.at).add(e.nodes[i].canvas.shift)
-    let area = geo.Rect { at, size: e.nodes[i].box.size }
+    let spot = e.spot_in(above, node)
+    let area = e.box_of(node, spot)
     let inner = if e.nodes[i].box.clip { clip.shared(area) } else { clip }
     if class == .Scroll {
         for bar in [e.nodes[i].range.down, e.nodes[i].range.across] {
-            let room = geo.Rect { at: at.add(e.nodes[row(bar)].box.at), size: e.nodes[row(bar)].box.size }
+            let room = e.box_of(bar, e.spot_in(spot, bar))
             if e.nodes[row(bar)].visible && room.has(point) && inner.has(point) { return bar }
         }
     }
-    for k in 0..count { let found = e.under(e.nodes[i].children[count - 1 - k], at, point, inner); if found != 0 { return found } }
+    for k in 0..count { let found = e.under(e.nodes[i].children[count - 1 - k], spot, point, inner); if found != 0 { return found } }
     if e.nodes[i].box.round && point.sub(area.at.add(area.size.scale(0.5))).length() > area.size.x / 2.0 { return 0 }
     if class.control() && e.nodes[i].box.filter != 2 && inner.has(point) && area.has(point) { node } else { 0 }
 }
@@ -115,7 +115,7 @@ pub fn Engine.find_under(mut e: Engine, point: geo.Vec2) -> u64 {
         let top = layers[layers.len() - 1 - l]
         if !e.nodes[row(top)].visible { continue }
         let count = e.nodes[row(top)].children.len()
-        for k in 0..count { let found = e.under(e.nodes[row(top)].children[count - 1 - k], geo.Vec2.ZERO, point, clip); if found != 0 { return found } }
+        for k in 0..count { let found = e.under(e.nodes[row(top)].children[count - 1 - k], Spot {}, point, clip); if found != 0 { return found } }
     }
     0
 }
@@ -126,13 +126,42 @@ pub fn Engine.hover(mut e: Engine) {
     e.hover_on(e.find_under(e.hands.at))
 }
 
+/// Tells each control on which the mouse is or was, also those that let it through to the one above.
 fn Engine.hover_on(mut e: Engine, found: u64) {
     let old = e.hands.hovered
     if found == old { return }
+    let before = e.reached(old)
+    let after = e.reached(found)
     e.hands.hovered = found
-    if old != 0 && e.lives(old) { e.nodes[row(old)].canvas.stale = true; e.emit(old, .MouseExited) }
-    if found != 0 { e.nodes[row(found)].canvas.stale = true; e.emit(found, .MouseEntered) }
+    for one in before { if !after.contains(one) { e.nodes[row(one)].canvas.stale = true; e.emit(one, .MouseExited) } }
+    for one in after { if !before.contains(one) { e.nodes[row(one)].canvas.stale = true; e.emit(one, .MouseEntered) } }
 }
+
+/// The control and those above it that the mouse reaches through it: up to the first one that stops it.
+fn Engine.reached(e: Engine, node: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let at = node
+    while at != 0 && e.lives(at) && e.class(at).control() {
+        if e.nodes[row(at)].box.filter != 2 { all.push(at) }
+        if e.nodes[row(at)].box.filter == 0 { break }
+        at = e.nodes[row(at)].parent
+    }
+    all
+}
+
+/// Whether the mouse is on a control or on something in it that lets the mouse through.
+pub fn Engine.control_is_hovered(e: Engine, node: u64) -> bool { e.reached(e.hands.hovered).contains(node) }
+/// Whether a press that began on a control still lasts, wherever the mouse is now.
+pub fn Engine.control_is_held(e: Engine, node: u64) -> bool { e.reached(e.hands.held).contains(node) }
+/// The mouse in points of a control, from its top left corner.
+pub fn Engine.control_get_local_mouse_position(e: Engine, node: u64) -> geo.Vec2 { e.local(node, InputEvent { position: e.hands.at }).position }
+
+pub fn Engine.control_on_mouse_entered(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MouseEntered, hook) }
+pub fn Engine.control_on_mouse_exited(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MouseExited, hook) }
+/// The left button of the mouse goes down on a control of any kind, also on a panel or a drawing whose mouse filter is not 2.
+pub fn Engine.control_on_mouse_pressed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MouseDown, hook) }
+/// The player lets a slider go.
+pub fn Engine.slider_on_drag_ended(mut e: Engine, node: u64, hook: u64) { e.connect(node, .DragEnded, hook) }
 
 /// The controls that get an event of the mouse: the one under it, and those above it as long as they let it through.
 pub fn Engine.route(mut e: Engine, event: InputEvent) -> Vec<u64> {
@@ -154,10 +183,10 @@ pub fn Engine.stops(e: Engine, node: u64, event: InputEvent) -> bool {
 }
 
 /// The event as the control sees it: from its own top left corner.
-pub fn Engine.local(e: Engine, node: u64, event: InputEvent) -> InputEvent { InputEvent { position: event.position.sub(e.place(node)), ..event } }
+pub fn Engine.local(e: Engine, node: u64, event: InputEvent) -> InputEvent { let spot = e.spot(node); InputEvent { position: event.position.sub(spot.at).over(std.f32.max(spot.scale, 0.001)), ..event } }
 
 /// Whether the mouse is down on it now.
-pub fn Engine.holds(e: Engine, node: u64) -> bool { e.hands.held == node && e.hands.hovered == node && !e.nodes[row(node)].press.disabled }
+pub fn Engine.holds(e: Engine, node: u64) -> bool { e.control_is_held(node) && e.control_is_hovered(node) && !e.nodes[row(node)].press.disabled }
 
 /// What a control does itself with the mouse.
 pub fn Engine.act(mut e: Engine, node: u64, event: InputEvent) {
@@ -166,6 +195,7 @@ pub fn Engine.act(mut e: Engine, node: u64, event: InputEvent) {
     let left = event.kind == .Button && event.button_index == 1
     let inside = geo.Rect { size: e.nodes[i].box.size }.has(event.position)
     if left && event.pressed && e.nodes[i].box.focus != 0 { e.focus(node); e.hands.focus_hidden = true }
+    if left && event.pressed { e.emit(node, .MouseDown) }
     if class.button() {
         if !left || e.nodes[i].press.disabled { return }
         e.nodes[i].canvas.stale = true
@@ -180,7 +210,7 @@ pub fn Engine.act(mut e: Engine, node: u64, event: InputEvent) {
     match class {
         .Slider => {
             if !e.nodes[i].range.editable { return }
-            if left { e.nodes[i].canvas.stale = true; e.hands.handled = true }
+            if left { e.nodes[i].canvas.stale = true; e.hands.handled = true; if !event.pressed { e.emit(node, .DragEnded) } }
             if left && event.pressed || event.kind == .Motion && e.hands.held == node { e.slide(node, event.position.x) }
             if event.kind == .Button && event.pressed && (event.button_index == 4 || event.button_index == 5) {
                 let step = e.nodes[i].range.step
@@ -252,7 +282,8 @@ fn Engine.click(mut e: Engine, node: u64) {
 }
 
 fn Engine.slide(mut e: Engine, node: u64, x: f32) {
-    let part = geo.clamp((x - 8.0) / std.f32.max(e.nodes[row(node)].box.size.x - 16.0, 1.0), 0.0, 1.0)
+    let grip = e.texture_size(e.icon_of(node, "HSlider", "grabber_highlight")).x
+    let part = geo.clamp((x - grip / 2.0) / std.f32.max(e.nodes[row(node)].box.size.x - grip, 1.0), 0.0, 1.0)
     let range = e.nodes[row(node)].range
     e.range_put(node, range.low + (range.high - range.low) * part.to_f64(), true)
 }
@@ -411,7 +442,9 @@ fn Engine.choose_in_list(mut e: Engine, node: u64) {
 /// The shape of the pointer over the control under it, with Godot's numbers: 0 is the arrow, 2 a hand.
 pub fn Engine.pointer(e: Engine) -> i64 {
     let at = if e.hands.held != 0 { e.hands.held } else { e.hands.hovered }
-    if e.hands.opened != 0 || at == 0 || !e.lives(at) { 0 } else { e.nodes[row(at)].box.cursor }
+    if e.hands.opened != 0 { return 0 }
+    for one in e.reached(at) { if e.nodes[row(one)].box.cursor != 0 { return e.nodes[row(one)].box.cursor } }
+    0
 }
 
 pub fn Engine.takes_part(e: Engine, node: u64) -> bool { e.class(node).control() }

@@ -19,13 +19,14 @@ if me.search is .Some(away) { if move app.back(away) is .Some(back) { let (searc
 
 ## When it is done
 
-| | The job has time | `now: true` |
-| --- | --- | --- |
-| The picture | goes on, and `app.back` gives the value some turns later | waits for it. `fn worked(mut me, mut app)` of the game comes after it and before the picture, and `app.back` always has the value there |
-| Good for | paths, land that comes, a world that goes on by itself | cars, herds, anything that must be right in this picture |
-| Same input, same game | only when the game does not mind in which turn it comes | yes, with each number of threads |
+| | The job has time | `next: true` | `now: true` |
+| --- | --- | --- | --- |
+| The picture | goes on, and `app.back` gives the value some turns later | goes on, but the next turn waits for it, and `app.back` always has the value there | waits for it. `fn worked(mut me, mut app)` of the game comes after it and before the picture, and `app.back` always has the value there |
+| Good for | paths, land that comes | the world itself, that takes its steps while the picture is drawn | cars, herds, anything that must be right in this picture |
+| Same input, same game | only when the game does not mind in which turn it comes | yes | yes, with each number of threads |
 
-- **First things first**: a thread takes a job for this picture before all others, and the thread of the game helps with those. A long job that says `more` is put back after each part, so it never stands in the way. A part of 1 to 5 ms is good.
+- **A world that steps beside its picture**: move the whole world into a job at the end of `turn` with `next: true`, and take it back at the start of the next one. Nothing is copied, no picture sees a half step, and a turn costs only what the step takes longer than the picture. What the picture needs must be in the scene before the world goes.
+- **First things first**: a thread takes a job for this picture before all others, then those with `next: true`, and the thread of the game helps with those. A long job that says `more` is put back after each part, so it never stands in the way. A part of 1 to 5 ms is good.
 - **One after the other**: `app.beside(leaves, now: true, after: [wind.number])` begins when `wind` is done. The job can keep `wind` in its value and read it with `wind.look { wind => ... }`. Take `wind` back only when `leaves` is done too.
 - **Many jobs**: 16 jobs of 7 ms took 117 ms on one thread and 16 ms on all (M4 Pro, 12 threads). An empty job costs about 5 microseconds, so give 100 cars to one job and not one car to each.
 - `away.take()` takes a value back at once, for work that nobody needs any more. It waits when a thread is at it.

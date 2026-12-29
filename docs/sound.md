@@ -13,6 +13,10 @@ Labels of `Playback`: `volume`, `pitch`, `repeat`, `from` (a node; the sound fol
 
 A file with more than 512 KB, such as music, stays on the disk: the engine reads parts of about 4 seconds while it plays, so an hour of music needs some hundred KB of memory. A game sees no difference.
 `app.sounds.playing(voice)` follows the clock of the game and not the loudspeaker, so a tape ends the same on each computer, also when a part came late. A late part makes a short pause, and then the sound is where it would be without it.
+## From anywhere in the game
+
+`app.play(app.sound_at("assets/click.ogg"), group: app.sounds.group_of("effects"))` needs nothing that `start` kept: the file is read once, and the first call makes the group.
+`app.sounds.set_volume(app.sounds.group_of("effects"), 0.8)` is for the settings, `app.sounds.count_in(group)` for no more than some voices at once, and `app.sounds.since(sound)` for a coin that must not ring again at once.
 
 ## Music that follows the game
 

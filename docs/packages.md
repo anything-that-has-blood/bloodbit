@@ -52,6 +52,9 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 - `picture(at)` is what was painted so far, `metres(at)` how far the thing there is, `facing(at)` the way that its surface looks, as the camera sees it. With ray tracing there are no metres and no `facing`.
 - `value(0)` to `value(15)` are the numbers in `Filter.values`. The game can change them in each turn.
 - `light: true` puts it before the tone, where the picture is light and can be brighter than white. There are at most four before the tone and four after it.
+- `first: true` puts it before all other effects, right after the things are painted: focus, glow and fog of light then lie over it. This is the place for lines of ink. There are at most four of these too.
+- Filters can hand a number on. `float note(vec2 at)` in one filter keeps a number for each pixel, and `noted(pixel)` in the next one of the same place reads it, with `ivec2 pixel = ivec2(at * size)`. So a search for edges runs once for a pixel, and the pen reads its neighbours. `picture(pixel)` with an `ivec2` reads exactly one pixel.
+- `rough(at)` is the roughness of the surface. `place(at)` is where the camera sees the pixel, in metres, and `seen_at(place)` where in the picture a place is. `sun_way` is the way to the sun, also as the camera sees it, and `up * to_world()` turns a way of the world into one of the camera.
 - Push it in `start`, also when it begins with `on: false`: then its shader is ready. A filter that is off costs nothing.
 - A shader with a mistake changes nothing in the picture; `tools/bit` tells the line.
 

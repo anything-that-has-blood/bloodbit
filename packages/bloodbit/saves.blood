@@ -2,7 +2,10 @@
 namespace bloodbit
 
 /// All that the game saved lies in one file: these bytes, a sum of the rest, and the rest.
-struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [], safe: bool = true }
+struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [], safe: bool = true
+    /// Files of the game with their names, those that are new or gone since the last write, and those that nobody reads again.
+    files: std.Map<str, Vec<u8>> = std.Map.new(), new_files: Vec<str> = [], gone: Vec<str> = [], out: Vec<(str, Vec<u8>)> = []
+}
 
 const SAVE_MARK: str = "bloodbit save 1\n"
 
@@ -30,6 +33,37 @@ fn value_of<T: bind.Pack>(bytes: Vec<u8>) -> Option<T> {
 
 /// Throws away what `save` kept under this name.
 pub fn App.unsave(mut app: App, name: str) { if app.saves.kept.remove(name) is .Some(_) { app.saves.changed = true } }
+
+/// The names of the kept files, in the file with the other saves.
+const FILES: str = "bloodbit.files"
+/// Before the name of such a file where the names of saved games stand too.
+const A_FILE: str = "files/"
+
+/// Keeps bytes in a file of their own under a name with an ending: `app.save_file("one.save", bytes)`. For what is too large for `save`, which writes all its values again each time.
+/// The files lie in a folder beside the other saves. The engine reads them before the game starts, so `saved_file` has them at once.
+pub fn App.save_file(mut app: App, name: str, move bytes: Vec<u8>) {
+    let _ = app.saves.files.insert(name.clone(), move bytes)
+    if !app.saves.new_files.contains(name) { app.saves.new_files.push(name.clone()) }
+    app.saves.gone.retain({ (one: str) -> bool => one != name })
+    app.save(FILES, app.saved_files())
+}
+
+/// What `save_file` kept under this name.
+pub fn App.saved_file(app: App, name: str) -> Option<Vec<u8>> { .Some((app.saves.files.lookup_str(name) ?? return .None).clone()) }
+
+/// The names of the kept files, in the order of the alphabet.
+pub fn App.saved_files(app: App) -> Vec<str> { let names = [one.clone() for one in app.saves.files.keys()]; names.sort(); names }
+
+/// Takes a kept file away.
+pub fn App.unsave_file(mut app: App, name: str) {
+    if app.saves.files.remove(name).is_none() { return }
+    app.saves.new_files.retain({ (one: str) -> bool => one != name })
+    app.saves.gone.push(name.clone())
+    app.save(FILES, app.saved_files())
+}
+
+/// Writes a file for the player and not for the game, such as a photo: `app.write_file("photos/harbour.png", picture.png())`. It lies beside the kept files, and the game does not read it again. A browser has no place for it.
+pub fn App.write_file(mut app: App, name: str, move bytes: Vec<u8>) { app.saves.out.push((name.clone(), move bytes)) }
 
 /// The names of the saved games, in the file with the other saves.
 const GAMES: str = "bloodbit.games"
@@ -59,10 +93,17 @@ pub fn App.load_game<G: papers.Kept>(mut app: App, name: str, mut game: G) -> bo
 /// The names of the saved games, for a menu.
 pub fn App.saved_games(app: App) -> Vec<str> { let names: Vec<str> = []; for one in app.saves.games.keys() { names.push(one.clone()) }; names.sort(); names }
 
+/// The folder for the files, with the name of the file of the other saves.
+fn Saves.folder(saves: Saves) -> str { if saves.path.ends_with(".save") { saves.path[0..saves.path.len() - 5].clone() } else { "${saves.path}.games" } }
+
+fn Saves.place_of(saves: Saves, name: str) -> str { "${saves.folder()}/${plain_path(name)}" }
+
+/// A name with folders and an ending, which never leaves the folder of the game.
+fn plain_path(name: str) -> str { std.text.join([std.text.join([file_name(bit) for bit in part.split(".")], ".").replace("..", "__") for part in name.split("/")], "/") }
+
 /// The file of a saved game, in a folder with the name of the file of the other saves.
 fn Saves.game_file(saves: Saves, name: str) -> str {
-    let folder = if saves.path.ends_with(".save") { saves.path[0..saves.path.len() - 5].clone() } else { "${saves.path}.games" }
-    "$folder/${file_name(name)}.scene"
+    "${saves.folder()}/${file_name(name)}.scene"
 }
 
 fn sum_of(bytes: [u8]) -> u64 {
@@ -116,11 +157,17 @@ fn Saves.read(path: str) -> Saves needs { std.sys.Fs, std.sys.Stdio } {
     if move kept_in(bytes) is .Some(kept) {
         let saves = Saves { kept: move kept, path: path.clone() }
         saves.read_games()
+        saves.read_files()
         return saves
     }
     std.sys.Stdio.eprintln("The saved file `$path` is broken, so the game starts without it. It is now `$path.broken`.")
     put_file("$path.broken", bytes)
     Saves { path: path.clone() }
+}
+
+fn Saves.read_files(mut saves: Saves) needs { std.sys.Fs } {
+    let names = value_of<Vec<str>>(saves.kept.lookup_str(FILES) ?? return) ?? return
+    for name in names { let bytes = std.sys.Fs.read(saves.place_of(name)) ?? continue; let _ = saves.files.insert(name.clone(), move bytes) }
 }
 
 fn Saves.read_games(mut saves: Saves) needs { std.sys.Fs } {
@@ -142,16 +189,24 @@ fn wrote(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
+    for (name, bytes) in std.mem.take(mut saves.out) { if saves.path != "" { put_file(saves.place_of(name), bytes) } }
     let fresh = std.mem.take(mut saves.fresh)
+    let new_files = std.mem.take(mut saves.new_files)
+    let gone = std.mem.take(mut saves.gone)
     if !std.mem.replace(mut saves.changed, false) || saves.path == "" { return }
     for name in fresh {
         if saves.games.lookup_str(name) is .Some(text) { put_file(saves.game_file(name), std.bytes.of_str(text)) }
         if !saves.cloud.contains(name) { saves.cloud.push(name.clone()) }
     }
+    for name in new_files {
+        if saves.files.lookup_str(name) is .Some(bytes) { put_file(saves.place_of(name), bytes) }
+        if !saves.cloud.contains("$A_FILE$name") { saves.cloud.push("$A_FILE$name") }
+    }
     if !saves.cloud.contains("") { saves.cloud.push("") }
     let number = number_of(number_in_saves(saves.kept) + 1)
     let _ = saves.kept.put(NUMBER.clone(), move number)
     saves.safe = wrote(saves.path, saves.whole())
+    for name in gone { no_file(saves.place_of(name)) }
 }
 
 /// How often the saves were written. The saves of the cloud take the place of those of the computer when they have a higher number.
@@ -162,13 +217,13 @@ fn number_of(number: u64) -> Vec<u8> { let bytes: Vec<u8> = []; bind.Pack.pack<u
 fn number_in_saves(kept: std.Map<str, Vec<u8>>) -> u64 { value_of<u64>(kept.lookup_str(NUMBER) ?? return 0) ?? 0 }
 
 /// The name of the saves in the cloud, and of a saved game there.
-fn cloud_name(name: str) -> str { if name == "" { "game.save" } else { "${file_name(name)}.scene" } }
+fn cloud_name(name: str) -> str { if name == "" { "game.save" } else if name.starts_with(A_FILE) { "file-${plain_path(name[A_FILE.len()..name.len()]).replace("/", "_")}" } else { "${file_name(name)}.scene" } }
 
 /// Before the game starts: takes the saves of the cloud when somebody played on another computer since. The old ones stay beside them as `.before`.
 fn Saves.meet(mut saves: Saves, shop: window.Shop) needs { std.sys.Fs, std.sys.Stdio, window.Sdl } {
-    let kept = kept_in(shop.kept(cloud_name(""))) ?? { if saves.kept.len() > 0 { saves.cloud.push(""); for name in saves.games.keys() { saves.cloud.push(name.clone()) } }; return }
+    let kept = kept_in(shop.kept(cloud_name(""))) ?? { if saves.kept.len() > 0 { saves.all_to_cloud() }; return }
     let (here, there) = (number_in_saves(saves.kept), number_in_saves(kept))
-    if there < here { saves.cloud.push(""); for name in saves.games.keys() { saves.cloud.push(name.clone()) } }
+    if there < here { saves.all_to_cloud() }
     if there <= here { return }
     if saves.path != "" && saves.kept.len() > 0 { put_file("${saves.path}.before", saves.whole()) }
     saves.kept = move kept
@@ -179,7 +234,20 @@ fn Saves.meet(mut saves: Saves, shop: window.Shop) needs { std.sys.Fs, std.sys.S
         if saves.path != "" { put_file(saves.game_file(name), std.bytes.of_str(text)) }
         let _ = saves.games.insert(name.clone(), move text)
     }
+    saves.files = std.Map.new()
+    for name in value_of<Vec<str>>(saves.kept.lookup_str(FILES) ?? []) ?? [] {
+        let bytes = shop.kept(cloud_name("$A_FILE$name"))
+        if bytes.len() == 0 { continue }
+        if saves.path != "" { put_file(saves.place_of(name), bytes) }
+        let _ = saves.files.insert(name.clone(), move bytes)
+    }
     if saves.path != "" { put_file(saves.path, saves.whole()) }
+}
+
+fn Saves.all_to_cloud(mut saves: Saves) {
+    saves.cloud.push("")
+    for name in saves.games.keys() { saves.cloud.push(name.clone()) }
+    for name in saves.files.keys() { saves.cloud.push("$A_FILE$name") }
 }
 
 /// Gives the cloud what changed. Not in each turn: a shop does not want that. A cloud with a higher number stays as it is: somebody played elsewhere while this game slept, and the next start takes those saves.
@@ -187,7 +255,7 @@ fn Saves.rise(mut saves: Saves, shop: window.Shop) needs { std.sys.Fs, window.Sd
     if saves.cloud.len() == 0 || number_in_saves(kept_in(shop.kept(cloud_name(""))) ?? std.Map.new()) > number_in_saves(saves.kept) { return }
     let left: Vec<str> = []
     for name in std.mem.take(mut saves.cloud) {
-        let bytes = if name == "" { saves.whole() } else { std.bytes.of_str(saves.games.lookup_str(name) ?? continue) }
+        let bytes = if name == "" { saves.whole() } else if name.starts_with(A_FILE) { (saves.files.lookup_str(name[A_FILE.len()..name.len()]) ?? continue).clone() } else { std.bytes.of_str(saves.games.lookup_str(name) ?? continue) }
         if !shop.keep(cloud_name(name), bytes) { left.push(name.clone()) }
     }
     saves.cloud = move left

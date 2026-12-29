@@ -3,12 +3,21 @@ vec3 VERTEX, NORMAL, TANGENT = vec3(1.0, 0.0, 0.0), BINORMAL = vec3(0.0, 0.0, 1.
 vec4 COLOR, CUSTOM0, INSTANCE_CUSTOM, POSITION, FRAGCOORD;
 vec2 UV, UV2, SCREEN_UV, POINT_COORD;
 mat4 MODEL_MATRIX, MODELVIEW_MATRIX;
+mat3 MODEL_NORMAL_MATRIX;
+vec3 NODE_POSITION_WORLD;
+#define AT_CUBEMAP_PASS (engine_around_at.w < 0.0)
+#define CAMERA_POSITION_WORLD (INV_VIEW_MATRIX[3].xyz)
 int INSTANCE_ID, VERTEX_ID;
 bool FRONT_FACING;
 vec3 ALBEDO = vec3(1.0), EMISSION = vec3(0.0), LIGHT, LIGHT_COLOR, DIFFUSE_LIGHT = vec3(0.0), SPECULAR_LIGHT = vec3(0.0);
 vec3 NORMAL_MAP = vec3(0.5, 0.5, 1.0);
 float ALPHA = 1.0, NORMAL_MAP_DEPTH = 1.0, AO = 1.0, ROUGHNESS = 1.0, SPECULAR = 0.5, METALLIC = 0.0, ATTENUATION = 1.0, ALPHA_SCISSOR_THRESHOLD = 0.0;
 // Lacquer over the surface, the fluff of cloth, and in how many steps a drawn figure gets its light (0 for the usual light).
+// The light from everywhere that a look counts itself: its fourth number is how much of it stands in the place of that of the sky. And how much `AO` takes from lamps and the sun.
+vec4 IRRADIANCE = vec4(0.0);
+float AO_LIGHT_AFFECT = 0.0;
+// The light that a thin thing, such as a leaf, lets through from its other side.
+vec3 BACKLIGHT = vec3(0.0);
 float CLEARCOAT = 0.0, CLEARCOAT_ROUGHNESS = 0.05, SHEEN_ROUGHNESS = 0.4, TOON = 0.0;
 vec3 SHEEN = vec3(0.0);
 vec3 engine_flat_normal;

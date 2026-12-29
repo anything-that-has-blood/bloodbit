@@ -12,5 +12,9 @@ layout(location = 0) in vec2 over;
 #define AT ivec2(gl_FragCoord.xy)
 #endif
 
+#ifdef CLEAR
+void main() { painted = texelFetch(finished, AT, 0); }
+#else
 void main() { painted = vec4(texelFetch(finished, AT, 0).rgb, 1.0); }
+#endif
 #endif

@@ -33,6 +33,7 @@ What you put there by hand (`move_to`, a wide panel at `.Top`) does not: `app.th
 
 - All of a panel takes the click, also a drawing or a label in it. While the game has the mouse with `app.catch_mouse(true)`, the menus feel no mouse: call `app.catch_mouse(false)` before a panel with buttons.
 - `menu.focus(button)` lets Enter, Space and the lower button of a gamepad press it. A button keeps the keys after a click too, so Space and the arrows do not reach the game: `menu.focus(bloodbit.Control {})` gives them back. A hidden button has no keys.
+- `menu.under_mouse()` is true while the mouse is on a panel or a list: ask it before the wheel moves the camera. `menu.writes()` is true while the player writes in a field: the keys do not reach `app.input` then.
 
 ## Signs over things
 
@@ -83,3 +84,28 @@ A field in which the player writes shows Arabic letters unjoined and from left t
 - **Large tables**: `let table = menu.table(panel, ["Name", "People"], 10)` shows 10 rows, and `menu.fill(table, rows)` gives it thousands of `bloodbit.TableRow { number, cells: [.Words("mill"), .Number(4.0)] }`.
   A press on a head sorts, the field above searches, and the wheel or the slider goes through the rows. `menu.chosen(table)` is the `number` of the row that was pressed in this turn, for example to show the house.
 - **Shapes of your own**: `let place = menu.drawing(panel, 200.0, 100.0)`, then `menu.draw(place, [bloodbit.Stroke.disc(50.0, 50.0, 20.0, 0xff8800)])`, as often as it changes.
+
+## A menu built by hand
+
+`app.menu.ui` is the tree of controls behind `app.menu`, in the shape of Godot's, for a game that wants its own layout and its own look down to the pixel. Its calls have the names of Godot's
+(`ui.new_h_box_container()`, `ui.control_set_custom_minimum_size(node, size)`), and `tools/bit api Engine` lists them. A control is a number; `ui.node_add_child(parent, child, false, 0)` puts it into the tree.
+
+- **Boxes**: `new_style_box_flat` with `style_box_flat_set_bg_color`, `_corner_radius_all`, `_border`, `_border_widths` (a rim on one side), `_shadow` and `_anti_aliasing_size`, or `new_style_box_line` for a separator. A box goes into
+  a theme with `theme_set_stylebox(theme, "panel", "PanelContainer", box)`, or to one control with `control_add_theme_stylebox_override`.
+- **Boxes that come again**: finish a box with `let box = ui.style_box_share(box)`. Boxes of the same look are one box then, so a panel that is made again and again takes no more memory.
+- **Letters**: `new_font_file` with `font_file_set_data(font, bytes)`. `theme_set_font` and `theme_set_font_size` are for all kinds of controls, `theme_set_font_of(theme, "Button", font)` and `theme_set_font_size_of` for one, and
+  `control_add_theme_font_override` for one control. `font_file_set_subpixel(font, true)` lets small letters stand on parts of pixels, as in Godot from the start. `font_get_string_width`, `font_get_ascent` and `font_get_height` measure words.
+- **Knobs and marks**: `theme_set_icon(theme, "grabber", "HSlider", texture)`. A knob keeps the size of its picture.
+- **Layout**: rows, columns, grids, `new_h_flow_container` (goes on below when it is full), `new_center_container`, `new_margin_container`, scrolling boxes and separators. `control_set_flags` tells how a control uses its room,
+  `control_set_anchors_and_offsets_preset`, `control_set_anchors` and `control_set_offsets` where one hangs that is in no container.
+- **What the player does**: a control tells it with a number that you choose, `base_button_on_pressed(button, 7)`, and `app.menu.signals` has the numbers of this turn. `base_button_on_toggled`, `range_on_value_changed`,
+  `slider_on_drag_ended`, `line_edit_on_text_submitted`, `control_on_mouse_entered`, `control_on_mouse_exited`, and `control_on_mouse_pressed` for a panel or a drawing. `control_is_hovered`, `control_is_held` and `control_get_local_mouse_position` ask.
+  With `control_set_mouse_filter(label, 1)` a label in a button gives the mouse on to the button. `control_set_mouse_default_cursor_shape(button, 2)` shows a hand.
+- **Words and icons**: `label_set_alignment`, `label_set_clip_text` and `label_set_text_overrun_behavior(label, 3)` (points at the end), `button_set_icon_alignment(button, 1, 0)` (the icon above the words),
+  `button_set_text_alignment`, `base_button_set_toggle_mode`, `line_edit_set_max_length` and `line_edit_select_all`.
+- **Drawings**: `new_control` shows what `control_draw(node, strokes)` gives it, in points from its corner: `engine.Stroke` has `Disc`, `Box`, `Line`, `Shape`, `Path` (a line through points), `Lines` (many short ones, for a map), `Words`,
+  `Picture` and `Frame` (a style box). Give new strokes only when something changed. A drawing feels no mouse until `control_set_mouse_filter(node, 0)`, and `control_set_clip(node, true)` cuts it off at its box.
+- **Colour and size of a whole panel**: `canvas_item_set_modulate(node, colour)` multiplies a control and all in it with a colour, `canvas_item_set_self_modulate` the control alone, and `control_set_scale` with `control_set_pivot_offset`
+  makes it larger or smaller without a new layout. `canvas_item_set_texture_filter(node, 4)` shows a picture from its smaller copies, for icons that are much smaller than their file.
+- **Icons from bytes**: `let image = ui.new_image()`, `ui.image_load_svg_from_buffer(image, bytes, 4.0)` (four times as large as the file says), `ui.image_generate_mipmaps(image)`, then `ui.image_texture_create_from_image(image)`. `image_load_from_buffer` reads PNG, JPEG and WebP,
+  and `image_create_from_data(width, height, false, 5, pixels)` takes four bytes for each pixel.

@@ -44,8 +44,13 @@ pub struct App {
     pub time: f32 = 0.0
     /// How fast the time of the game goes: 0.3 is slow motion. Menus and sounds keep their pace.
     pub speed: f32 = 1.0
+    /// What the clock of the player says, and how many seconds it goes before the one of Greenwich. Without a window it always says the same, so that a run can be repeated.
+    pub now: std.time.Timestamp = FIRST_DAY
+    pub zone: i64 = 0
     /// A bot plays, and nobody ever looks at a picture. A package that paints by itself leaves it out then; the rules must not ask it.
     pub unseen: bool = false
+    /// Where the window is on the desktop, how it stands there, whether it has the keys, and what each screen leaves free.
+    pub desk: window.Desk = window.Desk {}
     /// The time of the turn before.
     before: f32 = -1.0
     hand: Hand = Hand.Game
@@ -54,6 +59,7 @@ pub struct App {
     /// The mistakes in the content files, each with its file and line.
     pub faults: Vec<str> = []
     saves: Saves = Saves {}
+    snaps: Snaps = Snaps {}
     parts: Vec<NamedPart> = []
     beside: Beside = Beside {}
     /// The question for a report after a crash. Its words can change in `start`.
@@ -77,6 +83,8 @@ pub struct App {
     /// The game has levers, so wheels, pedals and sticks tell what they do.
     wants_gear: Option<bool> = Option.None
     asks: Vec<Ask> = []
+    /// Files that get the picture of this turn.
+    kept_pictures: Vec<str> = []
     glass: Glass = Glass {}
     glass_new: bool = false
     glass_room: geo.Vec2 = geo.Vec2 {}
@@ -120,6 +128,12 @@ pub fn App.words(app: App) -> Vec<str> { app.menu.ui.screen.words.clone() }
 /// True in one turn of each so many seconds, for the first time after `first`: `if app.every(2.5, 0.6) { ... }`.
 pub fn App.every(app: App, seconds: f32, first: f32 = 0.0) -> bool { beats(app.before - first, app.time - first, seconds) }
 
+/// The zone changes with the summer, and a game can run for days.
+fn App.read_clock(mut app: App) needs { std.sys.Clock } {
+    app.now = std.sys.Clock.wall()
+    if app.menu.ui.screen.frames % 1000 == 0 { app.zone = std.sys.Clock.zone_offset(app.now) ?? 0 }
+}
+
 fn beats(before: f32, now: f32, seconds: f32) -> bool { now >= 0.0 && (before < 0.0 || std.f32.floor(now / seconds) > std.f32.floor(before / seconds)) }
 
 /// The line from the camera through the mouse or the last finger, and through the middle before a phone felt one.
@@ -134,6 +148,12 @@ pub fn App.pick(mut app: App) -> Option<Hit> { app.scene.cast(app.ray()) }
 pub fn App.full_screen(mut app: App, yes: bool) { app.wishes.push(if yes { .Full } else { .Framed }) }
 /// Another size for the window, in points.
 pub fn App.resize(mut app: App, width: u32, height: u32) { app.wishes.push(.Size(width, height)) }
+/// Puts the window into its frame at this place of the desktop, in points of the desktop, as `app.desk` tells it. Wayland keeps the place for itself and takes only the size.
+pub fn App.place_window(mut app: App, room: geo.Rect) { app.wishes.push(.Place(room)) }
+/// Makes the window as large as the screen leaves room, with its frame.
+pub fn App.largest_window(mut app: App) { app.wishes.push(.Largest) }
+/// Lays the window over the whole screen without a frame: other windows can come before it, and the screen does not change.
+pub fn App.cover_screen(mut app: App) { app.wishes.push(.Cover) }
 /// Puts words where Ctrl+V of any program finds them.
 pub fn App.copy_words(mut app: App, words: str) { app.menu.ui.screen.copied = .Some(words.clone()) }
 
@@ -142,6 +162,8 @@ pub fn App.catch_mouse(mut app: App, yes: bool) { app.caught = yes }
 pub fn App.mouse_caught(app: App) -> bool { app.caught }
 
 pub fn App.quit(mut app: App) { app.menu.ui.closing = .Some(0) }
+/// The player closed the window, and this turn is the last one: a game saves here for the last time.
+pub fn App.quitting(app: App) -> bool { app.menu.ui.closing is .Some(_) }
 
 /// A caught mouse has no place on the window, so it belongs to the game and not to what lies where it was caught.
 fn App.passes_menus(app: App, event: window.Event) -> bool { app.caught && !app.hints.fingers && app.menu.ui.hands.held == 0 && match event { .Button { .. } | .Motion { .. } => true, _ => false } }
@@ -192,6 +214,9 @@ pub struct Play<G> {
     still: f64 = 0.0
 }
 
+/// Noon of the first day of 2000, for runs without a window.
+const FIRST_DAY: std.time.Timestamp = std.time.Timestamp { ns: 946728000000000000 }
+
 /// After so many seconds without a change the engine draws fewer pictures.
 const STILL: f64 = 1.0
 
@@ -218,6 +243,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     app.chance = geo.Chance.new(seed)
     let tape = std.sys.Env.var("BLOODBIT_TAPE") ?? ""
     if tape != "" { std.sys.Fs.write_atomic(tape, std.bytes.of_str("0 seed $seed\n")) ?? { std.sys.Stdio.eprintln("no tape in $tape") } }
+    if !machine.hidden { app.read_clock() }
     let kept = std.sys.Env.var("BLOODBIT_SAVES") ?? ""
     if kept != "" { app.saves = Saves.read(kept) } else if !machine.hidden { app.saves = Saves.read(app.place.saves(wish.title)) }
     let shop = app.meet_shop(machine.hidden)
@@ -228,6 +254,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     let problems = app.problems_of(wish, machine.hidden)
     if problems.may { problems.begin_with(app.tape_start(wish, seed), 0) }
     let shape = app.shape_line()
+    app.desk = machine.desk()
     let game = begin_game<G>(mut app, wish)
     let watches = std.sys.Env.var("BLOODBIT_MEASURE") is .Some(_)
     machine.start_clock()
@@ -252,11 +279,13 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     if play.told > 0 && turns % play.told == 0 { std.sys.Stdio.eprintln("turn $turns: state ${play.app.scene.state()}") }
     if play.problems.may { play.note_time(time.seconds) }
     if moves(events) || play.app.beside.resting.len() > 0 || play.app.beside.out.len() > 0 { play.still = 0.0 }
+    for path in std.mem.take(mut play.app.kept_pictures) { play.machine.shots.push(path.clone()) }
     let painted = play.paint(time.seconds)?
     play.machine.end_work()
     if !painted { return play.app.menu.ui.closing is .None }
     play.keep_shots()?
     play.laps.end("pictures for files")
+    play.take_snap()
     play.machine.tidy(mut play.app.menu.ui)
     if play.problems.may { play.watch_problems()? }
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
@@ -311,6 +340,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.press_hints()
     play.app.scene.window_aspect = play.app.aspect()
+    play.app.desk = play.machine.desk()
+    if !play.machine.hidden { play.app.read_clock() }
     let stands = play.app.menus_first()
     play.app.seconds = if stands { 0.0 } else { seconds.to_f32() * play.app.speed }
     play.app.before = if play.app.time == 0.0 { -1.0 } else { play.app.time }
@@ -318,6 +349,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.laps.end("input")
     if !stands { play.app.hold_levers(); play.app.flow_on(); play.app.scene.advance_wide(play.app.seconds); play.app.move_camera() }
     play.laps.end("movements")
+    if !play.machine.alone { play.app.finish_next<G>(lines) }
+    play.laps.end("jobs of the last turn")
     if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app); play.app.mail.heard.clear() }
     play.laps.end("game")
     let shapes = G.shapes(play.game)
@@ -375,7 +408,10 @@ pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os,
     play.laps.end("scene to stage")
     let paper = play.machine.set_stage(seconds, mut play.app.menu.ui)?
     play.laps.end("menus to stage")
+    play.ask_snap()
+    let films = play.app.scene.ready_films(play.app.shown, play.app.menu.ui.stage)
     let drawn = play.machine.draw(paper, mut play.app.menu.ui)?
+    if drawn { play.app.scene.end_films(films) }
     play.laps.end("drawing")
     play.watch_still(move paper, seconds)
     drawn
@@ -383,7 +419,7 @@ pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os,
 
 /// Nobody can see a difference between this picture and the last one, so the next one may come later.
 fn Play.watch_still<G>(mut play: Play<G>, move paper: stage.Paper, seconds: f64) {
-    let moves = play.app.shown.moves || play.app.seconds > 0.0 && play.app.menu.ui.stage.reads_time()
+    let moves = play.app.shown.moves || play.app.scene.waits_for_films() || play.app.seconds > 0.0 && play.app.menu.ui.stage.reads_time()
     play.still = if moves || paper.sheets != play.paper.sheets || paper.ink != play.paper.ink { 0.0 } else { play.still + seconds }
     play.paper = move paper
 }

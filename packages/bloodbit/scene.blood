@@ -31,6 +31,8 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     pub reach: f32 = 30.0
     /// Of a sun: how many shadow pictures share the way, from 1 to 4. Each is for a longer part than the one before, so shadows are sharp near and far at once.
     pub steps: u32 = 4
+    /// Of a sun: the angle that it covers in the sky, in radians. The farther away a thing stands from its shadow, the softer is the shadow. 0 gives all shadows the same rim; the real sun has 0.0093.
+    pub wide: f32 = 0.0
     /// Of a spot: from its middle to its rim, in radians, and the part of it that is soft.
     pub angle: f32 = 0.5
     pub soft: f32 = 0.3
@@ -56,7 +58,7 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     pub far: f32 = 500.0
 }
 
-@derive(Copy, std.Show, papers.Kept) enum What { Group, Mesh { geometry: Geometry, material: Material }, Light(Light), Camera(Lens), Particles(u32) }
+@derive(Copy, std.Show, papers.Kept) enum What { Group, Mesh { geometry: Geometry, material: Material }, Light(Light), Camera(Lens), Particles(u32), Many(u32) }
 
 @derive(papers.Kept) struct Entry {
     age: u32 = 0
@@ -73,7 +75,14 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     /// The measures of a basic shape. They stretch only the shape and not what the node carries.
     measure: geo.Vec3 = geo.Vec3.ONE
     shown: bool = true
+    /// It has a range, and the camera is out of it.
+    ranged: bool = false
+    /// Its row in `Scene.ranges`.
+    @papers.Kept(how: "not") range_row: u32 = 0
+    @papers.Kept(how: "not") away: bool = false
     shadow: bool = true
+    /// Only its shadow is seen.
+    only_shadow: bool = false
     /// Its colour, and what `Scene.tint` lays over it, as numbers of light.
     colour: geo.Colour = geo.Colour.WHITE
     tint: geo.Colour = geo.Colour.WHITE
@@ -142,6 +151,9 @@ pub struct Pixels {
     source: str = ""
     /// One pixel that stands in for a picture on its way.
     waits: bool = false
+    /// Pictures of one size over each other, from `Scene.layers`. They go to the stage with the next picture.
+    sheets: Option<stage.Picture> = Option.None
+    layered: bool = false
     /// The pixels that the game made, for a saved game. The others are only on the card.
     own: Vec<u8> = []
 }
@@ -158,8 +170,8 @@ pub struct Pixels {
     pub turn: f32 = 0.0
 }
 
-/// How bright light becomes the colours of the screen. `Clip` only cuts at white.
-@derive(Copy, Eq, std.Show, papers.Kept) pub enum Tone { Neutral, Filmic, Clip }
+/// How bright light becomes the colours of the screen. `Clip` only cuts at white, and `Aces` lets light as bright as `scene.white` become white.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Tone { Neutral, Filmic, Clip, Aces }
 
 pub struct Scene {
     /// The first place belongs to nobody. It takes what a game does to a node that is gone.
@@ -192,6 +204,12 @@ pub struct Scene {
     textures: Vec<Pixels> = []
     /// The textures that got other pixels since the last frame.
     repainted: Vec<u32> = []
+    /// New bytes for one layer of a texture.
+    renewed: Vec<(Texture, u32, Vec<u8>)> = []
+    /// Numbers for all shaders.
+    everywhere: Vec<(str, Vec<f32>)> = []
+    /// The nodes that are seen only from some distances, each from how many metres to how many.
+    ranges: Vec<(Node, f32, f32, geo.Vec3)> = []
     /// Parts of textures with new pixels, for the next picture.
     pieces: Vec<(u32, stage.Piece)> = []
     texture_places: Places = Places {}
@@ -210,8 +228,12 @@ pub struct Scene {
     pub probes: Vec<Surroundings> = []
     /// Light that comes from everywhere, beside that of the sky.
     pub ambient: u32 = 0x4d525c
+    /// Times `ambient`, also above 1.
+    pub ambient_energy: f32 = 1.0
     pub tone: Tone = Tone.Neutral
     pub exposure: f32 = 1.0
+    /// How bright a thing must be to be white with `Tone.Aces`.
+    pub white: f32 = 6.0
     pub view: View = View.Picture
     /// Trace camera, shadow and bounce rays using native ray queries where available, or a portable GPU shader.
     pub ray_tracing: bool = false
@@ -252,6 +274,9 @@ pub struct Scene {
     trips: Vec<Going> = []
     came: Vec<Node> = []
     clouds: Vec<Cloud> = []
+    flocks: Vec<Flock> = []
+    /// The places of flocks that are gone, for new ones.
+    free_flocks: Vec<u32> = []
     traces: Vec<Trace> = []
     worn: Vec<Worn> = []
     written: Vec<Written> = []
@@ -270,6 +295,8 @@ pub struct Scene {
     time: f32 = 0.0
     /// The card counts all places from here, so that they are exact round the camera. It stays in the middle of the world until the camera is more than 4096 m away.
     middle: geo.Place = geo.Place.ZERO
+    /// All shaders always count places from the middle of the world, also when the camera is far from it: for a world up to some kilometres wide whose shaders draw patterns by the place.
+    pub keeps_middle: bool = false
     /// Another view for a picture, instead of that of `eye`.
     guest: Option<Eye> = Option.None
     window_aspect: f32 = 1.0
@@ -353,6 +380,14 @@ pub fn Scene.reshape(mut me: Scene, geometry: Geometry, move mesh: stage.Mesh) {
     if !me.reshaped.contains(geometry.index) { me.reshaped.push(geometry.index) }
 }
 
+/// The box round all points of a shape, in its own measures.
+pub fn Scene.bounds(me: Scene, geometry: Geometry) -> geo.Aabb {
+    if !me.geometry_places.has(geometry.index, geometry.age) { return geo.Aabb {} }
+    let mesh = me.geometries[geometry.index.to_u64()]
+    if mesh.corners() == 0 { return geo.Aabb {} }
+    geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }
+}
+
 /// Gives the memory back. Nodes that still have the geometry are not seen any more.
 pub fn Scene.free_geometry(mut me: Scene, geometry: Geometry) { if me.geometry_places.leave(geometry.index, geometry.age) { me.geometries[geometry.index.to_u64()] = stage.Mesh {}; me.unsort(geometry.index) } }
 
@@ -371,6 +406,66 @@ pub fn Scene.repaint(mut me: Scene, texture: Texture, move bytes: Vec<u8>) {
     me.textures[at].bytes = move bytes
     me.pieces.retain { one => one.0 != texture.index }
     if !me.repainted.contains(texture.index) { me.repainted.push(texture.index) }
+}
+
+/// Pictures of one size over each other, for a `sampler2DArray` of a shader: `scene.layers(stage.Picture { width: 256, height: 256, flat: .Array, mips: true, layers })`.
+/// `pixels` says what a pixel has: `.Rgba8` colours or numbers from 0 to 1, `.R32` one number of any size for each pixel, which a shader reads with `texelFetch`. The shader must keep to the layers that are there.
+pub fn Scene.layers(mut me: Scene, move picture: stage.Picture) -> Texture {
+    if !me.check_layers(picture) { return me.texture(no_picture()) }
+    let (index, age) = me.texture_places.take()
+    put_at(mut me.textures, index, Pixels { width: picture.width, height: picture.height, layered: true, sheets: .Some(move picture) })
+    Texture { index, age }
+}
+
+/// Other pixels for one layer of such a texture. The others stay as they are.
+pub fn Scene.repaint_layer(mut me: Scene, texture: Texture, layer: u32, move bytes: Vec<u8>) {
+    if !me.has(.Texture, me.texture_places.has(texture.index, texture.age), "repaint_layer") { return }
+    if !me.textures[texture.index.to_u64()].layered { me.trouble("`repaint_layer` needs a texture of `scene.layers`."); return }
+    me.renewed.push((texture, layer, move bytes))
+}
+
+/// Gives all shaders one to four numbers that they name with `global uniform`: `scene.everywhere("wetness", [0.4])` for `global uniform float wetness;`, and three or four for a `vec3` or `vec4`.
+/// Name all of them in `start`, because a new name makes all shaders again.
+pub fn Scene.everywhere(mut me: Scene, name: str, numbers: [f32]) {
+    if numbers.len() == 0 || numbers.len() > 4 { me.trouble("`everywhere` takes one to four numbers, and `$name` got ${numbers.len()}."); return }
+    for i in 0..me.everywhere.len() { if me.everywhere[i].0 == name { me.everywhere[i] = (name.clone(), numbers.to_vec()); return } }
+    me.everywhere.push((name.clone(), numbers.to_vec()))
+}
+
+/// Shows a node, and what it carries, only while the camera is `from_` to `to` metres away from its place: a fine house near, a plain one far, and none beyond.
+/// With `to` 0 there is no end, and `range(node, 0.0, 0.0)` takes the range away. `scene.show` still hides it. `middle` is the point from which the distance counts, in the space of the node: the middle of a wide piece of land that has its place in a corner.
+pub fn Scene.range(mut me: Scene, node: Node, from_: f32, to: f32, middle: geo.Vec3 = geo.Vec3.ZERO) {
+    let at = me.mine(node, "range")
+    if at == NOBODY { return }
+    me.touch(at)
+    if from_ <= 0.0 && to <= 0.0 { me.entries[at].ranged = false; me.entries[at].away = false; me.ranges.retain { one => one.0 != node }; me.number_ranges(); return }
+    if me.entries[at].ranged {
+        let row = me.entries[at].range_row.to_u64()
+        if row >= me.ranges.len() || me.ranges[row].0 != node { me.number_ranges(); row = me.entries[at].range_row.to_u64() }
+        if row < me.ranges.len() && me.ranges[row].0 == node { me.ranges[row] = (node, from_, to, middle); return }
+    }
+    me.entries[at].ranged = true
+    me.entries[at].range_row = me.ranges.len().to_u32()
+    me.ranges.push((node, from_, to, middle))
+}
+
+/// Tells each node its row, after rows went away.
+fn Scene.number_ranges(mut me: Scene) { for i in 0..me.ranges.len() { let node = me.ranges[i].0; if me.alive(node) { me.entries[node.index.to_u64()].range_row = i.to_u32() } } }
+
+/// Hides what is too near or too far.
+fn Scene.follow_ranges(mut me: Scene) {
+    if me.ranges.is_empty() { return }
+    let eye = me.seen_through().place.origin
+    let gone = false
+    for i in 0..me.ranges.len() {
+        let (node, from_, to, middle) = me.ranges[i]
+        if !me.alive(node) { gone = true; continue }
+        let far = (if middle == geo.Vec3.ZERO { me.world_position(node) } else { me.world(node).apply(middle) }).sub(eye).length()
+        let away = far < from_ || to > 0.0 && far >= to
+        let at = node.index.to_u64()
+        if away != me.entries[at].away { me.entries[at].away = away; me.touch(at) }
+    }
+    if gone { let kept = [one for one in me.ranges if me.alive(one.0)]; me.ranges = move kept; me.number_ranges() }
 }
 
 /// The same when only a rectangle of the texture has other pixels: only these go to the card. `bytes` are those of the whole texture, as it is now.
@@ -426,7 +521,7 @@ pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
     let bones = me.skins[at].bones
     let pictures = standard.pictures()
     for (name, texture) in me.skins[at].pictures { if name == "moves" { pictures.push((name.clone(), texture)) } }
-    me.skins[at] = Skin { standard: .Some(standard), text: standard.text(bones), numbers: standard.numbers(), pictures, version, bones }
+    me.skins[at] = Skin { standard: .Some(standard), text: standard.text(bones), numbers: standard.numbers(), pictures, version, bones, order: me.skins[at].order }
 }
 
 /// Gives a look of your own the numbers for one of its uniforms.
@@ -446,6 +541,15 @@ pub fn Scene.give_texture(mut me: Scene, material: Material, name: str, texture:
     me.skins[at].version += 1
     for i in 0..me.skins[at].pictures.len() { if me.skins[at].pictures[i].0 == name { me.skins[at].pictures[i] = (name.clone(), texture); return } }
     me.skins[at].pictures.push((name.clone(), texture))
+}
+
+/// Clear things are drawn from the far one to the near one, and all with a low order before those with a higher one. The usual order is 0, and decals have -10.
+pub fn Scene.set_order(mut me: Scene, material: Material, order: i32) {
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "set_order") { return }
+    let at = material.index.to_u64()
+    if me.skins[at].order == order { return }
+    me.skins[at].order = order
+    me.skins[at].version += 1
 }
 
 fn Scene.detach(mut me: Scene, node: Node) {
@@ -489,6 +593,7 @@ fn Scene.forget(mut me: Scene, node: Node) {
     me.entries[at].alive = false
     me.touch(at)
     if me.entries[at].what is .Particles(cloud) { me.free_material(me.clouds[cloud.to_u64()].material); me.clouds[cloud.to_u64()].alive = false; me.clouds[cloud.to_u64()].numbers = []; me.clouds[cloud.to_u64()].later = [] }
+    if me.entries[at].what is .Many(flock) { me.free_flock(flock.to_u64()) }
     if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.give_back(own.0, own.1) }
     if std.mem.replace(mut me.entries[at].puppet, Option.None) is .Some(puppet) { me.puppets[puppet.to_u64()] = Puppet { node: Node.NONE, model: me.puppets[puppet.to_u64()].model, limbs: [] }; me.free_puppets.push(puppet) }
     me.free.push(node.index)
@@ -546,7 +651,20 @@ pub fn Scene.shown(me: Scene, node: Node) -> bool {
     one.shown && (!me.alive(one.parent) || me.shown(one.parent))
 }
 
-pub fn Scene.cast_shadow(mut me: Scene, node: Node, yes: bool) { let at = me.mine(node, "cast_shadow"); me.entries[at].shadow = yes; me.touch(at) }
+pub fn Scene.cast_shadow(mut me: Scene, node: Node, yes: bool) {
+    let at = me.mine(node, "cast_shadow")
+    me.entries[at].shadow = yes
+    if me.entries[at].what is .Many(flock) { me.flocks[flock.to_u64()].looks += 1 }
+    me.touch(at)
+}
+
+/// The node is not seen, only its shadow: a simple shape can throw the shadow of a fine one. For a shape and for a node of `Scene.many`.
+pub fn Scene.only_shadow(mut me: Scene, node: Node, yes: bool = true) {
+    let at = me.mine(node, "only_shadow")
+    me.entries[at].only_shadow = yes
+    if me.entries[at].what is .Many(flock) { me.flocks[flock.to_u64()].looks += 1 }
+    me.touch(at)
+}
 
 /// The colour of this node only, over that of its material.
 pub fn Scene.paint(mut me: Scene, node: Node, colour: u32, alpha: f32 = 1.0) { let at = me.mine(node, "paint"); me.entries[at].colour = geo.hex(colour).with_a(alpha); me.touch(at) }
@@ -568,13 +686,15 @@ pub fn Scene.give_node(mut me: Scene, node: Node, numbers: geo.Vec4) {
 }
 
 pub fn Scene.set_material(mut me: Scene, node: Node, material: Material) {
+    if me.entries[me.row(node)].what is .Many(flock) { me.flocks[flock.to_u64()].material = material; me.flocks[flock.to_u64()].looks += 1 }
     if me.entries[me.mine(node, "set_material")].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.touch(node.index.to_u64()) }
 }
 
 /// The material of a thing, also of a shape in a model. `Material.NONE` for a node that shows nothing.
-pub fn Scene.material_of(me: Scene, node: Node) -> Material { if me.entries[me.row(node)].what is .Mesh { material, .. } { material } else { Material.NONE } }
+pub fn Scene.material_of(me: Scene, node: Node) -> Material { if me.entries[me.row(node)].what is .Many(flock) { return me.flocks[flock.to_u64()].material }; if me.entries[me.row(node)].what is .Mesh { material, .. } { material } else { Material.NONE } }
 
 pub fn Scene.set_geometry(mut me: Scene, node: Node, geometry: Geometry) {
+    if me.entries[me.row(node)].what is .Many(flock) { me.flocks[flock.to_u64()].geometry = geometry; me.flocks[flock.to_u64()].looks += 1 }
     if me.entries[me.mine(node, "set_geometry")].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.entries[node.index.to_u64()].measure = geo.Vec3.ONE; me.touch(node.index.to_u64()) }
 }
 

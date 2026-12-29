@@ -35,7 +35,9 @@ void main() {
     VERTEX_ID = gl_VertexIndex;
     MODEL_MATRIX = model_at(row);
     MODELVIEW_MATRIX = VIEW_MATRIX * MODEL_MATRIX;
+    NODE_POSITION_WORLD = MODEL_MATRIX[3].xyz;
     vec3 engine_stretch = max(vec3(dot(MODEL_MATRIX[0], MODEL_MATRIX[0]), dot(MODEL_MATRIX[1], MODEL_MATRIX[1]), dot(MODEL_MATRIX[2], MODEL_MATRIX[2])), vec3(1e-12));
+    MODEL_NORMAL_MATRIX = mat3(MODEL_MATRIX[0].xyz / engine_stretch.x, MODEL_MATRIX[1].xyz / engine_stretch.y, MODEL_MATRIX[2].xyz / engine_stretch.z);
 #ifdef WORLD_COORDS
     VERTEX = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     NORMAL = mat3(MODEL_MATRIX) * (NORMAL / engine_stretch);
@@ -144,6 +146,44 @@ float engine_sun_step(int step, vec2 at, float depth) {
     return light / 6.0;
 }
 
+const int WIDE_SEEKS = 12, WIDE_LOOKS = 16;
+// So many metres before a place the search for what hides the sun ends.
+const float WIDE_FAR = 60.0;
+
+// The sun has a width: the farther a thing stands before a place, the softer is the rim of its shadow there.
+// First the mean distance of what hides the sun, then the mean over the part of the picture that the sun covers from there.
+float engine_wide_sun_step(int step, vec2 at, float depth, vec3 normal) {
+    if (depth >= 1.0 || depth <= 0.0) return 1.0;
+    vec2 low = vec2(0.0), high = vec2(1.0), alone = at;
+    if (engine_sun_colour.w > 1.5) { low = vec2(step % 2, step / 2) * 0.5; high = low + 0.5; at = low + at * 0.5; }
+    low += engine_shadow_pixel * 0.5;
+    high -= engine_shadow_pixel * 0.5;
+    float metre = engine_shadow_pixel / engine_sun_pixels[step];
+    mat3 sun = transpose(mat3(engine_sun_views[step]));
+    float deep = length(sun[2]);
+    // The depth of the surface itself beside the place, so that it does not hide the sun from itself.
+    vec3 upright = vec3(dot(sun[0], normal) / length(sun[0]), -dot(sun[1], normal) / length(sun[1]), dot(sun[2], normal) / deep);
+    vec2 lean = clamp(-upright.xy / max(upright.z, 0.05), vec2(-8.0), vec2(8.0)) * deep;
+    float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    ivec2 pixels = textureSize(engine_shadow_map, 0);
+    float distances = 0.0, found = 0.0;
+    for (int i = 0; i < WIDE_SEEKS; i++) {
+        float angle = float(i) * 2.39996323 + turn;
+        vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(WIDE_SEEKS)) * engine_sun_wide * WIDE_FAR;
+        float before = texelFetch(engine_shadow_map, ivec2(clamp(at + off * metre, low, high) * vec2(pixels)), 0).r - depth - dot(off, lean);
+        if (before > deep * (engine_sun_pixels[step] + length(off) * 0.1)) { distances += before; found += 1.0; }
+    }
+    if (found < 0.5) return engine_sun_step(step, alone, depth);
+    float reach = max(engine_sun_wide * distances / (found * deep), engine_sun_pixels[step] * 0.8);
+    float light = 0.0;
+    for (int i = 0; i < WIDE_LOOKS; i++) {
+        float angle = float(i) * 2.39996323 + turn;
+        vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(WIDE_LOOKS)) * reach;
+        light += engine_shadow_at(clamp(at + off * metre, low, high), depth + dot(off, lean));
+    }
+    return light / float(WIDE_LOOKS);
+}
+
 // Where the light falls: the place of the pixel, or the one that a look chose with LIGHT_VERTEX.
 vec3 lit_place;
 vec3 lit_normal;
@@ -152,6 +192,7 @@ vec3 lit_normal;
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
     int steps = min(int(engine_sun_colour.w), 4);
+    vec3 facing = mat3(INV_VIEW_MATRIX) * normal;
     float light = 1.0;
     float missing = 1.0;
     for (int step = 0; step < steps; step++) {
@@ -161,7 +202,9 @@ float engine_sunlight(vec3 place, vec3 normal) {
         if (rim >= 1.0) continue;
         // The rim of a step goes over into the next one, so that no line is seen.
         float share = steps > 1 ? clamp((1.0 - rim) * 10.0, 0.0, 1.0) * missing : 1.0;
-        light += share * (engine_sun_step(step, vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5), clip.z) - 1.0);
+        vec2 at = vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+        float open = engine_sun_wide > 0.0 ? engine_wide_sun_step(step, at, clip.z, facing) : engine_sun_step(step, at, clip.z);
+        light += share * (open - 1.0);
         missing -= share;
         if (missing < 0.01) break;
     }
@@ -229,6 +272,12 @@ vec2 engine_returned(float roughness, float cosine) {
     return mix(mix(engine_furnace[at].xy, engine_furnace[at+1].xy, f.x), mix(engine_furnace[at+9].xy, engine_furnace[at+10].xy, f.x), f.y);
 }
 
+// How much of the light from all sides comes back as shine.
+vec3 engine_shine_here(vec3 base) {
+    vec2 back = engine_returned(ROUGHNESS, dot(NORMAL, VIEW));
+    return base * (back.x - back.y) + back.y * engine_rim(base);
+}
+
 // Sum repeated reflections between facets. The remaining energy may reach the diffuse base.
 vec3 engine_facets(vec3 base, float roughness, float cosine, out vec3 extra, out float missing) {
     vec2 reflected = engine_returned(roughness, cosine);
@@ -245,6 +294,9 @@ vec3 engine_facets(vec3 base, float roughness, float cosine, out vec3 extra, out
 void engine_light() {
     if (TOON > 0.5) { engine_toon(); return; }
     float to_light = dot(NORMAL, LIGHT);
+#ifdef LIT_FROM_BEHIND
+    if (to_light <= 0.0) DIFFUSE_LIGHT += LIGHT_COLOR * BACKLIGHT * (ATTENUATION / PI);
+#endif
     if (to_light <= 0.0 || ATTENUATION <= 0.0) return;
     vec3 light = LIGHT_COLOR * (to_light * ATTENUATION);
     vec3 half_way = normalize(LIGHT + VIEW);
@@ -253,7 +305,7 @@ void engine_light() {
     // In the picture of the surroundings a small shine would become a bright dot elsewhere.
     float rough = max(ROUGHNESS * ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
     vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
-    vec3 shine = base + (1.0 - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
+    vec3 shine = base + (engine_rim(base) - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
     vec3 matt = light * (1.0 - shine) * (1.0 - METALLIC) / PI;
     vec3 mirrored = light * engine_mirrors(to_light, to_eye, to_half, rough * rough) * shine;
     if (engine_moment.y > 0.0) {
@@ -278,6 +330,9 @@ void engine_light() {
         mirrored *= 1.0 - coat;
         SPECULAR_LIGHT += LIGHT_COLOR * (coat_to_light * ATTENUATION * coat) * engine_mirrors(coat_to_light, max(dot(engine_flat_normal, VIEW), 0.0001), max(dot(engine_flat_normal, half_way), 0.0), coat_rough * coat_rough);
     }
+#ifdef LIT_FROM_BEHIND
+    matt += (LIGHT_COLOR * (ATTENUATION / PI) - matt) * BACKLIGHT;
+#endif
     DIFFUSE_LIGHT += matt;
     SPECULAR_LIGHT += mirrored;
 }
@@ -342,13 +397,15 @@ vec3 engine_sky_seen(vec3 way, float rough) {
     }
     if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
     if (engine_around_at.w > 1.5) world = engine_room_way(point - engine_around_at.xyz, engine_around_room.xyz, world);
-    return engine_around_seen(world, rough, 0.0);
+    return engine_around_seen(world, rough, 0.0) * engine_around_share.x;
 }
 
 // A local reflection never supplies diffuse light.
 vec3 engine_sky_matt(vec3 normal) {
     vec3 world = mat3(INV_VIEW_MATRIX) * normal;
-    return engine_around_at.w < 0.5 ? engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, 1.0) : engine_around_light(5, world, 0.0);
+    if (engine_around_at.w > 0.5 && engine_around_share.y >= 1.0) return engine_around_light(5, world, 0.0) * engine_around_share.x;
+    vec3 sky = engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, 1.0);
+    return engine_around_at.w < 0.5 ? sky : mix(sky, engine_around_light(5, world, 0.0) * engine_around_share.x, engine_around_share.y);
 }
 
 // Turns the normal by a picture whose green part points up; the ways of the picture on the surface come from the neighbour pixels.
@@ -439,9 +496,21 @@ void main() {
     engine_shine();
 #endif
     for (int i = 0; i < min(int(engine_counts.x), 64); i++) engine_lamp(i);
+#ifdef DARK_IN_LIGHT
+    float left = mix(1.0, AO, AO_LIGHT_AFFECT);
+    DIFFUSE_LIGHT *= left;
+    SPECULAR_LIGHT *= left;
+#ifdef HYBRID
+    painted_sun.rgb *= left;
+#endif
+#endif
 #ifndef NO_AMBIENT
+#ifdef OWN_IRRADIANCE
+    vec3 matt = mix(engine_sky_matt(NORMAL), IRRADIANCE.rgb, IRRADIANCE.a) * (AO * (1.0 - METALLIC));
+#else
     vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
-    vec3 weight = engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;
+#endif
+    vec3 weight = engine_shine_here(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
     if (engine_moment.y > 0.0) {
         vec3 extra;
         float missing;
@@ -490,7 +559,7 @@ void main() {
 #endif
 #ifdef SOLID
     // How much of the light comes from everywhere: dark corners take only from that.
-    painted_light.a = clamp(engine_brightness(around) / max(engine_brightness(painted_light.rgb), 0.0001), 0.0, 1.0);
+    painted_light.a = engine_tint_extent.w > 0.5 ? 1.0 : clamp(engine_brightness(around) / max(engine_brightness(painted_light.rgb), 0.0001), 0.0, 1.0);
     painted_normal = vec4(NORMAL * 0.5 + 0.5, ROUGHNESS);
 #ifdef MOTION
 #ifdef SAMPLED_LIGHTS

@@ -28,10 +28,10 @@ const REGION = struct({ x: "u16", y: "u16", z: "u16", width: "u16", height: "u16
 
 const FORMATS = {
     1: "r8unorm", 5: "rg8unorm", 9: "bgra8unorm", 11: "rgba8unorm", 12: "rgba8unorm-srgb", 16: "r16unorm", 25: "rg16float", 30: "rgba16float", 33: "r32float", 42: "rgba32float",
-    57: "bc3-rgba-unorm", 58: "bc3-rgba-unorm-srgb", 77: "astc-4x4-unorm", 78: "astc-4x4-unorm-srgb", 106: "depth32float",
+    57: "bc3-rgba-unorm", 58: "bc3-rgba-unorm-srgb", 61: "bc5-rg-unorm", 65: "bc7-rgba-unorm", 66: "bc7-rgba-unorm-srgb", 77: "astc-4x4-unorm", 78: "astc-4x4-unorm-srgb", 106: "depth32float",
 };
 const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
-const LIGHT_VIEWS = { rgba8unorm: "rgba8unorm-srgb", "bc3-rgba-unorm": "bc3-rgba-unorm-srgb", "astc-4x4-unorm": "astc-4x4-unorm-srgb" };
+const LIGHT_VIEWS = { rgba8unorm: "rgba8unorm-srgb", "bc3-rgba-unorm": "bc3-rgba-unorm-srgb", "bc7-rgba-unorm": "bc7-rgba-unorm-srgb", "astc-4x4-unorm": "astc-4x4-unorm-srgb" };
 const ATTRIBUTES = { 11: "unorm8x4", 13: "snorm8x4", 25: "float16x2", 27: "snorm16x4", 30: "float16x4", 31: "uint32", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
 const COMPARES = { 1: "always", 2: "never", 3: "equal", 4: "not-equal", 5: "less", 6: "less-equal", 7: "greater", 8: "greater-equal" };
 const FACTORS = ["zero", "one", "src", "one-minus-src", "dst", "one-minus-dst", "src-alpha", "one-minus-src-alpha", "dst-alpha", "one-minus-dst-alpha"];
@@ -167,7 +167,8 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_batch: () => 1n,
         gpu_copy_batch: nothing,
         gpu_end_frame: nothing,
-        gpu_streamer: (_, frames, to) => give(to, {}),
+        gpu_streamer: (_, frames, room, to) => give(to, {}),
+        gpu_free_streamer: (streamer) => {},
         gpu_allocator: (_, to) => give(to, {}),
         gpu_commands: (_, to) => give(to, {}),
         gpu_fence: (_, first, to) => give(to, {}),

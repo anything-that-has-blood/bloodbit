@@ -962,14 +962,67 @@ uint64_t window_typed(uint8_t* text, uint64_t room) {
     return length;
 }
 
+// A window over the whole screen without a frame. On Wayland a program cannot place its window, and the whole screen is the same there.
+static void cover_screen(void) {
+    SDL_Rect all;
+    if (!SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window), &all) || !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland")) { SDL_SetWindowFullscreen(window, true); return; }
+    SDL_SetWindowFullscreen(window, false);
+    SDL_RestoreWindow(window);
+    SDL_SetWindowBordered(window, false);
+    SDL_SetWindowPosition(window, all.x, all.y);
+    SDL_SetWindowSize(window, all.w, all.h);
+}
+
+// The window goes back into its frame.
+static void frame_window(void) {
+    SDL_SetWindowFullscreen(window, false);
+    SDL_SetWindowBordered(window, true);
+}
+
 void window_change(uint32_t how, uint32_t width, uint32_t height) {
     switch (how) {
-        case 0: SDL_SetWindowFullscreen(window, false); SDL_SetWindowSize(window, (int)width, (int)height); break;
+        case 0: frame_window(); SDL_SetWindowSize(window, (int)width, (int)height); break;
         case 1: SDL_SetWindowFullscreen(window, true); break;
-        case 2: SDL_SetWindowFullscreen(window, false); break;
+        case 2: frame_window(); break;
         case 3: SDL_MinimizeWindow(window); break;
+        case 5: frame_window(); SDL_MaximizeWindow(window); break;
+        case 6: cover_screen(); break;
         default: SDL_RestoreWindow(window); break;
     }
+}
+
+void window_place(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+    frame_window();
+    SDL_RestoreWindow(window);
+    SDL_SetWindowPosition(window, x, y);
+    SDL_SetWindowSize(window, (int)width, (int)height);
+}
+
+/* How the window stands, whether it has the keys, its place, and what each screen leaves free, that of the window first. Gives how many numbers it wrote. */
+uint64_t window_desk(int32_t* to, uint64_t room) {
+    enum { HEAD = 6, EACH = 4 };
+    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    SDL_Rect all = {0}, at = {0};
+    SDL_DisplayID mine = SDL_GetDisplayForWindow(window);
+    if (room < HEAD) return 0;
+    SDL_GetWindowPosition(window, &at.x, &at.y);
+    SDL_GetWindowSize(window, &at.w, &at.h);
+    bool covers = (flags & SDL_WINDOW_BORDERLESS) && SDL_GetDisplayBounds(mine, &all) && at.w >= all.w && at.h >= all.h;
+    to[0] = flags & SDL_WINDOW_MINIMIZED ? 2 : flags & SDL_WINDOW_FULLSCREEN || covers ? 3 : flags & SDL_WINDOW_MAXIMIZED ? 1 : 0;
+    to[1] = (flags & SDL_WINDOW_INPUT_FOCUS) != 0;
+    to[2] = at.x, to[3] = at.y, to[4] = at.w, to[5] = at.h;
+    uint64_t wrote = HEAD;
+    int count = 0;
+    SDL_DisplayID* screens = SDL_GetDisplays(&count);
+    for (int i = -1; i < count && wrote + EACH <= room; i++) {
+        SDL_DisplayID one = i < 0 ? mine : screens[i];
+        SDL_Rect free;
+        if ((i >= 0 && one == mine) || !SDL_GetDisplayUsableBounds(one, &free)) continue;
+        to[wrote] = free.x, to[wrote + 1] = free.y, to[wrote + 2] = free.w, to[wrote + 3] = free.h;
+        wrote += EACH;
+    }
+    SDL_free(screens);
+    return wrote;
 }
 
 void window_write(uint32_t how, float x, float y, float width, float height) {

@@ -81,6 +81,7 @@ pub struct Part {
     pub sampled: bool = false
     pub indirect: bool = false
     pub smooth: bool = false
+    pub quick: bool = false
     pub grows: bool = false
     pub growth: stage.Growth = stage.Growth.Sharpened
     pub motion_blur: bool = false
@@ -91,8 +92,15 @@ pub struct Part {
     pub adapts: bool = false
     /// The filters before and after the tone: the number of each text and 1, in 8 bits.
     pub light_filters: u32 = 0
+    /// Those that come before what a camera makes soft.
+    pub first_filters: u32 = 0
     pub filters: u32 = 0
     pub view: stage.View = stage.View.Picture
+    /// The picture has an alpha.
+    pub clear: bool = false
+    /// The solid things paint these too when nobody reads them, so that a side draws with the programs of the first camera.
+    pub motion: bool = false
+    pub albedo: bool = false
 }
 
 /// So many times the bright parts get half as large.
@@ -112,7 +120,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.lamp_shadows { parts.push(Part { name: "lamp shadows", work: .LampShadows, paints: [.LampShadow] }); shadows.push(image(.LampShadow)) }
     parts.push(Part { name: "solid", work: .Solid, reads: shadows.clone(), paints: [.Colour, .Normal, .Motion, .Depth] })
     let hybrid = wish.hybrid && wish.hardware && wish.rays.copies > 0 && wish.view == .Picture
-    if (wish.sampled || wish.indirect || hybrid) && wish.view == .Picture { parts[parts.len() - 1].paints.push(.Albedo) }
+    if (wish.sampled || wish.indirect || hybrid || wish.albedo) && wish.view == .Picture { parts[parts.len() - 1].paints.push(.Albedo) }
     let many = if wish.samples > 1 { "MANY" } else { "" }
     if hybrid {
         for target in [Image.Sunlight, .Glint, .Environment] { parts[parts.len() - 1].paints.push(target) }
@@ -174,6 +182,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         light = .Gathered
     }
     let small = parts.len()
+    if !wish.traces() { light = filtered(mut parts, wish, light, wish.first_filters, 2 * FILTERS) }
     if wish.traces() && wish.view == .Picture {
         parts.clear()
         parts.push(Part { name: "trace rays", shader: "trace", reads: [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama], paints: [.Estimate, .TraceGuide, .Drift, .TraceColour] })
@@ -212,19 +221,19 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.bloom { toned.push(image(.Rim(0))) }
     if wish.adapts { toned.push(image(.Level)) }
     let now = then(mut parts, "tone", "finish", move toned, .Toned)
-    parts[parts.len() - 1].define = if wish.bloom && wish.adapts { "BLOOM_ADAPTED" } else if wish.bloom { "BLOOM" } else if wish.adapts { "ADAPTED" } else { "" }
+    parts[parts.len() - 1].define = if wish.bloom && wish.adapts { "BLOOM_ADAPTED" } else if wish.bloom { "BLOOM" } else if wish.adapts { "ADAPTED" } else if wish.clear { "CLEAR" } else { "" }
     if wish.smooth && !gathers {
         let edges = then(mut parts, "edges", "smaa_edges", [image(now), .Smooth], .Edges)
         let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)
         now = then(mut parts, "soft edges", "smaa_blend", [image(now), image(weights), .Smooth], .Soft)
-    }
+    } else if wish.quick && !gathers { now = then(mut parts, "quick edges", "fxaa", [image(now), .Smooth], .Soft) }
     now = filtered(mut parts, wish, now, wish.filters, FILTERS)
-    if gathers { now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown) } else if wish.grows && wish.growth == .Stretched {
+    if gathers { now = then(mut parts, "sharpen", "sharpen", [image(now), .Numbers], .Shown) } else if wish.grows && wish.growth == .Stretched {
         now = then(mut parts, "upscale", "stretch", [image(now), .Smooth, .Numbers], .Shown)
         parts[parts.len() - 1].large = true
     } else if wish.grows {
         now = then(mut parts, "upscale", "upscale", [image(now), .Smooth, .Numbers], .Large)
-        now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown)
+        now = then(mut parts, "sharpen", "sharpen", [image(now), .Numbers], .Shown)
     }
     if gathers { for i in small..parts.len() { parts[i].large = true } }
     if wish.view == .Occlusion {
@@ -235,10 +244,10 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let _ = then(mut parts, "view", "view", [image(shown), .Numbers], .Shown)
         parts[parts.len() - 1].define = match wish.view { .Depth => "DEPTH", .Normal => "NORMAL", .Motion => "MOTION", _ => "LIGHT" }
     } else { parts[parts.len() - 1].paints = [.Shown] }
-    trimmed(move parts)
+    trimmed(move parts, wish.motion)
 }
 
-/// So many filters before the tone, and so many after it.
+/// So many filters before the tone, so many after it, and so many before all else that is done to the picture.
 const FILTERS: u32 = 4
 
 /// The filters of the game, one after another.
@@ -263,7 +272,7 @@ fn then(mut parts: Vec<Part>, name: str, shader: str, move reads: Vec<Read>, to:
     to
 }
 
-fn trimmed(move parts: Vec<Part>) -> Plan {
+fn trimmed(move parts: Vec<Part>, motion: bool) -> Plan {
     let needed: Vec<Image> = [.Shown]
     let kept: Vec<Part> = []
     while parts.len() > 0 {
@@ -271,7 +280,7 @@ fn trimmed(move parts: Vec<Part>) -> Plan {
         let wanted = false
         for one in part.paints { if needed.contains(one) { wanted = true } }
         if !wanted { continue }
-        if part.work == .Solid && !needed.contains(.Motion) { part.paints = [.Colour, .Normal, .Depth] }
+        if part.work == .Solid && !needed.contains(.Motion) && !motion { part.paints = [.Colour, .Normal, .Depth] }
         for read in part.reads { if read is .Image(one) && !needed.contains(one) { needed.push(one) } }
         for one in part.paints { if !needed.contains(one) { needed.push(one) } }
         kept.push(move part)

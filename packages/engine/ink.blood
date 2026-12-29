@@ -151,23 +151,36 @@ fn unpacked(paint: f32) -> geo.Colour {
 
 // Frames.
 
-/// The rim of a box with round corners, a little inside (`by` > 0) or outside of it; six points for each corner.
-fn rim_of(r: geo.Rect, corners: [i32; 4], by: [f32; 4]) -> Vec<geo.Vec2> {
+/// The box with each side further out by so much: left, top, right, bottom.
+fn sides_out(r: geo.Rect, by: [f32; 4], times: f32 = 1.0) -> geo.Rect {
+    geo.rect(r.at.x - by[0] * times, r.at.y - by[1] * times, r.size.x + (by[0] + by[2]) * times, r.size.y + (by[1] + by[3]) * times)
+}
+
+/// Makes two numbers that share a length smaller until they fit in it, as Godot does.
+fn share(mut kept: [f32; 4], wished: [f32; 4], a: u64, b: u64, long: f32, most_a: f32, most_b: f32) {
+    let sum = wished[a] + wished[b]
+    let by = if sum > 0.0 { std.f32.min(1.0, long / sum) } else { 1.0 }
+    kept[a] = std.f32.min(std.f32.min(wished[a] * by, most_a), kept[a])
+    kept[b] = std.f32.min(std.f32.min(wished[b] * by, most_b), kept[b])
+}
+
+/// A box with round corners, on which rings inside and outside of its edge are drawn. Corners run from top left, clockwise.
+@derive(Copy) struct Plate { box: geo.Rect, corners: [f32; 4], steps: u32 }
+
+/// The edge of the plate moved to another box: a corner gets less round by what its nearer side moves in.
+fn Plate.rim(plate: Plate, r: geo.Rect) -> Vec<geo.Vec2> {
+    let left = r.at.x - plate.box.at.x
+    let top = r.at.y - plate.box.at.y
+    let right = plate.box.end().x - r.end().x
+    let low = plate.box.end().y - r.end().y
+    let sides: [f32; 4] = [std.f32.min(top, left), std.f32.min(top, right), std.f32.min(low, right), std.f32.min(low, left)]
+    let square = plate.corners == [0.0, 0.0, 0.0, 0.0]
+    let steps: u32 = if square { 1 } else { plate.steps }
     let all: Vec<geo.Vec2> = []
-    let inner = geo.rect(r.at.x + by[0], r.at.y + by[1], r.size.x - by[0] - by[2], r.size.y - by[1] - by[3])
-    let most = std.f32.min(r.size.x, r.size.y) / 2.0
     for k in 0..4u64 {
-        let radius = std.f32.min(corners[k].to_f32(), most)
-        let left = k == 0 || k == 3
-        let top = k == 0 || k == 1
-        let rx = std.f32.max(radius - (if left { by[0] } else { by[2] }), 0.0)
-        let ry = std.f32.max(radius - (if top { by[1] } else { by[3] }), 0.0)
-        if radius == 0.0 { rx = 0.0; ry = 0.0 }
-        let middle = geo.vec2(if left { inner.at.x + rx } else { inner.end().x - rx }, if top { inner.at.y + ry } else { inner.end().y - ry })
-        for i in 0..6u64 {
-            let angle = geo.PI + k.to_f32() * geo.PI / 2.0 + i.to_f32() / 5.0 * geo.PI / 2.0
-            all.push(middle.add(geo.vec2(geo.cos(angle) * rx, geo.sin(angle) * ry)))
-        }
+        let radius = std.f32.max(plate.corners[k] - sides[k], 0.0)
+        let middle = geo.vec2(if k == 0 || k == 3 { r.at.x + radius } else { r.end().x - radius }, if k < 2 { r.at.y + radius } else { r.end().y - radius })
+        for i in 0..steps + 1 { all.push(middle.add(geo.Vec2.from_angle(geo.PI + (k.to_f32() + i.to_f32() / steps.to_f32()) * geo.PI / 2.0).scale(radius))) }
     }
     all
 }
@@ -182,54 +195,60 @@ fn Canvas.ring(mut c: Canvas, outer: [geo.Vec2], inner: [geo.Vec2], near: geo.Co
 }
 fn Canvas.fill(mut c: Canvas, rim: [geo.Vec2], colour: geo.Colour) { for i in 1..rim.len() - 1 { c.three(rim[0], rim[i], rim[i + 1], paint_of(colour)) } }
 
-fn even(by: f32) -> [f32; 4] { [by, by, by, by] }
-fn added(a: [f32; 4], b: [f32; 4], times: f32) -> [f32; 4] { [a[0] + b[0] * times, a[1] + b[1] * times, a[2] + b[2] * times, a[3] + b[3] * times] }
+/// The room between two boxes on a plate, from one colour to another.
+fn Canvas.band(mut c: Canvas, plate: Plate, outer: geo.Rect, inner: geo.Rect, near: geo.Colour, far: geo.Colour) { c.ring(plate.rim(outer), plate.rim(inner), near, far) }
 
-fn Canvas.frame(mut c: Canvas, style: Style, rect: geo.Rect) {
+/// A line is at least one pixel wide, so none is lost between two rows of pixels when the menus are small.
+fn Canvas.frame(mut c: Canvas, style: Style, rect: geo.Rect, pixel: f32) {
     match style.frame {
         .Empty | .Picture => {}
         .Line => {
-            let thick = style.thick.to_f32()
+            let thick = if style.thick == 0 { 0.0 } else { std.f32.max(style.thick.to_f32(), pixel) }
             if style.upright { c.block(geo.rect(rect.at.x, rect.at.y - style.before, thick, rect.size.y + style.before + style.after), style.fill) } else { c.block(geo.rect(rect.at.x - style.before, rect.at.y, rect.size.x + style.before + style.after, thick), style.fill) }
         }
-        .Flat => {
-            let r = geo.rect(rect.at.x - style.expand[0], rect.at.y - style.expand[1], rect.size.x + style.expand[0] + style.expand[2], rect.size.y + style.expand[1] + style.expand[3])
-            if r.size.x <= 0.0 || r.size.y <= 0.0 { return }
-            let round = false
-            let rims = false
-            for i in 0..4u64 { if style.corners[i] > 0 { round = true }; if style.rims[i] > 0 { rims = true } }
-            if style.shade_size > 0 {
-                let under = geo.Rect { at: r.at.add(style.shade_at), size: r.size }
-                let far = rim_of(under.grow(style.shade_size.to_f32()), [style.corners[0] + style.shade_size, style.corners[1] + style.shade_size, style.corners[2] + style.shade_size, style.corners[3] + style.shade_size], even(0.0))
-                let near = rim_of(under, style.corners, even(0.0))
-                c.ring(far, near, style.shade.with_a(0.0), style.shade)
-                c.fill(near, style.shade)
-            }
-            let soft: f32 = if round { 0.5 } else { 0.0 }
-            let widths: [f32; 4] = [style.rims[0].to_f32(), style.rims[1].to_f32(), style.rims[2].to_f32(), style.rims[3].to_f32()]
-            if rims {
-                let framed = even(0.0)
-                let open = even(0.0)
-                for i in 0..4u64 { if style.rims[i] > 0 { framed[i] = soft } else { open[i] = soft } }
-                if style.filled {
-                    let middle = rim_of(r, style.corners, added(widths, open, 1.0))
-                    c.fill(middle, style.fill)
-                    if round { c.ring(rim_of(r, style.corners, added(widths, open, -1.0)), middle, style.fill.with_a(0.0), style.fill) }
-                }
-                let inner = rim_of(r, style.corners, widths)
-                let outer = rim_of(r, style.corners, framed)
-                c.ring(outer, inner, style.rim, style.rim)
-                if round {
-                    c.ring(rim_of(r, style.corners, added(even(0.0), framed, -1.0)), outer, style.rim.with_a(0.0), style.rim)
-                    c.ring(inner, rim_of(r, style.corners, added(widths, framed, 1.0)), style.rim, style.rim.with_a(0.0))
-                }
-            } else if style.filled {
-                if !round { c.block(r, style.fill); return }
-                let outer = rim_of(r, style.corners, even(soft))
-                c.fill(outer, style.fill)
-                c.ring(rim_of(r, style.corners, even(-soft)), outer, style.fill.with_a(0.0), style.fill)
-            }
-        }
+        .Flat => c.flat_frame(style, sides_out(rect, style.expand)),
+    }
+}
+
+/// A box of one colour with a rim, round corners and a shadow, with the same soft edges as in Godot.
+fn Canvas.flat_frame(mut c: Canvas, style: Style, r: geo.Rect) {
+    if r.size.x <= 0.0 || r.size.y <= 0.0 { return }
+    let wished: [f32; 4] = [style.rims[0].to_f32(), style.rims[1].to_f32(), style.rims[2].to_f32(), style.rims[3].to_f32()]
+    let round: [f32; 4] = [style.corners[0].to_f32(), style.corners[1].to_f32(), style.corners[2].to_f32(), style.corners[3].to_f32()]
+    let framed = wished != [0.0, 0.0, 0.0, 0.0]
+    let soft = if round == [0.0, 0.0, 0.0, 0.0] { 0.0 } else { style.soft }
+    let (wide, high) = (r.size.x, r.size.y)
+    let rims: [f32; 4] = [wide, high, wide, high]
+    share(mut rims, wished, 1, 3, high, high, high)
+    share(mut rims, wished, 0, 2, wide, wide, wide)
+    let corners: [f32; 4] = [wide, wide, wide, wide]
+    share(mut corners, round, 1, 2, high, high - rims[3], high - rims[1])
+    share(mut corners, round, 0, 3, high, high - rims[3], high - rims[1])
+    share(mut corners, round, 0, 1, wide, wide - rims[2], wide - rims[0])
+    share(mut corners, round, 3, 2, wide, wide - rims[2], wide - rims[0])
+    let plate = Plate { box: r, corners, steps: style.steps }
+    if style.shade_size > 0 {
+        let under = Plate { box: geo.Rect { at: r.at.add(style.shade_at), size: r.size }, ..plate }
+        c.band(under, under.box.grow(style.shade_size.to_f32()), under.box, style.shade.with_a(0.0), style.shade)
+        if style.filled { c.fill(under.rim(under.box), style.shade) }
+    }
+    if soft == 0.0 && plate.corners == [0.0, 0.0, 0.0, 0.0] && !framed { if style.filled { c.block(r, style.fill) }; return }
+    let inner = sides_out(r, rims, -1.0)
+    let rimmed: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let open: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4u64 { if style.rims[i] > 0 { rimmed[i] = soft } else { open[i] = soft } }
+    if style.filled {
+        let middle = sides_out(inner, open, -0.5)
+        c.fill(plate.rim(middle), style.fill)
+        if soft > 0.0 { c.band(plate, sides_out(inner, open, 0.5), middle, style.fill.with_a(0.0), style.fill) }
+    }
+    if !framed { return }
+    let near = sides_out(r, rimmed, -0.5)
+    let far = sides_out(inner, rimmed, 0.5)
+    c.band(plate, near, far, style.rim, style.rim)
+    if soft > 0.0 {
+        c.band(plate, far, sides_out(inner, rimmed, -0.5), style.rim, if style.filled { style.fill } else { style.rim.with_a(0.0) })
+        c.band(plate, sides_out(r, rimmed, 0.5), near, style.rim.with_a(0.0), style.rim)
     }
 }
 
@@ -254,7 +273,7 @@ pub fn Engine.canvas_item_draw_style_box(mut e: Engine, node: u64, style_box: u6
     if e.styles[row(style_box)].frame == .Picture { e.draw_cut_picture(node, e.styles[row(style_box)], rect); return }
     let at = e.brush(node)
     let style = e.styles[row(style_box)]
-    e.nodes[at].canvas.frame(style, rect)
+    e.nodes[at].canvas.frame(style, rect, 1.0 / std.f32.max(e.screen.scale, 0.01))
 }
 fn Engine.draw_frame(mut e: Engine, node: u64, name: str, rect: geo.Rect) { e.canvas_item_draw_style_box(node, e.style_of(node, name), rect) }
 

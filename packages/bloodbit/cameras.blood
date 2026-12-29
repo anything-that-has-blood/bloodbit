@@ -9,7 +9,7 @@ namespace bloodbit
 @derive(Copy, papers.Kept) enum Use { Split(Area), Inset(Area), Film(Texture), Mirror(Texture, Material), Portal(Node, Texture, Material) }
 
 /// `from_`: the camera, or the node that is a mirror or a portal.
-@derive(papers.Kept) struct Show { key: u32 = 0, from_: Node = Node.NONE, on: Use = Use.Split(Area {}), sharp: f32 = 1.0, light: bool = true, only: Node = Node.NONE, without: Vec<Node> = [] }
+@derive(papers.Kept) struct Show { key: u32 = 0, from_: Node = Node.NONE, on: Use = Use.Split(Area {}), sharp: f32 = 1.0, light: bool = true, only: Node = Node.NONE, without: Vec<Node> = [], studio: Option<Studio> = Option.None, clear: bool = false, apart: bool = false, once: bool = false, painted: bool = false }
 
 /// How the picture of `Scene.film` is made.
 @derive(Copy, std.Show) pub struct Film {
@@ -19,6 +19,30 @@ namespace bloodbit
     pub finished: bool = false
     /// Shows only this node and what it carries, before `Scene.background`.
     pub only: Node = Node.NONE
+    /// Its own light and tone. Lamps, sky, fog and effects of the scene are not in the picture then.
+    pub studio: Option<Studio> = Option.None
+    /// The picture has no background: what lies under it in a menu is seen beside the things.
+    pub clear: bool = false
+    /// No other camera sees `only`, nor its shadow, so it may stand anywhere, also inside other things.
+    pub apart: bool = false
+    /// Paints one picture, as soon as all that it shows is ready, and not a new one in each frame. `Scene.film_ready` tells when it is there; the camera and
+    /// `only`, which is hidden then, may go, and the texture stays until `free_texture`.
+    pub once: bool = false
+}
+
+/// The light of a picture that has its own.
+@derive(Copy, std.Show, papers.Kept) pub struct Studio {
+    /// Towards its sun.
+    pub way: geo.Vec3 = geo.Vec3.UP
+    pub sun: u32 = 0xffffff
+    pub energy: f32 = 1.0
+    pub shadow: bool = true
+    pub ambient: u32 = 0x000000
+    pub ambient_energy: f32 = 1.0
+    pub tone: Tone = Tone.Clip
+    pub exposure: f32 = 1.0
+    /// How bright a thing must be to be white with `Tone.Aces`.
+    pub white: f32 = 6.0
 }
 
 /// A camera of the scene, with its place in the world.
@@ -31,6 +55,15 @@ fn Eye.camera(eye: Eye, middle: geo.Place) -> stage.Camera { stage.Camera { plac
 @derive(Copy) struct LensChange { from_: Eye, lasts: f32, spent: f32 = 0.0 }
 
 const LOOKED_THROUGH: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled;\nuniform sampler2D seen : source_color, filter_linear, repeat_disable;\nuniform float turned = 0.0;\nvoid fragment() { ALBEDO = textureLod(seen, vec2(mix(SCREEN_UV.x, 1.0 - SCREEN_UV.x, turned), SCREEN_UV.y), 0.0).rgb * COLOR.rgb; }\n"
+
+fn Studio.on_stage(me: Studio) -> stage.Studio {
+    stage.Studio {
+        sun: stage.Sun { way: me.way, colour: geo.hex(me.sun), energy: me.energy, shadow: me.shadow }, ambient: geo.hex(me.ambient), ambient_energy: me.ambient_energy
+        tone: me.tone.on_stage(), exposure: me.exposure, white: me.white
+    }
+}
+
+fn Tone.on_stage(tone: Tone) -> stage.Tone { match tone { .Neutral => .Neutral, .Filmic => .Filmic, .Clip => .Clip, .Aces => .Aces } }
 
 fn Scene.show_from(mut me: Scene, move show: Show) {
     for one in me.shows { show.key = std.num.max(show.key, one.key) }
@@ -81,8 +114,47 @@ fn Scene.painted(mut me: Scene, width: u32, height: u32) -> Texture {
 pub fn Scene.film(mut me: Scene, camera: Node, film: Film = Film {}) -> Texture {
     if !me.is_camera(camera, "film") { return Texture.NONE }
     let texture = me.painted(geo.clamp_whole(film.width.to_i32(), 1, 8192).to_u32(), geo.clamp_whole(film.height.to_i32(), 1, 8192).to_u32())
-    me.show_from(Show { from_: camera, on: .Film(texture), light: !film.finished, only: film.only })
+    me.show_from(Show { from_: camera, on: .Film(texture), light: !film.finished && film.studio is .None, only: film.only, studio: film.studio, clear: film.clear, apart: film.apart, once: film.once })
     texture
+}
+
+/// Whether a film with `once` is painted.
+pub fn Scene.film_ready(me: Scene, film: Texture) -> bool {
+    if !me.texture_places.has(film.index, film.age) { return false }
+    for show in me.shows { if show.on is .Film(texture) { if texture == film { return show.painted } } }
+    true
+}
+
+/// The films with `once` that the next picture paints: nothing that they show is still on its way to the card.
+fn Scene.ready_films(me: Scene, shown: Shown, to: stage.Stage) -> Vec<u32> {
+    let ready: Vec<u32> = []
+    for show in me.shows {
+        if !show.once || show.painted || !me.shown(show.from_) || me.waits_below(show.only) { continue }
+        let things: Vec<u32> = []
+        if me.alive(show.only) { me.things_under(show.only, shown, mut things) } else { things = [i.to_u32() for i in 0..to.things.len() if to.things[i].shown] }
+        let there = true
+        for thing in things { if to.comes(thing) { there = false } }
+        if there { ready.push(show.key) }
+    }
+    ready
+}
+
+fn Scene.waits_below(me: Scene, node: Node) -> bool {
+    if me.waiting(node) { return true }
+    if me.alive(node) { for child in me.entries[node.index.to_u64()].children { if me.waits_below(child) { return true } } }
+    false
+}
+
+fn Scene.waits_for_films(me: Scene) -> bool {
+    for show in me.shows { if show.once && !show.painted && me.shown(show.from_) { return true } }
+    false
+}
+
+fn Scene.end_films(mut me: Scene, painted: Vec<u32>) {
+    let gone: Vec<Node> = []
+    for i in 0..me.shows.len() { if painted.contains(me.shows[i].key) { me.shows[i].painted = true; if me.shows[i].apart { gone.push(me.shows[i].only) } } }
+    for node in gone { if me.alive(node) { me.show(node, false) } }
+    me.shows.retain({ (one: Show) -> bool => !one.painted })
 }
 
 fn Scene.glass(mut me: Scene, node: Node, turned: bool, work: str) -> Option<(Texture, Material)> {
@@ -306,6 +378,9 @@ fn Scene.give_shows(me: Scene, mut shown: Shown, mut to: stage.Stage) {
                 if !me.texture_places.has(texture.index, texture.age) { continue }
                 side.onto = .Some(shown.pictures[texture.index.to_u64()].0)
                 side.plain = show.light
+                side.clear = show.clear
+                if show.studio is .Some(studio) { side.studio = .Some(studio.on_stage()) }
+                if show.apart && me.alive(show.only) { side.alone = true; me.things_under(show.only, shown, mut side.own) }
                 to.sides.push(move side)
             }
             _ => {}

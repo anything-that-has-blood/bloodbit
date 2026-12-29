@@ -22,6 +22,8 @@ const KEYS = {
     ShiftLeft: 4194325, ShiftRight: 4194325, ControlLeft: 4194326, ControlRight: 4194326, MetaLeft: 4194327, MetaRight: 4194327, AltLeft: 4194328, AltRight: 4194328, CapsLock: 4194329,
     NumpadMultiply: 4194433, NumpadDivide: 4194434, NumpadSubtract: 4194435, NumpadDecimal: 4194436, NumpadAdd: 4194437, Numpad0: 4194438, Space: 32,
 };
+/// What a key gives without Shift. With Shift a page only hears what it types then.
+const PLAIN_KEYS = { Quote: "'", Comma: ",", Minus: "-", Period: ".", Slash: "/", Semicolon: ";", Equal: "=", BracketLeft: "[", Backslash: "\\", BracketRight: "]", Backquote: "`" };
 const FIRST_F_KEY = 4194332;
 const FIRST_PAD_DIGIT = 4194438;
 const BUTTONS = [1, 3, 2, 8, 9];
@@ -36,6 +38,8 @@ const MOST_DENSITY = 2;
 const ASKS = { page: 0, share: 1 };
 /// What the unseen field has at first, so that the key that takes a letter away always finds one.
 const FILLER = " ".repeat(32);
+/// Those of the numbers of `window.Stand` that a page has.
+const STANDS = { framed: 0, full: 3 };
 const PINCH = 11;
 const TILT = 12;
 const SWING = 13;
@@ -65,12 +69,13 @@ const AFTER_A_FINGER_MS = 800;
 const DEAD_SOUND_MS = 1000;
 const STILL_SOUND_MS = 300;
 
-function keyOf({ code, key }) {
+function keyOf({ code, key, shiftKey }) {
     if (KEYS[code]) return KEYS[code];
     const [, group, digits] = /^(F|Digit|Numpad)(\d+)$/.exec(code) ?? [];
     if (group === "F") return FIRST_F_KEY + Number(digits) - 1;
     if (group === "Digit") return digits.charCodeAt(0);
     if (group === "Numpad") return FIRST_PAD_DIGIT + Number(digits);
+    if (shiftKey && PLAIN_KEYS[code]) return PLAIN_KEYS[code].charCodeAt(0);
     return key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
 }
 
@@ -629,8 +634,16 @@ export function windowCalls({ memory, canvas }) {
         window_shop_sale: () => 0n,
         window_shop_settle() {},
         window_change(how) {
-            if (how === 1) canvas.requestFullscreen?.().catch(() => {});
+            if (how === 1 || how === 6) canvas.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();
+        },
+        window_place() {},
+        /// A page fills its window or the screen, and knows of no other window.
+        window_desk(to) {
+            const { left, top, width, height } = canvas.getBoundingClientRect();
+            [document.fullscreenElement ? STANDS.full : STANDS.framed, Number(document.hasFocus()), left, top, width, height, left, top, width, height]
+                .forEach((number, i) => memory.put(to + i * 4, "i32", Math.round(number)));
+            return 10n;
         },
         window_write(how, x, y, width, height) {
             if (!matchMedia("(pointer: coarse)").matches) return;

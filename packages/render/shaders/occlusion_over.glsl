@@ -28,11 +28,11 @@ void main() {
         sum += texelFetch(dark, there, 0).r * weight;
         weights += weight;
     }
-    float open = screen_occlusion.y > 0.0 ? pow(sum / weights, screen_occlusion.y) : 1.0;
+    float open = screen_kernel.y > 1.5 ? sum / weights : screen_occlusion.y > 0.0 ? pow(sum / weights, screen_occlusion.y) : 1.0;
 #ifdef ALONE
     painted = vec4(vec3(open), 1.0);
 #else
-    painted = vec4(vec3(1.0 - (1.0 - open) * texelFetch(lights, pixel, 0).a), 1.0);
+    painted = vec4(vec3(1.0 - (1.0 - open) * mix(texelFetch(lights, pixel, 0).a, 1.0, screen_kernel.w)), 1.0);
 #endif
 }
 #endif

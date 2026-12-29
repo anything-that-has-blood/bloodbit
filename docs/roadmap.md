@@ -40,6 +40,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
 - **The picture**: tone mapping, exposure, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
+- **Drawn looks**: ink from filters in a chain that know edges, roughness and places, light from all round that a shader counts itself, fog by the distance, the curve of ACES, numbers for all shaders, pictures with layers ([vale](../examples/vale/vale.blood)).
 - **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
 - **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
 - **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
@@ -226,6 +227,7 @@ Optional packages:
 
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
+- **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
 - **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
 - **Multiple scattering** changes the balance of sky light and shiny ore. Check Tarn’s material values before enabling it there.
 - **Lens glare** dims the source as it spreads. Keep the existing bloom on Tarn’s small glowing blocks until the cave lighting is retuned.

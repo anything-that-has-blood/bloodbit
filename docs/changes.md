@@ -10,6 +10,26 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **[vale](../examples/vale/vale.blood)**, a drawn valley, shows what is new for games that look drawn:
+  - Fog by the distance: `Fog.begin`, `Fog.end` and `Fog.curve`. `Tone.Aces` with `scene.white`, and `Occlusion.sunlight`.
+  - Filters with `first: true` come before all other effects, and `note` hands a number for each pixel to the next filter ([packages](packages.md#filters)).
+  - `scene.everywhere` gives numbers to all shaders (`global uniform`), `scene.layers` and `scene.repaint_layer` make pictures with layers (`sampler2DArray`, also of `R32` numbers), and `scene.range` shows a node only from a distance to a distance.
+  - Pictures that are packed as BC5 or BC7 already: `Picture.pixels` is `.Bc5` or `.Bc7`, and `ready` has the blocks.
+  - `scene.many` is one node with many copies of a shape: a patch of wood, a row of lamps. It goes with its parent, can have a range, and can give only its shadow. A scene can have ten thousands of them, also with ranges.
+  - `scene.only_shadow` works for each shape, not only for nodes of `scene.many`.
+  - `scene.set_order` says which clear things are drawn after the others.
+  - `stage.Mesh.exact`: the engine makes no simpler shapes of this mesh.
+  - `render_mode stays_near`: the card also leaves out copies outside the picture when their shader reads `INSTANCE_CUSTOM`.
+  - Shaders know `IRRADIANCE`, `AO_LIGHT_AFFECT`, `BACKLIGHT`, `CAMERA_POSITION_WORLD`, `MAIN_CAM_INV_VIEW_MATRIX`, `NODE_POSITION_WORLD` and `MODEL_NORMAL_MATRIX`.
+  - `Surroundings { backdrop: true }` captures only the sky, also one of your own shader, which knows this moment as `AT_CUBEMAP_PASS`. `energy` and `share` mix it with `scene.ambient`, and `scene.ambient_energy` makes that brighter. `Fog.sky` gives the fog the colour of the sky behind it.
+- `scene.keeps_middle = true`: shaders always count places from the middle of the world, for drawn patterns in a world up to some kilometres ([worlds.md](worlds.md#shaders)).
+- **Much new for the card in one turn** (large pictures, many layers of `scene.repaint_layer`, thousands of copies) needs only the room that it takes. From 32 MB on each write made a new buffer, so some hundred MB took ten GB and more.
+- A camera with its own light (`Studio`) stopped the game when the scene had `surroundings`. It draws now, without them.
+- `app.keep_picture(path)` writes the window of this turn into a PNG file.
+- **Corners at the rim of the picture**: `scene.occlusion` made a dark band along the upper edge over flat ground, because it took the last row for what is beside the picture. The band is gone.
+- **Reflections** come from the exact table of rough facets, no longer from a formula near it: rough dark things get a little brighter along their rim. A surface with `SPECULAR = 0.0` mirrors nothing, also not at a flat angle.
+- `Light.wide` gives the sun a width: a shadow is sharp at the foot of a house and soft at the end of a tower.
+- `Occlusion { drawn: true }` counts corners another way (after ASSAO), milder where things touch, with `power`, and from `fades` to `ends` metres it goes away.
 - The engine compiles shaders itself, in one or two milliseconds each. A new look is there at once, and a finished game can compile one too, without another program. `tools/bit web` needs no Rust and no naga any more, and the shaders of a page are half as large. The setup does not get `glslang` any more: when your game starts it itself, install it yourself.
 - `app.lever("steer")` and `app.input.lever("steer")`: a game asks for `steer`, `gas`, `brake`, `clutch`, `handbrake`, `roll`, `pitch`, `yaw` or `throttle`, and a steering wheel, pedals, a flight stick, a throttle, a gamepad, keys or fingers pull it. `tools/bit GAME lever steer -0.5 for 1` does it for an agent.
   The settings have a page where the player says which axis or button does what, and how it feels. A game with its own languages needs the words `gear.title` and those that `tools/bit GAME check` names. `app.settings` gives a column round the lines of the settings now.
@@ -28,6 +48,28 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - A call of `tools/bit` ends when the shell round it ends, and the game drops its steps. With `nohup` it goes on.
 - `app.tilts(false)` stops the turns at once: a phone or a gamepad in the hands changes no `input.swung` and no `input.spun` until `app.tilts()`. [tarn](../examples/tarn/tarn.blood) has a switch for it in the bag, off at first.
 - `trial.app.start_again()` gives the saves to `start` of the new game, as the real game does.
+- **All keys of a keyboard** are in `Key`: Home, End, Insert, the marks (`Equal`, `Minus`, `Comma`, `LeftBracket`...), the pad of numbers (`Pad0`, `PadPlus`...), `Meta`, `CapsLock`, `Pause`, `PrintScreen`. `input.repeated(key)` hears a held key again, `Key.shown` gives its name, and files keep a key by its name.
+- **`app.beside(move world, next: true)`**: the picture of this turn does not wait for the job, the next turn does. So a world can take its steps while its picture is drawn, without a copy ([jobs](jobs.md#when-it-is-done)).
+- **The window on the desktop**: `app.desk` tells, also in `start`, where it is, how it stands, whether it has the keys, and what each screen leaves free. `app.place_window`, `app.largest_window` and `app.cover_screen` (without a frame) change it, and `app.quitting()` is true in the last turn after the player closed it, for a last save.
+- **The picture of the game in its code**: `app.snap()` and `app.snapped()` give it without the menus, and nothing waits for the card. `picture.resized`, `picture.png` and `bloodbit.pixels_of` make a file of it and read one.
+- **Files of your own** beside the saves: `app.save_file`, `saved_file`, `saved_files`, `unsave_file`, and `write_file` for photos ([saving](saving.md#files-of-your-own)).
+- **The clock of the player**: `app.now` and `app.zone`.
+- **Sounds from anywhere**: `app.sound_at(path)` reads a file once, `app.sounds.group_of(name)` finds a group by its name, `count_in` counts its voices, and `since` tells how long ago a sound began ([sound](sound.md#from-anywhere-in-the-game)).
+- **`app.menu.under_mouse()`** is true while the mouse is on a panel or a list, and `app.menu.writes()` while the player writes in a field ([menus](menus.md)).
+- **More for the settings of the picture**: `screen.quick` softens edges in one pass (FXAA), `screen.sharpness` goes up to 2 for a picture that is painted larger than the window, and `screen.softness` tells how much of its sharpening FSR takes back.
+- **[Portraits](cameras.md#more-cameras-in-a-frame)**: a film can have its own light and tone (`Film.studio`), no background (`clear`), things that nobody else sees (`apart`), and can be painted
+  one time when all of it is ready (`once`, `scene.film_ready`). Cards of vehicles and houses in a menu need it.
+  `scene.bounds(geometry)` is the box round a shape, so a camera can stand where all of it is in the picture.
+- **[Menus built by hand](menus.md#a-menu-built-by-hand)** with `app.menu.ui`, the tree of controls in the shape of Godot's:
+  - Flat boxes have a rim of its own width on each side, a shadow and a soft edge of any width (`style_box_flat_set_border_widths`, `_shadow`, `_anti_aliasing_size`), and their edges are those of Godot. `new_style_box_line` is the look of a separator.
+  - `style_box_share` makes one box of all that look the same, for panels that are made again and again.
+  - A theme has a font, a size and pictures for each kind of control (`theme_set_font_of`, `theme_set_font_size_of`, `theme_set_icon`), and a control its own font (`control_add_theme_font_override`). Fonts come from bytes (`font_file_set_data`), and can stand on parts of pixels (`font_file_set_subpixel`).
+  - A control with all in it can have a colour (`canvas_item_set_modulate`, `_self_modulate`) and another size round a point (`control_set_scale`, `control_set_pivot_offset`), and pictures can come from their smaller copies (`canvas_item_set_texture_filter`).
+  - Rows that go on below, middle and margin boxes, separators and plain colours (`new_h_flow_container`, `new_center_container`, `new_h_separator`, `new_color_rect`), anchors and offsets by number, places for words and icons, long words with points at the end, buttons that stay down, fields with a limit and with all words marked.
+  - Any control tells that the mouse came, went or pressed (`control_on_mouse_entered`, `_exited`, `_pressed`), and a slider that it was let go. A button feels the mouse through what lies in it and lets it through.
+  - Drawings have words with an outline, pictures, style boxes, lines through points and many lines at once (`engine.Stroke.Words`, `.Picture`, `.Frame`, `.Path`, `.Lines`).
+  - Icons come from the bytes of a file, SVG in any size, with smaller copies (`image_load_svg_from_buffer`, `image_load_from_buffer`, `image_generate_mipmaps`). An attribute that a tag gives two times counts with its last value. SVG files know a `mask` on the things that lie directly in the file.
+  - The line of a separator is at least one pixel wide, also when the menus are small.
 
 ### What your game must do
 
@@ -59,6 +101,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. Stamps that come and go tell their way (`went`) for smooth edges with `.Gathered`. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).
 - **Materials**: `Scene.text_of`, `shader_of`, `set_shader`, `texts_of`, `give_like`, `material_of` and `numbers_of` read the look of a thing and make another one from it.
 - **Shaders** that move corners in `vertex()` tell where they were with [`OLD_VERTEX` and `OLD_TIME`](drawing.md#the-old-place-of-a-corner). With `.Gathered` such things stay sharp then.
+- **Many sheets**: `app.lay` can show many sheets in one turn. All of them count for the shadows, and a sheet whose stamps are known already costs only its own copies.
 - **Particles**: `Particles.upright` and `near`; pictures of a sheet go over softly.
 - **Figures**: `scene.prowl` lets animals walk without a clip, and `share` mixes it with one; `scene.trod`, `scene.keys`, `scene.bones`. `scene.plant` holds a foot that stands, `scene.play` fades softly at both ends. `scene.drape` swings a coat as one cloth, with `around` and `ground`. `Scene.fall` takes a `blast`.
 - **Clips from words**: poses in a text file ([poses.md](poses.md)), or a sentence for a person or an animal ([rigging.md](rigging.md#a-movement-from-a-sentence)).

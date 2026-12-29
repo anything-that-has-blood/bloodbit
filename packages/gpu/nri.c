@@ -182,15 +182,16 @@ void gpu_read_rows(NriBuffer* buffer, uint8_t* to, uint32_t wide, uint32_t row, 
     core.UnmapBuffer(buffer);
 }
 
-int32_t gpu_streamer(NriDevice* device, uint32_t frames, NriStreamer** streamer) {
+int32_t gpu_streamer(NriDevice* device, uint32_t frames, uint64_t room, NriStreamer** streamer) {
     NriStreamerDesc desc;
     memset(&desc, 0, sizeof(desc));
     desc.dynamicBufferMemoryLocation = NriMemoryLocation_HOST_UPLOAD;
-    desc.dynamicBufferDesc.size = 32 << 20;
+    desc.dynamicBufferDesc.size = room;
     desc.dynamicBufferDesc.usage = NriBufferUsageBits_VERTEX | NriBufferUsageBits_INDEX;
     desc.queuedFrameNum = frames;
     return streams.CreateStreamer(device, &desc, streamer);
 }
+void gpu_free_streamer(NriStreamer* streamer) { streams.DestroyStreamer(streamer); }
 uint64_t gpu_batch(NriStreamer* streamer) { return streams.BeginStreamerCopyBatch(streamer); }
 void gpu_write(NriStreamer* streamer, uint64_t batch, NriBuffer* to, uint64_t offset, const void* data, uint64_t size) {
     NriDataSize chunk = {data, size};

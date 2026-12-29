@@ -1,0 +1,174 @@
+/// A valley with firs, drawn with a pen. The slider changes the season, and the key 1 takes the ink away. Drag turns the view, the wheel goes near.
+/// Shows: A drawn world. Two filters in a chain find the ink lines, one number changes the season in every shader, and a patch of firs is one node with many copies, simpler ones when it is far.
+namespace vale
+
+const HALF: f32 = 260.0
+const CELLS: u32 = 200
+const SIDE: u32 = 128
+/// The firs stand in square patches, and each patch is one node.
+const PATCH: f32 = HALF / 4.0
+
+/// What all the shaders here share: the season, and light with a warm side and a cool side.
+const SHARED: str = "global uniform float season;
+global uniform vec3 sky_light;
+global uniform vec3 ground_light;
+vec3 all_round(vec3 up) { return mix(ground_light, sky_light, up.y * 0.5 + 0.5); }
+"
+
+const GROUND: str = "uniform sampler2DArray paints : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 world;
+varying vec3 up;
+void vertex() { world = VERTEX; up = NORMAL; }
+void fragment() {
+    vec2 at = world.xz / 14.0;
+    float steep = smoothstep(0.90, 0.80, up.y);
+    float snow = smoothstep(0.0, 0.25, season * 1.5 - 1.0 + world.y * 0.012 + texture(paints, vec3(at * 0.21, 0.0)).g) * smoothstep(0.70, 0.88, up.y);
+    vec3 grass = mix(texture(paints, vec3(at, 0.0)).rgb, vec3(0.17, 0.115, 0.05), smoothstep(0.2, 0.7, season) * 0.7);
+    vec3 paint = mix(grass, texture(paints, vec3(world.xy / 14.0 + world.z / 23.0, 1.0)).rgb, steep);
+    ALBEDO = mix(paint, texture(paints, vec3(at, 2.0)).rgb, snow);
+    ROUGHNESS = 0.95;
+    SPECULAR = 0.1;
+    IRRADIANCE = vec4(all_round(up), 1.0);
+}"
+
+const FIR: str = "varying vec3 up;
+varying float high;
+varying float own;
+void vertex() {
+    up = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+    high = VERTEX.y;
+    own = fract(dot(NODE_POSITION_WORLD.xz, vec2(0.37, 0.61)));
+}
+void fragment() {
+    vec3 green = mix(vec3(0.035, 0.075, 0.03), vec3(0.07, 0.10, 0.03), own);
+    vec3 paint = high < 0.9 ? vec3(0.08, 0.05, 0.03) : green * (0.6 + high * 0.12);
+    ALBEDO = mix(paint, vec3(0.75, 0.80, 0.86), smoothstep(0.0, 0.3, fract(high * 1.4) * 0.5 - 1.1 + season * 1.4 + own * 0.2) * step(0.9, high));
+    ROUGHNESS = 0.5;
+    SPECULAR = 0.05;
+    IRRADIANCE = vec4(all_round(up), 1.0);
+}"
+
+/// Finds where a thing ends or bends, and leaves the number for the next filter. A leafy thing says 0.5 as its roughness and gets no bends.
+const EDGES: str = "vec3 paint(vec2 at) { return picture(at); }
+float note(vec2 at) {
+    vec2 one = 1.0 / size;
+    float here = metres(at), most = 0.0;
+    float leafy = step(abs(rough(at) - 0.5), 0.02);
+    for (int i = 0; i < 2; i++) {
+        vec2 to = i == 0 ? vec2(one.x, 0.0) : vec2(0.0, one.y);
+        float bend = abs(1.0 / metres(at + to) + 1.0 / metres(at - to) - 2.0 / here) * here;
+        float turn = 1.0 - dot(facing(at + to), facing(at - to));
+        most = max(most, max(smoothstep(0.02, 0.08, bend), smoothstep(0.15, 0.5, turn) * (1.0 - leafy)));
+    }
+    return most * (1.0 - smoothstep(value(0) * 0.3, value(0), here));
+}"
+
+/// Draws the lines, a little wider where the pen presses.
+const PEN: str = "vec3 paint(vec2 at) {
+    ivec2 pixel = ivec2(at * size);
+    float line = noted(pixel);
+    for (int i = 0; i < 4; i++) line = max(line, 0.55 * noted(pixel + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0)));
+    return mix(picture(at), picture(at) * vec3(0.16, 0.13, 0.15), line * value(0));
+}"
+
+struct Vale { season: bloodbit.Control }
+
+fn height(noise: geo.Noise, x: f32, z: f32) -> f32 {
+    let side = bloodbit.clamp((std.f32.abs(x + bloodbit.sin(z * 0.012) * 40.0) - 22.0) / 190.0, 0.0, 1.0)
+    let wild = noise.flat(x, z)
+    side * side * 150.0 * (0.35 + wild) + wild * 7.0
+}
+
+fn land(noise: geo.Noise) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let step = HALF * 2.0 / CELLS.to_f32()
+    for i in 0..CELLS + 1 { for k in 0..CELLS + 1 {
+        let (x, z) = (k.to_f32() * step - HALF, i.to_f32() * step - HALF)
+        let normal = bloodbit.vec3(height(noise, x - 1.0, z) - height(noise, x + 1.0, z), 2.0, height(noise, x, z - 1.0) - height(noise, x, z + 1.0)).normalized()
+        let _ = mesh.corner(stage.Corner { place: bloodbit.vec3(x, height(noise, x, z), z), normal })
+    } }
+    for i in 0..CELLS { for k in 0..CELLS {
+        let a = i * (CELLS + 1) + k
+        mesh.triangle(a, a + 1, a + CELLS + 2)
+        mesh.triangle(a, a + CELLS + 2, a + CELLS + 1)
+    } }
+    mesh
+}
+
+/// One layer of paint: two colours in strokes.
+fn paint(noise: geo.Noise, dark: u32, light: u32, wide: f32, long: f32) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let (a, b) = (geo.hex(dark), geo.hex(light))
+    for y in 0..SIDE { for x in 0..SIDE {
+        let (turn, lift) = (x.to_f32() / SIDE.to_f32() * bloodbit.TAU, y.to_f32() / SIDE.to_f32() * bloodbit.TAU)
+        let stroke = noise.deep(bloodbit.vec3(bloodbit.sin(turn) * wide, bloodbit.cos(turn) * wide + bloodbit.sin(lift) * long, bloodbit.cos(lift) * long).scale(40.0))
+        let one = a.lerp(b, bloodbit.clamp(stroke * 2.0 - 0.5, 0.0, 1.0))
+        for part in [one.r, one.g, one.b, 1.0f32] { bytes.push((part * 255.0).to_u8()) }
+    } }
+    bytes
+}
+
+fn fir(steps: u32, sides: u32) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    mesh.join(stage.Cylinder { top: 0.18, bottom: 0.18, height: 1.0, around: sides }.mesh(), geo.placed(bloodbit.vec3(0.0, 0.5, 0.0), geo.Quat.IDENTITY, bloodbit.ONE))
+    for i in 0..steps {
+        let k = i.to_f32() / steps.to_f32()
+        mesh.join(stage.Cylinder { top: 0.0, bottom: 1.5 * (1.0 - k * 0.8), height: 5.0 / steps.to_f32() + 0.9, around: sides }.mesh(), geo.placed(bloodbit.vec3(0.0, 1.6 + k * 4.6, 0.0), geo.Quat.IDENTITY, bloodbit.ONE))
+    }
+    mesh
+}
+
+impl bloodbit.Game for Vale {
+    fn start(mut app: bloodbit.App) -> Vale {
+        app.action("ink", "Ink", keys: [.One])
+        app.orbit(distance: 95.0, target: .{ y: 16.0, z: -20.0 }, turn: 0.2, lift: 0.2)
+        app.scene.sun(at: .{ x: 60.0, y: 55.0, z: 35.0 }, colour: 0xffe2b8, energy: 1.9, reach: 320.0)
+        app.scene.sky = .Some(.{ top: 0x4d6f96, horizon: 0xc3c4b8, energy: 0.8 })
+        app.scene.fog = .Some(.{ colour: 0xa9b4b8, density: 0.85, begin: 90.0, end: 520.0, curve: 0.8 })
+        app.scene.occlusion = .Some(.{ radius: 3.0, sunlight: 0.3 })
+        app.scene.tone = .Aces
+        app.scene.exposure = 0.85
+        app.scene.everywhere("season", [0.55])
+        app.scene.everywhere("sky_light", [0.50, 0.60, 0.72])
+        app.scene.everywhere("ground_light", [0.26, 0.23, 0.18])
+        app.scene.filters.push(.{ shader: EDGES, values: [420.0], first: true })
+        app.scene.filters.push(.{ shader: PEN, values: [1.0], first: true })
+
+        let noise = geo.Noise { seed: 7, wide: 90.0, layers: 5 }
+        let paints = app.scene.layers(stage.Picture { width: SIDE, height: SIDE, flat: .Array, layers: [paint(noise, 0x4d5a2c, 0x7d8646, 5.0, 5.0), paint(noise, 0x5d5850, 0x9a9184, 1.5, 7.0), paint(noise, 0xd5dde6, 0xf6f8fa, 1.2, 1.2)] })
+        let ground = app.scene.shader("shader_type spatial;\n$SHARED$GROUND")
+        app.scene.give_texture(ground, "paints", paints)
+        app.scene.add(land(noise), material: ground)
+
+        let needles = app.scene.shader("shader_type spatial;\n$SHARED$FIR")
+        let fine = app.scene.geometry(fir(7, 14))
+        let plain = app.scene.geometry(fir(3, 6))
+        for i in 0..64u32 {
+            let corner = bloodbit.vec3((i % 8).to_f32() * PATCH - HALF, 0.0, (i / 8).to_f32() * PATCH - HALF)
+            let trees = bloodbit.Copies {}
+            for _ in 0..40 {
+                let (x, z) = (app.chance.single() * PATCH, app.chance.single() * PATCH)
+                let at = bloodbit.vec3(corner.x + x, 0.0, corner.z + z)
+                if noise.flat(at.x * 2.0 + 900.0, at.z * 2.0) < 0.5 || std.f32.abs(at.x) > HALF * 0.95 || std.f32.abs(at.z) > HALF * 0.95 { continue }
+                let size = 0.9 + app.chance.single() * 0.8
+                trees.lay(geo.placed(bloodbit.vec3(x, height(noise, at.x, at.z) - 0.2, z), geo.Quat.turned(bloodbit.UP, app.chance.single() * bloodbit.TAU), bloodbit.vec3(size, size, size)))
+            }
+            for (shape, from_, to) in [(fine, 0.0f32, 130.0f32), (plain, 130.0, 700.0)] {
+                let wood = app.scene.many(shape, at: corner.place(), material: needles)
+                let copies = bloodbit.Copies { numbers: trees.numbers.clone() }
+                app.scene.set_copies(wood, mut copies)
+                app.scene.range(wood, from_, to, bloodbit.vec3(PATCH / 2.0, 0.0, PATCH / 2.0))
+            }
+        }
+        let panel = app.menu.panel(.Bottom, 24.0)
+        app.menu.label(panel, "Summer to winter")
+        Vale { season: app.menu.slider(panel, 0.0, 1.0, 0.55) }
+    }
+
+    fn turn(mut me: Vale, mut app: bloodbit.App) {
+        app.scene.everywhere("season", [app.menu.value(me.season)])
+        if app.input.did("ink") { for i in 0..2u64 { app.scene.filters[i].on = !app.scene.filters[i].on } }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Vale>() } }

@@ -30,6 +30,30 @@ float hemisphere(vec3 place, vec3 normal, float turn) {
     }
     return 1.0 - dark / screen_kernel.x;
 }
+// How steeply the things around a place stand over it, as in ASSAO (Filip Strugar, Intel, 2016): only the near ones count, so places that touch stay milder than with GTAO.
+float drawn(ivec2 pixel, vec3 place, vec3 normal, float reach, float turn, float push_) {
+    float fade = screen_drawn.z > screen_drawn.y ? clamp((screen_drawn.z + place.z) / (screen_drawn.z - screen_drawn.y), 0.0, 1.0) : 1.0;
+    if (fade <= 0.0) return 1.0;
+    int count = clamp(int(screen_kernel.x), 4, 64) / 2;
+    float dark = 0.0, weights = 0.0;
+    for (int i = 0; i < count; i++) {
+        float angle = float(i) * 2.39996323 + turn * 6.2831853;
+        vec2 off = vec2(cos(angle), sin(angle)) * (float(i) + push_ + 0.25) / float(count) * reach * 0.85;
+        for (int side = 0; side < 2; side++) {
+            ivec2 there = pixel + ivec2(round(side == 0 ? off : -off));
+            if (there == pixel || any(lessThan(there, ivec2(0))) || any(greaterThanEqual(there, ivec2(screen_size.xy)))) continue;
+            vec3 to = place_at(there) - place;
+            float away = length(to) / screen_occlusion.x;
+            // What stands far before the place hides little of it: no dark rims around near things.
+            float weight = 0.4 + 0.6 * clamp(2.0 - max(to.z, 0.0) / screen_occlusion.x, 0.0, 1.0);
+            dark += weight * max(dot(normal, normalize(to)) - 0.06, 0.0) * max(1.0 - away * away, 0.0);
+            weights += weight;
+        }
+    }
+    if (weights <= 0.0) return 1.0;
+    return pow(1.0 - min(screen_occlusion.y * dark / weights, 0.98) * fade, screen_drawn.x);
+}
+
 void main() {
     ivec2 last = ivec2(screen_size.xy) - 1;
     ivec2 pixel = min(ivec2(gl_FragCoord.xy) * 2, last);
@@ -46,6 +70,7 @@ void main() {
     ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
     float turn = float((((cell.x + cell.y) & 3) << 2) + (cell.x & 3)) / 16.0;
     float push_ = float((cell.y - cell.x) & 3) / 4.0;
+    if (screen_kernel.y > 1.5) { painted = vec4(drawn(pixel, place, normal, reach, turn, push_)); return; }
     if (screen_kernel.y > 0.5) { painted = vec4(hemisphere(place, normal, turn)); return; }
     int steps = clamp(int(screen_kernel.x + 3.0) / 6, 1, 64);
     float light = 0.0;
@@ -65,7 +90,9 @@ void main() {
             float lowest = highest;
             for (int i = 0; i < steps; i++) {
                 float part = (float(i) + push_) / float(steps);
-                ivec2 there = clamp(pixel + ivec2(round(way * (side == 0 ? -1.0 : 1.0) * (part * part * reach + 1.5))), ivec2(0), last);
+                ivec2 there = pixel + ivec2(round(way * (side == 0 ? -1.0 : 1.0) * (part * part * reach + 1.5)));
+                // Nobody knows what stands beside the picture.
+                if (any(lessThan(there, ivec2(0))) || any(greaterThan(there, last))) break;
                 vec3 to = place_at(there) - place;
                 float away = length(to);
                 float fades = clamp(2.0 - 2.0 * away / screen_occlusion.x, 0.0, 1.0);

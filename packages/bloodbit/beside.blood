@@ -15,6 +15,8 @@ pub trait Job {
 pub struct Duty {
     /// The picture of this turn waits for it, and `Game.worked` can take it back.
     pub now: bool = false
+    /// The next turn waits for it and the picture of this one does not: `app.back` has it in the next turn, whatever the threads do.
+    pub next: bool = false
     /// The numbers of jobs that must be done before. This one can read their values with `look`.
     pub after: Vec<u64> = []
     /// What `tools/bit GAME report` calls it.
@@ -65,7 +67,7 @@ pub fn App.beside<T: Job + std.Portable + std.Storable>(mut app: App, move value
     let rest = std.hot.box_new_shared(false)
     let away = Away<T> { number: app.beside.sent, box: std.hot.box_new_shared(Load<T> { value: move value, rest }) }
     if app.beside.tells { app.beside.names.insert(away.number, duty.name.clone()) }
-    app.beside.resting.push(Owed { work: host.Work { number: away.number, box: away.box, rest, now: duty.now }, duty: duty.clone() })
+    app.beside.resting.push(Owed { work: host.Work { number: away.number, box: away.box, rest, now: duty.now, soon: duty.next }, duty: duty.clone() })
     away
 }
 
@@ -110,15 +112,16 @@ pub fn App.labours(app: App) -> Vec<Labour> { app.beside.told.clone() }
 /// How many milliseconds one job may take, so that the picture stays smooth: few where it is done in the frame. 0 says that the clock must not decide, because the same input must give the same game.
 pub fn App.room(app: App) -> f32 { app.beside.room }
 
-/// What a picture waits for makes that `now` too for which it waits itself.
+/// What a picture waits for makes that `now` too for which it waits itself, and the same for what the next turn waits for.
 fn Beside.hurry(mut me: Beside, all: bool) {
     for k in 0..me.resting.len() {
         let i = me.resting.len() - 1 - k
         if all { me.resting[i].work.now = true }
-        if !me.resting[i].work.now || me.resting[i].duty.after.is_empty() { continue }
+        let (now, soon) = (me.resting[i].work.now, me.resting[i].work.soon)
+        if !now && !soon || me.resting[i].duty.after.is_empty() { continue }
         for number in me.resting[i].duty.after.clone() {
-            for other in 0..i { if me.resting[other].work.number == number { me.resting[other].work.now = true } }
-            if move me.out.remove(number) is .Some(asked) { asked.work.now = true; me.out.insert(number, move asked) }
+            for other in 0..i { if me.resting[other].work.number == number { me.resting[other].work.hasten(now, soon) } }
+            if move me.out.remove(number) is .Some(asked) { asked.work.hasten(now, soon); me.out.insert(number, move asked) }
         }
     }
 }
@@ -142,14 +145,14 @@ fn App.work_alone<G: Game>(mut app: App, all: bool) needs { std.sys.Clock } {
     app.beside.told.clear()
     app.beside.hurry(all)
     let (begin, begun) = (std.sys.Clock.now(), false)
-    for urgent in [true, false] {
+    for rank in 0..3u32 {
         let i = 0u64
         while i < app.beside.resting.len() {
             let asked = app.beside.resting[i].clone()
-            if asked.work.now != urgent || !app.beside.ready(asked) { i += 1; continue }
+            if asked.work.rank() != rank || !app.beside.ready(asked) { i += 1; continue }
             // One part at least, so that the others come to an end too when a picture waits for much.
-            if !urgent && begun && std.sys.Clock.now() - begin > FRAME_ROOM { return }
-            if !urgent { begun = true }
+            if rank == 2 && begun && std.sys.Clock.now() - begin > FRAME_ROOM { return }
+            if rank == 2 { begun = true }
             let (work, over) = asked.work.go_on(0) { box => G.job(box) }
             if over { let _ = app.beside.resting.remove(i) ?? return; app.beside.end(work, asked.duty) } else { app.beside.resting[i].work = work }
         }
@@ -161,18 +164,33 @@ fn App.work_beside<G: Game>(mut app: App, lines: host.Lines, all: bool) needs { 
     app.beside.told.clear()
     app.beside.hurry(all)
     while true {
-        while lines.finished_work() is .Some(work) { app.come_back(work) }
-        let i = 0u64
-        while i < app.beside.resting.len() {
-            if !app.beside.ready(app.beside.resting[i]) { i += 1; continue }
-            let asked = app.beside.resting.remove(i) ?? return
-            asked.work.given = std.sys.Clock.now()
-            lines.give_work(asked.work)
-            app.beside.out.insert(asked.work.number, move asked)
-        }
+        app.give_beside(lines)
         if !app.beside.out.values().any({ (one: Owed) -> bool => one.work.now }) { return }
         if (lines.help { box => G.job(box) }) { continue }
         app.come_back(lines.awaited_work() ?? return)
+    }
+}
+
+/// Before a turn: what `next` asked for in the last one is done.
+fn App.finish_next<G: Game>(mut app: App, lines: host.Lines) needs { std.sys.Clock } {
+    while true {
+        app.give_beside(lines)
+        if !app.beside.out.values().any({ (one: Owed) -> bool => one.work.soon }) { return }
+        if (lines.help_soon { box => G.job(box) }) { continue }
+        app.come_back(lines.awaited_work() ?? return)
+    }
+}
+
+/// Takes what is done, and gives the threads what waits for nothing any more.
+fn App.give_beside(mut app: App, lines: host.Lines) needs { std.sys.Clock } {
+    while lines.finished_work() is .Some(work) { app.come_back(work) }
+    let i = 0u64
+    while i < app.beside.resting.len() {
+        if !app.beside.ready(app.beside.resting[i]) { i += 1; continue }
+        let asked = app.beside.resting.remove(i) ?? return
+        asked.work.given = std.sys.Clock.now()
+        lines.give_work(asked.work)
+        app.beside.out.insert(asked.work.number, move asked)
     }
 }
 

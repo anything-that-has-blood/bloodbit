@@ -8,7 +8,7 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     // From what the camera sees to the world, and from the world to where it was on the last picture.
     mat4 screen_world;
     mat4 screen_before;
-    // The brightness, the tone, the length of the blur, the seconds.
+    // The brightness, the tone (from 4 on ACES, and its white is 3 less), the length of the blur, the seconds.
     vec4 screen_tone;
     // How much is added, how bright a thing must be, how wide the rim is, and how much the table of colours counts.
     vec4 screen_bloom;
@@ -24,7 +24,10 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     vec4 screen_contact;
     // Reach in metres, frame number reuse of the last bounce, 0 for screen space, 1 for temporal rays, 2 to share.
     vec4 screen_bounce;
+    // The samples, 1 for the half ball and 2 for the drawn way, 1 when they are made soft, and how much of its dark also the direct light gets.
     vec4 screen_kernel;
+    // Of the drawn way: the power, and the metres from which on it fades and where it ends. Then how much of its sharpening the last pass takes back, in stops.
+    vec4 screen_drawn;
 };
 
 // The motion of a pixel that nobody knows: as from outside the picture. The number in `surface_end.glsl` is the same.

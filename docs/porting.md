@@ -41,7 +41,9 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_edge` | Pixels at the sides, and above and below, that something covers: a notch, the edge of a television |
 | `window_takes` | Whether the system takes a picture now. 1 when it always does |
 | `window_gives` | Told right before a picture goes, and with 0 when it did not. May do nothing |
-| `window_change` | Another size (0), the whole screen (1), a frame again (2), small (3), back (4). May do nothing |
+| `window_change` | Another size (0), the whole screen (1), a frame again (2), small (3), back (4), as large as the screen leaves room (5), over the whole screen without a frame (6). May do nothing |
+| `window_place` | Puts the window with its frame at a place of the desktop. May do nothing |
+| `window_desk` | How the window stands (`window.Stand`), 1 when it has the keys, its place and size, and four numbers for each screen: what it leaves free, that of the window first. Gives how many numbers it wrote, and may give 0 |
 | `window_next` | The next thing that happened, as one `Happening`; 0 when there is none. See the list below |
 | `window_typed` | The letters of the last `TEXT` |
 | `window_write` | Shows (2), moves (1) or takes away (0) the keyboard on the screen, for a field at this place |
@@ -113,7 +115,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | `gpu_draw`, `gpu_draw_indexed`, `gpu_draw_indirect` | Triangles; the last one reads its numbers from a buffer that the card wrote |
 | `gpu_dispatch` | A shader without triangles |
 | `gpu_copy_buffer`, `gpu_copy_out`, `gpu_read_rows` | From the card back to the program: pictures for tests, what the card counted |
-| `gpu_streamer`, `gpu_batch`, `gpu_write`, `gpu_write_texture`, `gpu_copy_batch`, `gpu_end_frame` | Data on its way to the card, a new part for each frame |
+| `gpu_streamer`, `gpu_free_streamer`, `gpu_batch`, `gpu_write`, `gpu_write_texture`, `gpu_copy_batch`, `gpu_end_frame` | Data on its way to the card, a new part for each frame; the engine asks for a larger streamer when a frame writes more than the room of the last one, and frees the old one when the card is done with it |
 | `gpu_chain`, `gpu_free_chain`, `gpu_chain_size`, `gpu_chain_texture`, `gpu_next`, `gpu_present` | The pictures of the window: makes them for the surface of `window_open`, takes the next, shows it |
 | `gpu_clock`, `gpu_clear_marks`, `gpu_mark`, `gpu_copy_marks`, `gpu_read_marks` | How long each part of a frame takes. May do nothing |
 | `gpu_ray_queries` | 1 when the card follows rays by itself. With 0 the shaders do it, and the next six give 4 (not supported) or do nothing |

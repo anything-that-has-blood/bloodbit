@@ -1,0 +1,143 @@
+/// SVG files whose things are cut by a `mask`. The renderer of SVG files does not know masks, so each cut thing is drawn alone, and its mask as a picture of its own.
+/// A mask counts for things that lie directly in the file, not for those in a group.
+namespace engine
+
+/// A thing of a file that lies directly in it: its words, the name of the mask that cuts it, and the name of the mask that it is.
+struct Piece { words: str, cut_by: str = "", mask: str = "" }
+
+/// The value of an attribute in the opening words of a thing; "" without it.
+fn attribute(tag: str, name: str) -> str {
+    let at = tag.find(" $name=\"") ?? return ""
+    let start = at + name.len() + 3
+    let end = tag.find_from("\"", start) ?? return ""
+    tag[start..end].clone()
+}
+
+/// The file without the attributes that the same tag gives again later: the last one counts. The reader of SVG files refuses such a file, and the programs that draw icons do not.
+fn last_attributes(file: str) -> str {
+    let made = ""
+    let at: u64 = 0
+    while true {
+        let open = file.find_from("<", at) ?? break
+        if file.matches_at(open, "<!--") { let end = (file.find_from("-->", open) ?? break) + 3; made.push(file[at..end]); at = end; continue }
+        let parts = tag_parts(file, open) ?? break
+        made.push(file[at..open])
+        for i in 0..parts.len() {
+            let name = attribute_name(parts[i])
+            let comes_again = false
+            for k in i + 1..parts.len() { if name != "" && attribute_name(parts[k]) == name { comes_again = true } }
+            if !comes_again { made.push(parts[i]) }
+            at = open
+        }
+        for part in parts { at += part.len() }
+    }
+    made.push(file[at..])
+    made
+}
+
+fn attribute_name(part: str) -> str { let end = part.find("=") ?? return ""; part[0..end].trim().clone() }
+
+/// The words of a tag, cut after each attribute.
+fn tag_parts(file: str, open: u64) -> Option<Vec<str>> {
+    let parts: Vec<str> = []
+    let (start, at) = (open, open)
+    while at < file.len() {
+        let byte = file.byte(at)
+        if byte == '>' { parts.push(file[start..at + 1].clone()); return .Some(parts) }
+        if byte == '"' || byte == '\'' {
+            at = (file.find_from(if byte == '"' { "\"" } else { "'" }, at + 1) ?? return .None) + 1
+            parts.push(file[start..at].clone())
+            start = at
+            continue
+        }
+        if byte == ' ' && parts.is_empty() { parts.push(file[start..at].clone()); start = at }
+        at += 1
+    }
+    .None
+}
+
+/// Where the thing that opens at `from_` ends, with all that is in it.
+fn end_of_piece(file: str, from_: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let at = from_
+    while at < file.len() {
+        let open = file.find_from("<", at) ?? return .None
+        if file.matches_at(open, "<!--") { at = (file.find_from("-->", open) ?? return .None) + 3 } else {
+            let close = file.find_from(">", open) ?? return .None
+            at = close + 1
+            let leaves = file.byte(open + 1) == '/'
+            if leaves { if depth == 0 { return .None }; depth -= 1 } else if file.byte(close - 1) != '/' && file.byte(open + 1) != '?' && file.byte(open + 1) != '!' { depth += 1 }
+        }
+        if depth == 0 { return .Some(at) }
+    }
+    .None
+}
+
+/// The pieces between `from_` and `to`. What stands between them is left out.
+fn pieces_of(file: str, from_: u64, to: u64) -> Option<Vec<Piece>> {
+    let all: Vec<Piece> = []
+    let at = from_
+    while true {
+        let start = file.find_from("<", at) ?? to
+        if start >= to { return .Some(all) }
+        let end = end_of_piece(file, start)?
+        let tag = file[start..(file.find_from(">", start) ?? return .None) + 1].clone()
+        let cut = attribute(tag, "mask")
+        let piece = Piece { words: file[start..end].clone() }
+        if cut.starts_with("url(#") { piece.cut_by = cut[5..cut.len() - 1].clone() }
+        if tag.starts_with("<mask") { piece.mask = attribute(tag, "id") }
+        all.push(move piece)
+        at = end
+    }
+    .None
+}
+
+/// Draws a file with masks. Nothing when it is no SVG file.
+fn drawn_with_masks(file: str, width: u64, height: u64) -> Option<Vec<u8>> {
+    let root = file.find("<svg") ?? return .None
+    let inside = (file.find_from(">", root) ?? return .None) + 1
+    let pieces = pieces_of(file, inside, file.rfind("</svg>") ?? return .None)?
+    let head = file[root..inside].clone()
+    let shared = ""
+    for piece in pieces { if piece.words.starts_with("<defs") || piece.words.starts_with("<style") { shared.push(piece.words) } }
+    let made: Vec<u8> = Vec.zeroed_u8(width * height * 4)
+    let i: u64 = 0
+    while i < pieces.len() {
+        let body = ""
+        let cut = pieces[i].cut_by.clone()
+        while i < pieces.len() && pieces[i].cut_by == cut {
+            if pieces[i].mask == "" { body.push(pieces[i].words) }
+            i += 1
+            if cut != "" { break }
+        }
+        if body == "" { continue }
+        let layer = svg.render(std.bytes.of_str("$head$shared$body</svg>").view_of(), width, height) ?? return .None
+        if cut != "" {
+            for piece in pieces {
+                if piece.mask != cut { continue }
+                let opens = (piece.words.find(">") ?? return .None) + 1
+                let words = piece.words[opens..piece.words.rfind("</mask>") ?? return .None].clone()
+                let mask = svg.render(std.bytes.of_str("$head$shared$words</svg>").view_of(), width, height) ?? return .None
+                for k in 0..width * height { layer.pixels[k * 4 + 3] = (layer.pixels[k * 4 + 3].to_f32() * light_of(mask.pixels, k) + 0.5).to_u8() }
+            }
+        }
+        for k in 0..width * height { lay_over(mut made, layer.pixels, k) }
+    }
+    .Some(made)
+}
+
+/// How much a pixel of a mask lets through: how light it is, times how much of it is there.
+fn light_of(pixels: [u8], k: u64) -> f32 {
+    let light = 0.2125 * pixels[k * 4].to_f32() + 0.7154 * pixels[k * 4 + 1].to_f32() + 0.0721 * pixels[k * 4 + 2].to_f32()
+    light * pixels[k * 4 + 3].to_f32() / 65025.0
+}
+
+/// Puts a pixel over the one that is there.
+fn lay_over(mut under: [u8], over: [u8], k: u64) {
+    let above = over[k * 4 + 3].to_f32() / 255.0
+    if above == 0.0 { return }
+    let below = under[k * 4 + 3].to_f32() / 255.0 * (1.0 - above)
+    let whole = above + below
+    for n in 0..3u64 { under[k * 4 + n] = ((over[k * 4 + n].to_f32() * above + under[k * 4 + n].to_f32() * below) / whole + 0.5).to_u8() }
+    under[k * 4 + 3] = (whole * 255.0 + 0.5).to_u8()
+}

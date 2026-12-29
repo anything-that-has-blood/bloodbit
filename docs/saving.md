@@ -1,12 +1,30 @@
 # Saving
 
-Three ways, from small to large.
+Four ways, from small to large.
 
 | What | How |
 | --- | --- |
 | One value, such as the best score or the options | `app.save("best", 12)` and `app.saved<i64>("best")` |
 | The whole game: the scene, the camera, the bodies and your struct | `app.save_game("quick", me)` and `app.load_game("quick", mut me)` |
+| Bytes of your own: a large world, a picture of it | `app.save_file("one.save", bytes)` and `app.saved_file("one.save")` |
 | What the player pressed, to play it again | `tools/bit GAME save NAME`, `BLOODBIT_TAPE` |
+
+## Files of your own
+
+`app.save` writes all its values into one file, each time that one of them changes. A world of some megabytes belongs in a file of its own:
+
+```blood
+app.save_file("company1.save", save.write(me.world))                          // written after this turn, never half
+app.snap()                                                                    // the picture of this turn, without the menus
+if app.snapped() is .Some(picture) { app.save_file("company1.png", picture.resized(480, 270).png()) }     // some turns later
+if app.saved_file("company1.save") is .Some(bytes) { ... }                    // at once, also in `start`
+```
+
+- The files lie in the folder with the name of the game, beside its `.save`. `app.saved_files()` names them, `app.unsave_file(name)` takes one away. They go into the cloud of the shop with the other saves.
+- `bloodbit.pixels_of(bytes)` gives the picture back, for `menu.image`.
+- `app.write_file("photos/harbour.png", bytes)` writes a file for the player: the game does not read it again.
+- `app.now` and `app.zone` are the clock of the player for the date of a save: `std.time.at_offset(app.now, app.zone)`. Without a window it always says the same.
+- `app.quitting()` is true in the last turn, after the player closed the window. What is saved there still comes to the disk.
 
 ## The whole game
 

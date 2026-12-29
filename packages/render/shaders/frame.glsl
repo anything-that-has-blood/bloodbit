@@ -54,9 +54,13 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     bool IN_SHADOW_PASS;
     bool engine_parallel;
     bool engine_soft_shadow;
-    // w: 1 when a tint lies over the world.
+    // The tangent of half the angle that the sun covers in the sky; 0 for shadows with the same rim everywhere.
+    float engine_sun_wide;
+    // w of the middle: 1 when a tint lies over the world. w of the extent: 1 when the picture has an alpha.
     vec4 engine_tint_middle;
     vec4 engine_tint_extent;
+    // The place of the camera of the picture, also while a lamp or a mirror looks.
+    mat4 MAIN_CAM_INV_VIEW_MATRIX;
     // x: how many lamps, y: how many shadow pictures lie side by side, z: the pixels of one of them.
     vec4 engine_counts;
     vec4 engine_sky_top;
@@ -67,7 +71,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     mat4 engine_lamp_views[24];
     // From the world to where it was on the last picture.
     mat4 engine_before;
-    // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun.
+    // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun, and where fog by distance ends.
+    // The fourth numbers of the centre and of the extent are where fog by distance begins and its curve.
     vec4 engine_fog;
     vec4 engine_fog_shape;
     vec4 engine_fog_centre;
@@ -78,9 +83,11 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_around_at;
     vec4 engine_around_room;
     vec4 engine_probes[8];
+    // x: how bright the surroundings are, y: how much of the matt light comes from them, z: how much of the colour of the fog.
+    vec4 engine_around_share;
     // How many rows of copies lie before those of the last picture.
     uvec4 engine_half;
-    // What rough facets give back, for `engine_returned`. It is there only with `engine_moment.y`.
+    // What rough facets give back, for `engine_returned`.
     vec4 engine_furnace[81];
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
@@ -107,7 +114,9 @@ vec3 engine_around_seen(vec3 way, float rough, float row) {
 vec3 engine_fog_colour(vec3 way) {
     vec3 sun = mat3(INV_VIEW_MATRIX) * engine_sun_way.xyz;
     float glow = pow(max(dot(way, sun), 0.0), 12.0) * engine_fog_shape.z;
-    return engine_fog.rgb + engine_sun_colour.rgb * glow;
+    vec3 air = engine_fog.rgb;
+    if (engine_around_share.z > 0.0 && engine_around_at.w > 0.5) air = mix(air, engine_around_seen(way, 0.5, 0.0), engine_around_share.z);
+    return air + engine_sun_colour.rgb * glow;
 }
 
 vec2 engine_fog_span(vec3 eye, vec3 way, float far) {
@@ -121,6 +130,7 @@ vec2 engine_fog_span(vec3 eye, vec3 way, float far) {
     return vec2(start, max(0.0, min(far, min(hi.x, min(hi.y, hi.z))) - start));
 }
 float engine_fog_amount(float height, vec3 way, float far) {
+    if (engine_fog_shape.w > 0.0) return clamp(engine_fog.w, 0.0, 1.0) * pow(smoothstep(engine_fog_centre.w, max(engine_fog_shape.w, engine_fog_centre.w + 0.001), far), engine_fog_extent.w);
     float metres = far;
     float thinner = engine_fog_shape.y;
     if (thinner > 0.0) {
@@ -138,5 +148,5 @@ vec3 engine_sky_fog(vec3 sky, vec3 way) {
         vec2 span = engine_fog_span(INV_VIEW_MATRIX[3].xyz, way, 2000.0);
         return mix(sky, engine_fog_colour(way), engine_fog_amount(eye + way.y * span.x, way, span.y));
     }
-    return mix(sky, engine_fog_colour(way), engine_fog_amount(eye, vec3(way.x, 0.0, way.z), 2000.0) * exp(-max(way.y, 0.0) * 9.0));
+    return mix(sky, engine_fog_colour(way), engine_fog_amount(eye, vec3(way.x, 0.0, way.z), engine_fog_shape.w > 0.0 ? 1e6 : 2000.0) * exp(-max(way.y, 0.0) * 9.0));
 }

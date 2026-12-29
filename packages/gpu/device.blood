@@ -18,17 +18,21 @@ const FRAMES: u64 = 2
 /// So many written bytes go to the card at once.
 const LOAD: u64 = 25165824
 
+/// The room for what is written in one frame, at first and again when many frames in a row need less.
+const ROOM: u64 = 33554432
+const CALM: u32 = 300
+
 /// The command lists of one frame on its way.
 @derive(Copy) struct Turn { allocator: u64, writes: u64, draws: u64 }
 
-@derive(Copy) enum Dead { World(u64), Tree(u64), Buffer(u64), Texture(u64), View(u64), Set(u64, u64), Pipeline(u64), Grower(u64) }
+@derive(Copy) enum Dead { World(u64), Tree(u64), Buffer(u64), Texture(u64), View(u64), Set(u64, u64), Pipeline(u64), Grower(u64), Streamer(u64) }
 
 @derive(Copy) struct Grave { after: u64, dead: Dead }
 
 /// A part of a buffer or of a texture (then `from_` and `to` count its pictures) that a batch writes.
 @derive(Copy) struct Written { raw: u64, from_: u64, to: u64, x: u32 = 0, y: u32 = 0, width: u32 = 1, height: u32 = 1 }
 
-struct Batch { id: u64, written: Vec<Written> = [], textures: Vec<u64> = [] }
+struct Batch { id: u64, streamer: u64, written: Vec<Written> = [], textures: Vec<u64> = [] }
 
 /// Numbers of the card on their way to `told`.
 @derive(Copy) struct Asked { raw: u64 = 0, room: u64 = 0, numbers: u64 = 0 }
@@ -45,6 +49,10 @@ pub struct Device {
     raw: u64
     queue: u64
     streamer: u64
+    /// How many bytes of one frame the streamer takes, and how many of them this frame uses.
+    room: u64 = ROOM
+    used: u64 = 0
+    calm: u32 = 0
     fence: u64
     turns: Vec<Turn>
     /// The frame that is made now, from 1.
@@ -126,7 +134,7 @@ pub fn Device.open(checked: bool, ready: str, cache: str) -> Device needs { Nati
     let length: u64 = 0
     while length < 256 && name[length] != 0 { length += 1 }
     let streamer: u64 = 0
-    check(Nri.streamer(raw, FRAMES.to_u32(), mut streamer), "the upload buffer")?
+    check(Nri.streamer(raw, FRAMES.to_u32(), ROOM, mut streamer), "the upload buffer")?
     let fence: u64 = 0
     check(Nri.fence(raw, 0, mut fence), "the fence of the frames")?
     let turns: Vec<Turn> = []
@@ -181,19 +189,45 @@ pub fn Device.end(mut device: Device) needs { Nri } {
 }
 
 fn Device.batch(mut device: Device) -> u64 needs { Nri } {
-    if device.batches.len() == 0 { device.batches.push(Batch { id: Nri.batch(device.streamer) }) }
+    if device.batches.len() == 0 { device.batches.push(Batch { id: Nri.batch(device.streamer), streamer: device.streamer }) }
     device.batches.len() - 1
 }
 
-/// The batch to write a part with: a new one when the last batch already writes there.
+/// Makes room for so many more bytes in this frame. NRI by itself makes a new buffer for each write that is over the room, and keeps them all until the frame is done.
+fn Device.make_room(mut device: Device, bytes: u64) needs { Nri } {
+    let needed = device.used + bytes
+    device.used = needed
+    if needed <= device.room { return }
+    let room = device.room
+    while room < needed { room *= 2 }
+    if device.change_streamer(room) { device.used = bytes }
+}
+
+fn Device.change_streamer(mut device: Device, room: u64) -> bool needs { Nri } {
+    let streamer: u64 = 0
+    if Nri.streamer(device.raw, FRAMES.to_u32(), room, mut streamer) != 0 { return false }
+    device.dig(.Streamer(device.streamer))
+    device.streamer = streamer
+    device.room = room
+    true
+}
+
+/// After a frame: a lot of room that nobody needs any more goes back.
+fn Device.keep_room_small(mut device: Device) needs { Nri } {
+    device.calm = if device.room > ROOM && device.used <= ROOM / 2 { device.calm + 1 } else { 0 }
+    device.used = 0
+    if device.calm >= CALM { let _ = device.change_streamer(ROOM); device.calm = 0 }
+}
+
+/// The batch to write a part with: a new one when the last batch already writes there, or belongs to a streamer that got too small.
 fn Device.batch_for(mut device: Device, part: Written) -> u64 needs { Nri } {
     let last = device.batch()
-    let again = false
+    let again = device.batches[last].streamer != device.streamer
     for old in device.batches[last].written {
         if old.raw == part.raw && old.from_ < part.to && part.from_ < old.to && old.x < part.x + part.width && part.x < old.x + old.width && old.y < part.y + part.height && part.y < old.y + old.height { again = true }
     }
     if again {
-        device.batches.push(Batch { id: Nri.batch(device.streamer) })
+        device.batches.push(Batch { id: Nri.batch(device.streamer), streamer: device.streamer })
         last += 1
     }
     device.batches[last].written.push(part)
@@ -224,6 +258,7 @@ fn Device.bury(mut device: Device, done: u64) needs { Nri } {
             .Texture(raw) => { device.gives_back(raw); Nri.free_texture(raw) }
             .View(raw) => Nri.free_view(raw),
             .Grower(raw) => Nri.free_grower(raw),
+            .Streamer(raw) => Nri.free_streamer(raw),
             .Pipeline(raw) => Nri.free_pipeline(raw),
             .Set(layout, set) => { device.spare.push_entry(layout, set) }
         }

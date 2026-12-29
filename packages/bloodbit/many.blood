@@ -1,0 +1,113 @@
+/// One node with many copies of a shape: grass, trees, people, signs. It has a parent, a range and a shadow like any other node, and the card draws only the copies that are in the picture.
+namespace bloodbit
+
+/// The copies for `Scene.many`, gathered one after the other: `list.lay(place)`. Also other threads can make such a list.
+@derive(std.Default) pub struct Copies { pub numbers: Vec<f32> = [] }
+
+/// Adds a copy with its place, a colour as numbers of light, and four numbers that a shader finds in `INSTANCE_CUSTOM`.
+pub fn Copies.lay(mut me: Copies, place: geo.Transform, colour: geo.Colour = geo.Colour.WHITE, more: geo.Vec4 = geo.Vec4.ZERO) { stage.push_instance(mut me.numbers, place, colour, more) }
+pub fn Copies.count(me: Copies) -> u64 { me.numbers.len() / stage.INSTANCE }
+pub fn Copies.clear(mut me: Copies) { me.numbers.clear() }
+
+/// The copies of one node, in the space of the node.
+@derive(papers.Kept) struct Flock { node: Node, geometry: Geometry, material: Material, numbers: Vec<f32> = [], version: u32 = 1, looks: u32 = 1, room: Option<geo.Aabb> = Option.None, alive: bool = true }
+
+/// What the stage has of a flock: its thing, the versions of its copies and of its looks, where the node stands and whether it is seen.
+struct ShownFlock { thing: u32 = NONE, version: u32 = 0, looks: u32 = 0, place: geo.Where = geo.Where.IDENTITY, moved: bool = false, seen: bool = false }
+
+/// A node that shows a geometry many times: `let wood = app.scene.many(fir, material: needles)`, then `app.scene.set_copies(wood, mut list)`. `Thing.at`, `turn`, `size`, `parent`, `shadow` and `material` count.
+pub fn Scene.many(mut me: Scene, geometry: Geometry, thing: Thing = Thing {}) -> Node {
+    let material = if thing.material == Material.NONE { me.skin_of(thing.standard()) } else { thing.material }
+    let free = (me.free_flocks.pop() ?? me.flocks.len().to_u32()).to_u64()
+    let old = if free < me.flocks.len() { me.flocks[free].looks } else { 0 }
+    let node = me.make(.Many(free.to_u32()))
+    put_at(mut me.flocks, free.to_u32(), Flock { node, geometry, material, looks: old + 1, version: old + 1 })
+    let row = me.row(node)
+    me.entries[row].shadow = thing.shadow
+    me.place(node, thing.at, thing.turn, thing.parent)
+    me.size_to(node, thing.size)
+    node
+}
+
+fn Scene.flock_of(mut me: Scene, node: Node, work: str) -> Option<u64> {
+    if me.entries[me.mine(node, work)].what is .Many(at) { .Some(at.to_u64()) } else { me.troubles.push("error: `scene.$work` needs a node of `scene.many`"); .None }
+}
+
+/// Gives the node other copies, in the place of all that it has. The list is empty afterwards and keeps its memory, so it can be filled again.
+pub fn Scene.set_copies(mut me: Scene, node: Node, mut copies: Copies) {
+    let at = me.flock_of(node, "set_copies") ?? return
+    std.mem.swap(mut me.flocks[at].numbers, mut copies.numbers)
+    copies.numbers.clear()
+    me.flocks[at].version += 1
+}
+
+/// How many copies the node shows.
+pub fn Scene.copies(me: Scene, node: Node) -> u64 { if me.entries[me.row(node)].what is .Many(at) { me.flocks[at.to_u64()].numbers.len() / stage.INSTANCE } else { 0 } }
+
+/// Changes one copy. The others keep their places in the list.
+pub fn Scene.set_copy(mut me: Scene, node: Node, copy: u64, place: geo.Transform, colour: geo.Colour = geo.Colour.WHITE, more: geo.Vec4 = geo.Vec4.ZERO) {
+    let at = me.flock_of(node, "set_copy") ?? return
+    let first = copy * stage.INSTANCE
+    if first >= me.flocks[at].numbers.len() { me.troubles.push("error: `scene.set_copy`: there is no copy $copy"); return }
+    let row: Vec<f32> = []
+    stage.push_instance(mut row, place, colour, more)
+    for i in 0..stage.INSTANCE { me.flocks[at].numbers[first + i] = row[i] }
+    me.flocks[at].version += 1
+}
+
+/// The room that all copies take, for a shader that moves the corners far away. Without it the engine finds the room from the shape.
+pub fn Scene.copies_room(mut me: Scene, node: Node, room: Option<geo.Aabb>) { let at = me.flock_of(node, "copies_room") ?? return; me.flocks[at].room = room; me.flocks[at].looks += 1 }
+
+fn Scene.free_flock(mut me: Scene, at: u64) { me.flocks[at].alive = false; me.flocks[at].numbers = []; me.free_flocks.push(at.to_u32()) }
+
+/// A row of a list for each flock of the scene.
+fn Shown.flock(mut me: Shown, at: u32) -> u64 { while me.flocks.len() <= at.to_u64() { me.flocks.push(ShownFlock {}) }; at.to_u64() }
+
+/// Each flock is one thing of the stage. `gather` and `vacate` told where the nodes stand and whether they are seen.
+fn Scene.give_flocks(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    for i in 0..me.flocks.len() {
+        let at = shown.flock(i.to_u32())
+        let flock = me.flocks[i]
+        let old = shown.flocks[at]
+        let whole = flock.alive && me.geometry_places.has(flock.geometry.index, flock.geometry.age) && me.skin_places.has(flock.material.index, flock.material.age)
+        if old.thing != NONE && (!whole || old.looks != flock.looks) { to.drop(old.thing); shown.flocks[at].thing = NONE }
+        if !whole { shown.flocks[at] = ShownFlock {}; continue }
+        let seen = old.seen && !flock.numbers.is_empty()
+        if !seen { if shown.flocks[at].thing != NONE { to.show(old.thing, false) }; continue }
+        if shown.flocks[at].thing == NONE {
+            let one = me.entries[flock.node.index.to_u64()]
+            shown.flocks[at].thing = to.thing(stage.Thing { mesh: shown.meshes[flock.geometry.index.to_u64()].0, material: shown.materials[flock.material.index.to_u64()].made, shadow: one.shadow, seen: !one.only_shadow, steady: true, room: flock.room })
+            shown.flocks[at].looks = flock.looks
+            shown.flocks[at].version = 0
+        }
+        let thing = shown.flocks[at].thing
+        if shown.flocks[at].version != flock.version || old.moved {
+            to.set_instances(thing, moved_copies(flock.numbers, old.place.from_place(me.middle)))
+            shown.flocks[at].version = flock.version
+            shown.flocks[at].moved = false
+        }
+        to.show(thing, true)
+        let room = to.room(thing)
+        shown.flock_low = std.f32.min(shown.flock_low, room.at.y)
+        shown.flock_high = std.f32.max(shown.flock_high, room.end().y)
+    }
+}
+
+/// The copies as they stand in the world.
+fn moved_copies(numbers: [f32], place: geo.Transform) -> Vec<f32> {
+    if place == geo.Transform.IDENTITY { return numbers.to_vec() }
+    let (b, o) = (place.basis, place.origin)
+    let made = numbers.to_vec()
+    let at: u64 = 0
+    while at < made.len() {
+        for k in 0..4u64 {
+            let (x, y, z) = (numbers[at + k], numbers[at + 4 + k], numbers[at + 8 + k])
+            let more = if k == 3 { o } else { geo.Vec3.ZERO }
+            made[at + k] = b.x.x * x + b.y.x * y + b.z.x * z + more.x
+            made[at + 4 + k] = b.x.y * x + b.y.y * y + b.z.y * z + more.y
+            made[at + 8 + k] = b.x.z * x + b.y.z * y + b.z.z * z + more.z
+        }
+        at += stage.INSTANCE
+    }
+    made
+}

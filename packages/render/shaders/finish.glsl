@@ -29,8 +29,23 @@ vec3 neutral(vec3 light) {
 // The curve that Krzysztof Narkowicz fitted to the look of ACES.
 vec3 filmic(vec3 light) { return light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14); }
 
+// The curves of Stephen Hill (MIT) for the look of ACES: what is `white` times as bright as paper is white.
+vec3 aces_curve(vec3 light) { return (light * (light + 0.0245786) - 0.000090537) / (light * (0.983729 * light + 0.432951) + 0.238081); }
+vec3 aces(vec3 light, float white) {
+    const mat3 INTO = mat3(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777);
+    const mat3 BACK = mat3(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602);
+    return aces_curve(light * 1.8 * INTO) * BACK / aces_curve(vec3(white * 1.8));
+}
+
 void main() {
-    vec3 seen = only_finite(texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb);
+    vec4 found = texelFetch(light, ivec2(gl_FragCoord.xy), 0);
+#ifdef CLEAR
+    float cover = clamp(found.a, 0.0, 1.0);
+    found.rgb /= max(cover, 0.0001);
+#else
+    const float cover = 1.0;
+#endif
+    vec3 seen = only_finite(found.rgb);
 #ifdef BLOOM
     vec3 glow = textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / picture_size, 0.0).rgb;
     seen = screen_bloom.y < 0.0 ? mix(seen, glow, clamp(screen_bloom.x, 0.0, 1.0)) : seen + glow * screen_bloom.x;
@@ -39,13 +54,13 @@ void main() {
     seen *= exp(texelFetch(level, ivec2(0), 0).r);
 #endif
     vec3 bright = max(seen * screen_tone.x, 0.0);
-    if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
+    if (screen_tone.y > 3.5) bright = aces(bright, screen_tone.y - 3.0); else if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
     vec3 linear = clamp(bright, 0.0, 1.0);
     vec3 shown = mix(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92, lessThan(linear, vec3(0.0031308)));
     float side = float(textureSize(grades, 0).x);
     if (side > 1.0 && screen_bloom.w > 0.0) shown = mix(shown, textureLod(sampler3D(grades, smooth_sampler), (shown * (side - 1.0) + 0.5) / side, 0.0).rgb, screen_bloom.w);
     // A little noise, so that slow changes of light have no steps.
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    painted = vec4(shown + (noise - 0.5) / 255.0, 1.0);
+    painted = vec4(shown + (noise - 0.5) / 255.0, cover);
 }
 #endif
