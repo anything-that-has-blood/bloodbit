@@ -30,6 +30,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   with file and line in `app.faults`, and `app.renew("weapons", mut me.weapons)` takes new values while the game runs: [content files](content.md).
 - Even steps for rules and weight: keep a `Steady {}` in the game, then `for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }`. `me.beat.between()` says how
   far the picture is between two steps.
+- Hundreds of bodies with weight: `fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ())` of the game comes after `turn`, and `step(mut me.space, app.seconds)` runs on all threads: [bodies](bump.md#bodies-with-weight-on-all-threads).
 - The picture of the game for a save or a photo: `app.snap()`, then `app.snapped()` some turns later, `picture.resized(480, 270)`, `picture.png()`, `bloodbit.pixels_of(bytes)`. The clock of the player: `app.now`, `app.zone`.
 - Files of your own: `app.save_file("one.save", bytes)`, `app.saved_file`, `app.saved_files`, `app.unsave_file`, and `app.write_file` for a photo, see [saving.md](saving.md#files-of-your-own).
 - What stays for the next start: `app.save("best", 12)`, and `app.saved<i64>("best")` also in `start` (`.None` at first). A struct needs `@derive(bind.Pack)`, which is part

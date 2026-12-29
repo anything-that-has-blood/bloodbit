@@ -16,54 +16,99 @@ fn find_key(keys: Vec<Key>, key: Key) -> u64 {
     if low < keys.len() && keys[low].pair == key.pair && keys[low].piece == key.piece { low } else { keys.len() }
 }
 
+/// The contacts of the step before that must be found again, sorted by their names.
+struct Before { contacts: Vec<Contact> = [], keys: Vec<Key> = [] }
+
 fn Space.find_contacts(mut space: Space) {
-    let old = std.mem.take(mut space.contacts)
-    let keys = std.mem.take(mut space.keys)
-    let new: Vec<Contact> = Vec.with_capacity(old.len() + 16)
-    for contact in old { if space.rests(contact) && space.still_there(contact) { new.push(contact) } }
-    let resting = new.len()
-    let around: Vec<u32> = []
-    let parts: Vec<u32> = []
-    for i in 1..space.movers.len() {
-        let mover = space.movers[i]
-        if mover.asleep || mover.light == 0.0 { continue }
-        let held = space.held[mover.held.to_u64()]
-        let (low, high) = space.room(held)
-        let room = geo.vec3(SOON, SOON, SOON)
-        let box = Branch { low, one: 0, high, other: 0 }
-        around.clear()
-        space.tree.near(low.back(room), high.add(room), { item => around.push(item) })
-        std.slice.sort_u32(mut around)
-        for item in around {
-            let other = space.held[item.to_u64()]
-            if item == mover.held || (held.layer & other.meets) == 0 || (other.layer & held.meets) == 0 { continue }
-            let second = space.movers[other.mover.to_u64()]
-            if second.light > 0.0 && !second.asleep && other.mover.to_u64() < i { continue }
-            let (other_low, other_high) = space.room(other)
-            if !box.meets(other_low.back(room), other_high.add(room)) { continue }
-            if space.joined(i.to_u32(), other.mover) { continue }
-            let first = std.num.min(item, mover.held)
-            let last = std.num.max(item, mover.held)
-            space.meet(first, last, mut parts, mut new)
+    let before = space.keep_resting()
+    let resting = space.contacts.len()
+    let tied = space.tied()
+    let all = std.mem.take(mut space.contacts)
+    all.reserve(before.contacts.len() + 16)
+    let (around, parts): (Vec<u32>, Vec<u32>) = ([], [])
+    for i in 1..space.movers.len() { if space.moves(i) { space.meet_around(i, tied, mut around, mut parts, mut all) } }
+    for i in resting..all.len() { all[i].recall(before, space.movers) }
+    space.contacts = move all
+    space.name_contacts(resting)
+}
+
+fn Space.moves(space: Space, mover: u64) -> bool { !space.movers[mover].asleep && space.movers[mover].light != 0.0 }
+
+/// Leaves only the contacts of bodies that rest, in their order and with their keys, and gives the others.
+fn Space.keep_resting(mut space: Space) -> Before {
+    if !space.contacts.any({ (contact: Contact) -> bool => space.rests(contact) }) { return Before { contacts: std.mem.take(mut space.contacts), keys: std.mem.take(mut space.keys) } }
+    let before = Before {}
+    let places: Vec<u32> = Vec.with_capacity(space.contacts.len())
+    let kept: u64 = 0
+    for i in 0..space.contacts.len() {
+        if space.rests(space.contacts[i]) && space.still_there(space.contacts[i]) {
+            places.push(kept.to_u32())
+            if kept != i { space.contacts[kept] = space.contacts[i] }
+            kept += 1
+        } else {
+            places.push(AWAKE | before.contacts.len().to_u32())
+            before.contacts.push(space.contacts[i])
         }
     }
-    let sorted: Vec<Key> = Vec.with_capacity(new.len())
-    for i in 0..new.len() {
-        let key = Key { pair: new[i].pair, piece: new[i].piece, at: i.to_u32() }
-        sorted.push(key)
-        if i < resting { continue }
-        let before = find_key(keys, key)
-        if before < keys.len() { new[i].remember(old[keys[before].at.to_u64()], space.movers) }
+    space.contacts.truncate(kept)
+    let resting: Vec<Key> = Vec.with_capacity(kept)
+    for key in space.keys {
+        let place = places[key.at.to_u64()]
+        if (place & AWAKE) == 0 { resting.push(Key { at: place, ..key }) } else { before.keys.push(Key { at: place ^ AWAKE, ..key }) }
     }
-    std.slice.sort_unstable(mut sorted)
-    space.keys = move sorted
-    space.contacts = move new
+    space.keys = move resting
+    before
+}
+
+const AWAKE: u32 = 0x8000_0000
+
+/// All contacts of a body that moves; those with another one that moves come only once.
+fn Space.meet_around(space: Space, i: u64, tied: Vec<u64>, mut around: Vec<u32>, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+    let mover = space.movers[i]
+    let held = space.held[mover.held.to_u64()]
+    let (low, high) = space.room(held)
+    let room = geo.vec3(SOON, SOON, SOON)
+    let box = Branch { low, one: 0, high, other: 0 }
+    around.clear()
+    space.tree.near(low.back(room), high.add(room), { item => around.push(item) })
+    std.slice.sort_u32(mut around)
+    for item in around {
+        let other = space.held[item.to_u64()]
+        if item == mover.held || (held.layer & other.meets) == 0 || (other.layer & held.meets) == 0 { continue }
+        let second = space.movers[other.mover.to_u64()]
+        if second.light > 0.0 && !second.asleep && other.mover.to_u64() < i { continue }
+        let (other_low, other_high) = space.room(other)
+        if !box.meets(other_low.back(room), other_high.add(room)) { continue }
+        if holds_two(tied, i.to_u32(), other.mover) { continue }
+        let first = std.num.min(item, mover.held)
+        let last = std.num.max(item, mover.held)
+        space.meet(first, last, mut parts, mut new)
+    }
+}
+
+/// Sorts the names of the contacts from this one on in between those that rest.
+fn Space.name_contacts(mut space: Space, resting: u64) {
+    let new: Vec<Key> = Vec.with_capacity(space.contacts.len() - resting)
+    for i in resting..space.contacts.len() { new.push(Key { pair: space.contacts[i].pair, piece: space.contacts[i].piece, at: i.to_u32() }) }
+    std.slice.sort_unstable(mut new)
+    if space.keys.is_empty() { space.keys = move new; return }
+    let old = std.mem.take(mut space.keys)
+    let all: Vec<Key> = Vec.with_capacity(space.contacts.len())
+    let at: u64 = 0
+    for key in new { while at < old.len() && old[at] < key { all.push(old[at]); at += 1 }; all.push(key) }
+    while at < old.len() { all.push(old[at]); at += 1 }
+    space.keys = move all
 }
 
 fn Space.still_there(space: Space, contact: Contact) -> bool {
     let one = space.held[contact.pair >> 32]
     let other = space.held[contact.pair & 0xFFFF_FFFF]
     one.alive && other.alive && one.mover == contact.one && other.mover == contact.other
+}
+
+fn Contact.recall(mut contact: Contact, before: Before, movers: Vec<Mover>) {
+    let at = find_key(before.keys, Key { pair: contact.pair, piece: contact.piece, at: 0 })
+    if at < before.keys.len() { contact.remember(before.contacts[before.keys[at].at.to_u64()], movers) }
 }
 
 fn Contact.remember(mut contact: Contact, old: Contact, movers: Vec<Mover>) {

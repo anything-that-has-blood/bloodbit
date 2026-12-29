@@ -261,34 +261,48 @@ pub fn Space.step(mut space: Space, seconds: f32) {
     if space.movers.len() < 2 || seconds <= 0.0 { return }
     space.find_contacts()
     space.drop_joints()
-    space.sleep(seconds)
+    let _ = space.sleep(seconds)
+    let motions = space.motions()
+    space.settle_alone(mut motions, seconds)
+    space.finish(motions)
+    space.tell()
+}
+
+/// How all bodies move at the start of the step.
+fn Space.motions(mut space: Space) -> Vec<Motion> {
     let motions: Vec<Motion> = Vec.with_capacity(space.movers.len())
     for i in 0..space.movers.len() { space.movers[i].now = turned_basis(space.movers[i].ease, space.movers[i].motion.turn); motions.push(if space.movers[i].asleep { Motion { turn: space.movers[i].motion.turn } } else { space.movers[i].motion }) }
+    motions
+}
+
+fn Space.settle_alone(mut space: Space, mut motions: Vec<Motion>, seconds: f32) {
     let busy: Vec<u64> = []
     for i in 0..space.contacts.len() { if !space.rests(space.contacts[i]) { busy.push(i) } }
-    for i in busy { space.contacts[i].ready(space.movers, motions) }
+    settle(space.movers, mut motions, mut space.contacts, busy, mut space.joints, space.gravity, seconds)
+}
+
+/// Finds the pushes of all contacts and joints, and moves by them.
+fn settle(movers: Vec<Mover>, mut motions: Vec<Motion>, mut contacts: Vec<Contact>, busy: Vec<u64>, mut joints: Vec<Joint>, gravity: geo.Vec3, seconds: f32) {
+    for i in busy { contacts[i].ready(movers, motions) }
     let h = seconds / STEPS.to_f32()
     let soft = Soft.of(std.f32.min(30.0, 0.25 / h), 10.0, h)
     let hard = Soft.of(std.f32.min(60.0, 0.5 / h), 10.0, h)
     let firm = Soft.of(std.f32.min(60.0, 0.25 / h), 2.0, h)
     for _ in 0..STEPS {
         for i in 1..motions.len() {
-            let mover = space.movers[i]
-            if mover.light == 0.0 || mover.asleep { continue }
-            motions[i].speed = motions[i].speed.add(space.gravity.scale(h))
+            if movers[i].light == 0.0 || movers[i].asleep { continue }
+            motions[i].speed = motions[i].speed.add(gravity.scale(h))
             motions[i].spin = motions[i].spin.scale(1.0 / (1.0 + h * 0.2))
         }
-        for i in 0..space.joints.len() { space.joints[i].start(space.movers, mut motions) }
-        for i in busy { space.contacts[i].start(space.movers, mut motions) }
-        for i in 0..space.joints.len() { space.joints[i].solve(space.movers, mut motions, firm, h, true) }
-        for i in busy { space.contacts[i].solve(space.movers, mut motions, if space.contacts[i].other == 0 || space.contacts[i].one == 0 { hard } else { soft }, h, true) }
-        for i in 1..motions.len() { if !space.movers[i].asleep { motions[i].go(h) } }
-        for i in 0..space.joints.len() { space.joints[i].solve(space.movers, mut motions, firm, h, false) }
-        for i in busy { space.contacts[i].solve(space.movers, mut motions, soft, h, false) }
+        for i in 0..joints.len() { joints[i].start(movers, mut motions) }
+        for i in busy { contacts[i].start(movers, mut motions) }
+        for i in 0..joints.len() { joints[i].solve(movers, mut motions, firm, h, true) }
+        for i in busy { contacts[i].solve(movers, mut motions, if contacts[i].other == 0 || contacts[i].one == 0 { hard } else { soft }, h, true) }
+        for i in 1..motions.len() { if !movers[i].asleep { motions[i].go(h) } }
+        for i in 0..joints.len() { joints[i].solve(movers, mut motions, firm, h, false) }
+        for i in busy { contacts[i].solve(movers, mut motions, soft, h, false) }
     }
-    for i in busy { space.contacts[i].bounce_back(space.movers, mut motions) }
-    space.finish(motions)
-    space.tell()
+    for i in busy { contacts[i].bounce_back(movers, mut motions) }
 }
 
 fn Space.rests(space: Space, contact: Contact) -> bool {
@@ -379,7 +393,7 @@ fn Pair.push(mut pair: Pair, hard: geo.Vec3, at_one: geo.Vec3, at_other: geo.Vec
     pair.other.spin = pair.other.spin.sub(pair.ease_other.apply(at_other.cross(hard)))
 }
 
-fn Pair.back(pair: Pair, mut motions: Vec<Motion>, one: u32, other: u32) {
+@inline(always) fn Pair.back(pair: Pair, mut motions: Vec<Motion>, one: u32, other: u32) {
     if one != 0 { motions[one.to_u64()] = pair.one }
     if other != 0 { motions[other.to_u64()] = pair.other }
 }
@@ -430,7 +444,7 @@ fn Contact.solve(mut contact: Contact, movers: Vec<Mover>, mut motions: Vec<Moti
     pair.back(mut motions, contact.one, contact.other)
 }
 
-fn Contact.brake(mut contact: Contact, mut pair: Pair) {
+@inline(always) fn Contact.brake(mut contact: Contact, mut pair: Pair) {
     let spin = pair.one.spin.sub(pair.other.spin)
     let fast = spin.length()
     if fast < 1e-6 { return }
@@ -511,8 +525,8 @@ fn Space.tell(mut space: Space) {
     }
 }
 
-/// Bodies that touch or hang together fall asleep and wake together.
-fn Space.sleep(mut space: Space, seconds: f32) {
+/// Bodies that touch or hang together fall asleep and wake together. Gives for each one another that it hangs together with, see `top_of`.
+fn Space.sleep(mut space: Space, seconds: f32) -> Vec<u32> {
     let above: Vec<u32> = Vec.with_capacity(space.movers.len())
     for i in 0..space.movers.len() {
         above.push(i.to_u32())
@@ -532,6 +546,7 @@ fn Space.sleep(mut space: Space, seconds: f32) {
         if asleep && !mover.asleep { space.movers[i].motion.speed = geo.Vec3.ZERO; space.movers[i].motion.spin = geo.Vec3.ZERO }
         space.movers[i].asleep = asleep
     }
+    above
 }
 
 fn top_of(mut above: Vec<u32>, from_: u32) -> u32 {

@@ -39,7 +39,7 @@ The first second of a run is not in the frames a second. [Large scenes](drawing.
 | A step of 1,000 falling bodies, 1,650 contacts | 5.0 ms | |
 | A step of 2,744 falling bodies, 4,729 contacts | 14 to 15 ms | |
 
-All are the mean. Physics runs on one thread, so some thousand bodies that move at once are the limit for 60 frames a second.
+All are the mean. These are times on one thread. `fn bodies` of a game steps on all of them, which was measured only on 4 busy threads so far ([bump.md](bump.md#measured)).
 
 ## The size of a game
 

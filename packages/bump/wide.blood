@@ -1,0 +1,159 @@
+/// One step on all threads. It gives the same numbers as `Space.step`, to the last bit and with each number of threads.
+namespace bump
+
+/// With less work than this, about 0.8 ms, one thread is nearly done before the others are awake. See `Space.work`.
+const WORTH: u64 = 600
+/// So many bodies look for their contacts in one part of the work.
+const TOGETHER: u64 = 16
+
+/// `Space.step` on all threads, for hundreds of bodies that move. A game gets it in `bloodbit.Game.bodies`.
+pub fn Space.step_wide(mut space: Space, seconds: f32) needs { std.tasks.Tasks } {
+    let threads = std.tasks.Tasks.width()
+    if threads < 2 || seconds <= 0.0 { space.step(seconds); return }
+    let awake = space.awake()
+    if space.work(awake) < WORTH { space.step(seconds) } else { space.step_in_crews(seconds, awake, threads * 3) }
+}
+
+fn Space.awake(space: Space) -> Vec<u64> { [i for i in 1..space.movers.len() if space.moves(i)] }
+
+/// One for each body that moves, and two for each of its contacts and joints.
+fn Space.work(space: Space, awake: Vec<u64>) -> u64 {
+    let work = awake.len()
+    for contact in space.contacts { if !space.rests(contact) { work += 2 } }
+    for joint in space.joints { if !joint.idle(space.movers) { work += 2 } }
+    work
+}
+
+fn Space.step_in_crews(mut space: Space, seconds: f32, awake: Vec<u64>, count: u64) needs { std.tasks.Tasks } {
+    space.knocks.clear()
+    space.find_contacts_wide(awake)
+    space.drop_joints()
+    let above = space.sleep(seconds)
+    let motions = space.motions()
+    if !space.settle_in_crews(mut above, mut motions, seconds, count) { space.settle_alone(mut motions, seconds) }
+    space.finish(motions)
+    space.tell()
+}
+
+fn Space.find_contacts_wide(mut space: Space, awake: Vec<u64>) needs { std.tasks.Tasks } {
+    let before = space.keep_resting()
+    let resting = space.contacts.len()
+    let tied = space.tied()
+    let starts = [k * TOGETHER for k in 0..(awake.len() + TOGETHER - 1) / TOGETHER]
+    let found = std.tasks.par_map_dynamic(starts, 1) { from_ =>
+        let new: Vec<Contact> = []
+        let (around, parts): (Vec<u32>, Vec<u32>) = ([], [])
+        for i in awake[from_..std.num.min(from_ + TOGETHER, awake.len())] { space.meet_around(i, tied, mut around, mut parts, mut new) }
+        for contact in mut new { contact.recall(before, space.movers) }
+        new
+    }
+    for new in found { space.contacts.append_copy(new) }
+    space.name_contacts(resting)
+}
+
+/// Bodies that touch nothing else that moves, with all that presses and holds them: one thread does them alone. The numbers are those of the space, always in its order.
+struct Crew { movers: Vec<u32> = [], contacts: Vec<u32> = [], joints: Vec<u32> = [], load: u64 = 0 }
+
+/// A crew with numbers of its own. Those that move come first, after the world, and then those that the game carries.
+struct Team { movers: Vec<Mover>, motions: Vec<Motion>, contacts: Vec<Contact>, joints: Vec<Joint>, steady: bool = true }
+
+/// False when nothing happened yet and one thread must do all: most of it hangs together, or a body that the game carries was changed.
+fn Space.settle_in_crews(mut space: Space, mut above: Vec<u32>, mut motions: Vec<Motion>, seconds: f32, count: u64) -> bool needs { std.tasks.Tasks } {
+    let (crews, places) = space.crews(mut above, count)
+    if crews.len() < 2 { return false }
+    let teams = std.tasks.par_map_dynamic(crews, 1) { crew => space.team(crew, places, motions, seconds) }
+    if teams.any({ (team: Team) -> bool => !team.steady }) { return false }
+    for i in 1..motions.len() { if space.movers[i].light == 0.0 { for _ in 0..STEPS { motions[i].go(seconds / STEPS.to_f32()) } } }
+    for k in 0..crews.len() {
+        for i in 0..crews[k].movers.len() { motions[crews[k].movers[i].to_u64()] = teams[k].motions[i + 1] }
+        for i in 0..crews[k].contacts.len() { space.contacts[crews[k].contacts[i].to_u64()].take(teams[k].contacts[i]) }
+        for i in 0..crews[k].joints.len() { space.joints[crews[k].joints[i].to_u64()].take(teams[k].joints[i]) }
+    }
+    true
+}
+
+fn Contact.take(mut contact: Contact, done: Contact) {
+    let (one, other) = (contact.one, contact.other)
+    contact = done
+    contact.one = one
+    contact.other = other
+}
+
+fn Joint.take(mut joint: Joint, done: Joint) {
+    let (one, other) = (joint.one, joint.other)
+    joint = done
+    joint.one = one
+    joint.other = other
+}
+
+/// The crews, and the place of each body that moves in its crew.
+fn Space.crews(space: Space, mut above: Vec<u32>, count: u64) -> (Vec<Crew>, Vec<u32>) {
+    let loads: Vec<u64> = Vec.filled(space.movers.len(), 0u64)
+    let tops: Vec<u32> = Vec.filled(space.movers.len(), 0u32)
+    for i in 1..space.movers.len() { if space.moves(i) { tops[i] = top_of(mut above, i.to_u32()); loads[tops[i].to_u64()] += 1 } }
+    let contacts: Vec<u32> = []
+    for contact in space.contacts { let top = space.top(tops, contact.one, contact.other); contacts.push(top); if top != 0 { loads[top.to_u64()] += 4 } }
+    let joints: Vec<u32> = []
+    for joint in space.joints { let top = if joint.alive { space.top(tops, joint.one, joint.other) } else { 0 }; joints.push(top); if top != 0 { loads[top.to_u64()] += 4 } }
+    let isles = [(std.u64.MAX - loads[i], i) for i in 1..loads.len() if loads[i] > 0]
+    std.slice.sort_unstable(mut isles)
+    let all: u64 = 0
+    for load in loads { all += load }
+    if isles.is_empty() || loads[isles[0].1] * 5 > all * 4 { return ([], []) }
+    let crews: Vec<Crew> = [Crew {} for _ in 0..std.num.min(count, isles.len())]
+    let whose: Vec<u64> = Vec.filled(loads.len(), 0u64)
+    for (_, top) in isles {
+        let least: u64 = 0
+        for k in 1..crews.len() { if crews[k].load < crews[least].load { least = k } }
+        crews[least].load += loads[top]
+        whose[top] = least
+    }
+    let places: Vec<u32> = Vec.filled(space.movers.len(), 0u32)
+    for i in 1..tops.len() { if tops[i] != 0 { let crew = whose[tops[i].to_u64()]; crews[crew].movers.push(i.to_u32()); places[i] = crews[crew].movers.len().to_u32() } }
+    for i in 0..contacts.len() { if contacts[i] != 0 { crews[whose[contacts[i].to_u64()]].contacts.push(i.to_u32()) } }
+    for i in 0..joints.len() { if joints[i] != 0 { crews[whose[joints[i].to_u64()]].joints.push(i.to_u32()) } }
+    (crews, places)
+}
+
+/// What the one of two bodies that moves hangs together with, or 0 when both rest.
+fn Space.top(space: Space, tops: Vec<u32>, one: u32, other: u32) -> u32 { let first = tops[one.to_u64()]; if first != 0 { first } else { tops[other.to_u64()] } }
+
+fn Space.team(space: Space, crew: Crew, places: Vec<u32>, motions: Vec<Motion>, seconds: f32) -> Team {
+    let count = crew.movers.len() + 1
+    let team = Team { movers: Vec.with_capacity(count), motions: Vec.with_capacity(count), contacts: Vec.with_capacity(crew.contacts.len()), joints: Vec.with_capacity(crew.joints.len()) }
+    team.movers.push(space.movers[0])
+    team.motions.push(motions[0])
+    for i in crew.movers { team.movers.push(space.movers[i.to_u64()]); team.motions.push(motions[i.to_u64()]) }
+    let carried: std.Map<u32, u32> = std.Map.new()
+    for i in crew.contacts {
+        let contact = space.contacts[i.to_u64()]
+        contact.one = space.place_in(mut team, mut carried, places, motions, contact.one)
+        contact.other = space.place_in(mut team, mut carried, places, motions, contact.other)
+        team.contacts.push(contact)
+    }
+    for i in crew.joints {
+        let joint = space.joints[i.to_u64()]
+        joint.one = space.place_in(mut team, mut carried, places, motions, joint.one)
+        joint.other = space.place_in(mut team, mut carried, places, motions, joint.other)
+        team.joints.push(joint)
+    }
+    let busy = [i for i in 0..team.contacts.len()]
+    settle(team.movers, mut team.motions, mut team.contacts, busy, mut team.joints, space.gravity, seconds)
+    for (mover, place) in carried.entries() { if !team.motions[place.to_u64()].same_speed(motions[mover.to_u64()]) { team.steady = false } }
+    team
+}
+
+fn Space.place_in(space: Space, mut team: Team, mut carried: std.Map<u32, u32>, places: Vec<u32>, motions: Vec<Motion>, mover: u32) -> u32 {
+    if mover == 0 || places[mover.to_u64()] != 0 { return places[mover.to_u64()] }
+    if carried.lookup(mover) is .Some(place) { return place }
+    let place = team.movers.len().to_u32()
+    team.movers.push(space.movers[mover.to_u64()])
+    team.motions.push(motions[mover.to_u64()])
+    carried.insert(mover, place)
+    place
+}
+
+/// To the last bit: a push on a body that the game carries changes nothing but the sign of a zero.
+fn Motion.same_speed(a: Motion, b: Motion) -> bool { a.speed.same(b.speed) && a.spin.same(b.spin) }
+
+priv fn geo.Vec3.same(a: geo.Vec3, b: geo.Vec3) -> bool { a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits() }
