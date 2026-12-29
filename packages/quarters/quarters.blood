@@ -74,10 +74,14 @@ pub struct Quarters<P> {
     glass: bloodbit.Material
     /// Sounds that the game made, by the names that rooms call them.
     sounds: std.Map<str, bloodbit.Sound> = std.Map.new()
+    /// Where the files of far parts lie; empty when there are none.
+    folder: str = ""
+    /// So many files that are asked for are not read yet.
+    reading: u32 = 0
 }
 
 /// What came, went, and came too late, for `tools/bit GAME report`.
-pub struct Log { pub came: Vec<u32> = [], pub went: Vec<u32> = [], pub late: Vec<Late> = [], pub refused: u32 = 0, pub hard: u32 = 0, pub rooms_came: u32 = 0, pub rooms_went: u32 = 0, pub no_rooms: u32 = 0 }
+pub struct Log { pub came: Vec<u32> = [], pub went: Vec<u32> = [], pub late: Vec<Late> = [], pub refused: u32 = 0, pub hard: u32 = 0, pub rooms_came: u32 = 0, pub rooms_went: u32 = 0, pub no_rooms: u32 = 0, pub from_files: u32 = 0, pub without_file: u32 = 0 }
 
 /// A place where the simple form stood in for a finer one.
 @derive(Copy, std.Show) pub struct Late { pub at: geo.Place, pub step: u32, pub seconds: f32 }
@@ -269,6 +273,7 @@ fn Quarters.must_wait<P>(me: Quarters<P>, time: f32, part: u64) -> bool {
 fn Quarters.ask<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quarters<P>, mut app: bloodbit.App, eye: geo.Place) {
     let way = if app.scene.alive(app.scene.eye) { app.scene.world(app.scene.eye).basis.apply(geo.Vec3.FORWARD) } else { geo.Vec3.FORWARD }
     let list: Vec<(f32, u32)> = []
+    me.reading = 0
     for i in 0..me.blocks.len() {
         if me.needs[i] == std.f32.INFINITY || me.asked.any({ one => !one.rooms && one.part.to_u64() == i }) { continue }
         if me.held[i] is .None && me.must_wait(app.time, i) { continue }
@@ -281,17 +286,27 @@ fn Quarters.ask<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Quar
         if me.whole && me.asked.len() >= MOST_ASKED { break }
         let one = me.blocks[part.to_u64()]
         let lots = [me.lots[number.to_u64()] for number in one.lots]
-        let making = Making { plots: Plots.some<P>(me.plots, one.lots), lots, foot: one.foot(), step: one.step, fine: if one.step == 0 { 1.0 } else { me.form.fine(one.step) / (1u32 << me.less).to_f32() } }
+        let file: Vec<u8> = []
+        if me.folder != "" && one.step > 0 && me.less == 0 {
+            // Until it is read the part waits for its turn again.
+            file = app.bytes(far_file(me.folder, one.step, me.form.fine(one.step), one.foot(), lots)) ?? { me.reading += 1; continue }
+            if file.is_empty() { me.log.without_file += 1 }
+        }
+        let making = Making { file, plots: Plots.some<P>(me.plots, one.lots), lots, foot: one.foot(), step: one.step, fine: if one.step == 0 { 1.0 } else { me.form.fine(one.step) / (1u32 << me.less).to_f32() } }
         me.asked.push(Asked { part, less: me.less, away: app.beside(move making, now: !me.whole, name: if one.step == 0 { "a house" } else { "far houses" }) })
     }
 }
 
 /// Work of another thread: a house, or many of them in their far form. The game names it in `Game.job`: `let _ = bloodbit.work_on<quarters.Making<layout.Town>>(box)`.
-pub struct Making<P> { plots: P, lots: Vec<Lot>, foot: geo.Place, step: u32, fine: f32, next: u32 = 0, oven: Oven = Oven { fine: 1.0, step: 1 }, made: Baked = Baked {}, inside: bool = false, rooms: Option<Rooms> = Option.None }
+pub struct Making<P> { file: Vec<u8> = [], read: bool = false, plots: P, lots: Vec<Lot>, foot: geo.Place, step: u32, fine: f32, next: u32 = 0, oven: Oven = Oven { fine: 1.0, step: 1 }, made: Baked = Baked {}, inside: bool = false, rooms: Option<Rooms> = Option.None }
 
 impl<P: Plots> bloodbit.Job for Making<P> {
     fn work(mut me: Making<P>) {
         if me.inside { me.rooms = Plots.rooms<P>(me.plots, 0); me.next = 2; return }
+        if !me.file.is_empty() {
+            let file = std.mem.take(mut me.file)
+            if Baked.read(file) is .Some(made) { me.made = move made; me.read = true; me.next = me.lots.len().to_u32() + 1; return }
+        }
         if me.step == 0 { me.made.mesh = Plots.shape<P>(me.plots, 0); me.made.mesh.squeeze(); me.next = 2; return }
         if me.next == 0 { me.oven = Oven { fine: me.fine, step: me.step } }
         if me.next.to_u64() < me.lots.len() { me.oven.put(me.plots, me.next, me.lots[me.next.to_u64()]); me.next += 1; return }
@@ -308,7 +323,8 @@ fn Quarters.take<P: Plots + std.Clone + std.Portable + std.Storable>(mut me: Qua
     for one in move std.mem.take(mut me.asked) {
         if me.whole && taken >= MOST_COME { left.push(move one); continue }
         let (making, _) = app.back(one.away) ?? { left.push(move one); continue }
-        let Making { made, rooms, .. } = move making
+        let Making { made, rooms, read, .. } = move making
+        if read { me.log.from_files += 1 }
         if one.rooms { me.take_rooms(mut app, one.part, move rooms); continue }
         let part = one.part.to_u64()
         if me.needs[part] == std.f32.INFINITY { continue }
@@ -458,7 +474,7 @@ impl<P: Plots + std.Clone + std.Portable + std.Storable> bloodbit.Part for Quart
         for k in 0..me.blocks.len() { let i = me.blocks.len() - 1 - k; if me.blocks[i].parent is .Some(_) { break }; me.settle(mut app, eye, i.to_u32()) }
         me.turn_doors(app.seconds)
         me.live_in(mut app, eye)
-        if !me.whole && me.asked.is_empty() { me.whole = true }
+        if !me.whole && me.asked.is_empty() && me.reading == 0 { me.whole = true }
         me.watch(eye, app.time)
         me.clean(mut app, eye)
         me.tell(mut app)
@@ -509,6 +525,7 @@ pub fn Quarters.told<P>(me: Quarters<P>) -> Vec<str> {
     }
     lines.push("in parts   ${std.text.join(parts, ", ")}")
     lines.push("           $triangles triangles, ${megabytes(card)} on the card, ${me.asked.len()} on their way${if me.less > 0 { ", the limit of memory makes their pictures ${1u32 << me.less} times less fine" } else { "" }}${if me.strain < 1.0 { ", the limit of memory lets them begin at ${std.f32.round(me.strain * 100.0).to_u32()} % of their distance" } else { "" }}")
+    if me.folder != "" { lines.push("files      ${me.log.from_files} far parts came from ${me.folder}${if me.log.without_file > 0 { ", and ${me.log.without_file} have no file there: `tools/bit layout GAME far` makes them" } else { "" }}") }
     if me.log.rooms_came > 0 || me.log.no_rooms > 0 {
         let room: u64 = 0
         for home in me.homes.values() { room += home.card }

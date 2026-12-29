@@ -172,7 +172,7 @@ me.walls.clear(mut me.space)                                         // before `
 
 `town.near(at, reach)` and `town.things_near(at, reach)` give the numbers of what is there. In `borough` the key C makes a city of hundreds of houses this way, and the case `city` in `tools/bit borough.cases open` travels over it. The streets are always there as a whole.
 
-To see the whole city, also what is far away, give the town to [`quarters`](quarters.md): there blocks and districts far away are one mesh each, nothing jumps into the picture, and a limit for memory holds.
+To see the whole city, also what is far away, give the town to [`quarters`](quarters.md): there blocks and districts far away are one mesh each, nothing jumps into the picture, and a limit for memory holds. `tools/bit layout GAME far` [writes the far parts into files](quarters.md#far-parts-in-files).
 
 ## The walk through all houses
 
@@ -199,7 +199,7 @@ It looks at each part of the world and names, with the place and the line of the
 
 ![The map of the borough with three findings: a cart on Mill Street, a yard with a fence all round, and a crate in the air](pictures/borough-survey.png)
 
-- `tools/bit GAME survey` puts the map with the numbers of the findings into `dist/survey/GAME/map.svg`, starts the game from its beginning, and makes a picture of each: `dist/live/GAME/survey-1.png`. A game that shows only what is near its player has nothing to show far away: there the map helps.
+- `tools/bit GAME survey` puts the map with the numbers of the findings into `dist/survey/GAME/map.svg`, starts the game from its beginning, and makes a picture of each: `dist/live/GAME/survey-1.png`. A game that shows only what is near its player has nothing to show far away: there the map helps, and `tools/bit GAME survey 200` walks over [the world as it is loaded](judge.md#a-whole-world-on-foot).
 - **It walks only where something changed.** The answers for each street and each square of 48 metres lie in [the store of kiln](kiln.md#the-store). 864 houses and 224 squares took 15 s the first time and 0.4 s the second time, on four cores of an Intel Xeon Processor @ 2.30GHz.
 - It needs no window, and it ends with 1 when something is wrong. `tools/bit borough "layout survey"` asks the open game the same, and `town.tour()` does it in a test.
 - Limits stand in the rules, because only the game knows what its players can bear:

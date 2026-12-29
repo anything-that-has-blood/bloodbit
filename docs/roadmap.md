@@ -182,7 +182,7 @@ Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones, the places of all nodes in the world and the step of `bump` are there, see [jobs.md](jobs.md). Left: a ready job of `ways`, and one large heap of bodies on many threads ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Who is pushed keeps the balance, takes a step, grabs a rail or falls with the hands first ([balance.md](balance.md)). Left: far figures without bones.
-- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: far parts as files, and the pictures of materials in far parts.
+- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: the pictures of materials in far parts.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
 
 Optional packages:
@@ -190,9 +190,8 @@ Optional packages:
 - **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)): the package `hunt` has the rules. Open is an example with cars, roadblocks and a helicopter.
 - **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): people with more than one form, in and out of cars, and what happens spreads. Cars do it already ([bustle.md](bustle.md)).
 
-A tool and an example:
+An example:
 
-- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): a walk through worlds that do not come from `layout`, such as lands in parts, and one that measures the frames at each place. Districts from rules with changes of many people ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
 - **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
 ## A world the size of a planet

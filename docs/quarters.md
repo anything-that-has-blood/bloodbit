@@ -77,6 +77,22 @@ With more room all of it comes back by itself. What stands in the picture is nev
 in `suburb` two to three from 64 to 12 MB in the middle of the ride, in a trial, where the other threads are never late. A game that keeps shapes and pictures of its own for a long time can do the same: `app.weighs("name", shapes, pictures)` puts them under
 the limit with a name, and `app.has_room(weight)` says whether more fits, after it let go what nobody shows.
 
+## Far parts in files
+
+The game makes its far parts while it loads, and that takes the longest: about three seconds of one thread for the thousand houses of `suburb`. From files all 190 of them come in 53 ms, 5.2 MB in all (Intel Xeon at 2.3 GHz).
+A finished game brings the files, and a page in a browser needs them, because it has one thread.
+
+```blood
+me.homes.from_files("examples/suburb/far")          // in `start`
+```
+
+    tools/bit layout suburb far          # all far parts of the world from the rules, into the folder `far` beside the rules
+
+- **Nothing old is ever shown.** The name of a file says from which houses it was made. Run the command again after a change: it makes only the parts that changed, and takes away those that nobody needs.
+- A part without a file, with a damaged one, or with a picture that the limit of memory made less fine is made by the game, as before. `tools/bit GAME report` counts them.
+- A game with its own `Plots`, or with another `Form`, calls `quarters.write(plots, form, folder)` in a small program, as [the one for the ways of `pilgrim`](../examples/pilgrim/ways/main.blood).
+- The files can be made again at any time, so leave them out of the repository. `suburb` does.
+
 ## The numbers
 
 ```blood
@@ -129,7 +145,7 @@ impl quarters.Plots for Camp {
 ## Limits
 
 - The colours of a house are those of its corners. A house with pictures on its walls does not get them into its far form yet.
-- The far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
+- Without files the far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
 - A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either.
 - Bodies of the game that lie in a house, and who lives there, are the work of the game: the package `records` keeps what somebody changed.
 - A saved game does not hold the city. `start` makes it again, as it does with `land.Tiles`.

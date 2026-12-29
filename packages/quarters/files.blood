@@ -1,0 +1,87 @@
+/// Far parts as files: `tools/bit` makes them once, and the game reads them. A part that changed has another name, so an old file is never shown.
+namespace quarters
+
+/// Grows when the bytes, or the way in which far parts are made, change.
+const FILES: u32 = 1
+const ENDING: str = ".far"
+
+/// A far part as it lies in a file. `numbers` are the bits of the corners.
+@derive(bind.Pack) struct Kept { version: u32, plain: bool, numbers: Vec<u32>, indices: Vec<u32>, rooms: Vec<f32>, wide: u32, tall: u32, sheets: Vec<Vec<u8>> }
+
+/// The name of a far part: it says all from which the part is made.
+fn far_file(folder: str, step: u32, fine: f32, foot: geo.Place, lots: [Lot]) -> str {
+    let sum = std.hash.Xxh64.new(FILES.to_u64())
+    sum.update(std.bytes.of_str("$step $fine $foot"))
+    for one in lots { sum.update(std.bytes.of_str(lot_key(one))) }
+    "$folder/$step-${sum.finish()}$ENDING"
+}
+
+fn Baked.bytes(me: Baked) -> Vec<u8> {
+    let mesh = me.mesh
+    let kept = Kept { version: FILES, plain: mesh.form == .Plain, numbers: [one.to_bits() for one in mesh.numbers], indices: mesh.indices.clone(), rooms: [mesh.low.x, mesh.low.y, mesh.low.z, mesh.high.x, mesh.high.y, mesh.high.z], wide: 0, tall: 0, sheets: [] }
+    if me.picture is .Some(pixels) { kept.wide = pixels.width; kept.tall = pixels.height; kept.sheets = pixels.copies.clone() }
+    let body: Vec<u8> = []
+    bind.Pack.pack<Kept>(kept, mut body.items)
+    let out: Vec<u8> = []
+    out.push_u64_le(std.hash.xxh64(body, 0))
+    out.push_u64_le(body.len())
+    out.push_bytes(std.compress.zstd.compress(body))
+    out
+}
+
+/// None for a file that is damaged, or that another version of the engine made.
+fn Baked.read(bytes: [u8]) -> Option<Baked> {
+    if bytes.len() < 16 { return .None }
+    let (sum, size): (u64, u64) = (0, 0)
+    for i in 0u64..8 { sum |= bytes[i].to_u64() << (i * 8); size |= bytes[8 + i].to_u64() << (i * 8) }
+    if size > 1u64 << 28 { return .None }
+    let body = std.compress.zstd.decompress(bytes[16..].to_vec(), size) ?? return .None
+    if std.hash.xxh64(body, 0) != sum { return .None }
+    let kept = try {
+        let cursor = bind.reader(body)?
+        let value = bind.Pack.unpack<Kept>(body, mut cursor)?
+        bind.finished(body, cursor)?
+        value
+    } catch { _ => return .None }
+    if kept.version != FILES || kept.rooms.len() != 6 { return .None }
+    let mesh = stage.Mesh { exact: true, form: if kept.plain { .Plain } else { .Full }, numbers: [std.f32.from_bits(one) for one in kept.numbers], low: geo.vec3(kept.rooms[0], kept.rooms[1], kept.rooms[2]), high: geo.vec3(kept.rooms[3], kept.rooms[4], kept.rooms[5]) }
+    mesh.indices = move kept.indices
+    let picture: Option<bloodbit.Pixels> = if kept.sheets.is_empty() { .None } else { .Some(bloodbit.Pixels { width: kept.wide, height: kept.tall, copies: move kept.sheets, packed: true }) }
+    .Some(Baked { mesh: move mesh, picture })
+}
+
+/// Makes a far part at once.
+fn made_part<P: Plots>(plots: P, all: [Lot], one: Block, form: Form) -> Baked {
+    let oven = Oven { fine: form.fine(one.step), step: one.step }
+    let part = Plots.some<P>(plots, one.lots)
+    for i in 0..one.lots.len() { oven.put(part, i.to_u32(), all[one.lots[i].to_u64()]) }
+    oven.bake(one.foot())
+}
+
+/// What `write` did.
+@derive(Copy, std.Show) pub struct Written { pub made: u64 = 0, pub kept: u64 = 0, pub gone: u64 = 0, pub bytes: u64 = 0 }
+
+/// Writes all far parts of a world into a folder of their own, on all threads. Those that are there stay, and those that no part needs any more go away.
+/// `tools/bit layout GAME far` does it for a world from rules; a game with its own `Plots` or `Form` calls it in a small program.
+pub fn write<P: Plots + std.Clone + std.Shareable>(plots: P, form: Form, folder: str) -> Written needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let all = Plots.lots<P>(plots)
+    let blocks = [one.clone() for one in blocks_of(all, form.block) if one.step > 0]
+    let there = [one.name.clone() for one in std.sys.Fs.list(folder)? if one.name.ends_with(ENDING)]
+    let files = [far_file(folder, one.step, form.fine(one.step), one.foot(), [all[lot.to_u64()] for lot in one.lots]) for one in blocks]
+    let found = Written {}
+    for name in there { if !files.contains("$folder/$name") { std.sys.Fs.remove("$folder/$name")?; found.gone += 1 } }
+    let missing = [i for i in 0..blocks.len() if !there.any({ name => files[i] == "$folder/$name" })]
+    let results = std.tasks.par_map_dynamic(missing, 1) { i => made_part(plots, all, blocks[i], form).bytes() }
+    for k in 0..missing.len() {
+        let bytes = results[k].clone()
+        std.sys.Fs.write_atomic(files[missing[k]], bytes)?
+        found.made += 1
+        found.bytes += bytes.len()
+    }
+    found.kept = blocks.len() - missing.len()
+    found
+}
+
+/// Far parts come from the files in this folder, when they are there: `me.homes.from_files("examples/suburb/far")` in `start`. All others the game makes itself, and `tools/bit GAME report` says how many.
+pub fn Quarters.from_files<P>(mut me: Quarters<P>, folder: str) { me.folder = folder.clone() }

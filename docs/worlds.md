@@ -21,7 +21,7 @@ me.at = me.at.add(way.normalized().scale(4.0 * app.seconds))      // Place + Vec
 - `roads`, `plans`, `goods`, `folk`, `retro`, `lightmap` and `flat` count in `Vec3` from a middle of their own. A town of them has one place in the world: add it at the border, `town.add(spot)`.
 - **The same everywhere**: bodies move in whole steps of 4 nanometres, so the same tower falls the same way in the middle and 6,400 km away, bit for bit.
 
-A city that loads in parts has [a page of its own](quarters.md).
+A city that loads in parts has [a page of its own](quarters.md). `tools/bit GAME survey 200` [walks over such a world](judge.md#a-whole-world-on-foot) and finds holes, closed land and what floats.
 
 ## Shaders
 
