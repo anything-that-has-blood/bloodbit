@@ -141,5 +141,6 @@ say("to 2.5");                       // again from the beginning, and the time s
 - The answer is JSON: `case`, `address`, `about`, `facts`, `still`, `seconds`, `faults`, and `knobs` with `name`, `kind` (`number`, `yes`, `choice`, `press`), `value`, `first`, `low`, `high` and `all`. A mistake comes as `{"error": "..."}`.
 - The game can stand in a frame that is closed to the page round it: `<iframe sandbox="allow-scripts allow-pointer-lock">`. Its server then needs `Access-Control-Allow-Origin: *`.
 - A small frame shows the menus of a large window, only smaller, with `index.html?BLOODBIT_LAID=1280`. It draws no more points than it shows.
+- A case begins with `app.time` at 0 and the same `app.chance` each time.
 - The same moment gives the same picture, byte for byte on one computer: `index.html?BLOODBIT_PICTURE=page&BLOODBIT_WINDOW=1&BLOODBIT_SPARING=1&BLOODBIT_FRAMES=90`, with the messages sent in the event `bloodbit` of the document. `lastPicture` has it.
 - A game gets these messages in `app.messages()` too. They all begin with `sandbox `.
