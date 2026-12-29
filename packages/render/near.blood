@@ -1,0 +1,139 @@
+/// What rays find in a large world: only the copies near the camera, and simpler shapes of those that are farther away. The choice changes when the camera has moved a part of the way,
+/// or when the things change, so parts of the world can come and go. A world that fits as a whole has none of this, unless `Effects.ray_reach` asks for it.
+namespace render
+
+/// A simpler shape counts as right when a place on it is wrong by less than this part of its distance.
+const COARSE: f32 = 0.001
+/// The camera may move by this part of the reach before the choice is made again.
+const STRIDE: f32 = 0.125
+/// So many triangles of shapes that rays did not know come in one picture, so that no picture takes long.
+const FRESH: u64 = 200000
+
+/// The copies of a thing that rays find: twice the number of the copy, and 1 more for the simpler shape.
+struct NearThing {
+    version: u32 = 0
+    mesh: u32 = 0
+    mesh_version: u32 = 0
+    copies: Vec<u32> = []
+    fine: bool = false
+    coarse: bool = false
+    /// Another number for each other choice.
+    choice: u32 = 0
+}
+
+struct Near {
+    reach: f32
+    at: geo.Vec3
+    things: Vec<NearThing> = []
+    choices: u32 = 0
+    /// The choice was made again because the camera went on, and not because of the things.
+    walked: bool = false
+}
+
+/// The most that rays can know: a buffer of 128 MB for the shaders of all systems, and more with ray queries. Behind 16,777,216 rows a number of the buffer could not name each one any more.
+fn most_room(hardware: bool) -> RayRoom { if hardware { RayRoom { meshes: 12000000, copies: 262144 } } else { RayRoom { meshes: MAX_MESH_ROWS, copies: MAX_COPIES } } }
+
+fn RayRoom.fits(room: RayRoom, most: RayRoom, part: f32 = 1.0) -> bool { room.copies.to_f32() <= most.copies.to_f32() * part && room.meshes.to_f32() <= most.meshes.to_f32() * part }
+
+/// The level of a mesh for rays that come from far away: how wrong it is, its first index and how many it has.
+fn coarse_level(mesh: stage.Mesh) -> Option<(f32, u32, u32)> {
+    for i in 0..mesh.levels.len() {
+        let level = mesh.levels[mesh.levels.len() - 1 - i]
+        if level.2 >= 12 && level.2 * 4 <= mesh.full() { return .Some(level) }
+    }
+    .None
+}
+
+fn Near.sees(near: Near, thing: u64) -> bool { thing < near.things.len() && near.things[thing].copies.len() > 0 }
+
+/// Chooses for one thing. The choice keeps its number when it is the same as before.
+fn NearThing.choose(mut one: NearThing, scene: stage.Stage, at: u64, eye: geo.Vec3, reach: f32) -> bool {
+    let thing = scene.things[at]
+    let mesh = scene.meshes[thing.mesh.to_u64()]
+    let chosen: Vec<u32> = []
+    one.fine = false
+    one.coarse = false
+    if thing.shown && traceable(scene, thing) {
+        let bends = bony(scene, thing)
+        let level: Option<(f32, u32, u32)> = if bends { .None } else { coarse_level(mesh) }
+        let middle = mesh.low.add(mesh.high).scale(0.5)
+        let round = mesh.high.sub(mesh.low).length() * (if bends { 0.75 } else { 0.5 })
+        for copy in 0..thing.instances.len() / stage.INSTANCE {
+            let place = ray_place(thing.instances, copy * stage.INSTANCE)
+            let size = std.f32.max(place.basis.x.length(), std.f32.max(place.basis.y.length(), place.basis.z.length()))
+            let away = place.apply(middle).distance_to(eye) - round * size
+            if away > reach { continue }
+            let coarse = if level is .Some(known) { away * COARSE > known.0 * size } else { false }
+            if coarse { one.coarse = true } else { one.fine = true }
+            chosen.push(copy.to_u32() * 2 + (if coarse { 1 } else { 0 }))
+        }
+    }
+    one.version = thing.version
+    one.mesh = thing.mesh
+    one.mesh_version = mesh.version
+    if chosen == one.copies { return false }
+    one.copies = move chosen
+    true
+}
+
+/// Chooses again for all things after a longer way, and otherwise for those that changed.
+fn Near.choose(mut near: Near, scene: stage.Stage, eye: geo.Vec3, reach: f32) {
+    let whole = near.reach != reach || near.at.distance_to(eye) > reach * STRIDE || near.things.is_empty()
+    if whole { near.reach = reach; near.at = eye; near.walked = true }
+    while near.things.len() < scene.things.len() { near.things.push(NearThing {}) }
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        let known = near.things[i].version == thing.version && near.things[i].mesh == thing.mesh && near.things[i].mesh_version == scene.meshes[thing.mesh.to_u64()].version && near.things[i].copies.is_empty() == !(thing.shown && traceable(scene, thing))
+        if known && !whole { continue }
+        if near.things[i].choose(scene, i, near.at, reach) { near.choices += 1; near.things[i].choice = near.choices }
+    }
+}
+
+/// Chooses what rays find in this picture. None when they find everything. Without a wish the reach is as far as the room allows.
+fn Seat.look_near(mut me: Seat, scene: stage.Stage, hybrid: bool, hardware: bool) {
+    let most = most_room(hardware)
+    let wished = scene.effects.ray_reach
+    if !scene.ray_tracing && !hybrid || scene.effects.view != .Picture || wished <= 0.0 && ray_room(scene, hybrid, hardware).fits(most) { me.near = .None; return }
+    let eye = scene.camera.place.origin
+    let near = std.mem.take(mut me.near) ?? Near { reach: if wished > 0.0 { wished } else { std.f32.min(scene.camera.far, 20000.0) }, at: eye }
+    let reach = if wished > 0.0 { wished } else { near.reach }
+    let first = near.things.is_empty()
+    near.walked = false
+    near.choose(scene, eye, reach)
+    // It goes farther again only when there is much room, so that it does not change in each picture.
+    if wished <= 0.0 && near.walked && !first && reach < scene.camera.far && near_room(scene, near, hardware).fits(most, 0.4) { reach *= 1.25; near.choose(scene, eye, reach) }
+    for _ in 0..40 {
+        if near_room(scene, near, hardware).fits(most) { break }
+        reach *= 0.8
+        near.choose(scene, eye, reach)
+    }
+    me.near = .Some(move near)
+}
+
+/// How far from the camera rays surely find everything, or 0 without an end.
+fn Seat.ray_reach(me: Seat) -> f32 { if me.near is .Some(near) { near.reach * (1.0 - STRIDE) } else { 0.0 } }
+
+/// The room for what is near, before it is made a power of two.
+fn near_room(scene: stage.Stage, near: Near, hardware: bool) -> RayRoom {
+    let each = if hardware { CORNERS } else { TRIANGLE }
+    let fine: Vec<bool> = Vec.filled(scene.meshes.len(), false)
+    let coarse: Vec<bool> = Vec.filled(scene.meshes.len(), false)
+    let bones: Vec<bool> = Vec.filled(scene.meshes.len(), false)
+    let rows: u64 = 0
+    let copies: u64 = 0
+    for i in 0..near.things.len() {
+        let one = near.things[i]
+        let count = one.copies.len()
+        if count == 0 { continue }
+        copies += count
+        let mesh = one.mesh.to_u64()
+        let triangles = scene.meshes[mesh].full().to_u64() / 3
+        if one.fine && !fine[mesh] { fine[mesh] = true; rows += triangles * each }
+        if one.coarse && !coarse[mesh] && coarse_level(scene.meshes[mesh]) is .Some(level) { coarse[mesh] = true; rows += level.2.to_u64() / 3 * each }
+        if !bony(scene, scene.things[i]) { continue }
+        // Each copy of a body has room in the buffer, also one that is far away while another one of the same thing is near.
+        rows += scene.things[i].instances.len() / stage.INSTANCE * (triangles * each + bent_rows(triangles))
+        if !bones[mesh] { bones[mesh] = true; rows += triangles * BONE_ROWS }
+    }
+    RayRoom { meshes: rows, copies }
+}

@@ -271,7 +271,7 @@ Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
 float transmission(vec3 start, vec3 way, float limit, bool focused) {
     if (cast_ray(start, way, limit, DARK).copy >= 0) return 0.0;
     float open = 1.0;
-    if (rows[3].w == 0.0) return open;
+    if (rows[3].w < 0.5) return open;
     for (int i = 0; i < 16; ++i) {
         Hit hit = cast_ray(start, way, limit, CLEAR);
         if (hit.copy < 0) break;

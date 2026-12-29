@@ -184,7 +184,7 @@ Core:
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones, the places of all nodes in the world and the step of `bump` are there, see [jobs.md](jobs.md). Left: a ready job of `ways`, and one large heap of bodies on many threads ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Who is pushed keeps the balance, takes a step, grabs a rail or falls with the hands first ([balance.md](balance.md)). Left: far figures without bones.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: the pictures of materials in far parts.
-- **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit. Thousands of lamps, their dots far away and lamps with a surface are there.
+- **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals. Rays know as much of a large world as fits (`scene.ray_reach`). Thousands of lamps, their dots far away and lamps with a surface are there.
 
 Optional packages:
 
@@ -316,7 +316,8 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 5. **Ray queries for moving objects and raster shadows** ([#163](https://github.com/anything-that-has-blood/bloodbit/issues/163)).
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
    - The card moves the triangles of models with bones by itself. The sun and all lamps have ray shadows in the raster renderer (`scene.hybrid`), and the tree of a mesh that `scene.reshape` changes in each picture changes in place.
-   - Still open: the time and the noise of the shadows of lamps on a true card, and ray shadows on glass.
+   - A large world is there as far as it fits, with simpler shapes far away, and parts of it come and go with the camera (`scene.ray_reach`).
+   - Still open: the time and the noise of the shadows of lamps on a true card, ray shadows on glass, and far bodies with bones, which keep all their triangles.
 6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)). Lamps with a surface (windows, tubes, screens) are there: `scene.panel` and `scene.tube`. The ordinary path has 64 lights, or 4,096 by cells of the picture with `scene.many_lamps`, and 24 shadow pictures for the most important ones. The sampled path adds 256 diffuse point lights. With ray queries (`scene.hybrid`) all lamps have shadows from rays.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7.

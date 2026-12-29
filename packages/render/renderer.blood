@@ -710,7 +710,7 @@ fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.
         for number in [if around.at is .Some(_) { around.energy } else { 1.0 }, around.share, if scene.effects.fog is .Some(fog) { fog.sky } else { 0.0 }, 0.0] { numbers.push(number) }
         for number in me.air_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
         for number in me.shade_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
-        for number in [me.rows.half.to_u32(), 0, 0, 0] { numbers.push(std.f32.from_bits(number)) }
+        for number in [me.rows.half.to_u32(), std.f32.to_bits(if eyes == .Camera { me.seat.ray_reach() } else { 0.0 }), 0, 0] { numbers.push(std.f32.from_bits(number)) }
         me.push_dome(scene, mut numbers)
         push_facets(mut numbers)
     }
@@ -962,9 +962,13 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     let wish = wish_of(scene, me.quality)
     if scene.clear { wish.motion = me.motion_painted; wish.albedo = me.albedo_painted }
     let diffuse = (scene.effects.diffuse_rays || scene.effects.irradiance_cache > 0) && wish.indirect
-    if (scene.effects.hybrid || diffuse) && !scene.ray_tracing && me.device.ray_queries {
-        let room = ray_room(scene, true)
-        if room.copies > 0 && room.copies <= MAX_COPIES && room.meshes <= MAX_MESH_ROWS { wish.rays = room; wish.hybrid = scene.effects.hybrid; wish.diffuse = diffuse }
+    let queries = me.device.ray_queries
+    let asks = (scene.effects.hybrid || diffuse) && !scene.ray_tracing && queries
+    if !scene.clear { me.seat.look_near(scene, asks, queries) }
+    let room = if me.seat.near is .Some(near) { near_room(scene, near, queries).rounded(scene, queries) } else { ray_room(scene, asks, queries) }
+    if scene.ray_tracing && !scene.clear { wish.rays = room }
+    if asks {
+        if room.copies > 0 && room.fits(most_room(queries)) { wish.rays = room; wish.hybrid = scene.effects.hybrid; wish.diffuse = diffuse }
         if wish.diffuse && scene.effects.irradiance_cache > 0 { wish.cache_side = if scene.effects.irradiance_cache <= 4096 { 64 } else { 128 } }
     }
     wish.hardware = me.device.ray_queries && wish.rays.copies > 0
@@ -974,7 +978,7 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     wish.airy = scene.atmosphere is .Some(_) && wish.rays.copies > 0
     if wish.traces() && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }
     if wish.traces() && wish.growth.gathers() { wish.growth = .Sharpened }
-    if wish.rays.meshes > MAX_MESH_ROWS || wish.rays.copies > MAX_COPIES { fail gpu.Error { message: "too much for ray tracing: at most 65,536 things, and 700,000 triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
+    if !wish.rays.fits(most_room(queries)) { fail gpu.Error { message: "too much for ray tracing also near the camera: at most {most_room(queries).copies} things, and {if queries { 2000000 } else { 700000 }} triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
     if me.seat.view is .Some(old) && wish.rays.copies > 0 && old.wish.hardware == wish.hardware && old.wish.rays.holds(wish.rays) { wish.rays = old.wish.rays }
     if me.texts.filters.len() < scene.filter_texts.len() { me.texts.filters = scene.filter_texts.clone() }
     me.ensure_view(wish, across, down)?
@@ -985,6 +989,7 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
 fn Renderer.prepare_rays(mut me: Renderer, mut view: View, scene: stage.Stage, seen: geo.Matrix) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let rays = std.mem.take(mut view.rays) ?? fail gpu.Error { message: "no ray data" }
     me.mark("ray pictures")
+    rays.near = std.mem.take(mut me.seat.near)
     me.sync_layers(mut rays, scene)?
     rays.drop_bends(mut me.device, me.pictures)
     rays.bring_meshes(mut me.device, scene)?
@@ -993,6 +998,7 @@ fn Renderer.prepare_rays(mut me: Renderer, mut view: View, scene: stage.Stage, s
     let air: Option<geo.Colour> = if sides is .Some(all) { .Some(all[0].add(all[1]).add(all[2]).scale(1.0 / 3.0)) } else { .None }
     if view.wish.airy { me.device.write_floats(rays.buffer, RAY_AIR * 16, me.air_rows(mut rays, scene, view.wish.clouds || scene.clouds is .None)) }
     rays.write(mut me.device, scene, seen, bent, air, if view.wish.airy { .Some((if me.seat.air is .Some(own) { own.version } else { 0 }, if me.seat.clouds is .Some(own) { own.version } else { 0 })) } else { .None })
+    me.seat.near = std.mem.take(mut rays.near)
     let rebind = std.mem.replace(mut rays.pictures.rebind, false) || view.wish.airy && view.bound != me.bindings
     view.bound = me.bindings
     view.rays = .Some(move rays)

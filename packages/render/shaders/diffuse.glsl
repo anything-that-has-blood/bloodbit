@@ -104,7 +104,7 @@ void main() {
     vec3 centre = (screen_world * vec4(place, 1.0)).xyz;
     vec3 n = normalize(mat3(screen_world) * (texelFetch(normals, pixel, 0).xyz * 2.0 - 1.0));
     float width = (screen_occlusion.z > 0.5 ? 1.0 : -place.z) * 1.5 / (screen_projection[0][0] * screen_size.x);
-    vec3 start = centre + n * max(width, 0.0003);
+    vec3 start = centre + n * (max(width, 0.0003) + fract(rows[3].w) * length(place));
     vec2 previous = uv - texelFetch(motions, pixel, 0).xy;
     vec4 before = screen_before * vec4(centre, 1.0);
     bool valid = screen_bounce.z > 0.0 && rows[2].w > 0.0 && before.w > 0.0 && all(greaterThanEqual(previous, vec2(0.0))) && all(lessThan(previous, vec2(1.0)));

@@ -1,0 +1,85 @@
+/// What rays find of a large world.
+namespace render
+
+fn a_row_of_balls(mut scene: stage.Stage, count: u64, step: f32, side: f32 = 0.0) -> u32 {
+    let ball = scene.still(stage.ball(1.0, 2.0, 32, 16), scene.material(scene.look(PLAIN)))
+    let instances: Vec<f32> = []
+    for i in 0..count { stage.push_instance(mut instances, geo.placed(geo.vec3(side, 0.0, -step * i.to_f32()), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.Colour.WHITE, geo.Vec4 {}) }
+    scene.set_instances(ball, move instances)
+    ball
+}
+
+test "rays find what is near, with simpler shapes farther away, and keep their choice for small steps" {
+    let scene = stage.Stage { ray_tracing: true }
+    let ball = a_row_of_balls(mut scene, 100, 10.0).to_u64()
+    let mesh = scene.things[ball].mesh.to_u64()
+    let full = scene.meshes[mesh].full()
+    // A level with a part of the triangles, which is wrong by 0.1 m.
+    scene.meshes[mesh].levels = [(0.1, full, 60)]
+    for i in 0..60u64 { scene.meshes[mesh].indices.push(scene.meshes[mesh].indices[i]) }
+    let near = Near { reach: 205.0, at: geo.Vec3.ZERO }
+    near.choose(scene, geo.Vec3.ZERO, 205.0)
+    let copies = near.things[ball].copies.clone()
+    assert copies.len() == 21 && copies[0] == 0 && copies[5] == 10 && copies[15] == 31 && near.sees(ball)
+    let room = near_room(scene, near, true)
+    assert room.copies == 21 && room.meshes == (full / 3 + 20).to_u64() * CORNERS
+    let choice = near.things[ball].choice
+    near.walked = false
+    near.choose(scene, geo.vec3(0.0, 0.0, -20.0), 205.0)
+    assert !near.walked && near.things[ball].choice == choice
+    near.choose(scene, geo.vec3(0.0, 0.0, -500.0), 205.0)
+    assert near.walked && near.things[ball].choice != choice && near.things[ball].copies.len() == 41
+    // A thing that goes or comes back is another choice, without a step of the camera.
+    near.walked = false
+    scene.show(ball.to_u32(), false)
+    near.choose(scene, geo.vec3(0.0, 0.0, -500.0), 205.0)
+    assert !near.walked && !near.sees(ball) && near_room(scene, near, true).copies == 0
+    scene.show(ball.to_u32(), true)
+    near.choose(scene, geo.vec3(0.0, 0.0, -500.0), 205.0)
+    assert near.things[ball].copies.len() == 41
+}
+
+fn far_and_near(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    if !renderer.device.ray_queries { return }
+    let block = a_wall_and_a_block(mut scene)
+    let lamp = stage.Lamp { at: geo.vec3(0.0, 0.0, 6.0), energy: 12.0, reach: 30.0, shadow: true }
+    scene.lamps = [lamp]
+    scene.effects.ray_reach = 40.0
+    let _ = a_row_of_balls(mut scene, 80, 10.0, 12.0)
+    assert lit_middle(mut renderer, mut scene)? < 8.0
+    assert renderer.seat.near is .Some(near) && near.things[block.to_u64()].copies.len() == 1
+    assert renderer.seat.view is .Some(view) && view.rays is .Some(rays) && rays.placed.any(|one| one.count == 4)
+    // Behind the reach the shadow picture of the lamp takes over: with so short a reach all of the wall.
+    scene.effects.ray_reach = 0.2
+    assert lit_middle(mut renderer, mut scene)? < 8.0
+    scene.show(block, false)
+    assert lit_middle(mut renderer, mut scene)? > 60.0
+}
+
+test "lamps keep their shadows behind the reach of rays" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("near")?
+        let old = stage.Stage {}
+        far_and_near(mut renderer, mut a_stage(mut old))?
+    }
+}
+
+fn too_many(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let ball = a_row_of_balls(mut scene, 300000, 0.01)
+    scene.ray_tracing = true
+    let _ = renderer.whole(mut scene, 32, 32)?
+    assert renderer.seat.near is .Some(near) && near.reach < 3000.0 && near.things[ball.to_u64()].copies.len() <= most_room(renderer.device.ray_queries).copies
+    // With less in it the world needs no choice any more.
+    let few = scene.things[ball.to_u64()].instances[0..stage.INSTANCE * 10].to_vec()
+    scene.set_instances(ball, move few)
+    let _ = renderer.whole(mut scene, 32, 32)?
+    assert renderer.seat.near is .None
+}
+
+test "a world that is too large for rays is there as far as it fits" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("too many")?
+        let old = stage.Stage {}
+        too_many(mut renderer, mut a_stage(mut old))?
+    }
+}

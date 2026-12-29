@@ -177,7 +177,8 @@ void main() {
     vec3 eye = mat3(screen_world) * (screen_occlusion.z > 0.5 ? vec3(0,0,1) : -normalize(place));
     vec4 axis = texelFetch(normals, at, 0);
     vec3 n = normalize(mat3(screen_world) * (axis.xyz * 2.0 - 1.0));
-    float bias = max(0.0003, 0.000002 * length(point));
+    // The fraction is how far a simpler shape may lie from the true one, as a part of the distance.
+    float bias = max(0.0003, 0.000002 * length(point)) + fract(rows[3].w) * length(place);
 #ifdef MANY
     // Sample zero may lie up to half a pixel from the centre on either axis.
     bias += (screen_occlusion.z > 0.5 ? 1.0 : -place.z) * 1.5 / (screen_projection[0][0] * screen_size.x);

@@ -260,9 +260,16 @@ float engine_lamp_at(vec2 at, vec2 low, vec2 high, float depth) {
 #ifdef HYBRID
 // What the lamps with a shadow give before anything stands in their way. Rays take away what does not arrive, see `queries.glsl`.
 vec3 engine_lamps_open = vec3(0.0);
-#define ENGINE_LAMP_MAPS (engine_around_at.w < 0.0)
+// How much of a shadow comes from the pictures and not from rays: all of it for the surroundings, and far away, where rays find nothing any more.
+float engine_mapped = 0.0;
+// What the picture left of the light of one lamp.
+float engine_left_open = 1.0;
+float engine_mapped_light(float light) { engine_left_open = mix(1.0, light, engine_mapped); return engine_left_open; }
+#define ENGINE_LAMP_MAPS (engine_mapped > 0.0)
+#define ENGINE_MAPPED(light) engine_mapped_light(light)
 #else
 #define ENGINE_LAMP_MAPS true
+#define ENGINE_MAPPED(light) light
 #endif
 
 // 1 where a lamp shines, 0 where something stands before it.
@@ -406,9 +413,9 @@ void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
         }
         if (ATTENUATION <= 0.0) return;
 #ifdef MANY_LAMPS
-        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0);
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0));
 #else
-        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5));
 #endif
     }
     engine_shine();
@@ -416,11 +423,12 @@ void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
 
 void engine_lamp(int number) {
 #ifdef HYBRID
+    engine_left_open = 1.0;
     vec3 before = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
 #endif
     engine_lamp_of(engine_lamps[number * 4], engine_lamps[number * 4 + 1], engine_lamps[number * 4 + 2], engine_lamps[number * 4 + 3]);
 #ifdef HYBRID
-    if (engine_lamps[number * 4 + 3].y != -1.0) engine_lamps_open += ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before;
+    if (engine_lamps[number * 4 + 3].y != -1.0) engine_lamps_open += (ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before) * ((1.0 - engine_mapped) / max(engine_left_open, 0.0001));
 #endif
 }
 
@@ -494,7 +502,7 @@ void engine_wide_lamp(vec4 place, vec4 way, vec4 colour, vec4 more) {
     vec3 x = side * way.w, y = cross(facing, side) * more.x;
     vec3 corners[4] = vec3[4](to + x + y, to - x + y, to - x - y, to + x - y);
     float lit = rim * rim;
-    if (more.y >= 0.0 && ENGINE_LAMP_MAPS) lit *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w > 3.5), 1.0, fract(more.y) * 2.0);
+    if (more.y >= 0.0 && ENGINE_LAMP_MAPS) lit *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w > 3.5), 1.0, fract(more.y) * 2.0));
     if (lit <= 0.0) return;
     vec3 light = colour.rgb * lit;
 #ifdef HAS_LIGHT
@@ -540,12 +548,13 @@ void engine_crowd_lamp(uint number) {
     uint row = 258u + number * 4u;
     vec4 place = uintBitsToFloat(engine_crowd[row]);
 #ifdef HYBRID
+    engine_left_open = 1.0;
     vec3 before = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
 #endif
     if (place.w > 2.5) engine_wide_lamp(place, uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
     else engine_lamp_of(place, uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
 #ifdef HYBRID
-    if (uintBitsToFloat(engine_crowd[row + 3u].y) != -1.0) engine_lamps_open += ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before;
+    if (uintBitsToFloat(engine_crowd[row + 3u].y) != -1.0) engine_lamps_open += (ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before) * ((1.0 - engine_mapped) / max(engine_left_open, 0.0001));
 #endif
 }
 
@@ -693,10 +702,13 @@ void main() {
     LIGHT_COLOR *= engine_air_sunlight((INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz);
 #endif
 #ifdef HYBRID
-    ATTENUATION = engine_around_at.w < 0.0 ? engine_sunlight(lit_place, lit_normal) : 1.0;
+    float engine_ray_reach = uintBitsToFloat(engine_half.y);
+    engine_mapped = engine_around_at.w < 0.0 ? 1.0 : engine_ray_reach > 0.0 ? smoothstep(0.7, 0.95, length(lit_place) / engine_ray_reach) : 0.0;
+    ATTENUATION = engine_mapped > 0.0 ? mix(1.0, engine_sunlight(lit_place, lit_normal), engine_mapped) : 1.0;
+    float open_sun = ATTENUATION;
     vec3 before_sun = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT;
     engine_shine();
-    painted_sun.rgb = ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before_sun;
+    painted_sun.rgb = (ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT - before_sun) * ((1.0 - engine_mapped) / max(open_sun, 0.0001));
 #else
     ATTENUATION = engine_sunlight(lit_place, lit_normal);
     engine_shine();

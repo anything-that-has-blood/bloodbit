@@ -2,8 +2,10 @@
 // With RAYS the text of `trace.glsl` stands before this, and what it reads comes first.
 #ifdef RAYS
 #define AT 7
+#define ASIDE fract(rows[3].w)
 #else
 #define AT 0
+#define ASIDE 0.0
 #endif
 layout(set = 0, binding = AT) uniform texture2D depths;
 layout(set = 0, binding = AT + 1) uniform texture2D normals;
@@ -146,7 +148,7 @@ void main() {
     float scale = total / max(count * brightness(selected), 1e-10);
     choice = vec4(float(winner), min(scale, 65000.0), count, depth);
     vec3 fresh = selected * scale;
-    if (total > 0.0) fresh *= visible(point + normal * 0.018, lamps[2 * winner]);
+    if (total > 0.0) fresh *= visible(point + normal * (0.018 + ASIDE * length(point)), lamps[2 * winner]);
     float frames = min(history.a + 1.0, 12.0);
     light = vec4(mix(only_finite(history.rgb), min(only_finite(fresh), vec3(65000.0)), 1.0 / frames), frames);
 }

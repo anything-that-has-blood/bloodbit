@@ -93,7 +93,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // The two sides of the picture with the shadows of the clouds, and how far the eye is from its middle, in metres; all 0 without one.
     vec4 engine_shade_right;
     vec4 engine_shade_ahead;
-    // How many rows of copies lie before those of the last picture.
+    // How many rows of copies lie before those of the last picture. The second one holds a number with a point: how many metres away rays find everything, or 0 without an end.
     uvec4 engine_half;
     // The sky as it is seen; w of the first: 1 when its light on rough things has the other colours of `engine_sky_top` and so on.
     vec4 engine_dome_top;
