@@ -9,6 +9,14 @@ pub struct Rules {
     pub worlds: bool = false
     /// So many people can be here at once.
     pub most: u64 = 256
+    /// Players may write to each other. Each one can turn it off, and the game must turn it on too.
+    pub chats: bool = false
+    /// Words that others see as stars, in small letters.
+    pub rude: Vec<str> = []
+    /// After reports from so many homes somebody can say nothing for a day. 0 is for never.
+    pub reports: u64 = 3
+    /// Players who can say nothing at all: the `about` of a report.
+    pub quiet: Vec<str> = []
 }
 
 /// A second in turns.
@@ -33,7 +41,9 @@ struct Person { wire: u64, who: str, from_: str, name: str = "", room: u64 = 0, 
     /// Whether they know that the match began.
     sits: bool = false
     /// Whom they look for, and who won the round as they say.
-    looks: Option<Look> = Option.None, ends: Option<u64> = Option.None }
+    looks: Option<Look> = Option.None, ends: Option<u64> = Option.None
+    /// Whether they want to read and hear the others, how many lines they may still write, and what they wrote.
+    chats: bool = false, talks: bool = false, lines: u64 = LINES, wrote: u64 = 0, last: Vec<Written> = [] }
 
 struct Room { number: u64, code: str, game: str, seats: u64, begun: bool = false
     /// The hall brought them together, and where most of them live. The turn in which the round began.
@@ -63,6 +73,9 @@ pub struct Hall {
     moves: Vec<Move> = []
     closed: Vec<u64> = []
     memory: Memory = Memory {}
+    left: Vec<Left> = []
+    blames: Vec<Blame> = []
+    reported: Vec<str> = []
     /// Seconds since 1970.
     now: u64 = 0
 }
@@ -114,6 +127,7 @@ pub fn Hall.hear(mut hall: Hall, wire: u64, line: str) {
     let words = line.splitn(" ", 3)
     if words.len() < 2 { return }
     if words[0] == "peers" { hall.carry(wire, line, words[1]); return }
+    if words[0] == "chat" { let at = hall.person_of(wire) ?? return; hall.hear_chat(at, words[1], if words.len() > 2 { words[2] } else { "" }); return }
     if words[0] != HEAD { return }
     let rest = if words.len() > 2 { words[2].clone() } else { "" }
     if words[1] == "hello" || words[1] == "again" { hall.welcome(wire, rest.trim(), words[1] == "again"); return }
@@ -125,6 +139,8 @@ pub fn Hall.hear(mut hall: Hall, wire: u64, line: str) {
         "join" => if more.len() >= 2 { hall.join(at, more[0], std.text.join(more[1..more.len()].to_vec(), "")) }
         "look" => if more.len() == 2 || more.len() == 3 { hall.look(at, more[0], std.num.parse_u64(more[1]) ?? return, if more.len() == 3 { more[2] } else { "" }) }
         "won" => if more.len() == 1 { hall.hear_end(at, std.num.parse_u64(more[0]) ?? return) }
+        "block" | "unblock" => if more.len() == 1 { let other = hall.neighbour(at, more[0]) ?? return; hall.block(at, other.who, words[1] == "block") }
+        "report" => if more.len() == 2 { let other = hall.neighbour(at, more[0]) ?? return; hall.report(at, other, more[1]) }
         "draw" => hall.hear_end(at, DRAW)
         "leave" => { hall.leave(at); hall.say(wire, "out") }
         _ => {}
@@ -245,6 +261,7 @@ fn Hall.enter(mut hall: Hall, at: u64) {
     hall.say(wire, "room ${hall.rooms[room].code} $seat ${hall.rooms[room].seats}")
     if hall.rules.worlds { hall.say_raw(wire, "realm open"); hall.moves.push(.In { room: number, wire, key: hall.people[at].who.clone() }) }
     hall.show_room(number)
+    for i in hall.those_in(number) { hall.show_blocked(i) }
     if hall.rooms[room].begun { hall.sit(at) }
 }
 
@@ -278,6 +295,11 @@ fn Hall.leave(mut hall: Hall, at: u64) {
     if number == 0 { return }
     hall.count_flight(at)
     hall.people[at].ends = .None
+    if !hall.people[at].last.is_empty() || hall.people[at].talks {
+        hall.left.retain({ one => one.room != number || one.seat != hall.people[at].seat })
+        hall.left.push(hall.leaves_with(at))
+        hall.people[at].last.clear()
+    }
     let wire = hall.people[at].wire
     hall.people[at].room = 0
     if wire != 0 {
@@ -309,6 +331,7 @@ pub fn Hall.step(mut hall: Hall) {
     hall.turn += 1
     if hall.turn % SECOND != 0 { return }
     hall.pair()
+    if hall.turn % (60 * SECOND) == 0 { hall.forget_words() }
     let i: u64 = 0
     while i < hall.people.len() {
         if hall.people[i].away != 0 && hall.turn > hall.people[i].away + GRACE { hall.leave(i); let _ = hall.people.remove(i) ?? return } else { i += 1 }

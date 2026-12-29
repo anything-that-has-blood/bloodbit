@@ -43,6 +43,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A portrait of a thing for a menu** (icon, thumbnail, card of a vehicle or a house, transparent, own light, drawn one time): `scene.film` with `only`, `apart`, `studio`, `clear` and `once`, see [cameras.md](cameras.md#more-cameras-in-a-frame)
 - **Play over a network** (multiplayer, online, coop, versus, lan, rollback): the package `peers`, see [peers.md](peers.md), [puck](../examples/puck/puck.blood)
 - **Find other players** (lobby, room code, join code, invite friends, private match, party, relay, nat, online services, matchmaking, ranked, elo, skill rating): the package `lobby`, with the ready server `servers/hall`, see [lobby.md](lobby.md), [puck](../examples/puck/puck.blood), [cove](../examples/cove/cove.blood)
+- **Players write to each other** (chat, text chat, messages, block, mute, report, moderation, bad words, safety of children): `chats` in the package `lobby`, see [lobby.md](lobby.md#messages), [cove](../examples/cove/cove.blood)
 - **A server for a game** (multiplayer, online, dedicated, authoritative, many players, mmo, persistent world, cheating, secrets, fog of war): the package `realm`, with `servers/gate` for the program, see [realm.md](realm.md), [cove](../examples/cove/cove.blood)
 
 ## Others in the world
