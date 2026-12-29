@@ -1,0 +1,195 @@
+/// Numbers of a land in even steps, taken from files that count their places in another way.
+namespace maps
+
+/// Rows from north to south, each from west to east. `left` and `top` are the place of the first number, in metres from the middle of the land; z grows to the south, as in a game.
+@derive(Copy, std.Show) pub struct Spread { pub left: f64, pub top: f64, pub across: u64, pub along: u64, pub cell: f64 }
+
+pub fn Spread.x(me: Spread, column: u64) -> f64 { me.left + column.to_f64() * me.cell }
+pub fn Spread.z(me: Spread, row: u64) -> f64 { me.top + row.to_f64() * me.cell }
+/// The box of it on the Earth.
+pub fn Spread.box(me: Spread, frame: land.Frame) -> land.Piece { frame.piece((me.left, -me.z(me.along - 1)), (me.x(me.across - 1), -me.top)) }
+fn Spread.count(me: Spread) -> u64 { me.across * me.along }
+
+/// How a number comes from those round it: soft for heights, the one that most of them have for uses, or their mean for colours.
+@derive(Copy, Eq) pub enum Take { Soft, Most, Mean }
+
+/// A part of a file, or of several that go on in each other. `column` and `row` count from a place that all of them share.
+struct Window { frame: land.Frame, left: f64, top: f64, right: f64, down: f64, column: i64, row: i64, across: u64, along: u64, samples: u64, numbers: Vec<f32> }
+
+/// Every so many cells the place on the Earth is worked out, and between them it lies on a line. Over 320 metres that is right to some millimetres.
+const NET: u64 = 16
+
+/// The places of a spread in the frame of a file, as column and row of the window's grid.
+struct Finder { frame: land.Frame, to: land.Frame, spread: Spread, window: (f64, f64, f64, f64), net: Vec<(f64, f64)>, many: u64 }
+
+fn Finder.new(spread: Spread, frame: land.Frame, to: land.Frame, left: f64, top: f64, right: f64, down: f64) -> Finder {
+    let many = (spread.across + NET - 2) / NET + 1
+    let rows = (spread.along + NET - 2) / NET + 1
+    let net: Vec<(f64, f64)> = Vec.with_capacity(many * rows)
+    for row in 0..rows { for column in 0..many {
+        let (x, y) = to.xy(frame.earth(spread.x(column * NET), -spread.z(row * NET)))
+        net.push(((x - left) / right, (y - top) / down))
+    } }
+    Finder { frame, to, spread, window: (left, top, right, down), net, many }
+}
+
+fn Finder.at(me: Finder, column: f64, row: f64) -> (f64, f64) {
+    let (u, v) = (column / NET.to_f64(), row / NET.to_f64())
+    let (x, y) = (std.num.min(std.f64.max(u, 0.0).to_u64(), if me.many > 1 { me.many - 2 } else { 0 }), std.num.min(std.f64.max(v, 0.0).to_u64(), if me.net.len() > me.many { me.net.len() / me.many - 2 } else { 0 }))
+    let (s, t) = (u - x.to_f64(), v - y.to_f64())
+    let (a, b, c, d) = (me.net[y * me.many + x], me.net[y * me.many + x + 1], me.net[(y + 1) * me.many + x], me.net[(y + 1) * me.many + x + 1])
+    let (one, two) = (a.0 + (b.0 - a.0) * s, c.0 + (d.0 - c.0) * s)
+    let (three, four) = (a.1 + (b.1 - a.1) * s, c.1 + (d.1 - c.1) * s)
+    (one + (two - one) * t, three + (four - three) * t)
+}
+
+/// The columns and rows of a file that a spread needs, with some more on each side.
+fn Finder.bounds(me: Finder) -> (i64, i64, i64, i64) {
+    let (left, top, right, bottom) = (std.f64.INFINITY, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NEG_INFINITY)
+    for (x, y) in me.net { left = std.f64.min(left, x); right = std.f64.max(right, x); top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
+    (std.f64.floor(left).to_i64() - 3, std.f64.floor(top).to_i64() - 3, std.f64.ceil(right).to_i64() + 4, std.f64.ceil(bottom).to_i64() + 4)
+}
+
+/// The grid of a file that is just fine enough.
+fn fitting(all: [Tiff], cell: f64) -> Tiff {
+    let best: u64 = 0
+    for i in 1..all.len() { if all[i].step() <= cell * 1.05 && all[i].step() > all[best].step() { best = i } }
+    all[best].clone()
+}
+
+fn near_whole(x: f64) -> bool { std.f64.abs(x - std.f64.round(x)) < 0.02 }
+
+/// Whether two files are parts of one grid.
+fn Tiff.goes_on(me: Tiff, other: Tiff) -> bool {
+    me.frame == other.frame && me.samples == other.samples && std.f64.abs(me.right / other.right - 1.0) < 1.0e-7 && std.f64.abs(me.down / other.down - 1.0) < 1.0e-7
+        && near_whole((me.left - other.left) / me.right) && near_whole((me.top - other.top) / me.down)
+}
+
+/// Reads what a spread needs of these files, which are parts of one grid, and puts it together.
+fn Reach.window(mut me: Reach, files: [(str, Tiff)], frame: land.Frame, spread: Spread) -> Option<Window> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } fails { Trouble } {
+    let first = files[0].1.clone()
+    let (left, top, right, bottom) = Finder.new(spread, frame, first.frame, first.left, first.top, first.right, first.down).bounds()
+    let made = Window { frame: first.frame, left: first.left, top: first.top, right: first.right, down: first.down, column: left, row: top, across: (right - left).to_u64(), along: (bottom - top).to_u64(), samples: first.samples, numbers: [] }
+    if made.across * made.along * made.samples > 1200000000 { fail Trouble { message: "this needs too much memory at once: take a larger `cell`" } }
+    let any = false
+    for (address, tiff) in files {
+        let (by_x, by_y) = (std.f64.round((tiff.left - first.left) / first.right).to_i64(), std.f64.round((tiff.top - first.top) / first.down).to_i64())
+        let (from_x, from_y) = (std.num.max(left - by_x, 0), std.num.max(top - by_y, 0))
+        let (to_x, to_y) = (std.num.min(right - by_x, tiff.across.to_i64()), std.num.min(bottom - by_y, tiff.along.to_i64()))
+        if from_x >= to_x || from_y >= to_y { continue }
+        if !any { made.numbers = Vec.filled(made.across * made.along * made.samples, std.f32.NAN); any = true }
+        let wanted = [one for one in tiff.blocks(from_x.to_u64(), from_y.to_u64(), to_x.to_u64(), to_y.to_u64()) if one < tiff.offsets.len() && tiff.counts[one] > 0]
+        for at in 0..(wanted.len() + 15) / 16 {
+            let some = wanted[at * 16..std.num.min(at * 16 + 16, wanted.len())].to_vec()
+            let packed = me.parts(address, [(tiff.offsets[one], tiff.counts[one]) for one in some])?
+            let list: Vec<u64> = [i for i in 0..some.len()]
+            let blocks = std.tasks.par_map_dynamic(list, 1) { i => try tiff.block_numbers(some[i], packed[i]) }
+            for i in 0..some.len() { match blocks[i] { .Ok(numbers) => made.put(tiff, some[i], numbers, by_x, by_y), .Err(trouble) => fail Trouble { message: "$address: ${trouble.message}" } } }
+        }
+    }
+    if any { .Some(made) } else { .None }
+}
+
+/// Copies a block of a file to its place.
+fn Window.put(mut me: Window, tiff: Tiff, number: u64, numbers: [f32], by_x: i64, by_y: i64) {
+    let (wide, high) = (tiff.block.right, tiff.block.down)
+    let many = (tiff.across + wide - 1) / wide
+    let layer = many * ((tiff.along + high - 1) / high)
+    let (plane, place) = (number / layer, number % layer)
+    let each = if tiff.planes { 1 } else { me.samples }
+    let (left, top) = ((place % many * wide).to_i64(), (place / many * high).to_i64())
+    for y in 0..numbers.len() / (wide * each) {
+        let row = top + y.to_i64() + by_y - me.row
+        if row < 0 || row >= me.along.to_i64() || top + y.to_i64() >= tiff.along.to_i64() { continue }
+        for x in 0..wide {
+            let column = left + x.to_i64() + by_x - me.column
+            if column < 0 || column >= me.across.to_i64() || left + x.to_i64() >= tiff.across.to_i64() { continue }
+            for k in 0..each { me.numbers[(row.to_u64() * me.across + column.to_u64()) * me.samples + plane + k] = numbers[(y * wide + x) * each + k] }
+        }
+    }
+}
+
+fn Window.number(me: Window, column: i64, row: i64, sample: u64) -> f32 {
+    if column < 0 || row < 0 || column >= me.across.to_i64() || row >= me.along.to_i64() { return std.f32.NAN }
+    me.numbers[(row.to_u64() * me.across + column.to_u64()) * me.samples + sample]
+}
+
+fn soft(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 { b + u * 0.5 * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a))) }
+
+/// The number at a place between others. Where one of them is unknown the nearest one that is known counts, and without any it is unknown.
+fn Window.soft(me: Window, x: f64, y: f64, sample: u64, cubic: bool) -> f32 {
+    let (column, row) = (std.f64.floor(x), std.f64.floor(y))
+    let (u, v) = ((x - column).to_f32(), (y - row).to_f32())
+    let (left, top) = (column.to_i64() - me.column, row.to_i64() - me.row)
+    if cubic {
+        let rows = [0.0f32; 4]
+        for k in 0..4i64 { rows[k.to_u64()] = soft(me.number(left - 1, top + k - 1, sample), me.number(left, top + k - 1, sample), me.number(left + 1, top + k - 1, sample), me.number(left + 2, top + k - 1, sample), u) }
+        let made = soft(rows[0], rows[1], rows[2], rows[3], v)
+        if !std.f32.is_nan(made) { return made }
+    }
+    let (sum, all) = (0.0f32, 0.0f32)
+    for (column, row, share) in [(left, top, (1.0 - u) * (1.0 - v)), (left + 1, top, u * (1.0 - v)), (left, top + 1, (1.0 - u) * v), (left + 1, top + 1, u * v)] {
+        let one = me.number(column, row, sample)
+        if !std.f32.is_nan(one) { sum += one * share; all += share }
+    }
+    if all > 0.25 { sum / all } else { std.f32.NAN }
+}
+
+/// The numbers of a spread from a window, on all threads.
+fn Window.taken(me: Window, frame: land.Frame, spread: Spread, take: Take) -> Vec<f32> needs { std.tasks.Tasks } {
+    let finder = Finder.new(spread, frame, me.frame, me.left, me.top, me.right, me.down)
+    let (a, b) = (finder.at(0.0, 0.0), finder.at(1.0, 1.0))
+    let ratio = std.f64.max(std.f64.abs(b.0 - a.0), std.f64.abs(b.1 - a.1))
+    let fine = std.num.min(std.num.max(std.f64.round(ratio).to_u64(), if take == .Most { 2 } else { 1 }), 8)
+    let rows: Vec<u64> = [row for row in 0..spread.along]
+    let parts = std.tasks.par_map_dynamic(rows, 16) { row =>
+        let line: Vec<f32> = Vec.with_capacity(spread.across * me.samples)
+        for column in 0..spread.across {
+            for sample in 0..me.samples {
+                if take == .Soft && fine == 1 { let (x, y) = finder.at(column.to_f64(), row.to_f64()); line.push(me.soft(x, y, sample, true)); continue }
+                let (sum, count) = (0.0f32, 0.0f32)
+                let seen: Vec<(f32, u32)> = []
+                for k in 0..fine * fine {
+                    let (u, v) = (((k % fine).to_f64() + 0.5) / fine.to_f64() - 0.5, ((k / fine).to_f64() + 0.5) / fine.to_f64() - 0.5)
+                    let (x, y) = finder.at(column.to_f64() + u, row.to_f64() + v)
+                    if take == .Most {
+                        let one = me.number(std.f64.round(x).to_i64() - me.column, std.f64.round(y).to_i64() - me.row, sample)
+                        if std.f32.is_nan(one) { continue }
+                        if seen.find_index({ old => old.0 == one }) is .Some(i) { seen[i].1 += 1 } else { seen.push((one, 1)) }
+                        continue
+                    }
+                    let one = me.soft(x, y, sample, false)
+                    if !std.f32.is_nan(one) { sum += one; count += 1.0 }
+                }
+                if take == .Most {
+                    let best = (std.f32.NAN, 0u32)
+                    for one in seen { if one.1 > best.1 { best = one } }
+                    line.push(best.0)
+                } else { line.push(if count > 0.0 { sum / count } else { std.f32.NAN }) }
+            }
+        }
+        line
+    }
+    let all: Vec<f32> = Vec.with_capacity(spread.count() * me.samples)
+    for line in parts { all.append_copy(line) }
+    all
+}
+
+/// The numbers of a land from files on this computer or on servers. The first file that knows a place counts. Gives the samples of a place side by side, and how many there are.
+pub fn Reach.spread(mut me: Reach, files: [str], frame: land.Frame, spread: Spread, take: Take) -> (Vec<f32>, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } fails { Trouble } {
+    let groups: Vec<Vec<(str, Tiff)>> = []
+    for file in files {
+        let tiff = fitting(me.tiff(file)?, spread.cell)
+        let at = groups.find_index({ group => group[0].1.goes_on(tiff) }) ?? { groups.push([]); groups.len() - 1 }
+        groups[at].push((file.clone(), move tiff))
+    }
+    let (made, samples): (Vec<f32>, u64) = ([], 1)
+    for group in groups {
+        let window = me.window(group, frame, spread)? ?? continue
+        let more = window.taken(frame, spread, take)
+        if made.is_empty() { made = move more; samples = window.samples; continue }
+        if window.samples == samples { for i in 0..made.len() { if std.f32.is_nan(made[i]) { made[i] = more[i] } } }
+    }
+    if made.is_empty() { made = Vec.filled(spread.count(), std.f32.NAN) }
+    (made, samples)
+}

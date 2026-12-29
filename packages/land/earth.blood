@@ -1,0 +1,142 @@
+/// From latitude and longitude to metres and back. `tools/bit maps` puts all data of a land through one `Frame`, so that a road lies in its valley to the metre, and a game finds with it where on the Earth it is.
+namespace land
+
+/// The Earth as GPS sees it (WGS 84), in metres.
+const EARTH: f64 = 6378137.0
+const FLAT: f64 = 1.0 / 298.257223563
+const DEGREE: f64 = 0.017453292519943295
+/// Metres of a degree along the equator.
+pub const EQUATOR: f64 = 111319.49079327357
+
+/// A place on the Earth in degrees: north and east are above 0.
+@derive(Copy, Eq, std.Show) pub struct Earth { pub lat: f64, pub lon: f64 }
+
+/// How the places of a file or of a game are counted.
+@derive(Copy, Eq, std.Show) pub enum Frame {
+    /// Degrees: x is the longitude, y the latitude.
+    Degrees
+    /// Metres of the maps on the web (EPSG:3857).
+    Web
+    /// Metres from a line from north to south ("transverse Mercator"): zones of UTM, and each land that is made here. `scale` is that on the line.
+    Line { lat: f64, lon: f64, scale: f64, east: f64, north: f64 }
+}
+
+/// The frame of a land: metres from its middle. 10 km away a metre is a millionth too long, 100 km away an eighth of a thousandth.
+pub fn Frame.around(at: Earth) -> Frame { .Line { lat: at.lat, lon: at.lon, scale: 1.0, east: 0.0, north: 0.0 } }
+
+/// A zone of UTM, from 1 to 60: `Frame.utm(32, false)` is 32 north.
+pub fn Frame.utm(zone: u32, south: bool) -> Frame { .Line { lat: 0.0, lon: zone.to_f64() * 6.0 - 183.0, scale: 0.9996, east: 500000.0, north: if south { 10000000.0 } else { 0.0 } } }
+
+/// The frame for a number of the EPSG list, as files name it.
+pub fn Frame.numbered(number: u32) -> Option<Frame> {
+    match number {
+        4326 | 4258 | 4979 | 4269 => .Some(.Degrees)
+        3857 | 900913 => .Some(.Web)
+        _ => if number > 32600 && number <= 32660 { .Some(Frame.utm(number - 32600, false)) } else if number > 32700 && number <= 32760 { .Some(Frame.utm(number - 32700, true)) } else if number >= 25828 && number <= 25838 { .Some(Frame.utm(number - 25800, false)) } else if number >= 26901 && number <= 26923 { .Some(Frame.utm(number - 26900, false)) } else { .None }
+    }
+}
+
+fn asinh(x: f64) -> f64 { std.f64.copysign(std.f64.log1p(std.f64.abs(x) + x * x / (1.0 + std.f64.sqrt(x * x + 1.0))), x) }
+fn atanh(x: f64) -> f64 { 0.5 * std.f64.log1p(2.0 * x / (1.0 - x)) }
+
+const THIRD: f64 = FLAT / (2.0 - FLAT)
+/// The way from the equator to a pole, over a quarter of a circle.
+const MEAN: f64 = EARTH / (1.0 + THIRD) * (1.0 + THIRD * THIRD / 4.0 + THIRD * THIRD * THIRD * THIRD / 64.0)
+/// The rows of Krüger (1912), as Karney writes them down (2011).
+const OUT: [f64; 4] = [
+    THIRD * (0.5 - THIRD * (2.0 / 3.0 - THIRD * (5.0 / 16.0 + THIRD * 41.0 / 180.0)))
+    THIRD * THIRD * (13.0 / 48.0 - THIRD * (0.6 - THIRD * 557.0 / 1440.0))
+    THIRD * THIRD * THIRD * (61.0 / 240.0 - THIRD * 103.0 / 140.0)
+    THIRD * THIRD * THIRD * THIRD * 49561.0 / 161280.0
+]
+const BACK: [f64; 4] = [
+    THIRD * (0.5 - THIRD * (2.0 / 3.0 - THIRD * (37.0 / 96.0 - THIRD / 360.0)))
+    THIRD * THIRD * (1.0 / 48.0 + THIRD * (1.0 / 15.0 - THIRD * 437.0 / 1440.0))
+    THIRD * THIRD * THIRD * (17.0 / 480.0 - THIRD * 37.0 / 840.0)
+    THIRD * THIRD * THIRD * THIRD * 4397.0 / 161280.0
+]
+
+fn round_out() -> f64 { std.f64.sqrt(FLAT * (2.0 - FLAT)) }
+
+/// East and north of the line, for a scale of 1, counted from the equator.
+fn from_line(at: Earth, lon: f64) -> (f64, f64) {
+    let e = round_out()
+    let turn = at.lat * DEGREE
+    let aside = (at.lon - lon) * DEGREE
+    let high = std.f64.sin(turn)
+    let t = std.f64.sinh(atanh(high) - e * atanh(e * high))
+    let up = std.f64.atan2(t, std.f64.cos(aside))
+    let side = atanh(std.f64.sin(aside) / std.f64.sqrt(1.0 + t * t))
+    let (x, y) = (side, up)
+    for i in 0..4u64 {
+        let twice = 2.0 * (i + 1).to_f64()
+        x += OUT[i] * std.f64.cos(twice * up) * std.f64.sinh(twice * side)
+        y += OUT[i] * std.f64.sin(twice * up) * std.f64.cosh(twice * side)
+    }
+    (x * MEAN, y * MEAN)
+}
+
+fn to_line(east: f64, north: f64, lon: f64) -> Earth {
+    let e = round_out()
+    let (side, up) = (east / MEAN, north / MEAN)
+    let (x, y) = (side, up)
+    for i in 0..4u64 {
+        let twice = 2.0 * (i + 1).to_f64()
+        x -= BACK[i] * std.f64.cos(twice * up) * std.f64.sinh(twice * side)
+        y -= BACK[i] * std.f64.sin(twice * up) * std.f64.cosh(twice * side)
+    }
+    let wide = std.f64.sinh(x)
+    let goal = std.f64.sin(y) / std.f64.sqrt(wide * wide + std.f64.cos(y) * std.f64.cos(y))
+    let t = goal
+    for _ in 0..4u32 {
+        let long = std.f64.sqrt(1.0 + t * t)
+        let s = std.f64.sinh(e * atanh(e * t / long))
+        let now = t * std.f64.sqrt(1.0 + s * s) - s * long
+        t += (goal - now) / std.f64.sqrt(1.0 + now * now) * (1.0 + (1.0 - e * e) * t * t) / ((1.0 - e * e) * long)
+    }
+    Earth { lat: std.f64.atan(t) / DEGREE, lon: lon + std.f64.atan2(wide, std.f64.cos(y)) / DEGREE }
+}
+
+/// Where a place lies in this frame: x to the east, y to the north.
+pub fn Frame.xy(me: Frame, at: Earth) -> (f64, f64) {
+    match me {
+        .Degrees => (at.lon, at.lat)
+        .Web => (at.lon * EQUATOR, asinh(std.f64.tan(at.lat * DEGREE)) * EARTH)
+        .Line { lat, lon, scale, east, north } => {
+            let (x, y) = from_line(at, lon)
+            let start = if lat == 0.0 { 0.0 } else { from_line(Earth { lat, lon }, lon).1 }
+            (x * scale + east, (y - start) * scale + north)
+        }
+    }
+}
+
+pub fn Frame.earth(me: Frame, x: f64, y: f64) -> Earth {
+    match me {
+        .Degrees => Earth { lat: y, lon: x }
+        .Web => Earth { lat: std.f64.atan(std.f64.sinh(y / EARTH)) / DEGREE, lon: x / EQUATOR }
+        .Line { lat, lon, scale, east, north } => {
+            let start = if lat == 0.0 { 0.0 } else { from_line(Earth { lat, lon }, lon).1 }
+            to_line((x - east) / scale, (y - north) / scale + start, lon)
+        }
+    }
+}
+
+/// Some land in degrees.
+@derive(Copy, Eq, std.Show) pub struct Piece { pub west: f64, pub south: f64, pub east: f64, pub north: f64 }
+
+pub fn Piece.meets(me: Piece, other: Piece) -> bool { me.west < other.east && me.east > other.west && me.south < other.north && me.north > other.south }
+pub fn Piece.has(me: Piece, at: Earth) -> bool { at.lon >= me.west && at.lon <= me.east && at.lat >= me.south && at.lat <= me.north }
+
+/// The box round a square of a frame, with its bent sides.
+pub fn Frame.piece(me: Frame, low: (f64, f64), high: (f64, f64)) -> Piece {
+    let made = Piece { west: 180.0, south: 90.0, east: -180.0, north: -90.0 }
+    for i in 0..=16u32 {
+        let part = i.to_f64() / 16.0
+        let (x, y) = (low.0 + (high.0 - low.0) * part, low.1 + (high.1 - low.1) * part)
+        for (a, b) in [(x, low.1), (x, high.1), (low.0, y), (high.0, y)] {
+            let at = me.earth(a, b)
+            made = Piece { west: std.f64.min(made.west, at.lon), south: std.f64.min(made.south, at.lat), east: std.f64.max(made.east, at.lon), north: std.f64.max(made.north, at.lat) }
+        }
+    }
+    made
+}

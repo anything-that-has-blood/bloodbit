@@ -1,0 +1,85 @@
+/// `tools/bit maps GAME [most MEGABYTES] | new GAME LATITUDE LONGITUDE [KM] | find NAME | sources`: makes the land of a true place for a game from map data, repairs it, and shows it from above.
+namespace maps
+
+const WAYS: str = "tools/bit maps GAME                               makes the land that GAME/place.toml asks for, only what changed, and tells what it repaired\ntools/bit maps GAME most 1000                     with up to 1000 MB from servers, not 400\ntools/bit maps new GAME LATITUDE LONGITUDE [KM]   writes GAME/place.toml for a place\ntools/bit maps find NAME                          the latitude and longitude of airports and their towns with this name\ntools/bit maps sources                            where the data comes from, and what a game with it must do\n"
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) ?? {} }
+
+/// The recipes of a game: `place.toml` in its folder, or files with that ending below it.
+fn recipes(word: str) -> Vec<str> needs { std.sys.Fs } {
+    if word.ends_with(".toml") { return [word.clone()] }
+    let found: Vec<str> = []
+    for one in std.sys.Fs.list(word) ?? [] { if one.name == "place.toml" || one.name.ends_with(".place.toml") { found.push("$word/${one.name}") } }
+    found.sort()
+    found
+}
+
+fn folder_of(path: str) -> str { let end = path.rfind("/") ?? return "."; path[0..end].clone() }
+
+fn run(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let reach = Reach {}
+    if words.is_empty() || words[0] == "--help" { say(WAYS); return if words.is_empty() { 1 } else { 0 } }
+    if words[0] == "sources" { for one in origins() { say("${one.name}: ${one.title}\n  ${one.author}, ${one.licence}, ${one.address}\n  ${one.duty}\n${if one.notice == "" { "" } else { "  \"${one.notice}\"\n" }}\n") }; return 0 }
+    if words[0] == "find" && words.len() > 1 {
+        let found = places(std.text.from_utf8_lossy(reach.whole("$AIRPORTS/airports.csv")?), std.text.join(words[1..words.len()].to_vec(), " "))
+        for one in found[0..std.num.min(found.len(), 20)] { say("$one\n") }
+        if found.is_empty() { fail Trouble { message: "no airport and no town of one has this name: give the latitude and longitude yourself" } }
+        return 0
+    }
+    if words[0] == "new" && (words.len() == 4 || words.len() == 5) {
+        let path = "${words[1]}/place.toml"
+        if std.sys.Fs.exists(path) ?? false { fail Trouble { message: "$path is there already" } }
+        let numbers: Vec<f64> = []
+        for word in words[2..words.len()] { numbers.push(number_of(word.replace(",", "")) ?? fail Trouble { message: "\"$word\" is no number" }) }
+        let text = "name = \"A true place\"\nat = [${numbers[0]}, ${numbers[1]}]\nkm = ${if numbers.len() == 3 { numbers[2] } else { 20.0 }}\n"
+        std.sys.Fs.make_dir_all(words[1]) ?? fail Trouble { message: "cannot make ${words[1]}" }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) ?? fail Trouble { message: "cannot write $path" }
+        say("$path is written. Now `tools/bit maps ${words[1]}`\n")
+        return 0
+    }
+    if words.len() == 3 && words[1] == "most" { reach.most = (number_of(words[2]) ?? fail Trouble { message: "`most` takes megabytes" }).to_u64() * 1000000 } else if words.len() != 1 { say(WAYS); return 1 }
+    let paths = recipes(words[0])
+    if paths.is_empty() { fail Trouble { message: "there is no ${words[0]}/place.toml: `tools/bit maps new ${words[0]} LATITUDE LONGITUDE` writes one" } }
+    let bad = false
+    for path in paths { if !made_from(path, mut reach)? { bad = true } }
+    if bad { 1 } else { 0 }
+}
+
+fn made_from(path: str, mut reach: Reach) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let faults: Vec<str> = []
+    let recipe = read_recipe(path, std.sys.Fs.read(path) ?? fail Trouble { message: "there is no file $path" }, mut faults)
+    if faults.len() > 0 { for one in faults { say("error: $one\n") }; return false }
+    let work = make(recipe, mut reach, kiln.Store.at())?
+    let folder = "${folder_of(path)}/${recipe.to}"
+    let done = write(folder, work.files())?
+    let game = folder_of(path).split("/")
+    let picture = "dist/${game[game.len() - 1]}-land.png"
+    std.sys.Fs.make_dir_all("dist") ?? {}
+    std.sys.Fs.write_atomic(picture, work.picture()?) ?? fail Trouble { message: "cannot write $picture" }
+    say(work.told(folder, done, reach, picture))
+    true
+}
+
+/// `Use.Wood` as `wood`.
+fn use_name(use_: land.Use) -> str { "$use_".lower().replace("use.", "").replace("land.", "") }
+
+/// The answer for agents.
+fn Work.told(me: Work, folder: str, done: Written, reach: Reach, picture: str) -> str {
+    let (low, high): (u64, u64) = (0, 0)
+    for i in 1..me.heights.len() { if me.heights[i] < me.heights[low] { low = i }; if me.heights[i] > me.heights[high] { high = i } }
+    let side = (me.spread.across - 1 - BEYOND * 2).to_f64() * me.spread.cell / 1000.0
+    let text = "${me.recipe.name}: ${tenths(side)} x ${tenths(side)} km round ${me.recipe.at[0]}, ${me.recipe.at[1]}, a height each ${me.recipe.cell} m\n$picture  shows it from above, north is up\n$folder: ${done.made} files made, ${done.kept} are as they were, ${done.gone} went away; ${done.bytes / 1024} KB in all\n"
+    text = "${text}from servers: ${tenths(reach.came.to_f64() / 1000000.0)} MB in ${reach.asked} questions\n"
+    text = "${text}lowest: ${tenth(me.heights[low])} m at ${me.spread.words(low)}; highest: ${tenth(me.heights[high])} m at ${me.spread.words(high)}\nground:"
+    for use_ in land.USES { let count = me.uses.count({ one => one == use_ }); if count > 0 { text = "$text ${use_name(use_)} ${tenths(count.to_f64() * 100.0 / me.uses.len().to_f64())} %," } }
+    text = "${text[0..text.len() - 1]}\nrepaired:${if me.mended.is_empty() { " nothing" } else { "" }}\n"
+    for one in me.mended { text = "$text  $one\n" }
+    if me.missing.len() > 0 { text = "${text}missing:\n"; for one in me.missing { text = "$text  $one\n" } }
+    text = "${text}a game with this land must name:\n"
+    for one in me.origins { text = "$text  ${one.title}, ${one.licence}${if one.duty == "" { "" } else { ". ${one.duty}" }}\n" }
+    "${text}`tools/bit credits --to ${folder_of(folder)}` writes these into its CREDITS.txt\n"
+}
+
+pub fn command() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    run(std.os.args()) catch { Trouble { message } => { std.sys.Stdio.eprintln(message); 1 } }
+}

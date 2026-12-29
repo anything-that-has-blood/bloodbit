@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **The land of a true place**: `tools/bit maps new GAME LATITUDE LONGITUDE` and `tools/bit maps GAME` make a land from map data, 20 x 20 km in some seconds. Lakes and runways become level, holes and seams go away, and the answer is a list of repairs and a picture from above.
+  `land.Terrain` and `land.Chart` read it in a game, `land.Frame` knows latitude and longitude. The page says what each source wants from a game that uses it ([maps.md](maps.md)).
 - **A picture with a shape of its own**: `app.shape_picture(16.0 / 9.0)` keeps the picture 16:9 in a window or on a screen of any shape, with black bars at the sides or above and below. The menus and the mouse count in the picture. 0 fills the window again.
 - **New ways for a crowd in one line**: `bloodbit.Ways` looks for them on another thread and has them after the same number of turns on each computer, so the same input gives the same game. A game needs no job of its own for it ([jobs.md](jobs.md#new-ways-for-a-crowd)).
 - **Bodies of a game with entities on all threads**: `fn bodies(mut me, mut world, mut app, step)` of `bloodbit.Crowd` comes before the step of the world ([ecs.md](ecs.md#in-a-game)). `tools/bit state` counts the entities now, and a game adds what it wants with `fn state_beside(me: Self) -> u64`.

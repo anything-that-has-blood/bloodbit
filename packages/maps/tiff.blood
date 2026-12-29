@@ -1,0 +1,257 @@
+/// GeoTIFF: grids of heights, pictures from above and uses of the land. It reads only the blocks of a place, also from a server ("cloud optimized").
+namespace maps
+
+const SHORTEST: u64 = 65536
+
+/// One grid of a file, fine or less fine.
+pub struct Tiff {
+    pub across: u64 = 0
+    pub along: u64 = 0
+    pub samples: u64 = 1
+    pub frame: land.Frame = land.Frame.Degrees
+    /// The middle of the first number, and the way to the next one. `down` is below 0 when the first row lies in the north.
+    pub left: f64 = 0.0
+    pub top: f64 = 0.0
+    pub right: f64 = 1.0
+    pub down: f64 = -1.0
+    /// This number says that nothing is known.
+    pub none: Option<f64> = Option.None
+    block: Side = Side {}
+    offsets: Vec<u64> = []
+    counts: Vec<u64> = []
+    bits: u64 = 8
+    form: u64 = 1
+    packing: u64 = 1
+    guess: u64 = 1
+    planes: bool = false
+    big_first: bool = false
+    /// What all JPEG blocks have in common, and whether their colours are those of JPEG.
+    tables: Vec<u8> = []
+}
+
+/// Numbers of a block to the right and down.
+@derive(Copy) struct Side { right: u64 = 0, down: u64 = 0 }
+
+/// The entries of a table that count here.
+const TAGS: [u64; 22] = [254, 256, 257, 258, 259, 273, 277, 278, 279, 284, 317, 322, 323, 324, 325, 339, 347, 33550, 33922, 34264, 34735, 42113]
+
+struct Order { big: bool, wide: bool }
+
+fn number_in(bytes: [u8], at: u64, count: u64, big: bool) -> u64 {
+    let made: u64 = 0
+    for i in 0..count { made = made << 8 | bytes[at + if big { i } else { count - 1 - i }].to_u64() }
+    made
+}
+
+fn size_of(kind: u64) -> u64 { match kind { 1 | 2 | 6 | 7 => 1, 3 | 8 => 2, 4 | 9 | 11 | 13 => 4, _ => 8 } }
+
+/// The bytes of an entry, from its place in the table or from where the table says.
+fn entry_bytes(file: Pieces, order: Order, entry: [u8]) -> (u64, u64, Vec<u8>) fails { More } {
+    let kind = number_in(entry, 2, 2, order.big)
+    let count = number_in(entry, 4, if order.wide { 8 } else { 4 }, order.big)
+    let (start, room): (u64, u64) = if order.wide { (12, 8) } else { (8, 4) }
+    let long = count * size_of(kind)
+    if long <= room { return (kind, count, entry[start..start + long].to_vec()) }
+    (kind, count, file.at(number_in(entry, start, room, order.big), long)?)
+}
+
+fn whole_numbers(entry: (u64, u64, Vec<u8>), order: Order) -> Vec<u64> { [number_in(entry.2, i * size_of(entry.0), size_of(entry.0), order.big) for i in 0..entry.1] }
+fn true_numbers(entry: (u64, u64, Vec<u8>), order: Order) -> Vec<f64> { [if entry.0 == 11 { std.f32.from_bits(number_in(entry.2, i * 4, 4, order.big).to_u32()).to_f64() } else { std.f64.from_bits(number_in(entry.2, i * 8, 8, order.big)) } for i in 0..entry.2.len() / size_of(entry.0)] }
+
+/// All grids of a file, the finest first. Fails with `More` when it needs other bytes, and with words when the form is unknown.
+fn read_tiff(file: Pieces) -> Vec<Tiff> fails { More, Trouble } {
+    let head = file.at(0, 16)?
+    let big = head[0] == 'M'
+    if !(head[0] == 'I' && head[1] == 'I' || big && head[1] == 'M') { fail Trouble { message: "this is no TIFF" } }
+    let kind = number_in(head, 2, 2, big)
+    if kind != 42 && kind != 43 { fail Trouble { message: "this is no TIFF" } }
+    let order = Order { big, wide: kind == 43 }
+    let next = if order.wide { number_in(head, 8, 8, big) } else { number_in(head, 4, 4, big) }
+    let all: Vec<Tiff> = []
+    let (lead, each): (u64, u64) = if order.wide { (8, 20) } else { (2, 12) }
+    while next != 0 && all.len() < 32 {
+        let count = number_in(file.at(next, lead)?, 0, lead, big)
+        if count > 4096 { fail Trouble { message: "the tables of this TIFF are broken" } }
+        let table = file.at(next + lead, count * each)?
+        let me = Tiff { big_first: big }
+        let (masks, scale, tie, turn, keys, rows): (bool, Vec<f64>, Vec<f64>, Vec<f64>, Vec<u64>, u64) = (false, [], [], [], [], 0)
+        for i in 0..count {
+            let entry = table[i * each..i * each + each]
+            let tag = number_in(entry, 0, 2, big)
+            if !TAGS.any({ one => one == tag }) { continue }
+            let found = entry_bytes(file, order, entry)?
+            let numbers: Vec<u64> = if found.0 == 11 || found.0 == 12 || found.0 == 2 || tag == 347 { [] } else { whole_numbers(found, order) }
+            let one: u64 = if numbers.len() > 0 { numbers[0] } else { 0 }
+            match tag {
+                254 => { masks = one & 4 != 0 }
+                256 => { me.across = one }
+                257 => { me.along = one }
+                258 => { me.bits = one }
+                259 => { me.packing = one }
+                277 => { me.samples = one }
+                278 => { rows = one }
+                273 | 324 => { me.offsets = move numbers }
+                279 | 325 => { me.counts = move numbers }
+                284 => { me.planes = one == 2 }
+                317 => { me.guess = one }
+                322 => { me.block.right = one }
+                323 => { me.block.down = one }
+                339 => { me.form = one }
+                347 => { me.tables = found.2.clone() }
+                33550 => { scale = true_numbers(found, order) }
+                33922 => { tie = true_numbers(found, order) }
+                34264 => { turn = true_numbers(found, order) }
+                34735 => { keys = move numbers }
+                _ => { let text = std.text.from_utf8_lossy(found.2).replace("\0", ""); me.none = if (try std.num.parse_f64(text.trim())) is .Ok(value) { .Some(value) } else { .None } }
+            }
+        }
+        if me.block.right == 0 { me.block = Side { right: me.across, down: if rows == 0 || rows > me.along { me.along } else { rows } } }
+        if me.across == 0 || me.along == 0 || me.block.right == 0 || me.block.down == 0 || me.offsets.len() != me.counts.len() { fail Trouble { message: "the tables of this TIFF are broken" } }
+        if all.len() == 0 { me.put_place(scale, tie, turn, keys)? } else { me.like(all[0]) }
+        if !masks && (all.len() == 0 || me.samples == all[0].samples) { all.push(move me) }
+        next = number_in(file.at(next + lead + count * each, if order.wide { 8 } else { 4 })?, 0, if order.wide { 8 } else { 4 }, big)
+    }
+    all
+}
+
+fn Tiff.put_place(mut me: Tiff, scale: [f64], tie: [f64], turn: [f64], keys: [u64]) fails { Trouble } {
+    let (model, point, number): (u64, bool, u64) = (0, false, 0)
+    for i in 1..keys.len() / 4 {
+        let value = keys[i * 4 + 3]
+        match keys[i * 4] { 1024 => { model = value }, 1025 => { point = value == 2 }, 2048 => { if number == 0 { number = value } }, 3072 => { number = value }, _ => {} }
+    }
+    if number == 0 || number == 32767 && model == 2 { number = if model == 2 { 4326 } else { number } }
+    me.frame = land.Frame.numbered(number.to_u32()) ?? fail Trouble { message: "it counts its places in EPSG $number, which is not known here: bring it in degrees (4326), UTM or 3857, for example with `gdalwarp -t_srs EPSG:4326`" }
+    if turn.len() >= 16 {
+        if turn[1] != 0.0 || turn[4] != 0.0 { fail Trouble { message: "its rows do not go from west to east: turn it first, for example with `gdalwarp`" } }
+        me.left = turn[3]; me.top = turn[7]; me.right = turn[0]; me.down = turn[5]
+    } else {
+        if scale.len() < 2 || tie.len() < 6 { fail Trouble { message: "it does not say where on the Earth it lies" } }
+        me.right = scale[0]; me.down = -scale[1]
+        me.left = tie[3] - tie[0] * me.right; me.top = tie[4] - tie[1] * me.down
+    }
+    if !point { me.left += me.right * 0.5; me.top += me.down * 0.5 }
+}
+
+/// A less fine grid of the same picture.
+fn Tiff.like(mut me: Tiff, first: Tiff) {
+    me.frame = first.frame
+    if me.none is .None { me.none = first.none }
+    let (by_x, by_y) = (first.across.to_f64() / me.across.to_f64(), first.along.to_f64() / me.along.to_f64())
+    me.right = first.right * by_x; me.down = first.down * by_y
+    me.left = first.left + (me.right - first.right) * 0.5; me.top = first.top + (me.down - first.down) * 0.5
+}
+
+/// Metres from one number to the next, about.
+pub fn Tiff.step(me: Tiff) -> f64 { std.f64.abs(me.down) * (if me.frame is .Degrees { land.EQUATOR } else { 1.0 }) }
+
+/// The numbers of the blocks that hold some columns and rows; the last ones do not count.
+fn Tiff.blocks(me: Tiff, left: u64, top: u64, right: u64, bottom: u64) -> Vec<u64> {
+    let many = (me.across + me.block.right - 1) / me.block.right
+    let layer = many * ((me.along + me.block.down - 1) / me.block.down)
+    let all: Vec<u64> = []
+    for plane in 0..(if me.planes { me.samples } else { 1 }) { for y in top / me.block.down..(bottom + me.block.down - 1) / me.block.down { for x in left / me.block.right..(right + me.block.right - 1) / me.block.right { all.push(plane * layer + y * many + x) } } }
+    all
+}
+
+/// The numbers of a block, row by row, with all samples of a place side by side. A block that is not there has none.
+fn Tiff.block_numbers(me: Tiff, number: u64, packed: [u8]) -> Vec<f32> fails { Trouble } {
+    let samples = if me.planes { 1 } else { me.samples }
+    let (wide, high) = (me.block.right, me.block.down)
+    let many = (me.across + wide - 1) / wide
+    let row = number / many % ((me.along + high - 1) / high)
+    let tiled = wide != me.across || me.offsets.len() > (me.along + high - 1) / high * (if me.planes { me.samples } else { 1 })
+    let rows = if tiled { high } else { std.num.min(high, me.along - row * high) }
+    let each = me.bits / 8
+    if each == 0 || each > 8 || me.bits % 8 != 0 { fail Trouble { message: "${me.bits} bits for a number are not known here" } }
+    let most = wide * high * samples * each
+    let bytes: Vec<u8> = match me.packing {
+        1 => packed.to_vec()
+        5 => unpacked_lzw(packed, most)
+        8 | 32946 => std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: most + 65536, ..std.compress.deflate.Options.default() }) ?? fail Trouble { message: "a block of it is broken" }
+        50000 => std.compress.zstd.decompress(packed, most + 65536) ?? fail Trouble { message: "a block of it is broken" }
+        7 => return me.jpeg(packed)?
+        _ => fail Trouble { message: "its packing ${me.packing} is not known here: `gdal_translate -co COMPRESS=DEFLATE` changes it" }
+    }
+    let line = wide * samples
+    if bytes.len() < line * rows * each { fail Trouble { message: "a block of it is too short" } }
+    let made: Vec<f32> = Vec.with_capacity(line * rows)
+    for y in 0..rows {
+        let from_ = y * line * each
+        if me.guess == 3 {
+            for i in samples..line * each { bytes[from_ + i] = bytes[from_ + i].wrapping_add(bytes[from_ + i - samples]) }
+            for i in 0..line { let bits: u64 = 0; for k in 0..each { bits = bits << 8 | bytes[from_ + k * line + i].to_u64() }; made.push(if each == 8 { std.f64.from_bits(bits).to_f32() } else if each == 4 { std.f32.from_bits(bits.to_u32()) } else { half(bits) }) }
+            continue
+        }
+        let old: Vec<u64> = Vec.filled(samples, 0u64)
+        let most_here: u64 = if each == 8 { std.u64.MAX } else { (1u64 << me.bits) - 1 }
+        for i in 0..line {
+            let bits = number_in(bytes, from_ + i * each, each, me.big_first)
+            if me.guess == 2 { bits = bits.wrapping_add(old[i % samples]) & most_here; old[i % samples] = bits }
+            made.push(match me.form {
+                3 => if each == 8 { std.f64.from_bits(bits).to_f32() } else if each == 4 { std.f32.from_bits(bits.to_u32()) } else { half(bits) }
+                2 => { let sign = 1u64 << (me.bits - 1); if bits & sign != 0 { 0.0 - ((most_here - bits) + 1).to_f32() } else { bits.to_f32() } }
+                _ => bits.to_f32()
+            })
+        }
+    }
+    if me.none is .Some(none) { let gone = none.to_f32(); for one in mut made { if one == gone { one = std.f32.NAN } } }
+    made
+}
+
+/// A number with 16 bits and a point.
+fn half(bits: u64) -> f32 {
+    let (power, rest) = ((bits >> 10 & 31).to_i32(), (bits & 1023).to_f32())
+    let size = if power == 0 { rest / 16777216.0 } else if power == 31 { if rest == 0.0 { std.f32.INFINITY } else { std.f32.NAN } } else { (1.0 + rest / 1024.0) * std.f32.pow(2.0, (power - 15).to_f32()) }
+    if bits & 32768 != 0 { -size } else { size }
+}
+
+/// A JPEG block, with the tables that all blocks have in common.
+fn Tiff.jpeg(me: Tiff, packed: [u8]) -> Vec<f32> fails { Trouble } {
+    let whole: Vec<u8> = []
+    if me.tables.len() > 4 && packed.len() > 2 { whole.push_bytes(me.tables[0..me.tables.len() - 2]); whole.push_bytes(packed[2..packed.len()]) } else { whole.push_bytes(packed) }
+    let picture = image.decode(whole, image.Caps {}) ?? fail Trouble { message: "a JPEG block of it is broken" }
+    let made: Vec<f32> = Vec.with_capacity(picture.w.to_u64() * picture.h.to_u64() * me.samples)
+    for i in 0..picture.w.to_u64() * picture.h.to_u64() { for k in 0..me.samples { made.push(if k < 4 { picture.pixels[i * 4 + k].to_f32() } else { 255.0 }) } }
+    made
+}
+
+/// LZW as TIFF has it: the highest bit first, and one word earlier a bit more.
+fn unpacked_lzw(packed: [u8], most: u64) -> Vec<u8> {
+    let made: Vec<u8> = Vec.with_capacity(most)
+    let words: Vec<(u64, u64)> = Vec.with_capacity(4096)
+    let (at, held, have, bits): (u64, u64, u64, u64) = (0, 0, 0, 9)
+    let last: Option<(u64, u64)> = .None
+    while made.len() < most {
+        while have < bits { if at >= packed.len() { return made }; held = (held << 8 | packed[at].to_u64()) & 0xffffffff; have += 8; at += 1 }
+        let code = held >> (have - bits) & ((1u64 << bits) - 1)
+        have -= bits
+        if code == 257 { break }
+        if code == 256 { words.clear(); bits = 9; last = .None; continue }
+        let start = made.len()
+        if code < 256 { made.push(code.to_u8()) } else if code - 258 < words.len() {
+            let (from_, long) = words[code - 258]
+            for i in 0..long { made.push(made[from_ + i]) }
+        } else {
+            let (from_, long) = last ?? return made
+            for i in 0..long { made.push(made[from_ + i]) }
+            made.push(made[from_])
+        }
+        if last is .Some(old) { if words.len() < 3838 { words.push((old.0, old.1 + 1)) } }
+        last = .Some((start, made.len() - start))
+        let next = words.len() + 258 + 1
+        bits = if next >= 2048 { 12 } else if next >= 1024 { 11 } else if next >= 512 { 10 } else { 9 }
+    }
+    made
+}
+
+/// The grids of a file, with as many questions as it takes.
+fn Reach.tiff(mut me: Reach, address: str) -> Vec<Tiff> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    let first = if is_far(address) { SHORTEST } else { std.num.min((std.sys.Fs.stat(address) ?? fail Trouble { message: "there is no file $address" }).len, SHORTEST) }
+    let pieces = Pieces { all: [(0, me.parts(address, [(0, first)])?[0].clone())] }
+    for _ in 0..200u32 {
+        let done = try { Option.Some(read_tiff(pieces)?) } catch { More { from_, count } => { let more = me.parts(address, [(from_, count)])?; pieces.all.push((from_, more[0].clone())); Option<Vec<Tiff>>.None }, Trouble { message } => fail Trouble { message: "$address: $message" } }
+        if move done is .Some(all) { return all }
+    }
+    fail Trouble { message: "$address: the tables of this TIFF do not end" }
+}

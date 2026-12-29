@@ -1,0 +1,108 @@
+/// Bytes of map data: files of this computer, and parts of files on servers. What came once from a server stays in a folder, so nobody asks for it twice.
+namespace maps
+
+pub struct Trouble { pub message: str }
+
+/// A reader needs more of a file than it got.
+struct More { from_: u64, count: u64 }
+
+/// What the first pieces of a file say. `at` traps nothing: it asks for `More`.
+struct Pieces { all: Vec<(u64, Vec<u8>)> = [] }
+
+fn Pieces.at(me: Pieces, from_: u64, count: u64) -> Vec<u8> fails { More } {
+    for (start, bytes) in me.all { if from_ >= start && from_ + count <= start + bytes.len() { return bytes[from_ - start..from_ - start + count].to_vec() } }
+    fail More { from_, count }
+}
+
+/// Where downloads stay, and how much may come in one call.
+pub struct Reach {
+    pub folder: str = "dist/maps"
+    /// Bytes from servers in this call, and the most of them.
+    pub came: u64 = 0
+    pub most: u64 = 400000000
+    pub asked: u32 = 0
+}
+
+/// What the servers see as the name of this program. `BLOODBIT_CLIENT` changes it.
+fn client() -> str needs { std.sys.Env } { std.sys.Env.var("BLOODBIT_CLIENT") ?? "map-tool/1.0" }
+
+fn is_far(address: str) -> bool { address.starts_with("https://") }
+
+fn host_of(address: str) -> str { if is_far(address) { { let rest: str = address[8..address.len()].clone(); let parts = rest.split("/"); parts[0].clone() } } else { "this computer" } }
+
+fn Reach.path(me: Reach, address: str, from_: u64, count: u64) -> str {
+    let key = kiln.Key.of(address)
+    key.add(std.bytes.of_str("$from_ $count"))
+    "${me.folder}/${key.text()}"
+}
+
+/// Parts of a file, in their order. Those of a server that lie beside each other come with one question.
+fn Reach.parts(mut me: Reach, address: str, parts: [(u64, u64)]) -> Vec<Vec<u8>> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    if !is_far(address) {
+        let fd = std.sys.Fs.open(address, .Read) ?? fail Trouble { message: "there is no file $address" }
+        let all: Vec<Vec<u8>> = []
+        let bad = false
+        for (from_, count) in parts { let some = try std.sys.Fs.read_exact_at(fd, from_, count); if some is .Ok(bytes) { all.push(bytes.clone()) } else { bad = true } }
+        std.sys.Fs.close_quiet(move fd)
+        if bad { fail Trouble { message: "$address is shorter than it says" } }
+        return all
+    }
+    let missing: Vec<(u64, u64)> = [one for one in parts if !(std.sys.Fs.exists(me.path(address, one.0, one.1)) ?? false)]
+    missing.sort()
+    let at: u64 = 0
+    while at < missing.len() {
+        let last = at
+        while last + 1 < missing.len() && missing[last + 1].0 <= missing[last].0 + missing[last].1 + 65536 && missing[last + 1].0 + missing[last + 1].1 - missing[at].0 < 64000000 { last += 1 }
+        let first = missing[at].0
+        let bytes = me.download(address, .Some((first, missing[last].0 + missing[last].1 - first)))?
+        for (from_, count) in missing[at..last + 1] {
+            if from_ - first + count > bytes.len() { fail Trouble { message: "${host_of(address)} sent less than was asked for" } }
+            me.keep(me.path(address, from_, count), bytes[from_ - first..from_ - first + count])?
+        }
+        at = last + 1
+    }
+    let all: Vec<Vec<u8>> = []
+    for (from_, count) in parts { all.push(std.sys.Fs.read(me.path(address, from_, count)) ?? fail Trouble { message: "cannot read what came from ${host_of(address)}" }) }
+    all
+}
+
+fn Reach.keep(me: Reach, path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.make_dir_all(me.folder) ?? fail Trouble { message: "cannot make ${me.folder}" }
+    std.sys.Fs.write_atomic(path, bytes) ?? fail Trouble { message: "cannot write $path" }
+}
+
+/// A whole small file, such as a list. With `days` it comes again when it is older.
+fn Reach.whole(mut me: Reach, address: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    if !is_far(address) { return std.sys.Fs.read(address) ?? fail Trouble { message: "there is no file $address" } }
+    let path = me.path(address, 0, 0)
+    if (try std.sys.Fs.read(path)) is .Ok(bytes) { return bytes.clone() }
+    let bytes = me.download(address, .None)?
+    me.keep(path, bytes)?
+    bytes
+}
+
+/// One question to a server, only over https.
+fn Reach.download(mut me: Reach, address: str, part: Option<(u64, u64)>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    let host = host_of(address)
+    let left = me.most - std.num.min(me.came, me.most)
+    let wanted = if part is .Some(one) { one.1 } else { 0 }
+    if wanted > left { fail Trouble { message: "this needs more than ${me.most / 1000000} MB from servers: take a smaller place, or allow more with `most 1000`" } }
+    std.sys.Fs.make_dir_all(me.folder) ?? fail Trouble { message: "cannot make ${me.folder}" }
+    let to = "${me.folder}/coming"
+    let command = std.sys.command("curl")
+    for word in ["-q", "-sS", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", "--connect-timeout", "20", "--max-time", "600", "--retry", "2", "--retry-delay", "4", "--max-filesize", "$left", "--globoff", "--user-agent", client(), "--output", to.clone(), "--write-out", "%{response_code}"] { std.sys.arg(mut command, word) }
+    if part is .Some(one) { for word in ["--range", "${one.0}-${one.0 + one.1 - 1}"] { std.sys.arg(mut command, word) } }
+    for word in ["--url", address.clone()] { std.sys.arg(mut command, word) }
+    std.sys.timeout(mut command, 1830000000000)
+    let out = std.sys.Process.run_status(command) ?? fail Trouble { message: "curl does not start" }
+    let code = match out.status { .Code { code } => code.to_i32(), _ => -1 }
+    if code == 22 { fail Trouble { message: "$host answers with ${out.stdout.trim()} for $address" } }
+    if code == 63 { fail Trouble { message: "$address is larger than the ${left / 1000000} MB that are left: allow more with `most 1000`" } }
+    if code != 0 { fail Trouble { message: "no answer from $host: ${out.stderr.trim()}. If the network refuses it, bring the file yourself and name it in the recipe" } }
+    let bytes = std.sys.Fs.read(to) ?? fail Trouble { message: "$host sent nothing" }
+    let _ = try std.sys.Fs.remove(to)
+    if part is .Some(one) { if out.stdout.trim() != "206" && bytes.len() > one.1 { bytes = if bytes.len() >= one.0 + one.1 { bytes[one.0..one.0 + one.1].to_vec() } else { fail Trouble { message: "$host does not give parts of files" } } } }
+    me.came += bytes.len()
+    me.asked += 1
+    bytes
+}

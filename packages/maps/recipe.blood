@@ -1,0 +1,89 @@
+/// `place.toml`: which land a game wants, and from what.
+namespace maps
+
+@derive(bloodbit.Content, Eq, Copy) pub enum Kind {
+    /// Many small files, for `land.Tiles`.
+    Tiles
+    /// One file, for a small land with `land.Field`.
+    Field
+}
+
+/// Files of your own as a source: a GeoTIFF of an office for maps, for example.
+@derive(bloodbit.Content) pub struct Own {
+    pub files: Vec<str>
+    pub title: str
+    pub author: str = ""
+    pub licence: str
+    pub address: str = ""
+    pub notice: str = ""
+    /// The numbers of the file for each `land.Use`, for a source of uses: `["wood 10", "water 80"]`. Without it they are those of WorldCover.
+    pub means: Vec<str> = []
+}
+
+@derive(bloodbit.Content) pub struct Recipe {
+    pub name: str
+    /// The middle of the land: latitude and longitude in degrees.
+    pub at: Vec<f64>
+    /// How long one side of the land is, in kilometres. Tiles can make it somewhat longer.
+    @bloodbit.Content(low: "0.1", high: "1000") pub km: f64 = 20.0
+    /// Metres between two heights of the files.
+    @bloodbit.Content(low: "0.1", high: "1000") pub cell: f64 = 20.0
+    pub kind: Kind = Kind.Tiles
+    /// The folder for the files, beside this one.
+    pub to: str = "land"
+    /// Names of sources, the best one first: the next one fills what the one before does not know.
+    pub heights: Vec<str> = ["copernicus"]
+    pub uses: Vec<str> = ["worldcover"]
+    /// Whether runways become level, with the list of OurAirports.
+    pub airports: bool = true
+    pub source: bloodbit.Book<Own> = bloodbit.Book<Own> {}
+}
+
+/// Reads a recipe, with all its mistakes.
+pub fn read_recipe(file: str, bytes: [u8], mut faults: Vec<str>) -> Recipe {
+    let paper = papers.read_paper(file, bytes)
+    let me: Recipe = bloodbit.Content.read(mut paper, 0)
+    for one in paper.faults { faults.push(one.clone()) }
+    if faults.len() > 0 { return me }
+    if me.at.len() != 2 { faults.push("$file: `at` must be the latitude and the longitude, such as [46.48, 9.9]"); return me }
+    if std.f64.abs(me.at[0]) > 84.0 || std.f64.abs(me.at[1]) > 180.0 { faults.push("$file: `at` is ${me.at[0]}, ${me.at[1]}, but the latitude must be from -84 to 84 and the longitude from -180 to 180") }
+    for (list, known) in [(me.heights.clone(), "copernicus"), (me.uses.clone(), "worldcover")] {
+        for one in list { if one != known && me.source.get(one).is_none() { faults.push("$file: there is no source \"$one\": it is \"$known\", or a table [source.$one] of this file") } }
+    }
+    for i in 0..me.source.names.len() { if refused(me.source.all[i].licence) is .Some(why) { faults.push("$file: `source.${me.source.names[i]}`: $why") } }
+    me
+}
+
+/// How the tiles of a land lie: the level of the files, all levels, and the tiles of the highest one on each side of the middle.
+@derive(Copy, Eq, std.Show) pub struct Plan { pub level: u32, pub levels: u32, pub around: i64, pub fine: f64 }
+
+const FINEST: f64 = 1.3
+const HIGHEST: u32 = 6
+
+pub fn plan(km: f64, cell: f64) -> Plan {
+    let (level, fine) = (0u32, cell)
+    while fine > FINEST && level < HIGHEST { fine *= 0.5; level += 1 }
+    let half = km * 500.0
+    let top = HIGHEST
+    while top > level {
+        let wide = fine * 128.0 * (1u64 << top.to_u64()).to_f64()
+        let count = std.f64.ceil(half / wide - 0.02)
+        if count >= 1.0 && count * wide <= half * 1.12 { return Plan { level, levels: top + 1, around: count.to_i64(), fine } }
+        top -= 1
+    }
+    Plan { level, levels: level + 1, around: std.num.max(std.f64.ceil(half / (cell * 128.0) - 0.02).to_i64(), 1), fine }
+}
+
+/// The most heights along a side: more need too much memory at once.
+const MOST_ACROSS: u64 = 10240
+/// So many cells beyond the rim of the land are worked out too, for the rims of the tiles.
+const BEYOND: u64 = 8
+
+/// The heights that a recipe needs, with the middle of the land on one of them.
+pub fn Recipe.spread(me: Recipe) -> Spread fails { Trouble } {
+    let half = if me.kind == .Field { std.f64.ceil(me.km * 500.0 / me.cell - 0.02).to_u64() } else { let one = plan(me.km, me.cell); (one.around * 128 * (1i64 << (one.levels - 1 - one.level).to_i64())).to_u64() }
+    let across = half * 2 + 1 + BEYOND * 2
+    if across > MOST_ACROSS + 64 { fail Trouble { message: "${me.km} km with a height each ${me.cell} m are $across heights along a side, and $MOST_ACROSS are the most: take a larger `cell`" } }
+    let first = -(half + BEYOND).to_f64() * me.cell
+    Spread { left: first, top: first, across, along: across, cell: me.cell }
+}

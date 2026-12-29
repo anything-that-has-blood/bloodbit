@@ -1,0 +1,107 @@
+/// A land of a true place as files: `tools/bit maps` writes them, and a game reads them without knowing any map.
+namespace land
+
+/// What a file `chart.toml` says of its land: `let chart: land.Chart = app.content("examples/engadin/land/chart.toml")`.
+@derive(bloodbit.Content) pub struct Chart {
+    pub name: str = ""
+    /// The middle of the land on the Earth, in degrees.
+    pub lat: f64 = 0.0
+    pub lon: f64 = 0.0
+    /// Metres between two heights of the finest tiles that are drawn, and the level of the finest ones in the files.
+    @bloodbit.Content(low: "0.01", high: "1000") pub cell: f32 = 1.0
+    @bloodbit.Content(low: "1", high: "12") pub levels: u32 = 1
+    pub level: u32 = 0
+    pub low: f32 = 0.0
+    pub high: f32 = 1.0
+    /// So many tiles of the highest level lie on each side of the middle.
+    pub around: i64 = 1
+    /// Numbers along a side of `heights.r16`, for a small land in one piece. 0: the land comes in tiles.
+    pub across: u64 = 0
+}
+
+pub fn Chart.form(me: Chart) -> Form { Form { cell: me.cell, levels: me.levels, low: me.low, high: me.high, first: .Some((-me.around, -me.around)), last: .Some((me.around, me.around)) } }
+
+/// Where on the Earth a place of the game is: x goes to the east, z to the south.
+pub fn Chart.earth(me: Chart, at: geo.Place) -> Earth { me.frame().earth(at.x, -at.z) }
+/// Where a place of the Earth is in the game, at height 0.
+pub fn Chart.place(me: Chart, at: Earth) -> geo.Place { let (x, y) = me.frame().xy(at); geo.place(x, 0.0, -y) }
+pub fn Chart.frame(me: Chart) -> Frame { Frame.around(Earth { lat: me.lat, lon: me.lon }) }
+
+/// What covers the ground of a true land.
+@derive(Copy, Eq, std.Show) pub enum Use { Unknown, Wood, Shrub, Grass, Field, Town, Bare, Snow, Water, Marsh, Moss }
+
+pub const USES: [Use; 11] = [.Unknown, .Wood, .Shrub, .Grass, .Field, .Town, .Bare, .Snow, .Water, .Marsh, .Moss]
+
+fn Use.index(me: Use) -> u64 { for i in 0..USES.len() { if USES[i] == me { return i } }; 0 }
+
+/// The ground of a true land, from the files that `tools/bit maps` made: heights, and what covers them. A game puts it into a `Ground` of its own, and adds small bumps, paints and plants there.
+pub struct Terrain {
+    pub sheets: Sheets
+    uses: Vec<u8> = []
+}
+
+/// `level` is that of the `Chart`.
+pub fn Terrain.new(folder: str, level: u32) -> Terrain { Terrain { sheets: Sheets { folder: folder.clone(), level } } }
+
+impl Ground for Terrain {
+    fn files(me: Terrain, form: Form, tile: Tile) -> Vec<str> {
+        let one = tile.above(std.num.max(me.sheets.level, tile.level))
+        [sheet_name(me.sheets.folder, one), use_name(me.sheets.folder, one)]
+    }
+
+    fn read(mut me: Terrain, form: Form, tile: Tile, move files: Vec<Vec<u8>>) {
+        me.uses = if files.len() > 1 && files[1].len() == USE_BYTES { files[1].clone() } else { [] }
+        Ground.read<Sheets>(mut me.sheets, form, tile, move files)
+    }
+
+    fn height(me: Terrain, x: f64, z: f64) -> f32 { Ground.height<Sheets>(me.sheets, x, z) }
+}
+
+fn use_name(folder: str, tile: Tile) -> str { "$folder/${tile.level}.${tile.x}.${tile.z}.use" }
+/// Two places in a byte.
+const USE_BYTES: u64 = (WIDE * WIDE + 1) / 2
+
+fn Terrain.use_at(me: Terrain, column: i64, row: i64) -> Use {
+    if me.uses.is_empty() { return .Unknown }
+    let at = inside(row) * WIDE + inside(column)
+    let number = (if at % 2 == 0 { me.uses[at / 2] & 15 } else { me.uses[at / 2] >> 4 }).to_u64()
+    if number < USES.len() { USES[number] } else { .Unknown }
+}
+
+/// How much of the ground each use has round a place, soft from cell to cell: `terrain.shares(x, z)[1]` is that of the woods, in the order of `USES`.
+pub fn Terrain.shares(me: Terrain, x: f64, z: f64) -> [f32; 11] {
+    let step = me.sheets.form.step(me.sheets.tile.level)
+    let (left, u) = cell_at(x / step)
+    let (back, v) = cell_at(z / step)
+    let (column, row) = (left - me.sheets.tile.x * TILE.to_i64() + RIM.to_i64(), back - me.sheets.tile.z * TILE.to_i64() + RIM.to_i64())
+    let made = [0.0f32; 11]
+    for (over, down, share) in [(0i64, 0i64, (1.0 - u) * (1.0 - v)), (1, 0, u * (1.0 - v)), (0, 1, (1.0 - u) * v), (1, 1, u * v)] { made[me.use_at(column + over, row + down).index()] += share }
+    made
+}
+
+/// What covers a place, sharply from cell to cell.
+pub fn Terrain.use_of(me: Terrain, x: f64, z: f64) -> Use {
+    let step = me.sheets.form.step(me.sheets.tile.level)
+    me.use_at(std.f64.round(x / step).to_i64() - me.sheets.tile.x * TILE.to_i64() + RIM.to_i64(), std.f64.round(z / step).to_i64() - me.sheets.tile.z * TILE.to_i64() + RIM.to_i64())
+}
+
+/// Makes the files of the uses for `Terrain`, beside those of `cut`. `ask` tells the use at a place of a level.
+pub fn cut_uses(form: Form, level: u32, folder: str, ask: |f64, f64, u32| -> Use) -> Vec<(str, Vec<u8>)> requires level < form.levels {
+    let files: Vec<(str, Vec<u8>)> = []
+    let first = form.first ?? return files
+    let last = form.last ?? return files
+    for one in level..form.levels {
+        let count = 1i64 << (form.levels - 1 - one).to_i64()
+        for z in first.1 * count..last.1 * count { for x in first.0 * count..last.0 * count {
+            let tile = Tile { level: one, x, z }
+            let bytes = Vec.filled(USE_BYTES, 0u8)
+            for row in 0..WIDE { for column in 0..WIDE {
+                let at = row * WIDE + column
+                let number = ask(place_in(form, tile, tile.x, column), place_in(form, tile, tile.z, row), one).index().to_u8()
+                bytes[at / 2] = bytes[at / 2] | (if at % 2 == 0 { number } else { number << 4 })
+            } }
+            files.push((use_name(folder, tile), move bytes))
+        } }
+    }
+    files
+}

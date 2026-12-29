@@ -1,0 +1,238 @@
+namespace maps
+
+/// How a test writes its GeoTIFF.
+@derive(Copy) struct Form { big: bool = false, bits: u64 = 32, form: u64 = 3, packing: u64 = 1, guess: u64 = 1, block: u64 = 0, epsg: u64 = 4326, samples: u64 = 1 }
+
+fn put(mut to: Vec<u8>, number: u64, count: u64, big: bool) { for i in 0..count { to.push((number >> (if big { count - 1 - i } else { i }) * 8 & 255).to_u8()) } }
+
+/// LZW as other programs write it into a TIFF.
+fn packed_lzw(bytes: [u8]) -> Vec<u8> {
+    let made: Vec<u8> = []
+    let (held, have, bits): (u64, u64, u64) = (0, 0, 9)
+    let words: Vec<Vec<u8>> = []
+    let codes: Vec<u64> = [256]
+    let sizes: Vec<u64> = [9]
+    let now: Vec<u8> = []
+    for one in bytes {
+        let more = now.clone()
+        more.push(one)
+        if more.len() == 1 || words.contains(more) { now = move more; continue }
+        codes.push(if now.len() == 1 { now[0].to_u64() } else { (words.find_index({ word => word == now }) ?? 0) + 258 })
+        sizes.push(bits)
+        words.push(move more)
+        let next = words.len() + 258
+        bits = if next >= 2048 { 12 } else if next >= 1024 { 11 } else if next >= 512 { 10 } else { 9 }
+        if words.len() == 3837 { codes.push(256); sizes.push(12); words.clear(); bits = 9 }
+        now = [one]
+    }
+    codes.push(if now.len() == 1 { now[0].to_u64() } else { (words.find_index({ word => word == now }) ?? 0) + 258 })
+    sizes.push(bits)
+    codes.push(257)
+    sizes.push(if words.len() + 259 >= 2048 { 12 } else if words.len() + 259 >= 1024 { 11 } else if words.len() + 259 >= 512 { 10 } else { 9 })
+    for i in 0..codes.len() {
+        held = held << sizes[i] | codes[i]
+        have += sizes[i]
+        while have >= 8 { made.push((held >> (have - 8) & 255).to_u8()); have -= 8 }
+        held = held & ((1u64 << have) - 1)
+    }
+    if have > 0 { made.push((held << (8 - have) & 255).to_u8()) }
+    made
+}
+
+fn many(numbers: [u64], count: u64, big: bool) -> Vec<u8> { let to: Vec<u8> = []; for one in numbers { put(mut to, one, count, big) }; to }
+fn points(numbers: [f64], big: bool) -> Vec<u8> { let to: Vec<u8> = []; for one in numbers { put(mut to, std.f64.to_bits(one), 8, big) }; to }
+
+/// A GeoTIFF with the numbers of a rule. The middle of its first number lies at `left`, `top`.
+fn tiff_with(form: Form, across: u64, along: u64, left: f64, top: f64, step: f64, rule: |u64, u64, u64| -> f64) -> Vec<u8> {
+    let (wide, high) = if form.block > 0 { (form.block, form.block) } else { (across, 7u64) }
+    let each = form.bits / 8
+    let blocks: Vec<Vec<u8>> = []
+    for y in 0..(along + high - 1) / high { for x in 0..(across + wide - 1) / wide {
+        let bytes: Vec<u8> = []
+        for row in y * high..if form.block > 0 { y * high + high } else { std.num.min(y * high + high, along) } {
+            let line: Vec<u64> = []
+            for column in x * wide..x * wide + wide { for k in 0..form.samples {
+                let value = rule(std.num.min(column, across - 1), std.num.min(row, along - 1), k)
+                line.push(if form.form == 3 { std.f32.to_bits(value.to_f32()).to_u64() } else { (value + if value < 0.0 { (1u64 << form.bits).to_f64() } else { 0.0 }).to_u64() })
+            } }
+            if form.guess == 2 { for i in 0..line.len() - form.samples { let at = line.len() - 1 - i; line[at] = line[at].wrapping_sub(line[at - form.samples]) & ((1u64 << form.bits) - 1) } }
+            if form.guess == 3 {
+                let split: Vec<u8> = []
+                for k in 0..each { for one in line { split.push((one >> (each - 1 - k) * 8 & 255).to_u8()) } }
+                for i in 0..split.len() - form.samples { let at = split.len() - 1 - i; split[at] = split[at].wrapping_sub(split[at - form.samples]) }
+                bytes.push_bytes(split)
+            } else { for one in line { put(mut bytes, one, each, form.big) } }
+        }
+        blocks.push(match form.packing { 5 => packed_lzw(bytes), 8 => std.compress.deflate.deflate_zlib(bytes), 50000 => std.compress.zstd.compress(bytes), _ => bytes })
+    } }
+    let made: Vec<u8> = if form.big { ['M', 'M', 0, 42] } else { ['I', 'I', 42, 0] }
+    let extra: Vec<u8> = []
+    let entries: Vec<(u64, u64, Vec<u8>)> = []
+    let count = 14u64
+    let start = 8 + 2 + count * 12 + 4
+    let far = start
+    let offsets: Vec<u64> = []
+    for one in blocks { offsets.push(far); far += one.len() }
+    entries.push((256, 4, many([across], 4, form.big)))
+    entries.push((257, 4, many([along], 4, form.big)))
+    entries.push((258, 3, many([form.bits], 2, form.big)))
+    entries.push((259, 3, many([form.packing], 2, form.big)))
+    entries.push((277, 3, many([form.samples], 2, form.big)))
+    entries.push((317, 3, many([form.guess], 2, form.big)))
+    entries.push((339, 3, many([form.form], 2, form.big)))
+    entries.push((if form.block > 0 { 322 } else { 278 }, 4, many([if form.block > 0 { wide } else { high }], 4, form.big)))
+    entries.push((323, 4, many([high], 4, form.big)))
+    entries.push((if form.block > 0 { 324 } else { 273 }, 4, many(offsets, 4, form.big)))
+    entries.push((if form.block > 0 { 325 } else { 279 }, 4, many([one.len() for one in blocks], 4, form.big)))
+    entries.push((33550, 12, points([step, step, 0.0], form.big)))
+    entries.push((33922, 12, points([0.0, 0.0, 0.0, left, top, 0.0], form.big)))
+    let model: u64 = if form.epsg == 4326 { 2 } else { 1 }
+    entries.push((34735, 3, many([1, 1, 0, 3, 1024, 0, 1, model, 1025, 0, 1, 2, if model == 2 { 2048 } else { 3072 }, 0, 1, form.epsg], 2, form.big)))
+    put(mut made, 8, 4, form.big)
+    put(mut made, count, 2, form.big)
+    for (tag, kind, bytes) in entries {
+        put(mut made, tag, 2, form.big)
+        put(mut made, kind, 2, form.big)
+        put(mut made, bytes.len() / size_of(kind), 4, form.big)
+        if bytes.len() <= 4 { made.push_bytes(bytes); for _ in bytes.len()..4 { made.push(0) } } else { put(mut made, far + extra.len(), 4, form.big); extra.push_bytes(bytes) }
+    }
+    put(mut made, 0, 4, form.big)
+    for one in blocks { made.push_bytes(one) }
+    made.push_bytes(extra)
+    made
+}
+
+fn hill(x: u64, y: u64) -> f64 { 1500.0 + x.to_f64() * 3.0 - y.to_f64() * 2.0 + (x * y % 7).to_f64() }
+
+fn sample(form: Form, x: u64, y: u64, k: u64) -> f64 { if form.bits == 8 { ((x * 3 + y) % 200).to_f64() } else { (if form.form == 2 { -3000.0 } else { 0.0 }) + hill(x, y) + k.to_f64() * 100.0 } }
+
+test "a GeoTIFF gives its numbers back, in each packing" {
+    let forms = [
+        Form {}, Form { big: true }, Form { packing: 8, guess: 3, block: 16 }, Form { packing: 5, guess: 2, bits: 16, form: 2 }, Form { packing: 50000, block: 32, bits: 16, form: 1, big: true, guess: 2 }
+        Form { packing: 5, bits: 8, form: 1, block: 16 }, Form { packing: 8, guess: 3, block: 16, big: true, samples: 3 }, Form { packing: 5, guess: 3 }
+    ]
+    for form in forms {
+        let bytes = tiff_with(form, 45, 38, 9.5, 46.5, 0.001, { x, y, k => sample(form, x, y, k) })
+        let file = Pieces { all: [(0, bytes.clone())] }
+        let all = read_tiff(file)?
+        assert all.len() == 1
+        let one = all[0].clone()
+        assert one.across == 45 && one.along == 38 && one.samples == form.samples && one.left == 9.5 && one.top == 46.5 && one.down == -0.001 && one.frame == land.Frame.Degrees
+        let window = Window { frame: one.frame, left: one.left, top: one.top, right: one.right, down: one.down, column: 0, row: 0, across: 45, along: 38, samples: one.samples, numbers: Vec.filled(45 * 38 * one.samples, std.f32.NAN) }
+        for number in one.blocks(0, 0, 45, 38) { window.put(one, number, one.block_numbers(number, bytes[one.offsets[number]..one.offsets[number] + one.counts[number]])?, 0, 0) }
+        for y in 0..38u64 { for x in 0..45u64 { for k in 0..form.samples { assert window.number(x.to_i64(), y.to_i64(), k) == sample(form, x, y, k).to_f32() } } }
+    }
+}
+
+test "a file that is no map says so, and one that is cut off asks for more" {
+    let odd = tiff_with(Form { epsg: 2056 }, 8, 8, 0.0, 0.0, 1.0, { _, _, _ => 1.0 })
+    let told = try { let _ = read_tiff(Pieces { all: [(0, odd.clone())] })?; "" } catch { Trouble { message } => message, More { .. } => "more" }
+    assert told.contains("EPSG 2056")
+    let words = try { let _ = read_tiff(Pieces { all: [(0, std.bytes.of_str("this is only some text, no picture"))] })?; "" } catch { Trouble { message } => message, More { .. } => "more" }
+    assert words == "this is no TIFF"
+    let short = try { let _ = read_tiff(Pieces { all: [(0, odd[0..60].to_vec())] })?; "" } catch { Trouble { message } => message, More { .. } => "more" }
+    assert short == "more"
+}
+
+fn even(middle: (f64, f64), x: f64, y: f64) -> f64 { 1000.0 + (x - middle.0) * 0.1 - (y - middle.1) * 0.05 }
+
+/// A folder with a recipe and two maps of heights beside each other in UTM, one of uses in degrees, and none from a server.
+fn trial_folder(folder: str, extra: str = "") -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let zone = land.Frame.utm(32, false)
+    let middle = zone.xy(land.Earth { lat: 46.5, lon: 9.5 })
+    let left = middle.0 - 3000.0
+    let top = middle.1 + 3000.0
+    std.sys.Fs.write("$folder/west.tif", tiff_with(Form { epsg: 32632, packing: 8, guess: 3, block: 64 }, 200, 300, left, top, 20.0, { x, y, _ => if x > 90 && x < 96 && y > 150 && y < 155 { -9999.0 } else if x == 120 && y == 140 { 5000.0 } else { even(middle, left + x.to_f64() * 20.0, top - y.to_f64() * 20.0) } }))?
+    std.sys.Fs.write("$folder/all.tif", tiff_with(Form { epsg: 32632, packing: 5 }, 75, 75, left, top, 80.0, { x, y, _ => even(middle, left + x.to_f64() * 80.0, top - y.to_f64() * 80.0) + 12.0 }))?
+    std.sys.Fs.write("$folder/uses.tif", tiff_with(Form { bits: 8, form: 1, packing: 5, block: 64 }, 400, 300, 9.45, 46.53, 0.00025, { x, y, _ => if x > 80 && x < 140 && y > 100 && y < 140 { 80.0 } else if y < 150 { 10.0 } else { 30.0 } }))?
+    let path = "$folder/place.toml"
+    std.sys.Fs.write(path, std.bytes.of_str("name = \"Trial\"\nat = [46.5, 9.5]\nkm = 5\ncell = 20\nairports = false\nheights = [\"west\", \"all\"]\nuses = [\"covers\"]\n$extra[source.west]\nfiles = [\"$folder/west.tif\"]\ntitle = \"West\"\nlicence = \"CC-BY-4.0\"\n[source.all]\nfiles = [\"$folder/all.tif\"]\ntitle = \"All\"\nlicence = \"CC0\"\n[source.covers]\nfiles = [\"$folder/uses.tif\"]\ntitle = \"Covers\"\nlicence = \"own\"\n"))?
+    path
+}
+
+test "a land from files: heights in their places, seams and needles gone, and a second call changes nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.testing.TempDir.new()?
+        defer try temp.close()
+        let folder = temp.path()
+        let path = trial_folder(folder)?
+        let faults: Vec<str> = []
+        let recipe = read_recipe(path, std.sys.Fs.read(path)?, mut faults)
+        assert faults == []
+        let store = kiln.Store.at("${folder}/store")
+        let reach = Reach { folder: "${folder}/came" }
+        let work = make(recipe, mut reach, store)?
+        assert reach.asked == 0
+        assert work.mended.any({ one => one.contains("come from all") }) && work.mended.any({ one => one.contains("needles") })
+        let right: u64 = 0
+        for (x, z) in [(-1000.0f64, 400.0f64), (300.0, 1200.0), (-2000.0, 2300.0)] {
+            let off = land.Frame.utm(32, false).xy(work.frame.earth(x, -z))
+            let middle = land.Frame.utm(32, false).xy(land.Earth { lat: 46.5, lon: 9.5 })
+            let goal = 1000.0 + (off.0 - middle.0) * 0.1 - (off.1 - middle.1) * 0.05
+            if std.f64.abs(work.spread.number(work.heights, x, z).to_f64() - goal) < 0.05 { right += 1 }
+        }
+        assert right == 3
+        let last = work.spread.number(work.heights, 960.0, 0.0)
+        for i in 1..120u64 { let next = work.spread.number(work.heights, 960.0 + i.to_f64() * 5.0, 0.0); assert std.f32.abs(next - last) < 1.6; last = next }
+        let files = work.files()
+        let first = write("${folder}/land", files)?
+        assert first.made == files.len() && first.kept == 0
+        let again = make(recipe, mut reach, store)?
+        let second = write("${folder}/land", again.files())?
+        assert second.made == 0 && second.kept == files.len() && second.gone == 0
+        let _ = std.sys.Fs.write("${folder}/land/4.9.9.r16", [1])?
+        assert write("${folder}/land", files)?.gone == 1
+        assert std.sys.Fs.exists("${folder}/land/west.source.txt")?
+        let picture = image.decode(work.picture()?, image.Caps {})?
+        assert picture.w == work.spread.across.to_u32() && picture.h == picture.w
+    }
+}
+
+test "a licence that does not allow a game is refused" {
+    assert refused("CC-BY-4.0") is .None && refused("ODbL-1.0") is .None && refused("own") is .None && refused("CC BY-SA 4.0") is .None
+    assert refused("CC-BY-NC-4.0").is_some() && refused("CC-BY-ND-4.0").is_some() && refused("only for schools").is_some() && refused("").is_some()
+    let faults: Vec<str> = []
+    let _ = read_recipe("place.toml", std.bytes.of_str("name = \"A\"\nat = [46.5, 9.5]\nheights = [\"hills\"]\n[source.hills]\nfiles = [\"a.tif\"]\ntitle = \"Hills\"\nlicence = \"CC-BY-NC-4.0\"\n"), mut faults)
+    assert faults.len() == 1 && faults[0].contains("does not allow a game that earns money")
+}
+
+test "holes become soft ground, and a lake becomes level while its river goes down" {
+    let (across, along): (u64, u64) = (40, 40)
+    let numbers: Vec<f32> = [(i % 40).to_f32() for i in 0..across * along]
+    for y in 10..20u64 { for x in 10..20u64 { numbers[y * 40 + x] = std.f32.NAN } }
+    fill(mut numbers, across, along)
+    for y in 10..20u64 { for x in 10..20u64 { assert std.f32.abs(numbers[y * 40 + x] - x.to_f32()) < 1.5 } }
+    let water: Vec<bool> = Vec.filled(across * along, false)
+    let ground: Vec<f32> = Vec.filled(across * along, 60.0f32)
+    for y in 5..15u64 { for x in 5..15u64 { water[y * 40 + x] = true; ground[y * 40 + x] = 50.0 + (x % 3).to_f32() * 0.4 } }
+    for x in 15..40u64 { water[10 * 40 + x] = true; ground[10 * 40 + x] = 50.0 - (x - 14).to_f32() }
+    ground[4 * 40 + 8] = 47.0
+    let found = lakes(mut ground, water, across, along)
+    assert found.len() == 1 && std.f32.abs(found[0].level - 50.4) < 0.01
+    for y in 5..15u64 { for x in 5..15u64 { assert ground[y * 40 + x] == found[0].level } }
+    assert ground[10 * 40 + 30] == 34.0 && ground[4 * 40 + 8] > found[0].level
+}
+
+test "a runway from the list becomes a plane" {
+    let frame = land.Frame.around(land.Earth { lat: 46.53, lon: 9.88 })
+    let spread = Spread { left: -2000.0, top: -2000.0, across: 201, along: 201, cell: 20.0 }
+    let list = "\"id\",\"airport_ref\"\n1,2,\"LSZS\",5905,130,\"ASP\",1,0,\"03\",46.527025,9.878102,5600,29,,\"21\",46.541489,9.889842,5574,209,360\n1,3,\"FAR\",5905,130,\"ASP\",1,0,\"03\",47.527025,9.878102,5600,29,,\"21\",47.541489,9.889842,5574,209,360\n"
+    let strips = runways(list, frame, spread)
+    assert strips.len() == 1 && strips[0].name == "LSZS 03"
+    let strip = strips[0].clone()
+    let (over, down) = (strip.to.0 - strip.from_.0, strip.to.1 - strip.from_.1)
+    assert std.f64.abs(std.f64.sqrt(over * over + down * down) - 1842.0) < 3.0 && down < 0.0
+    let numbers: Vec<f32> = [1700.0 + (i % 201).to_f32() * 0.02 + (i * 7 % 5).to_f32() for i in 0..201 * 201]
+    let changed = strip.level(mut numbers, spread)
+    assert changed > 1.0 && changed < 6.0
+    let last = spread.number(numbers, strip.from_.0, strip.from_.1)
+    for i in 1..=100u32 { let part = i.to_f64() / 100.0; let next = spread.number(numbers, strip.from_.0 + over * part, strip.from_.1 + down * part); assert std.f32.abs(next - last) < 0.05; last = next }
+    assert fields("a,\"b, \"\"c\"\"\",,d") == ["a", "b, \"c\"", "", "d"]
+}
+
+test "the plan of the tiles fits the size" {
+    assert plan(20.0, 20.0) == Plan { level: 4, levels: 7, around: 1, fine: 1.25 }
+    assert plan(100.0, 20.0).around == 5 && plan(5.0, 20.0) == Plan { level: 4, levels: 5, around: 1, fine: 1.25 }
+    assert plan(50.0, 1.0).level == 0
+    for km in [3.0f64, 8.0, 31.0, 77.0, 180.0] { let one = plan(km, 20.0); assert one.around.to_f64() * 2.0 * one.fine * 128.0 * (1u64 << (one.levels - 1).to_u64()).to_f64() >= km * 970.0 }
+}
