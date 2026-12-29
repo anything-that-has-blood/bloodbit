@@ -1,0 +1,215 @@
+/// A pilgrim goes four kilometres through a country with walls, a river and a ferry, among 300 travellers and 24 carts. Click: go there. B breaks the bridge or mends it, M looks from above, F goes fast.
+/// Shows: Ways through a large land. Only the tiles near the pilgrim are in memory and exact. A coarse map of all of them knows the long way, and a bridge that falls changes one tile.
+namespace pilgrim
+
+const TRAVELLERS: u64 = 300
+const WAGONS: u64 = 24
+/// From the pilgrim to the eye.
+const BEHIND: geo.Vec3 = geo.Vec3 { x: -21.0, y: 11.0, z: 9.0 }
+
+struct Traveller { kind: u64, who: u64, at: geo.Place, pace: f32, colour: u32, turn: f32 = 0.0, trips: u32 = 0 }
+
+struct Pilgrim {
+    tiles: land.Tiles<pilgrim_country.Country>
+    trails: trails.Trails<pilgrim_country.Country>
+    country: pilgrim_country.Country = pilgrim_country.Country {}
+    at: geo.Place
+    goal: geo.Place
+    turn: f32 = -1.57
+    going: bool = false
+    others: Vec<Traveller>
+    people: bloodbit.Pile
+    wagons: bloodbit.Pile
+    figure: bloodbit.Node
+    flag: bloodbit.Node
+    boat: bloodbit.Node
+    deck: bloodbit.Node
+    sun: bloodbit.Node
+    words: bloodbit.Control
+    high: bool = false
+    fast: bool = false
+    eye: geo.Place
+}
+
+/// Somewhere on or near the road.
+fn anywhere(who: u64, trip: u32) -> geo.Place {
+    let x = 40.0 + pilgrim_country.chance(who.to_i64(), trip.to_i64(), 61).to_f64() * (pilgrim_country.LONG - 80.0)
+    pilgrim_country.spot(x, pilgrim_country.road(x) + (pilgrim_country.chance(who.to_i64(), trip.to_i64(), 62) * 3.0 - 1.5).to_f64())
+}
+
+fn walker() -> stage.Mesh {
+    let mesh = stage.capsule(0.24, 1.3, 10, 3)
+    mesh.join(stage.ball(0.17, 0.34, 10, 6), geo.placed(geo.vec3(0.0, 0.85, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    mesh
+}
+
+fn wagon() -> stage.Mesh {
+    let mesh = stage.box(geo.vec3(1.5, 0.5, 2.6))
+    mesh.join(stage.box(geo.vec3(1.3, 1.1, 1.7)), geo.placed(geo.vec3(0.0, 0.7, 0.3), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    for x in [-0.85f32, 0.85] { for z in [-0.8f32, 0.8] { mesh.join(stage.Cylinder { top: 0.45, bottom: 0.45, height: 0.14, around: 12 }.mesh(), geo.placed(geo.vec3(x, -0.25, z), geo.Quat.turned(geo.Vec3.BACK, 1.5708), geo.Vec3.ONE)) } }
+    mesh
+}
+
+fn tree() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    mesh.join(stage.Cylinder { top: 0.03, bottom: 0.045, height: 0.5, around: 6 }.mesh(), geo.placed(geo.vec3(0.0, 0.22, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    for (x, y, z, wide) in [(0.0f32, 0.68f32, 0.0f32, 0.3f32), (0.17, 0.55, 0.08, 0.2), (-0.13, 0.57, -0.12, 0.22)] { mesh.join(stage.ball(wide, wide * 1.8, 8, 5), geo.placed(geo.vec3(x, y, z), geo.Quat.IDENTITY, geo.Vec3.ONE)) }
+    mesh
+}
+
+fn gable() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let (a, b, c, d) = (geo.vec3(-0.5, 0.0, 0.5), geo.vec3(0.5, 0.0, 0.5), geo.vec3(0.5, 0.0, -0.5), geo.vec3(-0.5, 0.0, -0.5))
+    let (left, right) = (geo.vec3(-0.5, 1.0, 0.0), geo.vec3(0.5, 1.0, 0.0))
+    mesh.quad(a, left, right, b)
+    mesh.quad(c, right, left, d)
+    mesh.facet(b, right, c)
+    mesh.facet(d, left, a)
+    mesh
+}
+
+/// Walls, houses and their roofs, that stand for ever.
+fn build(mut app: bloodbit.App) {
+    let whole = pilgrim_country.Part { x: 0.0, z: 0.0, to_x: pilgrim_country.LONG, to_z: 1024.0 }
+    let block = app.scene.geometry(stage.box(geo.Vec3.ONE))
+    let stones = bloodbit.pile(app.scene.stamp_of(block, app.scene.material(colour: 0xffffff, roughness: 0.95)))
+    for one in pilgrim_country.walls(whole) { stones.put(at: one.at, size: one.size, colour: 0x8d8a80) }
+    let roof = bloodbit.pile(app.scene.stamp(gable(), roughness: 0.9))
+    for one in pilgrim_country.houses(whole) {
+        stones.put(at: one.at, size: one.size, colour: 0xd9cba9)
+        roof.put(at: one.at.add(geo.vec3(0.0, one.size.y * 0.5, 0.0)), size: geo.vec3(one.size.x + 0.8, 2.4, one.size.z + 0.8), colour: 0x9c4f37)
+    }
+    app.pile(mut stones)
+    app.pile(mut roof)
+}
+
+impl bloodbit.Game for Pilgrim {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Pilgrim" } }
+    fn job(box: u64) { let _ = land.work_on<pilgrim_country.Country>(box) || trails.work_on<pilgrim_country.Country>(box) }
+    fn parts(mut me: Pilgrim, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tiles, mut app); call.part(mut me.trails, mut app) }
+
+    fn start(mut app: bloodbit.App) -> Pilgrim {
+        app.scene.camera(angle: 50.0, near: 0.3, far: 5000.0)
+        app.scene.sky = .Some(.{ top: 0x4a86c5, horizon: 0xd3e0e6, energy: 0.65 })
+        app.scene.fog = .Some(.{ colour: 0xc4d4dd, density: 0.0005 })
+        app.action("bridge", "Break or mend the bridge", keys: [.B])
+        app.action("map", "Look from above", keys: [.M])
+        app.action("fast", "Go fast", keys: [.F])
+        let paints = [land.Paint { colour: 0x7d9a4c, roughness: 0.95 }, land.Paint { colour: 0xcfae5a, roughness: 0.95 }, land.Paint { colour: 0xb59b74, roughness: 0.95 }, land.Paint { colour: 0xc9bb93, roughness: 0.95 }]
+        let begin = pilgrim_country.start()
+        build(mut app)
+        app.scene.plane(400.0, 1024.0, at: geo.place(2200.0, pilgrim_country.WATER, 512.0), colour: 0x3b6f86, roughness: 0.1)
+        let others = [Traveller { kind: if i < TRAVELLERS { pilgrim_country.PEOPLE } else { pilgrim_country.CARTS }, who: i + 1, at: anywhere(i, 0), pace: 1.6 + pilgrim_country.chance(i.to_i64(), 1, 63) * 1.4, colour: bloodbit.hsv(pilgrim_country.chance(i.to_i64(), 2, 63), 0.45, 0.8) } for i in 0..TRAVELLERS + WAGONS]
+        Pilgrim {
+            tiles: land.Tiles.new(mut app, pilgrim_country.Country {}, pilgrim_country.FORM, paints, [land.Flora { geometry: app.scene.geometry(tree()), level: pilgrim_country.TREES, sway: 0.004 }], begin)
+            trails: trails.Trails.new(mut app, pilgrim_country.Country {}, pilgrim_country.kinds(), pilgrim_country.FOLDER, begin)
+            at: begin, goal: pilgrim_country.finish(), others
+            people: bloodbit.pile(app.scene.stamp(walker(), roughness: 0.8)), wagons: bloodbit.pile(app.scene.stamp(wagon(), roughness: 0.8))
+            figure: app.scene.mesh(app.scene.geometry(walker()), colour: 0xe8442e, roughness: 0.7)
+            flag: app.scene.cone(1.2, 3.4, at: pilgrim_country.finish(), turn: .{ x: bloodbit.PI }, colour: 0xffb02e, emission: 0xff8a00, emission_energy: 0.6)
+            boat: app.scene.box(3.0, 0.7, 6.0, colour: 0x7a5636), deck: app.scene.box(pilgrim_country.deck().size.x, pilgrim_country.deck().size.y, pilgrim_country.deck().size.z, at: pilgrim_country.deck().at, colour: 0x8a6a45)
+            sun: app.scene.sun(at: .{ x: -5.0, y: 6.0, z: 4.0 }, energy: 1.5, reach: 160.0)
+            words: app.menu.label(app.menu.panel(.TopLeft), ""), eye: begin.add(BEHIND)
+        }
+    }
+
+    fn turn(mut me: Pilgrim, mut app: bloodbit.App) {
+        if !me.going { me.going = true; me.trails.send(pilgrim_country.PEOPLE, 0, me.at, me.goal, 1) }
+        me.trails.carry(pilgrim_country.PEOPLE, [me.at])
+        me.trails.carry(pilgrim_country.CARTS, [me.at])
+        if app.input.did("bridge") { me.turn_bridge(mut app) }
+        if app.input.did("map") { me.high = !me.high; app.scene.fog = .Some(.{ colour: 0xc4d4dd, density: if me.high { 0.0001 } else { 0.0005 } }) }
+        if app.input.did("fast") { me.fast = !me.fast }
+        if app.input.clicked(.Left) { if app.pick() is .Some(hit) { me.go(mut app, hit.at) } }
+        me.walk(app.seconds)
+        me.wander(app.seconds)
+        me.show(mut app)
+        me.draw_ways(mut app)
+    }
+
+    fn promises(me: Pilgrim, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.holds("at most six tiles are in memory", me.trails.walkers[pilgrim_country.PEOPLE].atlas.count() <= 6)
+        told.holds("the pilgrim is on the ground, on the bridge or on the ferry", std.f64.abs(me.at.y - pilgrim_country.height(me.at.x, me.at.z).to_f64()) < 1.2 || std.f64.abs(me.at.x - pilgrim_country.river(me.at.z)) < 26.0)
+    }
+}
+
+fn Pilgrim.go(mut me: Pilgrim, mut app: bloodbit.App, to: geo.Place) {
+    me.goal = to
+    app.scene.move_to(me.flag, to.add(geo.vec3(0.0, 4.0, 0.0)))
+    me.trails.send(pilgrim_country.PEOPLE, 0, me.at, to, 1)
+}
+
+/// Only the tile with the bridge is made again, on another thread.
+fn Pilgrim.turn_bridge(mut me: Pilgrim, mut app: bloodbit.App) {
+    me.country.bridge = !me.country.bridge
+    me.trails.floor = me.country
+    let one = pilgrim_country.deck()
+    me.trails.changed(geo.Room { at: one.at.back(one.size.scale(0.5)), size: one.size })
+    app.scene.show(me.deck, me.country.bridge)
+}
+
+fn Pilgrim.walk(mut me: Pilgrim, seconds: f32) {
+    let before = me.at
+    me.at = me.trails.step(pilgrim_country.PEOPLE, 0, before, seconds * (if me.fast { 40.0 } else { 6.0 }))
+    let way = me.at.sub(before).flat()
+    if way.length() > 0.001 { me.turn = std.f32.atan2(-way.x, -way.y) }
+}
+
+/// All others go from one place to the next. Each second one has a coin for the ferry.
+fn Pilgrim.wander(mut me: Pilgrim, seconds: f32) {
+    me.people.clear()
+    me.wagons.clear()
+    for one in mut me.others {
+        let state = me.trails.state(one.kind, one.who) ?? ways.Going.Arrived
+        if state is .Arrived | .NoWay { one.trips += 1; me.trails.send(one.kind, one.who, one.at, anywhere(one.who, one.trips), (one.who % 2).to_u32()) }
+        let before = one.at
+        one.at = me.trails.step(one.kind, one.who, before, one.pace * seconds)
+        let way = one.at.sub(before).flat()
+        if way.length() > 0.001 { one.turn = std.f32.atan2(-way.x, -way.y) }
+        let turn = geo.Quat.turned(geo.Vec3.UP, one.turn)
+        if one.kind == pilgrim_country.PEOPLE { me.people.put(at: one.at.add(geo.vec3(0.0, 0.7, 0.0)), turn: turn, colour: one.colour) } else { me.wagons.put(at: one.at.add(geo.vec3(0.0, 0.8, 0.0)), turn: turn, colour: one.colour) }
+    }
+}
+
+fn Pilgrim.show(mut me: Pilgrim, mut app: bloodbit.App) {
+    app.pile(mut me.people)
+    app.pile(mut me.wagons)
+    app.scene.move_to(me.figure, me.at.add(geo.vec3(0.0, 0.75, 0.0)))
+    app.scene.set_turn(me.figure, geo.Quat.turned(geo.Vec3.UP, me.turn))
+    app.scene.move_to(me.boat, geo.place(if std.f64.abs(me.at.x - pilgrim_country.river(pilgrim_country.FERRY)) < 23.0 && std.f64.abs(me.at.z - pilgrim_country.FERRY) < 3.0 { me.at.x } else { pilgrim_country.river(pilgrim_country.FERRY) - 15.0 }, pilgrim_country.WATER + 0.1, pilgrim_country.FERRY))
+    let behind = if me.high { geo.vec3(-150.0, 330.0, 190.0) } else { BEHIND }
+    let wish = me.at.add(behind)
+    me.eye = if me.eye.distance_to(wish) > 600.0 { wish } else { me.eye.lerp(wish, bloodbit.clamp(app.seconds * 3.0, 0.0, 1.0)) }
+    app.scene.move_to(app.scene.eye, me.eye)
+    app.scene.look_at(app.scene.eye, me.eye.back(behind).add(if me.high { geo.vec3(130.0, 0.0, 0.0) } else { geo.vec3(12.0, 1.0, -3.0) }))
+    app.scene.move_to(me.sun, me.at.add(geo.vec3(-5.0, 6.0, 4.0)))
+}
+
+/// The exact next part of the way, the gates of the rest, and the borders of the tiles in memory.
+fn Pilgrim.draw_ways(mut me: Pilgrim, mut app: bloodbit.App) {
+    let lift = geo.vec3(0.0, if me.high { 3.0 } else { 0.35 }, 0.0)
+    let journey = me.trails.walkers[pilgrim_country.PEOPLE].all.journey(0) ?? return
+    let near: Vec<geo.Place> = [me.at.add(lift)]
+    for i in journey.route.next..journey.route.path.len() { near.push(journey.route.path[i].add(lift)) }
+    app.scene.sketch.path(near, 0xff5a36)
+    let far: Vec<geo.Place> = [near[near.len() - 1]]
+    for one in journey.ahead() { far.push(one.add(lift)); app.scene.sketch.ball(one.add(lift), if me.high { 5.0 } else { 0.7 }, 0xffe9a8) }
+    app.scene.sketch.path(far, 0xffe9a8)
+    let left: f32 = 0.0
+    for i in 1..near.len() { left += near[i - 1].distance_to(near[i]) }
+    for i in 1..far.len() { left += far[i - 1].distance_to(far[i]) }
+    let atlas = me.trails.walkers[pilgrim_country.PEOPLE].atlas.tiles()
+    for tile in atlas {
+        let corners: Vec<geo.Place> = []
+        for i in 0u32..64 {
+            let part = (i % 16).to_f64() * 16.0
+            let (x, z): (f64, f64) = if i < 16 { (part, 0.0) } else if i < 32 { (256.0, part) } else if i < 48 { (256.0 - part, 256.0) } else { (0.0, 256.0 - part) }
+            corners.push(pilgrim_country.spot(tile.x.to_f64() * 256.0 + x, tile.z.to_f64() * 256.0 + z).add(lift))
+        }
+        app.scene.sketch.path(corners, 0x6fd3ff, true)
+    }
+    let state = match journey.state { .Thinks => "looks for a way", .Goes => "goes", .Waits => "waits for the next tile", .Arrived => "is there", .NoWay => "finds no way" }
+    app.menu.say(me.words, "The pilgrim $state, ${left.to_i32()} m to go. ${atlas.len()} of ${me.trails.walkers[pilgrim_country.PEOPLE].atlas.chart.count()} tiles are in memory.")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Pilgrim>() } }

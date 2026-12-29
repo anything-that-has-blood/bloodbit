@@ -14,7 +14,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
   `plans.Way.Brush` is the brush at the pointer with a size and a strength, for a mouse, a gamepad and fingers, and the colours of `spread.Sight` follow the ground with `Sight.follow` ([plans.md](plans.md)).
 - **Ways over a large land**: `ways.Atlas` holds only the tiles near the walkers, and they are one map. `ways.Form.begin` makes a tile alone, on another thread ([ways.md](ways.md#a-large-land-in-tiles)).
   A coarse map of all tiles stays: `atlas.journey` goes many kilometres and makes only the next part exact, `ways.Travellers` does it for hundreds with one limit for each turn, and `atlas.why` and `atlas.cut_off` say what nobody reaches.
+  The new package `trails` ([trails.md](trails.md)) does all of it for a game: tiles from files or from other threads for people, dogs and carts, and a wall that falls makes only its own tile again. `tools/bit trails GAME` writes the files. **[pilgrim](../examples/pilgrim/pilgrim.blood)** is a country of 4 km with 300 travellers, carts, a bridge that breaks and a ferry.
 - **Links between floors**: `map.set_links` with doors, ladders, lifts and jumps, each with a price and with what a walker must be able to do. `map.shut` closes one ([ways.md](ways.md#links-doors-ladders-lifts-jumps-crossings)).
+  `net.crossings` of the package `roads` has places where people cross a road, and `net.may_walk` says when the cars have red ([roads.md](roads.md#people-who-cross)).
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **An empty check box** has a line round it, so that a player sees it on a dark menu too.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.

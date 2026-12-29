@@ -49,7 +49,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
 - **Packed files from a server**: parts come while somebody plays and stay in a store on the disk with a limit, regions for a journey without a network, a slow, broken or missing network for tests ([packs.md](packs.md#from-a-server)).
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
-- **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)).
+- **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)), also over a land of many kilometres that loads in parts ([trails.md](trails.md)).
 - **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
 - **Figures**: clips that mix, feet on the ground, a hand that reaches, a head that looks, faces, clothes, capes and coats, falls as a ragdoll, states as text, motion matching, animals that walk without clips.
 - **Art from tools**: bones for a mesh, clips from another skeleton, from poses in words or from a sentence ([rigging.md](rigging.md)); models from pictures ([meshes.md](meshes.md)), sprites, sounds and songs from words ([sprites.md](sprites.md)); search and download with licences ([assets.md](assets.md)).
@@ -182,7 +182,6 @@ Core:
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones and the places of all nodes in the world are there, see [jobs.md](jobs.md). Left: the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Left: far figures without bones, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
-- **Ways over a large land** ([#80](https://github.com/anything-that-has-blood/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
 
 Optional packages:
@@ -228,6 +227,7 @@ Optional packages:
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **A sky with true air** ([sky.md](sky.md)): Tarn has a day, a night and thick fog in colours of its own that hide the end of its land. First decide with a picture whether its blocks look good in true colours.
+- **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
 - **Villages from rules** (`layout`) need houses of blocks that a player can break. `layout` knows the height of the ground under streets and houses now, but it makes walls of boxes.
 - **Land that loads in parts** ([worlds.md](worlds.md#land-that-loads-in-parts)) is made of heights, and Tarn is made of blocks with caves. Its blocks need tiles of their own before it can lose its rim.
 - **Statistics and settings** (`tally`): Tarn has no levels to end. First decide what its maker wants to know, such as when somebody finds the first cave.

@@ -50,9 +50,11 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## Others in the world
 
 - **An enemy that follows** (chase, pathfinding, navigation, monster, ai, path, round walls, hunt): the package `ways`, see [ways.md](ways.md), [town](../examples/town/town.blood); in 2D [sneak](../examples/sneak/sneak.blood)
-- **Ways through a very large land** (open world, long way, kilometres, navigation tiles, navmesh streaming, world partition, recast, detour): `ways.Atlas` in place of `ways.Map`, see [ways.md](ways.md#a-large-land-in-tiles)
-- **A way over a ladder, a lift, a door or a jump** (off-mesh link, nav link, elevator, stairs, crossing, one-way, zebra crossing, teleporter): `map.set_links` and `map.shut`, see [ways.md](ways.md#links-doors-ladders-lifts-jumps-crossings)
-- **Why does nobody get there** (unreachable, stuck, no path, island, cut off, navmesh debug): `atlas.why` and `atlas.cut_off`, see [ways.md](ways.md#why-does-no-way-lead-there)
+- **Ways through a very large land** (open world, long way, kilometres, navigation tiles, navmesh streaming, world partition, recast, detour): the package `trails`, see [trails.md](trails.md), [pilgrim](../examples/pilgrim/pilgrim.blood); what it stands on is `ways.Atlas`, see [ways.md](ways.md#a-large-land-in-tiles)
+- **Walkers of different size** (dog, cart, horse, giant, wide unit, agent radius): one `trails.Kind` for each, see [trails.md](trails.md); without tiles one `ways.Map` for each `ways.Person`
+- **People cross a road** (pedestrian, zebra crossing, crosswalk, traffic light for people): `net.crossings` and `net.may_walk`, as links for `ways` or `trails`, see [roads.md](roads.md#people-who-cross)
+- **A way over a ladder, a lift, a door or a jump** (off-mesh link, nav link, elevator, stairs, one-way, ferry, teleporter): `map.set_links` and `map.shut`, see [ways.md](ways.md#links-doors-ladders-lifts-jumps-crossings)
+- **Why does nobody get there** (unreachable, stuck, no path, island, cut off, navmesh debug): `tools/bit GAME "trails why X Z to X Z"` and `"trails cut_off X Z"`, see [trails.md](trails.md#for-agents); in code `atlas.why` and `atlas.cut_off`, see [ways.md](ways.md#why-does-no-way-lead-there)
 - **A figure goes to a place** (walk to, click to move, npc, route): `scene.go` with a path of the package `ways`, `scene.arrived`, see [ways.md](ways.md)
 - **A platform that moves** (lift, raft, elevator, carries the hero): `space.carry` before the step of the hero, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood); the same call of `bump` in 3D, see [bump.md](bump.md)
 - **An enemy that walks to and fro** (patrol, platform, turn round, goomba, stomp, jump on the head): the guards in [cave](../examples/cave/cave.blood) and [sneak](../examples/sneak/sneak.blood)

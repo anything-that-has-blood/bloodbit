@@ -67,6 +67,17 @@ me.trains.move_on(me.net, trains)
 - They keep their distance, change to a free lane, take the lane for their turn, and enter a junction only when they can leave it. The way with the higher speed goes first. `set_lights` gives a junction lights, and `net.green(edge, time)` says which.
 - Full roads that wait for each other in a ring go on together, so no jam lasts for ever. `send` refuses more cars than a road can take.
 
+### People who cross
+
+`net.crossings(node)` has a place on both sides of each road at a junction, and `net.may_walk(crossing, time)` says whether the cars there have red for long enough. As links for [`ways`](ways.md#links-doors-ladders-lifts-jumps-crossings) or [`trails`](trails.md):
+
+```blood
+ways.Link { name: "crossing ${one.node} ${one.way}", from_: town.add(one.from_), to: town.add(one.to), price: 12.0 }   // for `one in net.crossings(node)`
+if net.on_road(at.sub(town)) { 0 } else { 1 }                                                                         // the price of a floor: nobody walks on a road
+```
+
+In a turn, somebody whose `trails.link(0, who)` is a crossing waits as long as `may_walk` is false, and then `trails.step` goes over it.
+
 ## Trains
 
 `trains.add(net, at, [north, south], 60.0)` puts a train on the rails with its stops. Each piece of rail and each switch has one train at most.
@@ -89,6 +100,7 @@ tools/bit flyover "orders run 6000 every 2000"   # cars, trips and the longest w
 
 ## Limits
 
+- Cars do not see people. Where a small road meets a wide one, the first car that waits can stand on the crossing.
 - No roundabouts, slip roads, bus lanes or crossings of road and rail at one height. Two roads that meet at less than about 30 degrees are refused.
 - Cars drive on the right.
 - A net lies in the x-z plane with heights. A way cannot stand upright or cross itself.
