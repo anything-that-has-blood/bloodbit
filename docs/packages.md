@@ -20,7 +20,7 @@ impl bloodbit.Game for Comic {
 }
 ```
 
-This and a `Dep` in `package.blood` is all. The engine calls each package at the right time, in the order of the lines. The part is a field of the game: the game can read and change it, `tools/bit GAME game`
+This and a `Dep` in `package.blood` is all. The engine calls each package at the right time, in the order of the lines. One that the game makes only later starts in the first turn that hands it on. The part is a field of the game: the game can read and change it, `tools/bit GAME game`
 shows it, and a saved game keeps it.
 
 ## What a package can add
