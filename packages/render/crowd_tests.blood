@@ -1,0 +1,110 @@
+namespace render
+
+fn some_lamps(mut dice: std.rand.Rng, count: u32, wide: f32) -> Vec<stage.Lamp> {
+    let lamps: Vec<stage.Lamp> = []
+    for i in 0..count {
+        let at = geo.vec3(dice.unit_f32() - 0.5, dice.unit_f32() * 0.1, -dice.unit_f32()).scale(wide)
+        lamps.push(stage.Lamp { kind: if i % 3 == 0 { .Spot } else { .Point }, at, way: geo.vec3(dice.unit_f32() - 0.5, -0.8, dice.unit_f32() - 0.5), cone: 0.2 + 1.1 * dice.unit_f32(), reach: 1.0 + dice.unit_f32() * 12.0 })
+    }
+    lamps
+}
+
+test "each place in the picture finds all lamps that reach it in its cell, and few others" {
+    let dice = std.rand.seeded(4)
+    for perspective in [true, false] {
+        let lamps = some_lamps(mut dice, 1000, 200.0)
+        let balls: Vec<(geo.Vec3, f32)> = [lit_ball(one) for one in lamps]
+        let side = if perspective { (0.9f32, 0.5f32) } else { (60.0f32, 35.0f32) }
+        let cells = cells_of(balls, 0, side, perspective)
+        let (near, asked) = (0u32, 0u32)
+        for _ in 0..4000 {
+            let deep = 0.2 + 200.0 * dice.unit_f32() * dice.unit_f32()
+            let (x, y) = (dice.unit_f32() * 2.0 - 1.0, dice.unit_f32() * 2.0 - 1.0)
+            let far = if perspective { deep } else { 1.0 }
+            let place = geo.vec3(x * side.0 * far, y * side.1 * far, -deep)
+            let cell = (layer_of(deep, cells.steps) * CELLS.1 + cell_at(-y, CELLS.1.to_f32())) * CELLS.0 + cell_at(x, CELLS.0.to_f32())
+            let (first, count) = cells.parts[cell.to_u64()]
+            let names = cells.names[first.to_u64()..(first + count).to_u64()]
+            asked += count
+            for i in 0..lamps.len() {
+                let to = place.sub(lamps[i].at)
+                if to.length() >= lamps[i].reach || lamps[i].kind == .Spot && to.normalized().dot(lamps[i].way.normalized()) < geo.cos(lamps[i].cone) { continue }
+                near += 1
+                assert names.any({ name => name == i.to_u32() })
+            }
+        }
+        assert near > 2000 && asked < near * 8
+    }
+}
+
+test "when the room for names is full, the lamps that count least lose" {
+    let dice = std.rand.seeded(9)
+    let lamps = some_lamps(mut dice, 200, 50.0)
+    let cells = cells_of([lit_ball(one) for one in lamps], 0, (0.9, 0.5), true, 500)
+    assert cells.names.len() == 500
+    let last: u32 = 0
+    for name in cells.names { last = std.num.max(last, name) }
+    assert last < 199 && cells.names.contains(0)
+}
+
+test "the important lamps come first, and the last shadows are only partly there" {
+    let camera = stage.Camera { place: geo.Transform { origin: geo.vec3(0.0, 2.0, 0.0) }, perspective: true, size: 60.0, near: 0.1, far: 1000.0 }
+    let lamps: Vec<stage.Lamp> = [stage.Lamp { at: geo.vec3(0.0, 2.0, 30.0), shadow: true }]
+    for i in 0..60 { lamps.push(stage.Lamp { kind: .Spot, at: geo.vec3(0.0, 5.0, -600.0 + 10.0 * i.to_f32()), reach: 12.0, shadow: true }) }
+    lamps.push(stage.Lamp { kind: .Way, energy: 0.1 })
+    let (list, weights) = important(lamps, camera, 1.5, stage.MANY_LAMPS)
+    assert list.len() == 62 && list[0].kind == .Way && list[1].at.z > list[20].at.z && list[61].at.z == 30.0 && weights[61] == 0.0
+    let (views, firsts, parts) = planned_many(list, weights)
+    assert views.len() == stage.LAMP_VIEWS && firsts[1] == 0 && parts[1] == 1.0 && firsts[61] == -1
+    let given: u64 = 0
+    for i in 1..list.len() { assert parts[i] <= parts[i - 1]; if firsts[i] >= 0 { given += 1; assert parts[i] > 0.0 } }
+    assert given > 8 && given <= stage.LAMP_VIEWS
+    assert important(lamps, camera, 1.5, 10).0.len() == 10
+    let few = for_rays(stage.Stage { camera, lamps, many_lamps: true }, 10)
+    assert few.len() == 10 && few[0].at.z < few[8].at.z && few[9].kind == .Way
+}
+
+/// The light of each pixel, as a card without gamma would count it.
+fn Renderer.linear_picture(mut me: Renderer, mut scene: stage.Stage) -> Vec<f32> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    [geo.Colour { r: one.to_f32() / 255.0, g: 0.0, b: 0.0 }.to_linear().r for one in me.pixels_of(mut scene)?]
+}
+
+/// 256 lamps over a floor at once are as bright as four times 64 one after the other.
+fn a_crowd_of_lamps_adds_up(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.tone = .Clip
+    scene.background = geo.Colour.BLACK
+    scene.sun.energy = 0.0
+    scene.ambient_energy = 0.0
+    let look = scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); ROUGHNESS = 1.0; SPECULAR = 0.0; }\n")
+    let _ = scene.still(stage.box(geo.vec3(100.0, 1.0, 100.0)), scene.material(look))
+    scene.camera.place = geo.placed(geo.vec3(0.0, 6.0, 20.0), geo.Quat.turned(geo.Vec3.RIGHT, -0.4), geo.Vec3.ONE)
+    let dice = std.rand.seeded(3)
+    let all: Vec<stage.Lamp> = []
+    for i in 0..256u32 { all.push(stage.Lamp { kind: if i % 4 == 0 { .Spot } else { .Point }, at: geo.vec3(dice.unit_f32() * 40.0 - 20.0, 1.5, 12.0 - dice.unit_f32() * 40.0), way: geo.vec3(0.3, -1.0, 0.1), cone: 0.8, reach: 5.0, energy: 0.2 }) }
+    for perspective in [true, false] {
+        scene.camera.perspective = perspective
+        scene.camera.size = if perspective { 60.0 } else { 12.0 }
+        let sum: Vec<f32> = []
+        for part in 0..4u64 {
+            scene.lamps = all[part * 64..(part + 1) * 64].to_vec()
+            let one = renderer.linear_picture(mut scene)?
+            if part == 0 { sum = move one } else { for i in 0..sum.len() { sum[i] += one[i] } }
+        }
+        assert !renderer.crowded || !perspective
+        scene.many_lamps = true
+        scene.lamps = all.clone()
+        let whole = renderer.linear_picture(mut scene)?
+        let (apart, bright) = (0.0f32, 0u32)
+        for i in 0..whole.len() / 4 { apart = std.f32.max(apart, std.f32.abs(whole[i * 4] - std.f32.min(sum[i * 4], 1.0))); if whole[i * 4] > 0.1 { bright += 1 } }
+        assert apart < 0.03 && bright > 1000
+        scene.many_lamps = false
+    }
+}
+
+test "a crowd of lamps on the card" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("crowd")?
+        let old = stage.Stage {}
+        a_crowd_of_lamps_adds_up(mut renderer, mut a_stage(mut old))?
+    }
+}

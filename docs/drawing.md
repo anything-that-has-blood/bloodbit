@@ -10,6 +10,7 @@ What the renderer does so that a game can be large, what it cost, and what comes
   `scene.free_geometry`, `scene.free_material` or `scene.free_texture`. An old name of a freed thing does nothing. `scene.reshape` changes a shape in place.
 - One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
   sun has its own. A light that comes too late has no shadow.
+- With `scene.many_lamps = true` it has up to 4,096, on every platform. The picture is cut into 20 × 12 × 24 cells, each knows the lamps that reach it, and a pixel asks only those. So a lamp costs where its light falls: give each a `reach` that is no longer than it must be.
 - Many large meshes of your own in one frame: `shapes` says how many, `shape(number)` makes one on any thread, and `shaped` gets them all, still before the picture.
 
 ## Now: the card picks the copies

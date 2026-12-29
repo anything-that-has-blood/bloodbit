@@ -24,6 +24,7 @@ struct Program {
     rich: bool = false
     hybrid: bool = false
     airy: bool = false
+    crowded: bool = false
     sifted: Sifted
     /// How the solid picture and the shadow are drawn; the records of the corners are missing.
     solid: gpu.PipelineShape
@@ -142,6 +143,10 @@ pub struct Renderer {
     air_paints: u32 = 0
     /// Whether the looks count with air: when the stage has some, also while a studio is painted, so that no look is made twice in a frame.
     airy: bool = false
+    /// The looks take the lamps from the cells of the picture. It stays so once a stage had `many_lamps`.
+    crowded: bool = false
+    /// The width of the picture of the window as a part of its height.
+    aspect: f32 = 1.0
     in_studio: bool = false
     brightness: f32 = 1.0
     /// Goes up when a picture that all cameras read is another one.
@@ -213,8 +218,8 @@ fn whole_pipeline(mut device: gpu.Device, layout: gpu.GroupLayout, texts: Texts,
 }
 
 /// What every look can read, for one eye.
-fn seen_by(numbers: gpu.Buffer, shadow: gpu.Picture, compare: gpu.Sampler, globals: gpu.Buffer, tint: gpu.Picture, smooth: gpu.Sampler, lamps: gpu.Picture, around: gpu.Picture, rows: Rows, air: gpu.Picture) -> Vec<gpu.Bound> {
-    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth), .View(lamps.view), .View(around.view), .Rows(rows.buffer, rows.bytes()), .View(air.view)]
+fn seen_by(numbers: gpu.Buffer, shadow: gpu.Picture, compare: gpu.Sampler, globals: gpu.Buffer, tint: gpu.Picture, smooth: gpu.Sampler, lamps: gpu.Picture, around: gpu.Picture, rows: Rows, air: gpu.Picture, crowd: Option<gpu.Buffer> = Option.None) -> Vec<gpu.Bound> {
+    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth), .View(lamps.view), .View(around.view), .Rows(rows.buffer, rows.bytes()), .View(air.view), if crowd is .Some(buffer) { .Rows(buffer, CROWD_BYTES) } else { .Rows(rows.buffer, rows.bytes()) }]
 }
 
 fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -223,7 +228,7 @@ fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Nati
 
 pub fn Renderer.new(move device: gpu.Device, move texts: Texts, asked: Quality) -> Renderer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let quality = asked.settled(mut device)
-    let frame_layout = device.group_layout([.Uniform, .Compared, .Comparer, .Uniform, .Plain, .Sampler, .Compared, .Plain, .Rows, .Plain])?
+    let frame_layout = device.group_layout([.Uniform, .Compared, .Comparer, .Uniform, .Plain, .Sampler, .Compared, .Plain, .Rows, .Plain, .Rows])?
     let shadow = shadow_map(mut device, quality.shadow_size)?
     let no_shadow = device.picture(gpu.TextureShape { width: 1, height: 1, format: .Depth, drawn: true })?
     let compare = device.sampler(gpu.SamplerShape { compare: true })?
@@ -434,7 +439,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         let moving = me.seat.view is .Some(view) && view.plan.has(.Motion) && !look.canvas && look.blend == .Solid
         let sampled = moving && me.seat.view is .Some(view) && view.plan.has(.Albedo)
         let hybrid = sampled && me.seat.view is .Some(view) && view.wish.hybrid
-        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled || old.hybrid != hybrid || old.airy != me.airy) {
+        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled || old.hybrid != hybrid || old.airy != me.airy || old.crowded != me.crowded) {
             me.drop_program(index)
             for k in 0..std.num.min(i, me.skins.len()) { if scene.materials[k].look == material.look { me.drop_skin(k) } }
         }
@@ -662,13 +667,14 @@ fn Renderer.sync_tint(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, 
             me.seat.suns[i].group = me.device.group(me.frame_layout, me.lit_by_nothing(me.seat.suns[i].numbers))?
         }
     }
+    if me.crowded && me.seat.crowd is .None { me.seat.crowd = .Some(me.device.buffer(gpu.ROWS, CROWD_BYTES)?); me.seat.bound = 0 }
     if now == me.seat.tint && me.seat.bound == me.bindings { return }
     me.seat.tint = now
     me.seat.bound = me.bindings
     let picture = me.blank
     if now is .Some(at) { if me.pictures[at.to_u64()] is .Some(shown) { picture = shown.picture } }
     me.device.free_group(me.seat.camera.group)
-    me.seat.camera.group = me.device.group(me.frame_layout, seen_by(me.seat.camera.numbers, me.shadow, me.compare, me.globals, picture, me.smooth, me.lamps.map ?? me.no_shadow, if me.around is .Some(around) { around.map } else { me.blank }, me.rows, me.air_sheet()))?
+    me.seat.camera.group = me.device.group(me.frame_layout, seen_by(me.seat.camera.numbers, me.shadow, me.compare, me.globals, picture, me.smooth, me.lamps.map ?? me.no_shadow, if me.around is .Some(around) { around.map } else { me.blank }, me.rows, me.air_sheet(), me.seat.crowd))?
 }
 
 /// Whose eyes see a frame. `Around` looks for the picture of the surroundings.
@@ -692,7 +698,7 @@ fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.
     for number in [tint.middle.x, tint.middle.y, tint.middle.z, if scene.tint is .Some(_) { 1.0 } else { 0.0 }, tint.extent.x, tint.extent.y, tint.extent.z, if scene.clear && eyes == .Camera { 1.0 } else { 0.0 }] { numbers.push(number) }
     push_matrix(mut numbers, scene.camera.place.matrix())
     if !for_shadow {
-        me.push_lights(scene, view, mut numbers)
+        me.push_lights(scene, view, mut numbers, me.crowded && eyes == .Camera)
         while numbers.len() < FRAME - FRAME_FACETS - 116 { numbers.push(0.0) }
         push_matrix(mut numbers, me.seat.before ?? down.mul(view))
         for number in fog_numbers(scene) { numbers.push(number) }
@@ -734,6 +740,7 @@ fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height
     let before = me.seat.before ?? still.mul(view)
     me.seat.before = .Some(turned_over(shifted.mul(before)))
     me.write_eye(scene, me.seat.camera, view, place.matrix(), projection, suns, width, height, .Camera)
+    if me.crowded { me.write_crowd(scene, view, aspect) }
     let side = me.quality.shadow_size / (if suns.len() > 1 { 2 } else { 1 })
     for i in 0..suns.len() { me.write_eye(scene, me.seat.suns[i], suns[i].view, suns[i].view.undone(), suns[i].projection, [], side, side, .Light) }
     me.device.write_floats(me.globals, 0, scene.globals.numbers)
@@ -924,6 +931,8 @@ fn Renderer.render_all(mut me: Renderer, mut scene: stage.Stage, across: u32, do
     let wish = me.ready_view(scene, width, height)?
     let moving = if me.seat.view is .Some(view) { view.plan.has(.Motion) } else { false }
     me.motion_painted = moving
+    me.crowded = me.crowded || scene.many_lamps
+    me.aspect = across.to_f32() / std.num.max(down, 1).to_f32()
     me.airy = scene.atmosphere is .Some(_) || me.airy && me.in_studio
     me.albedo_painted = me.seat.view is .Some(view) && view.plan.has(.Albedo)
     let traces = wish.traces()

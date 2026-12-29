@@ -381,11 +381,7 @@ void engine_shine() {
 #endif
 }
 
-void engine_lamp(int number) {
-    vec4 place = engine_lamps[number * 4];
-    vec4 way = engine_lamps[number * 4 + 1];
-    vec4 colour = engine_lamps[number * 4 + 2];
-    vec4 more = engine_lamps[number * 4 + 3];
+void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
     LIGHT = way.xyz;
     ATTENUATION = 1.0;
     LIGHT_COLOR = colour.rgb * PI;
@@ -401,10 +397,40 @@ void engine_lamp(int number) {
             ATTENUATION *= cone * cone;
         }
         if (ATTENUATION <= 0.0) return;
+#ifdef MANY_LAMPS
+        if (more.y >= 0.0) ATTENUATION *= mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5), 1.0, fract(more.y) * 2.0);
+#else
         if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
+#endif
     }
     engine_shine();
 }
+
+void engine_lamp(int number) { engine_lamp_of(engine_lamps[number * 4], engine_lamps[number * 4 + 1], engine_lamps[number * 4 + 2], engine_lamps[number * 4 + 3]); }
+
+#ifdef MANY_LAMPS
+void engine_crowd_lamp(uint number) {
+    uint row = 2u + number * 4u;
+    engine_lamp_of(uintBitsToFloat(engine_crowd[row]), uintBitsToFloat(engine_crowd[row + 1u]), uintBitsToFloat(engine_crowd[row + 2u]), uintBitsToFloat(engine_crowd[row + 3u]));
+}
+
+// All lamps that reach the cell of this pixel: 20 cells across, 12 down and 24 into the depth.
+void engine_crowd_lamps() {
+    uvec4 rows = engine_crowd[0];
+    vec2 depth = uintBitsToFloat(engine_crowd[1].xy);
+    for (uint i = 0u; i < rows.x; i++) engine_crowd_lamp(i);
+    float away = -lit_place.z;
+    int layer = away <= depth.x ? 0 : min(int(1.0 + log(away / depth.x) * depth.y), 23);
+    ivec2 at = clamp(ivec2(gl_FragCoord.xy / VIEWPORT_SIZE * vec2(20.0, 12.0)), ivec2(0), ivec2(19, 11));
+    uint cell = uint((layer * 12 + at.y) * 20 + at.x);
+    uint part = engine_crowd[rows.y + cell / 4u][cell % 4u];
+    uint first = part >> 12u, end = first + (part & 4095u);
+    for (uint i = first; i < end; i++) {
+        uint two = engine_crowd[rows.z + i / 8u][(i / 2u) % 4u];
+        engine_crowd_lamp(i % 2u == 0u ? two & 65535u : two >> 16u);
+    }
+}
+#endif
 
 vec3 engine_room_way(vec3 from, vec3 room, vec3 way) {
     vec3 ray = mix(way, vec3(0.000001), lessThan(abs(way), vec3(0.000001)));
@@ -539,6 +565,10 @@ void main() {
 #else
     ATTENUATION = engine_sunlight(lit_place, lit_normal);
     engine_shine();
+#endif
+#ifdef MANY_LAMPS
+    if (engine_counts.w > 0.5) engine_crowd_lamps();
+    else
 #endif
     for (int i = 0; i < min(int(engine_counts.x), 64); i++) engine_lamp(i);
 #ifdef DARK_IN_LIGHT

@@ -61,7 +61,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_tint_extent;
     // The place of the camera of the picture, also while a lamp or a mirror looks.
     mat4 MAIN_CAM_INV_VIEW_MATRIX;
-    // x: how many lamps, y: how many shadow pictures lie side by side, z: the pixels of one of them.
+    // x: how many lamps, y: how many shadow pictures lie side by side, z: the pixels of one of them, w: 1 when the cells of the picture have more lamps.
     vec4 engine_counts;
     vec4 engine_sky_top;
     vec4 engine_sky_middle;
@@ -108,6 +108,11 @@ layout(set = 0, binding = 4) uniform texture2D engine_tint;
 layout(set = 0, binding = 5) uniform sampler engine_tint_sampler;
 layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
 layout(set = 0, binding = 7) uniform texture2D engine_around;
+#ifdef MANY_LAMPS
+// How many of the first lamps shine everywhere, the first row of the cells and the first one of their names; how deep the first layer of cells is, and how many there are for each step of the logarithm.
+// Then the lamps, as in `engine_lamps`. `crowd.blood` writes all of it.
+layout(std430, set = 0, binding = 10) readonly buffer EngineCrowd { uvec4 engine_crowd[]; };
+#endif
 #ifdef AIR
 layout(set = 0, binding = 9) uniform texture2D engine_air_map;
 

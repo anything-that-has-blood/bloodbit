@@ -184,7 +184,7 @@ Core:
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones, the places of all nodes in the world and the step of `bump` are there, see [jobs.md](jobs.md). Left: a ready job of `ways`, and one large heap of bodies on many threads ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Who is pushed keeps the balance, takes a step, grabs a rail or falls with the hands first ([balance.md](balance.md)). Left: far figures without bones.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: the pictures of materials in far parts.
-- **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
+- **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit. Thousands of lamps and their dots far away are there (`scene.many_lamps`).
 
 Optional packages:
 
@@ -317,10 +317,10 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
    - The card moves the triangles of models with bones by itself. The sun has ray shadows in the raster renderer (`scene.hybrid`). Still open are those of lamps, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
    - Small step: one lamp of the `lights` example by rays, beside its shadow map.
-6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)), also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
+6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)), also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights, or 4,096 by cells of the picture with `scene.many_lamps`, and 24 shadow pictures for the most important ones. The sampled path adds 256 diffuse point lights with screen-space shadows.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
-   - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
-   - Small step: 1,000 lamps in `city`, with the time of the card.
+   - First: 5 and 7.
+   - Still open: the time of the card for the 1,700 lamps of `city` at night.
 7. **A filter against noise.** Steps 5, 6 and 8 have few rays for each pixel, so the raw picture is full of dots. The filter uses motion, depth and normals, which the renderer has.
    - The CPU example uses initial weighted sampling from [ReSTIR](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) and spatial filtering inspired by [SVGF](https://research.nvidia.com/labs/rtr/publication/schied2017spatiotemporal/). The GPU path reprojects lamp choices and diffuse light and rejects history by surface depth and normal. Still open are sharing reservoirs between neighbours, off-screen visibility for the raster path and specular light reuse. The path tracer also follows each thing and the camera, and its filter is as wide as the noise that is left; mirrors and glass keep few pictures, so they have noise while something moves.
    - References for the GPU passes include [web-gi’s temporal resampling](https://github.com/nemolize/web-gi/blob/HEAD/src/gi/shaders/restir-di.wgsl) and [WebGPU temporal denoisers](https://pmndrs.github.io/denoiser/docs/guides/realtime-denoisers).
