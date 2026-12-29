@@ -387,7 +387,7 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 
 **The same state everywhere.** `app.scene.state()` is a number for where all nodes are, how they are turned, and their colours: two computers that play the same game compare it. Cameras are
 not in it, because they follow the shape of the window; `state(true)` has them. `tools/bit state coins` plays the built game for 10,000 turns, with keys of its actions by chance, and says where
-the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower` and `puck` on Linux, Windows, macOS and in a browser. The entities of a `Crowd` count too, and for what neither the scene nor they have, a game gives a number: `fn state_beside(me: Self) -> u64`. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
+the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower`, `puck` and `tram` on Linux, Windows, macOS and in a browser. The entities of a `Crowd` count too, and for what neither the scene nor they have, a game gives a number: `fn state_beside(me: Self) -> u64`. Use `bloodbit.sin`, `cos`, `atan2`, `exp` and `pow`, or `geo` with `tan`, `atan`, `asin`, `acos` and `ln` too, not those of `std`: these can differ in the last bit, and after some seconds people stand somewhere else.
 
 **Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
 common keys and the mouse.
