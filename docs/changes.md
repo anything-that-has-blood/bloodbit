@@ -102,6 +102,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Files of your own** beside the saves: `app.save_file`, `saved_file`, `saved_files`, `unsave_file`, and `write_file` for photos ([saving](saving.md#files-of-your-own)).
 - **The clock of the player**: `app.now` and `app.zone`.
 - **Sounds from anywhere**: `app.sound_at(path)` reads a file once, `app.sounds.group_of(name)` finds a group by its name, `count_in` counts its voices, and `since` tells how long ago a sound began ([sound](sound.md#from-anywhere-in-the-game)).
+- **`Style { outline: 2.0, outline_colour: 0x1d3350 }`** draws a line round the letters of all menus or of one panel, so words need no box to be readable ([menus.md](menus.md#a-look-of-your-own), **[caption](../examples/caption/caption.blood)**).
 - **`app.menu.under_mouse()`** is true while the mouse is on a panel or a list, and `app.menu.writes()` while the player writes in a field ([menus](menus.md)).
 - **More for the settings of the picture**: `screen.quick` softens edges in one pass (FXAA), `screen.sharpness` goes up to 2 for a picture that is painted larger than the window, and `screen.softness` tells how much of its sharpening FSR takes back.
 - **[Portraits](cameras.md#more-cameras-in-a-frame)**: a film can have its own light and tone (`Film.studio`), no background (`clear`), things that nobody else sees (`apart`), and can be painted

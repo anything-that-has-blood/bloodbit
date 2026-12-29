@@ -67,6 +67,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[borough](https://anything-that-has-blood.github.io/bloodbit/borough/)**: twenty houses with rooms, stairs and furniture from one page of rules; throw the dice again, and the house that somebody moved stays; H lets the ground rise and fall below it ([code](../examples/borough/borough.blood))
 - **[bounce](https://anything-that-has-blood.github.io/bloodbit/bounce/)**: move past a thin divider between red and blue walls. Compare diffuse ray reuse, path tracing and screen-space light ([code](../examples/bounce/bounce.blood)).
 - **[brush](https://anything-that-has-blood.github.io/bloodbit/brush/)**: ink on paper with a pen that has pressure and tilt, a mouse or the touchpad of a gamepad ([code](../examples/brush/brush.blood))
+- **[caption](https://anything-that-has-blood.github.io/bloodbit/caption/)**: words without a box that stay readable over white snow, with a line round each letter ([code](../examples/caption/caption.blood))
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))
 - **[chrome](https://anything-that-has-blood.github.io/bloodbit/chrome/)**: metal, smooth and rough, that shows the room around it ([code](../examples/chrome/chrome.blood))
 - **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once ([code](../examples/city/city.blood))

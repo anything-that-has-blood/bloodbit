@@ -12,6 +12,9 @@ app.menu.style(bloodbit.Style { words: 0xf5e6c8, box: 0x2f1d12, button: 0x7d4c25
 One call in `start` changes all menus, also the hints and the pause menu. Fields that you do not name keep a dark, quiet look. `box_picture` and `button_picture` are
 pictures as frames: their corners of `cut` pixels keep their size. A second value gives the look to one panel only: `app.menu.style(look, panel)`. Without a call the menus look as before.
 
+**Words over the game without a box**: `outline: 2.0` draws a line of two points round each letter, in `outline_colour` (black at first), and `clear: 1.0` takes the box away. So a speed or a name stays
+readable over snow, sky and shadow. Labels, buttons and check boxes have the line, fields to write in do not. The example [`caption`](../examples/caption/caption.blood) has a slider for it.
+
 ## Phones
 
 You do nothing for them. A point of a menu is as large as a point of the system, so 16 points are easy to read on a dense screen too. All that lies on a side or in the middle of the
