@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
   Nothing goes to a server before the player says yes, a no stays, and a page shows and deletes all that is kept. Settings from a server change values while people play, and experiments with two groups say whether a difference is larger than chance.
   `servers/hub` is the program for the server. **[orchard](../examples/orchard/orchard.blood)** has all of it, and `coins` notes its rounds.
