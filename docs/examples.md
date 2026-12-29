@@ -73,6 +73,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once ([code](../examples/city/city.blood))
 - **[dunes](https://anything-that-has-blood.github.io/bloodbit/dunes/)**: sand with ripples and a wet rim, from one function of the game over a large land ([code](../examples/dunes/dunes.blood))
 - **[farewell](https://anything-that-has-blood.github.io/bloodbit/farewell/)**: two friends part at the gate: a film scene from a text file, with a skip that leaves the same evening ([code](../examples/farewell/farewell.blood))
+- **[sled](https://anything-that-has-blood.github.io/bloodbit/sled/)**: a sled on snow hills, whose runners leave tracks that stay ([code](../examples/sled/sled.blood))
 - **[vale](https://anything-that-has-blood.github.io/bloodbit/vale/)**: a drawn valley that goes from summer to winter, with ink from two filters in a chain, fog by the distance and simpler firs far away ([code](../examples/vale/vale.blood))
 - **[comic](https://anything-that-has-blood.github.io/bloodbit/comic/)**: a lighthouse in ink, by an optional package with a filter over the picture ([code](../examples/comic/comic.blood))
 - **[corners](https://anything-that-has-blood.github.io/bloodbit/corners/)** Compare GTAO and hemisphere SSAO on a pile of blocks. ([code](../examples/corners/corners.blood))

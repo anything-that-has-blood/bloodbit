@@ -36,7 +36,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
 - **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
-- **The ground of a large land**: a look of your own over its paints ([land.md](land.md#a-look-of-your-own)).
+- **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, and the sun, the moon and the stars for a date and a place ([sky.md](sky.md)).
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
@@ -237,7 +237,7 @@ Optional packages:
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
 - **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
-- **A look of your own for a large land** (`land.look`): Tarn is made of voxels and has no `land`. A far land behind its last blocks could use it.
+- **A look of your own and tracks for a large land** (`land.look`, `land.press`): Tarn is made of voxels and has no `land`. A far land behind its last blocks could use it. Tracks on blocks need squares of a texture for each piece of the voxels.
 - **Multiple scattering** changes the balance of sky light and shiny ore. Check Tarn’s material values before enabling it there.
 - **Lens glare** dims the source as it spreads. Keep the existing bloom on Tarn’s small glowing blocks until the cave lighting is retuned.
 - **Analytic solids** give exact curved edges on small assemblies. Tarn already cuts its terrain into editable triangle meshes.

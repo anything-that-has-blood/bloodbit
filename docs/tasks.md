@@ -177,6 +177,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Reflect different rooms on shiny tiles** (local reflection probes, glossy metal, box projection, environment maps): `scene.probes`, [gallery](../examples/gallery/gallery.blood), [api.md](api.md)
 - **Marks over glass, water and smoke** (draw order, transparent, clear, sorting, render priority, on top): `scene.set_order(material, 10)`, see [api.md](api.md)
 - **A ground with a look of its own** (terrain shader, snow, sand ripples, wet shore, layers of rock, corduroy, splat map, triplanar): `land.look`, see [land.md](land.md#a-look-of-your-own), [dunes](../examples/dunes/dunes.blood)
+- **Tracks that stay in the ground** (footprints, tyre marks, ski tracks, snow, sand, mud, trample, deformation): `land.press`, see [land.md](land.md#tracks-that-stay), [sled](../examples/sled/sled.blood)
 - **Focus light through glass or water** (caustics, refracted shafts), `Light.caustics`, `stage.Mesh.refraction`, [focuslight](../examples/focuslight/focuslight.blood), [api.md](api.md)
 - **Keep rough metal bright** (GGX, multiple scattering, white furnace), `scene.multiple_scattering`, [furnace](../examples/furnace/furnace.blood), [api.md](api.md)
 - **Spread light around a bright lamp** (glare, lens scattering, bloom), `Bloom.glare`, [glare](../examples/glare/glare.blood), [api.md](api.md)
