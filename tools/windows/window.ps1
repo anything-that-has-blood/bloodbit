@@ -13,12 +13,17 @@ if ($OnScreen) {
         $env:BLOODBIT_WINDOW = "1"; $env:BLOODBIT_FRAMES = "600"; $env:BLOODBIT_MEASURE = "1"
         $game = Start-Process .\dist\cube.exe -PassThru -NoNewWindow -RedirectStandardOutput dist\window.log
         $null = $game.Handle
-        Start-Sleep 5
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
         $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
         $shot = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
-        [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-        $shot.Save($picture)
+        while ($true) {
+            [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $shot.Save($picture)
+            .tools\bit.exe compare screen dist/pictures/window-windows.png cube | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($game.HasExited) { throw "the game ended before its cube was on the screen" }
+            Start-Sleep 1
+        }
         $game.WaitForExit()
         "the game ended with $($game.ExitCode)" | Set-Content $answer
     } catch { "$_" | Set-Content $answer }
@@ -27,6 +32,7 @@ if ($OnScreen) {
 
 tools\software-vulkan.ps1 -Everyone
 tools\bloodbit.ps1 build cube
+tools\bloodbit.ps1 bit compare docs/pictures cube
 New-Item -ItemType Directory -Force dist\pictures | Out-Null
 Remove-Item -ErrorAction SilentlyContinue $answer, $picture
 $action = New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -Argument "-NoProfile -WindowStyle Hidden -File `"$PSCommandPath`" -OnScreen"
