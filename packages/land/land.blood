@@ -32,6 +32,10 @@ pub struct Land {
     low: f32
     high: f32
     pictures: [bloodbit.Texture; 8] = [bloodbit.Texture.NONE; 8]
+    /// The first heights of the squares that `follow` changed.
+    firsts: Edits
+    /// The row, the column and the mark of the squares that `follow` found the last time.
+    shown: Vec<(i32, i32, u64)> = []
 }
 
 fn square_mesh() -> stage.Mesh {
@@ -57,9 +61,7 @@ fn square_mesh() -> stage.Mesh {
 
 /// Shows the field. Weights of the paints come from `cover`; until then all is of the first paint. `room` is how far below and above the first heights `form` can go.
 pub fn Land.new(mut scene: bloodbit.Scene, move field: Field, paints: [Paint], room: f32 = 50.0) -> Land requires paints.len() > 0 && paints.len() <= PAINTS {
-    let low = std.f32.INFINITY
-    let high = std.f32.NEG_INFINITY
-    for one in field.numbers { low = std.f32.min(low, one); high = std.f32.max(high, one) }
+    let bounds = field.bounds(room)
     let (width, height) = (field.across.to_u32(), field.along.to_u32())
     let count = field.numbers.len() * 4
     let covers: Vec<u8> = Vec.filled(count, 0u8)
@@ -71,7 +73,7 @@ pub fn Land.new(mut scene: bloodbit.Scene, move field: Field, paints: [Paint], r
         slopes: scene.texture(bloodbit.Pixels { width, height, bytes: empty.clone() })
         covers: scene.texture(bloodbit.Pixels { width, height, bytes: covers.clone() })
         height_bytes: empty.clone(), slope_bytes: move empty, cover_bytes: move covers, material, paints: paints.to_vec()
-        square: scene.geometry(square_mesh()), low: low - room, high: high + room, field: move field
+        square: scene.geometry(square_mesh()), low: bounds.low, high: bounds.high, firsts: Edits.new(bounds), field: move field
     }
     scene.give(material, "size", [(me.field.across - 1).to_f32(), (me.field.along - 1).to_f32(), me.field.cell, 0.0])
     scene.give(material, "depth", [me.low, me.high - me.low])
@@ -196,6 +198,7 @@ fn Land.lay(mut me: Land, mut scene: bloodbit.Scene, part: Part, make: |Spot| ->
 pub fn Land.form(mut me: Land, mut scene: bloodbit.Scene, mut space: bump.Space, at: geo.Place, radius: f32, make: |Spot| -> f32) {
     let part = me.field.around(at, radius)
     if part.empty() { return }
+    me.shown.clear()
     let new: Vec<f32> = []
     for z in part.back..part.front { for x in part.left..part.right { new.push(geo.clamp(make(me.field.spot_at(x, z)), me.low, me.high)) } }
     let across = part.right - part.left
@@ -203,6 +206,73 @@ pub fn Land.form(mut me: Land, mut scene: bloodbit.Scene, mut space: bump.Space,
     me.write(mut scene, part)
     me.measure(part)
     space.form(me.ground, part.left, part.back, across, new)
+}
+
+/// Brings the land to what the edits say: the picture, its slopes, and the body when there is one. Call it in each turn: as long as nothing changes it does nothing.
+/// The rooms that changed come back, for the paints, the ways and the maps of values on them.
+pub fn Land.follow(mut me: Land, mut scene: bloodbit.Scene, mut space: bump.Space, edits: Edits) -> Vec<geo.Room> {
+    let known = Change {}
+    let changed: Vec<(i32, i32)> = []
+    let shown = std.mem.take(mut me.shown)
+    let last: u64 = 0
+    for i in 0..edits.patches.xs.len() {
+        let (x, z) = (edits.patches.xs[i], edits.patches.zs[i])
+        while last < shown.len() && (shown[last].0 < z || shown[last].0 == z && shown[last].1 < x) { last += 1 }
+        me.shown.push((z, x, edits.patches.marks[i]))
+        if last < shown.len() { if shown[last] == (z, x, edits.patches.marks[i]) { continue } }
+        let old = me.square_at(x, z)
+        if !me.set_square(x, z, edits.patches, i) { continue }
+        if me.firsts.patches.find(x, z) is .None { known.new.push(x, z, old) }
+        changed.push((z, x))
+    }
+    for i in 0..me.firsts.patches.xs.len() {
+        let (x, z) = (me.firsts.patches.xs[i], me.firsts.patches.zs[i])
+        if edits.patches.find(x, z).is_some() { continue }
+        let first = Patches {}
+        first.take_over(me.firsts.patches, i)
+        if me.set_square(x, z, first, 0) { changed.push((z, x)) }
+        known.gone_xs.push(x)
+        known.gone_zs.push(z)
+    }
+    if !known.is_empty() { let _ = me.firsts.put(known) }
+    let rooms: Vec<geo.Room> = []
+    for part in me.field.parts_of(changed) {
+        me.write(mut scene, part)
+        me.measure(part)
+        let new: Vec<f32> = Vec.with_capacity((part.right - part.left) * (part.front - part.back))
+        for z in part.back..part.front { for x in part.left..part.right { new.push(me.field.numbers[z * me.field.across + x]) } }
+        space.form(me.ground, part.left, part.back, part.right - part.left, new)
+        let at = me.field.middle.add(geo.vec3(me.field.x(part.left), me.low, me.field.z(part.back)))
+        rooms.push(geo.Room { at, size: geo.vec3((part.right - part.left - 1).to_f32() * me.field.cell, me.high - me.low, (part.front - part.back - 1).to_f32() * me.field.cell) })
+    }
+    rooms
+}
+
+/// The height that a place had before `follow` changed it, for the rules on a copy of the edits: `edits.work(work, { x, z => me.hills.first(x, z) })`.
+pub fn Land.first(me: Land, x: f64, z: f64) -> f32 {
+    me.firsts.cell(std.f64.round(me.firsts.bounds.column(x)).to_i64(), std.f64.round(me.firsts.bounds.row(z)).to_i64(), { a, b => me.field.nearest(a, b) })
+}
+
+/// The bounds that `Edits.new` of this land needs.
+pub fn Land.bounds(me: Land) -> Bounds { me.firsts.bounds }
+
+/// The heights of a square of 16 x 16. Those beside the map are 0.
+fn Land.square_at(me: Land, x: i32, z: i32) -> Vec<f32> {
+    let heights: Vec<f32> = Vec.with_capacity(PATCHED)
+    for row in z.to_i64() * PATCH..(z.to_i64() + 1) * PATCH { for column in x.to_i64() * PATCH..(x.to_i64() + 1) * PATCH { heights.push(if me.field.has(column, row) { me.field.numbers[row.to_u64() * me.field.across + column.to_u64()] } else { 0.0 }) } }
+    heights
+}
+
+/// Whether one of the heights is another one now.
+fn Land.set_square(mut me: Land, x: i32, z: i32, from_: Patches, i: u64) -> bool {
+    let other = false
+    for at in 0..PATCHED {
+        let (column, row) = (x.to_i64() * PATCH + (at % 16).to_i64(), z.to_i64() * PATCH + (at / 16).to_i64())
+        if !me.field.has(column, row) { continue }
+        let place = row.to_u64() * me.field.across + column.to_u64()
+        if me.field.numbers[place] != from_.heights[i * PATCHED + at] { me.field.numbers[place] = from_.heights[i * PATCHED + at]; other = true }
+    }
+    other
 }
 
 /// Puts the ground into the space as a body. Lines, walkers and bodies with weight meet the same triangles as the eye sees near it.
@@ -269,12 +339,17 @@ fn Land.divide(me: Land, eye: geo.Vec4, level: u64, x: u64, z: u64, mut laid: Ve
 }
 
 impl bloodbit.Part for Land {
-    fn about() -> bloodbit.About { bloodbit.About { name: "land", fits: "0.1", asks: "height X Z, size, tracks" } }
+    fn about() -> bloodbit.About { bloodbit.About { name: "land", fits: "0.1", asks: "height X Z, size, moved, tracks" } }
     fn after(mut me: Land, mut app: bloodbit.App) { me.show(mut app.scene) }
 
     fn answer(mut me: Land, mut app: bloodbit.App, words: [str]) -> Option<str> {
         if words.len() == 1 && words[0] == "size" { return .Some("${me.field.across} x ${me.field.along} places, ${me.field.cell} m apart, ${me.seen} squares in the picture") }
         if words.len() == 1 && words[0] == "tracks" { return .Some("${me.trodden.pressed.len()} pieces pressed") }
+        if words.len() == 1 && words[0] == "moved" {
+            let now = Change {}
+            for i in 0..me.firsts.patches.xs.len() { let (x, z) = (me.firsts.patches.xs[i], me.firsts.patches.zs[i]); now.new.push(x, z, me.square_at(x, z)) }
+            return .Some("${me.firsts.moved(now, { x, z => me.field.nearest(x, z) })}")
+        }
         if words.len() != 3 || words[0] != "height" { return .None }
         let at = geo.place(std.num.parse_f64(words[1]) ?? return .None, 0.0, std.num.parse_f64(words[2]) ?? return .None)
         .Some("${std.f64.round(me.field.on(at).y * 10000.0) / 10000.0}")

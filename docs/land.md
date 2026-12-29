@@ -26,6 +26,37 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 - The map can have up to 8192 heights on a side on most cards. Each height costs 12 bytes on the card and about 20 in memory.
 - For a body without a picture: `space.land(heights, across, cell)` in [`bump`](bump.md) is the shape alone, and `space.form` changes a part of it.
 
+## Ground that the player changes
+
+`land.Edits` is what somebody changed of a ground, as plain data. It needs no picture, so it can stand in a world of [`orders`](orders.md) on another thread, in a saved game and in a test.
+
+```blood
+ground: land.Edits = land.Edits.new(first.bounds())                                   // `first: land.Field` before anything changed; `Form.bounds` for `land.Tiles`
+
+let work: land.Work = .Level { line: [a, b], brush: .{ radius: 12.0, soft: 0.5 } }    // plain data too, for an order
+let change = me.ground.work(work, { x, z => first(x, z) })                            // nothing is changed yet
+let moved = me.ground.moved(change, { x, z => first(x, z) })                          // for the price and for the words why not
+let back = me.ground.put(change)                                                      // `put(back)` is the undo, to the last digit
+
+for room in me.hills.follow(mut app.scene, mut me.space, ground) { ... }              // in each turn: the picture and the body
+```
+
+| `Work` | What it does along its line |
+| --- | --- |
+| `Raise` | lifts the ground by so many metres, or digs with `by` below 0 |
+| `Level` | brings the ground to the height of the line: one height is level, two are a slope between them |
+| `Smooth` | takes away bumps that are smaller than the brush |
+| `Floor` | level ground inside of some corners, for a building, with a soft rim of so many metres |
+
+- Each call gets the first heights, before all changes: a function of the game, `field.nearest(x, z)` of a map, or `hills.first(x, z)` of a `Land`. `Edits` keeps only squares of 16 x 16 heights in which something changed, so a save stays small.
+- A `line` is what the player drew, as places of the world. The same work gives the same ground on each computer, however fast somebody drew it.
+- `Moved` has the cubic metres up and down, the area, how `steep` the new ground is, and `cut` when it reached the lowest or the highest height that the land allows. `ground.each(change, first) { x, z, old, new => ... }` goes through the places: a game finds out who stands there.
+- `ground.form(room, first, { x, z, height => ... })` is for other shapes, such as a crater. `ground.height(x, z, first)` is the ground now.
+- **A preview**: put the change into a clone, `let seen = ground.clone(); let _ = seen.put(change)`, and let the land `follow` the clone. When the player drops the plan, it follows `ground` again.
+- `follow` gives the rooms that changed: `cover_near` for the paints, `map.refresh(space, room)` for [`ways`](ways.md). Use it or `form` for a land, not both: each square belongs to the edits as soon as they have it.
+- For agents: `tools/bit GAME "land moved"` tells how much ground was moved, and `ground.tell(words, first)` gives the same from `tell` of a world.
+- Measured with `blood bench packages/land/edits_bench.blood` (1025 x 1025 heights, a brush of 32 m, one thread of a Xeon at 2.3 GHz): one picture of a drag takes 3 ms, at the end of a line of 1,200 m 6 ms, and a picture without a change 0.2 ms on a land that is changed everywhere.
+
 ## Mountains that water wore
 
 ```blood

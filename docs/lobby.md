@@ -59,6 +59,25 @@ Each player can turn it off in the window, and then sends and gets nothing.
 - The newest line stands above the button for some seconds. `lobby.said` has the last 50, `lobby.write(text)` sends one, and `lobby.words_of(seat)` is for a sign over a figure.
 - What others write is on no tape and in no report of a problem, so a rule of the game may not ask it.
 
+### Voice
+
+```blood
+rooms.talks = true                 // in `start`: the window gets `Hear the others`, and then `Speak with my microphone`
+```
+
+**Nobody hears or speaks before four of them agree**: the game with `talks`, the server with `HALL_VOICE=1` or `lobby.Rules { talks: true }`, the player with a switch, and for the microphone also the [question of the engine](devices.md#a-microphone-after-the-player-agreed), whose first answer is no.
+The switch for hearing is kept. Speaking ends with each room, so nobody speaks to strangers who forgot that the microphone was on, and the button says `microphone on` while the box is closed.
+
+- **A volume for each player** is beside their name, from nothing to twice as loud: `lobby.volume(seat, 0.5)`. All voices come to about the same loudness first, and all together have a limit, so nobody can hurt ears with a scream or with made up numbers.
+- **Block and report** hold for the voice too. **A report has no sound**, because the server keeps none: you read only that it was about the voice, and three homes make somebody quiet for a day.
+- Only what is louder than the room is sent. `lobby.talk_key = .Some(.V)` sends as long as the key is held and nothing else, which is better beside loud keys or loudspeakers. A program has no filter against the echo of loudspeakers, a page has the one of the browser: with a program use headphones.
+- `lobby.is_heard(seat)` is for a sign beside a figure. As with the messages, no tape has it.
+- Up to six speak in a room at once. A pause of the game stops the voice as well.
+
+It is speech as on a telephone: 11,025 numbers a second in 4 bits each (IMA ADPCM), in lines of 40 ms with 300 letters. That is 8 KB a second to the server for each who speaks, and as much from it for each whom somebody hears.
+A voice comes about a fifth of a second late, beside the way through the network. On a Xeon at 2.3 GHz one second of speaking costs 0.5 ms of the processor, one second of hearing somebody as much, and ten seconds of six voices in a room of eight cost the hall about 1 ms, without the sockets.
+It is Blood alone, so it is the same in a program and in a page. Opus would need about half of the bytes, but it is a large library of others.
+
 A code has only consonants, so no word comes out by chance, and no letter looks like a number. `lobby.code_in(text)` finds it also in small letters and with gaps.
 
 ## The server
@@ -67,7 +86,7 @@ For a game of `peers` there is a ready program:
 
 ```sh
 sh tools/build.sh hall && tools/bit web puck
-HALL_GAMES=puck-1 HALL_PAGE=dist/puck-web HALL_CHAT=1 GATE_KEEPS=dist/puck.players GATE_REPORTS=dist/puck.reports dist/hall
+HALL_GAMES=puck-1 HALL_PAGE=dist/puck-web HALL_CHAT=1 HALL_VOICE=1 GATE_KEEPS=dist/puck.players GATE_REPORTS=dist/puck.reports dist/hall
 ```
 
 Then open http://127.0.0.1:8080 in two windows. Start it as a user of its own, with `umask 077`: the two files are about people.
@@ -108,11 +127,10 @@ A connection that breaks comes back by itself. The seat stays free for 20 second
 | The key of a player, a number by chance that their browser or program made | only a sum of it (SHA-256), in memory | until 20 seconds after they left |
 | Their name, their room and their seat | in memory | the same |
 | Their address | in memory, for the limits | until 5 minutes after their last wrong code, else until a minute after they left |
-
 | How well they play, in each game | under the sum of their key, in memory and in the file of `GATE_KEEPS` | until they did not come for 90 days |
-
 | Whom they blocked, and until when they are quiet | the same | the same |
 | What they wrote | in memory: the last 20 lines, with who got them | 5 minutes, at most 6 |
+| What they said with their voice | nowhere: each line goes on at once | not at all |
 | A report: when, in which game, the sums of both keys, the name, the reason, and the lines that the reporter got | the file of `GATE_REPORTS` | 30 days |
 | The address of somebody who reported | in memory, so that three reports from one home count as one | a day |
 
@@ -120,7 +138,7 @@ Without `GATE_KEEPS` and `GATE_REPORTS` nothing goes into a file. The log has no
 
 ## The lines
 
-The program or the page round the game carries each line that begins with `lobby`, `peers`, `realm` or `chat` as it is, and says these itself:
+The program or the page round the game carries each line that begins with `lobby`, `peers`, `realm`, `chat` or `voice` as it is, and says these itself:
 
 | Line | Who says it |
 | --- | --- |
@@ -131,17 +149,20 @@ The program or the page round the game carries each line that begins with `lobby
 | `lobby make puck-1 2`, `lobby join puck-1 BCDFG`, `lobby leave`, `lobby name Ada` | The game, to the server. |
 | `lobby look puck-1 2 europe`, `lobby won 0`, `lobby draw` | The game: it looks for strangers from this part of the world, and who won. The server says `lobby looks` until somebody is there. |
 | `chat on`, `chat off`, `chat say Hello` | The game: whether this player wants messages, and one of them. |
+| `voice on`, `voice off`, `voice` with 300 letters | The game: whether this player wants to hear and be heard, and 40 ms of their voice. |
 | `lobby block 1`, `lobby unblock 1`, `lobby report 1 words` | The game: about the player in this seat. |
 | `lobby open`, `lobby room BCDFG 1 2`, `lobby here 0 1`, `lobby away 0`, `lobby out` | The server: it hears you; your room, your seat and how many there are; who is there; whose connection broke; you are in no room. |
 | `lobby no code`, `game`, `full`, `wait`, `busy`, `lobby elsewhere` | The server: why not. |
-| `lobby slow`, `lobby quiet`, `lobby reported` | The server: too many lines; this player can write nothing for a day; the report is written. |
-| `private name 1 Ada`, `private chat 1 Hello`, `private blocked 1 3` | The server: what somebody calls themselves, what they wrote, and whom this player blocked. Lines that begin with `private` are in `app.private_messages()` and on no tape. |
+| `lobby slow`, `lobby quiet`, `lobby reported` | The server: too many lines; this player can write and say nothing for a day; the report is written. |
+| `private name 1 Ada`, `private chat 1 Hello`, `private voice 1` with the letters, `private blocked 1 3` | The server: what somebody calls themselves, what they wrote and said, and whom this player blocked. Lines that begin with `private` are in `app.private_messages()` and on no tape. |
 
 `lobby.Hall` is the server without a network: `hall.meet(wire, address)`, `hall.hear(wire, line)`, `hall.gone(wire)`, `hall.step()`, `hall.tell()` and `hall.ended()`, as for [`realm`](realm.md#the-server-alone).
 
 ## Limits
 
-- Tried on one computer with Linux: two pages in a hidden Chrome with nothing in common, two programs with the bridge, players over sockets in `blood test`. Nobody tried it between two homes, on Windows or behind a proxy.
+- Tried on one computer with Linux: two pages in a hidden Chrome with nothing in common, two programs with the bridge, players over sockets in `blood test`. The voice went from one page to another with the microphone that Chrome makes up, and nobody has judged it with their ears. Nobody tried it between two homes, on Windows or behind a proxy.
 - A player who deletes their key is new for the server: a block and a quiet day do not hold somebody who knows this. Only accounts can, and there are none.
 - One program holds all rooms. When it ends, the rooms are gone, and the games say so and go on with the computer.
+- Everything goes through the server, also when two players could reach each other directly. That works through each router and shows nobody the address of another one, but it costs the way there. A direct way with WebRTC exists only by hand, in [`ruckus`](../examples/ruckus/web/head.html).
+- Phone apps have no microphone yet, a page on a phone has one.
 - Friends from a store such as Steam need its program: that is [#48](https://github.com/anything-that-has-blood/bloodbit/issues/48).

@@ -1,0 +1,160 @@
+/// Ground that is not flat: the heights below a world, the bases of houses, and the steps to their doors.
+namespace layout
+
+/// A hill, or a hollow when `high` is less than 0. It ends `wide` / 2 from its middle, and there it is flat.
+@derive(bloodbit.Content, Copy, std.Show) pub struct Hill { pub at: geo.Vec2 = geo.Vec2.ZERO, pub high: f32, pub wide: f32 }
+
+/// Where the heights below a world come from: from `[hill.NAME]` in its rules, or from the game.
+@derive(bloodbit.Content, Copy, Eq, std.Show) pub enum From { Hills, Game }
+
+/// The heights below a world. Without anything it is flat.
+@derive(std.Show) pub struct Ground { hills: Vec<Hill> = [], low: geo.Vec2 = geo.Vec2.ZERO, cell: f32 = 1.0, across: u64 = 0, numbers: Vec<f32> = [] }
+
+/// The heights of a game between two corners, from a function that gives the height at a place: `layout.Ground.of(geo.vec2(-200.0, -200.0), geo.vec2(200.0, 200.0), { x, z => hills.height(x, z) })`. Farther out it is as high as the rim.
+pub fn Ground.of(low: geo.Vec2, high: geo.Vec2, height: |f32, f32| -> f32, cell: f32 = 2.0) -> Ground {
+    let me = Ground { low, cell, across: std.num.max(std.f32.ceil((high.x - low.x) / cell).to_u64() + 1, 2) }
+    let along = std.num.max(std.f32.ceil((high.y - low.y) / cell).to_u64() + 1, 2)
+    for z in 0..along { for x in 0..me.across { me.numbers.push(height(low.x + x.to_f32() * cell, low.y + z.to_f32() * cell)) } }
+    me
+}
+
+/// Nothing lies higher or lower than 0.
+pub fn Ground.is_flat(me: Ground) -> bool { me.hills.is_empty() && me.numbers.is_empty() }
+
+/// The height at a place, without what the streets changed.
+pub fn Ground.height(me: Ground, x: f32, z: f32) -> f32 {
+    if me.numbers.is_empty() {
+        let sum = 0.0f32
+        for one in me.hills { let far = 2.0 * geo.vec2(x, z).distance_to(one.at) / one.wide; if far < 1.0 { let left = 1.0 - far * far; sum += one.high * left * left } }
+        return sum
+    }
+    let along = me.numbers.len() / me.across
+    let (right, down) = (geo.clamp((x - me.low.x) / me.cell, 0.0, (me.across - 1).to_f32()), geo.clamp((z - me.low.y) / me.cell, 0.0, (along - 1).to_f32()))
+    let (column, row) = (std.num.min(right.to_u64(), me.across - 2), std.num.min(down.to_u64(), along - 2))
+    let (u, v) = (right - column.to_f32(), down - row.to_f32())
+    let first = row * me.across + column
+    let (near, far) = (me.numbers[first], me.numbers[first + me.across + 1])
+    if u > v { let side = me.numbers[first + 1]; near + (side - near) * u + (far - side) * v } else { let side = me.numbers[first + me.across]; near + (side - near) * v + (far - side) * u }
+}
+
+/// The plate of a junction is flatter than its streets, so the land below it lies deeper.
+const JUNCTION: f32 = 0.25
+
+/// The height of the land at a place, with what the streets cut into it and filled. A game gives its land these heights.
+pub fn Town.land(me: Town, x: f32, z: f32) -> f32 {
+    if me.ground.is_flat() { return 0.0 }
+    let high = me.net.ground(x, z, me.ground.height(x, z))
+    let (way, along) = me.net.near(geo.vec3(x, high, z), 8.0) ?? return high
+    let one = me.net.ways[way.to_u64()].clone()
+    let node = if along < one.length * 0.5 { one.span.from_ } else { one.span.to }
+    let at = me.net.nodes[node.to_u64()].at
+    high - JUNCTION * geo.smooth_step(4.0, 1.0, geo.vec2(x, z).distance_to(geo.vec2(at.x, at.z)) - me.net.cut(node))
+}
+
+/// A place on the map as one on the land.
+fn Town.over(me: Town, at: geo.Vec2) -> geo.Vec3 { geo.vec3(at.x, me.land(at.x, at.y), at.y) }
+
+/// The lowest and the highest ground below a plot.
+fn Town.ends_below(me: Town, plot: Plot) -> (f32, f32) {
+    let (low, high) = (1.0e9f32, -1.0e9f32)
+    let (side, front) = (side_of(plot.front).scale(plot.half.x), plot.front.scale(plot.half.y))
+    for i in 0..7u32 { for k in 0..7u32 {
+        let at = plot.at.add(side.scale(i.to_f32() / 3.0 - 1.0)).add(front.scale(k.to_f32() / 3.0 - 1.0))
+        let y = me.land(at.x, at.y)
+        low = std.f32.min(low, y)
+        high = std.f32.max(high, y)
+    } }
+    (low, high)
+}
+
+/// Lets a house stand level over the highest ground below it.
+fn Town.settle(me: Town, mut house: House) {
+    if me.ground.is_flat() { return }
+    let (low, high) = me.ends_below(house.plot())
+    house.base = std.f32.ceil(high * 20.0 + 1.0) / 20.0
+    house.drop = house.base - low
+}
+
+/// How high the base of a house can be.
+fn Town.base_of(me: Town, house: House) -> f32 { (me.rules.house.get(house.kind) ?? return 0.0).base }
+
+/// The place before a door, and the steps from there down.
+const STONE: f32 = 1.0
+const STONE_WIDE: f32 = 1.8
+const STEP_HIGH: f32 = 0.17
+const STEP_DEEP: f32 = 0.3
+const MOST_STEPS: u32 = 16
+
+/// So many steps lead from a door at this place of the front down to the land.
+fn Town.steps_at(me: Town, house: House, x: f32) -> u32 {
+    if me.ground.is_flat() { return 0 }
+    for count in 0..MOST_STEPS { if me.below(house, x, house.deep * 0.5 + STONE + count.to_f32() * STEP_DEEP) > -(count.to_f32() + 1.2) * STEP_HIGH { return count } }
+    MOST_STEPS
+}
+
+/// The land at a place of a house, counted from the floor of the house.
+fn Town.below(me: Town, house: House, x: f32, z: f32) -> f32 { let at = house.place(geo.vec3(x, 0.0, z)); me.land(at.x, at.z) - house.base }
+
+/// Why a house cannot stand where it is, or nothing. `room` stays between the steps and the street.
+fn Town.unfit(me: Town, house: House, room: f32 = 0.0) -> str {
+    if me.ground.is_flat() { return "" }
+    let most = me.base_of(house)
+    if house.drop > most { return "the ground falls ${shown(house.drop)} metres below it, and its base can be ${shown(most)} high at most" }
+    let count = 0u32
+    let doors: Vec<f32> = if house.doors.is_empty() { [house.wide * -0.35, 0.0, house.wide * 0.35] } else { [house.doors[0].at.x] }
+    for x in doors { count = std.num.max(count, me.steps_at(house, x)) }
+    let long = STONE + count.to_f32() * STEP_DEEP
+    if count == MOST_STEPS { return "the land before its door is too deep for steps" }
+    if !me.is_off_street(Plot { at: house.at.add(house.front.scale((house.deep + long) * 0.5)), half: geo.vec2(STONE_WIDE * 0.5, long * 0.5), front: house.front }, room) { return "the steps from its door end on the street" }
+    ""
+}
+
+/// The base below a house and the place before its door, as far as the ground falls away there.
+fn House.foot(me: House, mut to: Vec<Block>) {
+    if me.drop == 0.0 { return }
+    to.push(slab(me.whole(), -me.drop - 0.3, 0.0, BASE))
+    let door = me.doors.get(0) ?? return
+    to.push(slab(Part { low: geo.vec2(door.at.x - STONE_WIDE * 0.5, door.at.y), high: geo.vec2(door.at.x + STONE_WIDE * 0.5, door.at.y + STONE) }, -me.drop - 0.3 - me.steps.to_f32() * STEP_HIGH, 0.0, STEPS))
+}
+
+const BASE: u32 = 0x8b857a
+const STEPS: u32 = 0xa09a90
+
+/// The steps before the door that one sees.
+fn House.door_steps(me: House, mut to: Vec<Block>) {
+    let door = me.doors.get(0) ?? return
+    for i in 0..me.steps {
+        let (z, top) = (door.at.y + STONE + i.to_f32() * STEP_DEEP, (i + 1).to_f32() * -STEP_HIGH)
+        to.push(slab(Part { low: geo.vec2(door.at.x - STONE_WIDE * 0.5, z), high: geo.vec2(door.at.x + STONE_WIDE * 0.5, z + STEP_DEEP) }, me.steps.to_f32() * -STEP_HIGH - 0.8, top, STEPS))
+    }
+}
+
+/// The slope below them. It goes on into the land, so that no edge is left.
+fn House.door_ramp(me: House) -> Option<Ramp> {
+    if me.drop == 0.0 { return .None }
+    let door = me.doors.get(0) ?? return .None
+    let (long, up) = ((me.steps.to_f32() + 1.5) * STEP_DEEP, (me.steps.to_f32() + 1.5) * STEP_HIGH)
+    let slope = std.f32.sqrt(long * long + up * up)
+    let normal = geo.vec3(0.0, long / slope, up / slope)
+    .Some(Ramp { at: geo.vec3(door.at.x, up * -0.5, door.at.y + STONE + long * 0.5).sub(normal.scale(0.1)), size: geo.vec3(STONE_WIDE, 0.2, slope), turn: geo.Quat.turned(geo.Vec3.RIGHT, std.f32.atan2(up, long)) })
+}
+
+/// Whether a place that counts from a house lies beside it, so that the land carries what stands there.
+fn House.is_beside(me: House, at: geo.Vec3) -> bool { std.f32.abs(at.x) > me.wide * 0.5 || std.f32.abs(at.z) > me.deep * 0.5 }
+
+/// The foot of a thing on the land: as deep as its lowest corner, so that it does not float.
+fn Town.stand_at(me: Town, at: geo.Vec2, turn: f32, size: geo.Vec3) -> f32 {
+    if me.ground.is_flat() { return 0.0 }
+    let low = me.land(at.x, at.y)
+    for corner in plot_of(at, turn, geo.vec3(std.f32.min(size.x, 2.0), size.y, std.f32.min(size.z, 2.0))).corners() { low = std.f32.min(low, me.land(corner.x, corner.y)) }
+    low
+}
+
+/// The land round a house as a shape of a space, whose places count from the house.
+fn Town.patch(me: Town, house: House, low: geo.Vec2, high: geo.Vec2, cell: f32) -> (Vec<f32>, u64) {
+    let across = std.f32.ceil((high.x - low.x) / cell).to_u64() + 1
+    let along = std.f32.ceil((high.y - low.y) / cell).to_u64() + 1
+    let numbers: Vec<f32> = Vec.with_capacity(across * along)
+    for z in 0..along { for x in 0..across { numbers.push(me.below(house, low.x + x.to_f32() * cell, low.y + z.to_f32() * cell)) } }
+    (numbers, across)
+}

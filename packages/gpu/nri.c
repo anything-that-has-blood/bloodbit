@@ -258,10 +258,13 @@ int32_t gpu_grower(NriDevice* device, uint32_t width, uint32_t height, uint32_t 
     if (!growers.IsUpscalerSupported(device, desc.type)) return NriResult_UNSUPPORTED;
     return growers.CreateUpscaler(device, &desc, grower);
 }
-/* The most samples for each pixel that the card can paint, for the light and the depth. */
-uint32_t gpu_most_samples(NriDevice* device) {
+/* So many samples for each pixel, for the light and the depth, or what the card can paint in their place: not each card knows 2 or 8, and nearly all know 4. */
+uint32_t gpu_samples(NriDevice* device, uint32_t asked) {
     NriFormatSupportBits both = core.GetFormatSupport(device, NriFormat_RGBA16_SFLOAT) & core.GetFormatSupport(device, NriFormat_D32_SFLOAT);
-    return both & NriFormatSupportBits_MULTISAMPLE_8X ? 8 : both & NriFormatSupportBits_MULTISAMPLE_4X ? 4 : both & NriFormatSupportBits_MULTISAMPLE_2X ? 2 : 1;
+    if (asked >= 8 && both & NriFormatSupportBits_MULTISAMPLE_8X) return 8;
+    if (asked >= 2 && asked < 4 && both & NriFormatSupportBits_MULTISAMPLE_2X) return 2;
+    if (asked >= 2 && both & NriFormatSupportBits_MULTISAMPLE_4X) return 4;
+    return asked >= 2 && both & NriFormatSupportBits_MULTISAMPLE_2X ? 2 : 1;
 }
 /* `BLOODBIT_PACKS=astc` or `plain` plays a card of a phone that does not know BC3, or no packed pictures. */
 uint32_t gpu_reads(NriDevice* device, uint32_t format) {

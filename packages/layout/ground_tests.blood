@@ -1,0 +1,92 @@
+/// Worlds on ground that is not flat.
+namespace layout
+
+/// The district of the other tests on a hill, and with a hollow at its rim.
+fn hill_law(high: f32) -> str { "${LAW.replace("[house.cottage]", "[house.cottage]\nbase = 2.5").replace("gap = [2, 5]", "gap = [2, 5], back = [4, 5]")}\n[hill.top]\nat = [-20, -10]\nhigh = $high\nwide = 170\n[hill.pond]\nat = [50, 40]\nhigh = ${high * -0.3}\nwide = 90\n" }
+
+test "a hill is highest in its middle and ends at its rim" {
+    let town = town_of(hill_law(5.0))
+    assert town.ground.height(-20.0, -10.0) == 5.0
+    assert town.ground.height(-20.0, 90.0) == 0.0 && town.ground.height(50.0, 40.0) < 0.0
+    assert town_of(LAW).ground.is_flat() && town_of(LAW).land(3.0, 4.0) == 0.0
+}
+
+test "streets follow a hill, and each house stands level over all ground below it" {
+    for seed in 1..=6u32 {
+        let town = town_of(hill_law(5.0).replace("seed = 3", "seed = $seed"))
+        assert std.text.join(town.faults, "|") == ""
+        let (low, high) = (1.0e9f32, -1.0e9f32)
+        for way in town.net.all() {
+            let line = town.net.ways[way.to_u64()].line.clone()
+            for i in 0..line.len() - 1 { low = std.f32.min(low, line[i].y); high = std.f32.max(high, line[i].y); assert std.f32.abs(line[i + 1].y - line[i].y) <= 0.109 * line[i + 1].sub(line[i]).with_y(0.0).length() + 0.001 }
+        }
+        assert high - low > 2.0
+        let steps: u32 = 0
+        for house in town.houses {
+            let law = town.rules.house.get(house.kind) ?? continue
+            for corner in house.plot().corners() { let y = town.land(corner.x, corner.y); assert y < house.base && house.base - y <= house.drop + 0.001 }
+            assert house.drop <= law.base
+            steps += house.steps
+        }
+        assert steps > 5
+        for one in town.things { let deep = town.land(one.at.x, one.at.z) - one.at.y; assert deep > -0.001 && deep < 0.8 }
+        assert [one.words.clone() for one in town.survey()] == []
+    }
+}
+
+test "a walker comes from the street over the land and the steps into a house" {
+    let town = town_of(hill_law(5.0))
+    let best: u64 = 0
+    for i in 0..town.houses.len() { if town.houses[i].steps > town.houses[best].steps { best = i } }
+    let house = town.houses[best].clone()
+    assert house.steps > 2
+    let space = bump.Space {}
+    let heights: Vec<f32> = []
+    for z in 0..81u32 { for x in 0..81u32 { heights.push(town.land(house.at.x - 20.0 + x.to_f32() * 0.5, house.at.y - 20.0 + z.to_f32() * 0.5)) } }
+    let land = space.land(move heights, 81, 0.5)
+    let _ = space.add(land, on(house.at).place())
+    let _ = house.fill(mut space)
+    let start = house.place(town.street_at(house) ?? geo.Vec3.ZERO)
+    let walker = bump.Walker { at: start.add(geo.vec3(0.0, 0.5, 0.0)).place(), radius: 0.28, height: 1.7 }
+    let before = house.doors[0].at.y + 3.5
+    for goal in [house.place(geo.vec3(house.doors[0].at.x, 0.0, before)), house.place(geo.vec3(house.doors[0].at.x, 0.0, house.doors[0].at.y - 0.8))] {
+        for _ in 0..900u32 { let way = goal.sub(walker.at.vec3()).with_y(0.0); if way.length() > 0.1 { walker.walk(space, way.normalized().scale(2.0), 1.0 / 60.0) } }
+    }
+    assert town.inside_of(walker.at.vec3()) == .Some(best.to_u32())
+    assert std.f32.abs(walker.at.vec3().y - house.base) < 0.05
+}
+
+test "what does not fit on the ground has a name" {
+    let steep = town_of(hill_law(40.0))
+    assert steep.faults.any({ (one: str) -> bool => one.starts_with("the street `") && one.contains("too steep: ") && one.ends_with("at most 10") })
+    let hand = town_of(hill_law(5.0).replace("base = 2.5", "base = 0.2"), [("a.toml", "[house.mill_3]\nat = [2, 1]\nturn = 180\n")])
+    assert hand.faults.any({ (one: str) -> bool => one.contains("`old` must have 18 houses") && one.contains("the ground is too steep") })
+    assert hand.faults.any({ (one: str) -> bool => one.starts_with("`mill_3` (a.toml:1) cannot stand at 2.0 1.0: the ground falls ") && one.ends_with("metres below it, and its base can be 0.2 high at most") })
+}
+
+test "the ground of a game counts like that of the rules, and who has the rules alone hears of it" {
+    let hills = town_of(hill_law(5.0))
+    let ground = Ground.of(geo.vec2(-120.0, -120.0), geo.vec2(120.0, 120.0), { x, z => hills.ground.height(x, z) }, 0.5)
+    let faults: Vec<str> = []
+    let town = make(read("law.toml", std.bytes.of_str("ground = \"Game\"\n$LAW"), mut faults), [], faults, ground)
+    assert town.faults == []
+    for i in 0..town.houses.len() { let at = town.houses[i].at; assert std.f32.abs(town.ground.height(at.x, at.y) - hills.ground.height(at.x, at.y)) < 0.01 && town.houses[i].base > town.land(at.x, at.y) }
+    town.throw(4)
+    assert !town.ground.is_flat()
+    assert town_of("ground = \"Game\"\n$LAW").faults.any({ (one: str) -> bool => one.starts_with("the ground of this world comes from the game") })
+    let quiet: Rules = read("law.toml", std.bytes.of_str(LAW), mut faults)
+    assert make(move quiet, [], [], ground).faults.any({ (one: str) -> bool => one.contains("write `ground = \"Game\"`") })
+}
+
+test "a thing by hand counts its height from the land" {
+    let town = town_of(hill_law(5.0), [("a.toml", "[thing.box]\nkind = \"bench\"\nat = [-20, 0, -10]\n[thing.lamp]\nkind = \"bench\"\nat = [-20, 2, -14]\n")])
+    let (box, lamp) = (town.things[town.things.len() - 2].clone(), town.things[town.things.len() - 1].clone())
+    assert std.f32.abs(box.at.y - 5.0) < 0.05 && std.f32.abs(lamp.at.y - 6.97) < 0.05
+}
+
+test "a world on a hill is the same on each system" {
+    let town = town_of(hill_law(5.0))
+    let sum: u64 = 0
+    for house in town.houses { sum = sum ^ std.hash.xxh64(std.bytes.of_str("${house.name} ${house.at} ${house.base} ${town.print(house)}"), 1) }
+    assert sum == 263450151689062958
+}

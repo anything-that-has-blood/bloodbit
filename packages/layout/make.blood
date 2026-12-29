@@ -29,6 +29,10 @@ pub struct House {
     pub things: Vec<Thing> = []
     /// The way to the rooms above, when there are some.
     pub stairs: Option<Stairs> = Option.None
+    /// How high its ground floor is in the world. From there the ground falls `drop` metres at most below it, and `steps` lead down from its door.
+    pub base: f32 = 0.0
+    pub drop: f32 = 0.0
+    pub steps: u32 = 0
     pub hand: str = ""
 }
 
@@ -42,6 +46,7 @@ pub struct Town {
     pub signs: Vec<Sign> = []
     /// What the rules demand and could not do, and changes by hand that do not fit.
     pub faults: Vec<str> = []
+    pub ground: Ground = Ground {}
     rules: Rules
     hands: Vec<Hand>
     /// The files as they are, and their mistakes.
@@ -60,11 +65,11 @@ pub struct Town {
 /// A place in a house as a place in the world.
 pub fn House.place(me: House, at: geo.Vec3) -> geo.Vec3 {
     let spot = me.at.add(side_of(me.front).scale(at.x)).add(me.front.scale(at.z))
-    geo.vec3(spot.x, at.y, spot.y)
+    geo.vec3(spot.x, me.base + at.y, spot.y)
 }
 
 /// A place of the world as one in the house.
-pub fn House.inner(me: House, at: geo.Vec3) -> geo.Vec3 { let way = geo.vec2(at.x, at.z).sub(me.at); geo.vec3(way.dot(side_of(me.front)), at.y, way.dot(me.front)) }
+pub fn House.inner(me: House, at: geo.Vec3) -> geo.Vec3 { let way = geo.vec2(at.x, at.z).sub(me.at); geo.vec3(way.dot(side_of(me.front)), at.y - me.base, way.dot(me.front)) }
 
 fn House.plot(me: House) -> Plot { Plot { at: me.at, half: geo.vec2(me.wide * 0.5, me.deep * 0.5), front: me.front } }
 
@@ -73,12 +78,13 @@ pub fn House.door(me: House) -> geo.Vec2 { for door in me.doors { if door.to == 
 
 pub fn Town.house(me: Town, name: str) -> Option<u32> { me.names.lookup(name) }
 
-/// What the pieces of work share while a world is made. `kept` is ground without houses, from the doors of the houses by hand to the street. `tight` brings the houses of a district nearer together.
-struct Maker { town: Town, plots: Plots = Plots {}, placed: std.Set<str> = std.Set.new(), demanded: Vec<(str, str)> = [], kept: Plots = Plots {}, tight: std.Map<u32, f32> = std.Map.new() }
+/// What the pieces of work share while a world is made. `kept` is ground without houses, from the doors of the houses by hand to the street. `tight` brings the houses of a district nearer together. `steep` counts the places in a district where the ground let no house stand.
+struct Maker { town: Town, plots: Plots = Plots {}, placed: std.Set<str> = std.Set.new(), demanded: Vec<(str, str)> = [], kept: Plots = Plots {}, tight: std.Map<u32, f32> = std.Map.new(), steep: std.Map<u32, u32> = std.Map.new() }
 
-/// Makes the world. `more` are mistakes of its files that somebody found before.
-pub fn make(move rules: Rules, move hands: Vec<Hand>, more: [str] = []) -> Town {
+/// Makes the world. `more` are mistakes of its files that somebody found before. `ground` are the heights of the game, when it has some of its own.
+pub fn make(move rules: Rules, move hands: Vec<Hand>, more: [str] = [], ground: Ground = Ground {}) -> Town {
     let me = Maker { town: Town { rules: move rules, hands: move hands, faults: more.to_vec(), told: more.to_vec() } }
+    me.town.take_ground(ground)
     me.town.check_names()
     me.lay_streets()
     let streets = me.clone()
@@ -98,14 +104,15 @@ pub fn make(move rules: Rules, move hands: Vec<Hand>, more: [str] = []) -> Town 
     me.change_things()
     me.set_signs()
     me.town.check_hands(me.placed)
-    me.town.check_demands()
+    me.town.check_demands(me.steep)
     me.town.check_places(me.plots)
     me.town.check_things(me.plots)
     for i in 0..me.town.houses.len() { me.town.squares.push_entry(square_of(me.town.houses[i].at), i.to_u32()) }
     for i in 0..me.town.things.len() { me.town.fields.push_entry(square_of(geo.vec2(me.town.things[i].at.x, me.town.things[i].at.z)), i.to_u32()) }
     me.town.streets = std.text.join([("${lane.way} ${lane.half} ${lane.sign} ${lane.points}") for lane in me.town.lanes], "\n")
+    if !me.town.ground.is_flat() { me.town.streets.push("${me.town.ground}") }
     let prints = kiln.Key.of(me.town.streets)
-    for house in me.town.houses { prints.add(std.bytes.of_str("${house.name} ${house.at} ${house.turn} ${me.town.print(house)}")) }
+    for house in me.town.houses { prints.add(std.bytes.of_str("${house.name} ${house.at} ${house.turn} ${me.town.print(house)} ${house.base}")) }
     for thing in me.town.things { prints.add(std.bytes.of_str("${thing.at} ${thing.turn} ${me.town.blocks(thing)}")) }
     me.town.stamp = prints.number()
     let Maker { town, .. } = move me
@@ -113,7 +120,14 @@ pub fn make(move rules: Rules, move hands: Vec<Hand>, more: [str] = []) -> Town 
 }
 
 fn on(at: geo.Vec2) -> geo.Vec3 { geo.vec3(at.x, 0.0, at.y) }
-fn flat_ground(x: f32, z: f32) -> f32 { 0.0 }
+
+/// Heights from the game count, and otherwise the hills of the rules. Who has the rules alone must know that something is missing.
+fn Town.take_ground(mut me: Town, ground: Ground) {
+    let given = !ground.is_flat()
+    me.ground = if given { ground.clone() } else { Ground { hills: me.rules.hill.all.clone() } }
+    if given && me.rules.ground == .Hills { me.faults.push("the game gives the ground of this world: write `ground = \"Game\"` into the first file, so that `tools/bit layout` knows it") }
+    if !given && me.rules.ground == .Game { me.faults.push("the ground of this world comes from the game, and here it is flat: ask the open game with `tools/bit GAME \"layout survey\"`") }
+}
 
 /// A district lays every second piece of a street first, and then what joins them. One piece after the other would swing more and more.
 fn Maker.lay_streets(mut me: Maker) {
@@ -136,7 +150,9 @@ fn Maker.lay_streets(mut me: Maker) {
 }
 
 fn Maker.lay(mut me: Maker, lane: u64, points: [geo.Vec3]) {
-    let laid = me.town.net.lay(lane.to_u32(), points, flat_ground)
+    let ground = me.town.ground
+    let laid = me.town.net.lay(lane.to_u32(), points, { x, z => ground.height(x, z) })
+    if laid.bridges + laid.tunnels > 0.0 { me.town.faults.push("the street `${me.town.lanes[lane].name}` leaves the ground: ${shown(laid.bridges)} metres on a bridge, ${shown(laid.tunnels)} in a tunnel. Let it climb more with `climb`, or go round the hill") }
     if laid.why != "" { me.town.faults.push("the street `${me.town.lanes[lane].name}` cannot be there: ${laid.why}") }
 }
 
@@ -251,6 +267,7 @@ fn Maker.furnish_all(mut me: Maker) {
         me.town.houses[i].doors = move made.doors
         me.town.houses[i].windows = move made.windows
         me.town.houses[i].stairs = made.stairs
+        if !me.town.houses[i].doors.is_empty() { me.town.houses[i].steps = me.town.steps_at(me.town.houses[i], me.town.houses[i].doors[0].at.x) }
         for thing in move made.things { thing.house = i.to_u32(); me.town.houses[i].things.push(move thing) }
     }
 }
@@ -269,6 +286,7 @@ fn Maker.stand_by_hand(mut me: Maker) {
         house.at = at
         house.front = if one.is_.turn is .Some(turn) { let round = turn * geo.PI / 180.0; geo.vec2(geo.sin(round), geo.cos(round)) } else { me.town.to_street(at) }
         house.turn = std.f32.atan2(house.front.x, house.front.y)
+        me.town.settle(mut house)
         let door = house.at.add(house.front.scale(house.deep * 0.5 + 0.8))
         let way = me.town.to_street(door)
         let far = me.town.street_far(door)
@@ -301,7 +319,7 @@ fn Town.pieces(me: Town, lane: u32) -> Vec<(u32, bool)> {
     if left.is_empty() || me.lanes[lane.to_u64()].points.is_empty() { return made }
     let start = on(me.lanes[lane.to_u64()].points[0])
     let best = (1.0e9f32, 0u32)
-    for way in left { let span = me.net.ways[way.to_u64()].span; for node in [span.from_, span.to] { let far = me.net.nodes[node.to_u64()].at.distance_to(start); if far < best.0 { best = (far, node) } } }
+    for way in left { let span = me.net.ways[way.to_u64()].span; for node in [span.from_, span.to] { let far = me.net.nodes[node.to_u64()].at.sub(start).with_y(0.0).length(); if far < best.0 { best = (far, node) } } }
     let node = best.1
     while true {
         let next: Option<u64> = .None
@@ -317,7 +335,7 @@ fn Town.pieces(me: Town, lane: u32) -> Vec<(u32, bool)> {
 
 /// Metres to the edge of the nearest street, or a large number when none is near.
 fn Town.off_street(me: Town, at: geo.Vec2) -> f32 {
-    let (way, _) = me.net.near(on(at), 8.0) ?? return 8.0
+    let (way, _) = me.net.near(if me.ground.is_flat() { on(at) } else { me.over(at) }, 8.0) ?? return 8.0
     me.net.ways[way.to_u64()].near(on(at)).1 - me.lanes[me.net.ways[way.to_u64()].span.kind.to_u64()].half
 }
 
@@ -352,12 +370,15 @@ fn Maker.line(mut me: Maker, number: u32) {
                 let along = at + house.wide * 0.5
                 let (there, way_on) = one.at(if back { one.length - along } else { along })
                 let ahead = if back { geo.vec2(-way_on.x, -way_on.z) } else { geo.vec2(way_on.x, way_on.z) }
+                if !me.town.ground.is_flat() { ahead = ahead.normalized() }
                 let out = if right { geo.vec2(-ahead.y, ahead.x) } else { geo.vec2(ahead.y, -ahead.x) }
                 house.front = out.scale(-1.0)
                 house.turn = std.f32.atan2(house.front.x, house.front.y)
                 house.at = geo.vec2(there.x, there.z).add(out.scale(lane.half + off + house.deep * 0.5))
                 let yard = Plot { at: house.at.add(house.front.scale(off * 0.5)), half: geo.vec2(house.wide * 0.5, (house.deep + off) * 0.5 - 0.3), front: house.front }
                 if me.plots.near(yard, std.f32.min(gap, 1.0)).len() > 0 || me.kept.near(yard, 0.0).len() > 0 || !me.town.is_off_street(house.plot(), 1.0) { at += 1.0; continue }
+                me.town.settle(mut house)
+                if me.town.unfit(house, 0.4) != "" { me.steep.insert(lane.district, (me.steep.lookup(lane.district) ?? 0) + 1); at += 1.0; continue }
                 me.stand(move house)
                 at = along + (along - at) + gap
                 count += 2

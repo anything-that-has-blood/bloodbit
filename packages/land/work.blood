@@ -1,0 +1,98 @@
+/// What a player does to the ground: brushes along a line, and level ground below a building.
+namespace land
+
+/// `radius` is in metres. `soft` is the part of it, from the rim on, on which the brush fades out. `strength` goes from 0 to 1.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Brush { pub radius: f32 = 8.0, pub soft: f32 = 0.5, pub strength: f32 = 1.0 }
+
+/// Work on the ground as plain data, for an order of the game. A `line` can be one place. The same work gives the same ground, however fast the player drew it.
+@derive(papers.Kept, Eq, std.Show) pub enum Work {
+    /// The ground rises by so many metres along the line, or sinks when `by` is less than 0.
+    Raise { line: Vec<geo.Place>, brush: Brush, by: f32 }
+    /// The ground comes to the height of the line. When all its places have one height the ground gets level, and between two heights it is a slope.
+    Level { line: Vec<geo.Place>, brush: Brush }
+    /// Bumps that are smaller than the brush go away.
+    Smooth { line: Vec<geo.Place>, brush: Brush }
+    /// Level ground inside of these corners, for a building. Over `rim` metres around them it comes back to the land.
+    Floor { corners: Vec<geo.Place>, height: f64, rim: f32 }
+}
+
+/// The square of the way from a place to a piece of a line, and the height there.
+fn from_piece(a: geo.Place, b: geo.Place, x: f64, z: f64) -> (f32, f64) {
+    let (way_x, way_z) = ((b.x - a.x).to_f32(), (b.z - a.z).to_f32())
+    let (px, pz) = ((x - a.x).to_f32(), (z - a.z).to_f32())
+    let long = way_x * way_x + way_z * way_z
+    let part = if long > 0.0 { geo.clamp((px * way_x + pz * way_z) / long, 0.0, 1.0) } else { 0.0 }
+    let (dx, dz) = (px - way_x * part, pz - way_z * part)
+    (dx * dx + dz * dz, a.y + (b.y - a.y) * part.to_f64())
+}
+
+/// How much of the brush is felt so far from its middle.
+fn Brush.share(me: Brush, away: f32) -> f32 {
+    if away >= me.radius { return 0.0 }
+    let firm = me.radius * (1.0 - geo.clamp(me.soft, 0.0, 1.0))
+    if away <= firm { me.strength } else { (1.0 - geo.smooth_step(firm, me.radius, away)) * me.strength }
+}
+
+fn to_share(from_: f32, to: f32, share: f32) -> f32 { if share >= 1.0 { to } else { from_ + (to - from_) * share } }
+
+fn room_of(line: [geo.Place], more: f32) -> ((f64, f64), (f64, f64)) {
+    let (low, high) = ((std.f64.INFINITY, std.f64.INFINITY), (std.f64.NEG_INFINITY, std.f64.NEG_INFINITY))
+    for one in line {
+        low = (std.f64.min(low.0, one.x), std.f64.min(low.1, one.z))
+        high = (std.f64.max(high.0, one.x), std.f64.max(high.1, one.z))
+    }
+    let by = more.to_f64()
+    ((low.0 - by, low.1 - by), (high.0 + by, high.1 + by))
+}
+
+fn Edits.along(me: Edits, line: [geo.Place], brush: Brush, first: |f64, f64| -> f32, step: i64, make: |f32, f32, f64, f32| -> f32) -> Change {
+    if line.is_empty() || brush.radius <= 0.0 { return Change {} }
+    let (from_, to) = room_of(line, brush.radius)
+    let pieces: Vec<geo.Place> = []
+    for i in 0..line.len() { if i > 0 || line.len() == 1 { pieces.push(line[if i > 0 { i - 1 } else { 0 }]); pieces.push(line[i]) } }
+    me.make(from_, to, first, pieces, brush.radius, step) { x, z, height, near, mean =>
+        let (best, y) = (std.f32.INFINITY, 0.0f64)
+        for i in 0..near.len() / 2 { let (away, there) = from_piece(near[i * 2], near[i * 2 + 1], x, z); if away < best { best = away; y = there } }
+        let share = brush.share(std.f32.sqrt(best))
+        if share <= 0.0 { height } else { make(height, share, y, mean) }
+    }
+}
+
+/// What a piece of work would change. Nothing is changed before `put` gets it: `let change = me.ground.work(work, first)`, `me.ground.moved(change, first)`, `me.ground.put(change)`.
+pub fn Edits.work(me: Edits, work: Work, first: |f64, f64| -> f32) -> Change {
+    let up = me.bounds.middle.y
+    match work {
+        .Raise { line, brush, by } => me.along(line, brush, first, 0, { height, share, _, _ => height + by * share })
+        .Level { line, brush } => me.along(line, brush, first, 0, { height, share, y, _ => to_share(height, (y - up).to_f32(), share) })
+        .Smooth { line, brush } => me.along(line, brush, first, std.num.max(std.f32.round(brush.radius * 0.25 / me.bounds.cell).to_i64(), 1), { height, share, _, mean => to_share(height, mean, share) })
+        .Floor { corners, height, rim } => {
+            if corners.len() < 3 { return Change {} }
+            // The triangles below a wall reach to heights beside it, and these must be level too.
+            let firm = me.bounds.cell * 1.4143
+            let (from_, to) = room_of(corners, firm + rim)
+            let goal = (height - up).to_f32()
+            me.make(from_, to, first, [], 0.0, 0) { x, z, old, _, _ =>
+                let away = if within(corners, x, z) { 0.0 } else { from_rim(corners, x, z) - firm }
+                if away >= rim && away > 0.0 { old } else if away <= 0.0 { goal } else { to_share(old, goal, 1.0 - geo.smooth_step(0.0, rim, away)) }
+            }
+        }
+    }
+}
+
+/// Whether a place of the map lies inside of these corners.
+fn within(corners: [geo.Place], x: f64, z: f64) -> bool {
+    let odd = false
+    let last = corners.len() - 1
+    for i in 0..corners.len() {
+        let (a, b) = (corners[i], corners[last])
+        if (a.z > z) != (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x { odd = !odd }
+        last = i
+    }
+    odd
+}
+
+fn from_rim(corners: [geo.Place], x: f64, z: f64) -> f32 {
+    let best = std.f32.INFINITY
+    for i in 0..corners.len() { best = std.f32.min(best, from_piece(corners[i], corners[(i + 1) % corners.len()], x, z).0) }
+    std.f32.sqrt(best)
+}

@@ -1,0 +1,72 @@
+/// The way through the streets, the land and what stands there.
+namespace layout
+
+const STUFF: str = "$LAW\n[thing.block]\nsize = [6, 2, 0.4]\n[thing.crate]\nsize = [1, 1, 1]\n[thing.flag]\nsize = [1, 1, 1]\nhangs = true\n[thing.table_leg]\nsize = [0.2, 1, 0.2]\n"
+
+fn words_of(found: [Finding]) -> str { std.text.join([one.words.clone() for one in found], "|") }
+
+test "nothing is wrong outside in the worlds of two seeds, flat and on a hill" {
+    for seed in 1..=2u32 { for law in [LAW, hill_law(5.0)] {
+        let tour = town_of(law.replace("seed = 3", "seed = $seed")).tour()
+        assert words_of(tour.found) == ""
+        assert tour.parts > 6 && tour.walked == tour.houses + tour.parts
+    } }
+}
+
+test "a car stops at what stands on its street, and the place has a name" {
+    let town = town_of(STUFF)
+    let way = town.net.all()[0]
+    let (at, _) = town.net.ways[way.to_u64()].at(town.net.ways[way.to_u64()].length * 0.5)
+    let found = town_of(STUFF, [("a.toml", "[thing.crate_1]\nkind = \"crate\"\nat = [${at.x + 0.8}, 0, ${at.z + 0.8}]\n")]).tour().found
+    assert words_of(found) == "no car gets through this street: `crate_1` (a.toml:1) stands on it"
+    assert found[0].at.sub(at).with_y(0.0).length() < 1.5 && found[0].house == town.lanes[town.net.ways[way.to_u64()].span.kind.to_u64()].name
+}
+
+test "land that walls close off and a hole in it are found" {
+    let ring = "[thing.a]\nkind = \"block\"\nat = [0, 0, -2.8]\n[thing.b]\nkind = \"block\"\nat = [0, 0, 2.8]\n[thing.c]\nkind = \"block\"\nat = [-2.8, 0, 0]\nturn = 90\n[thing.d]\nkind = \"block\"\nat = [2.8, 0, 0]\nturn = 90\n"
+    let free = STUFF.replace("gap = [2, 5]", "gap = [2, 5]").replace("must = { ways_out = 3, houses = 18, kinds = [\"bakery\"] }", "must = { ways_out = 3 }")
+    let found = town_of(free, [("a.toml", ring.clone())]).tour().found
+    assert found.len() == 1 && found[0].words.starts_with("nobody gets to these ") && found[0].at.length() < 4.0
+    for name in ["a", "b", "c", "d"] { assert found[0].words.contains("`$name` (a.toml:") }
+    let open = town_of(free, [("a.toml", ring.split("[thing.d]")[0].clone())]).tour().found
+    assert words_of(open) == ""
+    let hole = town_of("$free[hill.pit]\nat = [0, 0]\nhigh = -5\nwide = 12\n").tour().found
+    assert hole.len() == 1 && hole[0].words.starts_with("a hole ") && hole[0].words.ends_with("metres deep: who falls in does not come out") && hole[0].at.length() < 6.0
+}
+
+test "a thing in the air floats, one that lies on another does not, and one that hangs may" {
+    let hand = "[thing.low]\nkind = \"crate\"\nat = [0, 0, 0]\n[thing.high]\nkind = \"crate\"\nat = [0, 1, 0]\n[thing.air]\nkind = \"crate\"\nat = [4, 1.6, 0]\n[thing.deep]\nkind = \"crate\"\nat = [8, -1.4, 0]\n[thing.sign]\nkind = \"flag\"\nat = [-4, 3, 0]\n"
+    assert words_of(town_of(STUFF, [("a.toml", hand)]).tour().found) == "`air` (a.toml:7) floats 1.6 metres above the ground|`deep` (a.toml:10) lies below the ground"
+    let house = town_of(STUFF).named("mill_1")
+    let (low, high) = (house.rooms[0].low, house.rooms[0].high)
+    let inside = "[thing.lamp]\nhouse = \"mill_1\"\nkind = \"table_leg\"\nat = [${(low.x + high.x) * 0.5}, 1.2, ${(low.y + high.y) * 0.5}]\n"
+    assert words_of(town_of(STUFF, [("a.toml", inside)]).tour().found) == "`lamp` (a.toml:1) floats 1.2 metres above the floor"
+}
+
+test "streets that do not meet, and more than the limits allow" {
+    let far = town_of("$LAW\n[street.quay]\nway = \"street\"\npoints = [[200, 0], [240, 0]]\n").tour()
+    assert words_of(far.found) == "no car comes here from `mill`: the streets do not meet" && far.found[0].house == "quay"
+    let small = town_of("$LAW\n[limits]\ntriangles = 2000\n").tour()
+    assert small.found.len() == 1 && small.found[0].words.starts_with("a slow place: ") && small.found[0].words.ends_with("triangles within 240.0 metres, at most 2000")
+    let most = small.dear ?? { assert false; return }
+    assert most.cost.triangles > 2000 && most.cost.bytes > most.cost.triangles * 12
+    assert town_of("$LAW\n[limits]\nmegabytes = 1\nseen = 60\n").tour().found.any({ (one: Finding) -> bool => one.words.starts_with("too much memory: ") })
+}
+
+test "only the squares where something changed are walked again, and the map and the steps have each finding" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let store = kiln.Store.at(".cache/test/tour")
+        std.sys.Fs.remove_tree(".cache/test/tour") ?? {}
+        let whole = town_of(STUFF).tour_new(store)
+        assert whole.walked == whole.houses + whole.parts && whole.found.len() == 0
+        assert town_of(STUFF).tour_new(store).walked == 0
+        let hand = [("a.toml", "[thing.air]\nkind = \"crate\"\nat = [0, 3, 0]\n")]
+        let changed = town_of(STUFF, hand).tour_new(store)
+        assert changed.walked > 0 && changed.walked < whole.walked
+        assert words_of(changed.found) == words_of(town_of(STUFF, hand).tour().found) && changed.found.len() == 1
+        assert words_of(town_of(STUFF, hand).tour_new(store).found) == words_of(changed.found)
+        assert changed.steps() == "camera 0.0 25.0 6.0 0.0 3.0 0.0\nlook as survey-1\n"
+        assert changed.told().starts_with("1. air at 0.0 0.0: `air` (a.toml:1) floats 3.0 metres above the ground\n    see it: camera 0.0 25.0 6.0")
+        assert town_of(STUFF, hand).plan(0, changed.found).contains("<title>`air` (a.toml:1) floats 3.0 metres above the ground</title><circle cx=\"0.0\" cy=\"0.0\"")
+    }
+}
