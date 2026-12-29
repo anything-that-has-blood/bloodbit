@@ -65,6 +65,9 @@ const STORE_NOTHING = 2;
 const VERTEX_STAGE = 2;
 const COMPUTE_STAGE = 0x800;
 
+/// `Device.keeps_up` asks for so many tenths of a second.
+const SHORT_WAIT = 10;
+
 const samplesOf = (count) => (count > 1 ? 4 : 1);
 
 export async function openCard() {
@@ -79,7 +82,7 @@ export async function openCard() {
     const { vendor, architecture, description } = adapter.info;
     // SwiftShader forgets the conversion when it reads a packed picture as sRGB, so it gets plain ones.
     const simple = adapter.info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false;
-    return { device, simple, name: description || [vendor, architecture].filter(Boolean).join(" ") || "WebGPU" };
+    return { device, simple, leavesOut: false, behind: 0, name: description || [vendor, architecture].filter(Boolean).join(" ") || "WebGPU" };
 }
 
 export function gpuCalls({ memory, card, canvas, complain }) {
@@ -160,7 +163,8 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             return give(toQueue, queue);
         },
         gpu_close() { device.destroy(); },
-        gpu_wait: nothing,
+        /// 1 while a processor still draws the picture before: then the turn goes on without one. A page cannot wait, so a call that wants to wait long gets no answer.
+        gpu_wait: (_fence, _value, tenths) => Number(tenths <= SHORT_WAIT && card.leavesOut && card.behind > 0),
         gpu_wait_all: nothing,
         gpu_restart: nothing,
         gpu_barrier: nothing,
@@ -357,6 +361,10 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_submit(_, desc) {
             const { commands, commandCount } = memory.read(desc, SUBMIT);
             queue.submit(Array.from({ length: commandCount }, (_, i) => thing(memory.view.getBigUint64(commands + i * 8, true)).made));
+            if (card.leavesOut) {
+                card.behind++;
+                queue.onSubmittedWorkDone().then(() => card.behind--);
+            }
             return 0;
         },
         gpu_copy_out() { throw new Error("a page cannot read a picture back while a frame runs"); },

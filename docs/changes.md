@@ -32,6 +32,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `tools/bit GAME feel` follows the hero and not the weapon in the hand, and `feel hero` names the thing to follow ([judge.md](judge.md#feel-controls-jumps-camera)).
 - **The sandbox on a phone**: in a narrow window its panels are folded behind one button, so that the case is seen ([sandbox.md](sandbox.md#in-the-window)).
 - **A package that the game makes later**, as a case of the sandbox does, starts in the first turn that hands it on, and is a step of `tools/bit` from then on. A wrong step names the packages that can be asked.
+- **Pages without a graphics card**: `look` of `tools/bit browser` shows the game and not an empty page, a page leaves out pictures before it falls behind, `--hands` takes any file of this computer, and the command waits as long as the browser works.
 - **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
 - **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
   A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).

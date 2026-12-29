@@ -80,11 +80,11 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
 - `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. Needs `wasm-ld`. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. Steps after the folder play it: `click 640 400 wait 3 look as hit`. `--software`
-  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `--hands FILE` plays a file of hands from this computer. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this. The game goes to `NAME/game/`, and `NAME/` is the player round it. It also writes the first page, the page of all examples, the players and the
   documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
-- `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
+- `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. `tools/bit state within 600 NAME` waits longer for a page. The CI compares all systems with it.
 - `tools/bit serve FOLDER port 8123 slow 100 lost 10`: a server for files on this computer with a bad network (the package `fileserver`, which the tests use too), for a game that gets its packs from a server, see [packs.md](packs.md#try-a-bad-network).
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
 - [The loop](games.md#the-loop): `tools/bit` to see, test and measure an example.

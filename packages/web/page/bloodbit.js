@@ -96,6 +96,10 @@ function pageCalls(memory, files, given) {
 const PASSING = /(^|\/)letters\/[^/]*$/;
 /// What the engine writes about a mistake of the game.
 const FAULT = /^(error: |A shader of the game is )/;
+/// `tools/bit browser` gives so many turns to a game that it plays by steps.
+const NO_END = 1000000000;
+/// Motion needs the picture before, and the first turn was perhaps on its way already.
+const DRAWN_FOR_ONE = 4;
 const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
 
 async function waitForStart(warning) {
@@ -125,6 +129,8 @@ async function play() {
     const { variables, ...parts } = JSON.parse(document.querySelector("#files").textContent);
     const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles()]);
     kept.forEach(([path, bytes]) => files.set(path, bytes));
+    Object.entries(globalThis.lent ?? {}).forEach(([path, text]) => files.set(path, new TextEncoder().encode(text)));
+    delete globalThis.lent;
     say("starting", "Starting");
     await nextFrame();
     const complain = (text) => fail(new Error(text));
@@ -143,13 +149,28 @@ async function play() {
     say("running");
     globalThis.turns = 0;
     // A run that only compares states need not wait for the clock.
-    const turns = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 1;
+    const longest = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 0;
+    // A run with an end needs its last picture, so there each turn waits for the picture before it. Any other one leaves pictures out.
+    const paced = card.simple && Number(new URLSearchParams(location.search).get("BLOODBIT_FRAMES") ?? NO_END) < NO_END;
+    card.leavesOut = card.simple && !paced;
+    let wanted = null;
+    // The browser itself leaves a canvas that the processor drew out of its pictures of the page.
+    if (card.simple) globalThis.takePicture = () => new Promise((then) => { wanted = { then, turns: DRAWN_FOR_ONE }; });
+    const next = (turn) => (paced || wanted ? card.device.queue.onSubmittedWorkDone().then(() => requestAnimationFrame(turn)) : requestAnimationFrame(turn));
     await new Promise((end, stop) => {
         const turn = () => {
             try {
-                let more = 1;
-                for (let i = 0; i < turns && more; i++, globalThis.turns++) more = exports.step(game);
-                if (more) return requestAnimationFrame(turn);
+                const until = performance.now() + longest;
+                let more;
+                do {
+                    more = exports.step(game);
+                    globalThis.turns++;
+                } while (more && performance.now() < until);
+                if (more && wanted && --wanted.turns === 0) {
+                    wanted.then(canvas.toDataURL());
+                    wanted = null;
+                }
+                if (more) return next(turn);
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
             } catch (error) {

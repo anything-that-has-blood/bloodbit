@@ -1,0 +1,64 @@
+/// How long `tools/bit browser` waits for a page: as long as something new comes from it, and longer while the browser works, because a busy computer or one without a card is slow and not stuck.
+namespace bit
+
+/// While its programs work, the browser gets so many times the limit without anything new.
+const MORE_TIMES: u64 = 5
+/// So long the work of the browser is watched, and so many seconds of the processor in that time are work.
+const WATCHED: u64 = 2 * A_SECOND
+const WORK: f64 = 0.2
+/// What a page shows of itself: its state, the text over the game and the turn.
+const SIGHT: str = "[document.documentElement.dataset.state ?? '', document.querySelector('#message')?.textContent ?? '', globalThis.turns ?? ''].join('\\t')"
+
+/// Since when nothing new came, and when the next look at the browser is due.
+@derive(Copy) struct Quiet { since: u64, due: u64, limit: u64 }
+
+fn Quiet.new(now: u64, limit: u64) -> Quiet { Quiet { since: now, due: now + limit, limit } }
+fn Quiet.moved(mut me: Quiet, now: u64) { me = Quiet.new(now, me.limit) }
+
+/// The next look, or nothing when the time is over whether the browser works or not.
+fn Quiet.again(mut me: Quiet, now: u64) -> bool {
+    me.due = now + me.limit
+    now - me.since < me.limit * MORE_TIMES
+}
+
+/// The sight of a page as words: "`loading` (Loading 40 %)" or "`running` in turn 7".
+fn told_sight(sight: str) -> str {
+    let parts = sight.split("\t")
+    if parts.len() < 3 || parts[0] == "" { return "without a game" }
+    let words = if parts[1].trim() == "" || parts[0] == "running" { "" } else { " (${parts[1].trim()})" }
+    "`${parts[0]}`$words${if parts[2] == "" { "" } else { " in turn ${parts[2]}" }}"
+}
+
+/// The seconds that all programs of the browser had the processor, from its own answer.
+fn seconds_of_work(answer: std.json.Value) -> f64 {
+    let sum = 0.0f64
+    if word_in(answer, ["processInfo"]) is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(one) { sum += std.num.parse_f64(text_in(one, ["cpuTime"])) ?? 0.0 } } }
+    sum
+}
+
+/// Whether the programs of the browser work now. The page itself cannot say it while it is busy, so the browser is asked beside it.
+fn Talk.works(me: Talk) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    try {
+        let (socket, inbox) = connected(me.port, me.browser, me.limit)?
+        defer std.sys.Net.close_quiet(move socket)
+        let beside = Talk { inbox: move inbox, limit: me.limit, port: 0 }
+        let first = seconds_of_work(beside.ask(socket, "SystemInfo.getProcessInfo")?)
+        std.sys.Clock.sleep(std.time.nanos(WATCHED))
+        seconds_of_work(beside.ask(socket, "SystemInfo.getProcessInfo")?) - first > WORK
+    } catch { _ => false }
+}
+
+/// Whether the wait goes on although nothing new came. It looks at the browser only when that is due, and says what it waits for.
+fn Talk.waits(me: Talk, mut quiet: Quiet, what: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if now < quiet.due { return true }
+    if !quiet.again(now) || me.port == 0 || !me.works() { return false }
+    say("waiting for $what${me.told_step()}: nothing new for ${(now - quiet.since) / A_SECOND} s, but the browser works. The page is ${told_sight(me.seen)}. It gets ${quiet.limit * MORE_TIMES / A_SECOND} s.")
+    true
+}
+
+/// The end of a wait, for the person who waits.
+fn Talk.gave_up(me: Talk, quiet: Quiet, what: str) -> Trouble needs { std.sys.Clock } {
+    let long = (std.sys.Clock.now() - quiet.since) / A_SECOND
+    Trouble { message: "Waited for $what${me.told_step()}, and nothing new came for $long s. The page is ${told_sight(me.seen)}${if me.errors.len() > 0 { ": ${me.errors[0]}" } else { "" }}. `--within ${me.limit / A_SECOND * 5}` waits longer." }
+}
