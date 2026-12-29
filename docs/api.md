@@ -286,7 +286,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - `input.way()` is where the player wants to go: W, A, S, D, the arrows, the left stick and the cross in one. x is right, y is forward (-z of the scene). It is for walking, while the key is down. For one step with each press ask `input.pressed(.Right)` or an action.
 - What the player can do: `app.action("jump", "Jump", keys: [.Space], pad: [.South])` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on). `input.any()` is any key, button or finger. The window shows
   "Space Jump", or "A Jump" when the player has a gamepad, a click there does the same, and a phone gets a button for it. Without `pad` it takes the first button that is free. `mouse: [.Left]` is possible too.
-  `app.hints(true, way: "Walk", at: .Bottom)` says where the hints stand and what `input.way()` does, `app.hints(false)` hides them and the buttons of a phone while a menu is open,
+  `app.hints(true, way: "Walk", at: .Bottom)` says where the hints stand and what `input.way()` does, `app.hints(false)` hides them and the buttons of a phone while a menu is open, and lines that do not fit into a low window take turns,
   `names: false` takes only the names of the keys away and leaves a phone its stick and buttons.
   `app.pause_menu()` adds the hint "Escape Pause" by itself, so it needs no action of its own.
   Without words (`""`) an action has no hint. `input.bind("jump", keys: [.J])` gives it other keys, for example from the settings.

@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **Shapes smaller than a voxel**: steps, slabs, fences that join, panes and doors, or any form of 8 x 8 x 8 parts, with `voxel.Paint { form: voxel.Form.steps() }`. Walkers climb them, lines go past them ([voxel.md](voxel.md#shapes-smaller-than-a-voxel)).
+- **No hint is cut in a low window**: when the lines of `app.hints` do not fit into its height, for example with very large letters, they take turns of 8 seconds. The way to move and the pause always stay. No game must change.
 - **The land of a true place**: `tools/bit maps new GAME LATITUDE LONGITUDE` and `tools/bit maps GAME` make a land from map data, 20 x 20 km in some seconds. Lakes and runways become level, holes and seams go away, and the answer is a list of repairs and a picture from above.
   With `lines = ["overture"]` it has roads, rails, rivers and houses too, with bridges, tunnels and room in the ground. **[engadin](../examples/engadin/engadin.blood)** is a walk through 20 x 20 km of the true Alps.
   With `pictures = ["sentinel"]` it has a picture from above without clouds, and the colours of its woods, meadows and rocks. `tools/bit maps GAME town X Z METRES FILE.toml` gives true houses and streets to the rules of `layout`.
