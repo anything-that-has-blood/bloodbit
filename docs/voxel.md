@@ -29,7 +29,7 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 `examples/breach` is the whole game. `world.show(mut app.scene, eye)` does the work of `plan` and the three functions on one thread.
 
 - `world.wear(material)` gives all voxels a look of your own, for example from `scene.shader(..)`: the colour of a voxel is in `CUSTOM0.rgb`, and `UV` and `UV2` have roughness, metalness, glow and shade.
-  Call it before the first mesh. `examples/tarn` draws tiles with it.
+  Call it before the first mesh. End its `vertex()` with the lines of `voxel.TIGHT`, or tiny dots of light shine through where a large face meets small ones. `examples/tarn` draws tiles with it.
 - What touches the floor of the ground grid (`y` = 0) stands. After a hit, what has no way to the floor falls as a part of its own.
 - `world.parts` are the loose parts. `hit_part` breaks one, `drop` adds one from a grid, `remove` takes one away.
 - `world.space` has the bodies of the parts and of the ground. Put your own crates into it: `fall` moves them too. For a player call

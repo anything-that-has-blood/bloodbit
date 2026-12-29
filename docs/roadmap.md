@@ -166,7 +166,7 @@ In optional packages, when a game needs it:
   - strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
   - light that walls stop: a lamp without a shadow shines through rock, and `tarn` only guesses how dark a cave is from nine rays;
-  - the bodies of small parts in the ground on other threads, and seams without tiny light dots where a large face meets small ones.
+  - the bodies of small parts in the ground on other threads.
 
 ## Worlds that live
 
