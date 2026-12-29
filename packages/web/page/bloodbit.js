@@ -8,6 +8,8 @@ import { windowCalls } from "./window.js";
 const canvas = document.querySelector("canvas");
 /** Turns without a picture come one after the other, for so long until the page gets a turn too. */
 const HURRY_MS = 14;
+/** So many pictures may wait for the graphics card. A slow one would fall behind more and more, and answer a key seconds later. */
+const AHEAD = 2;
 const message = document.querySelector("#message");
 const say = (state, text = "") => {
     if (document.documentElement.dataset.state === "failed") return;
@@ -146,14 +148,19 @@ async function play() {
     globalThis.turns = 0;
     // A run that only compares states need not wait for the clock.
     const turns = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 1;
+    const waiting = [];
     await new Promise((end, stop) => {
-        const turn = () => {
+        const turn = async () => {
             try {
                 let more = 1;
                 const begin = performance.now();
                 for (let i = 0; i < turns && more; i++, globalThis.turns++) more = exports.step(game);
                 for (; more === 2 && performance.now() - begin < HURRY_MS; globalThis.turns++) more = exports.step(game);
-                if (more) return requestAnimationFrame(turn);
+                if (more) {
+                    waiting.push(card.device.queue.onSubmittedWorkDone());
+                    if (waiting.length > AHEAD) await waiting.shift();
+                    return requestAnimationFrame(turn);
+                }
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
             } catch (error) {
