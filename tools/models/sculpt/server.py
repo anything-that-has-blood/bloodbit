@@ -18,10 +18,17 @@ def ask(path, body=None):
     with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, {"Content-Type": "application/json"}), timeout=600) as r: return json.loads(r.read() or b"null")
 
 
+def tell(line):
+    """For the log, and for the screen of the person who waits."""
+    print(line, flush=True)
+    if "TELL" in os.environ: os.write(int(os.environ["TELL"]), (line + "\n").encode())
+
+
 def wait(need):
     """Until so many MiB of the card are free three times in a row."""
-    calm = 0
+    calm = 0; told = time.time()
     while calm < 3:
+        if time.time() - told > 300: told = time.time(); tell(f"{time.strftime('%H:%M')} waiting: {need} MiB of the card must be free, now {free} are")
         free = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.split()[0])
         calm = calm + 1 if free >= need else 0; time.sleep(2)
 
@@ -56,18 +63,18 @@ class Comfy:
 
     def run(self, graph, need=4600, tries=40):
         """When the card is full, the finished nodes stay in the server: the next try goes on after them. A server that somebody stopped starts again."""
-        began = time.time()
+        began = time.time(); most = need + 1200
         for _ in range(tries):
             try: job = ask("/prompt", {"prompt": graph.nodes})["prompt_id"]
             except urllib.error.HTTPError as e: sys.exit("REFUSED " + e.read().decode()[:3000])
             if not (done := self.answer(job)):
                 if self.server.returncode not in (-15, -9): sys.exit(f"ComfyUI ended, see {self.log.name}")
-                print(f"{time.time() - began:.0f} s: something stopped ComfyUI, waiting for {need} MiB", flush=True); wait(need); self.start(); continue
+                tell(f"{time.time() - began:.0f} s: something stopped ComfyUI, waiting for {need} MiB"); wait(need); self.start(); continue
             wrong = next((what for kind, what in done["status"]["messages"] if kind == "execution_error"), None)
             if not wrong: print(f"done in {time.time() - began:.0f} s", flush=True); return
             text = wrong["exception_message"]
             if not any(word in text.lower() for word in FULL): sys.exit(f"FAILED {wrong['node_type']}: {text[:1500]}")
-            print(f"{time.time() - began:.0f} s: the card was full in {wrong['node_type']}, waiting for {need} MiB", flush=True); ask("/free", {"unload_models": True}); wait(need); need = min(need + 400, 6400)
+            tell(f"{time.time() - began:.0f} s: the card was full in {wrong['node_type']}, waiting for {need} MiB"); ask("/free", {"unload_models": True}); wait(need); need = min(need + 400, most)
         sys.exit("the card stayed full")
 
     def keep(self, name, to):

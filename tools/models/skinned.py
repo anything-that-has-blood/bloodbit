@@ -40,6 +40,7 @@ def beast(name, root):
     """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail, toes and wings."""
     low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; end = lambda i: at[chain(i)[-1]]; aside = lambda i: np.hypot(*(end(i) - at[i])[[0, 2]]) - (at[i] - end(i))[1]; paws = lambda i: sorted((j for j in below[i] if end(j)[1] < low), key=aside)[:2]
     trunk = next((j for j in below[root] if len(paws(chain(j)[-1])) == 2), None)
+    if len([j for j in below[root] if end(j)[1] < low]) == 4: return stiff(name, root, low)
     if len(paws(root)) != 2 or trunk is None: return crawler(name, root)
     name[root] = "hips"; row = chain(trunk); shoulders = row[-1]; side = lambda i: "l" if end(i)[0] > at[root][0] else "r"
     for i, word in zip(row, ("spine", "chest") if len(row) < 3 else ("spine", *(f"spine{k}" for k in range(2, len(row))), "chest")): name[i] = word
@@ -59,6 +60,20 @@ def beast(name, root):
         if rest:
             row = chain(rest[0]); row_words = words if top == root else ("neck", *(f"neck{k}" for k in range(2, len(row))), "head") if len(row) > 1 else ("head",)
             for i, word in zip(row, row_words): name[i] = word
+    return name
+
+
+def stiff(name, root, low):
+    """A body on four legs that does not bend, such as a tortoise: its legs, its neck and its tail all begin at one bone."""
+    end = lambda i: at[chain(i)[-1]]; name[root] = "hips"; legs = sorted((j for j in below[root] if end(j)[1] < low), key=lambda j: at[j][2]); rest = sorted((j for j in below[root] if j not in legs), key=lambda j: end(j)[2])
+    for place, pair in (("hind", legs[:2]), ("front", legs[2:])):
+        for leg in pair:
+            for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{place}_{word}.{'l' if at[leg][0] > at[root][0] else 'r'}"
+    if rest and end(rest[-1])[2] > at[legs[-1]][2]:
+        row = chain(rest.pop())
+        for i, word in zip(row, ("neck", *(f"neck{k}" for k in range(2, len(row))), "head") if len(row) > 1 else ("head",)): name[i] = word
+    if rest and end(rest[0])[2] < at[legs[0]][2]:
+        for k, i in enumerate(chain(rest[0])): name[i] = f"tail{k + 1}"
     return name
 
 

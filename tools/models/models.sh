@@ -105,7 +105,7 @@ alone() { # FOLDER PROGRAM WORDS...: only FOLDER can be written, and there is no
     set -- --setenv LD_LIBRARY_PATH "$libraries" --chdir "$where" "$@"
     [ ! -d /nix ] || set -- --ro-bind /nix /nix "$@"
     for one in lib lib64 bin sbin; do set -- --symlink "usr/$one" "/$one" "$@"; done
-    bwrap --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --ro-bind "$home" "$home" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
+    bwrap --die-with-parent --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --ro-bind "$home" "$home" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
 }
 
 # A 3D model from one picture: the thing without its ground, its shape, then a file with triangles and pictures. `words` are the count of triangles and the side of the picture.
@@ -114,11 +114,11 @@ learned() { # SCRIPT OUT IN: Python with the packages of `get shapes`, or of wha
     shapes=$(cd "$home/$kit" && pwd -P); case $size in 512) detail=512 ;; 1536) detail=1536_cascade ;; *) detail=1024_cascade ;; esac
     script=$1; out=$2; shift 2
     set -- "$shapes/venv/bin/python" "$tools/$kit/$script" "$out" "$@"
-    set -- env MODELS_HOME="$shapes" HF_HUB_OFFLINE=1 MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=1048576 KIND="$detail" SEED="$seed" FACES="${words%% *}" TEX="${words##* }" "$@"
+    set -- env TELL=4 MODELS_HOME="$shapes" HF_HUB_OFFLINE=1 MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=1048576 KIND="$detail" SEED="$seed" FACES="${words%% *}" TEX="${words##* }" "$@"
     if ! command -v bwrap >/dev/null; then "$@"; return; fi
     for one in /nix /run/opengl-driver; do [ ! -d "$one" ] || set -- --ro-bind "$one" "$one" "$@"; done
     for one in lib lib64 bin sbin; do set -- --symlink "usr/$one" "/$one" "$@"; done
-    bwrap --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --setenv HOME /tmp --bind "$shapes" "$shapes" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
+    bwrap --die-with-parent --unshare-net --unshare-pid --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /sys /sys --dev-bind /dev /dev --proc /proc --tmpfs /tmp --setenv HOME /tmp --bind "$shapes" "$shapes" --ro-bind "$tools" "$tools" --bind "$folder" "$folder" "$@"
 }
 shape() {
     case $words in *" "*) ;; *) words="${words:-20000} 1024" ;; esac
@@ -137,12 +137,12 @@ card() { # MIB PROGRAM WORDS...
         calm=0; while [ $calm -lt 3 ]; do
             free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1); if [ "$free" -ge "$need" ]; then calm=$((calm + 1)); else calm=0; flock -u 9; now=$(date +%s); [ $((now - told)) -lt 300 ] || { tell "$(date +%H:%M) waiting: $need MiB of the card must be free, now $free are"; told=$now; }; sleep 5; flock 9; fi; sleep 2
         done
-        "$@" > "$folder/$name.try" 2>&1; done=$?; cat "$folder/$name.try"; try=$((try + 1))
+        before=$(wc -c < "$folder/$name.log"); "$@" 2>&1; done=$?; try=$((try + 1))
         [ $done != 0 ] && [ $try -lt 9 ] || break
-        case $done in 137|143) ;; *) grep -qiE 'out of memory|OutOfMemory|OutOfDeviceMemory|workspace allocation|capacity check|stayed full' "$folder/$name.try" || break ;; esac  # 137 and 143: another program stopped it, to keep the card free
+        case $done in 137|143) ;; *) tail -c "+$((before + 1))" "$folder/$name.log" | grep -qiE 'out of memory|OutOfMemory|OutOfDeviceMemory|workspace allocation|capacity check|stayed full' || break ;; esac  # 137 and 143: another program stopped it, to keep the card free
         tell "the card was full, try $try"; sleep 20
     done
-    rm -f "$folder/$name.try"; exec 9>&-; return $done
+    exec 9>&-; return $done
 }
 
 # A 3D model with the detail of its picture. `size` is the count of its triangles, `seed` the side of its pictures. The folder of its name keeps the work of each step, and a step whose work is there is left out.
@@ -196,7 +196,7 @@ figure() {
 GREEN="Plain flat pure green background, no shadow, no text."
 STILL="Flat plain green background, fixed camera."
 # The program sometimes crashes while it closes, after the picture is saved.
-picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --max-vram -1.8 --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@" || { ended=$?; cat "$folder/$name.log" "$folder/$name.try" 2>/dev/null | grep -q 'save result image 0 .*(success)' || return $ended; }; }
+picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --max-vram -1.8 --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@" || { ended=$?; grep -q 'save result image 0 .*(success)' "$folder/$name.log" || return $ended; }; }
 
 draw() { picture --diffusion-model "$home/klein.gguf" --vae "$home/vaef2.safetensors" --llm "$home/qwen4b.gguf" -W "${size%x*}" -H "${size#*x}" -p "$words" --seed "$from" -o "$name.png"; }
 change() {
@@ -229,7 +229,7 @@ make() { # LIST FOLDER NAME...
         name=$(echo $name); from=$(echo $from); size=$(echo $size); words=${words# }
         seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
-        kind=$(echo $kind); began=$(date +%s)
+        kind=$(echo $kind); began=$(date +%s); kit=shapes
         case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in

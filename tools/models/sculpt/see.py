@@ -1,5 +1,6 @@
 """see.py MODEL.glb OUT.jpg [clay] [yaws] [pitch] [zoom x,y,size]: a row of pictures by rays on the processor, with colours, normal map, sun, sky and soft corners. yaw 0 looks at the front (+z)."""
 import sys, numpy as np, trimesh, open3d as o3d; from PIL import Image; from scipy import ndimage
+if len(sys.argv) < 3: sys.exit(__doc__)
 a = [x for x in sys.argv[1:] if x != "clay"]; clay = "clay" in sys.argv; yaws = [float(x) for x in (a[2] if len(a) > 2 else "35,125,215,305").split(",")]; pitch = np.radians(float(a[3]) if len(a) > 3 else 12); zoom = [float(x) for x in a[4].split(",")] if len(a) > 4 else [0, 0, 1]
 S = 720; K = 2; N = S * K; loaded = trimesh.load(a[0], process=False); m = loaded.to_geometry() if hasattr(loaded, "to_geometry") else loaded
 v = np.asarray(m.vertices, np.float32); f = np.asarray(m.faces, np.uint32); mid = (v.max(0) + v.min(0)) / 2; size = np.linalg.norm(v.max(0) - v.min(0)); v = (v - mid) / size; flat = len(f) > 2000000; n = None if flat else np.asarray(m.vertex_normals, np.float32)

@@ -31,7 +31,9 @@ shape = g.model(form); eyes = eyes_of(g); normals = g.add("RenderMesh", mesh=sha
 picture = g.add("LoadImage", image="front.png"); vae = g.add("VAELoader", vae_name="gameasset_tex_4b_vae.safetensors")
 asked = g.add("UltraTexConditioning", conditioning=g.add("ConditioningLoader", conditioning_name="empty_4b.safetensors")(), vae=vae(), normals=normals(0), masks=normals(1), reference=picture(), reference_mask=g.add("InvertMask", mask=picture(1))(), extra_views="off")
 model = g.add("LoraLoaderModelOnly", model=g.add("UNETLoader", unet_name="flux-2-klein-base-4b-fp8.safetensors", weight_dtype="default")(), lora_name="gameasset_tex_4b_lora_comfy.safetensors", strength_model=1.0)
-made = g.add("KSampler", model=model(), positive=asked(), negative=asked(), latent_image=g.add("EmptyFlux2LatentImage", width=SEEN, height=SEEN, batch_size=6)(), seed=seed, steps=20, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=1.0)
+made = g.add("EmptyFlux2LatentImage", width=SEEN, height=SEEN, batch_size=6)
+for first in range(0, 20, 5):  # in parts, so that a full card costs only one of them
+    made = g.add("KSamplerAdvanced", model=model(), positive=asked(), negative=asked(), latent_image=made(), add_noise="disable" if first else "enable", noise_seed=seed, steps=20, start_at_step=first, end_at_step=first + 5, return_with_leftover_noise="enable" if first < 15 else "disable", cfg=1.0, sampler_name="euler", scheduler="simple")
 views = g.add("VAEDecode", samples=made(), vae=vae()); g.add("SaveImage", images=views(), filename_prefix=f"{form}-view"); g.add("SaveImage", images=normals(), filename_prefix=f"{form}-normal")
 
 

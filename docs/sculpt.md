@@ -16,7 +16,7 @@ One sentence becomes a model whose scales, roof tiles and window bars are real f
 
 ## The quick way
 
-You need Linux or WSL, an NVIDIA card with 8 GB, 32 GB of main memory, 40 GB of room on the disk, and `git`, `curl`, `unzip` and [uv](https://docs.astral.sh/uv/).
+You need Linux or WSL, an NVIDIA card with 8 GB, 32 GB of main memory, 40 GB of room on the disk, and `git`, `curl`, `unzip` and [uv](https://docs.astral.sh/uv/), which comes by itself when you have nix. [Bones](#bones-for-a-creature) need 35 GB more.
 
 ```sh
 sh tools/models/models.sh get sculpt        # once: 35 GB of programs and models, about 40 minutes with 100 Mbit/s
@@ -38,9 +38,11 @@ sh tools/models/models.sh make words.txt made dragon                # the model:
 tools/bit add made/dragon.glb --height 5 --texture 2048 --author "Your name" --licence CC0-1.0
 ```
 
+In the folder of a game these commands begin with `bloodbit/tools/`. Then `app.model("dragon")` puts the model into the scene.
+
 **Stop after the drawings and look at them**, or show them to the developer. The third word of `draw` is a number for chance: another number gives another drawing. The model is as good as its drawing, and a new drawing is cheap. Without names at its end, `make` makes all that is not there yet, in one go.
 
-`sculpt` makes `made/dragon.glb`, about 30 MB: 150,000 triangles, colours, a normal map and the shade in its corners, each 4096 pixels wide. `tools/bit add` brings it into the game. With `--texture 2048` it takes 27 MB on the card, and near the camera you still see each scale.
+`sculpt` makes `made/dragon.glb`, 30 to 45 MB: 150,000 triangles, colours, a normal map and the shade in its corners, each 4096 pixels wide. `tools/bit add` brings it into the game. With `--texture 2048` it takes 27 MB on the card, and near the camera you still see each scale.
 
 | For | `sculpt ... \| SIZE` | `--texture` |
 | --- | --- | --- |
@@ -50,9 +52,9 @@ tools/bit add made/dragon.glb --height 5 --texture 2048 --author "Your name" --l
 
 The engine makes simpler shapes for the distance by itself.
 
-**The screen names each step** when it begins and how long it took. While another program has the card, it says "waiting" every five minutes. The files `made/NAME.log` keep more.
+**The screen names each step** when it begins and how long it took. While another program has the card, it says "waiting" every five minutes. `tail -f made/NAME.log` shows more.
 
-**You can stop it at any time.** The steps stay in `made/dragon/`, and the same command goes on after the last finished one. To make a step again, delete its file and those after it.
+**You can stop it at any time** with Ctrl+C, and nothing keeps running. The steps stay in `made/dragon/`, and the same command goes on after the last finished one. To make a step again, delete its file and those after it.
 
 ## How it works
 
@@ -105,17 +107,18 @@ And this is the inn: number 31, size 1440x1440. Give each part of a building its
 | --- | --- | --- |
 | "Photograph of a collector statue", "architectural miniature" | "3D game asset", "low poly" | These words give flat, simple forms. A photograph of a statue has true small ones |
 | "small overlapping scales with raised edges" | "detailed skin" | Only a form that has a name and an edge gets drawn, and only what is drawn gets built |
-| "walks like a lion: the left front leg forward, the right front leg back ..." | "standing" | The place of each leg keeps them apart. Legs that touch grow into one |
+| "walks like a lion: the left front leg forward, the right front leg back ..." | "standing" | The place of each leg keeps them apart. Legs that touch grow into one. The drawing does not follow it exactly, and it need not: the legs must be apart |
 | "wings raised up and spread to both sides, thick wing bones" | "wings folded" | Folded wings and the back become one lump, and no bones can open them |
 | "flat even light without shadows" | "dramatic light", "at sunset" | A shadow in the drawing becomes a dark colour on the model |
+| "one head, one neck" | only "a head" | One drawing in some has two heads |
 | "one whole ...", "in frame with a margin" | a scene with a street or a hill | All that is in the picture becomes part of the model |
 | "mouth closed", "a long tail stretched out behind" | "no tail", "no open mouth" | The model draws each word that it reads |
 
-Loose hair, ropes, flags and thin branches come out badly. Say "thick" where a part is thin.
+Loose hair, ropes, flags and thin branches come out badly. Say "thick" where a part is thin. Moss, dust and other soft things come out as colour, not as a form.
 
 ## Bones for a creature
 
-This needs [Blender](https://www.blender.org) and one more download, `sh tools/models/models.sh get shapes`. Three lines make a creature that walks:
+This needs [Blender](https://www.blender.org) and one more download, `sh tools/models/models.sh get shapes`: 35 GB and about 40 minutes. It builds a few programs, so it needs `gcc` 14 or older, or nix, which brings it. Three lines make a creature that walks:
 
 ```
 sculpt   | dragon       | dragon-2     | 150000 4096 |
@@ -123,7 +126,7 @@ straight | dragon-front | dragon       |             |
 rig      | dragon-bones | dragon-front | clean       |
 ```
 
-`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_hand.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring it in with `tools/bit add made/dragon-bones.glb --name dragon --height 5 --texture 2048 --author "Your name" --licence CC0-1.0`, and it walks without a clip. `prowl` needs the ground as a body, so add `Dep { name: "bump" }` to the `deps` in `game/package.blood`. This is a whole `game/game.blood`. In a new game, take the test of the ball out of `game/game_tests.blood` too:
+`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_hand.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. A stiff body such as a tortoise has only `hips` with its legs, neck and tail. When the log says "NO PERSON AND NO ANIMAL", the bones have numbers, and `prowl` walks with them too. Bring it in with `tools/bit add made/dragon-bones.glb --name dragon --height 5 --texture 2048 --author "Your name" --licence CC0-1.0`, and it walks without a clip. `prowl` needs the ground as a body, so add `Dep { name: "bump" }` to the `deps` in `game/package.blood`. This is a whole `game/game.blood`. In a new game, take the test of the ball out of `game/game_tests.blood` too:
 
 ```
 /// A dragon walks.
@@ -167,16 +170,19 @@ Look at the finished model from all sides and as clay. This works with each GLB,
 ~/.cache/bloodbit/models/sculpt/venv/bin/python tools/models/sculpt/see.py made/dragon.glb clay.jpg clay "35,125,215,305" 12
 ```
 
+The four numbers are the sides in degrees: 0 looks at the front, 90 at its left side. The last one is how high the camera is, in degrees.
+
 | What you see | What to do |
 | --- | --- |
 | "waiting: 4600 MiB of the card must be free" | Another program uses the card. `nvidia-smi` names it. Close it, or let it wait: it goes on by itself |
 | "waiting: another job of these tools has the card" | Two `make` run at the same time. The second one goes on by itself |
-| "the card was full, try 1" | Nothing. It waits and tries again, up to nine times, and keeps the finished steps. To start again by hand, use the same command |
+| "the card was full in KSampler, waiting for 4000 MiB", "the card was full, try 1" | Nothing. It waits and tries again, and keeps what is finished: the fine shape and the colours are made in parts. When it happens again and again, close games and browsers: the colours need 5 GB for 6 to 10 minutes |
+| "[E]" in the log | Nothing, when the next step begins: the tool repaired it by itself |
 | The computer gets slow | The fine shape needs up to 16 GB of main memory. Close other large programs |
 | A step fails | `made/NAME.log` has the reason at its end, and `made/NAME/server.log` more of it |
 | The body is wrong: legs too many, a wing that is part of the back | Look at the drawing: it hides or doubles that part. Take another number or change the sentence |
 | Smooth skin where the drawing has scales | Look at `made/NAME/clay.png`. When the scales are missing there too, name them in the sentence, with "raised edges" |
-| The back has things that nobody asked for | Look at `made/NAME/back.png`: the picture model invented them. Say what the back looks like, and begin again |
+| The back has things that nobody asked for, such as a knob or a flap | Look at `made/NAME/back.png`: the picture model invented them. Say what the back looks like, and begin again |
 | Dark patches in the colours | The drawing has shadows. "Flat even light without shadows" |
 | A scar in the skin of a wing | The tool mended a torn place there. Another number for the drawing, or "thick" in the sentence, avoids it |
 | Everything is soft in the game | `tools/bit add` makes the pictures 1024 wide when you do not say `--texture 2048` |
