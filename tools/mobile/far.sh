@@ -41,6 +41,7 @@ play() {
         adb exec-out screencap -p >"$shot.png"
         adb logcat -d -v raw -s bloodbit >"$shot.txt"
         adb logcat -d >"$shot-system.txt"
+        grep ' door ' "$shot-system.txt" | tail -3 || true
         adb shell pidof "$game" >/dev/null || { echo "$3: the game ended by itself"; tail -20 "$shot.txt"; status=1; }
         adb shell am force-stop "$game"
     else
@@ -61,16 +62,22 @@ expect() {
 serve() {
     tools/bit serve "$1" port "$2" >/dev/null &
     server=$!
-    sleep 2
+    sleep 3
+    curl -sf -o /dev/null "http://localhost:$2/$3" || { echo "there is no server at $2"; status=1; }
 }
 
 quiet() { kill "$server"; wait "$server" 2>/dev/null || true; server=; }
 
-wait_long=40
+wait_long=22
 [ "$target" = android ] && wait_long=70
 bring convoy
 play convoy "$wait_long" far-1-in-the-app
-expect far-1-in-the-app ' [1-9][0-9]* KB from the app'
+expect far-1-in-the-app ' 0 still to come$'
+if [ "$target" = android ]; then
+    inside=$(adb shell run-as org.bloodbit.convoy ls no_backup/game/packs | tr -d '\r' | tr '\n' ' ')
+    echo "unpacked: $inside"
+    case "$inside" in *.parts\ *) echo "The packs lie twice on the phone"; status=1 ;; *.parts.in\ *) ;; *) echo "The packs are not in the app"; status=1 ;; esac
+fi
 
 sed -e 's|title: "Convoy" }|title: "Convoy", packs: "http://localhost:8123" }|' -e 's|^        app.limit(MEMORY, CARD)|&\
         app.download("way", ["examples/convoy/"])|' "$kept" >"$code"
@@ -81,12 +88,12 @@ if [ "$target" = android ]; then
     # Without its wireless network the emulator has only a mobile one, which costs.
     adb shell svc wifi disable
     sleep 8
-    serve dist/convoy-packs 8123
+    serve dist/convoy-packs 8123 table
     play convoy "$wait_long" far-3-costs
     expect far-3-costs ' [1-9][0-9]* KB from the server.*way waits for a network that costs nothing'
     adb shell svc wifi enable
     sleep 15
-else serve dist/convoy-packs 8123; fi
+else serve dist/convoy-packs 8123 table; fi
 play convoy "$wait_long" far-4-server
 expect far-4-server ' [1-9][0-9]* KB from the server.*way has 100 %'
 quiet
@@ -97,7 +104,7 @@ cp "$kept" "$code"
 # A day of one apple in the orchard, and three must land in the basket: nobody but the server says so.
 mkdir -p dist/far/settings
 sed -e 's/^apples = [0-9]*/apples = 1/' -e 's/^enough = [0-9]*/enough = 3/' examples/orchard/orchard.toml >dist/far/settings/orchard.toml
-serve dist/far 8124
+serve dist/far 8124 settings/orchard.toml
 bring orchard
 play orchard "$wait_long" far-6-settings BLOODBIT_SERVER http://localhost:8124
 quiet

@@ -46,7 +46,10 @@ static void *listen_to_door(void *nothing) {
 void open_door(void) {
     int ends[2];
     pthread_t thread;
-    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, ends)) return;
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, ends)) {
+        perror("no way to a server");
+        return;
+    }
     inside = ends[0];
     const int room = 262144, longest = 16384;
     setsockopt(ends[0], SOL_SOCKET, SO_RCVBUF, &room, sizeof(room));

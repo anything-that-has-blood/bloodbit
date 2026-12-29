@@ -45,6 +45,8 @@ final class Asks {
         return true;
     }
 
+    static { Fetch.ear = words -> Log.w("door", words); }
+
     /** What a line at the door asks for, see `packages/window/door.c`. */
     static void fetch(byte[] address, byte[] to, byte[] answer, long at, long size, long most, int silence, boolean moves, boolean free) {
         new Fetch(text(address), text(to), text(answer), at, size, most, silence, moves, free, Asks::pays).begin();

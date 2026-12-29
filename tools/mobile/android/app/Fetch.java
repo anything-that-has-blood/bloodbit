@@ -17,11 +17,14 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** One request of `packages/host/door.blood`. The server can be a bad one, so nothing that it says is believed. This file knows nothing of Android: `sh tools/mobile/fetch/run.sh` tries it on a computer. */
 final class Fetch implements Runnable {
     private static final int MOST_MOVES = 5, AT_ONCE = 24;
     static long longest = 120000;
+    /** Hears why something did not come. */
+    static Consumer<String> ear = words -> {};
     private static final Map<String, Fetch> ALL = new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor HANDS = new ThreadPoolExecutor(AT_ONCE, AT_ONCE, 20, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), Fetch::quiet);
     private static final ScheduledThreadPoolExecutor CLOCK = new ScheduledThreadPoolExecutor(1, Fetch::quiet);
@@ -100,6 +103,7 @@ final class Fetch implements Runnable {
             said = free && pays.getAsBoolean() ? "pay" : bring();
         } catch (Exception | OutOfMemoryError lost) {
             // Whoever asked sees 000, and asks again.
+            if (!stopped) ear.accept(address + " did not come: " + lost);
             if (size == 0) to.delete();
         }
         bell.cancel(false);
