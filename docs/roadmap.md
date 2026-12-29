@@ -57,6 +57,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
 - **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
+- **A living town**, so far for cars: each is a number far away and a body with weight when somebody hits it, with the same damage and driver afterwards ([bustle.md](bustle.md)).
 - **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer. Hits bend them, tear pieces off, burst tyres and set them on fire ([rides.md](rides.md)).
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
@@ -186,8 +187,8 @@ Core:
 
 Optional packages:
 
-- **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
 - **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)): the package `hunt` has the rules. Open is an example with cars, roadblocks and a helicopter.
+- **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): people with more than one form, in and out of cars, and what happens spreads. Cars do it already ([bustle.md](bustle.md)).
 
 A tool and an example:
 
@@ -246,6 +247,7 @@ Optional packages:
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Hair of strands ([hair.md](hair.md)) needs a head.
 - **Fights** (`feats`) need somebody to fight. Its walker could hang on the ledges of the caves, but Tarn shows no figure, only what its eyes see.
+- **A living town** (`bustle`) needs streets. Tarn is an island with one digger.
 - **Vehicles** (`rides`), **steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.

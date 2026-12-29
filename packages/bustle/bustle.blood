@@ -1,0 +1,184 @@
+/// A town whose people and cars change their form: far away they are numbers, near a player they can be touched, and who is hit has weight.
+namespace bustle
+
+pub const NONE: u32 = 0xffffffff
+/// Seconds of a step of the town, and how many of them make one step of the traffic.
+pub const STEP: f32 = 0.0166667
+const BEATS: u64 = 6
+const CARS_LAYER: u32 = 2
+
+/// Somebody who plays: where, where they look (or nothing, then they see all round), and the car that they drive, if they do.
+@derive(Copy, std.Show, papers.Kept) pub struct Player { pub at: geo.Vec3 = geo.Vec3.ZERO, pub looks: geo.Vec3 = geo.Vec3.ZERO, pub drives: u32 = NONE, pub wish: rides.Wish = rides.Wish {} }
+
+/// The forms of a car. All else about it stays the same.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Form {
+    /// A number of the traffic, with a box that can be touched when a player is near.
+    Lane
+    /// A ride with wheels and weight, by its number in `rides`.
+    Weight(u64)
+    /// It stands: parked, or a wreck.
+    Stands
+}
+
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Driver {
+    Nobody
+    /// Somebody without a name.
+    Stranger
+    /// Somebody of `folk`.
+    Person(u32)
+    /// A player, by the number in `players`.
+    Player(u32)
+}
+
+/// Where something is and how it is turned.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Pose { pub at: geo.Vec3 = geo.Vec3.ZERO, pub turn: geo.Quat = geo.Quat.IDENTITY }
+fn Pose.ahead(me: Pose) -> geo.Vec3 { me.turn.apply(geo.Vec3.FORWARD) }
+fn Pose.between(me: Pose, to: Pose, part: f32) -> Pose { Pose { at: me.at.lerp(to.at, part), turn: me.turn.slerp(to.turn, part) } }
+fn pose_of(at: geo.Vec3, ahead: geo.Vec3) -> Pose { Pose { at, turn: geo.Quat.looking(ahead.normalized(), geo.Vec3.UP) } }
+
+@derive(Copy, Eq, std.Show, papers.Kept) struct Tyre { flat: bool, gone: bool, bent: f32 }
+
+/// One car, for as long as it is there.
+@derive(papers.Kept) pub struct Auto {
+    pub id: u32
+    /// The number of its kind in the garage.
+    pub kind: u32 = 0
+    pub colour: u32 = 0
+    pub form: Form = Form.Lane
+    pub driver: Driver = Driver.Stranger
+    /// On the ground below its middle.
+    pub pose: Pose = Pose {}
+    pub speed: f32 = 0.0
+    pub harm: rides.Harm = rides.Harm {}
+    wheels: Vec<Tyre> = []
+    /// The district that sent it, and the hour.
+    pub home: u32 = NONE
+    pub since: f64 = 0.0
+    /// Its name in `records`, for one that somebody remembers.
+    pub name: str = ""
+    /// As the traffic knows it, for the way back.
+    road: roads.Car
+    old: Pose = Pose {}
+    new: Pose = Pose {}
+    box: Option<bump.Body> = Option.None
+    /// Seconds in which it stood still, since it has this form, and since the driver tried to come back to the lane.
+    calm: f32 = 0.0
+    age: f32 = 0.0
+    tries: f32 = 0.0
+    /// It goes back a little: for so many seconds.
+    backs: f32 = 0.0
+    /// How far its wheels rolled, in metres.
+    pub rolled: f32 = 0.0
+}
+
+/// What the limit and the hour took away, for an agent that looks for somebody.
+@derive(Eq, std.Show, papers.Kept) pub struct Gone { pub what: str, pub why: str, pub hour: f64 }
+
+/// The whole town as plain data. A game has `town: bustle.Town`, says who plays with `town.players`, and calls `town.step()` 60 times in a second.
+pub struct Town {
+    /// What the file says. `town.laws.text.car.shock = 3.0` changes it while the game runs.
+    pub laws: Laws = .{}
+    pub net: roads.Net = roads.Net {}
+    pub traffic: roads.Traffic = roads.Traffic {}
+    pub rides: rides.Rides = rides.Rides {}
+    pub folk: folk.Folk = folk.Folk {}
+    pub space: bump.Space = bump.Space {}
+    pub players: Vec<Player> = []
+    pub cars: Vec<Auto> = []
+    /// More things on the roads that cars see, such as a fence or a player on foot.
+    pub things: Vec<roads.Thing> = []
+    /// Seconds since it began, in steps.
+    pub steps: u64 = 0
+    pub gone: Vec<Gone> = []
+    last: u32 = 0
+    draws: i32 = 0
+    ready: bool = false
+}
+
+/// A town without roads: `town.net.lay(...)` draws them, and `town.find_ways()` gives them to the districts. A game with a net of its own puts that there.
+pub fn Town.of(move text: Text) -> Town {
+    let (net, garage, people) = (roads.Net.of(text.ways.clone()), rides.Rides.of(text.garage.clone()), folk.Folk.of(text.people.clone()))
+    let me = Town { laws: Laws.of(move text, garage), net: move net, rides: move garage, folk: move people, players: [Player {}] }
+    me.rides.breaks = true
+    me
+}
+
+/// The roads that belong to each district: again after a change of the net.
+pub fn Town.find_ways(mut me: Town) {
+    for i in 0..me.laws.districts.len() {
+        let text = me.laws.districts[i].text.clone()
+        me.laws.districts[i].ways = [way for way in me.net.all() if me.net.kind(way).net == "road" && me.net.ways[way.to_u64()].at(me.net.ways[way.to_u64()].length * 0.5).0.distance_to(text.at) < text.reach]
+    }
+}
+
+/// The next number of the chance of this town, from 0 to 1. It is a part of the state, so each computer has the same one.
+fn Town.draw(mut me: Town) -> f32 { me.draws += 1; geo.chance_at(me.draws, 17, -5, 79) }
+fn Town.pick(mut me: Town, count: u64) -> u64 { std.num.min((me.draw() * count.to_f32()).to_u64(), std.num.max(count, 1) - 1) }
+
+pub fn Town.seconds(me: Town) -> f64 { me.steps.to_f64() / 60.0 }
+
+/// How far the nearest player is.
+pub fn Town.far(me: Town, at: geo.Vec3) -> f32 {
+    let best = std.f32.INFINITY
+    for player in me.players { best = std.f32.min(best, player.at.distance_to(at)) }
+    best
+}
+
+/// Whether nobody can see that something comes or goes at this place.
+pub fn Town.unseen(me: Town, at: geo.Vec3) -> bool {
+    for player in me.players {
+        let way = at.sub(player.at)
+        let far = way.length()
+        if far > me.laws.text.car.sight { continue }
+        if far < 18.0 || player.looks == geo.Vec3.ZERO || way.dot(player.looks) > far * player.looks.length() * 0.35 { return false }
+    }
+    true
+}
+
+/// One step of 1/60 s. All of it is on the processor and the same on each computer.
+pub fn Town.step(mut me: Town) {
+    let part = me.steps % BEATS
+    if !me.ready { me.ready = true; me.fill(true) }
+    if part == 0 { me.traffic_step() }
+    if me.steps % 30 == 3 { me.fill(false) }
+    me.move_boxes((part + 1).to_f32() / BEATS.to_f32())
+    me.touch()
+    me.steer()
+    let (road, beside) = (me.rides.ground(me.laws.text.car.road), me.rides.ground(me.laws.text.car.beside))
+    let net = std.mem.replace(mut me.net, roads.Net {})
+    me.rides.step(mut me.space, STEP, { at => if road == beside || net.on_road(at.vec3()) { road } else { beside } })
+    me.net = move net
+    me.space.step(STEP)
+    me.settle()
+    me.steps += 1
+}
+
+fn Town.note(mut me: Town, what: str, why: str) {
+    me.gone.push(Gone { what: what.clone(), why: why.clone(), hour: me.folk.hours() })
+    if me.gone.len() > 40 { let _ = me.gone.remove(0) ?? return }
+}
+
+/// The number of a car in `cars`, by its `id`.
+pub fn Town.car(me: Town, id: u32) -> Option<u64> {
+    let (low, high) = (0u64, me.cars.len())
+    while low < high { let middle = (low + high) / 2; if me.cars[middle].id < id { low = middle + 1 } else { high = middle } }
+    if low < me.cars.len() && me.cars[low].id == id { .Some(low) } else { .None }
+}
+
+/// So much is there now, for a sign and for the tests.
+pub fn Town.count(me: Town) -> (u32, u32, u32) {
+    let (lanes, heavy, stands) = (0u32, 0u32, 0u32)
+    for car in me.cars { match car.form { .Lane => lanes += 1, .Weight(_) => heavy += 1, .Stands => stands += 1 } }
+    (lanes, heavy, stands)
+}
+
+impl std.Show for Town { fn show(me: Town, mut s: str) { let text = me.told(); s.push("Town { $text }") } }
+
+/// All that must be the same on each computer, as text.
+fn Town.told(me: Town) -> str {
+    let all: Vec<str> = ["${me.steps} ${me.draws} ${me.folk.hours()}"]
+    for car in me.cars { all.push("${car.id} ${car.form} ${car.pose.at} ${car.speed}") }
+    for i in 0..me.rides.all.len() { if !me.rides.all[i].gone { all.push("${me.rides.at(me.space, i)} ${me.rides.turn(me.space, i)}") } }
+    for who in me.folk.near_ones() { all.push("$who ${me.folk.at(who)}") }
+    std.text.join(all, "\n")
+}

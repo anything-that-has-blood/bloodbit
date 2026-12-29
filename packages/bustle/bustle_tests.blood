@@ -1,0 +1,111 @@
+namespace bustle
+
+const TOWN: str = r#"
+[ways.kind.street]
+[garage.ground.road]
+grip = 1.05
+[garage.ride.hatch]
+weight = 1080
+size = [1.68, 1.22, 3.9]
+low = 0.2
+middle = 0.5
+ahead = 0.18
+spring = 1.6
+damper = 0.45
+stiff = 0.6
+lock = 36
+motor = { power = 85, idle = 850, most = 6300, gears = [3.55, 1.95, 1.28, 0.95, 0.76], back = 3.2, last = 4.1 }
+axle = [
+    { at = 1.23, wide = 1.46, radius = 0.31, broad = 0.2, steers = 1, drives = 1, grip = 0.96 },
+    { at = -1.27, wide = 1.46, radius = 0.31, broad = 0.2, hand = true },
+]
+[people.day.day]
+hours = ["0 idle"]
+[people.deed.idle]
+[people.group.people]
+"#
+
+/// A square ring of streets.
+fn ring(text: str, corner: f32 = 150.0) -> Town {
+    let paper = papers.read_paper("town.toml", std.bytes.of_str("$TOWN$text"))
+    let town = Town.of(bloodbit.Content.read<Text>(mut paper, 0))
+    assert std.text.join(paper.faults, ";") == ""
+    for (a, b) in [((-1.0f32, -1.0f32), (1.0f32, -1.0f32)), ((1.0, -1.0), (1.0, 1.0)), ((1.0, 1.0), (-1.0, 1.0)), ((-1.0, 1.0), (-1.0, -1.0))] {
+        let laid = town.net.lay(0, [geo.vec3(a.0 * corner, 0.0, a.1 * corner), geo.vec3(b.0 * corner, 0.0, b.1 * corner)], { _x, _z => 0.0 })
+        assert laid.why == ""
+    }
+    town.find_ways()
+    let _ = town.space.add(.Box { size: geo.vec3(800.0, 2.0, 800.0) }, geo.place(0.0, -1.0, 0.0))
+    town
+}
+
+test "a ring of roads fills with cars, and each has a box only near a player" {
+    let town = ring("[most]\ncars = 60\n[district.ring]\nreach = 400\ncars = [\"0 60\"]\n")
+    assert town.laws.faults.len() == 0
+    town.players = [Player { at: geo.vec3(0.0, 0.0, -140.0) }]
+    for _ in 0..600u32 { town.step() }
+    let near = town.cars.count({ (car: Auto) -> bool => car.box.is_some() })
+    assert town.count() == (60, 0, 0) && town.traffic.cars.len() == 60
+    assert near > 1 && near < 30 && town.space.count() == near + 1
+}
+
+const FULL: str = "[most]\ncars = 200\nbodies = 12\n[district.ring]\nreach = 900\ncars = [\"0 200\"]\n"
+
+/// Drives a car of the player from the side into one that comes along the road. Gives the two.
+fn crash(mut town: Town, z: f32, speed: f32) -> (u32, u32) {
+    let mine = town.park(0, 0xffffff, geo.vec3(0.0, 0.0, z + 15.0), geo.Vec3.FORWARD)
+    for _ in 0..12000u32 {
+        town.step()
+        for car in town.cars {
+            if car.id == mine || car.form != .Lane || std.f32.abs(car.pose.at.z - z) > 5.0 || car.speed < 8.0 { continue }
+            let away = -car.pose.at.x * car.pose.ahead().x
+            if std.f32.abs(away - car.speed * 13.0 / speed) > 0.3 { continue }
+            let hit = car.id
+            let i = town.car(mine) ?? 0
+            let ride = town.weigh(i)
+            town.cars[i].driver = .Player(0)
+            town.players[0].drives = mine
+            town.space.set_speed(town.rides.all[ride].body, geo.vec3(0.0, 0.0, -speed), geo.Vec3.ZERO)
+            for wheel in mut town.rides.all[ride].wheels { wheel.spin = speed / 0.31 }
+            return (mine, hit)
+        }
+    }
+    assert false
+    (0, 0)
+}
+
+test "200 cars on a ring: who is hit gets weight, stands across the road while others wait or go round, and is a number again later" {
+    let town = ring(FULL, 300.0)
+    town.players = [Player { at: geo.vec3(0.0, 0.0, -285.0) }]
+    let (mine, hit) = crash(mut town, -300.0, 12.0)
+    let before = town.cars[town.car(hit) ?? 0].clone()
+    let (heavy, waits, jump, was, across, lay) = (0u32, 0u64, 0.0f32, before.pose.at, 0.0f32, rides.Harm {})
+    for _ in 0..4500u32 {
+        town.step()
+        let car = town.cars[town.car(hit) ?? 0].clone()
+        jump = std.f32.max(jump, car.pose.at.distance_to(was))
+        was = car.pose.at
+        if car.form is .Weight(ride) { across = std.f32.max(across, std.f32.abs(car.pose.ahead().z)); lay = town.rides.all[ride].harm.clone() }
+        heavy = std.num.max(heavy, town.count().1)
+        waits = std.num.max(waits, town.traffic.cars.count({ (car: roads.Car) -> bool => car.waits > 2.0 }))
+    }
+    let after = town.cars[town.car(hit) ?? 0].clone()
+    assert heavy >= 2 && heavy <= 12 && waits > 3 && across > 0.7 && jump < 0.4
+    assert after.form == .Lane && after.driver == before.driver && after.colour == before.colour && after.kind == before.kind
+    assert after.harm.dents.len() > 0 && after.harm.dents == lay.dents && after.harm.motor == lay.motor
+    assert town.car(mine).is_some() && town.cars.len() == 201
+}
+
+test "far away a car with weight is a number at once, on the lane and with its speed" {
+    let town = ring(FULL, 300.0)
+    town.players = [Player { at: geo.vec3(0.0, 0.0, -285.0) }]
+    for _ in 0..60u32 { town.step() }
+    let i = town.cars.find_index({ (car: Auto) -> bool => std.f32.abs(car.pose.at.z + 300.0) < 5.0 && std.f32.abs(car.pose.at.x) < 100.0 }) ?? 0
+    let id = town.cars[i].id
+    let _ = town.weigh(i)
+    for _ in 0..200u32 { town.step() }
+    assert town.cars[town.car(id) ?? 0].form is .Weight(_)
+    town.players = [Player { at: geo.vec3(0.0, 0.0, 285.0) }]
+    for _ in 0..20u32 { town.step() }
+    assert town.cars[town.car(id) ?? 0].form == .Lane && town.count().1 == 0
+}
