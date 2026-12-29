@@ -19,8 +19,8 @@ const CLIMB: f32 = 0.6
     holds: Vec<Hold> = []
     place: geo.Place = geo.Place.ZERO
 }
-/// A foot that stands: the limb that touches the ground, how high that is at rest, and the place it keeps. Then its way to where the clip has it: `step` from 0 to 1.
-@derive(Copy, papers.Kept) struct Hold { sole: u32, rest: f32, held: bool = false, spot: geo.Place = geo.Place.ZERO, was: geo.Place = geo.Place.ZERO, gap: geo.Vec3 = geo.Vec3.ZERO, sink: f32 = 0.0, raised: f32 = 0.0, step: f32 = 1.0 }
+/// A foot that stands: the limb that touches the ground, how high that is at rest, and the place it keeps. Then its way to where the clip has it: `step` from 0 to 1, and `lead` farther when the body goes on.
+@derive(Copy, papers.Kept) struct Hold { sole: u32, rest: f32, held: bool = false, spot: geo.Place = geo.Place.ZERO, was: geo.Place = geo.Place.ZERO, gap: geo.Vec3 = geo.Vec3.ZERO, lead: geo.Vec3 = geo.Vec3.ZERO, sink: f32 = 0.0, raised: f32 = 0.0, step: f32 = 1.0 }
 @derive(Copy, papers.Kept) struct Glance { limb: Node, turn: geo.Quat }
 
 /// The turn that brings one way onto another.
@@ -121,9 +121,12 @@ fn Scene.head_of(me: Scene, puppet: u64, limb: str) -> Option<Node> {
 }
 
 /// How far a foot is from where the clip has it, so that it does not slide: it stands until the clip is too far away, then it takes a small step.
-fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy: bool, flies: bool) -> geo.Vec3 {
+fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy: bool, flies: bool, carried: geo.Vec3) -> geo.Vec3 {
     let high = (at.y - floor).to_f32() - me.rest
-    let speed = at.sub(me.was).with_y(0.0).length() / std.f32.max(lap, 0.001)
+    let way = at.sub(me.was).with_y(0.0).scale(1.0 / std.f32.max(lap, 0.001))
+    let glides = carried.length() > long * 0.15 && way.sub(carried).length() < std.f32.min(long * 0.7, carried.length() * 0.6)
+    let speed = if glides { way.sub(carried).length() } else { way.length() }
+    me.lead = me.lead.lerp(if glides { carried.scale(std.f32.min(0.12, long * 0.2 / carried.length())) } else { geo.Vec3.ZERO }, 1.0 - geo.exp(-lap * 20.0))
     me.was = at
     if me.held {
         me.sink = geo.mix(me.sink, high, 1.0 - geo.exp(-lap * 16.0))
@@ -134,9 +137,10 @@ fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy
         me.step = 0.0
     }
     if me.step < 1.0 {
-        me.step = std.f32.min(me.step + lap / 0.24, 1.0)
+        me.step = std.f32.min(me.step + lap / clamp(long * 0.32 / std.f32.max(carried.length(), 0.01), 0.12, 0.24), 1.0)
         let lift = geo.sin(me.step * PI) * std.f32.min(me.gap.with_y(0.0).length() * 0.5, long * 0.07)
-        return me.gap.scale(1.0 - eased(me.step)).add(.{ y: std.f32.max(lift - high, 0.0) })
+        if me.step >= 1.0 && glides { me.held = true; me.spot = at.add(me.lead); me.sink = high; me.raised = 0.0 }
+        return me.gap.scale(1.0 - eased(me.step)).add(me.lead.scale(eased(me.step))).add(.{ y: std.f32.max(lift - high, 0.0) })
     }
     let clear = if !flies && speed > long * 0.8 { long * 0.06 } else { 0.0 }
     me.raised = geo.mix(me.raised, clear, 1.0 - geo.exp(-lap * 16.0))
@@ -146,7 +150,8 @@ fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy
 }
 
 /// Puts the feet on the ground that is really there, on steps and on slopes, and makes the hips softly follow: `scene.plant(hero, me.space, layers: YARD)`.
-/// A foot that stands does not slide, also while one clip changes to another and when the character stops or turns.
+/// A foot that stands does not slide, also while one clip changes to another and when the character stops or turns. A character that the game moves in a clip that
+/// only stands, such as a guard, takes steps.
 /// Call it in each turn after `stride` or `play`. The node stands where the walker has its feet.
 pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Asked = bump.Asked {}) {
     let puppet = me.figure(node, "plant") ?? return
@@ -160,6 +165,7 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
     if std.f32.abs(step) < 0.5 && !flies { footing.hang -= step }
     footing.floor = floor
     let far = me.world_position(node).distance_to(footing.place) > 1.0
+    let carried = if far || me.lap <= 0.0 || me.puppets[puppet].paces is .Some(_) { geo.Vec3.ZERO } else { me.world_position(node).sub(footing.place).with_y(0.0).scale(1.0 / me.lap) }
     footing.place = me.world_position(node)
     let feet: Vec<(Node, geo.Place, f32)> = []
     let lowest: f32 = 0.0
@@ -173,7 +179,7 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         if far { hold.held = false; hold.step = 1.0 }
         let busy = false
         for k in 0..footing.holds.len() { if k != i && footing.holds[k].step < 1.0 { busy = true } }
-        let shift = hold.keeps(me.world_position(me.puppets[puppet].limbs[hold.sole.to_u64()]), floor, climb, me.lap, busy, flies)
+        let shift = hold.keeps(me.world_position(me.puppets[puppet].limbs[hold.sole.to_u64()]), floor, climb, me.lap, busy, flies, carried)
         footing.holds[i] = hold
         let at = me.world_position(foot).add(shift)
         let top = at.with_y(floor + (climb * CLIMB).to_f64())
