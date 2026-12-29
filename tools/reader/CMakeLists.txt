@@ -42,8 +42,6 @@ endforeach()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/made/draco/draco_features.h" "#pragma once\n${FEATURES}")
 
 file(GLOB WEBP "${LIBS}/libwebp/src/dec/*.c" "${LIBS}/libwebp/src/dsp/*.c" "${LIBS}/libwebp/src/utils/*.c")
-file(GLOB VORBIS "${LIBS}/vorbis/lib/*.c")
-list(FILTER VORBIS EXCLUDE REGEX "(misc|psytune|tone|barkmel|vorbisfile)\\.c$")
 file(GLOB EXR "${LIBS}/tinyexr/src/*.c")
 list(FILTER EXR EXCLUDE REGEX "(cuda|_vk).*\\.c$")
 if(MSVC) # it knows no blocks that have a value
@@ -54,22 +52,17 @@ if(MSVC) # it knows no blocks that have a value
     set_source_files_properties("${LIBS}/tinyexr/src/exr_thread.c" PROPERTIES COMPILE_DEFINITIONS _Atomic=volatile)
     set_source_files_properties("${LIBS}/tinyexr/src/exr_jph_simd.c" PROPERTIES COMPILE_DEFINITIONS "__builtin_clz=__lzcnt;__builtin_ctz=_tzcnt_u32")
 endif()
-if(CHECKED)
-    set_source_files_properties("${LIBS}/vorbis/lib/psy.c" PROPERTIES COMPILE_OPTIONS -fno-sanitize=bounds) # it reads one number of the next row, and takes 0 times of it
-endif()
-add_library(libs STATIC ${DRACO} ${WEBP} ${VORBIS} ${EXR}
+add_library(libs STATIC ${DRACO} ${WEBP} ${EXR}
     "${LIBS}/tinyexr/deps/zstd/tinyexr_zstd.c"
-    "${LIBS}/ogg/src/bitwise.c" "${LIBS}/ogg/src/framing.c"
     "${LIBS}/ufbx/ufbx.c"
     "${LIBS}/meshoptimizer/src/vertexcodec.cpp" "${LIBS}/meshoptimizer/src/vertexfilter.cpp" "${LIBS}/meshoptimizer/src/indexcodec.cpp" "${LIBS}/meshoptimizer/src/allocator.cpp"
     "${LIBS}/basisu/transcoder/basisu_transcoder.cpp" "${LIBS}/basisu/zstd/zstddeclib.c")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/made/ogg/config_types.h" "#pragma once\n#include <stdint.h>\ntypedef int16_t ogg_int16_t;\ntypedef uint16_t ogg_uint16_t;\ntypedef int32_t ogg_int32_t;\ntypedef uint32_t ogg_uint32_t;\ntypedef int64_t ogg_int64_t;\ntypedef uint64_t ogg_uint64_t;\n")
-target_include_directories(libs PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/made" "${LIBS}/draco/src" "${LIBS}/cgltf" "${LIBS}/ufbx" "${LIBS}/meshoptimizer/src" "${LIBS}/stb" "${LIBS}/dr_libs" "${LIBS}/bcdec"
-    "${LIBS}/basisu/transcoder" "${LIBS}/basisu/zstd" "${LIBS}/libwebp" "${LIBS}/libwebp/src" "${LIBS}/ogg/include" "${LIBS}/vorbis/include" "${LIBS}/tinyexr/include"
-    PRIVATE "${LIBS}/vorbis/lib" "${LIBS}/tinyexr/src" "${LIBS}/tinyexr/deps/zstd" "${LIBS}/tinyexr/deps/math")
+target_include_directories(libs PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/made" "${LIBS}/draco/src" "${LIBS}/cgltf" "${LIBS}/ufbx" "${LIBS}/meshoptimizer/src" "${LIBS}/stb" "${LIBS}/bcdec"
+    "${LIBS}/basisu/transcoder" "${LIBS}/basisu/zstd" "${LIBS}/libwebp" "${LIBS}/libwebp/src" "${LIBS}/tinyexr/include"
+    PRIVATE "${LIBS}/tinyexr/src" "${LIBS}/tinyexr/deps/zstd" "${LIBS}/tinyexr/deps/math")
 target_compile_definitions(libs PUBLIC BASISD_SUPPORT_KTX2_ZSTD=1)
 
-add_library(readers STATIC task.cpp raw.cpp gltf.cpp fbx.cpp loose.cpp picture.cpp sound.cpp font.cpp)
+add_library(readers STATIC task.cpp raw.cpp gltf.cpp fbx.cpp picture.cpp)
 target_link_libraries(readers PUBLIC libs)
 if(NOT MSVC)
     target_link_libraries(readers PUBLIC m)

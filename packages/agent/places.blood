@@ -71,18 +71,51 @@ fn Run.shape_of<G>(me: Run<G>, mesh: stage.Mesh, place: geo.Transform) -> Vec<Fa
     [Facet { a: place.apply(mesh.place(mesh.indices[i * 3])), b: place.apply(mesh.place(mesh.indices[i * 3 + 1])), c: place.apply(mesh.place(mesh.indices[i * 3 + 2])) } for i in 0..count]
 }
 
+/// The triangles of a shape that lie over a square so many metres round the middle.
+fn Run.shape_near<G>(me: Run<G>, mesh: stage.Mesh, place: geo.Transform, half: f32) -> Vec<Facet> {
+    let found: Vec<Facet> = []
+    for i in 0..mesh.full().to_u64() / 3 {
+        let one = Facet { a: place.apply(mesh.place(mesh.indices[i * 3])), b: place.apply(mesh.place(mesh.indices[i * 3 + 1])), c: place.apply(mesh.place(mesh.indices[i * 3 + 2])) }
+        let (low, high) = (one.a.min(one.b).min(one.c), one.a.max(one.b).max(one.c))
+        if low.x < half && low.z < half && high.x > -half && high.z > -half { found.push(one) }
+    }
+    found
+}
+
 /// The shapes that stand still now, with their triangles in the world. Then the game has gone on by some turns.
 fn Run.pieces<G: bloodbit.Game + std.Storable>(mut me: Run<G>, lines: host.Lines, watch: Watch) -> Vec<Piece> needs { Machine } fails { gpu.Error } {
+    let moving = me.moving(true, lines, watch)?
+    watch.allow(5)
+    me.standing(moving, .None)
+}
+
+/// The shapes that move by themselves, and with `new` those that came just now. Then the game has gone on by some turns.
+fn Run.moving<G: bloodbit.Game + std.Storable>(mut me: Run<G>, new: bool, lines: host.Lines, watch: Watch) -> std.Set<u64> needs { Machine } fails { gpu.Error } {
     let before: std.Map<u32, geo.Where> = std.Map.new()
     for i in 0..me.play.app.scene.entries.len() {
         let node = bloodbit.Node { index: i.to_u32(), age: me.play.app.scene.entries[i].age }
         if me.play.app.scene.entries[i].alive && me.play.app.scene.entries[i].what is .Mesh { .. } { before.insert(node.index, me.play.app.scene.shape_place(node)) }
     }
     for _ in 0..RESTS { me.one_turn(lines, watch)?; me.broken = "" }
-    watch.allow(5)
+    let found: std.Set<u64> = std.Set.new()
+    for i in 0..me.play.app.scene.entries.len() {
+        let node = bloodbit.Node { index: i.to_u32(), age: me.play.app.scene.entries[i].age }
+        if !me.play.app.scene.entries[i].alive { continue }
+        if me.play.app.scene.entries[i].what is .Mesh { .. } { } else { continue }
+        let place = me.play.app.scene.shape_place(node)
+        let old = before.lookup(node.index) ?? { if new { let _ = found.insert(key_of(node)) }; continue }
+        if old.origin.distance_to(place.origin) > 0.002 || old.basis.x.distance_to(place.basis.x) > 0.002 || old.basis.y.distance_to(place.basis.y) > 0.002 { let _ = found.insert(key_of(node)) }
+    }
+    found
+}
+
+fn key_of(node: bloodbit.Node) -> u64 { node.index.to_u64() << 32 | node.age.to_u64() }
+
+/// The shapes in the picture without those of `moving`. With a place only those that reach so many metres round it.
+fn Run.standing<G: bloodbit.Game + std.Storable>(mut me: Run<G>, moving: std.Set<u64>, round: Option<(geo.Place, f32)>) -> Vec<Piece> {
     let names = me.names()
     let wide = if bounds_of_play(me.play.app.scene) is .Some(whole) { wide_of(whole.size) } else { 0.0 }
-    let middle = geo.Place.ZERO.middle_for(me.play.app.scene.seen_through().place.origin)
+    let middle = if round is .Some(circle) { circle.0 } else { geo.Place.ZERO.middle_for(me.play.app.scene.seen_through().place.origin) }
     let known: std.Map<u32, bool> = std.Map.new()
     let found: Vec<Piece> = []
     let facets: u64 = 0
@@ -95,15 +128,18 @@ fn Run.pieces<G: bloodbit.Game + std.Storable>(mut me: Run<G>, lines: host.Lines
         let mesh = me.play.app.scene.geometries[geometry.index.to_u64()]
         if mesh.empty() || mesh.unknown || mesh.unloaded() { continue }
         let place = me.play.app.scene.shape_place(node)
-        let Some(old) = before.lookup(node.index) else { continue }
-        if old.origin.distance_to(place.origin) > 0.002 || old.basis.x.distance_to(place.basis.x) > 0.002 || old.basis.y.distance_to(place.basis.y) > 0.002 { continue }
+        if moving.contains(key_of(node)) { continue }
+        if round is .Some(circle) { let room = mesh.room().moved(place.from_place(circle.0)); if room.at.x > circle.1 || room.at.z > circle.1 || room.end().x < -circle.1 || room.end().z < -circle.1 { continue } }
         let text = me.play.app.scene.skins[material.index.to_u64()].text
         if text.contains("VERTEX =") || text.contains("unshaded") && text.contains("ALPHA") { continue }
         if hangs_on_a_camera(me.play.app.scene, node) { continue }
         let count = mesh.full().to_u64() / 3
-        let shape = if count > MOST_FACETS { [] } else { me.shape_of(mesh, place.from_place(middle)) }
-        facets += count
-        found.push(Piece { node, name: names.name(node.index), top: owner_of(me.play.app.scene, node, wide, mut known).index, middle, room: mesh.room().moved(place.from_place(middle)), shape: move shape, geometry: geometry.index, place, clear: text.contains("ALPHA") })
+        let room = mesh.room().moved(place.from_place(middle))
+        // Of a land only what lies there.
+        let part = round is .Some(_) && (count > MOST_FACETS || room.size.x > FIELD.to_f32() && room.size.z > FIELD.to_f32())
+        let shape = if part { me.shape_near(mesh, place.from_place(middle), (round ?? (middle, 0.0)).1) } else if count > MOST_FACETS { [] } else { me.shape_of(mesh, place.from_place(middle)) }
+        facets += if part { shape.len() } else { count }
+        found.push(Piece { node, name: names.name(node.index), top: owner_of(me.play.app.scene, node, wide, mut known).index, middle, room, shape: move shape, geometry: geometry.index, place, clear: text.contains("ALPHA") })
     }
     found
 }
@@ -150,9 +186,8 @@ fn root_of(heaps: [u64], at: u64) -> u64 { let i = at; while heaps[i] != i { i =
 
 /// The height of a `land.Land` there, when the game has one.
 fn Run.land_height<G: bloodbit.Game + std.Storable>(mut me: Run<G>, x: f64, z: f64) -> Option<f64> {
-    let (answer, _) = bloodbit.ask_part<G>(mut me.play.game, mut me.play.app, ["land", "height", "$x", "$z"])
-    let Some(text) = answer else { return .None }
-    number_in(text)
+    for name in ["land", "tiles"] { if bloodbit.ask_part<G>(mut me.play.game, mut me.play.app, [name.clone(), "height", "$x", "$z"]).0 is .Some(text) { return number_in(text) } }
+    .None
 }
 
 fn Run.on_land<G: bloodbit.Game + std.Storable>(mut me: Run<G>, piece: Piece) -> bool {
@@ -209,7 +244,9 @@ fn Run.tell_found<G>(mut me: Run<G>, part: str, what: str, all: [Finding]) -> bo
     kept.len() == 0
 }
 
-fn Run.find_floating<G: bloodbit.Game + std.Storable>(mut me: Run<G>, pieces: [Piece], until: u64) -> Vec<Finding> needs { std.sys.Clock } {
+/// A thing that is less than `gap` above the next one is not told.
+fn Run.find_floating<G: bloodbit.Game + std.Storable>(mut me: Run<G>, pieces: [Piece], until: u64, gap: f32 = 0.0) -> Vec<Finding> needs { std.sys.Clock } {
+    if pieces.is_empty() { return [] }
     let land = me.land_height(0.0, 0.0) is .Some(_)
     let heaps = heaps_of(pieces, until)
     let held: std.Set<u64> = std.Set.new()
@@ -233,7 +270,7 @@ fn Run.find_floating<G: bloodbit.Game + std.Storable>(mut me: Run<G>, pieces: [P
         let below = "floats with nothing below it"
         if me.play.app.scene.cast(geo.Sight { from_, way: geo.Vec3.DOWN }) is .Some(hit) { far = hit.distance; below = "floats ${rounded(hit.distance.to_f64(), 2)} m above ${me.names().name(hit.node.index)}" } else if me.land_height(from_.x, from_.z) is .Some(high) { far = (from_.y - high).to_f32(); below = "floats ${rounded(from_.y - high, 2)} m above the land" }
         // A ring or a stain on the ground, a little above it so that both are seen.
-        if room.size.y < 0.02 && far < 0.1 { continue }
+        if room.size.y < 0.02 && far < 0.1 || far < gap { continue }
         let shown = std.num.min(names.len(), 3)
         found.push(Finding { names: if names.len() > 12 { names[0..shown].to_vec() } else { names }, at: middle, text: below })
     }

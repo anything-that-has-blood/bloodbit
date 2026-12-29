@@ -1,0 +1,402 @@
+/// What somebody can truly see, what they tell others, and how sure a guard is that this is the one.
+namespace hunt
+
+fn bit(i: u64) -> u64 { 1u64 << i }
+
+/// The word of a mark that one sees from so far away. 0: one sees that there is none. `NONE`: too far, too dark, or from behind.
+fn Hunt.shows(me: Hunt, body: u64, mark: u64, far: f32, light: f32, front: bool) -> u32 {
+    let text = me.laws.text.mark.all[mark]
+    let reach = (if me.life.bodies[body].inside { text.inside } else { text.seen }) * light
+    if far > reach || text.front && !front { return NONE }
+    me.life.wears[body * me.marks() + mark]
+}
+
+/// Whether somebody at `from_` sees the face of a body.
+fn faces(body: Body, at: geo.Vec3, from_: geo.Vec3) -> bool { let way = from_.sub(at).with_y(0.0); way.length() < 0.5 || body.ahead.dot(way.normalized()) > 0.25 }
+
+/// How light it is at a place, for somebody who brings a lamp that reaches so far.
+fn Hunt.light_at(me: Hunt, at: geo.Vec3, from_: geo.Vec3, lamp: f32) -> f32 {
+    if me.life.light >= 0.99 || from_.distance_to(at) < lamp { return 1.0 }
+    for one in me.lamps { if one.0.distance_to(at) < one.1 { return 1.0 } }
+    for one in me.life.guards { if !one.gone && one.task != .None && me.laws.moves[one.kind.to_u64()] == .Air && one.lamp.distance_to(at) < me.laws.text.kind.all[one.kind.to_u64()].lamp { return 1.0 } }
+    me.life.light
+}
+
+/// A crime. All who are near, awake and have a free line to the place know of it now, each only what they could see. The number is that of the case.
+pub fn Hunt.happens(mut me: Hunt, crime: str, by: u32, at: geo.Vec3, sees: |geo.Vec3, geo.Vec3| -> bool) -> u32 {
+    let law = me.law(crime)
+    if law == NONE { return NONE }
+    let (case, number) = me.new_crime(law, by)
+    let reach = me.laws.text.crime.all[law.to_u64()].seen
+    for i in 0..me.life.bodies.len() {
+        let one = me.life.bodies[i]
+        if one.who == by || one.blind || one.gone || one.at.distance_to(at) > reach * me.light_at(at, one.at, 0.0) || !sees(one.at, at) { continue }
+        me.witness(i, case, number, by, at)
+    }
+    case
+}
+
+fn Hunt.law(mut me: Hunt, crime: str) -> u32 {
+    let law = index(me.laws.text.crime.names, crime)
+    if law == NONE { let words = "`$crime` is no crime${meant(crime, me.laws.text.crime.names)}"; if !me.laws.faults.contains(words) { me.laws.faults.push(words) } }
+    law
+}
+
+/// One more crime of somebody who still looks the same belongs to the same case.
+fn Hunt.new_crime(mut me: Hunt, law: u32, by: u32) -> (u32, u32) {
+    let body = me.body(by)
+    let case = NONE
+    for number in me.cases_of(by) {
+        let one = me.life.cases[number.to_u64()]
+        if one.state == .Closed { continue }
+        let fits = true
+        for fact in one.facts { for mark in 0..fact.saw.len() { let word = me.life.wears[body * me.marks() + mark]; if fact.saw[mark] != NONE && fact.saw[mark] != 0 && word != 0 && word != fact.saw[mark] { fits = false } } }
+        if fits || one.in_sight { case = number }
+    }
+    if case == NONE { case = me.life.cases.len().to_u32(); me.life.cases.push(Case { who: by, began: me.life.time }) }
+    me.life.cases[case.to_u64()].crimes.push((law, false))
+    (case, me.life.cases[case.to_u64()].crimes.len().to_u32() - 1)
+}
+
+/// What one person saw of a crime. A guard keeps the eyes on the one.
+fn Hunt.witness(mut me: Hunt, i: u64, case: u32, crime: u32, by: u32, at: geo.Vec3) {
+    let body = me.body(by)
+    let eye = me.life.bodies[i].at
+    let far = eye.distance_to(at)
+    let light = me.light_at(at, eye, 0.0)
+    let front = faces(me.life.bodies[body], at, eye)
+    let saw = [me.shows(body, mark, far, light, front) for mark in 0..me.marks()]
+    let who = me.life.bodies[i].who
+    let g = me.guard_of(who)
+    if g != NONE && me.life.guards[g.to_u64()].sees == NONE { me.life.guards[g.to_u64()].sees = by; me.life.guards[g.to_u64()].case = case }
+    for f in 0..me.life.cases[case.to_u64()].facts.len() { let fact = me.life.cases[case.to_u64()].facts[f]; if fact.crime == crime && fact.saw == saw { me.learn(i, case, f.to_u32(), who); return } }
+    let speed = me.life.bodies[body].speed
+    let inside = me.life.bodies[body].inside
+    let fact = me.add_fact(case, Fact { time: me.life.time, at, way: speed, saw, by: who, whom: by, crime, inside })
+    me.learn(i, case, fact, who)
+}
+
+/// Room for 64 facts: the oldest one that is no crime goes.
+fn Hunt.add_fact(mut me: Hunt, case: u32, move fact: Fact) -> u32 {
+    let c = case.to_u64()
+    if me.life.cases[c].facts.len() < 64 { me.life.cases[c].facts.push(move fact); return me.life.cases[c].facts.len().to_u32() - 1 }
+    let old: u64 = 0
+    for i in 0..64u64 { let one = me.life.cases[c].facts[i]; let best = me.life.cases[c].facts[old]; if one.crime == NONE && (best.crime != NONE || one.time < best.time) { old = i } }
+    me.drop_fact(case, old)
+    me.life.cases[c].facts[old] = move fact
+    old.to_u32()
+}
+
+fn Hunt.drop_fact(mut me: Hunt, case: u32, fact: u64) {
+    for mind in mut me.life.minds {
+        for known in mut mind.knows { if known.case == case { known.mask = known.mask & (std.u64.MAX ^ bit(fact)) } }
+        mind.heard.retain({ (one: Heard) -> bool => one.case != case || one.fact.to_u64() != fact })
+    }
+    me.life.views.retain({ (one: View) -> bool => one.case != case || one.mask & bit(fact) == 0 })
+}
+
+fn Hunt.mask(me: Hunt, body: u64, case: u32) -> u64 { for one in me.life.minds[body].knows { if one.case == case { return one.mask } }; 0 }
+
+/// A person knows a fact now. When it is a guard, all may begin.
+fn Hunt.learn(mut me: Hunt, body: u64, case: u32, fact: u32, from_: u32) { me.learn_all(body, case, bit(fact.to_u64()), from_) }
+
+fn Hunt.learn_all(mut me: Hunt, body: u64, case: u32, mask: u64, from_: u32) {
+    let old = me.mask(body, case)
+    let new = mask & (std.u64.MAX ^ old)
+    if new == 0 { return }
+    let there = false
+    for one in mut me.life.minds[body].knows { if one.case == case { one.mask = old | mask; there = true } }
+    if !there { me.life.minds[body].knows.push(Known { case, mask }) }
+    let time = me.life.time
+    let guard = me.life.bodies[body].guard != NONE
+    let told = false
+    for i in 0..me.life.cases[case.to_u64()].facts.len() {
+        if new & bit(i) == 0 { continue }
+        me.life.minds[body].heard.push(Heard { case, fact: i.to_u32(), from_, time })
+        let crime = me.life.cases[case.to_u64()].facts[i].crime
+        if guard && crime != NONE && !me.life.cases[case.to_u64()].crimes[crime.to_u64()].1 { me.life.cases[case.to_u64()].crimes[crime.to_u64()].1 = true; told = true }
+    }
+    if told { me.life.cases[case.to_u64()].trace = time; me.life.cases[case.to_u64()].fallen = 0; me.raise(case.to_u64()) }
+}
+
+/// One person tells another one all that they know: `folk` does it at the table, and a game when somebody runs to a guard.
+pub fn Hunt.tell(mut me: Hunt, from_: u32, to: u32) {
+    let (a, b) = (me.body(from_), me.body(to))
+    for one in me.life.minds[a].knows.clone() { me.learn_all(b, one.case, one.mask, from_) }
+}
+
+/// Guards who are near enough tell each other all.
+fn Hunt.call(mut me: Hunt, g: u64) {
+    let body = me.life.guards[g].body.to_u64()
+    let at = me.life.bodies[body].at
+    let reach = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].calls
+    for i in 0..me.life.guards.len() {
+        if i == g || me.life.guards[i].gone { continue }
+        let other = me.life.guards[i].body.to_u64()
+        if me.life.bodies[other].blind || !me.hears(at, me.life.bodies[other].at, reach) { continue }
+        for k in 0..me.life.minds[body].knows.len() {
+            let one = me.life.minds[body].knows[k]
+            if one.mask & (std.u64.MAX ^ me.mask(other, one.case)) != 0 { me.learn_all(other, one.case, one.mask, me.life.guards[g].who) }
+        }
+    }
+}
+
+fn Hunt.hears(me: Hunt, a: geo.Vec3, b: geo.Vec3, reach: f32) -> bool { reach > 5000.0 || a.distance_to(b) <= reach }
+
+/// Sums up what a mask of facts says.
+fn Hunt.sum_up(me: Hunt, case: u32, mask: u64) -> View {
+    let view = View { case, mask, saw: Vec.filled(me.marks(), (NONE, -1.0e9)), time: -1.0e9, used: me.life.time }
+    for i in 0..me.life.cases[case.to_u64()].facts.len() {
+        if mask & bit(i) == 0 { continue }
+        let fact = me.life.cases[case.to_u64()].facts[i]
+        if fact.time >= view.time { view.time = fact.time; view.at = fact.at; view.way = fact.way; view.inside = fact.inside }
+        for mark in 0..fact.saw.len() { if fact.saw[mark] != NONE && fact.time >= view.saw[mark].1 { view.saw[mark] = (fact.saw[mark], fact.time) } }
+    }
+    view
+}
+
+/// The facts of a mask that say something new: the newest one, and for each mark the newest that has it.
+fn Hunt.useful(me: Hunt, case: u32, mask: u64) -> u64 {
+    let facts = me.life.cases[case.to_u64()].facts
+    let last = NONE.to_u64()
+    for i in 0..facts.len() { if mask & bit(i) != 0 && (last == NONE.to_u64() || facts[i].time >= facts[last].time) { last = i } }
+    if last == NONE.to_u64() { return 0 }
+    let made = bit(last)
+    for mark in 0..me.marks() {
+        let best = NONE.to_u64()
+        for i in 0..facts.len() { if mask & bit(i) != 0 && facts[i].saw[mark] != NONE && (best == NONE.to_u64() || facts[i].time >= facts[best].time) { best = i } }
+        if best != NONE.to_u64() { made = made | bit(best) }
+    }
+    made
+}
+
+/// The number of the view of all who know the same. The place where they search goes on, when the last sight is still the same.
+fn Hunt.view(mut me: Hunt, case: u32, all: u64) -> u64 {
+    let mask = me.useful(case, all)
+    for i in 0..me.life.views.len() { if me.life.views[i].case == case && me.life.views[i].mask == mask { me.life.views[i].used = me.life.time; return i } }
+    let view = me.sum_up(case, mask)
+    for old in me.life.views { if old.case == case && old.time == view.time { view.spread = old.spread.clone(); break } }
+    me.life.views.push(move view)
+    me.life.views.len() - 1
+}
+
+/// Some facts of a case changed: the views that have them say the new.
+fn Hunt.renew_views(mut me: Hunt, case: u32, facts: u64) {
+    for i in 0..me.life.views.len() {
+        if me.life.views[i].case != case || me.life.views[i].mask & facts == 0 { continue }
+        let new = me.sum_up(case, me.life.views[i].mask)
+        let same = new.time == me.life.views[i].time
+        new.used = me.life.views[i].used
+        new.led = me.life.views[i].led
+        if same { new.spread = std.mem.replace(mut me.life.views[i].spread, Spread {}) }
+        me.life.views[i] = move new
+    }
+}
+
+/// How sure it is, from 0 to 1, that a body is the one of a view. It is a wager: a coat that fits makes it likelier, another one less likely, and an old description says little.
+fn Hunt.certain(me: Hunt, view: View, body: u64, far: f32, light: f32, front: bool) -> f32 {
+    let odds = me.before(view, body)
+    for mark in 0..me.marks() { odds *= me.says(view, body, mark, far, light, front) }
+    odds / (1.0 + odds)
+}
+
+/// How likely it is before one looks at the clothes: somebody at the last place just now, at a place where the one can be, or anywhere.
+fn Hunt.before(me: Hunt, view: View, body: u64) -> f32 {
+    let age = (me.life.time - view.time).to_f32()
+    let at = me.life.bodies[body].at
+    if age < 2.0 && at.distance_to(view.at) < 2.0 + age * me.laws.text.runs { return 1.6 }
+    if view.spread.is_open(me.ground.near(at)) { return 0.5 }
+    0.08
+}
+
+/// What one mark says: more than 1 for the one, less than 1 against it.
+fn Hunt.says(me: Hunt, view: View, body: u64, mark: u64, far: f32, light: f32, front: bool) -> f32 {
+    let (word, time) = view.saw[mark]
+    if word == NONE || word == 0 { return 1.0 }
+    let now = me.shows(body, mark, far, light, front)
+    if now == NONE || now == 0 { return 1.0 }
+    let text = me.laws.text.mark.all[mark]
+    if now == me.covers[mark] || word == me.covers[mark] { return if now == word { 2.0 } else { 1.0 } }
+    let keeps = if text.keeps > 0.0 { text.keeps / (text.keeps + (me.life.time - time).to_f32()) } else { 1.0 }
+    if now == word { 1.0 + (text.same - 1.0) * keeps } else { 1.0 / (1.0 + (text.other - 1.0) * keeps) }
+}
+
+fn Hunt.look_all(mut me: Hunt, seconds: f32, sees: |geo.Vec3, geo.Vec3| -> bool) {
+    let most = 1.0f32
+    for one in me.laws.text.kind.all { most = std.f32.max(most, std.f32.max(one.sees, one.lamp)) }
+    let crowd: Option<ways.Crowd> = .None
+    let who: Vec<u32> = []
+    for g in 0..me.life.guards.len() {
+        me.life.guards[g].thinks -= seconds
+        me.life.guards[g].quiet -= seconds
+        if me.life.guards[g].thinks > 0.0 { continue }
+        me.life.guards[g].thinks += 0.25
+        let body = me.life.guards[g].body.to_u64()
+        if me.life.guards[g].gone || me.life.bodies[body].blind || me.life.minds[body].knows.len() == 0 { continue }
+        if crowd.is_none() {
+            who = [i.to_u32() for i in 0..me.life.bodies.len() if me.life.bodies[i].guard == NONE && !me.life.bodies[i].gone && !me.life.bodies[i].blind]
+            crowd = .Some(ways.Crowd.of([me.life.bodies[i.to_u64()].at.place() for i in who], most))
+        }
+        me.call(g)
+        if crowd is .Some(near) { me.watch(g, near, who, sees) }
+    }
+}
+
+/// The place from which a guard sees, and how far: those in the air see what lies in their light, and by day all round it.
+fn Hunt.eye(me: Hunt, g: u64) -> (geo.Vec3, f32) {
+    let guard = me.life.guards[g]
+    let kind = me.laws.text.kind.all[guard.kind.to_u64()]
+    if me.laws.moves[guard.kind.to_u64()] == .Air { (guard.lamp, if me.life.light > 0.5 { std.f32.max(kind.sees, kind.lamp) } else { kind.lamp }) } else { (me.life.bodies[guard.body.to_u64()].at, kind.sees) }
+}
+
+/// Whether a guard sees a place, by the distance, the light and where they look. `wide` is for somebody whom they follow with the eyes.
+fn Hunt.in_view(me: Hunt, g: u64, at: geo.Vec3, wide: bool = false) -> bool {
+    let guard = me.life.guards[g]
+    let (eye, reach) = me.eye(g)
+    let far = eye.distance_to(at)
+    if me.laws.moves[guard.kind.to_u64()] == .Air { return far <= reach }
+    if far > reach * me.light_at(at, eye, me.laws.text.kind.all[guard.kind.to_u64()].lamp) * (if wide { 1.15 } else { 1.0 }) { return false }
+    wide || far < 2.5 || me.life.bodies[guard.body.to_u64()].ahead.dot(at.sub(eye).with_y(0.0).normalized()) >= me.laws.wide[guard.kind.to_u64()]
+}
+
+/// A guard looks round.
+fn Hunt.watch(mut me: Hunt, g: u64, crowd: ways.Crowd, who: [u32], sees: |geo.Vec3, geo.Vec3| -> bool) {
+    let body = me.life.guards[g].body.to_u64()
+    let here = me.life.bodies[body].at
+    let knows = [one for one in me.life.minds[body].knows if me.life.cases[one.case.to_u64()].state != .Closed && one.mask != 0]
+    if knows.len() == 0 { return }
+    let views = [me.view(one.case, one.mask) for one in knows]
+    for i in 0..views.len() { if knows[i].case == me.life.guards[g].cares { me.life.guards[g].knows = me.life.views[views[i]].mask } }
+    for v in views { if me.life.views[v].spread.lives() { me.clear_spots(g, v, sees) } }
+    let kept = me.life.guards[g].sees
+    if kept != NONE {
+        let i = me.body_of(kept)
+        let case = me.life.guards[g].case
+        if case != NONE && i != NONE.to_u64() && !me.life.bodies[i].gone && me.in_view(g, me.life.bodies[i].at, true) && sees(here, me.life.bodies[i].at) { me.track(g, case, i); return }
+        me.life.guards[g].sees = NONE
+        me.life.guards[g].holds = 0.0
+    }
+    let (eye, _) = me.eye(g)
+    let lamp = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].lamp
+    let found: Vec<(f32, u32, u32)> = []
+    crowd.near(eye.place(), { k, _ =>
+        let i = who[k.to_u64()].to_u64()
+        let at = me.life.bodies[i].at
+        if me.in_view(g, at) {
+            let far = here.distance_to(at)
+            let (light, front) = (me.light_at(at, here, lamp), faces(me.life.bodies[i], at, here))
+            for n in 0..views.len() {
+                let sure = me.certain(me.life.views[views[n]], i, far, light, front)
+                if sure >= me.laws.text.doubt && !me.is_spared(knows[n].case, me.life.bodies[i].who) { found.push((sure, i.to_u32(), knows[n].case)) }
+            }
+        }
+    })
+    found.sort_by { a, b => if a.0 > b.0 { Ordering.Less } else if a.0 < b.0 { Ordering.Greater } else if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal } }
+    me.life.guards[g].doubts = NONE
+    for (sure, i, case) in found {
+        let at = me.life.bodies[i.to_u64()].at
+        if !sees(here, at) { continue }
+        if sure >= me.laws.text.sure { me.track(g, case, i.to_u64()); return }
+        if me.life.cases[case.to_u64()].in_sight { continue }
+        let whom = me.life.bodies[i.to_u64()].who
+        me.life.guards[g].doubts = whom
+        me.life.guards[g].case = case
+        if at.distance_to(here) < 2.5 { me.ask(g, case, i.to_u64()); return }
+        if me.laws.moves[me.life.guards[g].kind.to_u64()] == .Foot { return }
+        me.life.guards[g].stares += 0.25
+        if me.life.guards[g].stares > 6.0 { me.spare(case, whom, 60.0); me.life.guards[g].doubts = NONE; me.life.guards[g].stares = 0.0 }
+        return
+    }
+    me.life.guards[g].stares = 0.0
+}
+
+fn Hunt.is_spared(me: Hunt, case: u32, who: u32) -> bool { for one in me.life.cases[case.to_u64()].spared { if one.0 == who { return one.1 > me.life.time } }; false }
+
+fn Hunt.spare(mut me: Hunt, case: u32, who: u32, seconds: f64) {
+    me.life.cases[case.to_u64()].spared.retain({ (one: (u32, f64)) -> bool => one.0 != who })
+    me.life.cases[case.to_u64()].spared.push((who, me.life.time + seconds))
+}
+
+/// A guard stands before somebody and asks. It is the one, or an innocent person who looks like them.
+fn Hunt.ask(mut me: Hunt, g: u64, case: u32, i: u64) {
+    let who = me.life.bodies[i].who
+    let c = case.to_u64()
+    if me.life.cases[c].who == who { me.track(g, case, i); return }
+    me.spare(case, who, 180.0)
+    for f in 0..me.life.cases[c].facts.len() { if me.life.cases[c].facts[f].whom == who { me.drop_fact(case, f) } }
+    for guard in mut me.life.guards { if guard.sees == who { guard.sees = NONE }; if guard.doubts == who { guard.doubts = NONE } }
+    me.life.cases[c].in_sight = false
+    me.events.push(.Asked(me.life.guards[g].who, who))
+}
+
+/// A guard has the one in sight, or thinks so.
+fn Hunt.track(mut me: Hunt, g: u64, case: u32, i: u64) {
+    let c = case.to_u64()
+    let mine = me.life.guards[g].body.to_u64()
+    let (guard, here) = (me.life.guards[g].who, me.life.bodies[mine].at)
+    let body = me.life.bodies[i]
+    let time = me.life.time
+    let reach = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].calls
+    if me.life.cases[c].state == .Cold { me.life.cases[c].fallen = 0; me.raise(c) }
+    if me.life.cases[c].state != .Open { return }
+    me.life.guards[g].sees = body.who
+    me.life.guards[g].case = case
+    if !me.life.cases[c].in_sight { me.life.cases[c].in_sight = true; me.events.push(.Sees(guard, case)) }
+    me.life.cases[c].seen = time
+    me.life.cases[c].trace = time
+    let far = here.distance_to(body.at)
+    let light = me.light_at(body.at, here, me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].lamp)
+    let front = faces(body, body.at, here)
+    let mask = me.mask(mine, case)
+    let live = NONE.to_u64()
+    for f in 0..me.life.cases[c].facts.len() { let fact = me.life.cases[c].facts[f]; if mask & bit(f) != 0 && fact.crime == NONE && fact.whom == body.who && time - fact.time < 0.7 { live = f } }
+    // Who went out of hearing knows only what was there then. For two seconds they still hear the others shout.
+    let alone = false
+    if live != NONE.to_u64() && time - me.life.cases[c].facts[live].first > 2.0 { for other in me.life.guards { if !other.gone && other.who != guard && me.mask(other.body.to_u64(), case) & bit(live) != 0 && !me.hears(here, me.life.bodies[other.body.to_u64()].at, reach) { alone = true } } }
+    let saw = if live == NONE.to_u64() { [NONE for _ in 0..me.marks()] } else { me.life.cases[c].facts[live].saw.clone() }
+    for mark in 0..me.marks() { let word = me.shows(i, mark, far, light, front); if word != NONE { saw[mark] = word } }
+    let first = if live == NONE.to_u64() || alone { time } else { me.life.cases[c].facts[live].first }
+    let fact = Fact { time, first, at: body.at, way: body.speed, saw, by: guard, whom: body.who, inside: body.inside }
+    if live == NONE.to_u64() || alone { let new = me.add_fact(case, move fact); me.learn(mine, case, new, guard) } else { me.life.cases[c].facts[live] = move fact; me.renew_views(case, bit(live)) }
+    me.hold(g, i, far)
+}
+
+/// So near that a guard can hold them.
+fn Hunt.hold(mut me: Hunt, g: u64, i: u64, far: f32) {
+    let body = me.life.bodies[i]
+    let guard = me.life.guards[g].who
+    let case = me.life.guards[g].case
+    let catches = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].catches
+    if catches <= 0.0 || far > (if body.yields { catches + 1.5 } else { catches }) { me.life.guards[g].holds = 0.0; return }
+    if me.life.cases[case.to_u64()].who != body.who { me.ask(g, case, i); return }
+    if body.yields && me.laws.ends(me.life.cases[case.to_u64()].level, "give up") { me.events.push(.Caught(guard, body.who)); me.close(body.who, .GaveUp); return }
+    me.life.guards[g].holds += 0.25
+    if me.life.guards[g].holds >= 0.5 && me.life.guards[g].quiet <= 0.0 { me.life.guards[g].quiet = 3.0; me.events.push(.Caught(guard, body.who)) }
+}
+
+/// Closes the spots that a guard sees.
+fn Hunt.clear_spots(mut me: Hunt, g: u64, v: u64, sees: |geo.Vec3, geo.Vec3| -> bool) {
+    let body = me.life.guards[g].body.to_u64()
+    let here = me.life.bodies[body].at
+    let time = me.life.time
+    if me.laws.moves[me.life.guards[g].kind.to_u64()] == .Air {
+        let (eye, reach) = me.eye(g)
+        for spot in me.ground.within(eye, reach) { if me.life.views[v].spread.is_open(spot) && sees(here, me.ground.spots[spot.to_u64()]) { me.life.views[v].spread.close(me.ground, spot, time) } }
+        return
+    }
+    let near = me.ground.near(here, 5.0)
+    if near == NONE { return }
+    if !me.sights.contains(near) {
+        let most = 1.0f32
+        for one in me.laws.text.kind.all { most = std.f32.max(most, one.sees) }
+        let from_ = me.ground.spots[near.to_u64()]
+        let all = [one for one in me.ground.within(from_, most) if one == near || sees(from_, me.ground.spots[one.to_u64()])]
+        let _ = me.sights.insert(near, all)
+    }
+    let shut: Vec<u32> = []
+    if me.sights.get_view(near) is .Some(list) { for spot in list { if me.life.views[v].spread.is_open(spot) && me.in_view(g, me.ground.spots[spot.to_u64()]) { shut.push(spot) } } }
+    for spot in shut { me.life.views[v].spread.close(me.ground, spot, time) }
+}
+
+/// Walls or doors changed: guards look anew at what one sees from where. Give a new `ground` too when the ways changed.
+pub fn Hunt.changed(mut me: Hunt) { me.sights = std.Map.new() }

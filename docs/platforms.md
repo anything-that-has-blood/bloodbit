@@ -54,6 +54,30 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
 
+## Windows at home
+
+`sh tools/on.sh windows check` tests the present commit on a true Windows before a push, on a Linux computer with KVM. It sends the commit there, runs the tests, paints all examples with lavapipe,
+compares the pictures, opens a window, and brings the pictures to `dist/windows`. `test`, `look [NAMES]` and `window` do one part, `run COMMAND` does anything in the checkout there. The top of `tools/on.sh` lists all.
+
+- **Once**: `sh tools/on.sh windows setup`. It needs QEMU (or its path in `QEMU`; the script prints the line for nix), 60 GB of disk, 10 GB of memory and nobody before the screen. It downloads Windows Server 2025 in the
+  evaluation version from Microsoft, the same Windows as in the CI, and installs Git, LLVM, PowerShell and 7-Zip in the versions of the CI and the Visual Studio Build Tools. With it you accept the terms of Microsoft for the evaluation.
+- The evaluation lasts 180 days. The command says when less than 15 are left; then `remove` and `setup` again. The file of the setup stays, so only the tools come new.
+- It lives in `~/.cache/bloodbit/windows` (`BLOODBIT_WINDOWS`), for all checkouts of this computer: a second command waits for the first. It stays on, hidden, until `stop`; `BLOODBIT_WINDOWS_CORES` and `BLOODBIT_WINDOWS_MEMORY` change
+  what it takes. Only this computer reaches it, over SSH with a key of its own.
+- It has no graphics card, so it says nothing about the drivers of NVIDIA, AMD and Intel.
+
+**Tried on 29 December 2026** with 8 threads of a computer that others used too. The setup takes about 45 minutes, most of it alone.
+
+| Command | Result | Time |
+| --- | --- | --- |
+| `windows test`, with a new Blood | all 1740 tests passed | 69 minutes |
+| `windows test`, after 12 commits that changed the engine | 1789 of 1792 passed. The other three failed in the CI too, on Linux and Windows, and 9a33c0f4 repaired them | 67 minutes |
+| `windows look` | all 120 pictures agree | 36 minutes |
+| `windows look cube coins` | both agree | 3 minutes |
+| `windows window` | the right colours | 2 minutes |
+
+So the whole check is for a change of what differs between systems. For a small one take `look` with some names, `window`, or `run "blood test --release packages/window"`.
+
 ## Windows programs with Wine
 
 Without a computer with Windows, `sh tools/hidden.sh sh tools/wine.sh` plays the Windows program on Linux: it gets the newest one that the CI kept (five days), plays all examples and compares the pictures with

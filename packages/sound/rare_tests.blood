@@ -1,0 +1,115 @@
+namespace sound
+
+fn number_into(mut bytes: Vec<u8>, value: u64, size: u64, big: bool) {
+    for i in 0..size { bytes.push((value >> ((if big { size - 1 - i } else { i }) * 8).to_u32() & 255).to_u8()) }
+}
+
+fn piece_into(mut bytes: Vec<u8>, name: str, body: [u8], big: bool) {
+    for byte in std.bytes.of_str(name) { bytes.push(byte) }
+    number_into(mut bytes, body.len(), 4, big)
+    for byte in body { bytes.push(byte) }
+    if body.len() % 2 == 1 { bytes.push(0) }
+}
+
+/// A WAV file, or a RIFX file when `big` is true.
+fn rare_wave(kind: u64, bits: u64, channels: u64, block: u64, body: [u8], big: bool, frames: u64) -> Vec<u8> {
+    let bytes = std.bytes.of_str(if big { "RIFX" } else { "RIFF" })
+    number_into(mut bytes, body.len() + 64, 4, big)
+    for byte in std.bytes.of_str("WAVE") { bytes.push(byte) }
+    let head: Vec<u8> = []
+    for (value, size) in [(kind, 2u64), (channels, 2), (22050, 4), (22050 * block, 4), (block, 2), (bits, 2), (0, 2)] { number_into(mut head, value, size, big) }
+    piece_into(mut bytes, "fmt ", head, big)
+    if frames > 0 {
+        let count: Vec<u8> = []
+        number_into(mut count, frames, 4, big)
+        piece_into(mut bytes, "fact", count, big)
+    }
+    piece_into(mut bytes, "data", body, big)
+    bytes
+}
+
+/// An AIFF file, or a packed one (AIFC) when `letters` name its kind.
+fn aiff_file(letters: str, bits: u64, channels: u64, body: [u8]) -> Vec<u8> {
+    let bytes = std.bytes.of_str("FORM")
+    number_into(mut bytes, body.len() + 64, 4, true)
+    for byte in std.bytes.of_str(if letters == "" { "AIFF" } else { "AIFC" }) { bytes.push(byte) }
+    let head: Vec<u8> = []
+    for (value, size) in [(channels, 2u64), (body.len() / (channels * ((bits + 7) / 8)), 4), (bits, 2), (16397, 2), (22050 << 49, 8)] { number_into(mut head, value, size, true) }
+    if letters != "" {
+        for byte in std.bytes.of_str(letters) { head.push(byte) }
+        number_into(mut head, 0, 2, true)
+    }
+    piece_into(mut bytes, "COMM", head, true)
+    let sound: Vec<u8> = []
+    number_into(mut sound, 0, 8, true)
+    for byte in body { sound.push(byte) }
+    piece_into(mut bytes, "SSND", sound, true)
+    bytes
+}
+
+/// Bytes by chance in blocks that begin as those of Microsoft or of the IMA do.
+fn guessed_body(kind: u64, channels: u64, block: u64, count: u64) -> Vec<u8> {
+    let chance = geo.Chance.new(7)
+    let body: Vec<u8> = []
+    for i in 0..count { body.push(chance.below(256).to_u8()) }
+    for b in 0..(count + block - 1) / block { for c in 0..channels {
+        if kind == IMA { if b * block + c * 4 + 2 < count { body[b * block + c * 4 + 2] = (b * 13 % 89).to_u8() } } else { body[b * block + c] = ((b + c) % 7).to_u8() }
+    } }
+    body
+}
+
+fn sum_of(numbers: [f32]) -> u32 {
+    let bytes = std.bytes.Bytes.with_capacity(numbers.len() * 4)
+    for number in numbers { bytes.push_u32_le((number + 0.0).to_bits()) }
+    std.hash.crc32(bytes.into_vec())
+}
+
+/// Files of each kind with how many channels they have, and the sum of the numbers that dr_wav gives for them.
+fn rare_files() -> Vec<(u64, u32, Vec<u8>)> {
+    let some = guessed_body(MICROSOFT, 1, 4000, 4000)
+    [
+        (1u64, 3126260100u32, rare_wave(MICROSOFT, 4, 1, 256, guessed_body(MICROSOFT, 1, 256, 2560), false, 0))
+        (2, 668839479, rare_wave(MICROSOFT, 4, 2, 512, guessed_body(MICROSOFT, 2, 512, 5120), false, 0))
+        (2, 3627049639, rare_wave(MICROSOFT, 4, 2, 512, guessed_body(MICROSOFT, 2, 512, 5120), false, 4000))
+        (1, 2912946628, rare_wave(IMA, 4, 1, 256, guessed_body(IMA, 1, 256, 2560), false, 0))
+        (2, 1732818989, rare_wave(IMA, 4, 2, 512, guessed_body(IMA, 2, 512, 5120), false, 0))
+        (2, 1947494502, rare_wave(PLAIN, 12, 2, 4, some, false, 0))
+        (1, 3150042836, rare_wave(PLAIN, 40, 1, 5, some, false, 0))
+        (2, 1115971636, rare_wave(PLAIN, 16, 2, 4, some, true, 0))
+        (1, 4178919055, rare_wave(PLAIN, 24, 1, 3, some, true, 0))
+        (1, 3126260100, rare_wave(MICROSOFT, 4, 1, 256, guessed_body(MICROSOFT, 1, 256, 2560), true, 0))
+        (2, 1115971636, aiff_file("", 16, 2, some))
+        (1, 4178919055, aiff_file("", 24, 1, some))
+        (1, 1115971636, aiff_file("", 12, 1, some))
+        (1, 1947494502, aiff_file("sowt", 16, 1, some))
+        (1, 1107183090, aiff_file("ulaw", 8, 1, some))
+        (2, 3315671523, aiff_file("ALAW", 8, 2, some))
+    ]
+}
+
+test "the rare kinds of WAV, RIFX and AIFF give the numbers of dr_wav" {
+    for (channels, sum, bytes) in rare_files() {
+        let wave = read_any(bytes, 2)?
+        assert wave.channels == channels && wave.rate == 22050 && sum_of(wave.numbers) == sum
+    }
+}
+
+test "a WAV file of 4 bits becomes an Ogg file, with what stays of the last block" {
+    let body = guessed_body(IMA, 2, 512, 5120)
+    let ogg = ogg_of_sound(rare_wave(IMA, 4, 2, 512, body, false, 0))?
+    assert ogg.channels == 2 && ogg.rate == 22050 && std.f64.abs(seconds_of(ogg.bytes)? - 5050.0 / 22050.0) < 0.0001
+    assert read_any(rare_wave(IMA, 4, 2, 512, body[0..700], false, 0), 2)?.numbers.len() == 2 * (505 + 1 + (188 - 8) / 8 * 8)
+    assert (try { let _ = read_any(rare_wave(MICROSOFT, 4, 3, 512, body, false, 0), 2)?; false } catch { Error { .. } => true })
+}
+
+test "6,000 broken files of the rare kinds give an error or numbers" {
+    let files = rare_files()
+    let chance = geo.Chance.new(5)
+    let read: u64 = 0
+    for i in 0..6000u64 {
+        let wave = try { read_any(chance.broken(files[i % files.len()].2), 2)? } catch { Error { .. } => continue }
+        assert wave.numbers.len() > 0 && wave.numbers.len() <= 20000
+        read += 1
+    }
+    assert read > 600 && read < 6000
+}

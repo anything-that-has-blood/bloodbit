@@ -1,0 +1,241 @@
+/// Where one can go: spots some metres apart, joined along floors and roads. A search grows over them, and never through a wall.
+namespace hunt
+
+/// From one spot to the next one.
+@derive(Copy, Eq, std.Show) pub struct Join { pub to: u32, pub long: f32, pub road: bool }
+
+/// `hunt.Ground.of(map, room)` from the floors of `ways`, `ground.add_roads(net)` for the ways of `roads`, or `spot` and `join` for a land of your own.
+pub struct Ground {
+    pub spots: Vec<geo.Vec3> = []
+    pub joins: Vec<Vec<Join>> = []
+    /// About so many metres are between two spots.
+    pub step: f32 = 3.0
+    cells: std.Map<(i32, i32), Vec<u32>> = std.Map.new()
+    /// Whether a road goes through a spot.
+    roads: Vec<bool> = []
+}
+
+const CELL: f32 = 8.0
+fn cell_of(at: geo.Vec3) -> (i32, i32) { (std.f32.floor(at.x / CELL).to_i32(), std.f32.floor(at.z / CELL).to_i32()) }
+
+pub fn Ground.spot(mut me: Ground, at: geo.Vec3) -> u32 {
+    let number = me.spots.len().to_u32()
+    me.spots.push(at)
+    me.joins.push([])
+    me.roads.push(false)
+    let list = me.cells.remove(cell_of(at)) ?? []
+    list.push(number)
+    let _ = me.cells.insert(cell_of(at), list)
+    number
+}
+
+/// Joins two spots in both directions. Without `long` it is the straight way.
+pub fn Ground.join(mut me: Ground, a: u32, b: u32, road: bool = false, long: f32 = 0.0) {
+    if a == b { return }
+    let metres = if long > 0.0 { long } else { me.spots[a.to_u64()].distance_to(me.spots[b.to_u64()]) }
+    for (from_, to) in [(a, b), (b, a)] {
+        for old in me.joins[from_.to_u64()] { if old.to == to { return } }
+        me.joins[from_.to_u64()].push(Join { to, long: metres, road })
+        if road { me.roads[from_.to_u64()] = true }
+    }
+}
+
+/// The nearest spot, at most `reach` metres away. The height counts three times, so a bridge is not the road below it.
+pub fn Ground.near(me: Ground, at: geo.Vec3, reach: f32 = 8.0, road: bool = false) -> u32 {
+    let best = (NONE, reach)
+    let (low, high) = (cell_of(at.sub(geo.vec3(reach, 0.0, reach))), cell_of(at.add(geo.vec3(reach, 0.0, reach))))
+    for x in low.0..=high.0 { for z in low.1..=high.1 {
+        if me.cells.get_view((x, z)) is .Some(list) { for one in list {
+            if road && !me.roads[one.to_u64()] { continue }
+            let there = me.spots[one.to_u64()]
+            let far = geo.vec3(there.x - at.x, (there.y - at.y) * 3.0, there.z - at.z).length()
+            if far < best.1 || far == best.1 && one < best.0 { best = (one, far) }
+        } }
+    } }
+    best.0
+}
+
+/// Spots on all floors of a map in this room.
+pub fn Ground.of(map: ways.Map, room: geo.Room, step: f32 = 3.0) -> Ground {
+    let me = Ground { step }
+    let (across, deep, high) = ((room.size.x / step).to_i32(), (room.size.z / step).to_i32(), std.num.max((room.size.y / 2.5).to_i32(), 1))
+    let columns: std.Map<(i32, i32), Vec<u32>> = std.Map.new()
+    for z in 0..deep { for x in 0..across {
+        let here: Vec<u32> = []
+        for y in 0..high {
+            let want = room.at.add(geo.vec3((x.to_f32() + 0.5) * step, y.to_f32() * 2.5 + 0.5, (z.to_f32() + 0.5) * step))
+            let at = map.near(want) ?? { continue }
+            if at.sub(want).with_y(0.0).length() > step * 0.45 { continue }
+            let twice = false
+            for old in here { if std.f32.abs(me.spots[old.to_u64()].y - at.vec3().y) < 1.0 { twice = true } }
+            if !twice { here.push(me.spot(at.vec3())) }
+        }
+        for (dx, dz) in [(-1i32, 0i32), (0, -1), (-1, -1), (1, -1)] {
+            if columns.get_view((x + dx, z + dz)) is .Some(others) { for a in here { for b in others {
+                let (one, two) = (me.spots[a.to_u64()].place(), me.spots[b.to_u64()].place())
+                if std.f32.abs(one.sub(two).y) > step { continue }
+                if map.clear(one, two) { me.join(a, b); continue }
+                if dx != 0 && dz != 0 { continue }
+                let long = length_of(one, map.path(one, two))
+                if long > 0.0 && long < step * 2.7 { me.join(a, b, false, long) }
+            } } }
+        }
+        let _ = columns.insert((x, z), here)
+    } }
+    me
+}
+
+fn length_of(from_: geo.Place, path: [geo.Place]) -> f32 { let sum = 0.0f32; let last = from_; for one in path { sum += one.distance_to(last); last = one }; sum }
+
+/// The roads of a net: a spot each `step` metres or so, joined to the floors beside them.
+pub fn Ground.add_roads(mut me: Ground, net: roads.Net, step: f32 = 10.0) {
+    let floors = me.spots.len()
+    let nodes: Vec<u32> = Vec.filled(net.nodes.len(), NONE)
+    for way in net.all() {
+        if net.kind(way).net != "road" { continue }
+        let span = net.ways[way.to_u64()].span
+        for node in [span.from_, span.to] { if nodes[node.to_u64()] == NONE { nodes[node.to_u64()] = me.spot(net.nodes[node.to_u64()].at) } }
+        let long = net.ways[way.to_u64()].length
+        let count = std.num.max(std.f32.round(long / step).to_u32(), 1)
+        let last = nodes[span.from_.to_u64()]
+        for i in 1..count { let next = me.spot(net.ways[way.to_u64()].at(long * i.to_f32() / count.to_f32()).0); me.join(last, next, true, long / count.to_f32()); last = next }
+        me.join(last, nodes[span.to.to_u64()], true, long / count.to_f32())
+    }
+    for i in floors..me.spots.len() {
+        let at = me.spots[i]
+        for one in me.within(at, me.step * 1.6) { if one.to_u64() < floors { me.join(i.to_u32(), one) } }
+    }
+}
+
+/// All spots at most so far from a place, in the order of their numbers.
+pub fn Ground.within(me: Ground, at: geo.Vec3, reach: f32) -> Vec<u32> {
+    let all: Vec<u32> = []
+    let (low, high) = (cell_of(at.sub(geo.vec3(reach, 0.0, reach))), cell_of(at.add(geo.vec3(reach, 0.0, reach))))
+    for x in low.0..=high.0 { for z in low.1..=high.1 { if me.cells.get_view((x, z)) is .Some(list) { for one in list { if me.spots[one.to_u64()].distance_to(at) <= reach { all.push(one) } } } } }
+    all.sort()
+    all
+}
+
+@derive(Copy, Eq, Ord) struct Open { first: u64, spot: u32 }
+fn open_at(cost: f32, spot: u32) -> Open { Open { first: std.u64.MAX - (cost * 1000.0).to_u64(), spot } }
+
+/// How long it takes from one spot to others, and over which spot one comes to each.
+struct Field { cost: Vec<f32> = [], from_: Vec<u32> = [] }
+
+/// How fast somebody goes: metres in a second beside roads and on them. 0 is not at all.
+@derive(papers.Kept, Copy, Eq) struct Speed { foot: f32, road: f32 }
+
+/// The seconds to all spots that one reaches in less than `most`. `stop` says when a spot is enough: the spots come in the order of their seconds.
+fn Ground.field(me: Ground, start: u32, speed: Speed, most: f32, stop: |u32, f32| -> bool) -> Field {
+    let all = Field { cost: Vec.filled(me.spots.len(), std.f32.INFINITY), from_: Vec.filled(me.spots.len(), NONE) }
+    if start == NONE { return all }
+    let open: std.BinaryHeap<Open> = std.BinaryHeap.new<Open>()
+    all.cost[start.to_u64()] = 0.0
+    open.push(open_at(0.0, start))
+    while true {
+        let one = open.pop() ?? { break }
+        let cost = all.cost[one.spot.to_u64()]
+        if open_at(cost, one.spot).first != one.first { continue }
+        if stop(one.spot, cost) { break }
+        for join in me.joins[one.spot.to_u64()] {
+            let pace = if join.road { speed.road } else { speed.foot }
+            if pace <= 0.0 { continue }
+            let next = cost + join.long / pace
+            if next >= all.cost[join.to.to_u64()] - 0.0005 || next > most { continue }
+            all.cost[join.to.to_u64()] = next
+            all.from_[join.to.to_u64()] = one.spot
+            open.push(open_at(next, join.to))
+        }
+    }
+    all
+}
+
+/// The spots from the start of a field to one of them, the start first.
+fn Field.way(me: Field, to: u32) -> Vec<u32> {
+    let all: Vec<u32> = []
+    if to == NONE || me.cost[to.to_u64()] == std.f32.INFINITY { return all }
+    let at = to
+    while at != NONE { all.push(at); at = me.from_[at.to_u64()] }
+    all.reverse()
+    all
+}
+
+/// Where the hunted one can be by now. A spot opens when they can have come there unseen, and closes when a guard looks at it.
+@derive(papers.Kept) struct Spread {
+    began: f64 = 0.0
+    speed: Speed = Speed { foot: 4.0, road: 4.0 }
+    /// Seconds since `began` at which a spot opens, and at which it did.
+    due: Vec<f32> = []
+    since: Vec<f32> = []
+    count: u32 = 0
+    @papers.Kept(how: "not") queue: std.BinaryHeap<Open> = std.BinaryHeap.new<Open>()
+    @papers.Kept(how: "not") ready: bool = false
+}
+
+/// Begins at the last place. In the first `seconds` nobody watched, so all that one reaches in this time is open at once.
+fn Spread.from_(ground: Ground, at: geo.Vec3, time: f64, speed: Speed, seconds: f32) -> Spread {
+    let me = Spread { began: time, speed, due: Vec.filled(ground.spots.len(), std.f32.INFINITY), since: Vec.filled(ground.spots.len(), std.f32.INFINITY), ready: true }
+    let field = ground.field(ground.near(at, 12.0), speed, seconds, { _, _ => false })
+    for i in 0..field.cost.len() { if field.cost[i] < std.f32.INFINITY { me.since[i] = 0.0; me.count += 1 } }
+    for i in 0..field.cost.len() {
+        if field.cost[i] < std.f32.INFINITY { continue }
+        me.due[i] = me.soonest(ground, i.to_u32())
+        if me.due[i] < std.f32.INFINITY { me.queue.push(open_at(me.due[i], i.to_u32())) }
+    }
+    me
+}
+
+fn Spread.lives(me: Spread) -> bool { me.due.len() > 0 }
+fn Spread.is_open(me: Spread, spot: u32) -> bool { spot != NONE && spot.to_u64() < me.since.len() && me.since[spot.to_u64()] < std.f32.INFINITY }
+
+/// The soonest second at which one comes to a spot from an open one beside it.
+fn Spread.soonest(me: Spread, ground: Ground, spot: u32) -> f32 {
+    let best = std.f32.INFINITY
+    for join in ground.joins[spot.to_u64()] {
+        let pace = if join.road { me.speed.road } else { me.speed.foot }
+        if pace > 0.0 { best = std.f32.min(best, me.since[join.to.to_u64()] + join.long / pace) }
+    }
+    best
+}
+
+fn Spread.grow(mut me: Spread, ground: Ground, time: f64) {
+    if !me.ready { me.ready = true; for i in 0..me.due.len() { if me.due[i] < std.f32.INFINITY { me.queue.push(open_at(me.due[i], i.to_u32())) } } }
+    let now = (time - me.began).to_f32()
+    while true {
+        let one = me.queue.pop() ?? { break }
+        let i = one.spot.to_u64()
+        if me.due[i] > now { if open_at(me.due[i], one.spot).first == one.first { me.queue.push(one); break }; continue }
+        if open_at(me.due[i], one.spot).first != one.first { continue }
+        let soonest = me.soonest(ground, one.spot)
+        if soonest > me.due[i] + 0.01 {
+            me.due[i] = soonest
+            if soonest < std.f32.INFINITY { me.queue.push(open_at(soonest, one.spot)) }
+            continue
+        }
+        me.since[i] = me.due[i]
+        me.due[i] = std.f32.INFINITY
+        me.count += 1
+        for join in ground.joins[i] {
+            let pace = if join.road { me.speed.road } else { me.speed.foot }
+            if pace <= 0.0 || me.since[join.to.to_u64()] < std.f32.INFINITY { continue }
+            let next = me.since[i] + join.long / pace
+            if next < me.due[join.to.to_u64()] { me.due[join.to.to_u64()] = next; me.queue.push(open_at(next, join.to)) }
+        }
+    }
+}
+
+/// A guard sees that nobody is on a spot. From an open one beside it somebody can come back.
+fn Spread.close(mut me: Spread, ground: Ground, spot: u32, time: f64) {
+    let i = spot.to_u64()
+    if i >= me.since.len() || me.since[i] == std.f32.INFINITY { return }
+    me.since[i] = std.f32.INFINITY
+    me.count -= 1
+    let now = (time - me.began).to_f32()
+    let next = std.f32.INFINITY
+    for join in ground.joins[i] { let pace = if join.road { me.speed.road } else { me.speed.foot }; if pace > 0.0 && me.since[join.to.to_u64()] < std.f32.INFINITY { next = std.f32.min(next, now + join.long / pace) } }
+    me.due[i] = next
+    if next < std.f32.INFINITY { me.queue.push(open_at(next, spot)) }
+}
+
+/// Whether there is no spot left where somebody can be, now or later.
+fn Spread.is_empty(me: Spread) -> bool { me.count == 0 && me.queue.len() == 0 }

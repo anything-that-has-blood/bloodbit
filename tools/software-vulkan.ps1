@@ -1,4 +1,6 @@
 # Gives a Windows computer without a graphics card the loader of Vulkan (LunarG) and the software driver lavapipe (Mesa), for this run of GitHub Actions. The loader goes beside the programs in dist. It is the MinGW build of Mesa, because the MSVC builds crash in their own compiled shaders (tried: 25.3.6 to 26.3.3). It is 25.2.8, as on the Linux of the CI: with 25.3.6 to 26.3.3 four samples for each pixel are three to five times as slow (temple: 384 seconds in place of 92 with 26.3.0).
+# With -Everyone it sets the driver for the whole computer, as in GitHub Actions: Vulkan does not read VK_DRIVER_FILES in a program with the rights of an administrator.
+param([switch]$Everyone)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -18,12 +20,12 @@ Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/m
 7z e -y "-o$to" "$to\mesa.7z" "x64\*.dll" "x64\lvp_icd.x86_64.json" | Out-Null
 Copy-Item "$to\vulkan-1.dll" "$root\dist"
 foreach ($needed in "zlib1.dll", "libzstd.dll") {
-    $found = where.exe $needed | Select-Object -First 1
+    $found = @(Get-Command $needed -ErrorAction SilentlyContinue | ForEach-Object Source) + @(Get-ChildItem "$env:ProgramFiles\Git\*64\bin\$needed" | ForEach-Object FullName) | Select-Object -First 1
     if (-not $found) { throw "the driver needs $needed" }
     Copy-Item $found $to
 }
 $driver = "$to\lvp_icd.x86_64.json"
-if ($env:GITHUB_ACTIONS) {
+if ($Everyone -or $env:GITHUB_ACTIONS) {
     $drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
     New-Item -Force -Path $drivers | Out-Null
     New-ItemProperty -Force -Path $drivers -Name $driver -PropertyType DWord -Value 0 | Out-Null

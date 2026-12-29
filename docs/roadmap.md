@@ -57,12 +57,13 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
 - **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
+- **A living town**, so far for cars: each is a number far away and a body with weight when somebody hits it, with the same damage and driver afterwards ([bustle.md](bustle.md)).
 - **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer. Hits bend them, tear pieces off, burst tyres and set them on fire ([rides.md](rides.md)).
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, words with an outline, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
-- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands that the player raises, digs and levels with a price and an undo ([land.md](land.md)), cities that load in parts ([quarters.md](quarters.md)), lands of any size that load in parts, with plants, wind and weather, and places that are exact on a whole planet ([worlds.md](worlds.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses with stairs, rooms and furniture from rules and a seed, also on hills, with changes by hand that stay and a walk that finds shut doors, blocked streets, holes, floating things and dear places ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
+- **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands that the player raises, digs and levels with a price and an undo ([land.md](land.md)), cities that load in parts ([quarters.md](quarters.md)), lands of any size that load in parts, with plants, wind and weather, and places that are exact on a whole planet ([worlds.md](worlds.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)), and guards who look for somebody by what witnesses saw ([hunt.md](hunt.md)); streets, houses with stairs, rooms and furniture from rules and a seed, also on hills, with changes by hand that stay and a walk that finds shut doors, blocked streets, holes, floating things and dear places ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
 - **Armies**: units that a player chooses and sends with a mouse, a gamepad or fingers, formations that go through a gate, fights, and fog over land that nobody sees ([army.md](army.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); rooms with a code of five letters or a link, or with strangers who play as well, with messages and voice, block and report, on a server that each developer runs ([lobby.md](lobby.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, statistics after a yes of the player, settings from a server and experiments ([tally.md](tally.md)), upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
@@ -109,7 +110,7 @@ We have no computer with Windows, so [Wine](https://www.winehq.org) stands in fo
 ## More of it in Blood
 
 The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
-and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL and NRI come from others.
+and NRI, and the profiler). The tools have 1,750 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL and NRI come from others.
 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
@@ -122,7 +123,8 @@ and it works on all four systems. In this order, because the first ones cost lit
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
    glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too.
-   FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. Rare and difficult
+   FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. The rare kinds of WAV (ADPCM, RIFX) and AIFF have too,
+   so `bloodbit-read` knows no sounds and fonts any more. Rare and difficult
    ones (FBX, Draco, meshopt, KTX2 of Basis, EXR) stay in `bloodbit-read`, which only they need. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
    DDS and ZIP files have, so a folder of pictures needs no other program: 452 DDS files of each kind and many sizes give exactly the same pixels, or the same fault. KTX2 without Basis has too. The C++ readers of both stay for textures in FBX files and in packed models.
    - Small step: EXR.
@@ -181,17 +183,16 @@ Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones, the places of all nodes in the world and the step of `bump` are there, see [jobs.md](jobs.md). Left: a ready job of `ways`, and one large heap of bodies on many threads ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Who is pushed keeps the balance, takes a step, grabs a rail or falls with the hands first ([balance.md](balance.md)). Left: far figures without bones.
-- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: far parts as files, and the pictures of materials in far parts.
+- **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks, rooms, what comes first and a limit for memory are there, see [quarters.md](quarters.md). Left: the pictures of materials in far parts.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
 
 Optional packages:
 
-- **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
-- **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)).
+- **A search by the police** ([#85](https://github.com/anything-that-has-blood/bloodbit/issues/85)): the package `hunt` has the rules. Open is an example with cars, roadblocks and a helicopter.
+- **People and traffic as one city** ([#79](https://github.com/anything-that-has-blood/bloodbit/issues/79)): people with more than one form, in and out of cars, and what happens spreads. Cars do it already ([bustle.md](bustle.md)).
 
-A tool and an example:
+An example:
 
-- **Content for a large world** ([#86](https://github.com/anything-that-has-blood/bloodbit/issues/86)): a walk through worlds that do not come from `layout`, such as lands in parts, and one that measures the frames at each place. Districts from rules with changes of many people ([layout.md](layout.md)) and assets in parts ([kiln.md](kiln.md)) are there.
 - **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
 ## A world the size of a planet
@@ -246,6 +247,7 @@ Optional packages:
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Hair of strands ([hair.md](hair.md)) needs a head.
 - **Fights** (`feats`) need somebody to fight. Its walker could hang on the ledges of the caves, but Tarn shows no figure, only what its eyes see.
+- **A living town** (`bustle`) needs streets. Tarn is an island with one digger.
 - **Vehicles** (`rides`), **steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.

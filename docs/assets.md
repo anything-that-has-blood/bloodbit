@@ -103,7 +103,7 @@ Real files of these sources were read and looked at.
 | | `.blend`, USD, USDZ: only with [Blender](https://www.blender.org) on the PATH | Godot demos, usd-wg, three.js |
 | Pictures | PNG, JPEG, WebP, TGA, BMP, KTX2 (Basis, BC1 to BC7, plain), DDS (BC1 to BC7) | ambientCG, Poly Haven, Google, three.js, bcdec |
 | Light | HDR, EXR, BC6H in DDS and KTX2 | Poly Haven, bcdec |
-| Sound | WAV, FLAC, MP3, Ogg Vorbis | Python, IETF, three.js, Kenney |
+| Sound | WAV, AIFF, FLAC, MP3, Ogg Vorbis | Python, IETF, three.js, Kenney |
 | Fonts | TTF, OTF (its curves become those of TTF) | Google Fonts, Adobe |
 
 Not read: ETC and ASTC, HDR of Basis in KTX2, Opus, WOFF.
@@ -183,7 +183,7 @@ tools/bit add knight.glb --onto golem --clips Idle,Walking,Running
 
 ## Files are not trusted
 
-The formats that most people use are read in Blood: glTF, GLB and VRM, OBJ, STL and PLY, PNG, JPEG, WebP, BMP, TGA, HDR, DDS and KTX2 pictures, ZIP files, TTF and OTF fonts, and sounds in Ogg Vorbis, FLAC, MP3 and WAV (not the rare ADPCM).
+The formats that most people use are read in Blood: glTF, GLB and VRM, OBJ, STL and PLY, PNG, JPEG, WebP, BMP, TGA, HDR, DDS and KTX2 pictures, ZIP files, TTF and OTF fonts, and sounds in Ogg Vorbis, FLAC, MP3, WAV and AIFF.
 `bloodbit-read` (C++) reads all others, KTX2 of Basis, and glTF packed with Draco, meshopt or KTX2. It is a program of its own, so a broken file cannot harm the command or a game.
 Both have limits for the size of a file (1 GB), corners (20 million),
 pictures (512, up to 16384 pixels a side) and nodes (100,000), and `bloodbit-read` for memory and time too. Neither opens a file outside the folder of the model, a ZIP cannot write outside its

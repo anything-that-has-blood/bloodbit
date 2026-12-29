@@ -94,7 +94,7 @@ impl bloodbit.Game for Cases {
 - **Use the rules of the game itself**, as here, and not a copy of them. A copy is right while the game is wrong.
 - The words beside the name say what a person shall see there. Write them so that somebody can answer yes or no.
 - A case is a level: what `enter` makes goes away with it. `enter` also gets the names of assets, so leave those alone.
-- **A game with packages in `fn parts`**: call `app.start_parts(mut play)` at the end of `enter`, and give the parts on in `parts` of the cases, as [the cases of rampart](../examples/rampart/cases.blood) do. Without it such a package stands still.
+- **A game with packages in `fn parts`**: call `app.start_parts(mut play)` at the end of `enter`, and give the parts on in `parts` of the cases, as [the cases of rampart](../examples/rampart/cases.blood) do. Without it a package starts only the first time that a case hands it on. A package that a case makes itself, as [borough](../examples/borough/cases.blood) makes its houses, needs only `parts`, and then it is a step too: `tools/bit borough.cases level inn "layout faults"`.
 - A file of `app.content` is there only for `start`. Read it in `start` of the cases, keep it, and hand a copy to the game in `enter`, as [rally](../examples/rally/cases.blood) does.
 - Knobs: `number`, `yes`, `choice`, `press`. The first line that asks makes the knob, and each turn gives its value. `turned("name")` is true once after a change, for a case that must build something again. Give a knob to each number that you are not sure of. When the person found the right value, write it into the game.
 - `me.box.orbit(mut app, target: ..., distance: 5.0)` in `enter` gives a camera that the mouse turns, for a case without the camera of the game.

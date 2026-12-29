@@ -8,8 +8,8 @@ import { windowCalls } from "./window.js";
 const canvas = document.querySelector("canvas");
 /** Turns without a picture come one after the other, for so long until the page gets a turn too. */
 const HURRY_MS = 14;
-/** So many pictures may wait for the graphics card. A slow one would fall behind more and more, and answer a key seconds later. */
-const AHEAD = 2;
+/** What a step answers after a turn that left its picture out to catch up. */
+const HURRIES = 2;
 const message = document.querySelector("#message");
 const say = (state, text = "") => {
     if (document.documentElement.dataset.state === "failed") return;
@@ -100,6 +100,10 @@ function pageCalls(memory, files, given) {
 const PASSING = /(^|\/)letters\/[^/]*$/;
 /// What the engine writes about a mistake of the game.
 const FAULT = /^(error: |A shader of the game is )/;
+/// `tools/bit browser` gives so many turns to a game that it plays by steps.
+const NO_END = 1000000000;
+/// Motion needs the picture before, and the first turn was perhaps on its way already.
+const DRAWN_FOR_ONE = 4;
 const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
 
 async function waitForStart(warning) {
@@ -129,6 +133,8 @@ async function play() {
     const { variables, ...parts } = JSON.parse(document.querySelector("#files").textContent);
     const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles()]);
     kept.forEach(([path, bytes]) => files.set(path, bytes));
+    Object.entries(globalThis.lent ?? {}).forEach(([path, text]) => files.set(path, new TextEncoder().encode(text)));
+    delete globalThis.lent;
     say("starting", "Starting");
     await nextFrame();
     const complain = (text) => fail(new Error(text));
@@ -147,20 +153,28 @@ async function play() {
     say("running");
     globalThis.turns = 0;
     // A run that only compares states need not wait for the clock.
-    const turns = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 1;
-    const waiting = [];
+    const longest = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 0;
+    // A run with an end needs its last picture, so there each turn waits for the picture before it. Any other one leaves pictures out.
+    const paced = card.simple && Number(new URLSearchParams(location.search).get("BLOODBIT_FRAMES") ?? NO_END) < NO_END;
+    card.leavesOut = card.simple && !paced;
+    let wanted = null;
+    // The browser itself leaves a canvas that the processor drew out of its pictures of the page.
+    if (card.simple) globalThis.takePicture = () => new Promise((then) => { wanted = { then, turns: DRAWN_FOR_ONE }; });
+    const next = (turn) => (paced || wanted ? card.device.queue.onSubmittedWorkDone().then(() => requestAnimationFrame(turn)) : requestAnimationFrame(turn));
     await new Promise((end, stop) => {
-        const turn = async () => {
+        const turn = () => {
             try {
-                let more = 1;
                 const begin = performance.now();
-                for (let i = 0; i < turns && more; i++, globalThis.turns++) more = exports.step(game);
-                for (; more === 2 && performance.now() - begin < HURRY_MS; globalThis.turns++) more = exports.step(game);
-                if (more) {
-                    waiting.push(card.device.queue.onSubmittedWorkDone());
-                    if (waiting.length > AHEAD) await waiting.shift();
-                    return requestAnimationFrame(turn);
+                let more;
+                do {
+                    more = exports.step(game);
+                    globalThis.turns++;
+                } while (more && performance.now() < begin + (more === HURRIES ? Math.max(HURRY_MS, longest) : longest));
+                if (more && wanted && --wanted.turns === 0) {
+                    wanted.then(canvas.toDataURL());
+                    wanted = null;
                 }
+                if (more) return next(turn);
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
             } catch (error) {

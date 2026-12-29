@@ -1,0 +1,239 @@
+/// `survey`: goes over a whole world on foot, square by square, also over one that loads in parts. It names the land that nobody gets to, holes, where somebody falls out of the world, what floats, and where the most is to be seen.
+namespace agent
+
+/// The side of a square of the walk in metres, and what is looked at round it, so that the ways over its border count.
+const FIELD: u64 = 48
+const OVER: f32 = 6.0
+const SURVEYOR: ways.Person = ways.Person { radius: 0.28, height: 1.7, cell: 0.3, step: 0.5 }
+/// Less than so many square metres are a gap behind a bush.
+const POCKET: u64 = 10
+const HOLE: u64 = 3
+const MOST_SQUARES: u64 = 1600
+const SHOWN_FINDINGS: u64 = 12
+const PICTURED: u64 = 6
+/// Nobody on foot sees that something hangs less than this above the ground.
+const HANGS_SEEN: f32 = 0.1
+const SURVEY_TIME: u64 = 600000000000
+/// Ground above this height over somebody's head is a roof.
+const ROOF: f64 = 1.5
+
+/// What somebody finds under a spot of one square metre.
+@derive(Copy, Eq, std.Show) enum Under { Nothing, Blocked, Free }
+
+/// The whole walk as spots of one metre, row by row from `low`. `area` is a number for spots between which somebody can go.
+struct Walked { low: geo.Place, wide: u64, deep: u64, spots: Vec<Under>, heights: Vec<f32>, roofs: Vec<bool>, area: Vec<u32>, joins: Vec<u32> = [0u32] }
+
+fn Walked.new(low: geo.Place, wide: u64, deep: u64) -> Walked { let count = wide * deep; Walked { low, wide, deep, spots: Vec.filled(count, Under.Nothing), heights: Vec.filled(count, 0.0f32), roofs: Vec.filled(count, false), area: Vec.filled(count, 0u32) } }
+
+fn Walked.at(me: Walked, spot: u64) -> geo.Place { me.low.add(geo.vec3((spot % me.wide).to_f32() + 0.5, 0.0, (spot / me.wide).to_f32() + 0.5)).with_y(me.heights[spot].to_f64()) }
+
+fn Walked.top_of(me: Walked, area: u32) -> u32 { let at = area; while me.joins[at.to_u64()] != at { at = me.joins[at.to_u64()] }; at }
+
+fn Walked.join(mut me: Walked, a: u32, b: u32) { let (one, other) = (me.top_of(a), me.top_of(b)); if one != other { me.joins[std.num.max(one, other).to_u64()] = std.num.min(one, other) } }
+
+fn Walked.beside(me: Walked, spot: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    if spot % me.wide > 0 { all.push(spot - 1) }
+    if spot % me.wide + 1 < me.wide { all.push(spot + 1) }
+    if spot >= me.wide { all.push(spot - me.wide) }
+    if spot + me.wide < me.spots.len() { all.push(spot + me.wide) }
+    all
+}
+
+fn Walked.on_rim(me: Walked, spot: u64) -> bool { spot % me.wide == 0 || spot % me.wide + 1 == me.wide || spot < me.wide || spot + me.wide >= me.spots.len() }
+
+/// Looks at the ground of a square: `x` and `z` are its first spot. The space has the shapes and the land of the square and round it.
+fn Walked.go(mut me: Walked, space: bump.Space, x: u64, z: u64, lowest: f64, highest: f64) {
+    let (end_x, end_z) = (std.num.min(x + FIELD, me.wide), std.num.min(z + FIELD, me.deep))
+    let corner = me.low.add(geo.vec3(x.to_f32() - OVER, 0.0, z.to_f32() - OVER)).with_y(lowest - 0.5)
+    let size = geo.vec3((end_x - x).to_f32() + OVER * 2.0, (highest - lowest).to_f32() + 1.2, (end_z - z).to_f32() + OVER * 2.0)
+    let map = ways.Map.of(space, geo.Room { at: corner, size }, SURVEYOR)
+    let floors: Vec<(u64, geo.Place)> = []
+    for k in z..end_z { for i in x..end_x {
+        let spot = k * me.wide + i
+        let from_ = me.at(spot).with_y(highest + 1.0)
+        let levels: Vec<f64> = []
+        let top = from_
+        // A tree has many leaves over the ground.
+        for _ in 0..600u32 {
+            let hit = space.ray(top, geo.vec3(0.0, (lowest - top.y).to_f32() - 1.0, 0.0)) ?? break
+            if hit.normal.y > 0.3 { levels.push(hit.at.y) }
+            top = hit.at.add(geo.vec3(0.0, -0.02, 0.0))
+        }
+        if levels.is_empty() { continue }
+        let ground = levels[levels.len() - 1]
+        me.heights[spot] = ground.to_f32()
+        me.roofs[spot] = levels[0] > ground + ROOF
+        me.spots[spot] = .Blocked
+        for down in 0..levels.len() {
+            // A pavement lies a little over the land: somebody stands on it. What is higher is a roof.
+            let y = levels[levels.len() - 1 - down]
+            if y > ground + ROOF { break }
+            let foot = me.at(spot).with_y(y)
+            if map.near(foot.add(geo.vec3(0.0, 0.05, 0.0))) is .Some(cell) && cell.distance_to(foot) < 0.5 { me.spots[spot] = .Free; me.heights[spot] = y.to_f32(); floors.push((spot, cell)); break }
+        }
+    } }
+    // What earlier squares know beside the border tells how the land goes on there.
+    let (from_x, from_z) = (std.num.max(x, 2) - 2, std.num.max(z, 2) - 2)
+    for k in from_z..std.num.min(end_z + 2, me.deep) { for i in from_x..std.num.min(end_x + 2, me.wide) {
+        let spot = k * me.wide + i
+        if k >= z && k < end_z && i >= x && i < end_x || me.area[spot] == 0 { continue }
+        if map.near(me.at(spot).add(geo.vec3(0.0, 0.05, 0.0))) is .Some(cell) && cell.distance_to(me.at(spot)) < 0.5 { floors.push((spot, cell)) }
+    } }
+    let seen: std.Set<u64> = std.Set.new()
+    for (spot, cell) in floors {
+        if seen.contains(spot) { continue }
+        let flow = map.flow([cell])
+        let area = me.joins.len().to_u32()
+        me.joins.push(area)
+        for (other, there) in floors {
+            if seen.contains(other) || other != spot && flow.metres(map, there) >= 1.0e6 { continue }
+            let _ = seen.insert(other)
+            if me.area[other] == 0 { me.area[other] = area } else { me.join(me.area[other], area) }
+        }
+    }
+}
+
+/// Where somebody from `start` does not get to, and where there is no ground. What touches the rim of the walk is not told: nobody knows how it goes on.
+fn Walked.faults(me: Walked, start: geo.Place) -> Vec<Finding> {
+    let best: (f32, u32) = (std.f32.INFINITY, 0)
+    for spot in 0..me.spots.len() { if me.spots[spot] == .Free { let far = me.at(spot).sub(start).length(); if far < best.0 { best = (far, me.top_of(me.area[spot])) } } }
+    let kind = [if me.spots[spot] == .Nothing { 1u32 } else if me.spots[spot] == .Free && me.top_of(me.area[spot]) != best.1 { 2 } else { 0 } for spot in 0..me.spots.len()]
+    let found: Vec<Finding> = []
+    for first in 0..kind.len() {
+        let mine = kind[first]
+        if mine == 0 { continue }
+        let (pocket, next, rim): (Vec<u64>, u64, bool) = ([first], 0, false)
+        kind[first] = 0
+        while next < pocket.len() { rim = rim || me.on_rim(pocket[next]); for other in me.beside(pocket[next]) { if kind[other] == mine { kind[other] = 0; pocket.push(other) } }; next += 1 }
+        if rim || pocket.len() < (if mine == 1 { HOLE } else { POCKET }) { continue }
+        let mean = geo.Vec3.ZERO
+        for spot in pocket { mean = mean.add(me.at(spot).sub(me.low).scale(1.0 / pocket.len().to_f32())) }
+        let mine_all: std.Set<u64> = std.Set.new()
+        for spot in pocket { let _ = mine_all.insert(spot) }
+        let (near, covered, edge, up, rims) = (pocket[0], 0u64, -1.0e9f32, 0.0f32, 0.0f32)
+        for spot in pocket {
+            if me.at(spot).sub(me.low).distance_to(mean) < me.at(near).sub(me.low).distance_to(mean) { near = spot }
+            if me.roofs[spot] { covered += 1 }
+            for other in me.beside(spot) { for far in me.beside(other) { if !mine_all.contains(far) && me.spots[far] != .Nothing { edge = std.f32.max(edge, me.heights[far]); up += me.heights[far] - me.heights[spot]; rims += 1.0 } } }
+        }
+        // Closed rooms are the work of doors, which no walk opens.
+        if mine == 2 && covered * 2 > pocket.len() { continue }
+        if mine == 1 { found.push(Finding { names: ["ground"], at: me.at(near).with_y(edge.to_f64()), text: "is missing on ${pocket.len()} square metres: who goes there falls out of the world" }); continue }
+        // On a hillside the land goes up on one side of it and down on the other.
+        let deep = up / std.f32.max(rims, 1.0)
+        found.push(Finding { names: ["land"], at: me.at(near), text: if deep > 0.8 { "is a hole ${rounded(deep.to_f64(), 1)} m deep of ${pocket.len()} square metres: who falls in does not come out" } else { "of ${pocket.len()} square metres is closed off: nobody gets there on foot" } })
+    }
+    found
+}
+
+/// Whether it goes on past a field of the walk.
+fn Piece.big(me: Piece) -> bool { me.room.size.x > FIELD.to_f32() && me.room.size.z > FIELD.to_f32() }
+
+/// Whether its material is seen from both sides, as that of leaves.
+fn Run.is_thin<G>(me: Run<G>, node: bloodbit.Node) -> bool {
+    if me.play.app.scene.entries[node.index.to_u64()].what is .Mesh { material, .. } { me.play.app.scene.skins[material.index.to_u64()].text.contains("cull_disabled") } else { false }
+}
+
+/// `survey [METRES] [frames]`: so far to each side of the player, or over all that is shown. With `frames` it measures a picture to each of four sides in every square.
+fn Run.survey<G: bloodbit.Game + std.Storable>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let stand = me.stand()
+    let far: Option<f64> = if words.counts() { .Some(words.number("how many metres to each side")?) } else { .None }
+    let frames = words.takes("frames")
+    if frames { me.play.machine.renderer.device.time()? }
+    let until = std.sys.Clock.now() + watch.longer(SURVEY_TIME)
+    if !me.play.app.scene.alive(me.play.app.scene.eye) { fail Trouble { message: "the scene has no camera, so nothing loads round it" } }
+    let start = me.play.app.scene.world_position(me.play.app.scene.eye)
+    let moving = me.moving(false, lines, watch)?
+    let area = if far is .Some(metres) { geo.Room { at: start.add(geo.vec3(-metres.to_f32(), 0.0, -metres.to_f32())), size: geo.vec3(metres.to_f32() * 2.0, 0.0, metres.to_f32() * 2.0) } } else { bounds_of_play(me.play.app.scene) ?? fail Trouble { message: "the scene shows no shape" } }
+    let walked = Walked.new(area.at.with_y(0.0), std.num.max(area.size.x.ceil().to_u64(), 8), std.num.max(area.size.z.ceil().to_u64(), 8))
+    let (across, along) = ((walked.wide + FIELD - 1) / FIELD, (walked.deep + FIELD - 1) / FIELD)
+    if across * along > MOST_SQUARES { fail Trouble { message: "${walked.wide} x ${walked.deep} metres are too many for one walk: `survey 400` goes 400 metres to each side" } }
+    let dearest: (f64, f64, geo.Place, geo.Vec3) = (0.0, 0.0, start, geo.Vec3.FORWARD)
+    let (floats, done, most, slowest): (Vec<Finding>, u64, (u64, bloodbit.Weight, geo.Place), (u64, geo.Place)) = ([], 0, (0, bloodbit.Weight {}, start), (0, start))
+    for z in 0..along { for x in 0..across {
+        if std.sys.Clock.now() > until { continue }
+        watch.allow(5)
+        let middle = walked.low.add(geo.vec3(((x * FIELD) + FIELD / 2).to_f32(), 0.0, ((z * FIELD) + FIELD / 2).to_f32()))
+        let begun = std.sys.Clock.now()
+        let eye = middle.with_y((me.land_height(middle.x, middle.z) ?? start.y - 1.7) + 1.7)
+        bloodbit.visit<G>(mut me.play.game, mut me.play.app, eye)
+        let took = std.sys.Clock.now() - begun
+        if took > slowest.0 { slowest = (took, middle) }
+        let half = FIELD.to_f32() * 0.5 + OVER
+        let pieces = me.standing(moving, .Some((middle, half)))
+        let space = bump.Space {}
+        let (lowest, highest) = (std.f64.INFINITY, -std.f64.INFINITY)
+        for one in pieces {
+            if one.shape.is_empty() { continue }
+            // What is that high and no land is a dome of the sky or a tower: it says nothing about the heights to go over.
+            let counts = one.room.size.y < 80.0 || one.room.size.y < one.room.size.x * 0.3
+            let points: Vec<geo.Vec3> = []
+            for facet in one.shape {
+                for corner in [facet.a, facet.b, facet.c] { points.push(corner); if counts { let y = one.middle.y + corner.y.to_f64(); lowest = std.f64.min(lowest, y); highest = std.f64.max(highest, y) } }
+            }
+            // Leaves and cloth are thin, and people go through them.
+            if points.is_empty() || !one.big() && me.is_thin(one.node) { continue }
+            let corners = [i.to_u32() for i in 0..points.len()]
+            let _ = space.add(space.solid(move points, move corners), one.middle)
+        }
+        if me.land_height(middle.x, middle.z) is .Some(_) {
+            let room = geo.Room { at: middle.add(geo.vec3(-half, 0.0, -half)), size: geo.vec3(half * 2.0, 0.0, half * 2.0) }
+            for k in 0..=12u32 { for i in 0..=12u32 { let at = room.at.add(geo.vec3(i.to_f32() * half / 6.0, 0.0, k.to_f32() * half / 6.0)); if me.land_height(at.x, at.z) is .Some(y) { lowest = std.f64.min(lowest, y - 3.0); highest = std.f64.max(highest, y + 3.0) } } }
+            me.add_land(mut space, room)
+        }
+        done += 1
+        if lowest > highest { continue }
+        walked.go(space, x * FIELD, z * FIELD, lowest, highest)
+        if frames {
+            let under = std.num.min(z * FIELD + FIELD / 2, walked.deep - 1) * walked.wide + std.num.min(x * FIELD + FIELD / 2, walked.wide - 1)
+            if walked.spots[under] != .Nothing { eye = walked.at(under).add(geo.vec3(0.0, 1.7, 0.0)) }
+            for side in [geo.Vec3.FORWARD, geo.Vec3.RIGHT, geo.Vec3.BACK, geo.Vec3.LEFT] {
+                me.play.app.scene.guest = .Some(looking(eye, eye.add(side), 1000.0))
+                let (card, processor) = me.still(lines, watch)?
+                if card + processor > dearest.0 + dearest.1 { dearest = (card, processor, eye, side) }
+            }
+            me.play.app.scene.guest = .None
+        }
+        let mine = [one.clone() for one in pieces]
+        for i in 0..mine.len() { mine[i].ground = mine[i].big() }
+        if mine.any({ one => one.ground }) || me.land_height(middle.x, middle.z) is .Some(_) { for one in me.find_floating(mine, until, HANGS_SEEN) { let off = one.at.sub(middle); if std.f32.abs(off.x) <= FIELD.to_f32() * 0.5 && std.f32.abs(off.z) <= FIELD.to_f32() * 0.5 { floats.push(one.clone()) } } }
+        let sum: u64 = 0
+        for i in 0..me.play.app.scene.entries.len() {
+            let node = bloodbit.Node { index: i.to_u32(), age: me.play.app.scene.entries[i].age }
+            if me.play.app.scene.entries[i].alive && me.play.app.scene.entries[i].what is .Mesh { geometry, .. } && me.play.app.scene.shown(node) { sum += me.play.app.scene.geometries[geometry.index.to_u64()].full().to_u64() / 3 }
+        }
+        if sum > most.0 { most = (sum, me.play.app.weight(), middle) }
+    } }
+    let wishes = wanted_lines()
+    let all: Vec<Finding> = []
+    let allowed: u64 = 0
+    for (part, found) in [("land", walked.faults(start)), ("floats", floats)] {
+        for one in found { if wanted(wishes, Fault { part: part.clone(), text: one.text.clone(), names: one.names.clone() }) { allowed += 1 } else { all.push(one.clone()) } }
+    }
+    me.felt.retain { one => !one.0.starts_with("survey.") }
+    me.felt.push(("survey.faults", all.len().to_f64()))
+    for i in 0..std.num.min(all.len(), SHOWN_FINDINGS) {
+        let one = all[i].clone()
+        let from_ = one.at.add(geo.vec3(0.0, 22.0, 6.0))
+        me.say("${i + 1}. ${std.text.join(grouped(one.names), ", ")} ${one.text}, at ${place_text(one.at, 1)}")
+        if i >= PICTURED { continue }
+        bloodbit.visit<G>(mut me.play.game, mut me.play.app, one.at.add(geo.vec3(0.0, 1.7, 0.0)))
+        me.play.app.scene.guest = .Some(looking(from_, one.at, 1000.0))
+        me.view = "above it"
+        me.stale = true
+        me.look(mut Words.read("as survey-${i + 1}", []), watch)?
+    }
+    if all.len() > SHOWN_FINDINGS { me.say("and ${all.len() - SHOWN_FINDINGS} more") }
+    me.view = ""
+    if allowed > 0 { me.say("$allowed more ${if allowed == 1 { "is" } else { "are" }} wanted (see $WANTED)") }
+    me.say("walked over ${walked.wide} x ${walked.deep} metres in $done of ${across * along} squares: ${if all.is_empty() { "nothing is wrong" } else { "${all.len()} fault${if all.len() == 1 { "" } else { "s" }}" }}${if done < across * along { "; careful: the time was over before the end" } else { "" }}")
+    let weight = if most.1.memory + most.1.card < 1048576 { "" } else { ", and what is loaded has ${most.1.memory / 1048576} MB of memory and ${most.1.card / 1048576} MB on the card" }
+    me.say("the most is shown at ${place_text(most.2, 0)}: ${most.0} triangles$weight. Go there and ask `report`")
+    if slowest.0 > 1000000 { me.say("the parts at ${place_text(slowest.1, 0)} take the longest to come: ${slowest.0 / 1000000} ms on this computer without other work") }
+    if frames {
+        me.say("the dearest picture is from ${place_text(dearest.2, 0)}: ${rounded(dearest.0, 1)} ms on the card and ${rounded(dearest.1, 1)} ms on the processor. See it: `camera ${place_text(dearest.2, 1)} ${place_text(dearest.2.add(dearest.3), 1)}`")
+        for line in warnings(me.play.machine.renderer.device.name, load()) { me.say(line) }
+    }
+    me.go_back(stand, lines, watch)?
+}

@@ -18,9 +18,7 @@ namespace fs = std::filesystem;
 constexpr unsigned MOST_SECONDS = 20;
 
 static std::string task_of(const std::string& kind) {
-    for (const char* one : {".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply"}) if (kind == one) return "model";
-    for (const char* one : {".wav", ".mp3", ".flac"}) if (kind == one) return "sound";
-    for (const char* one : {".ttf", ".otf"}) if (kind == one) return "font";
+    for (const char* one : {".glb", ".gltf", ".fbx", ".obj"}) if (kind == one) return "model";
     for (const char* one : {".hdr", ".exr"}) if (kind == one) return "light";
     return "picture";
 }

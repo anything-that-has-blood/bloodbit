@@ -10,12 +10,19 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A town whose cars change their form**: with the new package `bustle` a car is a number far away, a box that can be touched near a player, and a body with wheels, dents and weight when somebody hits it. Later it is a number again, with the same place, speed, colour, damage and driver.
+  How many drive where at which hour stands in a text file. **[crosstown](../examples/crosstown/crosstown.blood)** has 200 of them, see [bustle.md](bustle.md).
 - **People in other hands**: `hold` and `let_go` of the package `folk` take somebody out of their day, `stay` lets them wait on the way, `lead` sends them to a place, a noise can send them away, and `goes = "stroll"` leads from one place of their own to the next ([folk.md](folk.md#somebody-else-says-where-they-are)).
+- **Joints and lands of `bump` keep hold**: a hinge between two bodies that both turn got faster by itself, joints with arms of some metres could fling their bodies away until the places were no numbers, and long or thin bodies that hit a `space.land` fast could get out below it.
+  Worlds with such hinges (also the knees and elbows of `scene.fall`) end a little differently now, all others give the same numbers as before.
 - **Cars see what is on the road**: `traffic.things` of the package `roads` says where people, wrecks and boxes are. Cars wait, go round on the other lane, let each other through, or turn back. `traffic.may_walk` says whether somebody can cross in peace,
   `take` and `join` give a car to the game and back, and `hold` lets one wait ([roads.md](roads.md#what-stands-on-the-road)). Where a small road meets a wide one, cars now stop before the crossing, so the white line there lies a little farther back.
+- **Guards who look for somebody**: with the new package `hunt` a witness knows only what they could see, guards search along ways and roads from the last known place, cut off the way, shut roads and come from their posts, and another coat behind a house helps ([hunt.md](hunt.md)). In **[thorp](../examples/thorp/thorp.blood)** a coat hangs on a line for that.
 - **A city that loads in parts**: with the new package `quarters` near houses are houses, and far ones are blocks and districts, each one mesh with one picture. The change is soft, the speed of the player decides what comes first, and there is never a hole.
   **[suburb](../examples/suburb/suburb.blood)** rides through a thousand houses at 200 km/h, and [quarters.md](quarters.md) has all about it.
 - **Rooms that are there only while somebody can look in**: houses of `quarters` get their rooms with lamps, sounds and ways when the player comes near, doors open by themselves, and from outside each window shows a painted room. In the rules of `layout` a room has a `lamp` and a `sound`.
+- **A walk over each world**: `tools/bit GAME survey` works without rules of `layout` too, also in a land or a city that loads in parts. It finds missing ground, holes, land that is closed off and what floats, each with a picture, and names the heaviest place; `survey 200 frames` measures a picture at each one ([judge.md](judge.md#a-whole-world-on-foot)).
+- **Far parts of a city in files**: `tools/bit layout GAME far` makes them once, only those that changed, and `homes.from_files(folder)` reads them ([quarters.md](quarters.md#far-parts-in-files)).
 - `app.limit` counts what a game keeps too: `app.weighs` puts shapes and pictures under it with a name, and `app.has_room` asks whether more fits. `Part.report` lets a package add lines to `tools/bit GAME report`.
 - `bloodbit.packed(width, height, bytes)` makes a picture of the game a quarter as large on the card, in a job. `town.shell(house)` is a house of `layout` from outside with its door shut.
 - **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` and `Tiles.follow` bring it into the picture, the bodies and the plants, also in a land that loads in parts ([land.md](land.md#ground-that-the-player-changes)).
@@ -30,6 +37,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`tools/bit add` is fast after a change of the engine**: it keeps the program that paints the small picture, builds it again only when the form of the files changed, and says what it builds.
 - `tools/bit GAME feel` follows the hero and not the weapon in the hand, and `feel hero` names the thing to follow ([judge.md](judge.md#feel-controls-jumps-camera)).
 - **The sandbox on a phone**: in a narrow window its panels are folded behind one button, so that the case is seen ([sandbox.md](sandbox.md#in-the-window)).
+- **A package that the game makes later**, as a case of the sandbox does, starts in the first turn that hands it on, and is a step of `tools/bit` from then on. A wrong step names the packages that can be asked.
+- **Pages without a graphics card**: `look` of `tools/bit browser` shows the game and not an empty page, a page leaves out pictures before it falls behind, `--hands` takes any file of this computer, and the command waits as long as the browser works.
 - **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
 - **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
   A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
@@ -235,6 +244,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - [A film of a game](film.md), and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - `tools/new.sh` takes the newest commit of `main`; `BLOODBIT_VERSION=0.1.0 sh tools/new.sh ../my-game` takes a release.
 - An example or a game can keep its files in folders of any name beside its code.
+- `tools/bit add` takes sounds in AIFF, and those and the rare kinds of WAV come in without another program.
 - In `tools/bit GAME "PART WORDS"` the whole line belongs to the package. A type with its own `impl std.Show` keeps its words.
 
 ### Repaired

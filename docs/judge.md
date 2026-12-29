@@ -114,6 +114,26 @@ and things that move do not count.
 
 In a test: `expect places.floats = 0`, `places.overlaps`, `places.sizes`, and `places.unreached` after `places reach`. [The test of lane](../examples/lane/test.txt) has the first two.
 
+### A whole world on foot
+
+`tools/bit GAME survey` goes over all land of a world, also one that loads in parts. For a world of the package `layout` it is [the walk through its rules](layout.md#the-walk-through-all-houses), and for each other one the open game walks:
+
+    tools/bit fells survey                       # everything, or say how far when that is too much
+    tools/bit suburb fast survey 150             # 150 metres to each side of the player, in the world as it was loaded
+    tools/bit suburb fast survey 150 frames      # and measure a picture to each of four sides in every square
+
+It takes squares of 48 metres. In each one the camera stands in the middle, the packages of the game load what belongs there, and then somebody walks over every square metre:
+
+| What | How it finds it |
+| --- | --- |
+| **No ground** | nothing lies there, not even the land: "ground is missing on 30 square metres: who goes there falls out of the world" |
+| **Holes, and land that is closed off** | nobody gets there on foot from the player: "land is a hole 3.1 m deep", "of 64 square metres is closed off". Under a roof it says nothing, because no walk opens doors, and what goes on past the end of the walk does not count. What is seen from both sides, as leaves are, stops nobody |
+| **Things that float** | as in `places`, from 10 cm on |
+| **Slow and heavy places** | where the most triangles are shown with the memory of what is loaded, where the parts take the longest to come, and with `frames` the dearest picture |
+
+Each of the first six findings gets a picture from above, `dist/live/GAME/survey-1.png`, and the game goes back to the moment before the walk. No turn of the game passes at the places, so what comes only
+with its rules (people, a level that opens) is not there. The packages must load round the camera, or round what hangs on it, as `land.Tiles` and `quarters` do. In a test: `expect survey.faults = 0` after `survey`. What shall be so gets its line in `check.txt`: `floats embers` as for `places`, and `land` for a hole that belongs to the game.
+
 **Say it in words, and nothing floats.** These calls count the numbers from the true shapes, once in `start`:
 
 ```blood

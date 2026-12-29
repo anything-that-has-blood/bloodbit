@@ -92,7 +92,7 @@ for (who, event) in me.folk.take_events() { ... }                            // 
 me.folk.owes(folk.PLAYER)                                                    // what the guards know of; `pay` ends it
 ```
 
-Only who is near, awake and has a free line to the place sees a crime (`happens` for one without a thing). They tell it where they talk, or run to a guard with `goes = "guards"`. A guard runs only after somebody whose crime they know. `noise(at, reach)` lets people look what was there. `likes`, `change_likes`, `who_knows` and `news` are for shops, talks and quests.
+Only who is near, awake and has a free line to the place sees a crime (`happens` for one without a thing). They tell it where they talk, or run to a guard with `goes = "guards"`. A guard runs only after somebody whose crime they know. `noise(at, reach)` lets people look what was there. Guards who search, by what each witness saw, are the package [`hunt`](hunt.md). `likes`, `change_likes`, `who_knows` and `news` are for shops, talks and quests.
 
 ## Somebody else says where they are
 

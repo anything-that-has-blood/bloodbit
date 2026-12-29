@@ -74,17 +74,18 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
   with it, `tools/bit together remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston` or `xvfb`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- `sh tools/on.sh windows check|look [NAMES]|test|window`: the present commit on a hidden Windows on this computer, before a push, see [platforms.md](platforms.md#windows-at-home). Run it after a change of `window`, `gpu`, `host` or `tools/*.ps1`.
 - `sh tools/hidden.sh sh tools/wine.sh [NAMES]`: plays the Windows program of the CI with Wine and compares its pictures, see [platforms.md](platforms.md#windows-programs-with-wine). Run it after a change that touches Windows.
 - `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
 - `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. `--try` makes it in 4 s, larger and slower, and `NAME.cases` is the page of the cases. Needs `wasm-ld`. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. Steps after the folder play it: `click 640 400 wait 3 look as hit`. `--software`
-  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `--hands FILE` plays a file of hands from this computer. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this. The game goes to `NAME/game/`, and `NAME/` is the player round it. It also writes the first page, the page of all examples, the players and the
   documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
-- `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
+- `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. `tools/bit state within 600 NAME` waits longer for a page. The CI compares all systems with it.
 - `tools/bit serve FOLDER port 8123 slow 100 lost 10`: a server for files on this computer with a bad network (the package `fileserver`, which the tests use too), for a game that gets its packs from a server, see [packs.md](packs.md#try-a-bad-network).
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
 - [The loop](games.md#the-loop): `tools/bit` to see, test and measure an example.
@@ -163,8 +164,10 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
 `tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
+`hunt` is optional too: guards who look for somebody by what witnesses saw, see [`docs/hunt.md`](hunt.md) and `examples/thorp`. It stands on `folk`, `ways` and `roads`.
 `trails` is optional too: ways through a large land, with tiles from files or other threads, see [`docs/trails.md`](trails.md) and `examples/pilgrim`.
 `quarters` is optional too: a city that loads in parts, see [`docs/quarters.md`](quarters.md) and `examples/suburb`. `layout` gives its towns to it.
+`bustle` is optional too: the cars of `roads` and `rides` as one town, see [`docs/bustle.md`](bustle.md) and `examples/crosstown`.
 `heavens` is optional too: the sun, the moon and the stars for a date and a place on the Earth, see [`docs/sky.md`](sky.md#sun-moon-and-stars) and `examples/aloft`.
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
@@ -189,7 +192,7 @@ The package `glsl` turns the text of a shader into SPIR-V for Vulkan and into WG
 
 ## Readers of files
 
-- glTF, GLB and VRM are read in Blood (`packages/bring/gltf.blood`, `scene.blood`), OBJ (`wavefront.blood`), STL and PLY (`printed.blood`), PNG, JPEG, WebP, BMP, TGA, HDR, DDS and KTX2 pictures (not those of Basis) too (`picture.blood`, `radiance.blood`, `dds.blood` and `ktx2.blood` with their blocks in `blocks.blood`), ZIP files (`archive.blood`), TTF and OTF fonts (`font.blood`), WAV, FLAC (`packages/sound/flac.blood`) and MP3 (`mp3.blood`) become Ogg Vorbis in Blood too (`writer.blood`), Ogg Vorbis is only copied, and all other files of other tools, also glTF packed with Draco, meshopt or KTX2, are read by `bloodbit-read` (C++, `tools/reader`), a program of its own that comes with the first such file. A game has no reader but that of its own form.
+- glTF, GLB and VRM are read in Blood (`packages/bring/gltf.blood`, `scene.blood`), OBJ (`wavefront.blood`), STL and PLY (`printed.blood`), PNG, JPEG, WebP, BMP, TGA, HDR, DDS and KTX2 pictures (not those of Basis) too (`picture.blood`, `radiance.blood`, `dds.blood` and `ktx2.blood` with their blocks in `blocks.blood`), ZIP files (`archive.blood`), TTF and OTF fonts (`font.blood`), WAV, AIFF (`packages/sound/wave.blood`, `rare.blood`), FLAC (`flac.blood`) and MP3 (`mp3.blood`) become Ogg Vorbis in Blood too (`writer.blood`), Ogg Vorbis is only copied, and all other files of other tools, also glTF packed with Draco, meshopt or KTX2, are read by `bloodbit-read` (C++, `tools/reader`), a program of its own that comes with the first such file. A game has no reader but that of its own form.
   After a change in `tools/reader` run `sh tools/broken.sh`: 10,000 broken files for each format, about four minutes. A new source has no ready program until the workflow `reader` made it on `main`: wait for it, then push the lines that its last job tells into `tools/reader/ready.txt`. Until then a computer without cmake uses the last ready one, so a task that goes away here must have gone from Blood in the same commit, and a new one needs its line first.
 
 ## The renderer

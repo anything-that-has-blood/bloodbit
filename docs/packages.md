@@ -20,7 +20,7 @@ impl bloodbit.Game for Comic {
 }
 ```
 
-This and a `Dep` in `package.blood` is all. The engine calls each package at the right time, in the order of the lines. The part is a field of the game: the game can read and change it, `tools/bit GAME game`
+This and a `Dep` in `package.blood` is all. The engine calls each package at the right time, in the order of the lines. One that the game makes only later starts in the first turn that hands it on. The part is a field of the game: the game can read and change it, `tools/bit GAME game`
 shows it, and a saved game keeps it.
 
 ## What a package can add
@@ -58,7 +58,7 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 - Push it in `start`, also when it begins with `on: false`: then its shader is ready. A filter that is off costs nothing.
 - A shader with a mistake changes nothing in the picture; `tools/bit` tells the line.
 
-`packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). `packages/wreck` lets houses fall down and burn, see [wreck.md](wreck.md). `packages/rides` moves cars, aeroplanes and boats, see [rides.md](rides.md). `packages/cutscene` plays film scenes from a text, see [cutscene.md](cutscene.md). `packages/feats` has fights and ways over walls, see [feats.md](feats.md). `packages/layout` makes a world from rules, see [layout.md](layout.md). `packages/kiln` makes only the assets that changed, see [kiln.md](kiln.md). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
+`packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). `packages/wreck` lets houses fall down and burn, see [wreck.md](wreck.md). `packages/bustle` joins the traffic of `roads` with the cars of `rides`, see [bustle.md](bustle.md). `packages/rides` moves cars, aeroplanes and boats, see [rides.md](rides.md). `packages/cutscene` plays film scenes from a text, see [cutscene.md](cutscene.md). `packages/feats` has fights and ways over walls, see [feats.md](feats.md). `packages/layout` makes a world from rules, see [layout.md](layout.md). `packages/kiln` makes only the assets that changed, see [kiln.md](kiln.md). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
 `packages/army` commands many units, see [army.md](army.md). `packages/trails` leads people through a large land, see [trails.md](trails.md). `packages/lobby` brings players together by a code, see [lobby.md](lobby.md).
 
 ## Known packages
