@@ -124,6 +124,14 @@ vec3 engine_air_sky(vec3 way) {
     return engine_air_read(ENGINE_AIR_SKY.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_SKY.z - 1.0), row));
 }
 
+// How much of the light of a star comes through the air, 0 where the ground hides it.
+float engine_air_clear(vec3 way) {
+    if (engine_air.z <= 0.0) return 1.0;
+    float row = engine_air_row(asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)), engine_air_horizon(engine_air.x, engine_air.y), ENGINE_AIR_SKY.w, true);
+    vec2 pixel = ENGINE_AIR_SKY.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_SKY.z - 1.0), row);
+    return textureLod(sampler2D(engine_air_map, engine_tint_sampler), pixel / ENGINE_AIR_SIZE, 0.0).a;
+}
+
 // What the air before a place brings of its own light, and how much of the light of the place it lets through.
 void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through) {
     light = vec3(0.0);
@@ -150,6 +158,7 @@ vec3 engine_sun_seen() {
 // The disc of the sun, a little darker at its rim.
 vec3 engine_air_disc(vec3 way) {
     float off = length(way - engine_air_sun.xyz), wide = engine_air_sun.w;
+    if (wide <= 0.0) return vec3(0.0);
     float soft = max(length(fwidth(way)), 0.00001);
     if (off > wide + soft || asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)) < engine_air_horizon(engine_air_up.w, engine_air.y)) return vec3(0.0);
     float inner = sqrt(max(1.0 - off * off / (wide * wide), 0.0));

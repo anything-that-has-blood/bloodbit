@@ -213,7 +213,7 @@ void main() {
         float far = falls ? ground : to_ball(eye, own_rise, planet.y - planet.x, false);
         Seen seen = look(eye, own_rise, max(far, 0.0), own_sun, ahead, 48);
         if (falls) seen.light += seen.through * land_light(eye, own_rise, far, own_sun, ahead);
-        painted = vec4(seen.light * sun_light.rgb, dot(seen.through, vec3(0.333333)));
+        painted = vec4(seen.light * sun_light.rgb, falls ? 0.0 : dot(seen.through, vec3(0.333333)));
         return;
     }
     if (lies_in(pixel, ENGINE_AIR_DEPTH)) {

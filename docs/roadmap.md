@@ -37,7 +37,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 - **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
-- **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, and views of 200 km without flicker ([sky.md](sky.md)).
+- **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, and the sun, the moon and the stars for a date and a place ([sky.md](sky.md)).
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
 - **The picture**: tone mapping (neutral, filmic, and the curves of Godot), exposure, contrast, saturation, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
@@ -202,7 +202,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 Core, because many games use them:
 
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
-- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air works ([sky.md](sky.md)). Open: clouds to fly through, the sun, the moon and stars for a date and a place, and the path tracer, which does not see this sky yet.
+- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air works ([sky.md](sky.md)). Open: clouds to fly through, and the path tracer, which does not see this sky yet.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
 
 Optional packages and a tool. They wait until a game needs them:

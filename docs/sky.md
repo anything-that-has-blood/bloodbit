@@ -31,6 +31,22 @@ A night is dark, as it is without lamps. `scene.exposure`, or `scene.adaptation`
 
 For a round world around the start, with the sea at height 0: `.Some(.{ centre: .Some(.{ y: -6360000.0 }) })`. Places of the world are exact at such distances ([worlds.md](worlds.md)).
 
+## Sun, moon and stars
+
+The optional package `heavens` knows where they stand over a place on the Earth at a time. Name it in `package.blood`, then:
+
+```blood
+let sky = heavens.Heavens.new(mut app.scene, .{ colour: 0xffffff, energy: 2.0, reach: 300.0 })
+sky.show(mut app.scene, heavens.Moment.at(2026, 9, 24, 18.5), heavens.Spot { north: 43.5, east: 7.0 })
+```
+
+- `new` makes the sun of the scene, so do not make another one. Call `show` in each turn, after the camera has moved.
+- The hours are those of Greenwich (UTC). `moment.later(seconds)` is a time after it, and it goes back with a number below 0.
+- In the scene x is east, y is up, and north is -z.
+- The moon has its true phase, and at night its light takes the place of that of the sun. `moonlight` is brighter than in nature, `starlight` says how bright the stars are, and `moon_size` makes the moon larger, as painters do.
+- `moment.view(spot)` only gives the ways and how much of the moon is lit, for a sundial, a calendar or a tide.
+- The stars are the 2,061 brightest ones in their places and colours. Planets, the band of the Milky Way and eclipses are not there. The air bends no light, so the sun sets some minutes earlier than in a calendar.
+
 ## Long views
 
 `app.scene.camera(near: 0.3, far: 400000.0)` shows a hand before the eye and a mountain in 300 km in one picture, without flicker. The depth is kept so that far things have as many steps as near ones: about a centimetre at 200 km.
@@ -52,4 +68,4 @@ It works in browsers and on phones in the same way.
 
 The numbers of the card are tested against `stage.Echo` on the processor, and those against 4,000 rays of light that go through the air by chance.
 
-Not there yet: clouds, the moon and stars, and the path tracer (`scene.ray_tracing`), which still sees `scene.background` instead of this sky.
+Not there yet: clouds, and the path tracer (`scene.ray_tracing`), which still sees `scene.background` instead of this sky.
