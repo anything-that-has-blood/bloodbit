@@ -1,0 +1,115 @@
+/// The pictures of the air: made when the sun, the height of the eye or the air itself changes. Without air there are none.
+namespace render
+
+/// What the pictures depend on: heights and lengths in kilometres, and the cosine of the sun to the zenith.
+@derive(Copy, Eq) struct AirFacts { air: stage.Atmosphere, height: f32, rise: f32, farthest: f32, light: geo.Colour }
+
+/// What a seat has of it.
+@derive(Copy) struct AirSheet { sheet: gpu.Picture, numbers: gpu.Buffer, facts: Option<AirFacts> = Option.None, version: u32 = 0 }
+
+/// What all seats share.
+struct AirTables { through: gpu.Picture, again: gpu.Picture, numbers: gpu.Buffer, known: Option<stage.Atmosphere> = Option.None, echo: stage.Echo, version: u32 = 0 }
+
+const AIR_NUMBERS: u64 = 28
+
+fn facts_of(air: stage.Atmosphere, scene: stage.Stage) -> AirFacts {
+    let at = scene.camera.place.origin
+    let clean = scene.sun.colour.to_linear().scale(scene.sun.energy)
+    AirFacts { air: stage.Atmosphere { sea: 0.0, middle: .None, ..air }, height: air.height(at), rise: geo.clamp(air.up(at).dot(scene.sun.way.normalized()), -1.0, 1.0), farthest: geo.clamp(scene.camera.far / 1000.0, 0.5, 20000.0), light: clean }
+}
+
+/// Whether the height changed by less than a part of it, and the sun by less than this cosine.
+fn AirFacts.nearly(me: AirFacts, other: AirFacts, height: f32, rise: f32 = 0.0001) -> bool {
+    me.air == other.air && me.farthest == other.farthest && me.light == other.light && std.f32.abs(me.height - other.height) <= height * (me.height + 0.1) && std.f32.abs(me.rise - other.rise) < rise
+}
+
+fn AirFacts.numbers(me: AirFacts) -> Vec<f32> {
+    let (air, land) = (me.air, me.air.land.to_linear())
+    [
+        air.radius, air.radius + air.high, me.height, me.farthest
+        air.clean.x, air.clean.y, air.clean.z, 1.0 / air.clean_high
+        air.haze, air.haze, air.haze, 1.0 / air.haze_high
+        air.haze_lost, air.haze_lost, air.haze_lost, air.ahead
+        air.ozone.x, air.ozone.y, air.ozone.z, me.rise
+        land.r, land.g, land.b, 0.0
+        me.light.r * std.f32.PI, me.light.g * std.f32.PI, me.light.b * std.f32.PI, 0.0
+    ]
+}
+
+/// One of the pictures: `THROUGH`, `AGAIN` or `SHEET`.
+fn Renderer.make_air(mut me: Renderer, define: str, reads: [gpu.Picture], numbers: gpu.Buffer, onto: gpu.Picture) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = "air $define"
+    if !me.painters.contains(key) {
+        let slots: Vec<gpu.Slot> = [.Uniform]
+        if reads.len() > 0 { slots.push(.Sampler) }
+        for _ in reads { slots.push(.Plain) }
+        let layout = me.device.group_layout(move slots)?
+        let pipeline = whole_pipeline(mut me.device, layout, me.texts, "air_make", me.texts.air(define), [.Rgba16])?
+        me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
+    }
+    let bounds: Vec<gpu.Bound> = [.Uniform(numbers, AIR_NUMBERS * 4)]
+    if reads.len() > 0 { bounds.push(.Sampler(me.smooth)) }
+    for read in reads { bounds.push(.View(read.view)) }
+    if me.painters.get_view(key) is .Some(painter) {
+        let group = me.device.group(painter.layout, bounds)?
+        let pass = me.device.pass([gpu.Paint { view: onto.view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }], .None)
+        pass.pipeline(painter.pipeline)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+        me.device.free_group(group)
+    }
+}
+
+/// Makes the pictures of the air for the camera of the seat, when those that are there do not fit any more.
+fn Renderer.paint_air(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let air = scene.atmosphere ?? { me.drop_air(); return }
+    let facts = facts_of(air, scene)
+    let tables = std.mem.take(mut me.air) ?? AirTables { through: drawn(mut me.device, 256, 64)?, again: drawn(mut me.device, 32, 32)?, numbers: me.device.buffer(gpu.UNIFORM, AIR_NUMBERS * 4)?, echo: stage.Echo.new(facts.air) }
+    if tables.known != .Some(facts.air) {
+        me.mark("air")
+        me.device.write_floats(tables.numbers, 0, facts.numbers())
+        me.make_air("THROUGH", [], tables.numbers, tables.through)?
+        me.make_air("AGAIN", [tables.through], tables.numbers, tables.again)?
+        if tables.known is .Some(_) { tables.echo = stage.Echo.new(facts.air) }
+        tables.known = .Some(facts.air)
+    }
+    if me.seat.air is .None {
+        me.seat.air = .Some(AirSheet { sheet: drawn(mut me.device, 256, 384)?, numbers: me.device.buffer(gpu.UNIFORM, AIR_NUMBERS * 4)? })
+        me.bindings += 1
+    }
+    let own = me.seat.air ?? return
+    if !(own.facts is .Some(old) && old.nearly(facts, 0.002)) {
+        me.mark("air")
+        me.device.write_floats(own.numbers, 0, facts.numbers())
+        me.make_air("SHEET", [tables.through, tables.again], own.numbers, own.sheet)?
+        me.seat.air = .Some(AirSheet { facts: .Some(facts), version: own.version + 1, ..own })
+    }
+    me.air = .Some(move tables)
+}
+
+fn Renderer.air_sheet(me: Renderer) -> gpu.Picture { if me.seat.air is .Some(own) { own.sheet } else { me.blank } }
+
+fn Renderer.drop_air(mut me: Renderer) {
+    if std.mem.take(mut me.seat.air) is .Some(old) { me.device.free_picture(old.sheet); me.device.free_buffer(old.numbers); me.bindings += 1 }
+}
+
+/// The twelve numbers of `frame.glsl` about the air, for eyes at a place of the scene.
+fn Renderer.air_numbers(me: Renderer, scene: stage.Stage, at: geo.Vec3) -> Vec<f32> {
+    if scene.atmosphere is .Some(air) && me.seat.air is .Some(own) && own.facts is .Some(facts) {
+        let (up, sun) = (air.up(at), scene.sun.way.normalized())
+        return [facts.height, air.radius, facts.farthest, facts.rise, up.x, up.y, up.z, air.height(at), sun.x, sun.y, sun.z, if scene.sun.wide > 0.0 { scene.sun.wide / 2.0 } else { 0.00465 }]
+    }
+    Vec.filled(12, 0.0f32)
+}
+
+/// The light of the sky from above, the side and below, for what sees no picture of it.
+fn Renderer.air_sides(me: Renderer, scene: stage.Stage) -> Option<[geo.Colour; 3]> {
+    let air = scene.atmosphere ?? return .None
+    let facts = facts_of(air, scene)
+    let sides: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    if me.air is .Some(tables) { sides = tables.echo.sides(facts.height.to_f64(), facts.rise.to_f64()) }
+    let lit = [geo.Colour.BLACK, geo.Colour.BLACK, geo.Colour.BLACK]
+    for i in 0..3u64 { lit[i] = facts.light.mul(geo.rgb((sides[i][0] * std.f64.PI).to_f32(), (sides[i][1] * std.f64.PI).to_f32(), (sides[i][2] * std.f64.PI).to_f32())) }
+    .Some(lit)
+}
