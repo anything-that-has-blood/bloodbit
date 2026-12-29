@@ -44,6 +44,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Many people, no two the same**: `scene.vary(node, seed, looks)` gives each figure of a crowd a head, clothes, colours and a height by chance, without a mesh for each person. `tools/bit mingle` puts the shapes of several models with the same limbs into one.
   **[square](../examples/square/square.blood)** has 500 people, and [crowds.md](crowds.md) all about it.
 - **Hair of strands**: `fur.Hair` grows thousands of strands on a head. They hang, swing, stay out of the skull and the shoulders, shine along the strand and have three forms by distance ([hair.md](hair.md)). `examples/tress` shows it.
+- **Bodies that keep their balance**: `scene.fall(hero, mut space, acts: true)` and `scene.act` let a figure that is pushed sway, take a step, hold on to a rail, and fall with its hands first and a soft head. Its muscles follow the clip ([balance.md](balance.md)).
+  **[tram](../examples/tram/tram.blood)** has six passengers and a brake.
+- The people of `square` walked backwards. They look where they go now.
 - The card picks figures with bones one by one, as all other things: those outside the picture and its shadows cost no corners, and each one is as fine as its size needs ([drawing.md](drawing.md#now-the-card-picks-the-copies)).
 - **Cheap clips far away**: in a scene with more than 64 figures those that are small in the picture take a new pose in every 2nd, 4th or 8th turn, while their place is new in each picture. 500 figures need less than half of the time. `scene.sparing` sets it, and `report` tells it ([crowds.md](crowds.md#far-figures)).
 - The places of all nodes that moved, such as the limbs of a crowd, are counted on all threads ([jobs.md](jobs.md#what-the-engine-does-on-all-threads-by-itself)).
