@@ -288,7 +288,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Two sword fights** show the two ways to do that: [steel](../examples/steel/steel.blood) by clips and [sinew](../examples/sinew/sinew.blood) by muscles and weight. [fighting.md](fighting.md) compares them.
 - **Muscles in `bump`**: `space.hold(joint, haste: 18.0, force: 90.0, aim: .Some(turn))` turns a limb to a pose, `pulls` lets a joint give way, and `space.strain` says how hard it works. A row of joints under load stays whole. See [bump.md](bump.md#muscles-blades-and-fighters).
 - `quick: true` stops a thin fast body also at bodies with weight, and `space.swing` sweeps a shape that turns, for a blade that a clip moves.
-- **`scene.sever(hero, "lower_arm.r")`** takes a limb off a figure with bones, with what it holds, and closes both wounds.
+- **`scene.sever(hero, "lower_arm.r")`** takes a limb off a figure with bones, with what it holds, and closes both wounds. Call `scene.severable(hero)` in `start`.
+- **`tools/bit GAME`** hides all fields with a type of the kind `[f32; 2]` in one build, not one field for each build; `tools/bit GAME.cases#CASE again` opens the case after the new start.
 - **`scene.stain(hero, at, 0.1)`** puts blood, mud or paint on a figure or a thing, and it moves with the skin. Call `scene.stainable(hero)` in `start`.
 - **`scene.jolt` and `scene.give_way`**: a limb gives way to a blow over any clip and springs back.
 - **`scene.soften(hero, 0.1)`**: the pose that a figure shows now goes softly into its clips, whoever made it.
