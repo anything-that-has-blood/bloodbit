@@ -1,0 +1,161 @@
+/// The land as a satellite saw it. Clouds and their shadows go away with pictures of other days.
+namespace maps
+
+/// One picture of one day.
+struct Shot { name: str, day: str, clouds: f64, picture: str, classes: str }
+
+/// More days than this do not make a picture better.
+const DAYS: u64 = 6
+/// A larger land takes only the clearest day, because several do not fit into the memory.
+const MOST_CELLS: u64 = 12000000
+/// The part of a land that may stay covered before other days are asked for.
+const COVERED: f64 = 0.002
+
+/// The days when somebody asks for no other ones: the last whole summer that this version knows, for the half of the Earth.
+fn summer(lat: f64) -> str { if lat >= 0.0 { "2025-07-01/2025-08-31" } else { "2025-01-01/2025-02-28" } }
+
+/// The pictures of a place, the clearest first.
+fn Reach.shots(mut me: Reach, piece: land.Piece, days: str) -> Vec<Shot> needs { std.sys.Host } fails { Trouble } {
+    let parts = days.split("/")
+    if parts.len() != 2 || parts[0].len != 10 || parts[1].len != 10 { fail Trouble { message: "`days` must be two days, such as \"2025-07-01/2025-08-31\"" } }
+    let box = std.text.join([hundredths(one) for one in [piece.west, piece.south, piece.east, piece.north]], ",")
+    let address = "$SENTINEL/search?collections=sentinel-2-l2a&bbox=$box&datetime=${parts[0]}T00:00:00Z/${parts[1]}T23:59:59Z&limit=100&fields=id,properties.datetime,properties.eo:cloud_cover,assets.visual.href,assets.scl.href,-links,-geometry"
+    let all = std.json.decode<std.json.Value>(std.text.from_utf8_lossy(me.whole(address)?)) ?? fail json_trouble(address)
+    let made: Vec<Shot> = []
+    for one in values_in(all.get("features") ?? fail json_trouble(address)) {
+        let about = one.get("properties") ?? continue
+        let picture = value_at(one, ["assets", "visual", "href"]) ?? continue
+        let classes = value_at(one, ["assets", "scl", "href"]) ?? continue
+        let (name, when) = (text_at(one, "id"), text_at(about, "datetime"))
+        let clouds = (about.get("eo:cloud_cover") ?? std.json.Value.from_u64(100)).as_f64() ?? 100.0
+        if when.len < 10 || clouds > 80.0 { continue }
+        let day: str = when[0..10].clone()
+        made.push(Shot { name, day, clouds, picture: picture.as_str() ?? "", classes: classes.as_str() ?? "" })
+    }
+    made.sort_by_key({ one => (one.clouds * 1000.0).to_i64() })
+    made
+}
+
+/// Whether the number of the ground says that the satellite saw it: no cloud, no shadow of one, and no gap.
+fn clear(class: f32) -> bool { class == 2.0 || class >= 4.0 && class <= 7.0 || class == 11.0 }
+
+/// Three numbers for each cell, from 0 to 255.
+fn Reach.colours(mut me: Reach, files: [str], frame: land.Frame, spread: Spread) -> Vec<Vec<f32>> needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let (made, samples) = me.spread(files, frame, spread, .Mean)?
+    if samples < 3 { fail Trouble { message: "${files[0]} has no colours: a picture has at least three numbers for each place" } }
+    [[made[i * samples + k] for i in 0..spread.count()] for k in 0..3u64]
+}
+
+/// Brings the pictures from above, clear of clouds.
+fn Work.bring_pictures(mut me: Work, mut reach: Reach) needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let (across, along) = (me.spread.across, me.spread.along)
+    for source in me.recipe.pictures {
+        if me.recipe.source.get(source) is .Some(own) {
+            me.lay_colours(reach.colours(own.files, me.frame, me.spread)?, source)
+            me.origins.push(Origin { name: source.clone(), title: own.title.clone(), author: own.author.clone(), licence: own.licence.clone(), address: own.address.clone(), notice: own.notice.clone() })
+            continue
+        }
+        let shots = reach.shots(me.spread.box(me.frame), if me.recipe.days == "" { summer(me.recipe.at[0]) } else { me.recipe.days.clone() })?
+        let (used, days): (Vec<str>, Vec<Vec<Vec<f32>>>) = ([], [])
+        let whole = across * along
+        for shot in shots {
+            if used.len() >= DAYS { break }
+            let (classes, _) = reach.spread([shot.classes.clone()], me.frame, me.spread, .Most)?
+            let hidden = widened([!clear(one) for one in classes], across, along)
+            let seen = whole - hidden.count({ one => one })
+            if seen * 50 < whole { continue }
+            let some = reach.colours([shot.picture.clone()], me.frame, me.spread)?
+            for i in 0..whole { if hidden[i] { for k in 0..3u64 { some[k][i] = std.f32.NAN } } }
+            used.push(shot.day.clone())
+            if used.len() == 1 && (seen.to_f64() >= (1.0 - COVERED) * whole.to_f64() || whole > MOST_CELLS) { me.lay_colours(move some, shot.day); days.clear(); break }
+            if !days.is_empty() { matched(days[0], mut some) }
+            days.push(move some)
+        }
+        if days.len() > 0 {
+            me.lay_colours(middle_colours(days, whole), "$source")
+            me.mended.push("clouds hid parts of the picture from above, so each place has the middle one of its colours from ${used.len()} days: ${std.text.join(used, ", ")}")
+        }
+        if used.is_empty() { me.missing.push("a picture from above: the satellite had no clear day here from ${me.recipe.days}. Take other `days`"); continue }
+        let origin = origin_of("sentinel") ?? fail Trouble { message: "there is no source sentinel" }
+        let years: Vec<str> = []
+        for day in used { let year: str = day[0..4].clone(); if !years.contains(year) { years.push(year) } }
+        years.sort()
+        origin.notice = "Contains modified Copernicus Sentinel data [${std.text.join(years, ", ")}]"
+        me.origins.push(origin)
+    }
+    if me.colours.is_empty() { return }
+    let open = me.colours[0].count({ one => std.f32.is_nan(one) })
+    if open > 0 { for k in 0..3u64 { fill(mut me.colours[k], across, along) }; if open * 1000 > across * along { me.missing.push("the picture has clouds on each day over ${tenths(open.to_f64() * 100.0 / (across * along).to_f64())} % of the land: the colours there come from beside them") } }
+}
+
+/// Gives a picture the mean and the strength of colour of the first one, where both see the land.
+fn matched(first: [Vec<f32>], mut more: Vec<Vec<f32>>) {
+    for k in 0..3u64 {
+        let (sum, sum_more, square, square_more, count) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64)
+        for i in 0..more[k].len() {
+            let (a, b) = (first[k][i].to_f64(), more[k][i].to_f64())
+            if std.f64.is_nan(a) || std.f64.is_nan(b) { continue }
+            sum += a; sum_more += b; square += a * a; square_more += b * b; count += 1.0
+        }
+        if count < 100.0 { continue }
+        let (mean, mean_more) = (sum / count, sum_more / count)
+        let strength = std.f64.clamp(std.f64.sqrt(std.f64.max(square / count - mean * mean, 1.0) / std.f64.max(square_more / count - mean_more * mean_more, 1.0)), 0.5, 2.0)
+        for i in 0..more[k].len() { more[k][i] = ((more[k][i].to_f64() - mean_more) * strength + mean).to_f32() }
+    }
+}
+
+/// The day of the middle brightness for each place: a shadow that nobody marked is darker than on most days, and thin cloud is brighter.
+fn middle_colours(days: [Vec<Vec<f32>>], count: u64) -> Vec<Vec<f32>> {
+    let made: Vec<Vec<f32>> = [Vec.filled(count, std.f32.NAN) for _ in 0..3u64]
+    let known: Vec<(f32, u64)> = []
+    for i in 0..count {
+        known.clear()
+        for day in 0..days.len() {
+            let light = days[day][0][i] + days[day][1][i] + days[day][2][i]
+            if std.f32.is_nan(light) { continue }
+            known.push((light, day))
+            for back in 1..known.len() { let at = known.len() - back; if known[at - 1].0 <= known[at].0 { break }; let one = known[at]; known[at] = known[at - 1]; known[at - 1] = one }
+        }
+        if known.is_empty() { continue }
+        let day = known[known.len() / 2].1
+        for k in 0..3u64 { made[k][i] = days[day][k][i] }
+    }
+    made
+}
+
+/// One more picture below those that are there, in the colours of the first one and without a step at the seam.
+fn Work.lay_colours(mut me: Work, move more: Vec<Vec<f32>>, name: str) {
+    if me.colours.is_empty() { me.colours = move more; return }
+    matched(me.colours, mut more)
+    let filled: u64 = 0
+    for k in 0..3u64 { filled = join(mut me.colours[k], more[k], me.spread.across, me.spread.along).0 }
+    if filled > 0 { me.mended.push("${tenths(filled.to_f64() * 100.0 / (me.spread.across * me.spread.along).to_f64())} % of the picture come from $name, in the colours of the first source") }
+}
+
+/// Two more cells round each cell that says yes: the rim of a cloud is thin.
+fn widened(all: [bool], across: u64, along: u64) -> Vec<bool> {
+    let made = all.to_vec()
+    for _ in 0..2 { let now = made.clone(); for i in 0..now.len() { if now[i] { for j in round_about(i, across, along) { made[j] = true } } } }
+    made
+}
+
+/// `above.png` for the inside of the land, one point for each height, and the mean colours of what covers the ground.
+fn Work.colour_files(me: Work) -> Vec<(str, Vec<u8>)> fails { Trouble } {
+    if me.colours.is_empty() { return [] }
+    let wide = me.spread.across - BEYOND * 2 - 1
+    let pixels: Vec<u8> = Vec.with_capacity(wide * wide * 4)
+    for y in 0..wide { for x in 0..wide { let i = (y + BEYOND) * me.spread.across + x + BEYOND; for k in 0..3u64 { pixels.push(std.f32.clamp(std.f32.round(me.colours[k][i]), 0.0, 255.0).to_u8()) }; pixels.push(255) } }
+    let picture = image.png_encode(image.Image { w: wide.to_u32(), h: wide.to_u32(), pixels }) ?? fail Trouble { message: "the picture from above cannot be made" }
+    let text = "# The mean colours of the land from above, for the paints of a game, and how much of the land each one covers in percent.\n"
+    for use_ in land.USES {
+        let (sums, count) = ([0.0f64; 3], 0u64)
+        for i in 0..me.uses.len() { if me.uses[i] == use_ { count += 1; for k in 0..3u64 { sums[k] += me.colours[k][i].to_f64() } } }
+        if count * 2000 < me.uses.len() { continue }
+        let colour = geo.rgb((sums[0] / count.to_f64() / 255.0).to_f32(), (sums[1] / count.to_f64() / 255.0).to_f32(), (sums[2] / count.to_f64() / 255.0).to_f32()).number()
+        text = "$text\n[${use_name(use_)}]\ncolour = 0x${six(colour)}\nshare = ${tenths(count.to_f64() * 100.0 / me.uses.len().to_f64())}\n"
+    }
+    [("above.png", picture), ("colours.toml", std.bytes.of_str(text))]
+}
+
+/// A colour as six letters.
+fn six(colour: u32) -> str { let made = ""; for k in 0..6u32 { let one = (colour >> (5 - k) * 4 & 15).to_u64(); made.push("0123456789abcdef"[one..one + 1]) }; made }

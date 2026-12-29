@@ -11,6 +11,7 @@ No true card compared this picture yet.
 tools/bit maps find samedan                       # the latitude and longitude of airports and their towns, in place of a search by name
 tools/bit maps new my-game 46.474 9.894 20        # writes my-game/place.toml: 20 km round that place
 tools/bit maps my-game                            # makes my-game/land
+tools/bit maps my-game town -1900 -6300 300 my-game/centre.toml   # the true houses and streets of 300 x 300 m, for `layout`
 tools/bit maps sources                            # where the data comes from, and what a game with it must do
 ```
 
@@ -31,15 +32,17 @@ lines = ["overture"]            # roads, rails, rivers and houses. They bring du
 | `airports` | `true`: runways become planes |
 | `lines` | sources for roads, rails, rivers and houses: `["overture"]`, or files of OpenStreetMap of your own |
 | `ways` | the kinds of ways that come in, at first `["motorway", "main", "road", "street", "rail"]`. There are also `lane`, `track`, `path` and `tram` |
+| `pictures` | sources for a picture from above: `["sentinel"]`, or GeoTIFF files with colours of your own |
+| `days` | the days that the picture may come from, `"2025-07-01/2025-08-31"`. Without it they are those of a summer |
 | `to` | the folder for the files, `"land"` |
 | `[source.NAME]` | files of your own: `files`, `title`, `licence`, `author`, `address`, `notice` |
 
 - **What comes out** in `land`: `chart.toml` (place, size, lowest and highest ground), `LEVEL.X.Z.r16` (heights) and `LEVEL.X.Z.use` (what covers it) for each tile, `runways.toml`, `lakes.txt`, and a `NAME.source.txt` for each source.
-  With `lines` also the folder `ways`: `ways.txt` and `kinds.toml` (the net), `outlines.txt` (houses, waters, rivers), `LEVEL.X.Z.bed` (room for the ways in the ground) and `LICENCE.txt`.
+  With `lines` also the folder `ways`: `ways.txt` and `kinds.toml` (the net), `outlines.txt` (houses, waters, rivers), `LEVEL.X.Z.bed` (room for the ways in the ground) and `LICENCE.txt`. With `pictures` also `above.png` and `colours.toml`.
   20 x 20 km with a height each 20 m are 4 MB in 170 files, and 5 MB in 240 files with 210 km of ways and 5,900 houses.
 - **The answer** is a list and a picture, `dist/GAME-land.png`: north is up, the black line in its corner has a round length in metres. Look at it before you build on the land.
 - **Only what changed is made again.** What came from a server stays in `dist/maps`, what was worked out in the store of [`kiln`](kiln.md), and a file is written only when it has other bytes. A larger `km` round the same middle goes on from there.
-- A call takes at most 400 MB from servers: `tools/bit maps GAME most 1000` allows more. 20 km need 20 MB, with `lines` 36 MB.
+- A call takes at most 400 MB from servers: `tools/bit maps GAME most 1000` allows more. 20 km need 20 MB, with `lines` 36 MB, and a clear picture from above 10 MB more.
 - Keep `place.toml` in the repository of the game, and the files too when they are small. `tools/bit maps GAME` makes them again on each computer.
 
 ## In the game
@@ -64,6 +67,11 @@ chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 - **The net**: `net.add_drawn(roads.read_drawn(bytes))` adds `ways.txt` to a `roads.Net` with the kinds of `kinds.toml`, so cars, trains and signs of [`roads`](roads.md) work there. `drawn.near(at, 900.0)` takes only a part of it.
   A whole land has thousands of ways: the example makes one mesh for each square of 640 m and shows only near ones.
 - **Outlines**: `land.outlines(bytes)` gives houses with their height and ground, waters, and rivers with `river.water(colour)` as a mesh. How houses look is the choice of the game: the example puts a box with a roof on each.
+- **Houses with rooms**: `tools/bit maps GAME town X Z METRES FILE.toml [KIND]` writes the true houses of a square as [changes by hand of `layout`](layout.md#changes-by-hand), each with its place, turn, size, floors and the name of its street, and the streets into `FILE_streets.toml`.
+  Name them in the rules as `hands = ["FILE.toml"]` and `more = ["FILE_streets.toml"]`; the rules say what rooms the kind `house` has and what the kinds of ways are, with a small `bend` and a large `climb` for mountains. The place X, Z is the middle of that world.
+  A house stays out, and the answer counts it, when it is smaller than 5 m or longer than 45 m, touches another one, or has no free way to a street within 38 m: rows of old houses in the middle of a town are such ones. `tools/bit layout GAME faults` names what is left, for example a corner that is too sharp.
+- **Colours**: `above.png` has one point for each height, north is up, 20 m wide in the example. Use it for a map in the menu, for far ground, or as the measure for your own paints. `colours.toml` says the mean colour of wood, grass, rock and the rest, so that painted ground looks like that country.
+  A point of 10 m shows no road: near the player the ground still comes from `terrain.use_of` and paints.
 - **Lakes and runways**: `land.lakes(bytes)` with `lake.mesh(colour)`, and `land.Runway` in `runways.toml` with `runway.mesh(colour)`. No map knows how deep a lake is, so its floor goes down softly from the shore.
 - The named place is the middle of the world: x goes to the east, z to the south, y is the height above the sea in metres.
 - Between two heights of the files the ground is soft. Small bumps, stones, grass and trees come from the rules of the game: `terrain.use_of(x, z) == .Wood` says where trees stand.
@@ -79,6 +87,8 @@ chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 | Lakes | water that is wide enough becomes level, and its shore does not lie below it. Rivers go on downwards |
 | Trees | satellites measured the tops of the woods. The rims of all woods say how high the trees are, and the ground below them goes down by that much |
 | Ways | they climb evenly and no steeper than their kind may, a bridge and a tunnel go straight from end to end, and the ground comes up or down to them |
+| Clouds | when one day is clear, the picture is that day. Else each place takes the middle one of its colours from up to six days, so clouds go away and their shadows too. The answer names the days and how much stayed hidden |
+| Seams between pictures | each day and each file gets the mean and the strength of colour of the first one, and the last step at a seam goes away softly |
 | Runways | a plane with the climb of the true one, and soft ground round it |
 
 Each repair stands in the answer with its place in the game.
@@ -103,7 +113,7 @@ address = "https://example.org"
 - **A path on Windows**: write `/` in place of `\`, as in `"C:/maps/town.tif"`, or put it between single quotes, `'C:\maps\town.tif'`. Between double quotes a `\` begins a sign, and the command says so.
 - **GeoTIFF**, also as BigTIFF and "cloud optimized": from an address only the blocks of the place come. Whole numbers and numbers with a point of 8 to 64 bits, in strips or tiles, plain, LZW, Deflate or Zstandard, with predictors.
 - Places in degrees (EPSG:4326, 4258), UTM (326xx, 327xx, 258xx, 269xx) or those of web maps (3857). For another one the answer names the command that changes it.
-- **OpenStreetMap**: a source for `lines` has files `.osm` or `.osm.pbf`, for example a part of a country that you downloaded: `[source.town]`, `files = ["maps/town.osm.pbf"]`, `licence = "ODbL-1.0"`. Relations are not read: a lake or a house with a hole in several lines stays out.
+- **OpenStreetMap**: a source for `lines` has files `.osm` or `.osm.pbf`, for example a part of a country that you downloaded: `[source.town]`, `files = ["maps/town.osm.pbf"]`, `licence = "ODbL-1.0"`. Lakes, woods and houses in several lines ("multipolygon") come in with their holes, unless a part of them is not in the file.
 - A source for `uses` says what its numbers mean: `means = ["wood 1", "wood 2", "water 7"]`. Without it they are those of WorldCover.
 
 ## What a game with this data must do
@@ -115,7 +125,7 @@ Read on 2026-12-29. This is what we understood, and no advice of a lawyer: read 
 | [Copernicus DEM GLO-30](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM), heights | a free licence of its own: copy, change, combine and give on, also for money | Show its notice (`copernicus.source.txt` has it), do not write as if the European Union or ESA stood behind the game, and hand the same terms on with the data |
 | [ESA WorldCover 2021](https://esa-worldcover.org), what covers the ground | CC BY 4.0 | Name it with the licence and say that it was changed |
 | [OurAirports](https://ourairports.com/data/), runways | public domain | Nothing |
-| [Sentinel-2](https://sentinels.copernicus.eu/web/sentinel/terms-conditions), pictures from above | free, also changed and for money | "Contains modified Copernicus Sentinel data [year]". The command does not read them yet |
+| [Sentinel-2](https://sentinels.copernicus.eu/web/sentinel/terms-conditions), pictures from above | free, also changed and for money | "Contains modified Copernicus Sentinel data [year]". with the year of the pictures: `sentinel.source.txt` has it |
 | [Overture Maps](https://docs.overturemaps.org/attribution/), roads, rails, rivers and houses, made from [OpenStreetMap](https://www.openstreetmap.org/copyright) and others | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | See below. Name "OpenStreetMap contributors, Overture Maps Foundation" and the givers that `overture.source.txt` lists |
 
 **OpenStreetMap wants more than a name.** A game may use it, also for money, but:

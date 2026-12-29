@@ -144,6 +144,7 @@ at = [-6, 0, 2]
 kind = "well"
 ```
 
+- True houses of a map come as such a file too, with their streets: `tools/bit maps GAME town X Z METRES FILE.toml`, see [maps.md](maps.md#in-the-game).
 - A house with `at` stands there with each seed, also when the rules would not make it any more. It comes before all others, so they go round it and leave its way to the street free.
 - `tools/bit layout GAME house mill_7` writes this block for a house as it is now, with its rooms and things below it.
 

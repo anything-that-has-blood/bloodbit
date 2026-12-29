@@ -1,0 +1,172 @@
+/// A part of a land as files for the rules of `layout`: true houses in their places as changes by hand, and true streets.
+namespace maps
+
+/// Metres: smaller houses are sheds and stay out, and larger ones are halls that no rules for rooms can fill.
+const SMALL: f32 = 5.0
+const LARGE: f32 = 45.0
+/// So much free ground a house needs beside another one and beside a street.
+const FREE: f32 = 0.6
+/// The same beside a street, whose curve lies a little beside that of the map.
+const BESIDE: f32 = 1.6
+/// A bend with a smaller radius becomes the end of one street and the start of the next.
+const TIGHT: f32 = 14.0
+/// `layout` lays no street that is shorter.
+const SHORT: f32 = 14.0
+/// `layout` wants the door of a house at most 40 metres from its street.
+const FAR: f32 = 38.0
+
+/// A house of the map as a box: `front` looks to the nearest street.
+struct Block { name: str, at: geo.Vec2, street: geo.Vec2, front: geo.Vec2, wide: f32, deep: f32, floors: u32, class: str }
+
+fn Block.corners(me: Block, more: f32) -> [geo.Vec2; 4] {
+    let (z, x) = (me.front.scale(me.deep * 0.5 + more), geo.vec2(me.front.y, -me.front.x).scale(me.wide * 0.5 + more))
+    [me.at.add(x).add(z), me.at.add(x).sub(z), me.at.sub(x).sub(z), me.at.sub(x).add(z)]
+}
+
+/// The way from the door to the street, as wide as a person needs.
+fn Block.path(me: Block) -> [geo.Vec2; 4] {
+    let door = me.at.add(me.front.scale(me.deep * 0.5 + 0.1))
+    let way = me.street.sub(door)
+    let side = geo.vec2(-way.y, way.x).scale(0.8 / std.f32.max(way.length(), 0.1))
+    [door.add(side), me.street.add(side), me.street.sub(side), door.sub(side)]
+}
+
+/// Whether two boxes meet: along one of their sides is a gap when they do not.
+fn meet(one: [geo.Vec2; 4], other: [geo.Vec2; 4]) -> bool {
+    for (a, b) in [(one[0], one[1]), (one[1], one[2]), (other[0], other[1]), (other[1], other[2])] {
+        let way = b.sub(a)
+        let (low, high, back, front) = (1.0e9f32, -1.0e9f32, 1.0e9f32, -1.0e9f32)
+        for at in one { let far = at.x * way.x + at.y * way.y; low = std.f32.min(low, far); high = std.f32.max(high, far) }
+        for at in other { let far = at.x * way.x + at.y * way.y; back = std.f32.min(back, far); front = std.f32.max(front, far) }
+        if high <= back || front <= low { return false }
+    }
+    true
+}
+
+/// The nearest place of the streets, the half width there and the name.
+fn street_near(net: roads.Drawn, at: geo.Vec2) -> Option<(geo.Vec2, f32, str)> {
+    let best: Option<(geo.Vec2, f32, str)> = .None
+    let least = 1.0e9f32
+    for way in net.ways {
+        if way.kind == "rail" || way.kind == "tram" { continue }
+        let half = 0.0f32
+        for rank in RANKS { if rank.kind == way.kind { half = rank.half().to_f32() } }
+        for i in 1..way.at.len() {
+            let (a, b) = (net.places[way.at[i - 1].to_u64()].flat(), net.places[way.at[i].to_u64()].flat())
+            let along = b.sub(a)
+            let share = geo.clamp(((at.x - a.x) * along.x + (at.y - a.y) * along.y) / std.f32.max(along.x * along.x + along.y * along.y, 0.0001), 0.0, 1.0)
+            let place = a.add(along.scale(share))
+            if place.distance_to(at) < least { least = place.distance_to(at); best = .Some((place, half, way.name.clone())) }
+        }
+    }
+    best
+}
+
+/// `Via dal Bagn` as `via_dal_bagn`.
+fn plain_name(name: str) -> str {
+    let (made, plain) = ("", name.lower())
+    for (letters, one) in [("ä à á â ã å", "a"), ("é è ê ë", "e"), ("ï í ì î", "i"), ("ö ó ò ô õ ø", "o"), ("ü ú ù û", "u"), ("ç", "c"), ("ñ", "n"), ("ß", "ss")] { for letter in letters.split(" ") { plain = plain.replace(letter, one) } }
+    for letter in plain.chars() { if letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' { made.push_char(letter) } else if made != "" && !made.ends_with("_") { made.push("_") } }
+    if made.ends_with("_") { made[0..made.len - 1].clone() } else { made }
+}
+
+/// The houses of a square round a place, as boxes that do not stand in each other or on a street, and how many had no room or no size for that.
+fn blocks_of(outlines: [land.Outline], net: roads.Drawn, middle: geo.Vec2, half: f32) -> (Vec<Block>, u64) {
+    let made: Vec<Block> = []
+    let out: u64 = 0
+    let counts: std.Map<str, u64> = std.Map.new()
+    for one in outlines {
+        if one.family != "house" || one.points.len() < 3 { continue }
+        let (at, along, long, wide) = one.box()
+        if std.f32.abs(at.x - middle.x) > half || std.f32.abs(at.y - middle.y) > half { continue }
+        if wide * 2.0 < SMALL || long * 2.0 > LARGE { out += 1; continue }
+        let street = street_near(net, at)
+        let goal = if street is .Some(there) { there.0.sub(at) } else { geo.vec2(0.0, 1.0) }
+        let turned = geo.vec2(-along.y, along.x)
+        let (front, best) = (turned, -1.0e9f32)
+        let sides = [(along, long), (along.scale(-1.0), long), (turned, wide), (turned.scale(-1.0), wide)]
+        let deep = wide
+        for (way, much) in sides { let looks = way.x * goal.x + way.y * goal.y; if looks > best { best = looks; front = way; deep = much } }
+        let name = if street is .Some(there) { plain_name(there.2) } else { "" }
+        if name == "" { name = "house" }
+        let floors = std.num.max(std.f32.round((if one.height > 0.0 { one.height } else { 7.0 }) / 3.2).to_u32(), 1)
+        let block = Block { name: "", at: at.sub(middle), street: (if street is .Some(there) { there.0 } else { at }).sub(middle), front, wide: (if deep == wide { long } else { wide }) * 2.0, deep: deep * 2.0, floors: std.num.min(floors, 6), class: one.class.clone() }
+        let corners = block.corners(FREE)
+        if made.any({ other => other.at.distance_to(block.at) < 70.0 && meet(corners, other.corners(0.0)) }) { out += 1; continue }
+        if street is .Some(there) { if best < block.deep * 0.5 + there.1 + BESIDE || there.0.distance_to(at) > block.deep * 0.5 + FAR { out += 1; continue } }
+        block.name = name
+        made.push(block)
+    }
+    let free: Vec<Block> = []
+    for one in made {
+        let way = one.path()
+        if made.any({ other => other.at.distance_to(one.at) > 0.1 && meet(way, other.corners(0.0)) }) { out += 1; continue }
+        let number = (counts.lookup(one.name) ?? 0) + 1
+        let _ = counts.insert(one.name.clone(), number)
+        let house = one.clone()
+        house.name = "${one.name}_$number"
+        free.push(house)
+    }
+    (free, out)
+}
+
+const OPEN: str = "# Made by `tools/bit maps` from the folder `ways` of the land. It stands under the ODbL 1.0 as that folder does: © OpenStreetMap contributors, and those whom its LICENCE.txt names.\n"
+
+/// The houses as changes by hand of `layout`: `hands = ["assets/centre.toml"]`.
+fn hand_text(blocks: [Block], kind: str) -> str {
+    let made: str = "$OPEN"
+    for one in blocks { made.push("\n[house.${one.name}]\nat = [${tenth(one.at.x)}, ${tenth(one.at.y)}]\nturn = ${tenth(std.f32.atan2(one.front.x, one.front.y) * 180.0 / std.f32.PI)}\nkind = \"$kind\"\nwide = ${tenth(one.wide)}\ndeep = ${tenth(one.deep)}\nfloors = ${one.floors}\nwhy = \"${if one.class == "" { "house" } else { plain_name(one.class) }} of the map\"\n") }
+    made
+}
+
+/// Whether a street can go through a corner without its end there.
+fn gentle(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> bool {
+    let (one, two) = (b.sub(a), c.sub(b))
+    let turn = std.f32.abs(std.f32.atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y))
+    turn < 0.6 && std.f32.min(one.length(), two.length()) * 0.5 / std.f32.max(std.f32.tan(turn * 0.5), 0.0001) >= TIGHT
+}
+
+/// The streets as a part of the rules of `layout`: `more = ["assets/centre_streets.toml"]`.
+fn street_text(net: roads.Drawn, middle: geo.Vec2) -> str {
+    let made: str = "$OPEN"
+    let counts: std.Map<str, u64> = std.Map.new()
+    for way in net.ways {
+        if way.kind == "rail" || way.kind == "tram" { continue }
+        let name = plain_name(way.name)
+        if name == "" { name = way.kind.clone() }
+        let all = [net.places[one.to_u64()].flat().sub(middle) for one in way.at]
+        let points: Vec<geo.Vec2> = [all[0]]
+        for i in 1..all.len() { if all[i].distance_to(points[points.len() - 1]) >= SHORT { points.push(all[i]) } else if i + 1 == all.len() && points.len() > 1 { points[points.len() - 1] = all[i] } }
+        let first: u64 = 0
+        for i in 1..points.len() {
+            if i + 1 < points.len() && gentle(points[i - 1], points[i], points[i + 1]) { continue }
+            let number = (counts.lookup(name) ?? 0) + 1
+            let _ = counts.insert(name.clone(), number)
+            made.push("\n[street.${name}_way_$number]\nway = \"${way.kind}\"\npoints = [${std.text.join(["[${tenth(at.x)}, ${tenth(at.y)}]" for at in points[first..i + 1]], ", ")}]\n")
+            first = i
+        }
+    }
+    made
+}
+
+/// `tools/bit maps GAME town X Z METRES FILE.toml [KIND]`.
+fn town(game: str, words: [str]) needs { std.sys.Host } fails { Trouble } {
+    let paths = recipes(game)
+    if paths.is_empty() { fail Trouble { message: "there is no $game/place.toml" } }
+    let faults: Vec<str> = []
+    let recipe = read_recipe(paths[0], std.sys.Fs.read(paths[0]) ?? [], mut faults)
+    let numbers: Vec<f64> = []
+    for word in words[0..3] { numbers.push(number_of(word) ?? fail Trouble { message: "\"$word\" is no number" }) }
+    let to = words[3].clone()
+    if !to.ends_with(".toml") { fail Trouble { message: "the file for the houses must end with .toml" } }
+    let folder = "${folder_of(paths[0])}/${recipe.to}/ways"
+    let missing = "$folder has no outlines: put `lines = [\"overture\"]` into ${paths[0]} and make the land first"
+    let outlines = land.outlines(std.sys.Fs.read("$folder/outlines.txt") ?? fail Trouble { message: missing })
+    let (middle, half) = (geo.vec2(numbers[0].to_f32(), numbers[1].to_f32()), (numbers[2] * 0.5).to_f32())
+    let net = roads.read_drawn(std.sys.Fs.read("$folder/ways.txt") ?? fail Trouble { message: missing }).near(geo.vec3(middle.x, 0.0, middle.y), half)
+    let (blocks, out) = blocks_of(outlines, net, middle, half)
+    let streets = "${to[0..to.len - 5]}_streets.toml"
+    std.sys.Fs.write_atomic(to, std.bytes.of_str(hand_text(blocks, if words.len() > 4 { words[4].clone() } else { "house" }))) ?? fail Trouble { message: "cannot write $to" }
+    std.sys.Fs.write_atomic(streets, std.bytes.of_str(street_text(net, middle))) ?? fail Trouble { message: "cannot write $streets" }
+    say("$to: ${blocks.len()} houses, for `hands` of the rules of `layout`. $out more stay out: too small, too large, too near to a house or a street, or without a free way to one\n$streets: ${net.ways.len()} ways, for `more`\nthe middle of that world lies at x ${tenths(numbers[0])}, z ${tenths(numbers[1])} of the land\n")
+}

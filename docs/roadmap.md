@@ -216,7 +216,7 @@ Optional packages and a tool. They wait until a game needs them:
 
 - **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe`, tiles from the whole planet to a runway.
 - **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): forces on each part of a wing, stall, propellers and jets.
-- **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers and houses ([maps.md](maps.md)). Left: pictures from above, outlines as houses of `layout`, relations of OpenStreetMap, tiles in degrees for a round world.
+- **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers, houses, also for `layout`, and pictures from above ([maps.md](maps.md)). Left: tiles in degrees for a round world, bridges that no map marks.
 
 ## Useful for fewer games
 

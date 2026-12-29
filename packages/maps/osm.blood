@@ -32,7 +32,38 @@ fn metres_of(word: str) -> f64 {
 }
 
 /// The lines of a map as they stand in the file: numbers of places, and words.
-struct Lines { nodes: std.Map<i64, (f64, f64)> = std.Map.new(), ways: Vec<(Vec<i64>, Vec<(str, str)>)> = [] }
+struct Lines { nodes: std.Map<i64, (f64, f64)> = std.Map.new(), ways: Vec<(Vec<i64>, Vec<(str, str)>)> = [], names: std.Map<i64, u64> = std.Map.new(), groups: Vec<Group> = [] }
+
+/// An area in several lines ("multipolygon"): the numbers of its outer lines and of those round its holes.
+struct Group { outer: Vec<i64> = [], inner: Vec<i64> = [], words: Vec<(str, str)> = [] }
+
+/// Lines as whole rings: they are joined where their ends meet. None when one end stays open.
+fn Lines.rings(me: Lines, ways: [i64]) -> Option<Vec<Vec<(f64, f64)>>> {
+    let left: Vec<Vec<i64>> = []
+    for number in ways { left.push(me.ways[me.names.lookup(number)?].0.clone()) }
+    let made: Vec<Vec<(f64, f64)>> = []
+    while (try left.pop()) is .Ok(first) {
+        let ring = first.clone()
+        while ring.len() < 4 || ring[0] != ring[ring.len() - 1] {
+            let end = ring[ring.len() - 1]
+            let found = false
+            for i in 0..left.len() {
+                let more = left[i].clone()
+                if more[0] != end { more.reverse() }
+                if more[0] != end { continue }
+                for number in more[1..more.len()] { ring.push(number) }
+                let _ = try left.swap_remove(i)
+                found = true
+                break
+            }
+            if !found { return .None }
+        }
+        let line: Vec<(f64, f64)> = []
+        for number in ring { line.push(me.nodes.lookup(number)?) }
+        made.push(line)
+    }
+    if made.is_empty() { .None } else { .Some(made) }
+}
 
 fn Lines.things(me: Lines) -> Vec<Thing> {
     let uses: std.Map<i64, u32> = std.Map.new()
@@ -59,6 +90,13 @@ fn Lines.things(me: Lines) -> Vec<Thing> {
         one.lines.push(line)
         made.push(one)
     }
+    for group in me.groups {
+        let one = thing_from(group.words, true) ?? continue
+        if !one.closed { continue }
+        one.lines = me.rings(group.outer) ?? continue
+        if group.inner.len() > 0 { for hole in me.rings(group.inner) ?? [] { one.holes.push(one.lines.len()); one.lines.push(hole.clone()) } }
+        made.push(one)
+    }
     made
 }
 
@@ -82,6 +120,7 @@ fn attribute(tag: str, key: str) -> str {
 fn read_xml(bytes: [u8], piece: land.Piece) -> Lines fails { Trouble } {
     let made = Lines {}
     let way: Option<(Vec<i64>, Vec<(str, str)>)> = .None
+    let group: Option<Group> = .None
     let at: u64 = 0
     let begun = false
     while at < bytes.len() {
@@ -96,7 +135,12 @@ fn read_xml(bytes: [u8], piece: land.Piece) -> Lines fails { Trouble } {
         if tag.starts_with("node ") {
             let place = (number_of(attribute(tag, "lon")) ?? continue, number_of(attribute(tag, "lat")) ?? continue)
             if piece.has(land.Earth { lat: place.1, lon: place.0 }) { let _ = made.nodes.insert(std.num.parse_i64(attribute(tag, "id")) ?? continue, place) }
-        } else if tag.starts_with("way ") { way = .Some(([], [])) } else if tag.starts_with("/way") { if way is .Some(one) { made.ways.push(one.clone()) }; way = .None } else if way is .Some(there) {
+        } else if tag.starts_with("way ") { way = .Some(([], [])); let _ = made.names.insert(std.num.parse_i64(attribute(tag, "id")) ?? 0, made.ways.len()) } else if tag.starts_with("relation ") { group = .Some(Group {}) } else if tag.starts_with("/relation") { if group is .Some(one) { if word_of(one.words, "type") == "multipolygon" { made.groups.push(one.clone()) } }; group = .None } else if group is .Some(there) {
+            let one = there.clone()
+            if tag.starts_with("member ") && attribute(tag, "type") == "way" { let number = std.num.parse_i64(attribute(tag, "ref")) ?? continue; if attribute(tag, "role") == "inner" { one.inner.push(number) } else { one.outer.push(number) } }
+            if tag.starts_with("tag ") { one.words.push((attribute(tag, "k"), attribute(tag, "v"))) }
+            group = .Some(one)
+        } else if tag.starts_with("/way") { if way is .Some(one) { made.ways.push(one.clone()) }; way = .None } else if way is .Some(there) {
             let one = there.clone()
             if tag.starts_with("nd ") { one.0.push(std.num.parse_i64(attribute(tag, "ref")) ?? continue) }
             if tag.starts_with("tag ") { one.1.push((attribute(tag, "k"), attribute(tag, "v"))) }
@@ -171,11 +215,22 @@ fn pbf_block(bytes: [u8], piece: land.Piece, mut to: Lines) fails { Trouble } {
         }
         if one.number == 3 {
             let (keys, values, refs): (Vec<u64>, Vec<u64>, Vec<i64>) = ([], [], [])
-            for part in fields_of(one.bytes)? { match part.number { 2 => { keys = packed_numbers(part.bytes)? }, 3 => { values = packed_numbers(part.bytes)? }, 8 => { refs = steps_of(part.bytes)? }, _ => {} } }
+            let id: i64 = 0
+            for part in fields_of(one.bytes)? { match part.number { 1 => { id = part.whole.to_i64() }, 2 => { keys = packed_numbers(part.bytes)? }, 3 => { values = packed_numbers(part.bytes)? }, 8 => { refs = steps_of(part.bytes)? }, _ => {} } }
             if !refs.any({ number => to.nodes.lookup(number).is_some() }) { continue }
             let own: Vec<(str, str)> = []
             for i in 0..std.num.min(keys.len(), values.len()) { if keys[i] < words.len() && values[i] < words.len() { own.push((words[keys[i]].clone(), words[values[i]].clone())) } }
+            let _ = to.names.insert(id, to.ways.len())
             to.ways.push((refs, own))
+        }
+        if one.number == 4 {
+            let (keys, values, roles, refs, kinds): (Vec<u64>, Vec<u64>, Vec<u64>, Vec<i64>, Vec<u64>) = ([], [], [], [], [])
+            for part in fields_of(one.bytes)? { match part.number { 2 => { keys = packed_numbers(part.bytes)? }, 3 => { values = packed_numbers(part.bytes)? }, 8 => { roles = packed_numbers(part.bytes)? }, 9 => { refs = steps_of(part.bytes)? }, 10 => { kinds = packed_numbers(part.bytes)? }, _ => {} } }
+            let group = Group {}
+            for i in 0..std.num.min(keys.len(), values.len()) { if keys[i] < words.len() && values[i] < words.len() { group.words.push((words[keys[i]].clone(), words[values[i]].clone())) } }
+            if word_of(group.words, "type") != "multipolygon" { continue }
+            for i in 0..std.num.min(refs.len(), std.num.min(roles.len(), kinds.len())) { if kinds[i] == 1 { if roles[i] < words.len() && words[roles[i]] == "inner" { group.inner.push(refs[i]) } else { group.outer.push(refs[i]) } } }
+            to.groups.push(group)
         }
     } }
 }
