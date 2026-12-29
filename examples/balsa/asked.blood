@@ -1,0 +1,152 @@
+/// Orders in words, and answers for an agent and for the player: why a building grows, stands empty, or why nothing grows on a piece of land.
+namespace balsa
+
+fn points(numbers: [f32], skip: u64) -> Vec<geo.Vec3> { [geo.vec3(numbers[skip + i * 2], 0.0, numbers[skip + i * 2 + 1]) for i in 0..std.u64.saturating_sub(numbers.len(), skip) / 2] }
+fn number_of(word: str) -> f32 { (std.num.parse_f64(word) ?? 0.0).to_f32() }
+
+/// `way street 0 0 100 0`, `zone homes 20 0 0 100 0` (with the radius of the brush), `build park 10 20`, `raise 6 40 0 0`, `level 40 0 0`, `clear 3`, `raze 7`, `tax homes 9`, `borrow 20000`, `gift 5000`, `live 1000`.
+fn read_order(words: [str]) -> Option<Order> {
+    if words.len() < 2 { return .None }
+    let numbers = [number_of(word) for word in words[2..words.len()]]
+    let zone = std.num.min(index(["homes", "shops", "works"], words[1]), 3)
+    match words[0] {
+        "way" => .Some(.Lay { kind: index(["street", "avenue", "pipe", "cable"], words[1]), points: points(numbers, 0) })
+        "zone" => if numbers.len() < 3 { .None } else { .Some(.Zone { zone: if zone == 3 { 0 } else { zone + 1 }, radius: numbers[0], line: points(numbers, 1) }) }
+        "build" => if numbers.len() < 2 { .None } else { .Some(.Build { kind: index(BUILT, words[1]), at: points(numbers, 0)[0] }) }
+        "raise" | "level" => {
+            let radius = if words[0] == "raise" { if numbers.len() < 3 { return .None }; numbers[0] } else { number_of(words[1]) }
+            let places = points(numbers, if words[0] == "raise" { 1 } else { 0 })
+            if places.len() == 0 { return .None }
+            let brush = land.Brush { radius }
+            let line = [geo.place(at.x.to_f64(), if words[0] == "level" { hills(places[0].x, places[0].z).to_f64() } else { 0.0 }, at.z.to_f64()) for at in places]
+            .Some(.Shape { work: if words[0] == "raise" { .Raise { line, brush, by: number_of(words[1]) } } else { .Level { line, brush } } })
+        }
+        "clear" => .Some(.Clear { way: number_of(words[1]).to_u32() })
+        "raze" => .Some(.Raze { house: number_of(words[1]).to_u32() })
+        "tax" => if numbers.len() < 1 { .None } else { .Some(.Tax { zone, much: numbers[0].to_u32() }) }
+        "live" => .Some(.Live { steps: number_of(words[1]).to_u32() })
+        "gift" => .Some(.Gift { much: number_of(words[1]).to_f64() })
+        "borrow" => .Some(.Borrow { much: number_of(words[1]).to_f64() })
+        _ => .None
+    }
+}
+/// The names in the order of the file, because an order in words does not know the town.
+const BUILT: [str; 14] = ["cottage", "terrace", "tower", "shop", "arcade", "workshop", "bureau", "furnace", "pump", "fire", "police", "school", "clinic", "park"]
+
+/// `why X Z`, `house N`, `houses`, `town`, `worth ...`, `noise ...`, `dirt ...`, `goods ...`, `roads ...`.
+fn Town.answer(me: Town, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .Some("why X Z, house N, houses, town, worth, noise, dirt, goods, roads") }
+    let rest = words[1..words.len()]
+    match words[0] {
+        "why" => if words.len() < 3 { .None } else { .Some(me.why_at(number_of(words[1]), number_of(words[2]))) }
+        "house" => if words.len() < 2 { .None } else { let house = number_of(words[1]).to_u32(); .Some(if me.has(house) { me.about(house) } else { "there is no building $house" }) }
+        "houses" => .Some(std.text.join(me.reasons(), "\n"))
+        "town" => .Some(me.summary())
+        "worth" => me.value.tell(rest), "noise" => me.noise.tell(rest), "dirt" => me.dirt.tell(rest), "goods" => me.goods.tell(rest)
+        "roads" => roads.tell(me.net, me.traffic, roads.Trains {}, rest)
+        _ => .None
+    }
+}
+
+/// How many buildings have which reason.
+fn Town.reasons(me: Town) -> Vec<str> {
+    let all: Vec<(str, u32, u32)> = []
+    for i in 0..me.houses.len() {
+        if me.houses[i].gone { continue }
+        let words = "${me.kind(i.to_u32()).words}: ${me.short(i.to_u32())}"
+        let there = false
+        for one in mut all { if one.0 == words { one.1 += 1; there = true } }
+        if !there { all.push((words, 1, i.to_u32())) }
+    }
+    ["$count x $words, such as $such" for (words, count, such) in all]
+}
+
+fn Town.summary(me: Town) -> str {
+    let one = me.count
+    "day ${me.steps / DAY + 1}, ${me.folk.hour().to_i32()} o'clock: ${one.people} people in ${one.houses} buildings (${one.empty} empty), ${one.idle} without work, ${one.free_jobs} free places of work
+wants homes ${me.wants[0].to_i32()}, shops ${me.wants[1].to_i32()}, work ${me.wants[2].to_i32()}
+money ${me.money.to_i64()}, ${me.budget.sum().to_i64()} a day, loans ${me.loans.to_i64()}
+power ${one.power[0].to_i32()} of ${one.power[1].to_i32()}, water ${one.water[0].to_i32()} of ${one.water[1].to_i32()}
+${me.traffic.cars.len()} cars, ${me.walks.len()} on foot, ${me.goods.loads.len()} loads of wares, ${me.lots.len()} lots"
+}
+
+/// The reason of a building in some words.
+fn Town.short(me: Town, house: u32) -> str {
+    let one = me.houses[house.to_u64()]
+    if one.house.state == .Site { return "is being built" }
+    match one.why {
+        .Good => "has all it needs", .NoRoad => "has no road", .NoPower => "has no power", .NoWater => "has no water", .Zoned => "the land is for something else now", .Dirty => "the air is too dirty"
+        .Dear => "the taxes are too high", .NoPeople => "waits for people", .NoWorkers => "finds no workers", .NoWares => "has no wares", .Burnt => "burnt down", .Needs(kind) => "has no ${me.laws.building.all[kind.to_u64()].words} near", .Worth => "the land is not worth more", .Largest => "cannot grow more"
+    }
+}
+
+/// What a building is, how it is, and why it does not grow or stands empty.
+fn Town.about(me: Town, house: u32) -> str {
+    let (one, law) = (me.houses[house.to_u64()].clone(), me.kind(house))
+    let lines: Vec<str> = []
+    if one.house.state == .Site { lines.push("Ready in some seconds: ${(one.ready * 100.0).to_i32()} percent are done") }
+    if law.people > 0 { lines.push("${one.people.len()} of ${law.people} people live here") }
+    if law.jobs > 0 { lines.push("${[who for who in one.people if me.people[who.to_u64()].age == .Grown].len()} of ${law.jobs} people work here") }
+    if law.places > 0 && law.look == .School { lines.push("${[who for who in one.people if me.people[who.to_u64()].age == .Child].len()} of ${law.places} children learn here") }
+    lines.push(me.long(house))
+    if law.zone != "" { lines.push("Its land is worth ${one.worth.to_i32()} of 100") } else { lines.push("It costs ${law.upkeep.to_i64()} a day") }
+    std.text.join(lines, "\n")
+}
+
+/// The reason with what the player can do.
+fn Town.long(me: Town, house: u32) -> str {
+    let (one, law) = (me.houses[house.to_u64()].clone(), me.kind(house))
+    let next = me.next_of(one.kind)
+    let more = if next == NONE { "" } else { me.laws.building.all[next.to_u64()].words.clone() }
+    if one.house.state == .Site { return "It grows" }
+    let empty = if one.house.state == .Empty { "It stands empty: " } else { "" }
+    let words = match one.why {
+        .Good => if next == NONE { "It has all it needs" } else { "It has all it needs, and becomes a $more when the town wants one" }
+        .NoRoad => "no road leads to its door", .NoPower => me.dry(0, one.house.at, one.taps[0]), .NoWater => me.dry(1, one.house.at, one.taps[1])
+        .Zoned => "this land is for something else now", .Dirty => "the air is dirty: ${me.dirt.at(one.house.at.x, one.house.at.z).to_i32()}, and people bear 42"
+        .Dear => "a tax of ${me.taxes[me.zone_of(one.kind).to_u64()]} is too much", .NoPeople => if me.count.idle.to_f32() >= BRAVE { "nobody moves in, because ${me.count.idle} people look for work already" } else { "people are still moving in" }
+        .NoWorkers => "it finds no workers: ${me.count.idle} people look for work", .NoWares => "its shelves are empty: ${if one.site == NONE { "no wares" } else { me.goods.why(one.site) }}"
+        .Burnt => "it burnt down, because no fire station is near enough"
+        .Needs(kind) => "it does not grow into a $more: ${me.how_far(kind, one)}"
+        .Worth => "it does not grow into a $more: the land is worth ${one.worth.to_i32()} and must be worth ${if next == NONE { 0 } else { me.laws.building.all[next.to_u64()].worth.to_i32() }}. A park helps; noise (${me.noise.at(one.house.at.x, one.house.at.z).to_i32()}) and dirt (${me.dirt.at(one.house.at.x, one.house.at.z).to_i32()}) do not"
+        .Largest => "it is as large as it can be"
+    }
+    "$empty$words"
+}
+fn Town.how_far(me: Town, kind: u32, one: Building) -> str {
+    let law = me.laws.building.all[kind.to_u64()]
+    for (which, reach) in me.reaches { if which == kind { let far = reach.at(me.net, one.door); return if far == std.f32.INFINITY { "no ${law.words} works on these roads" } else { "the ${law.words} is ${far.to_i32()} m away on the road, and helps up to ${law.reach.to_i32()} m" } } }
+    "there is no ${law.words}"
+}
+/// Why there is no power or no water.
+fn Town.dry(me: Town, which: u64, at: geo.Vec3, tap: u32) -> str {
+    let (name, line, sum) = if which == 0 { ("power", "cable", me.count.power) } else { ("water", "pipe", me.count.water) }
+    if sum[1] == 0.0 { return "nothing in the town gives $name" }
+    if tap == NONE { return "no $line lies within ${TAPS.to_i32()} m" }
+    if sum[0] > sum[1] { return "the town needs ${sum[0].to_i32()} of $name and has ${sum[1].to_i32()}" }
+    "its $line brings not enough $name"
+}
+
+/// Why something grows at a place or not.
+fn Town.why_at(me: Town, x: f32, z: f32) -> str {
+    if !on_land(geo.vec3(x, 0.0, z), 0.0) { return "this is the end of the land" }
+    let there = me.spots[spot_of(z) * SPOTS + spot_of(x)]
+    if there >= 2 { return "${me.kind(there - 2).words} ${there - 2}\n${me.about(there - 2)}" }
+    if there == WAY { return "a road" }
+    let zone = me.zone_at(geo.vec3(x, 0.0, z))
+    if zone == NONE { return "nothing grows here, because the land has no zone" }
+    let name = me.laws.zone.all[zone.to_u64()].words
+    for lot in me.lots {
+        let off = geo.vec3(x - lot.at.x, 0.0, z - lot.at.z)
+        if std.f32.abs(off.dot(ahead(lot.turn))) > LOT.1 * 0.5 || std.f32.abs(off.dot(ahead(lot.turn - geo.PI * 0.5))) > LOT.0 * 0.5 { continue }
+        return match me.lot_why(lot, zone) {
+            .NoPower => "$name do not come: ${me.dry(0, lot.at, me.tap(0, lot.at))}"
+            .NoWater => "$name do not come: ${me.dry(1, lot.at, me.tap(1, lot.at))}"
+            .Dirty => "$name do not come: the air is too dirty"
+            .Good => if me.wants[zone.to_u64()] >= 1.0 { "$name come soon" } else { match zone { 0 => "nobody wants a new home: ${me.count.idle} people look for work, and ${me.count.free_homes} places in homes are free", 1 => "nobody needs more shops: the people buy only as much as the ${me.count.shop_jobs} places of work in shops can sell", _ => "there is work enough: ${me.count.free_jobs + me.count.coming_jobs} places wait for somebody" } }
+            _ => "$name do not come: something is in the way"
+        }
+    }
+    if me.earth(x, z) < DRY { return "$name do not come: the ground is too wet" }
+    if me.net.near(geo.vec3(x, me.ground(x, z), z), 8.0, "road") is .None { "$name do not come: no road is beside this land, or the ground is too steep" } else { "$name do not come: there is no room for a house between what stands here" }
+}

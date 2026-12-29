@@ -1,0 +1,178 @@
+/// The ground: its first form, what it is for, what lies on it, and the free lots beside the roads.
+namespace balsa
+
+const WIDE: f32 = 1280.0
+const HALF: f32 = WIDE * 0.5
+/// The squares of zones, and of what stands where.
+const ZONED: f32 = 8.0
+const ZONES: u64 = 160
+const SPOT: f32 = 4.0
+const SPOTS: u64 = 320
+const FREE: u32 = 0
+const WAY: u32 = 1
+/// So steep can the ground of a lot be, from its lowest to its highest place, and so far above the sea it lies.
+const RISES: f32 = 5.0
+const DRY: f32 = 0.7
+
+/// The land before anybody changed it: a bay in the south, low ground round it, and hills in the north. The sea is at 0.
+fn hills(x: f32, z: f32) -> f32 {
+    let soft = geo.Noise { seed: 11, wide: 360.0, layers: 3 }.flat(x, z)
+    let north = geo.smooth_step(60.0, -560.0, z + (soft - 0.5) * 260.0)
+    let bay = geo.smooth_step(330.0, 560.0, z + geo.sin(x * 0.0061 + 0.8) * 90.0 + (soft - 0.5) * 220.0)
+    let creek = geo.smooth_step(62.0, 8.0, std.f32.abs(x - 210.0 - geo.sin(z * 0.012) * 46.0)) * geo.smooth_step(40.0, 330.0, z)
+    5.0 + soft * 7.0 + north * north * (18.0 + soft * 34.0) - bay * 22.0 - creek * 9.0
+}
+
+fn first_hills() -> land.Field { land.Field.new(513, 513, WIDE / 512.0, hills) }
+
+/// A rectangle that something needs. The front looks to -z before its turn, and lies at `at` minus half of `deep`.
+@derive(Copy) struct Bed { at: geo.Vec3, turn: f32, wide: f32, deep: f32 }
+
+fn Bed.front(me: Bed, out: f32 = 0.0) -> geo.Vec3 { me.at.add(ahead(me.turn).scale(me.deep * 0.5 + out)) }
+fn ahead(turn: f32) -> geo.Vec3 { geo.vec3(-geo.sin(turn), 0.0, -geo.cos(turn)) }
+/// The turn of something that looks this way.
+fn turn_to(way: geo.Vec3) -> f32 { std.f32.atan2(-way.x, -way.z) }
+
+/// The numbers of all spots whose middle lies in a bed.
+fn Bed.spots(me: Bed) -> Vec<u64> {
+    let (out, side) = (ahead(me.turn), ahead(me.turn - geo.PI * 0.5))
+    let reach = std.f32.sqrt(me.wide * me.wide + me.deep * me.deep) * 0.5
+    let all: Vec<u64> = []
+    let (left, right) = (spot_of(me.at.x - reach), spot_of(me.at.x + reach))
+    for z in spot_of(me.at.z - reach)..spot_of(me.at.z + reach) + 1 { for x in left..right + 1 {
+        let way = geo.vec3(middle_of(x) - me.at.x, 0.0, middle_of(z) - me.at.z)
+        if std.f32.abs(way.dot(out)) <= me.deep * 0.5 && std.f32.abs(way.dot(side)) <= me.wide * 0.5 { all.push(z * SPOTS + x) }
+    } }
+    all
+}
+fn spot_of(x: f32) -> u64 { geo.clamp((x + HALF) / SPOT, 0.0, (SPOTS - 1).to_f32()).to_u64() }
+fn middle_of(spot: u64) -> f32 { (spot.to_f32() + 0.5) * SPOT - HALF }
+fn on_land(at: geo.Vec3, rim: f32) -> bool { std.f32.abs(at.x) < HALF - rim && std.f32.abs(at.z) < HALF - rim }
+
+/// A place at a road on which something can grow.
+@derive(Copy, std.Show) struct Lot { at: geo.Vec3, turn: f32, sinks: f32, door: roads.Goal }
+
+const LOT: (f32, f32) = (16.0, 20.0)
+
+fn zone_square(x: f32, z: f32) -> Option<u64> {
+    let (column, row) = (std.f32.floor((x + HALF) / ZONED), std.f32.floor((z + HALF) / ZONED))
+    if column < 0.0 || row < 0.0 || column >= ZONES.to_f32() || row >= ZONES.to_f32() { return .None }
+    .Some(row.to_u64() * ZONES + column.to_u64())
+}
+
+/// All squares that a brush touches on its way.
+fn brushed(line: [geo.Vec3], radius: f32) -> Vec<u64> {
+    let touched = Vec.filled(ZONES * ZONES, false)
+    for i in 0..line.len() {
+        let (a, b) = (line[if i == 0 { 0 } else { i - 1 }], line[i])
+        let count = std.f32.ceil(a.with_y(0.0).distance_to(b.with_y(0.0)) / 4.0).to_u32()
+        for k in 0..count + 1 {
+            let at = a.lerp(b, if count == 0 { 0.0 } else { k.to_f32() / count.to_f32() })
+            let steps = std.f32.ceil(radius / ZONED).to_i32()
+            for dz in -steps..steps + 1 { for dx in -steps..steps + 1 {
+                let square = zone_square(at.x + dx.to_f32() * ZONED, at.z + dz.to_f32() * ZONED) ?? continue
+                let middle = square_middle(square)
+                let (x, z) = (middle.x - at.x, middle.y - at.z)
+                if x * x + z * z <= radius * radius { touched[square] = true }
+            } }
+        }
+    }
+    [i for i in 0..touched.len() if touched[i]]
+}
+fn square_middle(square: u64) -> geo.Vec2 { geo.vec2(((square % ZONES).to_f32() + 0.5) * ZONED - HALF, ((square / ZONES).to_f32() + 0.5) * ZONED - HALF) }
+
+/// The ground after all work on it, without the cuts of the roads.
+fn Town.earth(me: Town, x: f32, z: f32) -> f32 { me.edits.height(x.to_f64(), z.to_f64(), { a, b => me.first.nearest(a, b) }) }
+/// The ground as one sees it.
+fn Town.ground(me: Town, x: f32, z: f32) -> f32 { me.net.ground(x, z, me.earth(x, z)) }
+
+/// The lowest and the highest ground below a bed.
+fn Town.slope(me: Town, bed: Bed) -> (f32, f32) {
+    let (out, side) = (ahead(bed.turn), ahead(bed.turn - geo.PI * 0.5))
+    let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for a in [-0.45f32, 0.0, 0.45] { for b in [-0.45f32, 0.0, 0.45] {
+        let at = bed.at.add(out.scale(a * bed.deep)).add(side.scale(b * bed.wide))
+        let y = me.ground(at.x, at.z)
+        low = std.f32.min(low, y)
+        high = std.f32.max(high, y)
+    } }
+    (low, high)
+}
+
+/// Why nothing can stand on a bed, or its height and how deep its base goes.
+fn Town.level(me: Town, bed: Bed) -> (str, f32, f32) {
+    if !on_land(bed.at, 14.0) { return ("this is the end of the land", 0.0, 0.0) }
+    let (low, high) = me.slope(bed)
+    if low < DRY { return ("the ground is too wet", 0.0, 0.0) }
+    if high - low > RISES * (bed.deep / LOT.1) { return ("the ground is too steep", 0.0, 0.0) }
+    let y = low + (high - low) * 0.6
+    ("", y, y - low + 0.6)
+}
+
+/// Finds again what the ways take, which houses must go for them, and the lots beside them. The numbers of the houses in the way come back.
+fn Town.survey(mut me: Town) -> Vec<u32> {
+    me.spots = Vec.filled(SPOTS * SPOTS, FREE)
+    let ways = [way for way in me.net.all() if me.net.kind(way).net == "road"]
+    for way in ways {
+        let reach = me.net.kind(way).half() + 1.0
+        for at in me.net.ways[way.to_u64()].line {
+            let (left, right) = (spot_of(at.x - reach), spot_of(at.x + reach))
+            for z in spot_of(at.z - reach)..spot_of(at.z + reach) + 1 { for x in left..right + 1 {
+                let (a, b) = (middle_of(x) - at.x, middle_of(z) - at.z)
+                if a * a + b * b < reach * reach { me.spots[z * SPOTS + x] = WAY }
+            } }
+        }
+    }
+    let gone: Vec<u32> = []
+    for i in 0..me.houses.len() {
+        if me.houses[i].gone { continue }
+        let spots = me.houses[i].bed().spots()
+        if spots.any({ (spot: u64) -> bool => me.spots[spot] == WAY }) { gone.push(i.to_u32()); continue }
+        for spot in spots { me.spots[spot] = i.to_u32() + 2 }
+        me.houses[i].door = me.door_of(me.houses[i].bed()) ?? roads.Goal {}
+    }
+    me.lots = []
+    let taken = me.spots.clone()
+    for way in ways {
+        let one = me.net.ways[way.to_u64()]
+        let away = me.net.kind(way).half() + 1.4 + LOT.1 * 0.5
+        let (first, last) = (me.net.cut(one.span.from_) + 1.0, one.length - me.net.cut(one.span.to) - 1.0)
+        for side in [-1.0f32, 1.0] {
+            let along = first + LOT.0 * 0.5
+            while along <= last - LOT.0 * 0.5 {
+                let (at, ahead_) = one.at(along)
+                let out = geo.vec3(-ahead_.z * side, 0.0, ahead_.x * side).normalized()
+                let bed = Bed { at: at.add(out.scale(away)).with_y(0.0), turn: turn_to(out.neg()), wide: LOT.0, deep: LOT.1 }
+                let spots = bed.spots()
+                let (why, y, sinks) = if spots.any({ (spot: u64) -> bool => taken[spot] != FREE }) || std.f32.abs(at.y - me.earth(at.x, at.z)) > 2.5 { ("taken", 0.0f32, 0.0f32) } else { me.level(bed) }
+                if why != "" { along += 4.0; continue }
+                for spot in spots { taken[spot] = WAY }
+                me.lots.push(Lot { at: bed.at.with_y(y), turn: bed.turn, sinks, door: roads.Goal { way, along, at } })
+                along += LOT.0
+            }
+        }
+    }
+    gone
+}
+
+/// Where the front of a bed meets a road.
+fn Town.door_of(me: Town, bed: Bed) -> Option<roads.Goal> { let at = bed.front(5.0); me.net.goal(at.with_y(me.ground(at.x, at.z))) }
+
+/// The place for a building beside the road that is nearest to the pointer.
+fn bed_near(net: roads.Net, at: geo.Vec3, wide: f32, deep: f32) -> Option<Bed> {
+    let best = (roads.NONE, 0.0f32, std.f32.INFINITY)
+    for way in net.all() {
+        if net.kind(way).net != "road" { continue }
+        let (along, far) = net.ways[way.to_u64()].near(at)
+        if far < best.2 && far < 60.0 { best = (way, along, far) }
+    }
+    if best.0 == roads.NONE { return .None }
+    let one = net.ways[best.0.to_u64()]
+    let (first, last) = (net.cut(one.span.from_) + 1.0 + wide * 0.5, one.length - net.cut(one.span.to) - 1.0 - wide * 0.5)
+    let along = if first > last { one.length * 0.5 } else { geo.clamp(best.1, first, last) }
+    let (middle, ahead_) = one.at(along)
+    let side = geo.vec3(-ahead_.z, 0.0, ahead_.x).normalized()
+    let out = if at.sub(middle).dot(side) < 0.0 { side.neg() } else { side }
+    .Some(Bed { at: middle.add(out.scale(net.kind(best.0).half() + 1.4 + deep * 0.5)).with_y(0.0), turn: turn_to(out.neg()), wide, deep })
+}
+fn Town.bed_at(me: Town, at: geo.Vec3, wide: f32, deep: f32) -> Option<Bed> { bed_near(me.net, at, wide, deep) }

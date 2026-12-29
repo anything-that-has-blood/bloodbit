@@ -1,0 +1,261 @@
+/// A town on a table, as an architect builds it from card. Lay roads, cables and pipes, colour the land for homes, shops and work, and people come by themselves. Click a building: it says why it grows, or why it stands empty.
+/// Tab goes to the next tool, Z and Y undo and redo, Space stops the time, M shows the maps, B opens the money. W, A, S, D move the camera, Q and E turn it, the wheel goes near.
+/// Shows: Technique. A whole small city builder with all packages for cities: roads, power, water, zones, land that the player shapes, people and goods on the roads, services, taxes and charts.
+namespace balsa
+
+struct Balsa {
+    town: orders.Simulation<Town, Order, View>
+    laws: Laws
+    table: Table
+    desk: Desk
+    plan: plans.Plan = plans.Plan {}
+    marks: plans.Marks = plans.Marks {}
+    eye: bloodbit.Survey = bloodbit.Survey { target: geo.Place { x: 40.0, y: 0.0, z: 60.0 }, distance: 900.0, turn: 0.6, nearest: 160.0, farthest: 3600.0, low: 0.6, high: 0.8, reach: geo.Vec2 { x: HALF, y: HALF }, pull: .Never, stick: false, fit: 1.2 }
+    tool: u64 = 0
+    pace: u32 = 1
+    /// The player chose a town, and the number of the orders that made it.
+    begun: bool = false
+    first: u64 = 0
+    /// So many orders of the player can be undone. The first town stays.
+    undos: u32 = 0
+    map: u32 = 0
+    maps: Vec<spread.Sight> = []
+    /// The place that the player asked about, and the answer.
+    asked: Option<geo.Vec3> = .None
+    name: str = "", words: str = ""
+    answer: f32 = 0.0
+    mapped: f32 = 0.0
+}
+const MAPS: [str; 3] = ["Worth of the land", "Noise", "Dirt"]
+const PACES: [f32; 3] = [0.0, 1.0, 8.0]
+const SAME: str = "it is so already"
+const GREETING: str = "Colour the land beside the road: green for homes, blue for work. Then people come."
+
+fn ground_of(table: Table, x: f32, z: f32) -> f32 { std.f32.max(table.hills.field.height(x, z), 0.0) }
+/// The colours of a map lie on the ground as it is now.
+fn lay_map(mut map: spread.Sight, mut app: bloodbit.App, table: Table) {
+    for (at, reach) in table.formed { map.follow(mut app, geo.Room { at: at.sub(geo.vec3(reach, 0.0, reach)).place(), size: geo.vec3(reach * 2.0, 0.0, reach * 2.0) }, { x, z => table.hills.field.height(x, z) }) }
+}
+
+/// The table, the menus and a town on it.
+fn build(mut app: bloodbit.App, move laws: Laws, move town: Town) -> Balsa {
+    app.pause_menu()
+    app.action("tool", "", keys: [.Tab], pad: [.North])
+    app.action("stop", "", keys: [.Space], pad: [.Start])
+    app.action("fast", "", keys: [.F], pad: [.Left])
+    app.action("undo", "", keys: [.Z], pad: [.LeftShoulder])
+    app.action("redo", "", keys: [.Y], pad: [.Right])
+    app.action("map", "", keys: [.M], pad: [.Up])
+    app.action("bank", "", keys: [.B], pad: [.Down])
+    let table = new_table(mut app, town)
+    let maps: Vec<spread.Sight> = []
+    for i in 0..3u64 { maps.push(spread.Sight.new(mut app, if i == 0 { town.value.clone() } else if i == 1 { town.noise.clone() } else { town.dirt.clone() }, .{ words: MAPS[i].clone(), to: [100.0f32, 80.0, 70.0][i], alpha: 0.7 }, { x, z => table.hills.field.height(x, z) })) }
+    let me = Balsa {
+        maps: move maps
+        table: move table, desk: new_desk(mut app, laws), laws: move laws, town: orders.Simulation.new<Town, Order, View>(move town, EACH)
+    }
+    me.plan.open(mut app)
+    me.plan.open_brush(mut app)
+    me.marks.tall = 8.0
+    me.table.follow(mut app, me.town)
+    me.choose(mut app, 0)
+    app.menu.focus(me.desk.empty)
+    me
+}
+
+impl bloodbit.Game for Balsa {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Balsa", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Balsa {
+        let laws = app.content<Laws>(FILE).filled()
+        let town = Town.new(laws.clone())
+        let why = std.text.join(laws.faults(), ". ")
+        if why == "" { why = town.tell_all(laws.town.all[0].orders) }
+        town.money = laws.start.money
+        let me = build(mut app, move laws, move town)
+        if why != "" { me.desk.tell(mut app, why) }
+        me
+    }
+
+    fn job(box: u64) { if !orders.job<Town, Order, View>(box) { let _ = bloodbit.work_on<quarters.Making<Model>>(box) } }
+    fn parts(mut me: Balsa, mut app: bloodbit.App, mut call: bloodbit.Call) {
+        call.part(mut me.town, mut app)
+        call.part(mut me.table.hills, mut app)
+        call.part(mut me.table.homes, mut app)
+        call.part(mut me.marks, mut app)
+    }
+
+    fn turn(mut me: Balsa, mut app: bloodbit.App) {
+        me.table.follow(mut app, me.town)
+        me.look(mut app)
+        me.keys(mut app)
+        for told in me.town.news() { if told.number != me.first { if told.kind != .Undo && told.offer.why == "" { me.undos += 1 }; me.desk.tell(mut app, told.offer.words(match told.kind { .Do => "Done", .Undo => "Undone", .Redo => "Done again" })) } }
+        me.work(mut app)
+        me.table.draw(mut app, me.town, me.eye.distance)
+        me.show_maps(mut app)
+        me.ask(mut app)
+        me.show(mut app)
+    }
+
+    fn promises(me: Balsa, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let _ = me.town.look { town =>
+            told.holds("everybody has a place in the home where they live", town.at_home())
+            told.between("loans are never below nothing", town.loans.to_f32(), 0.0, 1.0e9)
+        }
+    }
+}
+
+fn Balsa.look(mut me: Balsa, mut app: bloodbit.App) {
+    let table = me.table
+    me.eye.update(mut app, { at => ground_of(table, at.x.to_f32(), at.z.to_f32()).to_f64() })
+}
+
+fn Balsa.keys(mut me: Balsa, mut app: bloodbit.App) {
+    for i in 0..TOOLS.len() { if app.menu.clicked(me.desk.tools[i]) { me.choose(mut app, i); me.desk.unbox(mut app, false) } }
+    if app.menu.clicked(me.desk.box) { me.desk.unbox(mut app, !me.desk.boxed) }
+    if app.input.did("tool") { me.choose(mut app, (me.tool + 1) % TOOLS.len()) }
+    let pace = me.pace
+    for i in 0..3u64 { if app.menu.clicked(me.desk.paces[i]) { me.pace = i.to_u32() } }
+    if app.input.did("stop") { me.pace = if me.pace == 0 { 1 } else { 0 } }
+    if app.input.did("fast") { me.pace = if me.pace == 2 { 1 } else { 2 } }
+    if !me.begun {
+        let grown = app.menu.clicked(me.desk.grown)
+        me.begun = grown || app.menu.clicked(me.desk.empty)
+        if me.begun { app.menu.show(me.desk.begin, false); me.desk.tell(mut app, if grown { "Click a building: it says why it grows, or why it stands empty." } else { GREETING }) }
+        if grown { me.first = me.town.give_row([read_order([word.clone() for word in row.split(" ")]) ?? continue for row in me.laws.town.all[1].orders]) }
+    }
+    me.town.speed = if !me.begun { 0.0 } else { PACES[me.pace.to_u64()] }
+    if app.input.did("undo") || app.menu.clicked(me.desk.undo) { if me.undos > 0 { me.undos -= 1; me.town.undo() } else { me.desk.tell(mut app, "Nothing to undo") } }
+    if app.input.did("redo") || app.menu.clicked(me.desk.redo) { me.town.redo() }
+    let map = me.map
+    for i in 0..3u64 { if app.menu.clicked(me.desk.maps[i]) { me.map = if map == i.to_u32() + 1 { 0 } else { i.to_u32() + 1 } } }
+    if app.input.did("map") { me.map = (me.map + 1) % 4 }
+    if app.input.did("bank") || app.menu.clicked(me.desk.bank) || app.menu.clicked(me.desk.shut) { me.desk.open = !me.desk.open; me.desk.charted = 0.0 }
+    if me.map != map || me.pace != pace { me.desk.mark(mut app, me.tool, me.map, me.pace) }
+    if !me.desk.open { return }
+    if app.menu.clicked(me.desk.loan) { me.town.give(.Borrow { much: 10000.0 }) }
+    if app.menu.clicked(me.desk.back) { me.town.give(.Borrow { much: -10000.0 }) }
+    for i in 0..3u64 { if app.menu.changed(me.desk.taxes[i]) { me.town.give(.Tax { zone: i.to_u32(), much: std.f32.round(app.menu.value(me.desk.taxes[i])).to_u32() }) } }
+}
+
+fn Balsa.choose(mut me: Balsa, mut app: bloodbit.App, tool: u64) {
+    me.tool = tool
+    me.asked = .None
+    me.plan.start(match TOOLS[tool].0 { .Way => .Line, .Zone(_) | .Raise | .Lower | .Level => .Brush, _ => .One })
+    me.plan.radius = if TOOLS[tool].0 is .Zone(_) { 22.0 } else { 30.0 }
+    me.plan.least = 10.0
+    me.plan.largest = 70.0
+    let brush = me.plan.way == .Brush
+    app.action("plan turn", if brush && TOOLS[tool].0 is .Raise { "Stronger" } else { "" }, keys: [.R], pad: [.RightShoulder])
+    app.action("plan size", if brush { "Size" } else { "" }, keys: [.G], pad: [.West])
+    me.desk.mark(mut app, tool, me.map, me.pace)
+    me.desk.tool = tool
+    me.desk.hint(mut app)
+    if tool > 0 { me.desk.tell(mut app, words_of(me.laws, tool)) }
+}
+
+/// The orders of a plan.
+fn Balsa.orders_of(me: Balsa, spots: [plans.Spot]) -> Vec<Order> {
+    if spots.len() == 0 { return [] }
+    let line = [spot.at for spot in spots]
+    let places = [spot.at.with_y(spots[0].at.y).place() for spot in spots]
+    let brush = land.Brush { radius: me.plan.radius, strength: me.plan.strength }
+    match TOOLS[me.tool].0 {
+        .Look => []
+        .Way => {
+            let points: Vec<geo.Vec3> = []
+            for at in line { if points.len() == 0 || points[points.len() - 1].with_y(0.0).distance_to(at.with_y(0.0)) > 1.0 { points.push(at.with_y(0.0)) } }
+            if points.len() < 2 { [] } else { [.Lay { kind: me.table.net.kind_named(TOOLS[me.tool].1) ?? NONE, points }] }
+        }
+        .Zone(zone) => [.Zone { zone, line, radius: me.plan.radius }]
+        .Raise => [.Shape { work: .Raise { line: places, brush, by: 2.0 + me.plan.strength * 6.0 } }]
+        .Lower => [.Shape { work: .Raise { line: places, brush, by: -2.0 - me.plan.strength * 6.0 } }]
+        .Level => [.Shape { work: .Level { line: places, brush } }]
+        .Place => [.Build { kind: index(me.laws.building.names, TOOLS[me.tool].1), at: line[0] }]
+        .Clear => {
+            let at = line[0]
+            for i in 0..me.table.houses.len() { if me.table.houses[i] is .Some(house) { if on_bed(house, at) { return [.Raze { house: i.to_u32() }] } } }
+            if me.table.net.near(at, 8.0) is .Some(hit) { [.Clear { way: hit.0 }] } else { [] }
+        }
+    }
+}
+fn on_bed(house: House, at: geo.Vec3) -> bool {
+    let off = at.sub(house.at)
+    std.f32.abs(off.dot(ahead(house.turn))) < house.deep * 0.5 && std.f32.abs(off.dot(ahead(house.turn - geo.PI * 0.5))) < house.wide * 0.5
+}
+
+/// The plan of the player: what it costs, why it does not work, and what goes for it.
+fn Balsa.work(mut me: Balsa, mut app: bloodbit.App) {
+    let table = me.table
+    let done = me.plan.turn(mut app, { x, z => ground_of(table, x, z) })
+    let look = TOOLS[me.tool].0 == .Look
+    if done is .Some(spots) && spots.len() > 0 {
+        if look { me.asked = .Some(spots[0].at); me.answer = 0.0 } else { let _ = me.town.give_row(me.orders_of(spots), true) }
+        return
+    }
+    let list = me.orders_of(me.plan.spots)
+    me.town.ask(list)
+    let offer = if list.len() == 0 { orders.Offer {} } else { me.town.offer() ?? orders.Offer {} }
+    // A brush that rests on its own colour is no mistake.
+    let same = offer.why == SAME
+    let good = offer.why == "" || same
+    let colour = if good { 0xfffaf0 } else { plans.NOT }
+    if !look && me.plan.at is .Some(at) {
+        match TOOLS[me.tool].0 {
+            .Place => {
+                let law = me.laws.building.all[index(me.laws.building.names, TOOLS[me.tool].1).to_u64()].clone()
+                if bed_near(me.table.net, at, law.wide, law.deep) is .Some(bed) { me.marks.oblong(bed.at.with_y(ground_of(me.table, bed.at.x, bed.at.z)), bed.wide, bed.deep, .{ colour, fill: 0.45 }, bed.turn) } else { me.marks.ring(at, 8.0, .{ colour: plans.NOT }) }
+            }
+            .Clear => if list.len() > 0 && list[0] is .Raze { house } { if me.table.houses[house.to_u64()] is .Some(one) { me.marks.oblong(one.at, one.wide, one.deep, .{ colour: plans.NOT, fill: 0.5 }, one.turn) } } else { me.marks.ring(at, 5.0, .{ colour: if list.len() > 0 { plans.NOT } else { 0xfffaf0 } }) }
+            _ => me.plan.mark(mut me.marks, .{ colour, fill: 0.2, width: if me.plan.way == .Line { 6.0 } else { 3.0 } })
+        }
+        for number in offer.gone { if number < me.table.houses.len() && me.table.houses[number] is .Some(one) { me.marks.oblong(one.at, one.wide, one.deep, .{ colour: plans.NOT, fill: 0.5 }, one.turn) } }
+    }
+    me.plan.say(mut app, if look || same || list.len() == 0 { "" } else if good { offer.words(words_of(me.laws, me.tool).split(":")[0].clone()) } else { offer.why })
+}
+
+fn Balsa.show_maps(mut me: Balsa, mut app: bloodbit.App) {
+    me.mapped -= app.seconds
+    for i in 0..3u64 { lay_map(mut me.maps[i], mut app, me.table) }
+    let map = me.map
+    let at = me.plan.at
+    let first = me.mapped <= 0.0
+    if first { me.mapped = 0.5 }
+    if map == 0 { if first { for sight in me.maps { sight.hide(mut app) } }; return }
+    if !first { return }
+    for i in 0..3u64 { if i + 1 != map.to_u64() { me.maps[i].hide(mut app) } }
+    let grid = me.town.look({ (town: Town) -> spread.Grid => match map { 1 => town.value.clone(), 2 => town.noise.clone(), _ => town.dirt.clone() } }) ?? return
+    let away = if me.desk.shape == .Some(Shape.Stands) { 290.0 } else if me.desk.shape == .Some(Shape.Wide) { 78.0 } else { 12.0 }
+    me.maps[(map - 1).to_u64()].anchor(mut app, .Bottom, away)
+    me.maps[(map - 1).to_u64()].show(mut app, grid, at)
+}
+
+/// The answer to a click with the glass comes again each half second, because the town goes on.
+fn Balsa.ask(mut me: Balsa, mut app: bloodbit.App) {
+    me.answer -= app.seconds
+    if me.asked is .Some(at) {
+        me.marks.ring(at, 4.0, .{ colour: RED, width: 4.0 })
+        if me.answer <= 0.0 {
+            me.answer = 0.5
+            let words = me.town.look({ (town: Town) -> str => town.why_at(at.x, at.z) }) ?? ""
+            let lines = words.split("\n")
+            me.name = if lines.len() > 1 { lines[0].clone() } else { "Land" }
+            me.words = if lines.len() > 1 { std.text.join([lines[i].clone() for i in 1..lines.len()], "\n") } else { words }
+        }
+        me.desk.show_about(mut app, me.name, me.words)
+    } else { me.desk.show_about(mut app, "", "") }
+}
+
+fn Balsa.show(mut me: Balsa, mut app: bloodbit.App) {
+    let desk = me.desk
+    me.town.see { _, new, _ => desk.turn(mut app, new) }
+    me.desk = move desk
+    if !me.desk.open { return }
+    me.desk.charted -= app.seconds
+    if me.desk.charted > 0.0 { return }
+    me.desk.charted = 1.0
+    let past = me.town.look({ (town: Town) -> Past => town.past.clone() }) ?? return
+    me.desk.draw_past(mut app, past)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Balsa>() } }

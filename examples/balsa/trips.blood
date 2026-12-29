@@ -1,0 +1,218 @@
+/// The people of the town, where they go, and the lorries with wares: by car along the roads, on foot when it is near.
+namespace balsa
+
+/// Cars with a tag from here on carry a load of `goods`.
+const LORRY: u32 = 1073741824
+const LORRIES: u32 = 160
+/// On foot people go at most so many metres, and so many of them are seen at once.
+const NEAR: f32 = 170.0
+const PACE: f32 = 2.6
+const WALKERS: u64 = 900
+
+/// Somebody on foot along the ways of a route. `row` has the places from door to door.
+@derive(std.Show) struct Walk { who: u32, row: Vec<geo.Vec3>, leg: u32 = 0, gone: f32 = 0.0 }
+
+const DAYS: [str; 5] = ["early", "usual", "usual", "later", "late"]
+
+/// A family comes into a home.
+fn Town.move_in(mut me: Town, house: u32) {
+    let i = house.to_u64()
+    let room = me.kind(house).people - me.houses[i].people.len().to_u32()
+    let ages: [Age; 4] = [.Grown, if me.chance.single() < 0.25 { .Old } else { .Grown }, .Child, .Child]
+    let some = std.num.min(1 + me.chance.below(4).to_u32(), std.num.min(room, 4))
+    let families = if room > 30 { 3u32 } else { 1u32 }
+    for _ in 0..families { for k in 0..some {
+        if me.houses[i].people.len().to_u32() >= me.kind(house).people { return }
+        me.add_person(Person { home: house, age: ages[k.to_u64()] })
+    } }
+}
+
+fn Town.add_person(mut me: Town, person: Person) {
+    let who = me.spare.pop() ?? me.people.len().to_u32()
+    if who.to_u64() == me.people.len() { me.people.push(person); let _ = me.folk.add("people", "free", [("home", me.door(person.home))]) } else { me.people[who.to_u64()] = person }
+    me.houses[person.home.to_u64()].people.push(who)
+    me.count.free_homes = std.u32.saturating_sub(me.count.free_homes, 1)
+    if person.age == .Grown { me.count.idle += 1; me.wants[0] -= 2.0 }
+    me.tell_folk(who)
+}
+
+fn Town.door(me: Town, house: u32) -> geo.Vec3 { if !me.has(house) { return geo.Vec3.ZERO }; let one = me.houses[house.to_u64()]; one.bed().front(0.5).with_y(one.house.at.y) }
+
+/// Gives `folk` the places and the day of a person anew.
+fn Town.tell_folk(mut me: Town, who: u32) {
+    let one = me.people[who.to_u64()]
+    let places = [("home", me.door(one.home)), ("work", me.door(if one.job == NONE { one.home } else { one.job })), ("shop", me.door(if one.shop == NONE { one.home } else { one.shop }))]
+    let day = match one.age {
+        .Child => if one.job == NONE { "free_later" } else if who % 2 == 0 { "child" } else { "child_later" }
+        .Old => if who % 2 == 0 { "free" } else { "free_later" }
+        .Grown => if one.job == NONE { "free" } else if who % 23 == 0 { "night" } else { DAYS[(who % 5).to_u64()].clone() }
+    }
+    me.folk.replace(who, "people", day, places)
+}
+
+fn Town.remove_person(mut me: Town, who: u32) {
+    let one = me.people[who.to_u64()]
+    if one.gone { return }
+    if one.job != NONE { me.houses[one.job.to_u64()].people.retain({ (other: u32) -> bool => other != who }) }
+    if one.home != NONE { me.houses[one.home.to_u64()].people.retain({ (other: u32) -> bool => other != who }) }
+    me.stop_trip(who)
+    me.people[who.to_u64()] = Person { gone: true }
+    me.folk.hold(who, geo.Vec3.ZERO)
+    me.spare.push(who)
+}
+
+/// Everybody leaves a building: who lived there leaves the town, and who worked there looks for other work.
+fn Town.clear_out(mut me: Town, house: u32) {
+    let people = std.mem.take(mut me.houses[house.to_u64()].people)
+    let lives = me.kind(house).people > 0
+    for who in people {
+        if lives { me.people[who.to_u64()].home = NONE; me.remove_person(who); continue }
+        me.people[who.to_u64()].job = NONE
+        me.tell_folk(who)
+    }
+}
+
+/// The nearest of some buildings from a list, for somebody at a place.
+fn Town.pick(mut me: Town, list: u64, at: geo.Vec3) -> u32 {
+    let best = (NONE, std.f32.INFINITY)
+    for _ in 0..5u32 {
+        let from_ = if list == 0 { me.offices } else if list == 1 { me.schools } else { me.shops }
+        if from_.len() == 0 { return NONE }
+        let house = from_[me.chance.below(from_.len().to_i32()).to_u64()]
+        if !me.has(house) || me.houses[house.to_u64()].house.state != .Open { continue }
+        let law = me.laws.building.all[me.houses[house.to_u64()].kind.to_u64()]
+        if list < 2 && me.houses[house.to_u64()].people.len().to_u32() >= (if list == 1 { law.places + law.jobs } else { law.jobs }) { continue }
+        let far = me.houses[house.to_u64()].house.at.distance_to(at)
+        if far < best.1 { best = (house, far) }
+    }
+    best.0
+}
+
+/// One look at a person: finds work, a school and a shop, and sets out when the day says so.
+fn Town.follow(mut me: Town, who: u32) {
+    let one = me.people[who.to_u64()]
+    if one.gone || one.home == NONE { return }
+    let home = me.houses[one.home.to_u64()].house.at
+    if one.job == NONE && one.age != .Old {
+        let job = me.pick(if one.age == .Child { 1 } else { 0 }, home)
+        if job != NONE {
+            me.houses[job.to_u64()].people.push(who)
+            me.people[who.to_u64()].job = job
+            me.people[who.to_u64()].shop = me.pick(2, home)
+            if one.age == .Grown { me.count.idle = std.u32.saturating_sub(me.count.idle, 1); me.count.free_jobs = std.u32.saturating_sub(me.count.free_jobs, 1) }
+            me.tell_folk(who)
+        } else if one.age == .Grown && me.count.idle.to_f32() > BRAVE * 1.5 && me.chance.single() < 0.02 { me.leave_town(who); return }
+    }
+    if one.car != 0 { return }
+    if one.shop == NONE || !me.has(one.shop) { let shop = me.pick(2, home); if shop != one.shop { me.people[who.to_u64()].shop = shop; me.tell_folk(who) } }
+    let (deed, _) = me.folk.does(who)
+    let there: u8 = match deed { "work" | "learn" => 1, "shop" => 2, _ => 0 }
+    if there == one.there { return }
+    me.people[who.to_u64()].there = there
+    me.set_out(who, me.place_of(one, one.there), me.place_of(one, there))
+}
+fn Town.place_of(me: Town, one: Person, there: u8) -> u32 { match there { 1 => one.job, 2 => one.shop, _ => one.home } }
+
+/// A family that finds no work leaves together.
+fn Town.leave_town(mut me: Town, who: u32) { me.remove_person(who) }
+
+fn Town.set_out(mut me: Town, who: u32, from_: u32, to: u32) {
+    if from_ == to || !me.has(from_) || !me.has(to) { return }
+    let (a, b) = (me.houses[from_.to_u64()].door, me.houses[to.to_u64()].door)
+    if a.way == roads.NONE || b.way == roads.NONE { return }
+    if a.at.distance_to(b.at) < NEAR * 0.8 {
+        if me.walks.len() >= WALKERS { return }
+        let row: Vec<geo.Vec3> = [me.door(from_)]
+        for at in me.net.path(a, b, NEAR) { row.push(at) }
+        if row.len() < 2 { return }
+        row.push(me.door(to))
+        me.walks.push(Walk { who, row })
+        me.people[who.to_u64()].car = NONE
+    } else {
+        if me.traffic.cars.len() >= me.laws.start.most_cars.to_u64() { return }
+        me.people[who.to_u64()].car = me.traffic.send(me.net, a, b, 4.4, who) ?? return
+    }
+    me.folk.hold(who, me.door(from_))
+}
+
+fn Town.stop_trip(mut me: Town, who: u32) {
+    let car = me.people[who.to_u64()].car
+    if car == 0 { return }
+    me.people[who.to_u64()].car = 0
+    if car == NONE { me.walks.retain({ (one: Walk) -> bool => one.who != who }) } else { let _ = me.traffic.take(me.net, car) }
+}
+
+/// Somebody is where they wanted to go.
+fn Town.is_there(mut me: Town, who: u32) {
+    let one = me.people[who.to_u64()]
+    if one.gone { return }
+    me.people[who.to_u64()].car = 0
+    let house = me.place_of(one, one.there)
+    me.folk.hold(who, me.door(if me.has(house) { house } else { one.home }))
+    me.folk.let_go(who)
+}
+
+/// Cars and people on foot that came to their goal.
+fn Town.arrive(mut me: Town) {
+    for car in me.traffic.take_arrived() { if car.tag < LORRY { if me.people[car.tag.to_u64()].car == car.number { me.is_there(car.tag) } } else { me.unload(car) } }
+    let there: Vec<u32> = []
+    for one in mut me.walks {
+        one.gone += PACE * EACH
+        while one.leg.to_u64() + 1 < one.row.len() {
+            let long = one.row[one.leg.to_u64()].distance_to(one.row[one.leg.to_u64() + 1])
+            if one.gone < long { break }
+            one.gone -= long
+            one.leg += 1
+        }
+        if one.leg.to_u64() + 1 >= one.row.len() { there.push(one.who) }
+    }
+    if there.len() == 0 { return }
+    me.walks.retain({ (one: Walk) -> bool => one.leg.to_u64() + 1 < one.row.len() })
+    for who in there { me.is_there(who) }
+}
+
+fn Town.walk_at(me: Town, one: Walk) -> Seen {
+    let leg = one.leg.to_u64()
+    let (a, b) = (one.row[leg], one.row[leg + 1])
+    let way = b.sub(a)
+    // On the right edge of the road.
+    let long = std.f32.max(way.length(), 0.01)
+    let aside = if leg == 0 || leg + 2 == one.row.len() { 0.0 } else { 4.4 }
+    Seen { number: one.who, tag: one.who, at: a.lerp(b, one.gone / long).add(geo.vec3(-way.z, 0.0, way.x).scale(aside / long)), ahead: way.scale(1.0 / long) }
+}
+
+/// After the ways changed: who lost the car goes on by the clock.
+fn Town.keep_trips(mut me: Town) {
+    let cars: std.Map<u32, bool> = std.Map.new()
+    for car in me.traffic.cars { let _ = cars.insert(car.number, true) }
+    for i in 0..me.people.len() {
+        let car = me.people[i].car
+        if car == 0 || car == NONE || cars.contains(car) { continue }
+        me.is_there(i.to_u32())
+    }
+    let on_way = [car.tag - LORRY for car in me.traffic.cars if car.tag >= LORRY]
+    let lost = [load.number for load in me.goods.loads if load.stage != .Waits && !on_way.contains(load.number)]
+    for load in lost { me.goods.leave(load) }
+    for walk in std.mem.take(mut me.walks) { me.is_there(walk.who) }
+}
+
+/// Lorries wait at the workshops: one takes the next load that somebody wants.
+fn Town.send_lorry(mut me: Town) {
+    if me.goods.sites.len() == 0 || me.goods.loads.len().to_u32() > LORRIES * 2 { return }
+    let at = me.goods.sites[(me.steps % me.goods.sites.len())].at
+    let load = me.goods.take(0, at, 12) ?? return
+    let (from_, to) = (me.sites[load.from_.to_u64()], me.sites[load.to.to_u64()])
+    if from_ != NONE && to != NONE { if me.traffic.send(me.net, me.houses[from_.to_u64()].door, me.houses[to.to_u64()].door, 7.6, LORRY + load.number) is .Some(_) { let _ = me.goods.pick(load.number); return } }
+    me.goods.leave(load.number)
+}
+
+fn Town.unload(mut me: Town, car: roads.Car) {
+    let number = car.tag - LORRY
+    let load = me.goods.load(number) ?? return
+    let to = if load.to == goods.NONE { NONE } else { me.sites[load.to.to_u64()] }
+    if to == NONE { me.goods.leave(number); return }
+    let door = me.houses[to.to_u64()].door
+    if door.way == car.goal.way && std.f32.abs(door.along - car.goal.along) < 1.0 { let _ = me.goods.bring(number); return }
+    // The shop is gone, and the wares go to another one.
+    if me.traffic.send(me.net, car.goal, door, 7.6, car.tag) is .None { me.goods.leave(number) }
+}

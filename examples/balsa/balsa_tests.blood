@@ -1,0 +1,206 @@
+/// The rules of the town without a picture.
+namespace balsa
+
+fn laws() -> Laws needs { std.sys.Host } {
+    let paper = papers.read_paper("balsa.toml", std.sys.Fs.read(FILE) catch { _ => Vec.filled(0, 0u8) })
+    let laws = bloodbit.Content.read<Laws>(mut paper, 0)
+    assert std.text.join(paper.faults, "; ") == "" && std.text.join(laws.faults(), "; ") == ""
+    laws
+}
+
+fn Town.number(me: Town, kind: str) -> u32 { let sum: u32 = 0; for one in me.houses { if !one.gone && one.kind == me.kind_named(kind) { sum += 1 } }; sum }
+fn Town.run(mut me: Town, steps: u32) { for _ in 0..steps { me.live() } }
+
+/// Two streets with power and water, much land for homes, and so many metres of a street for work.
+fn first_town(works: f32) -> Town needs { std.sys.Host } {
+    let town = Town.new(laws())
+    let why = town.tell_all([
+        "way street -420 60 420 60", "way street -420 -50 -30 -50", "way street -420 60 -420 -50", "way street -225 60 -225 160", "way street -420 160 -30 160", "way street -30 60 -30 -50", "way street 40 60 40 300"
+        "way cable -420 62 420 62", "way pipe -420 58 420 58", "way pipe 40 58 40 300", "way cable 40 62 40 300", "way cable -225 62 -225 -48", "way cable -420 -48 -30 -48", "way pipe -225 58 -225 -52", "way pipe -420 -52 -30 -52"
+        "way cable -222 62 -222 162", "way cable -420 162 -30 162", "way pipe -228 58 -228 158", "way pipe -420 158 -30 158", "build furnace 400 30", "build pump 52 290", "zone homes 36 -410 60 0 60", "zone homes 36 -410 -50 -30 -50", "zone homes 36 -410 160 -30 160", "zone works 30 ${300.0 - works} 60 300 60"
+    ])
+    if why != "" { std.sys.Stdio.eprintln(why) }
+    assert why == ""
+    town
+}
+
+test "names in the order of the file" {
+    provide { std.sys.Host } { let one = laws(); assert one.building.names == BUILT.to_vec() && one.ways.kind.names == ["street", "avenue", "pipe", "cable"] }
+}
+
+test "a town grows from nothing to a hundred houses, and stops when work is missing" {
+    provide { std.sys.Host } {
+        let town = first_town(130.0)
+        assert town.count.houses == 0
+        town.run(4000)
+        let first = town.count.houses
+        assert first >= 100 && town.count.empty < 5
+        let homes = town.count.houses - town.number("workshop")
+        assert town.count.free_jobs < 24 && town.budget.sum() > 3000.0
+        // There is land for more homes, and nobody wants them.
+        let free = [lot for lot in town.lots if town.lot_why(lot, 0) == .Good]
+        assert free.len() > 5 && town.why_at(free[0].at.x, free[0].at.z).starts_with("nobody wants a new home:")
+        town.run(3000)
+        assert town.count.houses < first + 24
+        assert town.tell_all(["zone works 30 -20 60 100 60"]) == ""
+        town.run(3000)
+        assert town.count.houses > first + 24 && town.count.people > 0
+        assert town.number("cottage") > homes + 4
+    }
+}
+
+test "the same orders give the same town" {
+    provide { std.sys.Host } {
+        let (one, two) = (first_town(100.0), first_town(100.0))
+        one.run(2500)
+        two.run(2500)
+        assert one.summary() == two.summary() && std.text.join(one.reasons(), "") == std.text.join(two.reasons(), "")
+        assert [person.home for person in one.people] == [person.home for person in two.people]
+    }
+}
+
+test "the towns of the file: each order works, and the grown one grows" {
+    provide { std.sys.Host } {
+        let town = Town.new(laws())
+        assert town.tell_all(town.laws.town.all[0].orders.clone()) == ""
+        assert town.tell_all(town.laws.town.all[1].orders.clone()) == ""
+        town.run(2600)
+        assert town.count.houses > 120 && town.count.people > 700 && town.traffic.cars.len() > 40 && town.at_home()
+    }
+}
+
+/// A town of two streets after some hours.
+fn lived_in() -> Town needs { std.sys.Host } {
+    let town = first_town(130.0)
+    town.run(2500)
+    town
+}
+fn Town.with_why(me: Town, why: Why) -> u32 { let sum: u32 = 0; for one in me.houses { if !one.gone && one.why == why { sum += 1 } }; sum }
+
+test "without a cable the homes behind it stand empty and say why, and with it people come back" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        let people = town.count.people
+        let cut = town.net.near(geo.vec3(30.0, town.earth(30.0, 62.0), 62.0), 1.5, "power") ?? { assert false; return }
+        let back = orders.World.obey<Town>(mut town, .Clear { way: cut.0 })
+        town.run(1100)
+        assert town.with_why(.NoPower) > 20 && town.count.empty > 20 && town.count.people < people / 2
+        let dark = [i.to_u32() for i in 0..town.houses.len() if !town.houses[i].gone && town.houses[i].why == .NoPower]
+        assert town.long(dark[0]).contains("its cable brings not enough power")
+        let _ = orders.World.obey<Town>(mut town, back)
+        town.run(1500)
+        assert town.with_why(.NoPower) == 0 && town.count.people > people / 2 && town.at_home()
+    }
+}
+
+test "a service helps along the roads, and a street makes the way shorter" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        let school = town.kind_named("school")
+        town.laws.building.all[school.to_u64()].reach = 260.0
+        assert town.tell_all(["gift 50000", "build school -110 60"]) == ""
+        town.run(200)
+        let near = [i.to_u32() for i in 0..town.houses.len() if !town.houses[i].gone && town.helps(school, town.houses[i].helped)]
+        assert near.len() > 10 && near.len() < town.count.houses.to_u64()
+        for house in near { assert town.reaches[index(["fire", "police", "school"], "school").to_u64()].1.at(town.net, town.houses[house.to_u64()].door) <= 260.0 }
+        // A house on the other street, just over there, is far away by road.
+        let far = town.how_far(school, town.houses[near[0].to_u64()])
+        assert far.contains("m away on the road")
+        let before = near.len()
+        assert town.tell_all(["way street -200 60 -200 -50"]) == ""
+        town.run(100)
+        assert [i for i in 0..town.houses.len() if !town.houses[i].gone && town.helps(school, town.houses[i].helped)].len() > before
+    }
+}
+
+test "a park makes the land worth more, and smoke makes it worth less" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        let (home, works) = (geo.vec3(-300.0, 0.0, 78.0), geo.vec3(330.0, 0.0, 78.0))
+        let before = town.value.at(home.x, home.z)
+        assert town.dirt.at(works.x, works.z) > town.dirt.at(home.x, home.z) + 5.0
+        assert town.value.at(works.x, works.z) < before
+        assert town.tell_all(["build park -300 60"]) == ""
+        town.run(100)
+        assert town.value.at(home.x, home.z) > before + 10.0
+        assert town.answer(["worth", "place", "-300", "78"]) is .Some(_)
+    }
+}
+
+test "taxes and loans: a high tax drives people away, a loan costs interest" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        let (people, income) = (town.count.people, town.budget.sum())
+        assert town.tell_all(["borrow 50000"]) == ""
+        town.run(100)
+        assert town.loans == 50000.0 && town.budget.interest > 900.0
+        assert town.tell_all(["borrow 100000"]).contains("the bank lends no more")
+        assert town.tell_all(["borrow -50000", "tax homes 13"]) == ""
+        town.run(100)
+        assert town.loans == 0.0 && town.budget.sum() > income
+        assert town.tell_all(["tax homes 29"]) == ""
+        town.run(1200)
+        assert town.with_why(.Dear) > 20 && town.count.people < people
+        assert town.tell_all(["tax homes 31"]).contains("from 0 to 30")
+    }
+}
+
+test "shops get their wares by road from the workshops, and people go there" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        assert town.tell_all(["zone shops 30 -20 60 40 60"]) == ""
+        let (loads, sold) = (0u64, false)
+        for _ in 0..120u32 {
+            town.run(50)
+            loads = std.num.max(loads, town.goods.loads.len())
+            for one in town.houses { if !one.gone && one.house.state == .Open && one.why != .NoWares && one.why != .NoWorkers && one.kind == town.kind_named("shop") && one.people.len() > 0 { sold = true } }
+        }
+        assert loads > 0 && sold
+    }
+}
+
+test "every order can be undone to the last house" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        for words in ["way street 330 60 330 160", "way avenue -200 -120 -200 160", "zone shops 40 -300 60 -200 60", "raise 5 30 -100 260", "build park -300 60", "raze 9", "clear 3", "tax shops 4", "borrow 5000", "level 40 -100 300"] {
+            let before = town.told()
+            let order = read_order([word.clone() for word in words.split(" ")]) ?? { assert false; return }
+            let offer = orders.World.ask<Town>(town, order)
+            assert offer.why == ""
+            let back = orders.World.obey<Town>(mut town, order)
+            assert town.told() != before
+            let _ = orders.World.obey<Town>(mut town, back)
+            assert town.told() == before
+            town.run(20)
+        }
+    }
+}
+
+/// What an order can change, as text.
+fn Town.told(me: Town) -> str {
+    let houses = ["${one.house.at} ${one.kind}" for one in me.houses if !one.gone]
+    houses.sort()
+    let sum = 0.0f64
+    for i in 0..40u32 { for k in 0..40u32 { sum += me.ground(i.to_f32() * 30.0 - 600.0, k.to_f32() * 30.0 - 600.0).to_f64() } }
+    let land: u64 = 0
+    for zone in me.zones { land = land * 31 % 1000003 + zone.to_u64() }
+    "${houses.len()} ${std.text.join(houses, ";")} $land ${(sum * 1000.0).to_i64()} ${me.net.all().len()} ${me.taxes[1]} ${me.loans} ${std.f64.round(me.money * 100.0)}"
+}
+
+test "what cannot be, with its reason" {
+    provide { std.sys.Host } {
+        let town = lived_in()
+        for (words, why) in [
+            ("build park 300 -400", "it needs a road beside it"), ("build pump -300 60", "it needs the sea"), ("way street -100 60 -100 64", "short"), ("build park 1000 0", "road"), ("raise 9 40 0 60", "a road is here")
+            ("zone homes 20 -300 60", "it is so already"), ("way street 0 100 900 100", "the end of the land"), ("raise 90 30 0 250", "cannot go so far"), ("raise 24 14 -100 250", "steep"), ("raze 9999", "nothing stands here"), ("borrow -10", "nothing to get back")
+        ] {
+            let told = town.tell_all([words.clone()])
+            if !told.contains(why) { std.sys.Stdio.eprintln("$words: $told") }
+            assert told.contains(why)
+        }
+        town.money = 100.0
+        assert town.tell_all(["build clinic -300 60"]).contains("it costs")
+        assert town.answer(["why", "-300", "300"]) == .Some("nothing grows here, because the land has no zone")
+        assert town.answer(["houses"]) is .Some(_) && town.answer(["nonsense"]) is .None
+    }
+}

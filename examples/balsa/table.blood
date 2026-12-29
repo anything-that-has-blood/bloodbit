@@ -1,0 +1,275 @@
+/// The town in the picture: a model of layered card on a cutting mat, with buildings of white card, toy cars and people as pegs.
+namespace balsa
+
+const FLOOR_Y: f32 = -26.0
+const LANDS: [u32; 4] = [0xa98c6c, 0xbfa684, 0xcfbb9c, 0xe2d7c0]
+const SEA: u32 = 0x4c9daa
+const PAINTS: [u32; 8] = [0xc9493b, 0x3f64a8, 0xe0ab45, 0xf1ebdf, 0x5fa3b4, 0x4a4a4c, 0x7b9670, 0xe07a3f]
+const PEGS: [u32; 5] = [0xe3c79f, 0xc98a6a, 0x8f6c44, 0xd9b23f, 0x7f9db8]
+const SUN: geo.Vec3 = geo.Vec3 { x: -0.62, y: 0.56, z: 0.42 }
+
+/// All buildings as `quarters` wants them. `prints` are numbers for how they look.
+struct Model { houses: Vec<House> = [], prints: Vec<u64> = [] }
+
+impl quarters.Plots for Model {
+    fn lots(me: Model) -> Vec<quarters.Lot> {
+        [{ let one = me.houses[i]; quarters.Lot { at: one.at.place(), turn: one.turn, low: geo.vec3(-one.wide * 0.5, -one.sinks, -one.deep * 0.5), high: geo.vec3(one.wide * 0.5, one.tall(), one.deep * 0.5), print: me.prints[i] } } for i in 0..me.houses.len()]
+    }
+    fn some(me: Model, numbers: [u32]) -> Model { Model { houses: [me.houses[number.to_u64()] for number in numbers], prints: [me.prints[number.to_u64()] for number in numbers] } }
+    fn shape(me: Model, number: u32) -> stage.Mesh { model(me.houses[number.to_u64()]) }
+    fn simple(me: Model, number: u32, step: u32, shape: stage.Mesh) -> quarters.Simple {
+        let (pictured, plain) = far_model(me.houses[number.to_u64()])
+        quarters.Simple { pictured, plain: if step == 1 { move plain } else { stage.Mesh {} } }
+    }
+}
+
+struct Table {
+    hills: land.Land
+    space: bump.Space = bump.Space {}
+    net: roads.Net = roads.Net {}
+    edits: land.Edits
+    zones: Vec<u8> = []
+    first: land.Field
+    sight: roads.Sight = roads.Sight {}
+    /// The ways whose ground has its shape, with the middle and the reach of each.
+    shaped: Vec<Option<(geo.Vec3, f32)>> = []
+    homes: quarters.Quarters<Model>
+    /// The buildings by their number in the town, and what stands at which place of `homes`.
+    houses: Vec<Option<House>> = [], prints: Vec<u64> = []
+    slab: bloodbit.Geometry
+    sun: bloodbit.Node
+    far: f32 = 0.0
+    car: bloodbit.Stamp, van: bloodbit.Stamp, peg: bloodbit.Stamp
+    cars: Vec<Seen> = [], walkers: Vec<Seen> = []
+    sheet: bloodbit.Sheet = .{}
+    built: u64 = 0, zoned: u64 = 0, dug: u64 = 0
+    until: f32 = 0.0
+    /// Where the land got another shape in this turn.
+    formed: Vec<(geo.Vec3, f32)> = []
+}
+
+/// A part of the town that the picture asks for because it changed.
+struct News { net: Option<roads.Net> = .None, houses: Option<Vec<Option<House>>> = .None, zones: Option<Vec<u8>> = .None, edits: Option<land.Edits> = .None, digs: Vec<(geo.Vec3, f32)> = [], built: u64 = 0, zoned: u64 = 0, dug: u64 = 0 }
+
+/// A colour as light, for the text of a shader.
+fn light(colour: u32) -> str { let one = geo.hex(colour).to_linear(); "vec3(${one.r}, ${one.g}, ${one.b})" }
+
+/// Layers of card, two metres each: each layer has a cut edge, and lays a shadow on the one below.
+fn card_look(laws: Laws) -> str {
+    let zones = [light(one.colour) for one in laws.zone.all]
+    "
+float spot_height(vec2 at) {
+    vec2 q = clamp(at / size.z + size.xy * 0.5, vec2(0.0), size.xy - 1.0);
+    vec2 a = floor(q), f = q - a;
+    return mix(mix(height_at(a), height_at(a + vec2(1.0, 0.0)), f.x), mix(height_at(a + vec2(0.0, 1.0)), height_at(a + vec2(1.0, 1.0)), f.x), f.y);
+}
+void ground(vec3 spot, float far, vec4 much, inout vec3 colour, inout vec3 normal, inout float rough) {
+    float y = spot_height(spot.xz) * 0.5;
+    vec2 lean = vec2(spot_height(spot.xz + vec2(2.5, 0.0)) - spot_height(spot.xz - vec2(2.5, 0.0)), spot_height(spot.xz + vec2(0.0, 2.5)) - spot_height(spot.xz - vec2(0.0, 2.5))) * 0.1;
+    float steep = max(length(lean), 0.003);
+    float layer = floor(y);
+    float up = (layer + 1.0 - y) / steep;
+    float down = (y - layer) / steep;
+    float pixel = far * 0.0006;
+    float t = clamp(layer / 20.0, 0.0, 1.0);
+    vec3 card = mix(mix(${light(LANDS[0])}, ${light(LANDS[1])}, smoothstep(-0.05, 0.12, t)), mix(${light(LANDS[2])}, ${light(LANDS[3])}, smoothstep(0.45, 1.0, t)), smoothstep(0.1, 0.5, t));
+    card *= 0.94 + 0.10 * fract(layer * 0.618);
+    if (layer < 0.0) card = mix(card, ${light(0x2f5f68)}, clamp(-layer / 8.0 + 0.15, 0.0, 0.9));
+    vec3 paper = (${zones[0]} * much.g + ${zones[1]} * much.b + ${zones[2]} * much.a) / max(much.g + much.b + much.a, 0.001);
+    float zoned = much.g + much.b + much.a;
+    float inside = smoothstep(0.42, 0.5, zoned);
+    float rim = inside * (1.0 - smoothstep(0.62, 0.7, zoned));
+    card = mix(card, mix(paper, vec3(0.9), rim * 0.35), inside * 0.55);
+    float away = dot(lean / steep, normalize(vec2(${SUN.x}, ${SUN.z})));
+    float shade = (1.0 - smoothstep(0.0, 1.5 + 1.8 * max(away, 0.0) + pixel, up)) * (0.24 + 0.3 * max(away, 0.0));
+    float edge = 1.0 - smoothstep(0.35, 0.55 + pixel, down);
+    float clear = 1.0 - smoothstep(0.7, 1.6, steep * pixel * 3.0);
+    card *= 1.0 - shade * clear;
+    card = mix(card, card * (away < 0.0 ? 1.3 : 0.62), edge * 0.8 * clear);
+    colour = card;
+    normal = normalize(mix(vec3(0.0, 1.0, 0.0), normal, 0.25));
+    rough = 0.95;
+}
+"
+}
+
+const SLAB: str = "shader_type spatial;
+varying float high;
+void vertex() { high = VERTEX.y; }
+void fragment() {
+    float layer = high * 0.5;
+    float line = smoothstep(0.0, 0.12, fract(layer)) * smoothstep(1.0, 0.9, fract(layer));
+    vec3 card = mix(vec3(0.30, 0.18, 0.09), vec3(0.50, 0.33, 0.18), 0.4 + 0.6 * fract(floor(layer) * 0.618));
+    ALBEDO = card * mix(0.45, 1.0, line);
+    ROUGHNESS = 0.95;
+}"
+
+const MAT: str = "shader_type spatial;
+varying vec2 at;
+void vertex() { at = VERTEX.xz; }
+float lines(float each, float wide) { vec2 d = abs(fract(at / each + 0.5) - 0.5) * each; vec2 w = fwidth(at) * 0.75 + wide; return 1.0 - smoothstep(0.6, 1.0, min(d.x / w.x, d.y / w.y)); }
+void fragment() {
+    vec3 mat = vec3(0.022, 0.052, 0.056);
+    ALBEDO = mat + vec3(0.05, 0.085, 0.085) * (lines(200.0, 0.8) + 0.35 * lines(40.0, 0.3));
+    ROUGHNESS = 0.7;
+}"
+
+/// The four sides of the land and of the sea, down to the mat.
+fn sides(ground: |f32, f32| -> f32, wet: bool) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let (count, half) = (256u32, HALF - 0.05)
+    for side in 0..4u32 { for i in 0..count {
+        let (a, b) = (side_place(side, i, count, half), side_place(side, i + 1, count, half))
+        let (left, right) = (ground(a.x, a.z), ground(b.x, b.z))
+        if wet { if left < 0.0 || right < 0.0 { mesh.quad(a, b, b.with_y(std.f32.min(right, 0.0)), a.with_y(std.f32.min(left, 0.0))) } } else { mesh.quad(a.with_y(left), b.with_y(right), b.with_y(FLOOR_Y), a.with_y(FLOOR_Y)) }
+    } }
+    if wet { mesh.quad(geo.vec3(-half, 0.0, -half), geo.vec3(half, 0.0, -half), geo.vec3(half, 0.0, half), geo.vec3(-half, 0.0, half)) }
+    mesh
+}
+fn side_place(side: u32, i: u32, count: u32, half: f32) -> geo.Vec3 {
+    let along = i.to_f32() / count.to_f32() * half * 2.0 - half
+    match side { 0 => geo.vec3(along, 0.0, half), 1 => geo.vec3(half, 0.0, -along), 2 => geo.vec3(-along, 0.0, -half), _ => geo.vec3(-half, 0.0, along) }
+}
+
+fn car_mesh(long: f32, high: f32) -> stage.Mesh {
+    let me = Card {}
+    me.block(geo.vec3(0.0, 0.35, 0.0), geo.vec3(2.0, high * 0.5, long), 0xffffff, 0xffffff)
+    me.block(geo.vec3(0.0, 0.35 + high * 0.5, 0.2), geo.vec3(1.7, high * 0.42, long * 0.55), 0xb9b9b9, 0xffffff)
+    for z in [-long * 0.3, long * 0.3] { me.block(geo.vec3(0.0, 0.0, z), geo.vec3(2.1, 0.8, 0.9), 0x2a2a2a, 0x2a2a2a) }
+    me.mesh
+}
+fn peg_mesh() -> stage.Mesh {
+    let me = Card {}
+    me.drum(geo.Vec3.ZERO, 0.42, 1.5, 0xffffff, 0xffffff, 0.7)
+    me.block(geo.vec3(0.0, 1.5, 0.0), geo.vec3(0.6, 0.6, 0.6), 0xf1dcc0, 0xf1dcc0)
+    me.mesh
+}
+
+fn new_table(mut app: bloodbit.App, town: Town) -> Table {
+    app.scene.camera(angle: 24.0, near: 20.0, far: 6000.0)
+    app.scene.background = 0x1f3335
+    app.scene.occlusion = .Some(.{ radius: 5.0, strength: 1.2 })
+    let sun = app.scene.sun(at: SUN.scale(100.0).place(), colour: 0xfff0d6, energy: 1.9, reach: 1500.0, wide: 0.02)
+    let hills = land.Land.new(mut app.scene, town.first.clone(), [land.Paint { colour: LANDS[1] }, land.Paint { colour: 0xffffff }, land.Paint { colour: 0xffffff }, land.Paint { colour: 0xffffff }])
+    hills.look(mut app.scene, card_look(town.laws))
+    let first = town.first.clone()
+    let slab = app.scene.geometry(sides({ x, z => first.height(x, z) }, false))
+    let _ = app.scene.mesh(slab, material: app.scene.shader(SLAB))
+    let sea = app.scene.geometry(sides({ x, z => first.height(x, z) }, true))
+    let _ = app.scene.mesh(sea, material: app.scene.material(colour: SEA, alpha: 0.78, roughness: 0.12))
+    let plate = stage.Mesh {}
+    plate.quad(geo.vec3(-5000.0, FLOOR_Y, -5000.0), geo.vec3(5000.0, FLOOR_Y, -5000.0), geo.vec3(5000.0, FLOOR_Y, 5000.0), geo.vec3(-5000.0, FLOOR_Y, 5000.0))
+    let _ = app.scene.mesh(app.scene.geometry(move plate), material: app.scene.shader(MAT))
+    let paint = bloodbit.Standard { roughness: 0.7 }
+    Table {
+        edits: town.edits.clone(), first: move first, slab, sun
+        homes: quarters.Quarters.new(mut app, Model {}, quarters.Form { near: 800.0, block: 64.0, sharp: 1.8, look: bloodbit.Standard { roughness: 0.92 } })
+        car: app.scene.stamp(car_mesh(4.4, 1.6), paint), van: app.scene.stamp(car_mesh(7.4, 3.2), paint), peg: app.scene.stamp(peg_mesh(), paint)
+        hills: move hills
+    }
+}
+
+/// What the picture does not have yet.
+fn Town.news(me: Town, net: u64, built: u64, zoned: u64, dug: u64) -> News {
+    let news = News { built: me.built, zoned: me.zoned, dug: me.dug }
+    if me.net.version != net { news.net = .Some(me.net.clone()) }
+    if me.built != built { news.houses = .Some([if one.gone { Option.None } else { .Some(one.house) } for one in me.houses]) }
+    if me.zoned != zoned { news.zones = .Some(me.zones.clone()) }
+    if me.dug != dug { news.edits = .Some(me.edits.clone()); for i in dug..me.dug { if i > 0 && i - 1 < me.digs.len() { news.digs.push(me.digs[i - 1]) } } }
+    news
+}
+
+fn Table.earth(me: Table, x: f32, z: f32) -> f32 { me.edits.height(x.to_f64(), z.to_f64(), { a, b => me.first.nearest(a, b) }) }
+
+/// Takes what changed in the town into the picture.
+fn Table.follow(mut me: Table, mut app: bloodbit.App, town: orders.Simulation<Town, Order, View>) {
+    let (built, zoned, dug, version) = (if app.time < me.until { std.u64.MAX } else { me.built }, me.zoned, me.dug, me.net.version)
+    me.formed = []
+    let news = town.look({ (town: Town) -> News => town.news(version, if built == std.u64.MAX { town.built } else { built }, zoned, dug) }) ?? return
+    let rooms: Vec<(geo.Vec3, f32)> = std.mem.take(mut news.digs)
+    if move news.edits is .Some(edits) { me.edits = move edits; me.dug = news.dug }
+    if move news.net is .Some(net) { me.net = move net; for room in me.moved_ways() { rooms.push(room) } }
+    if move news.zones is .Some(zones) { me.zones = move zones; me.zoned = news.zoned; me.tint(mut app) }
+    if rooms.len() > 0 { shape(mut me.hills, mut me.space, mut me.sight, mut app, me.net, me.edits, me.first, me.slab, rooms) }
+    me.formed = move rooms
+    if move news.houses is .Some(houses) { me.built = news.built; me.until = app.time + 0.5; me.stand(mut app, move houses) }
+}
+
+/// Forms the land again round some places, with the cuts of the roads in it.
+fn shape(mut hills: land.Land, mut space: bump.Space, mut sight: roads.Sight, mut app: bloodbit.App, net: roads.Net, edits: land.Edits, first: land.Field, slab: bloodbit.Geometry, rooms: [(geo.Vec3, f32)]) {
+    for (at, reach) in rooms { hills.form(mut app.scene, mut space, at.place(), reach, { spot => net.ground(spot.x, spot.z, edits.height(spot.x.to_f64(), spot.z.to_f64(), { a, b => first.nearest(a, b) })) }) }
+    sight.show(mut app.scene, net, { x, z => edits.height(x.to_f64(), z.to_f64(), { a, b => first.nearest(a, b) }) })
+    if rooms.any({ (room: (geo.Vec3, f32)) -> bool => !on_land(room.0, room.1 + 4.0) }) { let field = hills.field; app.scene.reshape(slab, sides({ x, z => field.height(x, z) }, false)) }
+}
+
+fn Table.stand(mut me: Table, mut app: bloodbit.App, move houses: Vec<Option<House>>) {
+    while me.prints.len() < houses.len() { me.prints.push(0); me.houses.push(.None) }
+    let there = Model {}
+    for i in 0..houses.len() {
+        let house = houses[i] ?? continue
+        if me.houses[i] != .Some(house) { me.prints[i] = std.hash.xxh64(std.bytes.of_str("${house.look} ${house.state} ${house.floors} ${house.seed} ${house.wide} ${house.deep} ${house.sinks}"), 0) }
+        there.houses.push(house)
+        there.prints.push(me.prints[i])
+    }
+    me.houses = move houses
+    me.homes.change(mut app, move there)
+}
+
+/// The places round the ways that came or went.
+fn Table.moved_ways(mut me: Table) -> Vec<(geo.Vec3, f32)> {
+    while me.shaped.len() < me.net.ways.len() { me.shaped.push(.None) }
+    let places: Vec<(geo.Vec3, f32)> = []
+    for i in 0..me.shaped.len() {
+        if me.net.has(i.to_u32()) == me.shaped[i].is_some() { continue }
+        if me.shaped[i] is .Some(place) { places.push(place); me.shaped[i] = .None; continue }
+        let way = me.net.ways[i]
+        let place = (way.at(way.length * 0.5).0, way.length * 0.5 + 18.0)
+        me.shaped[i] = .Some(place)
+        places.push(place)
+    }
+    places
+}
+
+/// The zones lie on the land as thin paper.
+fn Table.tint(mut me: Table, mut app: bloodbit.App) {
+    let zones = me.zones
+    me.hills.cover(mut app.scene, { spot => paint_of(zones, spot.x, spot.z) })
+}
+fn paint_of(zones: Vec<u8>, x: f32, z: f32) -> [f32; 4] {
+    match zones[zone_square(x, z) ?? return [1.0, 0.0, 0.0, 0.0]] { 1 => [0.0, 1.0, 0.0, 0.0], 2 => [0.0, 0.0, 1.0, 0.0], 3 => [0.0, 0.0, 0.0, 1.0], _ => [1.0, 0.0, 0.0, 0.0] }
+}
+
+/// Where something is between two steps, and how far it went since the last picture. All lists are in the order of the numbers.
+fn between(old: [Seen], new: [Seen], part: f32, mut last: Vec<Seen>, draw: |Seen, geo.Vec3| -> ()) {
+    let (k, j) = (0u64, 0u64)
+    let shown: Vec<Seen> = []
+    for one in new {
+        while k < old.len() && old[k].number < one.number { k += 1 }
+        let before = if k < old.len() && old[k].number == one.number && old[k].at.distance_to(one.at) < 12.0 { old[k] } else { one }
+        let now = Seen { at: before.at.lerp(one.at, part), ahead: before.ahead.lerp(one.ahead, part), ..one }
+        while j < last.len() && last[j].number < one.number { j += 1 }
+        draw(now, if j < last.len() && last[j].number == one.number { now.at.sub(last[j].at) } else { geo.Vec3.ZERO })
+        shown.push(now)
+    }
+    last = move shown
+}
+
+fn Table.draw(mut me: Table, mut app: bloodbit.App, town: orders.Simulation<Town, Order, View>, distance: f32) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let (car, van, peg) = (me.car, me.van, me.peg)
+    let (cars, walkers) = (std.mem.take(mut me.cars), std.mem.take(mut me.walkers))
+    let time = 0.0f64
+    // Small things grow a little when one looks from far away.
+    let size = geo.clamp(distance / 700.0, 1.0, 1.7)
+    town.see { old, new, part =>
+        time = new.time
+        between(old.cars, new.cars, part, mut cars, { one, went => sheet.put(if one.tag >= LORRY { van } else { car }, at: one.at.add(.{ y: 0.06 }).place(), turn: geo.Quat.looking(one.ahead, geo.Vec3.UP), colour: PAINTS[(one.number * 7 % 8).to_u64()], went: .Some(went)) })
+        between(old.walkers, new.walkers, part, mut walkers, { one, went => sheet.put(peg, at: one.at.add(.{ y: 0.1 }).place(), size: geo.vec3(size, size, size), colour: PEGS[(one.number % 5).to_u64()], went: .Some(went)) })
+    }
+    me.cars = move cars
+    me.walkers = move walkers
+    me.sight.lamps(mut app.scene, mut sheet, me.net, time)
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    if distance < me.far * 0.8 || distance > me.far * 1.25 { me.far = distance; app.scene.set_light(me.sun, .{ at: SUN.scale(100.0).place(), colour: 0xfff0d6, energy: 1.9, reach: distance * 2.0 + 300.0, wide: 0.02 }) }
+}

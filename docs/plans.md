@@ -59,6 +59,7 @@ soil.fill({ x, z => ... }); smoke.add(x, z, 50.0)
 let sight = spread.Sight.new(mut app, noise, .{ words: "Noise", unit: "dB", to: 100.0 }, ground)     // in `start`
 sight.show(mut app, view.noise, me.plan.at)                                 // in each turn: the colours, the legend, and the value at the pointer
 sight.hide(mut app)
+sight.anchor(mut app, .Bottom)                                              // the legend stands at another edge
 for room in hills.follow(...) { sight.follow(mut app, room, ground) }       // the land has another shape there, and the colours lie on it again
 ```
 

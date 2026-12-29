@@ -1,0 +1,322 @@
+/// How the town goes on by itself: what it wants, what grows, what the land is worth, water and power, and money.
+namespace balsa
+
+/// Everybody and everything is looked at once in so many steps.
+const ROUND: u64 = 20
+/// So many come to the town although there is no work for them yet, and so many may be without work before nobody comes any more.
+const BRAVE: f32 = 16.0
+/// After so many looks at something bad a building stands empty, and after so many it goes.
+const LEAVES: u32 = 25
+const FALLS: u32 = 90
+
+fn Town.live(mut me: Town) {
+    me.steps += 1
+    me.traffic.step(me.net, EACH)
+    me.goods.step(EACH)
+    me.folk.skip(me.folk.hours_in_second() * EACH.to_f64())
+    me.arrive()
+    let _ = me.dirt.step()
+    let (from_, to) = orders.part_of(me.steps, ROUND, me.people.len())
+    for who in from_..to { me.follow(who.to_u32()) }
+    let (first, last) = orders.part_of(me.steps, ROUND, me.houses.len())
+    for house in first..last { if !me.houses[house].gone { me.judge(house.to_u32()) } }
+    me.send_lorry()
+    match me.steps % 50 {
+        1 | 11 | 21 | 31 | 41 => { me.count_all(); me.grow() }
+        6 => me.flow()
+        16 => me.hum()
+        26 => me.map_value()
+        36 => me.pay(50)
+        46 => if me.fell { me.fell = false; let _ = me.survey() }
+        _ => ()
+    }
+}
+
+/// Finds the nearest cable and pipe for each square of the zones.
+fn Town.cover(mut me: Town) {
+    for which in 0..2u64 {
+        let name = ["power", "water"][which]
+        let (nodes, best): (Vec<u32>, Vec<f32>) = (Vec.filled(ZONES * ZONES, NONE), Vec.filled(ZONES * ZONES, TAPS * TAPS))
+        for way in me.net.all() {
+            if me.net.kind(way).net != name { continue }
+            let one = me.net.ways[way.to_u64()]
+            for i in 0..one.line.len() {
+                if i % 2 == 1 && i + 1 < one.line.len() { continue }
+                let (at, node) = (one.line[i], if i * 2 < one.line.len() { one.span.from_ } else { one.span.to })
+                let steps = (TAPS / ZONED).to_i32() + 1
+                for dz in -steps..steps + 1 { for dx in -steps..steps + 1 {
+                    let square = zone_square(at.x + dx.to_f32() * ZONED, at.z + dz.to_f32() * ZONED) ?? continue
+                    let middle = square_middle(square)
+                    let far = (middle.x - at.x) * (middle.x - at.x) + (middle.y - at.z) * (middle.y - at.z)
+                    if far < best[square] { best[square] = far; nodes[square] = node }
+                } }
+            }
+        }
+        me.covers[which] = move nodes
+    }
+}
+fn Town.tap(me: Town, which: u64, at: geo.Vec3) -> u32 { me.covers[which][zone_square(at.x, at.z) ?? return NONE] }
+
+/// What reaches each building: cables, pipes and services.
+fn Town.connect(mut me: Town) {
+    me.reaches = []
+    for kind in 0..me.laws.building.all.len() {
+        if me.laws.building.all[kind].reach > 0.0 { me.reaches.push((kind.to_u32(), me.net.reach([one.door for one in me.houses if one.kind.to_u64() == kind && one.works()]))) }
+    }
+    for i in 0..me.houses.len() { me.connect_one(i) }
+}
+fn Town.connect_one(mut me: Town, i: u64) {
+    if me.houses[i].gone { return }
+    let at = me.houses[i].house.at
+    me.houses[i].taps = [me.tap(0, at), me.tap(1, at)]
+    let helped: u32 = 0
+    for k in 0..me.reaches.len() { if me.reaches[k].1.at(me.net, me.houses[i].door) <= me.laws.building.all[me.reaches[k].0.to_u64()].reach { helped = helped | (1u32 << k.to_u32()) } }
+    me.houses[i].helped = helped
+}
+fn Building.works(me: Building) -> bool { !me.gone && me.house.state == .Open && me.power && me.water }
+/// Whether a kind of service reaches a building.
+fn Town.helps(me: Town, kind: u32, helped: u32) -> bool { for k in 0..me.reaches.len() { if me.reaches[k].0 == kind { return helped & (1u32 << k.to_u32()) != 0 } }; false }
+
+/// Lets power and water go through the cables and the pipes.
+fn Town.flow(mut me: Town) {
+    let before = [one.works() for one in me.houses]
+    for which in 0..2u64 {
+        let needs: Vec<f32> = Vec.filled(me.net.nodes.len(), 0.0)
+        let (gives, sum, all): (Vec<(u32, f32)>, f32, f32) = ([], 0.0, 0.0)
+        for i in 0..me.houses.len() {
+            let one = me.houses[i]
+            if one.gone { continue }
+            let law = me.laws.building.all[one.kind.to_u64()]
+            let (tap, much, more) = if which == 0 { (one.taps[0], law.power, law.gives_power) } else { (one.taps[1], law.water, law.gives_water) }
+            // Water works need power for their pumps.
+            if more > 0.0 && one.house.state == .Open && (which == 0 || one.power) { all += more; if tap != NONE { gives.push((tap, more)) } }
+            // An empty building takes next to nothing, but so it knows whether anything comes.
+            let takes = if one.house.state == .Empty { much * 0.01 } else { much }
+            sum += takes
+            if tap != NONE { needs[tap.to_u64()] += takes }
+        }
+        let takes = [(i.to_u32(), needs[i]) for i in 0..needs.len() if needs[i] > 0.0]
+        let got = me.net.flow(gives, takes).got
+        let full = Vec.filled(needs.len(), true)
+        for i in 0..takes.len() { full[takes[i].0.to_u64()] = got[i] > takes[i].1 * 0.995 }
+        for one in mut me.houses {
+            if one.gone { continue }
+            let law = me.laws.building.all[one.kind.to_u64()]
+            if which == 0 { one.power = law.power == 0.0 || one.taps[0] != NONE && full[one.taps[0].to_u64()] } else { one.water = law.water == 0.0 || one.taps[1] != NONE && full[one.taps[1].to_u64()] }
+        }
+        if which == 0 { me.count.power = [sum, all] } else { me.count.water = [sum, all] }
+    }
+    for i in 0..before.len() { if me.laws.building.all[me.houses[i].kind.to_u64()].reach > 0.0 && me.houses[i].works() != before[i] { me.connect(); return } }
+}
+
+/// The noise of the cars on each way.
+fn Town.hum(mut me: Town) {
+    let cars: Vec<f32> = Vec.filled(me.net.ways.len(), 0.0)
+    for car in me.traffic.cars { cars[roads.way_of(car.edge).to_u64()] += 1.0 }
+    for i in 0..cars.len() {
+        let name = 1000000000 + i
+        let old = if me.noise.source(name) is .Some(source) { source.strength } else { 0.0 }
+        let new = if !me.net.has(i.to_u32()) { 0.0 } else { old + (std.f32.min(cars[i] * 5.0, 36.0) - old) * 0.3 }
+        if new < 1.0 { if old > 0.0 { let _ = me.noise.take(name) }; continue }
+        if std.f32.abs(new - old) < 1.5 { continue }
+        let at = me.net.ways[i].at(me.net.ways[i].length * 0.5).0
+        me.noise.put(name, .{ x: at.x, z: at.z, strength: new, reach: 42.0 + me.net.ways[i].length * 0.5 })
+    }
+}
+
+/// What the land is worth from 0 to 100: parks and the sea add to it, noise and dirt take from it.
+fn Town.map_value(mut me: Town) {
+    let value = std.mem.replace(mut me.value, spread.Grid.new(1, 1, 1.0))
+    value.fill({ x, z =>
+        let sea = if me.earth(x, z) < 0.0 { 0.0 } else { geo.smooth_step(16.0, 2.0, me.earth(x, z)) * 6.0 }
+        geo.clamp(34.0 + sea + me.parks.at(x, z) - me.noise.at(x, z) * 0.45 - me.dirt.at(x, z) * 0.9, 0.0, 100.0)
+    })
+    me.value = move value
+}
+/// The services add to it for a building that they reach.
+fn Town.worth(me: Town, house: u32) -> f32 {
+    let one = me.houses[house.to_u64()]
+    std.f32.min(me.value.at(one.house.at.x, one.house.at.z) + one.helped.popcount().to_f32() * 5.0, 100.0)
+}
+
+fn Town.count_all(mut me: Town) {
+    let now = Count { power: me.count.power, water: me.count.water }
+    me.offices = []
+    me.schools = []
+    me.shops = []
+    for i in 0..me.houses.len() {
+        let one = me.houses[i]
+        if one.gone { continue }
+        let law = me.laws.building.all[one.kind.to_u64()]
+        let room = std.u32.saturating_sub(law.people + law.jobs, one.people.len().to_u32())
+        if law.zone != "" { now.houses += 1 }
+        if one.house.state == .Empty { now.empty += 1; continue }
+        if law.zone == "shops" { now.shop_jobs += law.jobs; if one.house.state == .Open { me.shops.push(i.to_u32()) } }
+        if law.people > 0 { now.free_homes += room; continue }
+        if one.house.state == .Site { now.coming_jobs += law.jobs; continue }
+        now.free_jobs += room
+        if law.jobs > 0 && room > 0 { me.offices.push(i.to_u32()) }
+        if law.places > 0 && law.look == .School { me.schools.push(i.to_u32()) }
+    }
+    for one in me.people {
+        if one.gone { continue }
+        now.people += 1
+        if one.age == .Child { now.children += 1 }
+        if one.age == .Grown { now.grown += 1; if one.job == NONE { now.idle += 1 } }
+    }
+    me.count = now
+    let (idle, free) = (now.idle.to_f32(), now.free_jobs.to_f32())
+    // Half of those who come work. Shops and work are wanted when somebody looks for work, or buys something.
+    me.wants[0] = (free + BRAVE - idle) * 2.0 - now.free_homes.to_f32()
+    me.wants[1] = std.f32.min(now.people.to_f32() * 0.1 - now.shop_jobs.to_f32(), idle + BRAVE * 1.5 - free)
+    me.wants[2] = idle + BRAVE * 0.5 - free - now.coming_jobs.to_f32()
+}
+
+/// Building sites come on free lots, the best ones first.
+fn Town.grow(mut me: Town) {
+    for zone in 0..3u64 {
+        let first = me.first_of(zone.to_u32())
+        if first == NONE { continue }
+        let law = me.laws.building.all[first.to_u64()].clone()
+        let count = std.num.min((me.wants[zone] / (law.people + law.jobs).to_f32()).to_u32(), 2 + me.count.houses / 100)
+        if me.wants[zone] >= 1.0 { count = std.num.max(count, 1) }
+        for _ in 0..count {
+            let best = (NONE, 0.0f32)
+            for i in 0..me.lots.len() {
+                if me.lot_why(me.lots[i], zone.to_u32()) != .Good { continue }
+                let score = 10.0 + me.value.at(me.lots[i].at.x, me.lots[i].at.z) * (if zone == 2 { 0.2 } else { 1.0 }) + me.chance.single() * 24.0
+                if score > best.1 { best = (i.to_u32(), score) }
+            }
+            if best.0 == NONE { break }
+            let lot = me.lots[best.0.to_u64()]
+            let house = House { at: lot.at, turn: lot.turn, look: law.look, floors: law.floors, seed: me.chance.below(1000000).to_u32(), wide: law.wide, deep: law.deep, sinks: lot.sinks }
+            let _ = me.stand(Building { kind: first, house })
+        }
+    }
+}
+/// The first kind of building of a zone.
+fn Town.first_of(me: Town, zone: u32) -> u32 { for i in 0..me.laws.building.all.len() { if index(me.laws.zone.names, me.laws.building.all[i].zone) == zone { return i.to_u32() } }; NONE }
+/// The kind into which one grows.
+fn Town.next_of(me: Town, kind: u32) -> u32 {
+    let zone = me.laws.building.all[kind.to_u64()].zone
+    for i in kind.to_u64() + 1..me.laws.building.all.len() { if zone != "" && me.laws.building.all[i].zone == zone { return i.to_u32() } }
+    NONE
+}
+
+fn Town.zone_at(me: Town, at: geo.Vec3) -> u32 { let zone = me.zones[zone_square(at.x, at.z) ?? return NONE]; if zone == 0 { NONE } else { zone.to_u32() - 1 } }
+fn Lot.bed(me: Lot) -> Bed { Bed { at: me.at, turn: me.turn, wide: LOT.0, deep: LOT.1 } }
+
+/// Why nothing of a zone grows on a lot.
+fn Town.lot_why(me: Town, lot: Lot, zone: u32) -> Why {
+    if me.zone_at(lot.at) != zone { return .Zoned }
+    if me.spots[spot_of(lot.at.z) * SPOTS + spot_of(lot.at.x)] != FREE || lot.bed().spots().any({ (spot: u64) -> bool => me.spots[spot] != FREE }) { return .NoRoad }
+    if me.tap(0, lot.at) == NONE || me.count.power[0] >= me.count.power[1] { return .NoPower }
+    if me.tap(1, lot.at) == NONE || me.count.water[0] >= me.count.water[1] { return .NoWater }
+    if zone == 0 && me.dirt.at(lot.at.x, lot.at.z) > 30.0 { return .Dirty }
+    .Good
+}
+
+/// One look at a building, once in two seconds: it is built, gets people, pays, grows, stands empty or falls.
+fn Town.judge(mut me: Town, house: u32) {
+    let i = house.to_u64()
+    let law = me.kind(house)
+    if me.houses[i].house.state == .Site {
+        me.houses[i].ready += 1.0 / (3.0 + law.floors.to_f32())
+        if me.houses[i].ready >= 1.0 { me.houses[i].ready = 1.0; me.open(house) }
+        return
+    }
+    me.houses[i].worth = me.worth(house)
+    if law.zone == "" { me.houses[i].why = me.trouble(house); return }
+    let why = me.trouble(house)
+    let bad = why != .Good
+    if !bad && me.houses[i].house.state == .Open && me.chance.real() < 0.00006 && !me.helps(me.kind_named("fire"), me.houses[i].helped) { me.burn(house); return }
+    me.houses[i].bad = if bad || me.houses[i].why == .Burnt && me.houses[i].bad > 0 { me.houses[i].bad + 1 } else { std.u32.saturating_sub(me.houses[i].bad, 3) }
+    if me.houses[i].why == .Burnt && me.houses[i].house.state == .Empty { why = .Burnt }
+    if me.houses[i].house.state == .Empty {
+        // Nobody works in an empty building, so it opens again when enough people look for work.
+        if why == .NoWorkers && me.count.idle * 2 >= law.jobs { why = .Good; me.houses[i].bad = std.u32.saturating_sub(me.houses[i].bad, 4) }
+        me.houses[i].why = why
+        if me.houses[i].bad == 0 { me.open(house) } else if me.houses[i].bad > FALLS { let _ = me.take_away([house]); me.fell = true }
+        return
+    }
+    if me.houses[i].bad >= LEAVES {
+        me.houses[i].why = why
+        me.clear_out(house)
+        me.houses[i].house.state = .Empty
+        me.built += 1
+        return
+    }
+    if !bad { why = me.rises(house, law) }
+    me.houses[i].why = why
+    if law.people > 0 && !bad && me.wants[0] > -me.count.free_homes.to_f32() && me.houses[i].people.len().to_u32() < law.people { me.move_in(house) }
+}
+
+/// A fire that nobody stops: the people leave, and it never opens again.
+fn Town.burn(mut me: Town, house: u32) {
+    let i = house.to_u64()
+    me.clear_out(house)
+    me.houses[i].house.state = .Empty
+    me.houses[i].why = .Burnt
+    me.houses[i].bad = LEAVES
+    me.built += 1
+}
+
+/// What is so bad that people leave.
+fn Town.trouble(me: Town, house: u32) -> Why {
+    let one = me.houses[house.to_u64()]
+    let law = me.laws.building.all[one.kind.to_u64()]
+    if one.door.way == roads.NONE { return .NoRoad }
+    if !one.power { return .NoPower }
+    if !one.water { return .NoWater }
+    if law.zone == "" { return if law.jobs > 0 && one.people.len() == 0 { .NoWorkers } else { .Good } }
+    let zone = me.zone_of(one.kind)
+    if me.zone_at(one.house.at) != zone { return .Zoned }
+    if law.people > 0 && me.dirt.at(one.house.at.x, one.house.at.z) > 42.0 { return .Dirty }
+    if me.taxes[zone.to_u64()] > 14 + (house * 7 % 9) { return .Dear }
+    if law.jobs > 0 && one.people.len().to_u32() * 4 < law.jobs { return .NoWorkers }
+    if one.site != NONE && law.zone == "shops" && me.goods.sites[one.site.to_u64()].makes == goods.NONE && me.goods.sites[one.site.to_u64()].has[0] == 0 { return .NoWares }
+    .Good
+}
+
+/// Whether a building that has all it needs grows, or what it lacks for that.
+fn Town.rises(mut me: Town, house: u32, law: Kind) -> Why {
+    let i = house.to_u64()
+    if me.houses[i].people.len().to_u32() * 4 < (law.people + law.jobs) * 3 { return if law.people > 0 { .NoPeople } else { .NoWorkers } }
+    let next = me.next_of(me.houses[i].kind)
+    if next == NONE { return .Largest }
+    let more = me.laws.building.all[next.to_u64()].clone()
+    for need in more.needs { let kind = me.kind_named(need); if !me.helps(kind, me.houses[i].helped) { return .Needs(kind) } }
+    if me.houses[i].worth < more.worth { return .Worth }
+    if me.wants[me.zone_of(next).to_u64()] >= 4.0 && me.chance.single() < 0.12 && me.count.power[0] + more.power < me.count.power[1] && me.count.water[0] + more.water < me.count.water[1] {
+        if me.houses[i].site != NONE { me.goods.remove(me.houses[i].site); me.sites[me.houses[i].site.to_u64()] = NONE; me.houses[i].site = NONE }
+        me.houses[i].kind = next
+        me.houses[i].ready = 0.0
+        me.houses[i].house.look = more.look
+        me.houses[i].house.floors = more.floors + (me.chance.below(more.floors.to_i32() / 3 + 1)).to_u32()
+        me.houses[i].house.state = .Site
+        me.wants[me.zone_of(next).to_u64()] -= (more.people + more.jobs).to_f32()
+        me.count.power[0] += more.power
+        me.count.water[0] += more.water
+        me.built += 1
+    }
+    .Good
+}
+
+/// Taxes and costs for some steps.
+fn Town.pay(mut me: Town, steps: u64) {
+    let day = Budget { interest: me.loans * me.laws.start.interest }
+    for one in me.houses {
+        if one.gone { continue }
+        let law = me.laws.building.all[one.kind.to_u64()]
+        day.upkeep += law.upkeep
+        if law.zone == "" || one.house.state != .Open { continue }
+        let zone = me.zone_of(one.kind)
+        let full = one.people.len().to_f32() / (law.people + law.jobs).to_f32()
+        let safe: f32 = if me.helps(me.kind_named("police"), one.helped) { 1.0 } else { 0.85 }
+        day.taxes[zone.to_u64()] += (law.tax * full * safe * (if one.why == .NoWares { 0.25 } else { 1.0 }) * me.taxes[zone.to_u64()].to_f32() * 0.1).to_f64()
+    }
+    for way in me.net.all() { if me.net.kind(way).net == "road" { day.roads += me.net.ways[way.to_u64()].length.to_f64() * me.laws.start.roads * me.net.kind(way).lanes.to_f64() * 0.5 } }
+    me.budget = day
+    me.money += day.sum() * steps.to_f64() / DAY.to_f64()
+    if me.steps % 100 < 50 { me.past.money.add(me.money.to_f32()); me.past.people.add(me.count.people.to_f32()); me.past.idle.add(me.count.idle.to_f32()); me.past.income.add(day.sum().to_f32()) }
+}
