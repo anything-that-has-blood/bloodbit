@@ -1,0 +1,171 @@
+/// The side of a player: it asks the hall for a room, and knows who is in it. The program or the page round the game carries its lines to the server.
+/// In a game: `lobby: lobby.Lobby = lobby.open("puck-1")` as a field, and `call.part(mut me.lobby, mut app)` in `parts`.
+namespace lobby
+
+/// Whether the hall can be reached. A game plays alone in each of these states.
+@derive(Copy, Eq, std.Show) pub enum Wire {
+    /// Nobody said yet whether there is a server: also a program that runs without `bridge`.
+    Silent
+    /// The developer of this game runs no server.
+    None
+    /// There is one, but it does not answer now.
+    Lost
+    Open
+}
+
+/// Why the hall said no.
+@derive(Copy, Eq, std.Show) pub enum No {
+    /// No room has this code.
+    Code
+    /// The room belongs to another game, or to another version of it.
+    Game
+    Full
+    /// Too many wrong codes: the next one counts after half a minute.
+    Wait
+    /// The hall has no place for more people.
+    Busy
+    /// The same player went on in another window.
+    Elsewhere
+}
+
+/// Somebody in the room, also the player at this computer.
+@derive(std.Show) pub struct Other {
+    pub seat: u64
+    /// What they call themselves. Empty when they did not say it.
+    pub name: str = ""
+    /// Their connection broke, and they may come back.
+    pub away: bool = false
+}
+
+pub struct Lobby {
+    /// The name of the game with its version. Only the same ones meet.
+    game: str
+    seats: u64
+    /// The game begins when the room is full. Without it a world on the server goes on all the time.
+    gathers: bool = true
+    pub wire: Wire = Wire.Silent
+    /// The code of the room, empty outside of one.
+    pub code: str = ""
+    /// The seat of this player in the room.
+    pub seat: u64 = 0
+    pub others: Vec<Other> = []
+    pub no: Option<No> = Option.None
+    /// What the player wants to be called.
+    pub name: str = ""
+    /// The code of an invitation that waits for the server.
+    invited: str = ""
+    /// The address of the page up to the code, when a page is round the game.
+    link: str = ""
+    says: Vec<str> = []
+    window: Window = Window {}
+}
+
+/// A lobby for this game with so many seats in a room. Put the version into the name, such as `puck-2`, so that no two versions of the rules meet.
+/// `gathers` is false for a world of `realm`, where players come and go at any time.
+pub fn open(game: str, seats: u64 = 2, gathers: bool = true) -> Lobby { Lobby { game: game.clone(), seats, gathers } }
+
+/// Opens a new room. `code` is there when the server answered.
+pub fn Lobby.make(mut me: Lobby) { me.no = .None; me.says.push("make ${me.game} ${me.seats}") }
+
+/// Goes into the room with this code, as somebody wrote it down.
+pub fn Lobby.join(mut me: Lobby, code: str) {
+    me.no = .None
+    let good = code_in(code) ?? { me.no = .Some(.Code); return }
+    me.says.push("join ${me.game} $good")
+}
+
+/// Out of the room.
+pub fn Lobby.leave(mut me: Lobby) { if me.code != "" { me.says.push("leave") } }
+
+/// The name that the others see.
+pub fn Lobby.call_me(mut me: Lobby, name: str) { me.name = clean(name, LONGEST_NAME); me.says.push("name ${me.name}") }
+
+/// The words that bring a friend into the room: a link when a page is round the game, else the code alone.
+pub fn Lobby.invitation(me: Lobby) -> str { if me.code == "" { "" } else { "${me.link}${me.code}" } }
+
+/// What this player is called in the room.
+pub fn Lobby.name_of(me: Lobby, seat: u64) -> str {
+    for one in me.others { if one.seat == seat && one.name != "" { return one.name.clone() } }
+    ""
+}
+
+/// The lines for the hall since the last call.
+pub fn Lobby.tell(mut me: Lobby) -> Vec<str> { ["$HEAD $line" for line in std.mem.take(mut me.says)] }
+
+/// Takes a line of the hall, or of the program outside. Everything else is not for the lobby.
+pub fn Lobby.hear(mut me: Lobby, line: str) {
+    let words = std.text.split_whitespace(line)
+    if words.len() < 2 || words[0] != HEAD { return }
+    match words[1] {
+        "none" => me.wire = .None
+        "lost" => me.wire = .Lost
+        "open" => {
+            me.wire = .Open
+            me.no = .None
+            if me.name != "" { me.says.push("name ${me.name}") }
+            if me.invited != "" { let code = std.mem.take(mut me.invited); me.join(code) }
+        }
+        "invited" => if words.len() == 3 { if me.wire == .Open { me.join(words[2]) } else { me.invited = words[2].clone() } }
+        "link" => if words.len() == 3 { me.link = words[2].clone() }
+        "elsewhere" => { me.empty(); me.no = .Some(.Elsewhere) }
+        "out" => me.empty()
+        "no" => if words.len() == 3 { me.no = match words[2] { "code" => .Some(.Code), "game" => .Some(.Game), "full" => .Some(.Full), "wait" => .Some(.Wait), "busy" => .Some(.Busy), _ => me.no } }
+        "room" => if words.len() == 5 {
+            let (seat, seats) = (std.num.parse_u64(words[3]) ?? return, std.num.parse_u64(words[4]) ?? return)
+            let code = code_in(words[2]) ?? return
+            if code != me.code { me.others.clear() }
+            me.code = code
+            me.seat = seat
+            me.seats = seats
+            me.no = .None
+        }
+        "here" => {
+            let here = seats_in(words)
+            let old = std.mem.take(mut me.others)
+            me.others = [Other { seat, name: named(old, seat) } for seat in here]
+        }
+        "away" => { let away = seats_in(words); for one in mut me.others { one.away = away.contains(one.seat) } }
+        _ => {}
+    }
+}
+
+/// Takes a private line: what the others call themselves. No tape has it, so no rule of the game may ask it.
+pub fn Lobby.hear_private(mut me: Lobby, line: str) {
+    let words = line.splitn(" ", 3)
+    if words.len() < 3 { return }
+    let seat = std.num.parse_u64(words[1]) ?? return
+    if words[0] == "name" { for one in mut me.others { if one.seat == seat { one.name = clean(words[2], LONGEST_NAME) } } }
+}
+
+fn seats_in(words: [str]) -> Vec<u64> {
+    let seats: Vec<u64> = []
+    for i in 2..std.num.min(words.len(), MOST_SEATS + 2) { let seat = std.num.parse_u64(words[i]) ?? continue; if !seats.contains(seat) { seats.push(seat) } }
+    seats
+}
+
+fn named(all: [Other], seat: u64) -> str { for one in all { if one.seat == seat { return one.name.clone() } }; "" }
+
+fn Lobby.empty(mut me: Lobby) { me.code = ""; me.seat = 0; me.others.clear() }
+
+const MY_NAME: str = "lobby name"
+
+impl bloodbit.Part for Lobby {
+    fn about() -> bloodbit.About { bloodbit.About { name: "lobby", fits: "0.1", asks: "who" } }
+
+    fn start(mut me: Lobby, mut app: bloodbit.App) {
+        app.other_words([(one.0.clone(), one.1.clone()) for one in OWN])
+        if me.name == "" { me.name = clean(app.saved<str>(MY_NAME) ?? "", LONGEST_NAME) }
+    }
+
+    fn before(mut me: Lobby, mut app: bloodbit.App) {
+        for line in app.messages() { me.hear(line) }
+        for line in app.private_messages() { me.hear_private(line) }
+        me.show(mut app)
+        for line in me.tell() { app.post(line) }
+    }
+
+    fn answer(mut me: Lobby, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 || words[0] != "who" { return .None }
+        .Some("the server is ${me.wire}, the room ${if me.code == "" { "none" } else { me.code.clone() }}, the seats ${std.text.join(["${one.seat}" for one in me.others], " ")}")
+    }
+}

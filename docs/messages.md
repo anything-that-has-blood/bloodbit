@@ -13,6 +13,7 @@ app.post("clicked ada")                                    // to the outside
 - While a menu of `app.pause` stands before the game, messages wait for the next turn.
 - Say `app.post("ready")` in `start`. Then the other side knows when it can send what the game must know first.
 - Messages are input, like keys: a tape has them, so `load`, `same` and a report after a crash play them again. A report shows them to whoever reads it, so send no secrets.
+- What other people wrote does not belong on a tape: a line that begins with `private ` is not among `app.messages()` but in `app.private_messages()`, without this word, and nothing keeps it. [The lobby](lobby.md) says the names of players this way.
 
 ## A program
 

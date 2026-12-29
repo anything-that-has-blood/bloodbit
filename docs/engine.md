@@ -159,6 +159,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](voxel.md). `examples/tarn` is a whole game of blocks with it.
 `peers` is optional too: two or more computers in one game, which send only what the players press, see [`docs/peers.md`](peers.md) and `examples/puck`.
 `realm` is optional too: a server that holds the state and sends each player only what they may see, see [`docs/realm.md`](realm.md) and `examples/cove`.
+`lobby` is optional too: rooms with a code for both of these, and the window for them, see [`docs/lobby.md`](lobby.md). Its server is `servers/hall`.
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
 `tally` is optional too: what players do, as numbers under names, see [`docs/tally.md`](tally.md) and `examples/coins`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).

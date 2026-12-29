@@ -15,7 +15,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[ruckus](https://anything-that-has-blood.github.io/bloodbit/ruckus/)**: four fighters on floating roofs, for one to four players, also over a network; models on one computer made all pictures and sounds, in two sizes ([code](../examples/ruckus/ruckus.blood))
 - **[stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/)**: sharp 2D: a drawn figure made of limbs, layers of a forest, a lantern and 10,000 leaves ([code](../examples/stroll/stroll.blood))
 - **[pinball](https://anything-that-has-blood.github.io/bloodbit/pinball/)**: a fast ball, bumpers and flippers ([code](../examples/pinball/pinball.blood))
-- **[puck](https://anything-that-has-blood.github.io/bloodbit/puck/)**: air hockey against the computer, or against somebody in a second window ([code](../examples/puck/puck.blood))
+- **[puck](https://anything-that-has-blood.github.io/bloodbit/puck/)**: air hockey against the computer, or against somebody in a second window, or far away with a code of five letters ([code](../examples/puck/puck.blood))
 - **[cove](https://anything-that-has-blood.github.io/bloodbit/cove/)**: gather pearls on a beach at night and bury them where nobody looks; a server tells each player only what their lantern shows ([code](../examples/cove/cove.blood))
 
 ## Large worlds
