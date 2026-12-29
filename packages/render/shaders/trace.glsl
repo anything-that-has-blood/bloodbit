@@ -392,6 +392,15 @@ float freed(float to_light, float to_eye, float rough) {
     return (1.0 + eye) / (light + eye);
 }
 
+vec4 sky_of_air(vec3 way) { return textureLod(sampler2D(panorama, tiled), engine_pixel_of(way, 512.0) / vec2(textureSize(panorama, 0)), 0.0); }
+
+// The disc of the sun in the air, where no cloud is before it. Only the eye sees it: things have its light already.
+vec3 disc(vec3 way) {
+    float off = length(way - rows[1].xyz), wide = rows[5].w;
+    if (rows[4].w < 2.5 || off >= wide) return vec3(0.0);
+    return rows[2].rgb * min(1.0 / (wide * wide), 1000.0) * (0.4 + 0.6 * sqrt(1.0 - off * off / (wide * wide))) * (1.0 - sky_of_air(way).a);
+}
+
 // Matt surfaces have the ambient light already, so only a `clear` way to the sky brings it.
 vec3 sky(vec3 way, bool seen, bool clear) {
     int dome = 11 + 3 * int(rows[0].z);
@@ -399,7 +408,7 @@ vec3 sky(vec3 way, bool seen, bool clear) {
         int first = seen ? dome : 4;
         return engine_sky_light(rows[first].rgb, rows[first+1].rgb, rows[first+2].rgb, way, 0.0) + (clear && rows[4].w > 0.0 ? rows[3].rgb : vec3(0.0));
     }
-    vec3 light = textureLod(sampler2D(panorama, tiled), engine_panorama_at(way, rows[5].w), 0.0).rgb * rows[6].w;
+    vec3 light = rows[4].w > 2.5 ? sky_of_air(way).rgb : textureLod(sampler2D(panorama, tiled), engine_panorama_at(way, rows[5].w), 0.0).rgb * rows[6].w;
     // Few rays from a rough surface meet a small sun in the picture. Each of them would be a white dot.
     return seen ? light : min(light, vec3(10.0));
 }
@@ -563,6 +572,7 @@ void main() {
         }
         if (hit.copy < 0) {
             if (background || rows[4].w > 0.0) result += energy * sky(way, spread < 0.05, background);
+            if (!met) result += energy * disc(way);
             break;
         }
         limit = 1e20;

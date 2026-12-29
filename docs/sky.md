@@ -76,6 +76,7 @@ What they do not do:
 
 - Glass, particles and other things that let light through are painted over the clouds, also when they stand behind them.
 - Clouds make no beams in the air below them, and no rain.
+- With `scene.ray_tracing` they are in the sky, but they throw no shadows.
 - `scene.surroundings` sees them, `scene.probes` does not. A camera without perspective has none.
 
 ## Long views
@@ -103,4 +104,4 @@ The clouds are painted at half the size of the picture, and each picture adds to
 camera and once for 384 km. What a drop of water scatters again and again is a formula that was fitted to rays that go through a cloud by chance. After Andrew Schneider, *The Real-time Volumetric Cloudscapes of Horizon Zero Dawn* (2015), and
 Sébastien Hillaire, *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite* (2016). A test compares the card with 6,000 small steps on the processor.
 
-Not there yet: the path tracer (`scene.ray_tracing`), which still sees `scene.background` instead of this sky.
+With `scene.ray_tracing`, `scene.hybrid` and `scene.diffuse_rays` the rays see the same sky with its clouds, and their sun has gone through the air down to the sea. A picture of only rays (`scene.ray_tracing`) has no air before far things, no shadows of clouds and no stars yet, so take it for places near the eye.

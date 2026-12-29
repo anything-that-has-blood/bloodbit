@@ -16,6 +16,7 @@ void main() {
 #endif
 
 // The numbers are those of the frame: its height, its radius and the rest of `engine_air`, the way up and the way to the sun.
+// The sky of the air. Its fourth number is how much of it the clouds hide.
 #ifdef FROM_AIR
 layout(set = 0, binding = 1) uniform texture2D air_map;
 layout(std140, set = 0, binding = 2) uniform Numbers { vec4 air; vec4 air_up; vec4 air_sun; };
@@ -24,7 +25,7 @@ void main() {
     vec3 way = engine_way_at(gl_FragCoord.xy, 512.0);
     float row = engine_air_row(asin(clamp(dot(way, air_up.xyz), -1.0, 1.0)), engine_air_horizon(air.x, air.y), ENGINE_AIR_SKY.w, true);
     vec2 at = ENGINE_AIR_SKY.xy + vec2(0.5 + engine_air_side(way, air_up.xyz, air_sun.xyz) * (ENGINE_AIR_SKY.z - 1.0), row);
-    painted = vec4(min(textureLod(sampler2D(air_map, smooth_sampler), at / vec2(textureSize(air_map, 0)), 0.0).rgb, vec3(100.0)), 1.0);
+    painted = vec4(min(textureLod(sampler2D(air_map, smooth_sampler), at / vec2(textureSize(air_map, 0)), 0.0).rgb, vec3(100.0)), 0.0);
 }
 #endif
 

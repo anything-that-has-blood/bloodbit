@@ -32,7 +32,7 @@ vec3 reflected(vec3 origin, vec3 way, float rough, vec3 weight, vec3 sky_light) 
         else {
             Coat coat = Coat(here.paint * (1.0 - here.metal), mix(vec3(0.04), here.paint, here.metal), max(0.02 + rough, here.rough * here.rough));
             result += direct_light(point + face * bias, here.normal, -way, coat);
-            result += (rows[3].rgb + (rows[4].w > 0.0 ? sky(here.normal, false, false) : vec3(0.0))) * coat.matt * here.open;
+            result += ((rows[4].w > 2.5 ? vec3(0.0) : rows[3].rgb) + (rows[4].w > 0.0 ? sky(here.normal, false, false) : vec3(0.0))) * coat.matt * here.open;
         }
         return (weight * min(result, vec3(32.0)) - sky_light) * here.alpha;
     }
