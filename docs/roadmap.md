@@ -37,7 +37,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 - **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
-- **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; HDR panoramas, reflection probes, baked lightmaps; beams in fog.
+- **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, and the sun, the moon and the stars for a date and a place ([sky.md](sky.md)).
 - **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
@@ -235,6 +235,7 @@ Optional packages:
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Words with an outline** (`Style.outline`): the words of Tarn stand on panels. First try with pictures by day and in a cave whether they read as well without them.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
+- **A sky with another light** (`Sky.light`): the evening of Tarn colours its grass and stone now. First decide with a picture whether they should keep their colours.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` or `Thing.beyond` can show simpler plants far away when its pieces of land have a second form.
 - **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
 - **A look of your own and tracks for a large land** (`land.look`, `land.press`): Tarn is made of voxels and has no `land`. A far land behind its last blocks could use it. Tracks on blocks need squares of a texture for each piece of the voxels.

@@ -232,7 +232,7 @@ Hit cast_ray(vec3 origin, vec3 way, float limit, int mask) {
     int base = 8 + 3 * int(rows[0].z);
     int count = int(rows[base+1].w);
     for (int i = 0; i < count; ++i) {
-        int at = base + 3 + 5 * i;
+        int at = base + 6 + 5 * i;
         if ((int(rows[at].y) & mask) == 0) continue;
         int copy = int(rows[at].x), operation = int(rows[at].z);
         int place = COPIES + COPY * copy;
@@ -394,7 +394,11 @@ float freed(float to_light, float to_eye, float rough) {
 
 // Matt surfaces have the ambient light already, so only a `clear` way to the sky brings it.
 vec3 sky(vec3 way, bool seen, bool clear) {
-    if (rows[4].w < 1.5) return engine_sky_light(rows[4].rgb, rows[5].rgb, rows[6].rgb, way, 0.0) + (clear && rows[4].w > 0.0 ? rows[3].rgb : vec3(0.0));
+    int dome = 11 + 3 * int(rows[0].z);
+    if (rows[4].w < 1.5 || (!seen && rows[dome].w > 0.0)) {
+        int first = seen ? dome : 4;
+        return engine_sky_light(rows[first].rgb, rows[first+1].rgb, rows[first+2].rgb, way, 0.0) + (clear && rows[4].w > 0.0 ? rows[3].rgb : vec3(0.0));
+    }
     vec3 light = textureLod(sampler2D(panorama, tiled), engine_panorama_at(way, rows[5].w), 0.0).rgb * rows[6].w;
     // Few rays from a rough surface meet a small sun in the picture. Each of them would be a white dot.
     return seen ? light : min(light, vec3(10.0));
