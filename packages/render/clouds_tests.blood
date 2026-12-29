@@ -1,0 +1,82 @@
+namespace render
+
+/// The light on a way through the clouds in 6,000 even steps, each with 300 even steps to the sun, and how much of the light behind them comes through.
+fn slowly_through_clouds(clouds: stage.Clouds, shapes: stage.CloudShapes, map: stage.CloudMap, eye: geo.Vec3, way: geo.Vec3, sun: geo.Vec3, lit: bool) -> (f32, f32) {
+    let (start, end) = if way.y > 0.0 { ((clouds.low - eye.y) / way.y, (clouds.high - eye.y) / way.y) } else { ((clouds.high - eye.y) / way.y, (clouds.low - eye.y) / way.y) }
+    start = std.f32.max(start, 0.0)
+    let (light, through) = (0.0f32, 1.0f32)
+    let each = (end - start) / 6000.0
+    for i in 0..6000u32 {
+        let there = eye.add(way.scale(start + (i.to_f32() + 0.5) * each))
+        let lost = clouds.thick_at(shapes, map, there, there.y) * stage.CLOUD_LOST
+        if lost <= 0.0 { continue }
+        let passed = std.f32.exp(-lost * each)
+        if lit && through > 0.01 {
+            let far = (clouds.high - there.y) / sun.y / 300.0
+            let before: f32 = 0.0
+            for k in 0..300u32 { let one = there.add(sun.scale((k.to_f32() + 0.5) * far)); before += clouds.thick_at(shapes, map, one, one.y) * stage.CLOUD_LOST * far }
+            light += through * (1.0 - passed) * stage.cloud_scatter(before, (clouds.high - clouds.low) * stage.CLOUD_LOST * clouds.thick * 0.5, way.dot(sun))
+        }
+        through *= passed
+    }
+    (light, through)
+}
+
+fn Renderer.middle_light(mut me: Renderer, mut scene: stage.Stage) -> f32 needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } { geo.Colour { r: me.look_at_two(mut scene)?.0[1].to_f32() / 255.0, g: 0.0, b: 0.0 }.to_linear().r }
+
+fn the_card_sees_the_same_clouds(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let _ = std.mem.take(mut renderer.loaded)
+    scene.tone = .Clip
+    let nothing = geo.Vec3.ZERO
+    scene.atmosphere = .Some(stage.Atmosphere { clean: nothing, haze: 0.0, haze_lost: 0.0, ozone: nothing, land: geo.Colour.BLACK })
+    scene.camera.size = 1.0
+    scene.camera.far = 100000.0
+    scene.filter_light = false
+    let sun = geo.vec3(0.48, 0.8, 0.36)
+    scene.sun = stage.Sun { shadow: false, way: sun, energy: 0.0 }
+    let _ = renderer.look_at_two(mut scene)?
+    assert renderer.clouds is .None && renderer.seat.clouds is .None
+    for key in renderer.painters.keys() { assert !key.starts_with("clouds") }
+    let shapes = stage.CloudShapes.new()
+    let (seen, hidden) = (0u32, 0u32)
+    scene.cloud_map = stage.CloudMap { side: 2, cells: [170, 0, 255, 100, 188, 0, 255, 60, 150, 0, 200, 128, 180, 50, 255, 128], version: 1 }
+    for (i, clouds) in [(0u32, stage.Clouds { cover: 0.45, thick: 0.3 }), (1, stage.Clouds { cover: 0.5, low: 1000.0, high: 1400.0, thick: 0.5, moved: geo.vec3(900.0, 20.0, -3000.0) }), (2, stage.Clouds { thick: 0.4, wide: 30000.0 })] {
+        for (k, way) in [(0u32, geo.vec3(0.1, 0.9, 0.4)), (1, geo.vec3(0.5, 0.6, -0.3)), (2, geo.vec3(-0.6, 0.5, 0.2)), (3, geo.vec3(-0.3, -0.8, 0.3)), (4, geo.vec3(0.7, -0.6, 0.1))] {
+            let way = way.normalized()
+            let eye = geo.vec3(i.to_f32() * 7000.0 - 2000.0, if way.y > 0.0 { if k == 0 { clouds.low + 150.0 } else { 5.0 } } else { 6000.0 }, k.to_f32() * 2300.0)
+            scene.camera.place = geo.Transform { basis: geo.Basis.looking_at(way, geo.Vec3.UP), origin: eye }
+            scene.clouds = .Some(stage.Clouds { steps: 256, ..clouds })
+            scene.sun.energy = 0.0
+            scene.background = geo.Colour.WHITE
+            let through = renderer.middle_light(mut scene)?
+            scene.background = geo.Colour.BLACK
+            scene.sun.energy = 1.0
+            let light = renderer.middle_light(mut scene)?
+            let (true_light, true_through) = slowly_through_clouds(clouds, shapes, scene.cloud_map, eye, way, sun, true)
+            assert std.f32.abs(through - true_through) < 0.06
+            assert std.f32.abs(light - true_light * std.f32.PI) < 0.05 + 0.12 * light
+            if true_through > 0.7 { seen += 1 }
+            if true_through < 0.3 { hidden += 1 }
+        }
+    }
+    assert seen > 2 && hidden > 2
+    // Their shadows on the ground, as a look reads them.
+    let material = scene.material(scene.look(ONE_WAY))
+    scene.set_room(scene.still(stage.quad(1.0, 1.0), material), .Some(geo.Aabb { at: geo.vec3(-1e6, -1e6, -1e6), size: geo.vec3(2e6, 2e6, 2e6) }))
+    let clouds = stage.Clouds { cover: 0.5, ragged: 0.0, thick: 0.1 }
+    scene.clouds = .Some(clouds)
+    scene.camera.place = geo.Transform { origin: geo.vec3(300.0, 2.0, 100.0) }
+    let (apart, dark, clear) = (0.0f32, 0u32, 0u32)
+    for i in 0..16u32 {
+        let spot = geo.vec3((i % 4).to_f32() * 1700.0 - 2500.0, 0.0, (i / 4).to_f32() * 1900.0 - 2800.0)
+        scene.set(material, "way", [spot.x, 0.0, spot.z, 0.0])
+        let through = renderer.middle_light(mut scene)?
+        let true_through = slowly_through_clouds(clouds, shapes, scene.cloud_map, scene.camera.place.origin.add(spot), sun, sun, false).1
+        apart += std.f32.abs(through - true_through) / 16.0
+        if true_through < 0.5 { dark += 1 } else if true_through > 0.95 { clear += 1 }
+    }
+    assert apart < 0.05 && dark > 2 && clear > 2
+    scene.clouds = .None
+    let _ = renderer.look_at_two(mut scene)?
+    assert renderer.seat.clouds is .None
+}

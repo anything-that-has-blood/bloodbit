@@ -57,7 +57,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 
 ## One technique each
 
-- **[aloft](https://anything-that-has-blood.github.io/bloodbit/aloft/)**: a flight from a coast up to the edge of space, through day and night, with mountains 200 km away in true air and the stars of a true place ([code](../examples/aloft/aloft.blood))
+- **[aloft](https://anything-that-has-blood.github.io/bloodbit/aloft/)**: a flight from a coast up to the edge of space, through day and night, with clouds to fly through, a storm, mountains 200 km away in true air and the stars of a true place ([code](../examples/aloft/aloft.blood))
 - **[arcade](https://anything-that-has-blood.github.io/bloodbit/arcade/)**: a wall of blocks on an old television, whose glass is an effect over the picture ([code](../examples/arcade/arcade.blood))
 - **[arrive](https://anything-that-has-blood.github.io/bloodbit/arrive/)**: mountains with a million triangles, a statue and a floor come while a knight walks on ([code](../examples/arrive/arrive.blood))
 - **[atrium](https://anything-that-has-blood.github.io/bloodbit/atrium/)** lets you narrow a skylight, switch the baked light off and roll a ball through live sunlight ([code](../examples/atrium/atrium.blood), [baker](../examples/atrium/bake/main.blood)).

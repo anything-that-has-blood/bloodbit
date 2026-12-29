@@ -47,6 +47,37 @@ sky.show(mut app.scene, heavens.Moment.at(2026, 9, 24, 18.5), heavens.Spot { nor
 - `moment.view(spot)` only gives the ways and how much of the moon is lit, for a sundial, a calendar or a tide.
 - The stars are the 2,061 brightest ones in their places and colours. Planets, the band of the Milky Way and eclipses are not there. The air bends no light, so the sun sets some minutes earlier than in a calendar.
 
+## Clouds
+
+```blood
+app.scene.clouds = .Some(.{ cover: 0.4, low: 1200.0, high: 3000.0, moved: .{ x: (app.seconds * 12.0).to_f32() } })
+```
+
+Clouds with a body, in `scene.air` only. The camera flies into them and out again without an edge. They throw shadows on the land, on all things and on each other, get red in the evening, and hide the stars at night.
+
+- `cover`: how much of the sky they take, from 0 to 1. All stand between `low` and `high` over the sea: thin ones become a layer, thick ones heaps.
+- `thick` is how much light they take: 0.2 for a veil, 2 for a thunderstorm. `ragged` is how much the wind tears their edges.
+- `moved`: how far the wind has moved them. Let it grow a little in each turn. The shapes come again after 192 km.
+- `steps`: how many times a ray looks into them. 0 takes 64 on a card with ray queries and 32 on all others, phones and browsers too. 1 is a flat layer with the same shadows: it costs least, but nobody can fly through it.
+
+**The weather of each place** is a map that the game writes. Each cell has a cover, two heights and a thickness, and between cells they go over into each other:
+
+```blood
+let weather = bloodbit.Weather { wide: 256000.0, side: 64 }
+for _ in 0..64 * 64 { weather.cells.push(.{ cover: 0.2, low: 1500.0, high: 2100.0 }) }
+weather.cells[20 * 64 + 28] = .{ cover: 0.9, low: 1200.0, high: 8000.0, thick: 1.5 }
+app.scene.weather = weather
+```
+
+The heights of a cell must lie between `low` and `high` of `scene.clouds`, so make those as wide as the largest cloud. To let a storm come nearer, move its cells or `weather.centre`; `moved` moves only the shapes. What stands at the edge of the map goes on beyond it.
+[aloft](../examples/aloft/aloft.blood) has small heaps over the sea, larger ones over land and one storm.
+
+What they do not do:
+
+- Glass, particles and other things that let light through are painted over the clouds, also when they stand behind them.
+- Clouds make no beams in the air below them, and no rain.
+- `scene.surroundings` sees them, `scene.probes` does not. A camera without perspective has none.
+
 ## Long views
 
 `app.scene.camera(near: 0.3, far: 400000.0)` shows a hand before the eye and a mountain in 300 km in one picture, without flicker. The depth is kept so that far things have as many steps as near ones: about a centimetre at 200 km.
@@ -68,4 +99,8 @@ It works in browsers and on phones in the same way.
 
 The numbers of the card are tested against `stage.Echo` on the processor, and those against 4,000 rays of light that go through the air by chance.
 
-Not there yet: clouds, and the path tracer (`scene.ray_tracing`), which still sees `scene.background` instead of this sky.
+The clouds are painted at half the size of the picture, and each picture adds to those before. The way of their light is short in the picture: six looks to the sun, and beyond them a picture of the shadows as the sun sees them, once for 48 km round the
+camera and once for 384 km. What a drop of water scatters again and again is a formula that was fitted to rays that go through a cloud by chance. After Andrew Schneider, *The Real-time Volumetric Cloudscapes of Horizon Zero Dawn* (2015), and
+Sébastien Hillaire, *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite* (2016). A test compares the card with 6,000 small steps on the processor.
+
+Not there yet: the path tracer (`scene.ray_tracing`), which still sees `scene.background` instead of this sky.

@@ -1,7 +1,6 @@
 // The air round a planet, in kilometres: after Sébastien Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (2020), with the
 // lengths of Eric Bruneton, "Precomputed Atmospheric Scattering" (2008). The picture has the sky as the eye sees it, how much of the light each way loses, the light of
 // the sun at each height, and the air before things in 32 distances. It depends on the height of the eye and of the sun, and on no turn of the camera.
-const vec2 ENGINE_AIR_SIZE = vec2(256.0, 384.0);
 const vec4 ENGINE_AIR_SKY = vec4(0.0, 0.0, 192.0, 128.0);
 const vec4 ENGINE_AIR_DEPTH = vec4(192.0, 0.0, 64.0, 64.0);
 const vec4 ENGINE_AIR_SUN = vec4(192.0, 64.0, 64.0, 64.0);
@@ -18,6 +17,13 @@ float engine_air_height(float height, float radius, float rise, float far) {
     float from = radius + height;
     float more = height * (2.0 * radius + height) + far * (far + 2.0 * from * rise);
     return more / (sqrt(max(radius * radius + more, 0.0)) + radius);
+}
+
+// How far away the air begins for an eye above it, 0 for one that is in it or that looks past it.
+float engine_air_enter(float height, float radius, float rise) {
+    if (height <= ENGINE_AIR_HIGH || rise >= 0.0) return 0.0;
+    float half_way = (radius + height) * rise, more = (height - ENGINE_AIR_HIGH) * (2.0 * radius + height + ENGINE_AIR_HIGH), under = half_way * half_way - more;
+    return under <= 0.0 ? 0.0 : more / (sqrt(under) - half_way);
 }
 
 // Rows lie close together at the horizon. `apart`: the sky ends at the horizon, so its two halves do not mix.
@@ -41,3 +47,8 @@ float engine_air_side(vec3 way, vec3 up, vec3 sun) {
     float size = sqrt(dot(flat_way, flat_way) * dot(flat_sun, flat_sun));
     return size < 0.0000001 ? 0.5 : sqrt(clamp(0.5 - 0.5 * dot(flat_way, flat_sun) / size, 0.0, 1.0));
 }
+
+// Beside the rest lie, only with clouds, two squares with their shadows, so many metres wide.
+const vec4 ENGINE_SHADE = vec4(256.0, 0.0, 384.0, 384.0);
+const float ENGINE_SHADE_NEAR = 48000.0;
+const float ENGINE_SHADE_FAR = 384000.0;

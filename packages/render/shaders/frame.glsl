@@ -90,6 +90,9 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // The way up in the world, and the height of this eye in kilometres. The way to the sun, and half the angle of its disc.
     vec4 engine_air_up;
     vec4 engine_air_sun;
+    // The two sides of the picture with the shadows of the clouds, and how far the eye is from its middle, in metres; all 0 without one.
+    vec4 engine_shade_right;
+    vec4 engine_shade_ahead;
     // How many rows of copies lie before those of the last picture.
     uvec4 engine_half;
     // The sky as it is seen; w of the first: 1 when its light on rough things has the other colours of `engine_sky_top` and so on.
@@ -108,51 +111,12 @@ layout(set = 0, binding = 7) uniform texture2D engine_around;
 #ifdef AIR
 layout(set = 0, binding = 9) uniform texture2D engine_air_map;
 
-vec3 engine_air_read(vec2 pixel) { return textureLod(sampler2D(engine_air_map, engine_tint_sampler), pixel / ENGINE_AIR_SIZE, 0.0).rgb; }
-
-// How much of the light of the sun comes through the air to a place of the world, and none behind the planet.
-vec3 engine_air_sunlight(vec3 world) {
-    if (engine_air.z <= 0.0) return vec3(1.0);
-    vec3 way = (world - INV_VIEW_MATRIX[3].xyz) * 0.001;
-    float from = engine_air.y + engine_air_up.w;
-    float far = length(way);
-    float height = max(engine_air_height(engine_air_up.w, engine_air.y, dot(way, engine_air_up.xyz) / max(far, 0.000001), far), 0.0);
-    float over = (from * dot(engine_air_sun.xyz, engine_air_up.xyz) + dot(way, engine_air_sun.xyz)) / (engine_air.y + height);
-    vec2 at = clamp(vec2(sqrt(height / ENGINE_AIR_HIGH), (over - engine_air.w) / max(engine_air.z / engine_air.y, 0.02) * 0.5 + 0.5), 0.0, 1.0);
-    return engine_air_read(ENGINE_AIR_SUN.xy + 0.5 + at * 63.0);
-}
-
-// The light of the sky from a way of the world, without the disc of the sun.
-vec3 engine_air_sky(vec3 way) {
-    float row = engine_air_row(asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)), engine_air_horizon(engine_air.x, engine_air.y), ENGINE_AIR_SKY.w, true);
-    return engine_air_read(ENGINE_AIR_SKY.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_SKY.z - 1.0), row));
-}
-
-// How much of the light of a star comes through the air, 0 where the ground hides it.
-float engine_air_clear(vec3 way) {
-    if (engine_air.z <= 0.0) return 1.0;
-    float row = engine_air_row(asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)), engine_air_horizon(engine_air.x, engine_air.y), ENGINE_AIR_SKY.w, true);
-    vec2 pixel = ENGINE_AIR_SKY.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_SKY.z - 1.0), row);
-    return textureLod(sampler2D(engine_air_map, engine_tint_sampler), pixel / ENGINE_AIR_SIZE, 0.0).a;
-}
-
-// What the air before a place brings of its own light, and how much of the light of the place it lets through.
-void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through) {
-    light = vec3(0.0);
-    through = vec3(1.0);
-    if (engine_air.z <= 0.0) return;
-    float far = min(metres * 0.001, engine_air.z), share = sqrt(far / engine_air.z);
-    float angle = asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)), horizon = engine_air_horizon(engine_air.x, engine_air.y);
-    float row = engine_air_row(angle, horizon, ENGINE_AIR_BEFORE.w, false);
-    through = exp(-far * engine_air_read(ENGINE_AIR_DEPTH.xy + vec2(0.5 + share * (ENGINE_AIR_DEPTH.z - 1.0), row)));
-    vec2 at = ENGINE_AIR_BEFORE.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_BEFORE.z - 1.0), row);
-    float slice = min(floor(share * ENGINE_AIR_SLICES), ENGINE_AIR_SLICES - 1.0);
-    vec2 ends = vec2(slice, slice + 1.0) / ENGINE_AIR_SLICES;
-    ends *= ends * engine_air.z;
-    float part = clamp((far - ends.x) / (ends.y - ends.x), 0.0, 1.0);
-    vec3 near_light = slice < 0.5 ? vec3(0.0) : engine_air_read(at + vec2(mod(slice - 1.0, 8.0), floor((slice - 1.0) / 8.0)) * ENGINE_AIR_BEFORE.zw);
-    light = mix(near_light, engine_air_read(at + vec2(mod(slice, 8.0), floor(slice / 8.0)) * ENGINE_AIR_BEFORE.zw), part);
-}
+// These stand in `air_seen.glsl`.
+vec3 engine_air_sun_at(vec3 world);
+vec3 engine_air_sunlight(vec3 world);
+vec3 engine_air_sky(vec3 way);
+float engine_air_clear(vec3 way);
+void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through);
 
 // The light of the sun as it comes to the eye.
 vec3 engine_sun_seen() {
@@ -166,7 +130,7 @@ vec3 engine_air_disc(vec3 way) {
     float soft = max(length(fwidth(way)), 0.00001);
     if (off > wide + soft || asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)) < engine_air_horizon(engine_air_up.w, engine_air.y)) return vec3(0.0);
     float inner = sqrt(max(1.0 - off * off / (wide * wide), 0.0));
-    return engine_sun_seen() * (min(1.0 / (wide * wide), 1000.0) * (0.4 + 0.6 * inner) * (1.0 - smoothstep(wide - soft, wide + soft, off)));
+    return engine_sun_colour.rgb * engine_air_sun_at(INV_VIEW_MATRIX[3].xyz) * (min(1.0 / (wide * wide), 1000.0) * (0.4 + 0.6 * inner) * (1.0 - smoothstep(wide - soft, wide + soft, off)));
 }
 #else
 vec3 engine_sun_seen() { return engine_sun_colour.rgb; }
@@ -194,34 +158,10 @@ vec3 engine_fog_colour(vec3 way) {
     return air + engine_sun_seen() * glow;
 }
 
-vec2 engine_fog_span(vec3 eye, vec3 way, float far) {
-    vec3 extent = engine_fog_extent.xyz;
-    if (any(lessThanEqual(extent, vec3(0.0)))) return vec2(0.0, far);
-    vec3 delta = engine_fog_centre.xyz - eye;
-    vec3 ray = mix(way, vec3(0.0000001), lessThan(abs(way), vec3(0.0000001)));
-    vec3 a = (delta - extent) / ray, b = (delta + extent) / ray;
-    vec3 lo = min(a, b), hi = max(a, b);
-    float start = clamp(max(lo.x, max(lo.y, lo.z)), 0.0, far);
-    return vec2(start, max(0.0, min(far, min(hi.x, min(hi.y, hi.z))) - start));
-}
-float engine_fog_amount(float height, vec3 way, float far) {
-    if (engine_fog_shape.w > 0.0) return clamp(engine_fog.w, 0.0, 1.0) * pow(smoothstep(engine_fog_centre.w, max(engine_fog_shape.w, engine_fog_centre.w + 0.001), far), engine_fog_extent.w);
-    float metres = far;
-    float thinner = engine_fog_shape.y;
-    if (thinner > 0.0) {
-        float rise = way.y * thinner;
-        metres = exp(-clamp((height - engine_fog_shape.x) * thinner, -20.0, 60.0)) * (abs(rise * far) < 0.001 ? far : (1.0 - exp(-clamp(rise * far, -20.0, 60.0))) / rise);
-    }
-    return 1.0 - exp(-engine_fog.w * metres);
-}
+// These stand in `fog.glsl`.
+vec2 engine_fog_span(vec3 eye, vec3 way, float far);
+float engine_fog_amount(float height, vec3 way, float far);
+float engine_fog_of_sky(vec3 way);
 
 // The sky stays free above, and goes into the fog at the horizon.
-vec3 engine_sky_fog(vec3 sky, vec3 way) {
-    if (engine_fog.w <= 0.0) return sky;
-    float eye = INV_VIEW_MATRIX[3].y;
-    if (all(greaterThan(engine_fog_extent.xyz, vec3(0.0)))) {
-        vec2 span = engine_fog_span(INV_VIEW_MATRIX[3].xyz, way, 2000.0);
-        return mix(sky, engine_fog_colour(way), engine_fog_amount(eye + way.y * span.x, way, span.y));
-    }
-    return mix(sky, engine_fog_colour(way), engine_fog_amount(eye, vec3(way.x, 0.0, way.z), engine_fog_shape.w > 0.0 ? 1e6 : 2000.0) * exp(-max(way.y, 0.0) * 9.0));
-}
+vec3 engine_sky_fog(vec3 sky, vec3 way) { return engine_fog.w <= 0.0 ? sky : mix(sky, engine_fog_colour(way), engine_fog_of_sky(way)); }

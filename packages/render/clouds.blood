@@ -1,0 +1,200 @@
+/// The clouds of the air: a cube of shapes, a map of the weather, their shadows, and how the camera sees them. Without clouds there are none of these.
+namespace render
+
+/// What all seats share: the shapes, a sampler that goes on at their ends, and the map of the stage.
+@derive(Copy) struct CloudTables { shapes: gpu.Picture, sampler: gpu.Sampler, map: gpu.Picture, version: u32 = 0, seen: Option<CloudsSeen> = Option.None }
+
+/// The clouds that the surroundings show, and in which picture they were painted.
+@derive(Copy) struct CloudsSeen { clouds: stage.Clouds, version: u32, at: u64 }
+
+/// What the shadows depend on. The numbers of the camera are those of the middle of the picture along its sides.
+@derive(Copy, Eq) struct Shaded { clouds: stage.Clouds, version: u32, sun: geo.Vec3, right: geo.Vec3, ahead: geo.Vec3, middle: (f32, f32) }
+
+@derive(Copy) struct CloudSeat { numbers: gpu.Buffer, moved: geo.Vec3 = geo.Vec3.ZERO, shaded: Option<Shaded> = Option.None, group: Option<gpu.Group> = Option.None, bindings: u32 = 0, view: u32 = 0, camera: Option<geo.Transform> = Option.None, sun: geo.Vec3 = geo.Vec3.UP }
+
+const CLOUD_NUMBERS: u64 = 72
+
+/// The metres of a pixel in the wide picture of the shadows, a whole number of pixels in the near one.
+const SHADE_STEP: f32 = 384000.0 / 383.0
+/// The wind moves the shadows when it moved the clouds so far.
+const SHADE_WIND: f32 = 20.0
+
+/// How often a ray looks into the clouds: a card that can follow rays is a strong one. Phones and browsers cannot.
+fn Renderer.cloud_steps(me: Renderer, clouds: stage.Clouds) -> u32 { if clouds.steps > 0 { std.num.min(clouds.steps, 256) } else if me.device.ray_queries { 64 } else { 32 } }
+
+/// How far the wind went from one place to the other, across the end of the room of the shapes.
+fn wind(from_: geo.Vec3, to: geo.Vec3) -> geo.Vec3 {
+    let way = to.sub(from_)
+    let room = stage.CLOUD_ROOM
+    geo.vec3(way.x - std.f32.round(way.x / room) * room, way.y - std.f32.round(way.y / room) * room, way.z - std.f32.round(way.z / room) * room)
+}
+
+/// Whether a camera can have come from one place to the other since the last picture, also a fast one: else what it saw there tells nothing.
+fn flies_on(from_: geo.Transform, to: geo.Transform) -> bool { from_.origin.distance_to(to.origin) < 100.0 + 0.02 * std.f32.abs(to.origin.y) && from_.basis.z.dot(to.basis.z) > 0.9 && from_.basis.y.dot(to.basis.y) > 0.9 }
+
+fn Renderer.cloud_tables(mut me: Renderer, map: stage.CloudMap) -> CloudTables needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.clouds is .None {
+        let side = stage.CLOUD_SHAPES
+        let shapes = me.device.picture(gpu.TextureShape { width: side, height: side, layers: side, format: .Rg8, flat: .Volume })?
+        me.device.fill(shapes, 0, 0, stage.CloudShapes.new().bytes)
+        me.clouds = .Some(CloudTables { shapes, sampler: me.device.sampler(gpu.SamplerShape { wrap: true })?, map: me.blank })
+    }
+    let tables = me.clouds ?? fail gpu.Error { message: "no clouds" }
+    if map.side > 0 && tables.version != map.version && map.cells.len() == (map.side * map.side).to_u64() * 4 {
+        if tables.map.shape.width != map.side || tables.version == 0 {
+            if tables.version != 0 { me.device.free_picture(tables.map) }
+            tables.map = me.device.picture(gpu.TextureShape { width: map.side, height: map.side, format: .Rgba8 })?
+            me.bindings += 1
+        }
+        me.device.fill(tables.map, 0, 0, map.cells)
+        tables.version = map.version
+        me.clouds = .Some(tables)
+    }
+    tables
+}
+
+/// One pass of `cloud_make.glsl`.
+fn Renderer.cloud_painter(mut me: Renderer, define: str, slots: [gpu.Slot], targets: [gpu.Format], blend: gpu.Blend) -> str needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = "clouds $define"
+    if !me.painters.contains(key) {
+        let all: Vec<gpu.Slot> = [.Uniform, .Sampler, .Sampler, .Volume, .Plain]
+        for slot in slots { all.push(slot) }
+        let layout = me.device.group_layout(move all)?
+        let pipeline = whole_pipeline(mut me.device, layout, me.texts, "clouds", me.texts.clouds(define), targets.to_vec(), blend)?
+        me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
+    }
+    key
+}
+
+fn Renderer.cloud_bounds(me: Renderer, numbers: gpu.Buffer, tables: CloudTables) -> Vec<gpu.Bound> { [.Uniform(numbers, CLOUD_NUMBERS * 4), .Sampler(me.smooth), .Sampler(tables.sampler), .View(tables.shapes.view), .View(tables.map.view)] }
+
+/// Writes what the clouds are for this camera, and paints their shadows when the sun, the wind or the camera moved far enough.
+fn Renderer.shade_clouds(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if scene.atmosphere is .None { me.drop_clouds(); return }
+    let clouds = scene.clouds ?? { me.drop_clouds(); return }
+    let sheet = me.seat.air ?? return
+    let tables = me.cloud_tables(scene.cloud_map)?
+    let own = me.seat.clouds ?? CloudSeat { numbers: me.device.buffer(gpu.UNIFORM, CLOUD_NUMBERS * 4)?, moved: clouds.moved }
+    let eye = scene.camera.place.origin
+    let sun = scene.sun.way.normalized()
+    let right = (if std.f32.abs(sun.y) < 0.99 { geo.Vec3.UP } else { geo.vec3(1.0, 0.0, 0.0) }).cross(sun).normalized()
+    let ahead = sun.cross(right)
+    let (x, y) = (eye.dot(right), eye.dot(ahead))
+    let now = Shaded { clouds, version: tables.version, sun, right, ahead, middle: (std.f32.floor(x / SHADE_STEP + 0.5) * SHADE_STEP, std.f32.floor(y / SHADE_STEP + 0.5) * SHADE_STEP) }
+    let old = own.shaded
+    let fits = old is .Some(known) && known.version == now.version && known.middle == now.middle && known.sun.dot(sun) > 0.9999995 && wind(known.clouds.moved, clouds.moved).length() < SHADE_WIND && known.clouds == (stage.Clouds { moved: known.clouds.moved, ..clouds })
+    let drift = wind(own.moved, clouds.moved)
+    own.moved = clouds.moved
+    let goes_on = scene.filter_light && own.view == me.seat.view_version && own.group is .Some(_) && own.camera is .Some(before) && flies_on(before, scene.camera.place) && own.sun.dot(sun) > 0.9998
+    own.sun = sun
+    own.camera = .Some(scene.camera.place)
+    if !fits { own.shaded = .Some(now) }
+    me.seat.clouds = .Some(own)
+    me.device.write_floats(own.numbers, 0, me.cloud_numbers(scene, clouds, drift, goes_on))
+    if fits { return }
+    me.mark("cloud shadows")
+    let key = me.cloud_painter("SHADE", [], [.Rgba16], .None)?
+    if me.painters.get_view(key) is .Some(painter) {
+        let group = me.device.group(painter.layout, me.cloud_bounds(own.numbers, tables))?
+        let pass = me.device.pass([gpu.Paint { view: sheet.sheet.view }], .None)
+        pass.pipeline(painter.pipeline)
+        pass.part(256, 0, 768, 384)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+        me.device.free_group(group)
+    }
+}
+
+/// The numbers of `clouds.glsl`.
+fn Renderer.cloud_numbers(me: Renderer, scene: stage.Stage, clouds: stage.Clouds, drift: geo.Vec3, goes_on: bool) -> Vec<f32> {
+    let air = scene.atmosphere ?? stage.Atmosphere {}
+    let eye = scene.camera.place.origin
+    let light = scene.sun.colour.to_linear().scale(scene.sun.energy * std.f32.PI)
+    let sides = me.air_sides(scene, .Some((clouds.low + clouds.high) / 2000.0)) ?? [geo.Colour.BLACK, geo.Colour.BLACK, geo.Colour.BLACK]
+    let room = stage.CLOUD_ROOM
+    let mapped = clouds.wide > 0.0 && scene.cloud_map.side > 0
+    let numbers: Vec<f32> = [
+        clouds.low, std.f32.max(clouds.high, clouds.low + 1.0), stage.CLOUD_LOST * std.f32.max(clouds.thick, 0.0), clouds.cover
+        air.radius * 1000.0, air.height(eye) * 1000.0, me.cloud_steps(clouds).to_f32(), (me.pictures_drawn % 256).to_f32()
+        light.r, light.g, light.b, clouds.ragged
+        sides[0].r, sides[0].g, sides[0].b, if goes_on { 1.0 } else { 0.0 }
+        sides[2].r, sides[2].g, sides[2].b, 0.0
+        (eye.x - clouds.moved.x) / room, -clouds.moved.y / room, (eye.z - clouds.moved.z) / room, 0.0
+        if mapped { (eye.x - clouds.middle.x) / clouds.wide + 0.5 } else { 0.0 }, if mapped { (eye.z - clouds.middle.z) / clouds.wide + 0.5 } else { 0.0 }, if mapped { 1.0 / clouds.wide } else { 0.0 }, 0.0
+        drift.x, drift.y, drift.z, 0.0
+        eye.x, eye.y, eye.z, 0.0
+    ]
+    for number in me.air_numbers(scene, eye) { numbers.push(number) }
+    for number in me.shade_numbers(scene, eye) { numbers.push(number) }
+    for number in fog_numbers(scene) { numbers.push(number) }
+    numbers
+}
+
+/// The eight numbers of `frame.glsl` about the shadows of the clouds, for eyes at a place of the scene.
+fn Renderer.shade_numbers(me: Renderer, scene: stage.Stage, at: geo.Vec3) -> Vec<f32> {
+    if scene.atmosphere is .Some(_) && scene.clouds is .Some(_) && me.seat.clouds is .Some(own) && own.shaded is .Some(shaded) {
+        return [shaded.right.x, shaded.right.y, shaded.right.z, at.dot(shaded.right) - shaded.middle.0, shaded.ahead.x, shaded.ahead.y, shaded.ahead.z, at.dot(shaded.ahead) - shaded.middle.1]
+    }
+    Vec.filled(8, 0.0f32)
+}
+
+/// Whether the clouds in the surroundings are still those of the stage. Weather that changes in every picture comes there some pictures later.
+fn Renderer.clouds_seen(me: Renderer, scene: stage.Stage) -> bool {
+    let clouds = scene.clouds ?? return me.clouds is .None || me.clouds is .Some(tables) && tables.seen is .None
+    let tables = me.clouds ?? return false
+    let seen = tables.seen ?? return false
+    if me.pictures_drawn < seen.at + 20 { return true }
+    seen.version == scene.cloud_map.version && wind(seen.clouds.moved, clouds.moved).length() < 300.0 && seen.clouds == (stage.Clouds { moved: seen.clouds.moved, ..clouds })
+}
+
+/// Paints the clouds over the sky of the surroundings.
+fn Renderer.clouds_around(mut me: Renderer, scene: stage.Stage, sheet: gpu.Picture, onto: gpu.Picture) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let tables = me.clouds ?? return
+    let clouds = scene.clouds ?? { me.clouds = .Some(CloudTables { seen: .None, ..tables }); return }
+    let own = me.seat.clouds ?? return
+    me.clouds = .Some(CloudTables { seen: .Some(CloudsSeen { clouds, version: scene.cloud_map.version, at: me.pictures_drawn }), ..tables })
+    let key = me.cloud_painter("ROUND", [.Plain], [.Rgba16], .Premultiplied)?
+    if me.painters.get_view(key) is .Some(painter) {
+        let bounds = me.cloud_bounds(own.numbers, tables)
+        bounds.push(.View(sheet.view))
+        let group = me.device.group(painter.layout, bounds)?
+        let pass = me.device.pass([gpu.Paint { view: onto.view }], .None)
+        pass.pipeline(painter.pipeline)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+        me.device.free_group(group)
+    }
+}
+
+/// Paints the clouds that the camera sees, half as wide and high as the picture.
+fn Renderer.paint_clouds(mut me: Renderer, scene: stage.Stage, view: View, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let (tables, own, sheet) = (me.clouds ?? return, me.seat.clouds ?? return, me.seat.air ?? return)
+    let key = me.cloud_painter("LOOK", [.Plain, .Uniform, .Exact, .Plain, .Plain], [.Rgba16, .Rgba16], .None)?
+    if own.group is .None || own.bindings != me.bindings || own.view != me.seat.view_version {
+        if own.group is .Some(old) { me.device.free_group(old) }
+        let bounds = me.cloud_bounds(own.numbers, tables)
+        for one in [gpu.Bound.View(sheet.sheet.view), .Uniform(me.seat.screen, SCREEN * 4), .View(view.picture(.FlatDepth).view), .View(view.picture(.OldClouds).view), .View(view.picture(.OldCloudFacts).view)] { bounds.push(one) }
+        if me.painters.get_view(key) is .Some(painter) { own.group = .Some(me.device.group(painter.layout, bounds)?) }
+        own.bindings = me.bindings
+        own.view = me.seat.view_version
+        me.seat.clouds = .Some(own)
+    }
+    let paints: Vec<gpu.Paint> = []
+    for image in view.plan.parts[at].paints { paints.push(gpu.Paint { view: view.picture(image).view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }) }
+    if me.painters.get_view(key) is .Some(painter) && own.group is .Some(group) {
+        let pass = me.device.pass(paints, .None)
+        pass.pipeline(painter.pipeline)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+    }
+}
+
+fn Renderer.drop_clouds(mut me: Renderer) {
+    if std.mem.take(mut me.seat.clouds) is .Some(old) {
+        if old.group is .Some(group) { me.device.free_group(group) }
+        me.device.free_buffer(old.numbers)
+    }
+}

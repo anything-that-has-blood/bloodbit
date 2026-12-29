@@ -1,0 +1,181 @@
+/// Clouds in the air of a stage: where they are and how thick, as plain numbers. The pictures of the renderer and the processor count the same.
+namespace stage
+
+/// Clouds between two heights over the sea, in metres. Without `Stage.atmosphere` there are none.
+@derive(Copy, Eq) pub struct Clouds {
+    /// The part of the sky that has clouds, from 0 to 1, where no map says it.
+    pub cover: f32 = 0.4
+    pub low: f32 = 1200.0
+    pub high: f32 = 3000.0
+    /// How much light they take, times that of common clouds.
+    pub thick: f32 = 1.0
+    /// How much their edges are torn, from 0 to 1.
+    pub ragged: f32 = 1.0
+    /// How far the wind has moved them, in metres. It starts again at `CLOUD_ROOM`.
+    pub moved: geo.Vec3 = geo.Vec3.ZERO
+    /// The place of `Stage.cloud_map`, and the metres of one of its sides, 0 for none.
+    pub middle: geo.Vec3 = geo.Vec3.ZERO
+    pub wide: f32 = 0.0
+    /// How many times a ray looks into them. 0 lets the renderer choose, 1 is a flat layer.
+    pub steps: u32 = 0
+}
+
+/// Four bytes for each place, from the north west to the east, then to the south: the cover, the lowest and the highest height as parts of the room between `low` and `high`, and half of how thick.
+pub struct CloudMap { pub side: u32 = 0, pub cells: Vec<u8> = [], pub version: u32 = 0 }
+
+/// The shapes repeat after so many metres.
+pub const CLOUD_ROOM: f32 = 192000.0
+
+/// So much of the light common clouds take on a metre.
+pub const CLOUD_LOST: f32 = 0.03
+
+/// How many times the shapes of a cloud, and those of its edges, lie side by side in the room.
+const HEAPS: f32 = 24.0
+const EDGES: f32 = 168.0
+
+/// The shapes: a cube of so many points on each side, that goes on at its other end. Each has two bytes: heaps, and small round lumps for the edges.
+pub struct CloudShapes { pub bytes: Vec<u8> }
+/// How many cells each side of the room of the shapes has.
+pub const CLOUD_SHAPES: u32 = 64
+
+fn chance_at(x: u32, y: u32, z: u32, seed: u32) -> f32 {
+    let mixed = x.wrapping_mul(0x9e3779b1) ^ y.wrapping_mul(0x85ebca77) ^ z.wrapping_mul(0xc2b2ae3d) ^ seed.wrapping_mul(0x27d4eb2f)
+    mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x2c1b3c6d)
+    mixed = (mixed ^ (mixed >> 12)).wrapping_mul(0x297a2d39)
+    (mixed ^ (mixed >> 15)).to_f32() / 4294967296.0
+}
+
+/// How near the next of 64 points is: 1 at the point, 0 as far away as a quarter of the cube.
+fn lumps(seed: u32) -> Vec<f32> {
+    let cell: f32 = 16.0
+    let points: Vec<geo.Vec3> = []
+    for z in 0..6u32 { for y in 0..6u32 { for x in 0..6u32 {
+        let (a, b, c) = ((x + 3) % 4, (y + 3) % 4, (z + 3) % 4)
+        points.push(geo.vec3(x.to_f32() - 1.0 + chance_at(a, b, c, seed), y.to_f32() - 1.0 + chance_at(a, b, c, seed + 1), z.to_f32() - 1.0 + chance_at(a, b, c, seed + 2)).scale(cell))
+    } } }
+    let found: Vec<f32> = []
+    for z in 0..CLOUD_SHAPES { for y in 0..CLOUD_SHAPES { for x in 0..CLOUD_SHAPES {
+        let least = cell * cell
+        let (px, py, pz) = (x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5)
+        for c in z / 16..z / 16 + 3 { for b in y / 16..y / 16 + 3 { for a in x / 16..x / 16 + 3 {
+            let one = points[(c * 36 + b * 6 + a).to_u64()]
+            let (dx, dy, dz) = (one.x - px, one.y - py, one.z - pz)
+            least = std.f32.min(least, dx * dx + dy * dy + dz * dz)
+        } } }
+        found.push(1.0 - std.f32.sqrt(least) / cell)
+    } } }
+    found
+}
+
+fn soft_part(at: u32, step: u32) -> f32 { let part = ((at % step).to_f32() + 0.5) / step.to_f32(); part * part * (3.0 - 2.0 * part) }
+
+/// Soft hills between chances on a grid of `many` places.
+fn hills(x: u32, y: u32, z: u32, many: u32, seed: u32) -> f32 {
+    let step = CLOUD_SHAPES / many
+    let (a, b, c) = (x / step, y / step, z / step)
+    let (u, v, w) = (soft_part(x, step), soft_part(y, step), soft_part(z, step))
+    let sum: f32 = 0.0
+    for i in 0..8u32 {
+        let (r, s, t) = (i & 1, (i >> 1) & 1, i >> 2)
+        sum += chance_at((a + r) % many, (b + s) % many, (c + t) % many, seed) * (if r == 1 { u } else { 1.0 - u }) * (if s == 1 { v } else { 1.0 - v }) * (if t == 1 { w } else { 1.0 - w })
+    }
+    sum
+}
+
+/// Gives each value its rank among those of the same height as a byte, so that at each height each byte comes as often as each other.
+fn ranked(values: [f32]) -> Vec<u8> {
+    let found: Vec<u8> = Vec.filled(values.len(), 0)
+    let side = CLOUD_SHAPES
+    for y in 0..side {
+        let counts: Vec<u32> = Vec.filled(4096, 0)
+        let (least, most) = (values[shape_at(0, y, 0)], values[shape_at(0, y, 0)])
+        for z in 0..side { for x in 0..side { let value = values[shape_at(x, y, z)]; least = std.f32.min(least, value); most = std.f32.max(most, value) } }
+        let scale = 4095.0 / std.f32.max(most - least, 0.000001)
+        for z in 0..side { for x in 0..side { counts[((values[shape_at(x, y, z)] - least) * scale).to_u64()] += 1 } }
+        let ranks: Vec<u8> = []
+        let sum: f32 = 0.0
+        for count in counts { ranks.push(((sum + count.to_f32() * 0.5) / (side * side).to_f32() * 255.0 + 0.5).to_u8()); sum += count.to_f32() }
+        for z in 0..side { for x in 0..side { let at = shape_at(x, y, z); found[at] = ranks[((values[at] - least) * scale).to_u64()] } }
+    }
+    found
+}
+
+/// The number of a point in the cube, that goes on at its other end: so the same lumps are there twice and four times as small.
+fn shape_at(x: u32, y: u32, z: u32) -> u64 { (((z % CLOUD_SHAPES) * CLOUD_SHAPES + y % CLOUD_SHAPES) * CLOUD_SHAPES + x % CLOUD_SHAPES).to_u64() }
+
+pub fn CloudShapes.new() -> CloudShapes {
+    let (round, small) = (lumps(1), lumps(11))
+    let (heaps, edges): (Vec<f32>, Vec<f32>) = ([], [])
+    let side = CLOUD_SHAPES
+    for z in 0..side { for y in 0..side { for x in 0..side {
+        let (once, twice, more) = (shape_at(x, y, z), shape_at(x * 2, y * 2, z * 2), shape_at(x * 4, y * 4, z * 4))
+        heaps.push(0.42 * round[once] + 0.2 * round[twice] + 0.1 * round[more] + 0.7 * hills(x, y, z, 4, 21) + 0.35 * hills(x, y, z, 8, 22))
+        edges.push(0.6 * small[once] + 0.28 * small[twice] + 0.12 * small[more])
+    } } }
+    let (first, second) = (ranked(heaps), ranked(edges))
+    let bytes: Vec<u8> = []
+    for i in 0..first.len() { bytes.push(first[i]); bytes.push(second[i]) }
+    CloudShapes { bytes: move bytes }
+}
+
+fn wrapped_point(at: f32) -> f32 { let side = CLOUD_SHAPES.to_f32(); let pixel = at * side - 0.5; pixel - std.f32.floor(pixel / side) * side }
+
+/// The middle between the eight points around a place, as the card reads it. One room of the cube is 1 long.
+fn CloudShapes.read(me: CloudShapes, x: f32, y: f32, z: f32, which: u64) -> f32 {
+    let (u, v, w) = (wrapped_point(x), wrapped_point(y), wrapped_point(z))
+    let (a, b, c) = (std.f32.floor(u), std.f32.floor(v), std.f32.floor(w))
+    let sum: f32 = 0.0
+    for i in 0..8u32 {
+        let (r, s, t) = (i & 1, (i >> 1) & 1, i >> 2)
+        let at = ((c.to_u32() + t) % CLOUD_SHAPES * CLOUD_SHAPES + (b.to_u32() + s) % CLOUD_SHAPES) * CLOUD_SHAPES + (a.to_u32() + r) % CLOUD_SHAPES
+        sum += me.bytes[at.to_u64() * 2 + which].to_f32() / 255.0 * (if r == 1 { u - a } else { 1.0 - u + a }) * (if s == 1 { v - b } else { 1.0 - v + b }) * (if t == 1 { w - c } else { 1.0 - w + c })
+    }
+    sum
+}
+
+/// Both of its numbers, from -0.5 to 0.5.
+fn CloudShapes.pair(me: CloudShapes, x: f32, y: f32, z: f32) -> geo.Vec2 { geo.vec2(me.read(x, y, z, 0) - 0.5, me.read(x, y, z, 1) - 0.5) }
+
+/// The four numbers of the map at a place, or those of the whole sky.
+fn Clouds.cell(me: Clouds, map: CloudMap, at: geo.Vec3) -> [f32; 4] {
+    if me.wide <= 0.0 || map.side == 0 { return [me.cover, 0.0, 1.0, 1.0] }
+    let side = map.side.to_f32()
+    let u = geo.clamp(((at.x - me.middle.x) / me.wide + 0.5) * side - 0.5, 0.0, side - 1.0)
+    let v = geo.clamp(((at.z - me.middle.z) / me.wide + 0.5) * side - 0.5, 0.0, side - 1.0)
+    let (a, b) = (std.f32.floor(u), std.f32.floor(v))
+    let sum = [0.0f32, 0.0, 0.0, 0.0]
+    for i in 0..4u32 {
+        let (r, s) = (i & 1, i >> 1)
+        let one = std.num.min(b.to_u32() + s, map.side - 1) * map.side + std.num.min(a.to_u32() + r, map.side - 1)
+        let part = (if r == 1 { u - a } else { 1.0 - u + a }) * (if s == 1 { v - b } else { 1.0 - v + b })
+        for k in 0..4u64 { sum[k] += map.cells[one.to_u64() * 4 + k].to_f32() / 255.0 * part }
+    }
+    [sum[0], sum[1], sum[2], sum[3] * 2.0]
+}
+
+/// How thick the cloud is at a place of the stage that is so many metres over the sea, from 0 to `thick` and more: 1 takes 3 % of the light on each metre.
+pub fn Clouds.thick_at(me: Clouds, shapes: CloudShapes, map: CloudMap, at: geo.Vec3, height: f32) -> f32 {
+    let cell = me.cell(map, at)
+    let room = me.high - me.low
+    let up = (height - me.low - cell[1] * room) / std.f32.max((cell[2] - cell[1]) * room, 1.0)
+    if up <= 0.0 || up >= 1.0 || cell[0] <= 0.0 { return 0.0 }
+    let (x, y, z) = ((at.x - me.moved.x) / CLOUD_ROOM, (height - me.moved.y) / CLOUD_ROOM, (at.z - me.moved.z) / CLOUD_ROOM)
+    let (large, group) = (shapes.pair(x, 0.37, z), shapes.pair(x * 4.0, 0.71, z * 4.0))
+    let cover = cell[0] + (large.x + group.x) * std.f32.min(cell[0], 1.0 - std.f32.min(cell[0], 1.0))
+    let thin = 1.0 - cover * std.f32.min(up * 12.0, 1.0) * std.f32.sqrt(1.0 - up)
+    let much = geo.clamp((shapes.read(x * HEAPS + (large.x * 2.0 + group.x) * 0.45, y * HEAPS, z * HEAPS + (large.y * 2.0 + group.y) * 0.45, 0) - thin) * 4.0, 0.0, 1.0)
+    if much <= 0.0 { return 0.0 }
+    let torn = me.ragged * 0.6 * (1.0 - much) * (1.0 - shapes.read(x * EDGES, y * EDGES, z * EDGES, 1))
+    geo.clamp((much - torn) / (1.0 - torn), 0.0, 1.0) * (0.4 + 0.6 * up) * cell[3] * me.thick
+}
+
+/// How much light a place in a cloud throws to the eye, as a part of what comes from the sun. `before`: the light that the cloud takes on the way to the sun, `whole`: on the way through all of it, both as
+/// the number under `e`. `ahead`: the cosine between the way to the eye and that of the light. The light that is scattered again and again follows a slow count of many rays.
+pub fn cloud_scatter(before: f32, whole: f32, ahead: f32) -> f32 {
+    let once = 0.7 * thrown(0.8, ahead) + 0.3 * thrown(-0.2, ahead)
+    let again = 2.14 * std.f32.exp(-0.545 * before) * thrown(0.56, ahead) + 3.04 * std.f32.exp(-0.064 * before) * 0.0795774715
+    once * std.f32.exp(-before) + again * whole / (whole + 5.0)
+}
+
+/// The part of the light that goes into a way, after Henyey and Greenstein.
+fn thrown(bent: f32, ahead: f32) -> f32 { 0.0795774715 * (1.0 - bent * bent) / std.f32.pow(1.0 + bent * bent - 2.0 * bent * ahead, 1.5) }
