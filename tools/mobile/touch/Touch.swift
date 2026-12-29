@@ -99,7 +99,7 @@ final class Touch: XCTestCase {
         tapBelow(227)
         let keyboard = game.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "the field opens no keyboard")
-        let lesson = keyboard.buttons["Continue"]
+        let lesson = game.buttons["Continue"]
         if lesson.waitForExistence(timeout: 2) { lesson.tap() }
         for letter in ["m", "o", "o", "n"] { keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", letter)).firstMatch.tap() }
         sleep(1)
@@ -121,8 +121,15 @@ final class Touch: XCTestCase {
         XCTAssertTrue(sheet.waitForExistence(timeout: 15), "no share sheet")
         sleep(1)
         try keep("pocket-1-shared")
+        sheet.swipeUp()
+        let photos = game.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save Image'")).firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), "the picture cannot go to the photos")
+        photos.tap()
+        for word in ["Allow", "OK"] where system.buttons[word].waitForExistence(timeout: 5) { system.buttons[word].tap(); break }
+        sleep(2)
+        try keep("pocket-1-saved")
         let close = game.buttons.matching(NSPredicate(format: "label ==[c] 'close'")).firstMatch
-        if close.exists { close.tap() } else { at(game.frame.width / 2, notch + 20).tap() }
+        if close.exists { close.tap() } else if sheet.exists { at(game.frame.width / 2, notch + 20).tap() }
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "the share sheet stays")
         tapBelow(48)
         let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
@@ -145,7 +152,7 @@ final class Touch: XCTestCase {
         game.activate()
         sleep(20)
         for _ in 0..<10 { tapBelow(126) }
-        sleep(4)
+        sleep(10)
         try keep("pocket-5-review")
     }
 }

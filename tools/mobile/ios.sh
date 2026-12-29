@@ -66,6 +66,8 @@ info "CFBundleDisplayName string $title"
 info "UILaunchScreen dict"
 info "UIApplicationSupportsIndirectInputEvents bool true"
 info "LSRequiresIPhoneOS bool true"
+# The share sheet has "Save Image", and iOS ends an app that does not say why it wants that.
+info "NSPhotoLibraryAddUsageDescription string Keeps the picture that you share in your photos."
 info "MinimumOSVersion string 17.4"
 info "UIDeviceFamily array"; info "UIDeviceFamily: integer 1"; info "UIDeviceFamily: integer 2"
 info "UIRequiredDeviceCapabilities array"; info "UIRequiredDeviceCapabilities: string arm64"; info "UIRequiredDeviceCapabilities: string metal"
