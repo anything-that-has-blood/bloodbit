@@ -228,6 +228,7 @@ Optional packages:
 
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
+- **Villages from rules** (`layout`) need ground that is not flat and houses of blocks that a player can break. Tarn's land is both, so first `layout` must ask for the height under a street.
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
