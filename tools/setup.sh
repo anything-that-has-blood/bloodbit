@@ -8,7 +8,7 @@
 # On macOS: brew install cmake ninja
 set -e
 cd "$(dirname "$0")/.."
-BLOOD=0.0.25
+BLOOD=0.0.26
 export PATH="$HOME/.blood/bin:$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 need() {
     missing=""

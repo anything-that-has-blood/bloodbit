@@ -140,7 +140,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### What your game must do
 
-- **Blood 0.0.25** builds the engine: set `toolchain: "0.0.25"` in `workspace.blood` and run `blood pkg update`. A generic function that calls `ecs.World.step` or `play_crowd` needs `std.Storable` on its part.
+- **Blood 0.0.26** builds the engine: set `toolchain: "0.0.26"` in `workspace.blood` and run `blood pkg update`. Your `package.blood` lists every package that your code uses, also those that came through another one. A generic function over a game, a crowd or a world needs `std.Storable` on its part: `G: bloodbit.Game + std.Storable`. A package that another one lists cannot be a program: the command of a package `NAME` is `command` in `command.blood`, and a package `NAME_command` beside it calls it.
 - **Pack a finished game again.** On new cards of Intel with Linux (Mesa) blending gave black and white spots, and on Wayland a game could stop while nobody saw its window.
 - **Bring these models again** with `tools/bit add`: clips with `--onto` from recordings that rest with the legs apart (crossed legs, a walk above the ground), models with scaled nodes (levels of detail too early or too late), and GLB files whose pictures were dark.
 - **The key F12** belongs to [problems](problems.md) now: the game does not hear it unless `BLOODBIT_PROBLEMS=0`.

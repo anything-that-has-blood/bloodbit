@@ -27,7 +27,7 @@ $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $from = $PWD
 $tools = Join-Path $root ".tools"
-$bloodVersion = "0.0.25"
+$bloodVersion = "0.0.26"
 
 function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 

@@ -35,7 +35,7 @@ A package gives a struct with the trait `bloodbit.Part`. Only `about` must be th
 | Rules that must hold | `promises`, as in a game: `tools/bit` and `blood test` stop when one breaks |
 | Words for an agent | `answer`: `tools/bit alps "land height 12 40"`, `tools/bit tale "talk quests"`. `About.asks` lists the words |
 | Checks | `faults`, for `tools/bit GAME check parts` |
-| A command without a game | a file `command.blood` with a `main`: `tools/bit story tale`. The word of a game becomes its folder |
+| A command without a game | a file `command.blood` with a function `command`, and beside the package `NAME` a package `NAME_command` whose `main` calls it: `tools/bit story tale`. The word of a game becomes its folder |
 | Kinds of entries for content files | a struct with `@derive(bloodbit.Content)`, see [content.md](content.md) |
 | A change of the whole picture | a filter: `app.scene.filters.push(.{ shader: LOOK, values: [1.5] })` in `start` |
 | Its public names | `tools/bit api` and `tools/bit code` read them from the source, as those of the engine, also for the packages in the folder of your own game |
