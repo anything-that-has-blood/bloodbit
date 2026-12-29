@@ -17,4 +17,6 @@ fi
 if [ "$(uname)" = Darwin ]; then export DYLD_LIBRARY_PATH="$PWD/packages/gpu/vendor/moltenvk"; fi
 # Optimised, as finished games are: the whole games in the tests run five times faster, and wrong sums and places still end a test.
 if [ "$part" = 1/1 ]; then blood test --release; exit; fi
-blood test --release --all-reaching --slowest 15 $(git grep -l '^test "' -- packages examples recipes servers checks | cut -d/ -f1,2 | sort -u | awk -v part="${part%/*}" -v parts="${part#*/}" 'NR % parts == part % parts')
+folders=$(git grep -l '^test "' -- packages examples recipes servers checks | cut -d/ -f1,2 | sort -u | awk -v part="${part%/*}" -v parts="${part#*/}" 'NR % parts == part % parts')
+echo "Part $part:" $folders
+blood test --release --all-reaching --slowest 15 $folders

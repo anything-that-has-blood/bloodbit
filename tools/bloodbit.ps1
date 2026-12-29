@@ -164,6 +164,7 @@ try {
             if ($parts -eq 1) { blood test --release; Stop-OnFailure "blood test"; break }
             $folders = @(git grep -l -E "^test ." -- packages examples recipes servers checks | ForEach-Object { ($_ -split "/")[0..1] -join "/" } | Sort-Object -Unique)
             $mine = @(for ($i = $part - 1; $i -lt $folders.Count; $i += $parts) { $folders[$i] })
+            Write-Host "Part ${part}/${parts}: $mine"
             blood test --release --all-reaching --slowest 15 @mine; Stop-OnFailure "blood test"
         }
     }
