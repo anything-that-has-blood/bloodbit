@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Models as voxels**: `voxel.Grid.of_model(bytes, metres)` turns a whole model with its pictures, bones, glass and glow into one grid, and `Grid.of_mesh` takes a picture ([voxel.md](voxel.md#files-of-magicavoxel-and-meshes)).
 - **Walls of voxels without dots of light**: where a large face met small ones, single pixels showed what is behind the wall. A look of your own needs the lines of `voxel.TIGHT` at the end of `vertex()` ([voxel.md](voxel.md)).
 - **Glass, water and pictures on voxels**: `voxel.Paint` has `clear`, `soft` (one walks through it), another colour for `top` and `bottom`, and a `picture` for each side, with `World.pictures`. Glass in files of MagicaVoxel is clear now ([voxel.md](voxel.md#pictures-tops-glass-and-water)).
 - **Shapes smaller than a voxel**: steps, slabs, fences that join, panes and doors, or any form of 8 x 8 x 8 parts, with `voxel.Paint { form: voxel.Form.steps() }`. Walkers climb them, lines go past them ([voxel.md](voxel.md#shapes-smaller-than-a-voxel)).

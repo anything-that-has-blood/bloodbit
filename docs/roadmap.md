@@ -163,7 +163,7 @@ In optional packages, when a game needs it:
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
 - **Voxels**, most of it found while `tarn` was made:
-  - strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
+  - strain (a beam that breaks under its load);
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
   - light that walls stop: a lamp without a shadow shines through rock, and `tarn` only guesses how dark a cave is from nine rays;
   - the bodies of small parts in the ground on other threads.

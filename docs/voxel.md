@@ -90,7 +90,9 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 - It knows models, scenes with groups, turns and hidden parts, colours, and the materials metal, emission and glass.
   Of an animation it takes the first picture.
 - A broken file fails with `voxel.Broken`: `town.vox: a voxel lies outside its model`. The tests read 10,000 broken files.
-- `Grid.of_mesh(mesh, metres, paint, hollow)` fills a closed mesh, or makes only its shell. The colours of the corners go over the paint; pictures do not count.
+- `Grid.of_mesh(mesh, metres, paint, hollow, picture)` fills a closed mesh, or makes only its shell. The colours of the corners and the pixels of the picture go over the paint.
+- `Grid.of_model(bytes, metres)` makes one grid of a whole `.model`, as it stands without a clip: `voxel.Grid.of_model(app.bytes("assets/knight.model") ?? return, 0.04)`. A voxel gets the mean of the pixels that it covers.
+  A picture with more colours than a grid has paints gets coarser steps of colour. `tools/bit breach.cases level casts` shows models beside their voxels.
 
 ## How it works
 

@@ -4,14 +4,17 @@ namespace voxel
 /// So near to a side of a voxel, a surface counts as on it.
 const SKIN: f32 = 0.001
 
-/// A mesh in voxels, with what lies along its axes `u` and `v` seen along `k`.
-struct Mould { places: Vec<geo.Vec3>, tints: Vec<geo.Colour>, size: Spot }
+/// What covers triangles: a paint, a picture with its smaller copies that goes over the colour of the paint, and how solid the picture must be to count.
+struct Coat { paint: Paint, width: u32 = 0, height: u32 = 0, copies: Vec<Vec<u8>> = [], cutoff: f32 = 0.0 }
+
+/// Meshes in voxels, with what lies along their axes `u` and `v` seen along `k`. `coat_of` has a number for each triangle.
+struct Mould { places: Vec<geo.Vec3> = [], tints: Vec<geo.Colour> = [], uvs: Vec<geo.Vec2> = [], triangles: Vec<u32> = [], coat_of: Vec<u32> = [], coats: Vec<Coat> = [], size: Spot = Spot { x: 0, y: 0, z: 0 } }
 
 /// Where a line along an axis goes through the surface.
-@derive(Copy) struct Hole { column: u32, depth: f32, out: bool, tint: geo.Colour }
+@derive(Copy) struct Hole { column: u32, depth: f32, out: bool, tint: geo.Colour, coat: u32 }
 
 /// `more` is a second voxel that keeps a thin slope together, and `back` the way below the surface.
-@derive(Copy) struct Mark { at: Spot, more: Spot, back: Spot, tint: geo.Colour }
+@derive(Copy) struct Mark { at: Spot, more: Spot, back: Spot, tint: geo.Colour, coat: u32 }
 
 fn along(p: geo.Vec3, axis: u64) -> f32 { if axis == 0 { p.x } else if axis == 1 { p.y } else { p.z } }
 fn from_axes(axis: u64, k: f32, u: f32, v: f32) -> geo.Vec3 { if axis == 0 { geo.vec3(k, u, v) } else if axis == 1 { geo.vec3(v, k, u) } else { geo.vec3(u, v, k) } }
@@ -27,7 +30,9 @@ fn crosses(a: geo.Vec2, b: geo.Vec2, at: geo.Vec2) -> bool {
 fn doubled(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
 
 /// Looks along an axis at a triangle and calls `see` for each middle of a voxel that it covers.
-fn Mould.cover(me: Mould, corners: [u32; 3], axis: u64, see: |i32, i32, f32, geo.Colour|) -> bool {
+fn Mould.cover(me: Mould, triangle: u64, axis: u64, see: |i32, i32, f32, geo.Colour|) -> bool {
+    let corners = me.corners(triangle)
+    let less = me.smaller(triangle)
     let p = [me.places[corners[0].to_u64()], me.places[corners[1].to_u64()], me.places[corners[2].to_u64()]]
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3)
     let flat = [geo.vec2(along(p[0], u), along(p[0], v)), geo.vec2(along(p[1], u), along(p[1], v)), geo.vec2(along(p[2], u), along(p[2], v))]
@@ -45,25 +50,58 @@ fn Mould.cover(me: Mould, corners: [u32; 3], axis: u64, see: |i32, i32, f32, geo
         let c = doubled(flat[0], flat[1], at) / whole
         let depth = along(p[0], axis) + (along(p[1], axis) - along(p[0], axis)) * b + (along(p[2], axis) - along(p[0], axis)) * c
         found = true
-        see(i, j, std.num.clamp(depth, along(low, axis), along(high, axis)), me.tint(corners, b, c))
+        see(i, j, std.num.clamp(depth, along(low, axis), along(high, axis)), me.tint(triangle, less, b, c))
     } }
     found
 }
 
-/// The colour at a point of a triangle. It has steps, so that a smooth change does not take all paints.
-fn Mould.tint(me: Mould, corners: [u32; 3], b: f32, c: f32) -> geo.Colour {
+fn Mould.corners(me: Mould, triangle: u64) -> [u32; 3] { [me.triangles[triangle * 3], me.triangles[triangle * 3 + 1], me.triangles[triangle * 3 + 2]] }
+
+/// Which copy of its picture has pixels about as large as a voxel, so that a voxel gets the mean of what it covers.
+fn Mould.smaller(me: Mould, triangle: u64) -> u64 {
+    let coat = me.coats[me.coat_of[triangle].to_u64()]
+    if coat.copies.len() < 2 { return 0 }
+    let corners = me.corners(triangle)
+    let (a, b, c) = (corners[0].to_u64(), corners[1].to_u64(), corners[2].to_u64())
+    let room = me.places[b].sub(me.places[a]).cross(me.places[c].sub(me.places[a])).length()
+    let pixels = std.f32.abs(doubled(me.uvs[a], me.uvs[b], me.uvs[c])) * coat.width.to_f32() * coat.height.to_f32()
+    let less: u64 = 0
+    while pixels > room * 2.0 && less + 1 < coat.copies.len() { pixels = pixels / 4.0; less += 1 }
+    less
+}
+
+fn pixel_at(value: f32, size: u32) -> u64 { std.num.min(((value - std.f32.floor(value)) * size.to_f32()).to_u32(), size - 1).to_u64() }
+
+/// The pixel at a place of a picture, from 0 to 1. Past its edge it begins again.
+fn Coat.pixel(me: Coat, less: u64, at: geo.Vec2) -> geo.Colour {
+    let (wide, high) = (std.num.max(me.width >> less.to_u32(), 1), std.num.max(me.height >> less.to_u32(), 1))
+    let first = (pixel_at(at.y, high) * wide.to_u64() + pixel_at(at.x, wide)) * 4
+    let bytes = me.copies[less]
+    geo.rgba(bytes[first].to_f32() / 255.0, bytes[first + 1].to_f32() / 255.0, bytes[first + 2].to_f32() / 255.0, bytes[first + 3].to_f32() / 255.0)
+}
+
+/// The colour at a point of a triangle, with how solid it is.
+fn Mould.tint(me: Mould, triangle: u64, less: u64, b: f32, c: f32) -> geo.Colour {
+    let corners = me.corners(triangle)
+    let coat = me.coats[me.coat_of[triangle].to_u64()]
     let (one, two, three) = (me.tints[corners[0].to_u64()], me.tints[corners[1].to_u64()], me.tints[corners[2].to_u64()])
     let mixed = one.scale(1.0 - b - c).add(two.scale(b)).add(three.scale(c)).to_shown()
-    geo.rgb(stepped(mixed.r), stepped(mixed.g), stepped(mixed.b))
+    if coat.copies.is_empty() { return mixed }
+    let uv = me.uvs[corners[0].to_u64()].scale(1.0 - b - c).add(me.uvs[corners[1].to_u64()].scale(b)).add(me.uvs[corners[2].to_u64()].scale(c))
+    let dot = coat.pixel(less, uv)
+    geo.rgba(mixed.r * dot.r, mixed.g * dot.g, mixed.b * dot.b, dot.a)
 }
 fn tint_at(mesh: stage.Mesh, corner: u32) -> geo.Colour {
     let bits = mesh.light(corner)
     geo.bytes((bits & 255).to_u8(), (bits >> 8 & 255).to_u8(), (bits >> 16 & 255).to_u8())
 }
-fn stepped(value: f32) -> f32 { std.f32.round_ties_even(std.num.clamp(value, 0.0, 1.0) * 15.0) / 15.0 }
+fn stepped(value: f32, steps: f32) -> f32 { std.f32.round_ties_even(std.num.clamp(value, 0.0, 1.0) * steps) / steps }
 
 /// The voxels that the surface of a triangle goes through, one thick, and for each the next one below the surface.
-fn Mould.marks(me: Mould, corners: [u32; 3], mut marks: Vec<Mark>) {
+fn Mould.marks(me: Mould, triangle: u64, mut marks: Vec<Mark>) {
+    let corners = me.corners(triangle)
+    let coat = me.coat_of[triangle]
+    let cutoff = me.coats[coat.to_u64()].cutoff
     let p = [me.places[corners[0].to_u64()], me.places[corners[1].to_u64()], me.places[corners[2].to_u64()]]
     let normal = p[2].sub(p[0]).cross(p[1].sub(p[0]))
     let sides = geo.vec3(std.f32.abs(normal.x), std.f32.abs(normal.y), std.f32.abs(normal.z))
@@ -73,15 +111,17 @@ fn Mould.marks(me: Mould, corners: [u32; 3], mut marks: Vec<Mark>) {
     let end = me.size.sub(spot(1, 1, 1))
     let zero = spot(0, 0, 0)
     let slope = std.num.max(along(sides, (axis + 1) % 3), along(sides, (axis + 2) % 3)) / std.num.max(along(sides, axis), 0.000001) * 0.5
-    let found = me.cover(corners, axis) { i, j, depth, tint =>
+    let found = me.cover(triangle, axis) { i, j, depth, tint =>
+        if tint.a < cutoff { return }
         let on = from_axes(axis, depth + inward * SKIN, i.to_f32() + 0.5, j.to_f32() + 0.5)
         let at = spot_at(on).high(zero).low(end)
         let above = spot_at(on.add(from_axes(axis, slope, 0.0, 0.0))).high(zero).low(end)
         let more = if above != at { above } else { spot_at(on.sub(from_axes(axis, slope, 0.0, 0.0))).high(zero).low(end) }
-        marks.push(Mark { at, more, back, tint })
+        marks.push(Mark { at, more, back, tint, coat })
     }
     if found { return }
-    let tint = me.tint(corners, 0.34, 0.33)
+    let tint = me.tint(triangle, me.smaller(triangle), 0.34, 0.33)
+    if tint.a < cutoff { return }
     for i in 0..3u64 {
         let way = p[(i + 1) % 3].sub(p[i])
         let length = way.length()
@@ -90,29 +130,48 @@ fn Mould.marks(me: Mould, corners: [u32; 3], mut marks: Vec<Mark>) {
         for step in 0..steps + 1 {
             let on = p[i].add(way.scale(step.to_f32() / steps.to_f32())).add(from_axes(axis, inward * SKIN, 0.0, 0.0))
             let at = spot_at(on).high(zero).low(end)
-            marks.push(Mark { at, more: at, back, tint })
+            marks.push(Mark { at, more: at, back, tint, coat })
         }
     }
 }
 
-/// Paints of a grid, with the last one kept, for neighbours have the same.
-struct Brush { paint: Paint, tint: geo.Colour = geo.Colour.NOTHING, number: u8 = 0 }
-fn Brush.on(mut me: Brush, mut grid: Grid, tint: geo.Colour) -> u8 {
-    if me.number == 0 || me.tint != tint {
-        me.number = grid.paint(Paint { colour: me.paint.colour.mul(tint), roughness: me.paint.roughness, metalness: me.paint.metalness, glow: me.paint.glow })
+/// Paints of a grid, with the last one kept, for neighbours have the same. Colours have steps, so that a smooth change does not take all paints.
+struct Brush { paints: Vec<Paint>, steps: f32 = 15.0, tint: geo.Colour = geo.Colour.NOTHING, coat: u32 = 0, number: u8 = 0 }
+fn Brush.on(mut me: Brush, mut grid: Grid, tint: geo.Colour, coat: u32) -> u8 {
+    if me.number == 0 || me.tint != tint || me.coat != coat {
+        let paint = me.paints[coat.to_u64()]
+        me.number = grid.paint(Paint { colour: paint.colour.mul(me.step(tint)), ..paint })
         me.tint = tint
+        me.coat = coat
     }
     me.number
 }
+fn Brush.step(me: Brush, tint: geo.Colour) -> geo.Colour { geo.rgb(stepped(tint.r, me.steps), stepped(tint.g, me.steps), stepped(tint.b, me.steps)) }
 
-/// Fills what the surface closes in. An upright line that goes in and never comes out has no inside.
-fn Mould.fill(me: Mould, triangles: [u32], mut grid: Grid, mut brush: Brush) {
+/// So many colours for each channel that a grid has paints for all of them.
+fn Brush.choose(mut me: Brush, marks: [Mark]) {
+    for steps in [15.0f32, 12.0, 10.0, 8.0, 7.0, 6.0, 5.0, 4.0] {
+        me.steps = steps
+        let seen: std.Set<u64> = std.Set.new()
+        for mark in marks {
+            let tint = me.step(mark.tint)
+            let _ = seen.insert(((mark.coat.to_u64() * 32 + (tint.r * steps).to_u64()) * 32 + (tint.g * steps).to_u64()) * 32 + (tint.b * steps).to_u64())
+            if seen.len() > 255 { break }
+        }
+        if seen.len() <= 255 { return }
+    }
+}
+
+/// Fills what the surface closes in. An upright line that goes in and never comes out has no inside, and leaves with holes close nothing in.
+fn Mould.fill(me: Mould, mut grid: Grid, mut brush: Brush) {
     let holes: Vec<Hole> = []
-    for i in 0..triangles.len() / 3 {
-        let corners = [triangles[i * 3], triangles[i * 3 + 1], triangles[i * 3 + 2]]
+    for i in 0..me.coat_of.len() {
+        let coat = me.coat_of[i]
+        if me.coats[coat.to_u64()].cutoff > 0.0 { continue }
+        let corners = me.corners(i)
         let (a, b, c) = (me.places[corners[0].to_u64()], me.places[corners[1].to_u64()], me.places[corners[2].to_u64()])
         let out = doubled(geo.vec2(a.z, a.x), geo.vec2(b.z, b.x), geo.vec2(c.z, c.x)) > 0.0
-        let _ = me.cover(corners, 1) { z, x, depth, tint => holes.push(Hole { column: (x * me.size.z + z).to_u32(), depth, out, tint }) }
+        let _ = me.cover(i, 1) { z, x, depth, tint => holes.push(Hole { column: (x * me.size.z + z).to_u32(), depth, out, tint, coat }) }
     }
     holes.sort_by({ a, b => if a.column != b.column { if a.column < b.column { .Less } else { .Greater } } else if a.depth < b.depth { .Less } else if a.depth > b.depth { .Greater } else { .Equal } })
     let first: u64 = 0
@@ -127,7 +186,7 @@ fn Mould.fill(me: Mould, triangles: [u32], mut grid: Grid, mut brush: Brush) {
             if sum != 0 || inside == 0 || i + 1 == end { continue }
             let low = std.num.max(std.f32.ceil(holes[i].depth - 0.5).to_i32(), 0)
             let high = std.num.min(std.f32.ceil(holes[i + 1].depth - 0.5).to_i32(), me.size.y)
-            if low < high { let _ = grid.run(column / me.size.z, column % me.size.z, low, high, brush.on(mut grid, holes[i].tint)) }
+            if low < high { let _ = grid.run(column / me.size.z, column % me.size.z, low, high, brush.on(mut grid, holes[i].tint, holes[i].coat)) }
         }
         first = end
     }
@@ -142,39 +201,120 @@ fn Grid.empty_out(mut me: Grid) {
     for at in inner { let _ = me.run(at.x, at.z, at.y, at.y + 1, 0) }
 }
 
+/// A picture with its smaller copies, each half as wide.
+fn copies_of(picture: bloodbit.Pixels) -> Vec<Vec<u8>> {
+    if picture.bytes.len() != picture.width.to_u64() * picture.height.to_u64() * 4 || picture.bytes.is_empty() { return [] }
+    let copies: Vec<Vec<u8>> = [picture.bytes.clone()]
+    let (wide, high) = (picture.width.to_u64(), picture.height.to_u64())
+    while wide > 1 || high > 1 {
+        let (less_wide, less_high) = (std.num.max(wide / 2, 1), std.num.max(high / 2, 1))
+        let copy: Vec<u8> = Vec.with_capacity(less_wide * less_high * 4)
+        let last = copies.len() - 1
+        for y in 0..less_high { for x in 0..less_wide { for k in 0..4u64 {
+            let sum: u32 = 0
+            for (i, j) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] { sum += copies[last][(std.num.min(y * 2 + j, high - 1) * wide + std.num.min(x * 2 + i, wide - 1)) * 4 + k].to_u32() }
+            copy.push(((sum + 2) / 4).to_u8())
+        } } }
+        copies.push(move copy)
+        wide = less_wide
+        high = less_high
+    }
+    copies
+}
+
+/// Adds the triangles of a mesh, whose corners `place` puts where they belong.
+fn Mould.add(mut me: Mould, mesh: stage.Mesh, coat: u32, metres: f32, place: |u32| -> geo.Vec3) {
+    let first = me.places.len().to_u32()
+    for i in 0..mesh.corners() {
+        let uv = mesh.uvs(i)
+        me.places.push(place(i).scale(1.0 / metres))
+        me.tints.push(tint_at(mesh, i))
+        me.uvs.push(geo.vec2(uv.x, uv.y))
+    }
+    for i in 0..mesh.full().to_u64() / 3 { me.coat_of.push(coat); for k in 0..3u64 { me.triangles.push(first + mesh.indices[i * 3 + k]) } }
+}
+
 /// A mesh as voxels of so many metres, and where its lowest corner lies, counted in voxels from the middle of the mesh.
-/// The colours of the corners go over the colour of the paint; pictures do not count. A closed mesh is full inside, or not with `hollow`.
+/// The colours of the corners and the pixels of a `picture` go over the colour of the paint. A closed mesh is full inside, or not with `hollow`.
 /// `.None` when it has no triangle, or needs more than a grid has.
-pub fn Grid.of_mesh(mesh: stage.Mesh, metres: f32, paint: Paint = Paint {}, hollow: bool = false) -> Option<Fragment> {
-    if mesh.full() < 3 || !(metres > 0.0) { return .None }
-    let mould = Mould { places: [], tints: [], size: spot(0, 0, 0) }
+pub fn Grid.of_mesh(mesh: stage.Mesh, metres: f32, paint: Paint = Paint {}, hollow: bool = false, picture: Option<bloodbit.Pixels> = Option.None) -> Option<Fragment> {
+    if !(metres > 0.0) { return .None }
+    let coat = Coat { paint }
+    if picture is .Some(picture) { coat = Coat { paint, width: picture.width, height: picture.height, copies: copies_of(picture) } }
+    let mould = Mould { coats: [move coat] }
+    mould.add(mesh, 0, metres, { i => mesh.place(i) })
+    mould.cast(hollow)
+}
+
+/// The model of a file as voxels of so many metres, as it stands without a clip: with all its parts, colours, pictures, glass and glow. `bytes` are those of a `.model`.
+/// Pictures that models share in files of their own do not count. `.None` when the file is broken, has no triangle, or needs more than a grid has.
+pub fn Grid.of_model(move bytes: Vec<u8>, metres: f32, hollow: bool = false) -> Option<Fragment> {
+    if !(metres > 0.0) { return .None }
+    let model = try { assets.Model.read(move bytes)? } catch { _ => return .None }
+    let mould = Mould {}
+    for surface in model.surfaces {
+        let shine = std.num.max(std.num.max(surface.emission.r, surface.emission.g), surface.emission.b)
+        let paint = Paint { colour: geo.rgb(surface.colour.r, surface.colour.g, surface.colour.b), roughness: surface.roughness, metalness: surface.metalness, glow: if surface.glow is .None { shine * surface.energy } else { 0.0 }, clear: if surface.clear { 1.0 - surface.colour.a } else { 0.0 } }
+        let coat = Coat { paint, cutoff: surface.cutoff }
+        if surface.picture is .Some(number) {
+            let sheet = model.sheets[number.to_u64()]
+            coat.width = sheet.width
+            coat.height = sheet.height
+            for i in 0..sheet.copies.len() { coat.copies.push(if sheet.packed { stage.unpacked(sheet.copies[i], std.num.max(sheet.width >> i.to_u32(), 1).to_u64(), std.num.max(sheet.height >> i.to_u32(), 1).to_u64()) } else { sheet.copies[i].clone() }) }
+        }
+        mould.coats.push(move coat)
+    }
+    let places = model.places(model.rests())
+    for i in 0..model.limbs.len() {
+        let limb = model.limbs[i]
+        for number in limb.bodies {
+            let body = model.bodies[number.to_u64()]
+            if limb.skeleton is .Some(skeleton) {
+                let bones = model.skeletons[skeleton.to_u64()]
+                let ways = [places[bones.bones[k].to_u64()].mul(bones.rest[k]) for k in 0..bones.bones.len()]
+                mould.add(body.mesh, body.surface, metres, { corner => led(body.mesh, corner, ways) })
+            } else { mould.add(body.mesh, body.surface, metres, { corner => places[i].apply(body.mesh.place(corner)) }) }
+        }
+    }
+    mould.cast(hollow)
+}
+
+/// Where bones put a corner. See `assets.pack_bones`.
+fn led(mesh: stage.Mesh, corner: u32, ways: [geo.Transform]) -> geo.Vec3 {
+    let (at, packed) = (mesh.place(corner), mesh.custom(corner))
+    let sum = geo.Vec3.ZERO
+    for (bones, shares) in [(packed.x.to_u32(), packed.z.to_u32()), (packed.y.to_u32(), packed.w.to_u32())] {
+        for (bone, share) in [(bones % 1024, shares % 256), (bones / 1024, shares / 256)] { if share > 0 { sum = sum.add(ways[bone.to_u64()].apply(at).scale(share.to_f32() / 255.0)) } }
+    }
+    sum
+}
+
+fn Mould.cast(mut me: Mould, hollow: bool) -> Option<Fragment> {
+    if me.triangles.is_empty() { return .None }
     let low = geo.Vec3.INF
     let high = geo.Vec3.LOWEST
-    for i in 0..mesh.corners() {
-        let at = mesh.place(i).scale(1.0 / metres)
+    for at in me.places {
         for side in [at.x, at.y, at.z] { if !(std.f32.abs(side) < 1000000.0) { return .None } }
-        mould.places.push(at)
-        mould.tints.push(tint_at(mesh, i))
         low = low.min(at)
         high = high.max(at)
     }
     let corner = spot_at(low.add(geo.vec3(SKIN, SKIN, SKIN)))
-    mould.size = spot_at(high.sub(geo.vec3(SKIN, SKIN, SKIN))).high(corner).sub(corner).add(spot(1, 1, 1))
-    if !fits(mould.size) || mould.size.count() > MOST_VOXELS { return .None }
-    for i in 0..mould.places.len() { mould.places[i] = mould.places[i].sub(corner.vec3()) }
-    let grid = Grid.new(mould.size)
-    let brush = Brush { paint }
-    let triangles = mesh.indices[0..mesh.full().to_u64()]
-    mould.fill(triangles, mut grid, mut brush)
+    me.size = spot_at(high.sub(geo.vec3(SKIN, SKIN, SKIN))).high(corner).sub(corner).add(spot(1, 1, 1))
+    if !fits(me.size) || me.size.count() > MOST_VOXELS { return .None }
+    for i in 0..me.places.len() { me.places[i] = me.places[i].sub(corner.vec3()) }
+    let grid = Grid.new(me.size)
     let marks: Vec<Mark> = []
-    for i in 0..triangles.len() / 3 { mould.marks([triangles[i * 3], triangles[i * 3 + 1], triangles[i * 3 + 2]], mut marks) }
+    for i in 0..me.coat_of.len() { me.marks(i, mut marks) }
+    let brush = Brush { paints: [coat.paint for coat in me.coats] }
+    brush.choose(marks)
+    me.fill(mut grid, mut brush)
     // The middle of a voxel decides about solid things, so the skin only paints them. It stays where nothing solid is behind it.
     let own: Vec<Mark> = []
     for mark in marks {
-        if grid.get(mark.at) != 0 { grid.set(mark.at, brush.on(mut grid, mark.tint)) } else if grid.get(mark.at.add(mark.back)) != 0 { grid.set(mark.at.add(mark.back), brush.on(mut grid, mark.tint)) } else { own.push(mark) }
+        if grid.get(mark.at) != 0 { grid.set(mark.at, brush.on(mut grid, mark.tint, mark.coat)) } else if grid.get(mark.at.add(mark.back)) != 0 { grid.set(mark.at.add(mark.back), brush.on(mut grid, mark.tint, mark.coat)) } else { own.push(mark) }
     }
     for mark in own {
-        let number = brush.on(mut grid, mark.tint)
+        let number = brush.on(mut grid, mark.tint, mark.coat)
         grid.set(mark.at, number)
         if grid.get(mark.more) == 0 { grid.set(mark.more, number) }
     }
