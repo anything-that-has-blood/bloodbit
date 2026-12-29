@@ -124,9 +124,10 @@ jobs:
     needs: [plan, pages]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     concurrency: site-online
     permissions:
+      actions: read
       contents: write
       pages: write
       id-token: write
@@ -153,9 +154,15 @@ jobs:
           ONLINE: ${{ needs.plan.outputs.online }}
           FROM: ${{ inputs.from }}
         run: |
-          mkdir -p dist
-          gh release download site -p site.zip -D dist
-          unzip -q dist/site.zip -d dist/site
+          mkdir -p dist/site
+          if gh release download site -p site.zip -D dist || gh release download site -p site-new.zip -O dist/site.zip; then
+            unzip -q dist/site.zip -d dist/site
+          else
+            echo "The release has no site: the copy of the last run that went online takes its place."
+            copy=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=20" --jq '[.artifacts[] | select(.expired | not)][0].id')
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$copy/zip" > dist/site.zip
+            unzip -p dist/site.zip artifact.tar | tar -x -C dist/site
+          fi
           rm dist/site.zip
           if [ -n "$FROM" ]; then
             gh release download site -p "$FROM.zip" -D dist
@@ -179,7 +186,13 @@ jobs:
           badge examples "$(ls -d examples/*/ | wc -l)"
       - name: Play one page, so that no broken engine goes online
         run: tools/bit browser dist/site --page cube/game/ --software --picture dist/cube.png
-      - run: cd dist/site && zip -qr ../site.zip . && gh release upload site ../site.zip --clobber
+      - name: Keep the site in the release, the old one until the new one is whole
+        run: |
+          (cd dist/site && zip -qr ../site-new.zip .)
+          for try in 1 2 3; do timeout 120 gh release upload site dist/site-new.zip --clobber && break; [ $try -lt 3 ]; done
+          gh release delete-asset site site.zip --yes || echo "There was no old one."
+          new=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/site" --jq '.assets[] | select(.name == "site-new.zip" and .state == "uploaded").id')
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$new" -f name=site.zip --jq .name
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: dist/site
