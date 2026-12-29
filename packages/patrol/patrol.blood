@@ -1,0 +1,218 @@
+/// The cars of guards: things of the town as all cars are, that go where the search needs them.
+namespace patrol
+
+/// Half of a car that stands across a road, with room beside it for a bar.
+const HALF_CAR: f32 = 2.2
+/// How thick and how high a bar is.
+const THICK: f32 = 0.3
+const HIGH: f32 = 1.05
+
+/// A bar beside a car that shuts a road: a body that another car can run over, and how long it is.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Bar { pub body: bump.Body, pub long: f32 }
+
+/// One guard with a car.
+@derive(papers.Kept) pub struct Patrol {
+    /// Its number in the search.
+    pub who: u32
+    /// Its number in the town, as soon as there is room for it before its post.
+    pub id: Option<u32> = Option.None
+    pub at: geo.Vec3
+    pub ahead: geo.Vec3 = geo.Vec3.FORWARD
+    /// Where it was sent last.
+    to: geo.Vec3 = geo.Vec3.ZERO
+    /// The middle of the road that it shuts. It `opens` for others of them.
+    pub shuts: Option<geo.Vec3> = Option.None
+    pub opens: bool = false
+    /// The car that it wants to hit. It goes after it as long as it is near and nothing is between them, also in the dark.
+    pub after: Option<u32> = Option.None
+    pub bars: Vec<Bar> = []
+}
+
+/// All of them. `follow` takes the events of the search, `shut` comes before the steps of the town, and `drive`, `walk` and `say_where` come after them.
+@derive(papers.Kept) pub struct Patrols {
+    /// Their kind in the garage of the town, and in the file of the search.
+    pub car: u32 = 0
+    pub kind: str = "car"
+    pub colour: u32 = 0xe8ecf4
+    /// So near one leaves its lane to ram who flees, and so far away it goes back.
+    pub rams: f32 = 36.0
+    pub gives_up: f32 = 50.0
+    /// The numbers of the players in the search, in the order of `town.players`.
+    pub players: Vec<u32> = []
+    /// Somebody else who flees in a car: the number in the search, and the car.
+    pub flees: Vec<(u32, u32)> = []
+    pub all: Vec<Patrol> = []
+    beats: Vec<Beat> = []
+    /// Usual cars that the search knows of.
+    usual: Vec<u32> = []
+}
+
+/// Whether nothing stands between two places, at the height of the eyes. Cars are too low for it. The walls are bodies of layer 1.
+pub fn clear(space: bump.Space, a: geo.Vec3, b: geo.Vec3) -> bool { let from_ = a.add(.{ y: 1.6 }); space.ray(from_.place(), b.add(.{ y: 1.2 }).sub(from_), layers: 1) is .None }
+
+pub fn Patrols.has(me: Patrols, id: u32) -> bool { me.all.any({ (one: Patrol) -> bool => one.id == .Some(id) }) }
+
+/// A guard comes out of a post with a car, or is back in it. Other events are none of its business.
+pub fn Patrols.follow(mut me: Patrols, mut town: bustle.Town, search: hunt.Hunt, event: hunt.Event) {
+    match event {
+        .Comes(who) => { if search.kind(who) == me.kind { me.all.push(Patrol { who, at: search.at(who) }) } }
+        .Goes(who) => {
+            for i in 0..me.all.len() { if me.all[i].who == who { me.open(mut town, i); if me.all[i].id is .Some(id) { if town.car(id) is .Some(k) { if town.drives(k) { town.take_away(id, "it is back at its post") } else { town.cars[k].matters = false } } } } }
+            me.all.retain({ (one: Patrol) -> bool => one.who != who })
+        }
+        _ => {}
+    }
+}
+
+/// Puts the cars across the roads that they shut, and the bars beside them down. Traffic sees them by `town.things`.
+pub fn Patrols.shut(mut me: Patrols, mut town: bustle.Town, seconds: f32) {
+    let own = me.car
+    for i in 0..me.all.len() {
+        let one = me.all[i].clone()
+        let (road, id) = (one.shuts ?? continue, one.id ?? continue)
+        let half = half_of(town.net, road)
+        // The bar goes down when nobody is below it, and stays down until one of the guards wants to pass.
+        let opens = town.cars.any({ (car: bustle.Auto) -> bool => car.id != id && (one.opens && car.pose.at.distance_to(road) < 7.0 || car.kind == own && wants_through(car, road, one.ahead, half)) })
+        let (at, ahead) = (one.at.lerp(road.add(one.ahead.scale(if opens { half + 2.2 } else { 0.0 })), std.f32.min(seconds * 3.0, 1.0)), one.ahead)
+        if !town.stand(id, at, ahead) { me.all[i].shuts = .None; continue }
+        me.all[i].at = at
+        me.all[i].opens = opens
+        if opens { me.open(mut town, i) } else if one.bars.is_empty() { me.lower(mut town, i, road, half) }
+        if !opens { town.things.push(roads.Thing { at: road, ahead, long: half * 2.0 + 1.8, wide: 2.0, stays: true }) }
+    }
+}
+
+/// From the middle of a road to the edge of its last lane.
+fn half_of(net: roads.Net, road: geo.Vec3) -> f32 {
+    let (way, _) = net.near(road) ?? return 3.6
+    let kind = net.kind(way)
+    kind.half() - kind.edge
+}
+
+/// Whether a car is on the way to the other side of a bar. One that only stands near it, or stays on this side, is not.
+fn wants_through(car: bustle.Auto, road: geo.Vec3, across: geo.Vec3, half: f32) -> bool {
+    let along = geo.vec3(-across.z, 0.0, across.x)
+    let (here, there) = (car.pose.at.sub(road), car.road.goal.at.sub(road))
+    let before = here.dot(along)
+    if car.waits || std.f32.abs(before) > 14.0 || std.f32.abs(here.dot(across)) > half + 1.4 || car.pose.turn.apply(geo.Vec3.FORWARD).dot(along) * before > 0.0 { return false }
+    car.rams is .Some(_) || there.dot(along) * before < 0.0 || std.f32.abs(there.dot(across)) > half + 2.4
+}
+
+fn Patrols.lower(mut me: Patrols, mut town: bustle.Town, i: u64, road: geo.Vec3, half: f32) {
+    let ahead = me.all[i].ahead
+    let long = half + 1.6 - HALF_CAR
+    let turn = geo.Quat.looking(geo.vec3(-ahead.z, 0.0, ahead.x), geo.Vec3.UP)
+    for side in [-HALF_CAR - long * 0.5, HALF_CAR + long * 0.5] { me.all[i].bars.push(Bar { body: town.space.add(.Box { size: geo.vec3(long, HIGH, THICK) }, road.add(ahead.scale(side)).add(.{ y: HIGH * 0.5 }).place(), turn: turn, heavy: 40.0, layer: 2), long }) }
+}
+
+fn Patrols.open(mut me: Patrols, mut town: bustle.Town, i: u64) { for bar in me.all[i].bars { town.space.remove(bar.body) }; me.all[i].bars = [] }
+
+/// Each car goes through the traffic to where the search wants it, stands across the road there to shut it, or rams who flees in a car before it.
+/// Others who drive towards a shut road brake and turn round. Those of `flees` who did are the answer, so that the game gives them another goal; all others get one here.
+/// Whose car does not drive any more is out of the search, and its post sends another one.
+pub fn Patrols.drive(mut me: Patrols, mut town: bustle.Town, mut search: hunt.Hunt) -> Vec<u32> {
+    for i in 0..me.all.len() { me.drive_one(mut town, mut search, i) }
+    me.turn_cars(mut town)
+}
+
+fn Patrols.turn_cars(me: Patrols, mut town: bustle.Town) -> Vec<u32> {
+    let fled: Vec<u32> = []
+    for one in me.all {
+        let road = one.shuts ?? { continue }
+        let half = half_of(town.net, road)
+        for car in town.traffic.cars.clone() {
+            let i = town.car(car.tag) ?? continue
+            if town.cars[i].kind == me.car { continue }
+            let (at, ahead) = town.traffic.place(town.net, car)
+            let before = road.sub(at)
+            if before.dot(ahead) < 0.0 || before.dot(ahead) > 36.0 || std.f32.abs(before.cross(ahead).y) > half + 1.4 { continue }
+            town.traffic.hold(car.number, 0.3)
+            if car.speed > 1.0 || !town.traffic.turn_back(town.net, car.number) { continue }
+            if me.flees.any({ (other: (u32, u32)) -> bool => other.1 == car.tag }) { fled.push(car.tag) } else { town.send_on(car.tag) }
+        }
+    }
+    fled
+}
+
+fn Patrols.drive_one(mut me: Patrols, mut town: bustle.Town, mut search: hunt.Hunt, i: u64) {
+    let one = me.all[i].clone()
+    let (goal, _) = search.goal(one.who) ?? (one.at, 0.0)
+    let id = one.id ?? {
+        let (from_, to) = (town.net.goal(one.at) ?? return, town.net.goal(goal) ?? return)
+        let new = town.send(from_, to, me.car, me.colour) ?? return
+        me.all[i].id = .Some(new)
+        me.all[i].to = goal
+        let _ = town.lead(new, goal, .Waits)
+        if town.car(new) is .Some(k) { town.cars[k].matters = true }
+        return
+    }
+    let k = town.car(id) ?? { search.lose(one.who); return }
+    if !town.drives(k) { search.lose(one.who); return }
+    let car = town.cars[k].clone()
+    let task = search.task(one.who)
+    if one.shuts is .Some(road) {
+        if task == .Block && goal.distance_to(road) < 1.0 { return }
+        me.all[i].shuts = .None
+        me.open(mut town, i)
+        me.all[i].to = goal
+        let _ = town.lead(id, goal, .Waits)
+        return
+    }
+    me.all[i].at = car.pose.at
+    if me.rams_one(mut town, search, i, id) { return }
+    me.all[i].after = .None
+    if car.rams.is_some() { let _ = town.ram(id, .None) }
+    if task == .Block && car.waits && car.form == .Stands && goal.distance_to(car.pose.at) < 9.0 {
+        let ahead = car.pose.turn.apply(geo.Vec3.FORWARD)
+        me.open(mut town, i)
+        me.all[i].shuts = .Some(goal)
+        me.all[i].opens = true
+        me.all[i].ahead = geo.vec3(-ahead.z, 0.0, ahead.x)
+        return
+    }
+    if goal.distance_to(one.to) > 2.0 || car.rams.is_some() { me.all[i].to = goal; let _ = town.lead(id, goal, .Waits) }
+}
+
+/// The car in which somebody of the search sits.
+fn Patrols.car_of(me: Patrols, town: bustle.Town, who: u32) -> Option<u32> {
+    for i in 0..std.num.min(me.players.len(), town.players.len()) { if me.players[i] == who && town.players[i].drives != bustle.NONE { return .Some(town.players[i].drives) } }
+    for (other, id) in me.flees { if other == who { return .Some(id) } }
+    .None
+}
+
+/// Drives at the car that flees, a little before it, when nothing is between them. A car that stands is held and not hit.
+fn Patrols.rams_one(mut me: Patrols, mut town: bustle.Town, search: hunt.Hunt, i: u64, id: u32) -> bool {
+    let already = me.all[i].after
+    let flees = me.car_of(town, search.sees(me.all[i].who) ?? bustle.NONE) ?? already ?? return false
+    let car = town.cars[town.car(flees) ?? return false]
+    let from_ = town.cars[town.car(id) ?? return false].pose.at
+    let far = car.pose.at.distance_to(from_)
+    if car.speed < 2.0 || far > (if already.is_some() { me.gives_up } else { me.rams }) || !clear(town.space, from_, car.pose.at) { return false }
+    me.all[i].after = .Some(flees)
+    town.ram(id, .Some(car.pose.at.add(car.pose.turn.apply(geo.Vec3.FORWARD).scale(car.speed * std.f32.min(far / 20.0, 1.0)))))
+}
+
+/// Tells the search where each of them is and where it looks. Who stands looks all round.
+pub fn Patrols.say_where(me: Patrols, town: bustle.Town, mut search: hunt.Hunt) {
+    for one in me.all {
+        search.put(one.who, one.at)
+        let i = town.car(one.id ?? continue) ?? continue
+        search.look(one.who, if town.cars[i].speed > 1.0 { town.cars[i].pose.turn.apply(geo.Vec3.FORWARD) } else { let turn = (town.seconds() * 1.5).to_f32(); geo.vec3(geo.sin(turn), 0.0, geo.cos(turn)) })
+    }
+}
+
+/// Tells the search of all others who drive, so that guards look at each red car when they look for a red one. A car has the number `first` and its own number in the search, and `marks` gives the words for its colour.
+pub fn Patrols.know_cars(mut me: Patrols, town: bustle.Town, mut search: hunt.Hunt, first: u32, mark: str, colours: [(str, u32)]) {
+    let own = me.car
+    let now = [car.id for car in town.cars if car.kind != own && (car.driver is .Stranger) && !me.flees.any({ (one: (u32, u32)) -> bool => one.1 == car.id })]
+    for id in me.usual { if !now.contains(id) { search.remove(first + id) } }
+    for id in now {
+        let car = town.cars[town.car(id) ?? continue]
+        if !me.usual.contains(id) { search.wear(first + id, mark, word_of(car.colour, colours)) }
+        search.put(first + id, car.pose.at, true)
+    }
+    me.usual = move now
+}
+
+/// The word for a colour, or nothing.
+pub fn word_of(colour: u32, colours: [(str, u32)]) -> str { for (word, one) in colours { if one == colour { return word.clone() } }; "" }

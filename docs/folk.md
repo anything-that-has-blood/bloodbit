@@ -112,4 +112,4 @@ tools/bit thorp "folk flag rain on" "folk all"
 ```
 
 - `folk.faults()` tells names that are not there, with the nearest right one, people without a bed, and places that somebody can never walk to. `tools/bit GAME check` asks for it.
-- The whole village is `papers.Kept`: a saved game keeps needs, ways, news and opinions. When the file has changed since, the names count, not the order.
+- The whole village is `papers.Kept`: a saved game keeps needs, ways, news and opinions, and everybody goes on exactly as without it ([saving.md](saving.md#the-rules-alone)). When the file has changed since, the names count, not the order.

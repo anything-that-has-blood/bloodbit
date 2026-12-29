@@ -165,7 +165,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `maps` is a tool that no game names: `tools/bit maps` makes the land of a true place from map data, see [`docs/maps.md`](maps.md).
-`hunt` is optional too: guards who look for somebody by what witnesses saw, see [`docs/hunt.md`](hunt.md), `examples/thorp` and `examples/dragnet`. It stands on `folk`, `ways` and `roads`.
+`hunt` is optional too: guards who look for somebody by what witnesses saw, see [`docs/hunt.md`](hunt.md), `examples/thorp` and `examples/dragnet`. It stands on `folk`, `ways` and `roads`. `patrol` gives its guards the cars and people of `bustle`.
 `trails` is optional too: ways through a large land, with tiles from files or other threads, see [`docs/trails.md`](trails.md) and `examples/pilgrim`.
 `quarters` is optional too: a city that loads in parts, see [`docs/quarters.md`](quarters.md) and `examples/suburb`. `layout` gives its towns to it.
 `vast` is optional too: a picture larger than the card, in tiles, see [`docs/vast.md`](vast.md) and `examples/atlas`. It reads its file with `App.bytes_at`.

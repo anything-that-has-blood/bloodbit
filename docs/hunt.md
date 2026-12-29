@@ -22,7 +22,27 @@ A mark is whatever the file names: a coat, a face, a car and its colour, a numbe
 
 The package has no picture and no body. `goal(who)` says where a guard wants to be and how fast, `task` and `words` what for, and the game moves them. Guards out of a post move by themselves, until the game calls `put` for them. The rules do not care who moves a guard and whether they walk or drive.
 
-**Guards in cars** are cars of the package [`bustle`](bustle.md), so they have weight and can hit somebody. When `Comes(who)` brings a car, put one on the road with `town.send`, lead it with `town.lead(id, goal, .Waits)` to `hunt.goal(who)`, and say with `put` where it is. When `hunt.sees(who)` names somebody who flees in a car near by, `town.ram(id, .Some(place))` leaves the lane and hits them, and `town.ram(id, .None)` finds back. `town.stand(id, at, ahead)` puts a car across a road, and a thing in `town.things` tells the others that it is shut. [`night.blood`](../examples/dragnet/night.blood) does all this, with bars that a car can run over, and that open only for a car of the police that wants to pass. `Goes(who)` comes when the game brought the car near its post. Without `bustle` the traffic of [`roads`](roads.md) alone does it too, with `traffic.send`, `traffic.lead` and `traffic.things`, but nothing has weight then.
+**Guards in cars, and guards who are people of a town**: the package `patrol` does all that a search wants with the cars and people of a town of [`bustle`](bustle.md). The cars have weight and can hit somebody, drive through the traffic, stand across a road with bars beside them that a car can run over, open them for each other, and leave their lane to ram who flees in a car.
+
+```blood
+police: patrol.Patrols                                                       // a field of the game
+let police = patrol.Patrols { car: me.town.rides.kind("police"), players: [PLAYER] }
+
+me.town.things = []                                                          // in each turn, before the steps of the town
+me.police.shut(mut me.town, seconds)                                         // the cars that shut a road, and their bars
+let fled = me.police.drive(mut me.town, mut me.hunt)                         // after them. Cars of `flees` that turned round before a bar: give them another goal
+me.police.walk(mut me.town, mut me.hunt)                                     // guards on foot, who are people of `town.folk`: over pavements and crossings
+me.police.know_cars(me.town, mut me.hunt, 1000, "car", COLOURS)              // all others who drive, so that another red car can be the wrong one
+me.police.say_where(me.town, mut me.hunt)
+for event in me.hunt.take_events() { me.police.follow(mut me.town, me.hunt, event) }
+```
+
+- `flees` names somebody who drives and is no player: the number in the search, and the car. `rams` and `gives_up` say how near a car must be to be rammed.
+- `police.all` has each car with its `bars`, for the picture. `police.has(id)` says whether a car is one of them.
+- Whose car does not drive any more is out of the search, and so is one on foot who lies hurt: `hunt.lose(who)` does it. The post sends another one when it has more.
+- The bars fit the road: from the car in its middle to the edge, also on an avenue with four lanes.
+
+[`night.blood`](../examples/dragnet/night.blood) uses it. Without `bustle` the traffic of [`roads`](roads.md) alone does some of it, with `traffic.send`, `traffic.lead` and `traffic.things`, but nothing has weight then.
 
 **A player in a car**: `put(PLAYER, at, true)` and `wear(PLAYER, "car", "green")` when they get in, and `wear(PLAYER, "car", "")` when they get out. A coat is not seen in a car as long as its mark has no `inside`. Let the theft of the car happen after both, then who sees it can tell the colour, and another car helps.
 

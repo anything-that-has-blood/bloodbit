@@ -12,44 +12,22 @@ const DRIVES: u32 = 1000
 /// The kinds of cars in the garage of the file.
 const USUAL: u32 = 0
 const POLICE: u32 = 1
-/// So near a car of the police leaves its lane to ram who flees, and so far away it goes back.
-const RAMS: f32 = 36.0
-const GIVES_UP: f32 = 50.0
 
 /// Cars that nobody uses, at the edge of the pavement: where, and the number of the colour.
 const PARKED: [(geo.Vec3, u64); 3] = [(geo.Vec3 { x: 9.0, y: 0.0, z: -25.2 }, 2), (geo.Vec3 { x: -34.8, y: 0.0, z: 12.0 }, 1), (geo.Vec3 { x: 34.8, y: 0.0, z: -8.0 }, 3)]
 
 struct Walker { who: u32, at: geo.Vec3, coat: u64 = 0, watch: bool = false, way: Vec<geo.Place> = [], to: geo.Vec3 = geo.Vec3.ZERO }
 
-/// A car of the police: a thing of the town, as all cars are. `shuts` is the middle of the road that it shuts, and it opens it for the others.
-struct Patrol {
-    who: u32
-    /// Its number in the town, as soon as there is room for it before its post.
-    id: Option<u32> = Option.None
-    at: geo.Vec3
-    ahead: geo.Vec3 = geo.Vec3.FORWARD
-    /// Where it was sent last.
-    to: geo.Vec3 = geo.Vec3.ZERO
-    shuts: Option<geo.Vec3> = Option.None
-    opens: bool = false
-    /// The car that it wants to hit. It goes after it as long as it is near and nothing is between them, also in the dark.
-    after: Option<u32> = Option.None
-    /// The bars beside it, as things that a car can run over.
-    bars: Vec<bump.Body> = []
-}
-
 struct Night {
     town: Town
     city: bustle.Town
     hunt: hunt.Hunt
     people: Vec<Walker> = []
-    patrols: Vec<Patrol> = []
+    police: patrol.Patrols = patrol.Patrols { car: POLICE, players: [PLAYER] }
     coat: u64 = 0
     /// The red car, when it is on its way, and the exit that it goes to.
     robber: Option<u32> = Option.None
     exit: u64 = 0
-    /// The usual cars that the search knows of.
-    usual: Vec<u32> = []
     /// So many seconds until those who saw a robbery have the police on the phone.
     calls: f32 = 0.0
     /// Steps of the town that are due.
@@ -84,15 +62,12 @@ fn Night.of(move text: bustle.Text, move police: hunt.Hunt) -> Night {
 fn Night.hero(me: Night) -> geo.Vec3 { me.city.players[0].at }
 fn Night.drives(me: Night) -> bool { me.city.players[0].drives != bustle.NONE }
 
-/// The word for the colour of a car.
-fn painted(colour: u32) -> str { for (word, one) in COLOURS { if one == colour { return word.clone() } }; "" }
-
 fn Night.exits(me: Night) -> [geo.Vec3; 3] { [on(-HALF, 30.0), on(-30.0, -HALF), on(30.0, HALF)] }
 
 /// Somebody does what `police.toml` calls a crime. All who see it tell the police on the phone, each only what they saw.
 fn Night.does(mut me: Night, crime: str, who: u32, at: geo.Vec3) {
     let space = me.city.space
-    let _ = me.hunt.happens(crime, who, at, { a, b => clear(space, a, b) })
+    let _ = me.hunt.happens(crime, who, at, { a, b => patrol.clear(space, a, b) })
     me.calls = 4.0
 }
 
@@ -103,6 +78,7 @@ fn Night.flee(mut me: Night) -> bool {
     let id = me.city.send(from_, to, USUAL, COLOURS[0].1) ?? return false
     let _ = me.city.lead(id, to.at, .Leaves)
     me.robber = .Some(id)
+    me.police.flees = [(ROBBER, id)]
     me.exit = 0
     me.hunt.put(ROBBER, from_.at, true)
     me.does("robbery", ROBBER, from_.at)
@@ -113,10 +89,10 @@ fn Night.flee(mut me: Night) -> bool {
 fn Night.change_seat(mut me: Night) -> bool {
     if me.drives() { let _ = me.city.leave_car(0); me.hunt.wear(PLAYER, "car", ""); me.say_where(); return true }
     let id = me.city.car_near(me.hero()) ?? return false
-    if me.patrols.any({ (one: Patrol) -> bool => one.id == .Some(id) }) || !me.city.take_car(0, id) { return false }
-    if me.robber == .Some(id) { me.robber = .None; me.hunt.close(ROBBER); me.hunt.remove(ROBBER) }
+    if me.police.has(id) || !me.city.take_car(0, id) { return false }
+    if me.robber == .Some(id) { me.robber = .None; me.police.flees = []; me.hunt.close(ROBBER); me.hunt.remove(ROBBER) }
     let i = me.city.car(id) ?? return false
-    me.hunt.wear(PLAYER, "car", painted(me.city.cars[i].colour))
+    me.hunt.wear(PLAYER, "car", patrol.word_of(me.city.cars[i].colour, COLOURS))
     me.say_where()
     me.does("theft", PLAYER, me.hero())
     true
@@ -128,29 +104,24 @@ fn Night.step(mut me: Night, seconds: f32) -> Vec<hunt.Event> {
     me.lie_on_roads(seconds)
     me.due += seconds * 60.0
     while me.due > 0.99 { me.city.step(); me.due -= 1.0 }
-    for i in 0..me.patrols.len() { me.drive(i) }
-    me.turn_cars()
-    if me.robber is .Some(id) { if me.city.car(id).is_none() { me.robber = .None; me.hunt.close(ROBBER, .Left); me.hunt.remove(ROBBER) } }
+    for id in me.police.drive(mut me.city, mut me.hunt) { me.exit = (me.exit + 1) % 3; let _ = me.city.lead(id, me.exits()[me.exit], .Leaves) }
+    if me.robber is .Some(id) { if me.city.car(id).is_none() { me.robber = .None; me.police.flees = []; me.hunt.close(ROBBER, .Left); me.hunt.remove(ROBBER) } }
     me.say_where()
     if me.calls > 0.0 {
         me.calls -= seconds
         if me.calls <= 0.0 { for i in 0..PEOPLE { me.hunt.tell(WALKS + i, WALKS + PEOPLE) } }
     }
     let space = me.city.space
-    me.hunt.step(seconds, { a, b => clear(space, a, b) })
+    me.hunt.step(seconds, { a, b => patrol.clear(space, a, b) })
     let events = me.hunt.take_events()
     for event in events { me.follow(event) }
     events
 }
 
 fn Night.follow(mut me: Night, event: hunt.Event) {
+    me.police.follow(mut me.city, me.hunt, event)
     match event {
-        .Comes(who) => { if me.hunt.kind(who) == "car" { me.patrols.push(Patrol { who, at: me.hunt.at(who) }) } }
-        .Goes(who) => {
-            for i in 0..me.patrols.len() { if me.patrols[i].who == who { me.open(i); if me.patrols[i].id is .Some(id) { me.city.take_away(id, "it is back at its post") } } }
-            me.patrols.retain({ (one: Patrol) -> bool => one.who != who })
-        }
-        .Caught(_, ROBBER) => { me.hunt.close(ROBBER); if me.robber is .Some(id) { me.city.take_away(id, "the police have the robber") }; me.robber = .None }
+        .Caught(_, ROBBER) => { me.hunt.close(ROBBER); if me.robber is .Some(id) { me.city.take_away(id, "the police have the robber") }; me.robber = .None; me.police.flees = [] }
         .Caught(_, who) => me.hunt.close(who)
         _ => {}
     }
@@ -199,119 +170,13 @@ fn Night.lie_on_roads(mut me: Night, seconds: f32) {
     me.city.things = []
     // Nobody of the watch stays before a car that flees.
     for one in me.people { if me.city.net.on_road(one.at) && me.hunt.task(one.who) != .Chase { me.city.things.push(roads.Thing { at: one.at }) } }
-    for i in 0..me.patrols.len() {
-        let one = me.patrols[i].clone()
-        let (road, id) = (one.shuts ?? continue, one.id ?? continue)
-        // The bar goes down when nobody is below it, and stays down until one of the police wants to pass.
-        let opens = me.city.cars.any({ (car: bustle.Auto) -> bool => car.id != id && (one.opens && car.pose.at.distance_to(road) < 7.0 || car.kind == POLICE && wants_through(car, road, one.ahead)) })
-        let (at, ahead) = (one.at.lerp(road.add(one.ahead.scale(if opens { 5.8 } else { 0.0 })), std.f32.min(seconds * 3.0, 1.0)), one.ahead)
-        if !me.city.stand(id, at, ahead) { me.patrols[i].shuts = .None; continue }
-        me.patrols[i].at = at
-        me.patrols[i].opens = opens
-        if opens { me.open(i) } else if one.bars.is_empty() { me.shut(i, road) }
-        if !opens { me.city.things.push(roads.Thing { at: road, ahead, long: 9.0, wide: 2.0, stays: true }) }
-    }
-}
-
-/// Whether a car is on the way to the other side of a bar. One that only stands near it, or stays on this side, is not.
-fn wants_through(car: bustle.Auto, road: geo.Vec3, across: geo.Vec3) -> bool {
-    let along = geo.vec3(-across.z, 0.0, across.x)
-    let (here, there) = (car.pose.at.sub(road), car.road.goal.at.sub(road))
-    let before = here.dot(along)
-    if car.waits || std.f32.abs(before) > 14.0 || std.f32.abs(here.dot(across)) > 5.0 || car.pose.turn.apply(geo.Vec3.FORWARD).dot(along) * before > 0.0 { return false }
-    car.rams is .Some(_) || there.dot(along) * before < 0.0 || std.f32.abs(there.dot(across)) > 6.0
-}
-
-fn Night.shut(mut me: Night, i: u64, road: geo.Vec3) {
-    let ahead = me.patrols[i].ahead
-    for side in [-3.7f32, 3.7] { me.patrols[i].bars.push(me.city.space.add(.Box(BAR), road.add(ahead.scale(side)).add(.{ y: BAR.y * 0.5 }).place(), turn: facing(geo.vec3(-ahead.z, 0.0, ahead.x)), heavy: 40.0, layer: 2)) }
-}
-
-fn Night.open(mut me: Night, i: u64) { for bar in me.patrols[i].bars { me.city.space.remove(bar) }; me.patrols[i].bars = [] }
-
-/// Who drives towards a road that is shut brakes, turns round, and goes somewhere else.
-fn Night.turn_cars(mut me: Night) {
-    for one in me.patrols.clone() {
-        let road = one.shuts ?? { continue }
-        for car in me.city.traffic.cars.clone() {
-            let i = me.city.car(car.tag) ?? continue
-            if me.city.cars[i].kind == POLICE { continue }
-            let (at, ahead) = me.city.traffic.place(me.city.net, car)
-            let before = road.sub(at)
-            if before.dot(ahead) < 0.0 || before.dot(ahead) > 36.0 || std.f32.abs(before.cross(ahead).y) > 5.0 { continue }
-            me.city.traffic.hold(car.number, 0.3)
-            if car.speed > 1.0 || !me.city.traffic.turn_back(me.city.net, car.number) { continue }
-            if me.robber == .Some(car.tag) { me.exit = (me.exit + 1) % 3; let _ = me.city.lead(car.tag, me.exits()[me.exit], .Leaves) } else { me.city.send_on(car.tag) }
-        }
-    }
-}
-
-/// A car of the police goes through the traffic to where `hunt` wants it, stands across the road there to shut it, and rams who flees in a car before it.
-fn Night.drive(mut me: Night, i: u64) {
-    let one = me.patrols[i].clone()
-    let (goal, _) = me.hunt.goal(one.who) ?? (one.at, 0.0)
-    let id = one.id ?? {
-        let (from_, to) = (me.city.net.goal(one.at) ?? return, me.city.net.goal(goal) ?? return)
-        let new = me.city.send(from_, to, POLICE, 0xe8ecf4) ?? return
-        me.patrols[i].id = .Some(new)
-        me.patrols[i].to = goal
-        let _ = me.city.lead(new, goal, .Waits)
-        if me.city.car(new) is .Some(k) { me.city.cars[k].matters = true }
-        return
-    }
-    let car = me.city.cars[me.city.car(id) ?? { me.patrols[i].id = .None; return }].clone()
-    let task = me.hunt.task(one.who)
-    if one.shuts is .Some(road) {
-        if task == .Block && goal.distance_to(road) < 1.0 { return }
-        me.patrols[i].shuts = .None
-        me.open(i)
-        me.patrols[i].to = goal
-        let _ = me.city.lead(id, goal, .Waits)
-        return
-    }
-    me.patrols[i].at = car.pose.at
-    if me.rams(i, id) { return }
-    me.patrols[i].after = .None
-    if car.rams.is_some() { let _ = me.city.ram(id, .None) }
-    if task == .Block && car.waits && car.form == .Stands && goal.distance_to(car.pose.at) < 9.0 {
-        let ahead = car.pose.turn.apply(geo.Vec3.FORWARD)
-        me.open(i)
-        me.patrols[i].shuts = .Some(goal)
-        me.patrols[i].opens = true
-        me.patrols[i].ahead = geo.vec3(-ahead.z, 0.0, ahead.x)
-        return
-    }
-    if goal.distance_to(one.to) > 2.0 || car.rams.is_some() { me.patrols[i].to = goal; let _ = me.city.lead(id, goal, .Waits) }
-}
-
-/// Drives at the car that flees, a little before it, when nothing is between them. A car that stands is held and not hit.
-fn Night.rams(mut me: Night, i: u64, id: u32) -> bool {
-    let already = me.patrols[i].after
-    let flees = match me.hunt.sees(me.patrols[i].who) ?? bustle.NONE { PLAYER => me.city.players[0].drives, ROBBER => me.robber ?? return false, _ => already ?? return false }
-    let car = me.city.cars[me.city.car(flees) ?? return false]
-    let from_ = me.city.cars[me.city.car(id) ?? return false].pose.at
-    let far = car.pose.at.distance_to(from_)
-    if car.speed < 2.0 || far > (if already.is_some() { GIVES_UP } else { RAMS }) || !clear(me.city.space, from_, car.pose.at) { return false }
-    me.patrols[i].after = .Some(flees)
-    me.city.ram(id, .Some(car.pose.at.add(car.pose.turn.apply(geo.Vec3.FORWARD).scale(car.speed * std.f32.min(far / 20.0, 1.0)))))
+    me.police.shut(mut me.city, seconds)
 }
 
 fn Night.say_where(mut me: Night) {
     me.hunt.put(PLAYER, me.hero(), me.drives())
     for one in me.people { me.hunt.put(one.who, one.at) }
-    for one in me.patrols {
-        me.hunt.put(one.who, one.at)
-        // Who stands looks all round.
-        let i = me.city.car(one.id ?? continue) ?? continue
-        me.hunt.look(one.who, if me.city.cars[i].speed > 1.0 { me.city.cars[i].pose.turn.apply(geo.Vec3.FORWARD) } else { let turn = (me.city.seconds() * 1.5).to_f32(); on(geo.sin(turn), geo.cos(turn)) })
-    }
-    let now = [car.id for car in me.city.cars if car.kind == USUAL && (car.driver is .Stranger) && me.robber != .Some(car.id)]
-    for id in me.usual { if !now.contains(id) { me.hunt.remove(DRIVES + id) } }
-    for id in now {
-        let car = me.city.cars[me.city.car(id) ?? continue]
-        if !me.usual.contains(id) { me.hunt.wear(DRIVES + id, "car", painted(car.colour)) }
-        me.hunt.put(DRIVES + id, car.pose.at, true)
-    }
-    me.usual = move now
+    me.police.say_where(me.city, mut me.hunt)
+    me.police.know_cars(me.city, mut me.hunt, DRIVES, "car", COLOURS)
     if me.robber is .Some(id) { if me.city.car(id) is .Some(i) { me.hunt.put(ROBBER, me.city.cars[i].pose.at, true) } }
 }

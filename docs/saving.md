@@ -47,6 +47,24 @@ After `load_game` all nodes, materials, geometries and bodies have the names tha
   `Steady`, `Orbit`, `Walk`, `geo.Chance`, and each struct and enum with `@derive(papers.Kept)`. `@papers.Kept(how: "not")` before a field leaves it out; it needs a first value. With `how: "stays"` it is left out too, but after a load it has what it had in the open game: for tables that `start` read from files.
 - A run without a window keeps saved games only until its end, unless `BLOODBIT_SAVES=file` names a file. That is for the program itself: `tools/bit` always begins without saves, so that a tape gives the same each time. To test what stays after the end, build with `tools/bit build GAME` and start `dist/GAME` twice with `BLOODBIT_SAVES`.
 
+## The rules alone
+
+A town of thousands of people needs no scene in its save, because the picture follows from the rules. The packages `papers` and `app.save_file` do it:
+
+```blood
+app.save_file("city.save", std.bytes.of_str(papers.text_of(me.town)))
+
+let paper = papers.read_paper("city.save", app.saved_file("city.save") ?? return)
+let town: Town = papers.at_spot(mut paper, 0)
+if !paper.faults.is_empty() { return }                                       // the file is broken: `faults` says where
+papers.stay_within(mut town, mut me.town)                                    // texts of files and maps of ways come from the town of today
+me.town = move town
+```
+
+- `roads.Net` with its `Traffic`, `folk.Folk`, `goods.Goods` and `hunt.Hunt` go on after it exactly as without the save: the jams and the ways of the cars, who walks where, who talks and who thinks next. A town of `bustle` has all of them in it.
+- Cars of a save find their way when a street is gone since, and people keep the names of their deeds when their file changed.
+- `me.town` can be a [simulation of `orders`](orders.md): it is `papers.Kept` when the world and its orders are.
+
 ## The file
 
 It is text in the form of TOML, for a person and for an agent. A saved game lies in the folder of the other saves as `NAME.scene`. The engine reads the files when the game starts.

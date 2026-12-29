@@ -79,7 +79,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
 - **Many people who all look different** (crowd, level of detail for animation, cheap clips far away, passers-by, pedestrians, npc, random clothes, random character, variation, heads, hats, colours by a seed): `scene.vary` with `Looks`, and `tools/bit mingle` for one model with all parts, see [crowds.md](crowds.md), [square](../examples/square/square.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
-- **Guards who look for somebody** (police, wanted level, stars, search, chase, pursuit, witness, description, disguise, change clothes, last known position, stealth, soldiers, roadblock, police car, ram, car chase, getaway car, reinforcements, helicopter, searchlight, hide, escape, crime): the package `hunt`, see [hunt.md](hunt.md), on foot in [thorp](../examples/thorp/thorp.blood), with cars and a helicopter in [dragnet](../examples/dragnet/dragnet.blood)
+- **Guards who look for somebody** (police, wanted level, stars, search, chase, pursuit, witness, description, disguise, change clothes, last known position, stealth, soldiers, roadblock, police car, ram, car chase, getaway car, reinforcements, helicopter, searchlight, hide, escape, crime): the package `hunt`, see [hunt.md](hunt.md), on foot in [thorp](../examples/thorp/thorp.blood), with cars and a helicopter in [dragnet](../examples/dragnet/dragnet.blood). The package `patrol` gives them the cars and people of a town of `bustle`
 
 ## Hits, weight and force
 
@@ -112,7 +112,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Numbers and levels in text files** (data, config, balance, toml, tuning, hot reload): `app.content`, see [content.md](content.md), [golf](../examples/golf/golf.blood)
 - **High score and achievements** (score, best, leaderboard, trophy, statistics): `app.save("best", ..)`, `app.score`, `app.award`, see [shipping.md](shipping.md), [coins](../examples/coins/coins.blood)
 - **Things for money** (purchase, in-app purchase, buy, price, restore, store, unlock, premium): `app.offers`, `app.buy`, `app.owns`, see [shipping.md](shipping.md#things-for-money), [bazaar](../examples/bazaar/bazaar.blood)
-- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
+- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, only the rules of a town or a world `papers.text_of`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
 - **A world that remembers** (persistent, open world, chest stays open, differences): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
 - **Mods** (modding, addons, content packs, texture pack, resource pack, user content, players add content, replace models, scripting, lua, sandbox for code): the package `mods`, see [mods.md](mods.md), [tarn](../examples/tarn/kinds.blood)
 
