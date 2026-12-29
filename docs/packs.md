@@ -54,8 +54,8 @@ The limbs find each other by their names, so one set serves each model with the 
 
 The numbers are those of the content. The program itself, the driver of the card and the pictures that a frame needs come on top: about 200 MB of main memory of its own, some hundred MB that the driver maps, and 300 to 400 MB of the card at 1280x720.
 
-**Measured** with the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs) and `app.limit(300, 500)`, on an RTX 3070, three rides at 80 metres a second past all of it: 924 to 933 MB in main memory, 515 to 525 MB of it own memory of the program, and at most 1,009 MB on the card.
-The computer was busy with about 50 other programs, so the times of the frames say little: the slowest one of a second was 32 to 34 ms in the middle, and 10 to 11 ms without the time that other programs had the processor.
+**Measured** with the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs) and `app.limit(300, 500)`, on an RTX 3070, six rides at 80 metres a second past all of it: 924 to 965 MB in main memory, 515 to 556 MB of it own memory of the program. The engine had 559 to 571 MB on the card from the 30th second to the 120th, and the driver counted 794 MB. That was one ride, and it ended there.
+The computer was busy with 30 to 60 other programs, so the times of the frames say little: the slowest one of a second was 27 to 34 ms in the middle. **Not proven yet: that no frame takes more than 33 ms.** That needs these rides on a quiet computer, and a whole ride must show the memory of the card too.
 
 ```sh
 blood run convoy_make.main --release -- 10 dist/convoy-large     # 3 minutes; delete the folder afterwards
@@ -115,7 +115,7 @@ late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/co
 
 ### Which systems
 
-- **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. The tests with a true server run on Linux and Windows in the CI.
+- **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. The tests with a true server run on all three in the CI.
 - **A page of the web** always gets its parts from its own server and has the store of the browser, with the limit of the browser. It needs no `packs`, and `app.download` works there too.
 - **Phones** have no `curl`, so `packs` does nothing there yet: such a game has its files with it.
 
