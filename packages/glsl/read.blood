@@ -1,0 +1,636 @@
+/// Reads the declarations, the functions and the statements of a shader.
+namespace glsl
+
+/// What stands before a type.
+@derive(Copy) struct Marks {
+    any: bool = false
+    fixed: bool = false
+    room: Option<Room> = Option.None
+    writes: bool = true
+    reads_in: bool = false
+    flat: bool = false
+    straight: bool = false
+    lies: Lies = Lies.Free
+    set: u32 = 0
+    binding: u32 = 0
+    location: u32 = 0
+    /// Whether the text says where it is bound, or which location it has.
+    placed: bool = false
+    invariant: bool = false
+}
+
+/// The name of a type at this place, when one stands there.
+fn Shader.type_here(me: Shader) -> Option<u32> {
+    if me.token.mark != .Name { return .None }
+    if me.symbol(me.token.word) is .Some(symbol) { return if symbol.what == .Struct { .Some(symbol.a) } else { .None } }
+    let kind = at_word(me.word_types, me.token.word)
+    if kind == 0 { .None } else { .Some(kind - 1) }
+}
+
+/// The type at this place, with a new struct when one is written here.
+fn Shader.type_name(mut me: Shader) -> u32 fails { Fault } {
+    if me.token.is(STRUCT) { me.step()?; return me.new_struct()? }
+    let .Some(kind) = me.type_here() else { fail me.unexpected() }
+    me.step()?
+    me.lengths(kind)?
+}
+
+/// The brackets of an array behind a type or a name. The first one is the outer one.
+fn Shader.lengths(mut me: Shader, of: u32) -> u32 fails { Fault } {
+    let kind = of
+    let found: Vec<u32> = []
+    while me.token.is(OPEN_INDEX) {
+        let token = me.token
+        me.step()?
+        if me.takes(CLOSE_INDEX)? { found.push(0); continue }
+        let length = me.value()?
+        me.wants(CLOSE_INDEX)?
+        if !me.is_number(length) || me.kind_of(length) != TYPE_INT && me.kind_of(length) != TYPE_UINT { fail fault(token, "'' : array size must be a constant integer expression") }
+        let value = me.values(length)[0]
+        if value < 1.0 { fail fault(token, "'' : array size must be a positive integer") }
+        found.push(value.to_u32())
+    }
+    if found.len() > 0 && (kind == TYPE_VOID || !me.types.holds(kind)) { fail missing(me.token, "an array of '${me.kind_name(kind)}'") }
+    for i in 0..found.len() { kind = me.types.array(kind, found[found.len() - 1 - i]) }
+    kind
+}
+
+fn Shader.new_struct(mut me: Shader) -> u32 fails { Fault } {
+    let name = Token { mark: .Name, word: me.macros.words.number("a struct without a name"), ..me.token }
+    let named = !me.token.is(OPEN_BLOCK)
+    if named { name = me.name()? }
+    me.wants(OPEN_BLOCK)?
+    let fields = me.fields()?
+    if fields.len() == 0 { fail fault(name, "'${me.text(name.word)}' : a struct without fields") }
+    let kind = me.new_kind(name.word, move fields)
+    if named { me.know(Symbol { what: .Struct, word: name.word, a: kind }, name)? }
+    kind
+}
+
+fn Shader.new_kind(mut me: Shader, name: u32, move fields: Vec<Field>) -> u32 {
+    me.types.structs.push(fields)
+    me.types.struct_names.push(name)
+    me.types.kind(Type { base: .Struct, of: me.types.structs.len().to_u32() - 1 })
+}
+
+/// The fields of a struct or a block, up to its closing bracket.
+fn Shader.fields(mut me: Shader) -> Vec<Field> fails { Fault } {
+    let found: Vec<Field> = []
+    while !me.takes(CLOSE_BLOCK)? {
+        let token = me.token
+        let marks = me.marks()?
+        if marks.room is .Some(_) || marks.set + marks.binding + marks.location > 0 { fail missing(token, "a field with a qualifier") }
+        let kind = me.type_name()?
+        while true {
+            let name = me.name()?
+            for one in found { if one.name == name.word { fail fault(name, "'${me.text(name.word)}' : duplicate member name") } }
+            let own = me.lengths(kind)?
+            if !me.types.holds(own) { fail fault(name, "'${me.text(name.word)}' : a field of the type '${me.kind_name(own)}'") }
+            found.push(Field { name: name.word, kind: own })
+            if !me.takes(COMMA)? { break }
+        }
+        me.wants(END)?
+    }
+    found
+}
+
+/// The words before a type: `const`, `uniform`, `layout(...)`.
+fn Shader.marks(mut me: Shader) -> Marks fails { Fault } {
+    let marks = Marks {}
+    while me.token.mark == .Name {
+        let token = me.token
+        if marks.room is .Some(_) && token.word >= IN && token.word <= SHARED { fail fault(token, "'${me.text(token.word)}' : too many storage qualifiers") }
+        match token.word {
+            CONST => { marks.fixed = true }
+            IN => { marks.room = .Some(.Input); marks.reads_in = true }
+            OUT => { marks.room = .Some(.Output) }
+            INOUT => { marks.room = .Some(.Back) }
+            UNIFORM => { marks.room = .Some(.Uniform) }
+            BUFFER => { marks.room = .Some(.Buffer) }
+            SHARED => { marks.room = .Some(.Group) }
+            FLAT => { marks.flat = true }
+            NOPERSPECTIVE => { marks.straight = true }
+            READONLY => { marks.writes = false }
+            INVARIANT => { marks.invariant = true }
+            SMOOTH | WRITEONLY | RESTRICT => {}
+            CENTROID | SAMPLE | PRECISE | COHERENT | VOLATILE => fail missing(token, "'${me.text(token.word)}'")
+            LAYOUT => { me.step()?; me.layout(mut marks)?; marks.any = true; continue }
+            _ => { if token.word < HIGHP || token.word > LOWP { return marks } }
+        }
+        marks.any = true
+        me.step()?
+    }
+    marks
+}
+
+fn Shader.layout(mut me: Shader, mut marks: Marks) fails { Fault } {
+    me.wants(OPEN)?
+    while true {
+        let token = me.token
+        if token.mark != .Name { fail me.unexpected() }
+        me.step()?
+        let name = me.text(token.word)
+        let value: Option<u32> = .None
+        if me.takes(EQUALS)? {
+            let given = me.choice()?
+            if !me.is_number(given) || me.kind_of(given) != TYPE_INT && me.kind_of(given) != TYPE_UINT { fail fault(token, "'$name' : needs a constant whole number") }
+            value = .Some(me.values(given)[0].to_u32())
+        }
+        match name {
+            "std140" => { marks.lies = .Std140 }
+            "std430" => { marks.lies = .Std430 }
+            "column_major" | "shared" | "packed" => {}
+            _ => {
+                let number = value ?? fail missing(token, "the layout '$name'")
+                match name {
+                    "set" => { marks.set = number }
+                    "binding" => { marks.binding = number; marks.placed = true }
+                    "location" => { marks.location = number; marks.placed = true }
+                    "local_size_x" => { me.group[0] = number }
+                    "local_size_y" => { me.group[1] = number }
+                    "local_size_z" => { me.group[2] = number }
+                    _ => fail missing(token, "the layout '$name'")
+                }
+            }
+        }
+        if me.takes(CLOSE)? { return }
+        me.wants(COMMA)?
+    }
+}
+
+/// The whole text.
+fn Shader.read_all(mut me: Shader) fails { Fault } {
+    me.step()?
+    while me.token.mark != .End {
+        if me.takes(END)? { continue }
+        me.outer()?
+    }
+    let main = me.symbol(MAIN)
+    let .Some(symbol) = main else { fail fault(me.token, "'main' : function not defined: Missing entry point: Each stage requires one entry point") }
+    if symbol.what != .Function || me.functions[symbol.a].body == 0 { fail fault(me.token, "'main' : function not defined: Missing entry point: Each stage requires one entry point") }
+    if me.functions[symbol.a].inputs.len() > 0 || me.functions[symbol.a].kind != TYPE_VOID { fail fault(me.token, "'main' : function cannot take any parameter(s) or give a value") }
+    let left = me.functions[0].calls.clone()
+    left.push(symbol.a)
+    while left.len() > 0 {
+        let one = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        if me.functions[one].reached { continue }
+        me.functions[one].reached = true
+        if me.functions[one].body == 0 { fail fault(me.token, "'${me.text(me.functions[one].name)}' : No function definition (body) found") }
+        for other in me.functions[one].calls { left.push(other) }
+    }
+}
+
+/// One thing outside of all functions.
+fn Shader.outer(mut me: Shader) fails { Fault } {
+    let start = me.token
+    if start.is(PRECISION) {
+        while !me.token.is(END) { if me.token.mark == .End { fail me.unexpected() }; me.step()? }
+        return
+    }
+    let marks = me.marks()?
+    if marks.any && me.takes(END)? { return }
+    if marks.room is .Some(room) && me.token.mark == .Name && (room == .Uniform || room == .Buffer || room == .Input || room == .Output) && me.type_here() is .None && me.token.word >= LENGTH {
+        if marks.invariant { while !me.takes(END)? { if me.token.mark == .End { fail me.unexpected() }; me.step()? }; return }
+        return me.block(marks, room)?
+    }
+    if marks.invariant { fail missing(start, "'invariant'") }
+    let kind = me.type_name()?
+    if me.takes(END)? { return }
+    let name = me.name()?
+    if me.token.is(OPEN) { return me.function(kind, name)? }
+    me.declared(marks, kind, name, true)?
+    let _ = me.wants(END)?
+}
+
+/// A block of numbers in the memory of the card.
+fn Shader.block(mut me: Shader, marks: Marks, room: Room) fails { Fault } {
+    let name = me.name()?
+    me.wants(OPEN_BLOCK)?
+    if room != .Uniform && room != .Buffer { fail missing(name, "a block of inputs or outputs") }
+    if !marks.placed { fail fault(name, "'binding' : uniform/buffer blocks require layout(binding=X)") }
+    let fields = me.fields()?
+    for i in 0..fields.len() {
+        let one = me.types.at(fields[i].kind)
+        if one.base == .Array && one.length == 0 && (i + 1 < fields.len() || room != .Buffer) { fail fault(name, "'${me.text(fields[i].name)}' : only the last member of a buffer block can be an array without a size") }
+    }
+    let kind = me.new_kind(name.word, fields.clone())
+    let lies: Lies = if marks.lies != .Free { marks.lies } else if room == .Buffer { .Std430 } else { .Std140 }
+    if lies == .Std430 && room == .Uniform { fail fault(name, "'std430' : requires the buffer storage qualifier") }
+    let one = Variable { name: name.word, kind, room, writes: marks.writes, set: marks.set, binding: marks.binding, lies, nameless: true }
+    if me.token.mark == .Name {
+        let own = me.name()?
+        if me.token.is(OPEN_INDEX) { fail missing(own, "an array of blocks") }
+        one.name = own.word
+        one.nameless = false
+    }
+    let number = me.variable(one, name)?
+    me.globals.push(number)
+    if one.nameless { for i in 0..fields.len() { me.know(Symbol { what: .Member, word: fields[i].name, a: number, b: i.to_u32() }, name)? } }
+    me.wants(END)?
+}
+
+/// The variables behind a type. Gives their statements.
+fn Shader.declared(mut me: Shader, marks: Marks, kind: u32, first: Token, whole: bool) -> Vec<u32> fails { Fault } {
+    let made: Vec<u32> = []
+    let name = first
+    while true {
+        let own = me.lengths(kind)?
+        let first_value: u32 = 0
+        let token = me.token
+        if me.takes(EQUALS)? {
+            if me.token.is(OPEN_BLOCK) { fail missing(token, "a list of values in curly brackets") }
+            first_value = me.one_value()?
+            let one = me.types.at(own)
+            let given = me.type_of(first_value)
+            if one.base == .Array && one.length == 0 && given.base == .Array && given.of == one.of { own = me.kind_of(first_value) }
+            first_value = me.convert(first_value, own, token)?
+        }
+        if own == TYPE_VOID { fail fault(name, "'${me.text(name.word)}' : illegal use of type 'void'") }
+        if me.types.at(own).base == .Array && me.types.at(own).length == 0 { fail fault(name, "'${me.text(name.word)}' : array size required") }
+        if me.types.at(own).base == .Pair { fail missing(name, "a variable of the type '${me.kind_name(own)}': use a texture and a sampler") }
+        let one = Variable { name: name.word, kind: own, room: if whole { .Whole } else { .Local }, fixed: marks.fixed, first: first_value }
+        if marks.fixed && first_value == 0 { fail fault(name, "'${me.text(name.word)}' : variables with qualifier 'const' must be initialized") }
+        if marks.fixed && me.is_number(first_value) { one.value = me.nodes[first_value].a + 1 }
+        else if marks.fixed && whole { fail fault(name, "'=' : global const initializers must be constant") }
+        if marks.room is .Some(room) { if !whole { fail fault(name, "'${me.text(name.word)}' : not allowed in nested scope") }; me.outside(mut one, marks, room, name)? }
+        else if !me.types.holds(own) && me.types.at(own).base != .Query { fail fault(name, "'${me.text(name.word)}' : sampler/image types can only be used in uniform variables or function parameters") }
+        let number = me.variable(one, name)?
+        if one.value == 0 {
+            if whole { me.globals.push(number) } else { made.push(me.add(Node { op: .Declare, a: number, b: first_value }, name)?) }
+        }
+        if !me.takes(COMMA)? { return made }
+        name = me.name()?
+    }
+    made
+}
+
+/// What a global variable with a qualifier is.
+fn Shader.outside(mut me: Shader, mut one: Variable, marks: Marks, room: Room, name: Token) fails { Fault } {
+    let text = me.text(name.word)
+    if one.first > 0 { fail fault(name, "'$text' : cannot initialize this type of qualifier") }
+    one.set = marks.set
+    one.binding = marks.binding
+    one.location = marks.location
+    one.flat = marks.flat
+    one.straight = marks.straight
+    match room {
+        .Uniform => {
+            if me.types.holds(one.kind) || me.types.at(one.kind).base == .Query { fail fault(name, "'$text' : non-opaque uniforms outside a block : not allowed when using GLSL for Vulkan") }
+            if !marks.placed { fail fault(name, "'binding' : sampler/texture/image requires layout(binding=X)") }
+            one.room = .Thing
+        }
+        .Input | .Output => {
+            if !is_plain(one.kind) { fail missing(name, "an input or output of the type '${me.kind_name(one.kind)}'") }
+            let base = me.types.at(one.kind).base
+            if base == .Bool { fail fault(name, "'$text' : cannot be bool") }
+            if room == .Input && me.stage == .Fragment && base != .Float && !one.flat { fail fault(name, "'$text' : must be qualified as flat in") }
+            if me.stage == .Compute { fail fault(name, "'$text' : a compute shader has no inputs and outputs") }
+            if !marks.placed { fail fault(name, "'location' : SPIR-V requires location for user input/output") }
+            for other in me.variables { if other.room == room && other.builtin == 0 && other.location < one.location + me.types.at(one.kind).columns && one.location < other.location + me.types.at(other.kind).columns { fail fault(name, "'location' : overlapping use of location ${one.location}") } }
+            one.room = room
+        }
+        .Group => {
+            if me.stage != .Compute { fail fault(name, "'shared' : not supported in this stage") }
+            one.room = .Group
+        }
+        _ => fail fault(name, "'$text' : this qualifier does not belong to a variable")
+    }
+}
+
+fn Shader.function(mut me: Shader, kind: u32, name: Token) fails { Fault } {
+    me.wants(OPEN)?
+    if me.scopes.len() > 0 { fail me.unexpected() }
+    let inputs: Vec<Variable> = []
+    if me.token.is(VOID) && me.peek()?.is(CLOSE) { me.step()? }
+    while !me.takes(CLOSE)? {
+        if inputs.len() > 0 { me.wants(COMMA)? }
+        let marks = me.marks()?
+        let own = me.type_name()?
+        let word: u32 = 0
+        if me.token.mark == .Name { word = me.name()?.word }
+        own = me.lengths(own)?
+        if own == TYPE_VOID { fail fault(name, "'void' : cannot be the type of an input") }
+        let back = marks.room is .Some(.Back) || marks.room is .Some(.Output)
+        if marks.room is .Some(room) && !back && room != .Input { fail fault(name, "'${me.text(name.word)}' : this qualifier does not belong to an input") }
+        let base = me.types.at(own).base
+        if base == .Array && me.types.at(own).length == 0 { fail fault(name, "'${me.text(name.word)}' : array size required") }
+        if base == .Pair || base == .Query { fail missing(name, "an input of the type '${me.kind_name(own)}'") }
+        let room: Room = if !me.types.holds(own) { .Thing } else if back { .Back } else if marks.fixed { .Fixed } else { .Given }
+        inputs.push(Variable { name: word, kind: own, room, fixed: marks.fixed, nameless: word == 0, first: if marks.room is .Some(.Output) { 1 } else { 0 } })
+    }
+    if kind != TYPE_VOID && !me.types.holds(kind) { fail fault(name, "'${me.text(name.word)}' : function cannot give a value of this type") }
+    let first: u32 = 0
+    if me.symbol(name.word) is .Some(symbol) {
+        if symbol.what != .Function { fail fault(name, "'${me.text(name.word)}' : redefinition") }
+        first = symbol.a
+    }
+    let same = first
+    while same > 0 && !me.same_inputs(same, inputs) { same = me.functions[same].next }
+    if same > 0 && me.functions[same].kind != kind { fail fault(name, "'${me.text(name.word)}' : overloaded functions must have the same return type") }
+    let ends = me.takes(END)?
+    if same == 0 {
+        me.functions.push(Function { name: name.word, kind, inputs: [], next: first })
+        same = me.functions.len().to_u32() - 1
+        if first == 0 { me.know(Symbol { what: .Function, word: name.word, a: same }, name)? } else { me.symbols[at_word(me.word_symbols, name.word)].a = same }
+    } else if !ends && me.functions[same].body > 0 { fail fault(name, "'${me.text(name.word)}' : function already has a body") }
+    me.open()
+    let numbers: Vec<u32> = []
+    for input in inputs { numbers.push(me.variable(input, name)?) }
+    if !ends || me.functions[same].body == 0 { me.functions[same].inputs = numbers }
+    if !ends {
+        me.inside = same
+        if !me.token.is(OPEN_BLOCK) { fail me.unexpected() }
+        me.functions[same].first = me.nodes.len().to_u32()
+        let body = me.block_of_statements()?
+        me.functions[same].body = body
+        me.inside = 0
+    }
+    me.close()
+}
+
+fn Shader.same_inputs(me: Shader, function: u32, inputs: [Variable]) -> bool {
+    if me.functions[function].inputs.len() != inputs.len() { return false }
+    for i in 0..inputs.len() { if me.variables[me.functions[function].inputs[i]].kind != inputs[i].kind { return false } }
+    true
+}
+
+/// More faults than this are one fault that confuses the reader.
+const MOST_FAULTS: u64 = 8
+
+/// The statements between curly brackets. A wrong one is noted, and the reading goes on behind it.
+fn Shader.block_of_statements(mut me: Shader) -> u32 fails { Fault } {
+    let start = me.token
+    me.wants(OPEN_BLOCK)?
+    let found: Vec<u32> = []
+    while !me.takes(CLOSE_BLOCK)? {
+        if me.token.mark == .End { fail me.unexpected() }
+        let depth = me.depth
+        let scopes = me.scopes.len()
+        try { me.statement(mut found)? } catch {
+            Fault { file, line, words, missing } => {
+                let one = Fault { file, line, words, missing }
+                if missing || one.words.contains("syntax error") || me.faults.len() + 1 >= MOST_FAULTS { fail one }
+                me.faults.push(one)
+                me.depth = depth
+                while me.scopes.len() > scopes { me.close() }
+                me.over_statement()?
+            }
+        }
+    }
+    let first = me.link(found)
+    me.add(Node { op: .Block, b: first, c: found.len().to_u32() }, start)?
+}
+
+/// Goes behind the statement at this place.
+fn Shader.over_statement(mut me: Shader) fails { Fault } {
+    let depth: u32 = 0
+    while me.token.mark != .End {
+        if me.token.is(OPEN_BLOCK) { depth += 1 }
+        if me.token.is(CLOSE_BLOCK) {
+            if depth == 0 { return }
+            depth -= 1
+            if depth == 0 { me.step()?; return }
+        }
+        if me.token.is(END) && depth == 0 { me.step()?; return }
+        me.step()?
+    }
+}
+
+/// One statement, which can declare several variables.
+fn Shader.statement(mut me: Shader, mut into: Vec<u32>) fails { Fault } {
+    if me.declares()? {
+        let marks = me.marks()?
+        let kind = me.type_name()?
+        if me.takes(END)? { return }
+        let name = me.name()?
+        for one in me.declared(marks, kind, name, false)? { into.push(one) }
+        me.wants(END)?
+        return
+    }
+    let one = me.simple_statement()?
+    if one > 0 { into.push(one) }
+}
+
+/// Whether a declaration begins here.
+fn Shader.declares(mut me: Shader) -> bool fails { Fault } {
+    if me.token.mark != .Name { return false }
+    if me.token.word >= STRUCT && me.token.word <= LOWP { return true }
+    if me.type_here() is .None { return false }
+    !me.peek()?.is(OPEN)
+}
+
+/// A statement as the body of something: with names of its own.
+fn Shader.body(mut me: Shader) -> u32 fails { Fault } {
+    if me.token.is(OPEN_BLOCK) { return me.simple_statement()? }
+    let token = me.token
+    me.open()
+    let found: Vec<u32> = []
+    me.statement(mut found)?
+    me.close()
+    if found.len() == 1 { return found[0] }
+    let first = me.link(found)
+    me.add(Node { op: .Block, b: first, c: found.len().to_u32() }, token)?
+}
+
+/// The condition in brackets.
+fn Shader.condition(mut me: Shader) -> u32 fails { Fault } {
+    me.wants(OPEN)?
+    let token = me.token
+    if me.declares()? { fail missing(token, "a variable inside of a condition") }
+    let value = me.value()?
+    if me.kind_of(value) != TYPE_BOOL { fail fault(token, "'' : boolean expression expected") }
+    me.wants(CLOSE)?
+    value
+}
+
+fn Shader.simple_statement(mut me: Shader) -> u32 fails { Fault } {
+    let token = me.token
+    me.deeper()?
+    let made: u32 = 0
+    if token.mark == .Sign && token.word == END { me.step()? }
+    else if token.mark == .Sign && token.word == OPEN_BLOCK {
+        me.open()
+        made = me.block_of_statements()?
+        me.close()
+    } else if token.mark == .Name && token.word >= IF && token.word <= DISCARD { made = me.worded(token)? }
+    else {
+        let value = me.value()?
+        me.wants(END)?
+        made = me.add(Node { op: .Run, a: value }, token)?
+    }
+    me.depth -= 1
+    made
+}
+
+/// A statement that begins with a word of the language.
+fn Shader.worded(mut me: Shader, token: Token) -> u32 fails { Fault } {
+    me.step()?
+    match token.word {
+        IF => {
+            let yes = me.condition()?
+            let one = me.body()?
+            let two: u32 = 0
+            if me.takes(ELSE)? { two = me.body()? }
+            me.add(Node { op: .If, a: yes, b: one, c: two }, token)?
+        }
+        WHILE => { let yes = me.condition()?; let body = me.looped()?; me.add(Node { op: .While, a: yes, b: body }, token)? }
+        DO => {
+            let body = me.looped()?
+            me.wants(WHILE)?
+            let yes = me.condition()?
+            me.wants(END)?
+            me.add(Node { op: .Do, a: body, b: yes }, token)?
+        }
+        FOR => {
+            me.wants(OPEN)?
+            me.open()
+            let before: Vec<u32> = []
+            me.statement(mut before)?
+            let yes: u32 = 0
+            if !me.token.is(END) {
+                if me.declares()? { fail missing(token, "a variable inside of a condition") }
+                yes = me.value()?
+                if me.kind_of(yes) != TYPE_BOOL { fail fault(token, "'' : boolean expression expected") }
+            }
+            me.wants(END)?
+            let step: u32 = 0
+            if !me.token.is(CLOSE) { let value = me.value()?; step = me.add(Node { op: .Run, a: value }, token)? }
+            me.wants(CLOSE)?
+            let body = me.looped()?
+            me.close()
+            let first = me.link(before)
+            let start = if before.len() == 1 { before[0] } else { me.add(Node { op: .Block, b: first, c: before.len().to_u32() }, token)? }
+            let more = me.link([step, body])
+            me.add(Node { op: .For, a: start, b: yes, c: more }, token)?
+        }
+        SWITCH => me.switched(token)?
+        BREAK => {
+            if me.loops + me.switches == 0 { fail fault(token, "'break' : break statement only allowed in switch and loops") }
+            me.wants(END)?
+            me.add(Node { op: .Break }, token)?
+        }
+        CONTINUE => {
+            if me.loops == 0 { fail fault(token, "'continue' : continue statement only allowed in loops") }
+            me.wants(END)?
+            me.add(Node { op: .Continue }, token)?
+        }
+        RETURN => {
+            let kind = me.functions[me.inside].kind
+            let value: u32 = 0
+            if !me.token.is(END) {
+                value = me.value()?
+                if kind == TYPE_VOID { fail fault(token, "'return' : void function cannot return a value") }
+                value = me.convert(value, kind, token)?
+            } else if kind != TYPE_VOID { fail fault(token, "'return' : non-void function must return a value") }
+            me.wants(END)?
+            me.add(Node { op: .Return, a: value }, token)?
+        }
+        DISCARD => {
+            if me.stage != .Fragment { fail fault(token, "'discard' : not supported in this stage") }
+            me.wants(END)?
+            me.add(Node { op: .Discard }, token)?
+        }
+        _ => fail fault(token, "'${me.text(token.word)}' : syntax error, unexpected ${me.text(token.word)}")
+    }
+}
+
+fn Shader.looped(mut me: Shader) -> u32 fails { Fault } {
+    me.loops += 1
+    let body = me.body()?
+    me.loops -= 1
+    body
+}
+
+fn Shader.switched(mut me: Shader, token: Token) -> u32 fails { Fault } {
+    me.wants(OPEN)?
+    let value = me.value()?
+    me.wants(CLOSE)?
+    let kind = me.kind_of(value)
+    if kind != TYPE_INT && kind != TYPE_UINT { fail fault(token, "'switch' : condition must be a scalar integer expression") }
+    me.wants(OPEN_BLOCK)?
+    me.open()
+    me.switches += 1
+    let found: Vec<u32> = []
+    let known: Vec<f64> = []
+    let others = false
+    while !me.takes(CLOSE_BLOCK)? {
+        let start = me.token
+        if me.takes(CASE)? {
+            let label = me.value()?
+            label = me.convert(label, kind, start)?
+            if !me.is_number(label) { fail fault(start, "'case' : needs a constant") }
+            let number = me.values(label)[0]
+            for one in known { if one == number { fail fault(start, "'case' : duplicated value") } }
+            known.push(number)
+            me.wants(COLON)?
+            found.push(me.add(Node { op: .Case, a: label }, start)?)
+        } else if me.takes(DEFAULT)? {
+            if others { fail fault(start, "'default' : multiple default labels in one switch") }
+            others = true
+            me.wants(COLON)?
+            found.push(me.add(Node { op: .Default }, start)?)
+        } else {
+            if found.len() == 0 { fail fault(start, "'switch' : statement before the first case") }
+            me.statement(mut found)?
+        }
+    }
+    me.switches -= 1
+    me.close()
+    let first = me.link(found)
+    me.add(Node { op: .Switch, a: value, b: first, c: found.len().to_u32() }, token)?
+}
+
+/// A variable that GLSL has already.
+fn Shader.builtin(mut me: Shader, name: Token) -> Symbol fails { Fault } {
+    let text = me.text(name.word)
+    for i in 0..me.variables.len() { if me.variables[i].name == name.word && me.variables[i].builtin > 0 { return Symbol { what: .Variable, word: name.word, a: i.to_u32() } } }
+    let undeclared = fault(name, "'$text' : undeclared identifier")
+    for absent in ABSENT_TYPES { if text.starts_with(absent) { fail missing(name, "'$text'") } }
+    if !text.starts_with("gl_") { fail undeclared }
+    let known = Variable { name: name.word, kind: TYPE_UINT, room: .Input, builtin: 1, nameless: true }
+    for (flag, value) in FLAGS { if text == "gl_$flag" {
+        known.value = me.numbers.len().to_u32() + 1
+        me.numbers.push(value.to_f64())
+        return Symbol { what: .Variable, word: name.word, a: me.variable(known, name)? }
+    } }
+    let place = vector_of(.Uint, 3)
+    if text == "gl_WorkGroupSize" && me.stage == .Compute {
+        known.value = me.numbers.len().to_u32() + 1
+        known.kind = place
+        for one in me.group { me.numbers.push(one.to_f64()) }
+        return Symbol { what: .Variable, word: name.word, a: me.variable(known, name)? }
+    }
+    let (code, kind, stage): (u32, u32, Stage) = match text {
+        "gl_Position" => (0, vector_of(.Float, 4), .Vertex)
+        "gl_PointSize" => (1, TYPE_FLOAT, .Vertex)
+        "gl_VertexIndex" => (42, TYPE_INT, .Vertex)
+        "gl_InstanceIndex" => (43, TYPE_INT, .Vertex)
+        "gl_FragCoord" => (15, vector_of(.Float, 4), .Fragment)
+        "gl_PointCoord" => (16, vector_of(.Float, 2), .Fragment)
+        "gl_FrontFacing" => (17, TYPE_BOOL, .Fragment)
+        "gl_SampleID" => (18, TYPE_INT, .Fragment)
+        "gl_FragDepth" => (22, TYPE_FLOAT, .Fragment)
+        "gl_NumWorkGroups" => (24, place, .Compute)
+        "gl_WorkGroupID" => (26, place, .Compute)
+        "gl_LocalInvocationID" => (27, place, .Compute)
+        "gl_GlobalInvocationID" => (28, place, .Compute)
+        "gl_LocalInvocationIndex" => (29, TYPE_UINT, .Compute)
+        _ => fail Fault { missing: true, ..undeclared }
+    }
+    if stage != me.stage { fail undeclared }
+    known.kind = kind
+    known.builtin = code + 1
+    known.flat = me.stage == .Fragment && me.types.at(kind).base == .Int
+    if code == 0 || code == 1 || code == 22 { known.room = .Output }
+    let number = me.variable(known, name)?
+    me.globals.push(number)
+    Symbol { what: .Variable, word: name.word, a: number }
+}
+
+const FLAGS: [(str, u32); 14] = [
+    ("RayFlagsNoneEXT", 0), ("RayFlagsOpaqueEXT", 1), ("RayFlagsNoOpaqueEXT", 2), ("RayFlagsTerminateOnFirstHitEXT", 4), ("RayFlagsSkipClosestHitShaderEXT", 8)
+    ("RayFlagsCullBackFacingTrianglesEXT", 16), ("RayFlagsCullFrontFacingTrianglesEXT", 32), ("RayFlagsCullOpaqueEXT", 64), ("RayFlagsCullNoOpaqueEXT", 128)
+    ("RayQueryCommittedIntersectionNoneEXT", 0), ("RayQueryCommittedIntersectionTriangleEXT", 1), ("RayQueryCommittedIntersectionGeneratedEXT", 2)
+    ("RayQueryCandidateIntersectionTriangleEXT", 0), ("RayQueryCandidateIntersectionAABBEXT", 1)
+]

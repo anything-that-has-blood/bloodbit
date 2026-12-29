@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- The engine compiles shaders itself, in one or two milliseconds each. A new look is there at once, and a finished game can compile one too, without `glslang`. Pages of browsers still need `glslang` and naga on the computer that packs.
 - `app.lever("steer")` and `app.input.lever("steer")`: a game asks for `steer`, `gas`, `brake`, `clutch`, `handbrake`, `roll`, `pitch`, `yaw` or `throttle`, and a steering wheel, pedals, a flight stick, a throttle, a gamepad, keys or fingers pull it. `tools/bit GAME lever steer -0.5 for 1` does it for an agent.
   The settings have a page where the player says which axis or button does what, and how it feels. A game with its own languages needs the words `gear.title` and those that `tools/bit GAME check` names. `app.settings` gives a column round the lines of the settings now.
 - `app.grip("steer", push: -0.3, spring: 0.2, damper: 0.1)` pushes a wheel or a stick with motors, and the player sets how strong. **[kart](../examples/kart/kart.blood)** shows it, and [devices.md](devices.md) has all about wheels and sticks.

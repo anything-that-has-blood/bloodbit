@@ -1,0 +1,140 @@
+/// The statements of a shader as SPIR-V.
+namespace glsl
+
+fn Spirv.statement(mut me: Spirv, number: u32) fails { Fault } {
+    if me.dead { return }
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Nothing => {}
+        .Run => { let _ = me.value(one.a)? }
+        .Declare => {
+            let place = me.variable(one.a)
+            if one.b > 0 { let value = me.value(one.b)?; note(mut me.code, 62, [place, value]) }
+        }
+        .Block => { for i in 0..one.c { me.statement(me.shader.links[one.b + i])? } }
+        .If => me.fork_statement(one)?
+        .For => {
+            me.statement(one.a)?
+            me.loop_(one.b, me.shader.links[one.c + 1], me.shader.links[one.c])?
+        }
+        .While => me.loop_(one.a, one.b, 0)?
+        .Do => me.do_loop(one)?
+        .Switch => me.switched(one)?
+        .Break => {
+            let last = me.ways.len() - 1
+            me.ways[last].left = true
+            let _ = me.go(me.ways[last].out)
+        }
+        .Continue => {
+            let last = me.ways.len() - 1
+            while !me.ways[last].loop_ { last -= 1 }
+            me.ways[last].repeated = true
+            let _ = me.go(me.ways[last].again)
+        }
+        .Return => {
+            if one.a > 0 { let value = me.value(one.a)?; note(mut me.code, 254, [value]) } else { note(mut me.code, 253, []) }
+            me.dead = true
+        }
+        .Discard => { note(mut me.code, 252, []); me.dead = true }
+        _ => {}
+    }
+}
+
+fn Spirv.fork_statement(mut me: Spirv, one: Node) fails { Fault } {
+    let yes = me.value(one.a)?
+    let first = me.id()
+    let end = me.id()
+    let second = if one.c > 0 { me.id() } else { end }
+    note(mut me.code, 247, [end, 0])
+    me.fork_(yes, first, second)
+    me.label(first)
+    me.statement(one.b)?
+    let reached = me.go(end) || one.c == 0
+    if one.c > 0 {
+        me.label(second)
+        me.statement(one.c)?
+        reached = me.go(end) || reached
+    }
+    me.meet(end, reached)
+}
+
+/// A loop with its condition at the start.
+fn Spirv.loop_(mut me: Spirv, yes: u32, body: u32, step: u32) fails { Fault } {
+    let start = me.id()
+    let inner = me.id()
+    let again = me.id()
+    let out = me.id()
+    let _ = me.go(start)
+    me.label(start)
+    note(mut me.code, 246, [out, again, 0])
+    if yes > 0 {
+        let question = me.id()
+        let _ = me.go(question)
+        me.label(question)
+        let value = me.value(yes)?
+        me.fork_(value, inner, out)
+    } else { let _ = me.go(inner) }
+    me.label(inner)
+    me.ways.push(Way { out, again, left: yes > 0 })
+    me.statement(body)?
+    let repeated = me.go(again)
+    let way = me.ways[me.ways.len() - 1]
+    me.ways.truncate(me.ways.len() - 1)
+    me.label(again)
+    if repeated || way.repeated { me.statement(step)? }
+    let _ = me.go(start)
+    me.meet(out, way.left)
+}
+
+/// A loop with its condition at the end.
+fn Spirv.do_loop(mut me: Spirv, one: Node) fails { Fault } {
+    let start = me.id()
+    let inner = me.id()
+    let again = me.id()
+    let out = me.id()
+    let _ = me.go(start)
+    me.label(start)
+    note(mut me.code, 246, [out, again, 0])
+    let _ = me.go(inner)
+    me.label(inner)
+    me.ways.push(Way { out, again })
+    me.statement(one.a)?
+    let repeated = me.go(again)
+    let way = me.ways[me.ways.len() - 1]
+    me.ways.truncate(me.ways.len() - 1)
+    me.label(again)
+    if repeated || way.repeated { let value = me.value(one.b)?; me.fork_(value, start, out); way.left = true } else { let _ = me.go(start) }
+    me.meet(out, way.left)
+}
+
+fn Spirv.switched(mut me: Spirv, one: Node) fails { Fault } {
+    let value = me.value(one.a)?
+    let out = me.id()
+    let words: Vec<u32> = [value, out]
+    let parts: Vec<u32> = []
+    let open = false
+    for i in 0..one.c {
+        let inner = me.shader.nodes[me.shader.links[one.b + i]]
+        if inner.op != .Case && inner.op != .Default { parts.push(0); open = false; continue }
+        if !open { parts.push(me.id()); open = true } else { parts.push(parts[parts.len() - 1]) }
+        let label = parts[parts.len() - 1]
+        if inner.op == .Default { words[1] = label } else { words.push(bits_of(.Int, me.shader.numbers[me.shader.nodes[inner.a].a])); words.push(label) }
+    }
+    note(mut me.code, 247, [out, 0])
+    note(mut me.code, 251, words)
+    me.dead = true
+    me.ways.push(Way { out, again: 0, left: words[1] == out, loop_: false })
+    let before: u32 = 0
+    for i in 0..one.c {
+        let inner = me.shader.links[one.b + i]
+        if parts[i] == 0 { me.statement(inner)?; continue }
+        if parts[i] == before { continue }
+        before = parts[i]
+        let _ = me.go(before)
+        me.label(before)
+    }
+    let reached = me.go(out)
+    let way = me.ways[me.ways.len() - 1]
+    me.ways.truncate(me.ways.len() - 1)
+    me.meet(out, reached || way.left)
+}

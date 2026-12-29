@@ -1,0 +1,511 @@
+/// The values of a shader as SPIR-V.
+namespace glsl
+
+fn Spirv.kind_of(me: Spirv, node: u32) -> u32 { me.shader.nodes[node].kind }
+
+/// The id of a value.
+fn Spirv.value(mut me: Spirv, number: u32) -> u32 fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Number => me.constant(one.kind, me.shader.values(number))
+        .Read | .Member | .Index | .Pick | .Choose => { let place = me.place(number)?; me.loaded(place) }
+        .Negative | .Not | .Turn => {
+            let value = me.value(one.a)?
+            me.front_sign(one.op, one.kind, value)
+        }
+        .Convert => { let value = me.value(one.a)?; me.turned(me.kind_of(one.a), one.kind, value) }
+        .Make => me.made(one)?
+        .Both | .Either => me.short(one)?
+        .Set => {
+            let place = me.place(one.a)?
+            let value = me.value(one.b)?
+            me.store(place, value)
+            value
+        }
+        .Change => {
+            let place = me.place(one.a)?
+            let right = me.value(one.b)?
+            let left = me.loaded(place)
+            let value = me.sign(one.how, one.kind, me.kind_of(one.a), me.kind_of(one.b), left, right)
+            me.store(place, value)
+            value
+        }
+        .StepBefore | .StepAfter => {
+            let whole = me.place(one.a)?
+            let place = me.pointed(whole)
+            let before = me.loaded(place)
+            let kind = me.shader.types.at(one.kind)
+            let base: Base = if kind.base == .Uint { .Int } else { kind.base }
+            let step = me.single(vector_of(base, 1), bits_of(base, 1.0))
+            let after = me.sign(one.how, one.kind, one.kind, vector_of(base, 1), before, step)
+            me.store(place, after)
+            if one.op == .StepBefore { after } else { before }
+        }
+        .Call => me.called(one)?
+        .Offer => me.offered(one)?
+        .Then => { let _ = me.value(one.a)?; me.value(one.b)? }
+        .Count => {
+            let block = me.shader.nodes[one.a]
+            let place = me.place(block.a)?
+            let base = me.held_pointer(place)
+            let count = me.give(68, TYPE_UINT, [base, block.b])
+            me.give(124, TYPE_INT, [count])
+        }
+        .Couple => {
+            let picture = me.value(one.a)?
+            let how = me.value(one.b)?
+            me.give(86, one.kind, [picture, how])
+        }
+        _ => {
+            let left = me.value(one.a)?
+            let right = me.value(one.b)?
+            me.sign(one.op, one.kind, me.kind_of(one.a), me.kind_of(one.b), left, right)
+        }
+    }
+}
+
+/// The place that a node names, or its value when it is no place.
+fn Spirv.place(mut me: Spirv, number: u32) -> Place fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Read => {
+            let variable = me.shader.variables[one.a]
+            let id = me.variable(one.a)
+            return Place { base: id, held: variable.room == .Fixed, room: variable.room, lies: variable.lies, kind: one.kind, whole: one.kind }
+        }
+        .Member => {
+            let place = me.place(one.a)?
+            place.chain.push(me.int(one.b))
+            place.fixed.push(one.b.to_i64())
+            place.kind = one.kind
+            return place
+        }
+        .Index => {
+            let place = me.place(one.a)?
+            let fixed: i64 = if me.shader.is_number(one.b) { me.shader.values(one.b)[0].to_i64() } else { -1 }
+            if place.count > 0 {
+                if fixed >= 0 { place.picks = pick_at(place.picks, fixed.to_u32()); place.count = 1; return place }
+                let kind = me.kind_of(one.a)
+                place = Place { base: me.loaded(place), held: true, kind, whole: kind }
+            }
+            if fixed >= 0 && is_vector(me.kind_of(one.a)) { place.picks = fixed.to_u32(); place.count = 1; return place }
+            place.chain.push(me.value(one.b)?)
+            place.fixed.push(fixed)
+            place.kind = one.kind
+            return place
+        }
+        .Pick => {
+            let place = me.place(one.a)?
+            let rows = me.shader.types.at(place.kind).rows
+            let same = one.c == rows
+            for i in 0..one.c { if pick_at(one.b, i) != i { same = false } }
+            if !same { place.picks = one.b; place.count = one.c }
+            return place
+        }
+        .Choose => return me.chosen(one)?
+        _ => {}
+    }
+    Place { base: me.value(number)?, held: true, kind: one.kind, whole: one.kind, still: one.op == .Number }
+}
+
+/// The pointer to a place, without its picks.
+fn Spirv.held_pointer(mut me: Spirv, place: Place) -> u32 {
+    if place.chain.len() == 0 { return place.base }
+    let pointer = me.pointer(place.room.storage(), me.lying(place.kind, place.lies))
+    let id = me.id()
+    let words: Vec<u32> = [place.base]
+    for one in place.chain { words.push(one) }
+    note_value(mut me.code, 65, pointer, id, words)
+    id
+}
+
+/// The same place, with its pointer made already.
+fn Spirv.pointed(mut me: Spirv, given: Place) -> Place {
+    let place = me.narrowed(given)
+    let base = me.held_pointer(place)
+    Place { base, chain: [], fixed: [], ..place }
+}
+
+/// The place with one picked number as its last index.
+fn Spirv.narrowed(mut me: Spirv, place: Place) -> Place {
+    if place.count != 1 { return place.clone() }
+    let made = place.clone()
+    made.chain.push(me.uint(place.picks & 15))
+    made.fixed.push((place.picks & 15).to_i64())
+    made.kind = vector_of(me.shader.types.at(place.kind).base, 1)
+    made.count = 0
+    made
+}
+
+fn Spirv.loaded(mut me: Spirv, given: Place) -> u32 {
+    let place = me.narrowed(given)
+    let value = if place.held { me.taken(place) } else {
+        let pointer = me.held_pointer(place)
+        let own = me.lying(place.kind, place.lies)
+        let id = me.id()
+        note_value(mut me.code, 61, own, id, [pointer])
+        me.freed(place.kind, place.lies, id)
+    }
+    if place.count == 0 { return value }
+    let words: Vec<u32> = [value, value]
+    for i in 0..place.count { words.push(pick_at(place.picks, i)) }
+    me.give(79, vector_of(me.shader.types.at(place.kind).base, place.count), words)
+}
+
+/// A part of a value that has no place.
+fn Spirv.taken(mut me: Spirv, place: Place) -> u32 {
+    if place.chain.len() == 0 { return place.base }
+    let known = true
+    for one in place.fixed { if one < 0 { known = false } }
+    if known {
+        let words: Vec<u32> = [place.base]
+        for one in place.fixed { words.push(one.to_u32()) }
+        return me.give(81, place.kind, words)
+    }
+    if place.chain.len() == 1 && is_vector(place.whole) { return me.give(77, place.kind, [place.base, place.chain[0]]) }
+    let type_id = me.kind(place.whole)
+    let own = me.local(type_id, if place.still { place.base } else { 0 })
+    if !place.still { note(mut me.code, 62, [own, place.base]) }
+    me.loaded(Place { base: own, held: false, count: 0, ..place.clone() })
+}
+
+/// A value from a block as one of the shader: yes and no are whole numbers there.
+fn Spirv.freed(mut me: Spirv, kind: u32, lies: Lies, value: u32) -> u32 {
+    let one = me.shader.types.at(kind)
+    if lies == .Free || me.kind(kind) == me.lying(kind, lies) { return value }
+    if one.base == .Bool {
+        let nothing = me.each(vector_of(.Uint, one.rows), 0.0)
+        return me.give(171, kind, [value, nothing])
+    }
+    if me.shader.types.has_bool(kind) { return me.parted(kind, lies, value, true) }
+    me.give(400, kind, [value])
+}
+
+/// A struct or an array between a block and the shader, part by part.
+fn Spirv.parted(mut me: Spirv, kind: u32, lies: Lies, value: u32, frees: bool) -> u32 {
+    let one = me.shader.types.at(kind)
+    let fields = me.shader.types.fields(kind).to_vec()
+    let count = if one.base == .Array { one.length } else { fields.len().to_u32() }
+    let words: Vec<u32> = []
+    for i in 0..count {
+        let part = if one.base == .Array { one.of } else { fields[i].kind }
+        let part_type = if frees { me.lying(part, lies) } else { me.kind(part) }
+        let id = me.id()
+        note_value(mut me.code, 81, part_type, id, [value, i])
+        words.push(if frees { me.freed(part, lies, id) } else { me.laid(part, lies, id) })
+    }
+    let whole = if frees { me.kind(kind) } else { me.lying(kind, lies) }
+    let id = me.id()
+    note_value(mut me.code, 80, whole, id, words)
+    id
+}
+
+fn Spirv.laid(mut me: Spirv, kind: u32, lies: Lies, value: u32) -> u32 {
+    let one = me.shader.types.at(kind)
+    let own = me.lying(kind, lies)
+    if lies == .Free || me.kind(kind) == own { return value }
+    if one.base == .Bool {
+        let whole = vector_of(.Uint, one.rows)
+        let yes = me.each(whole, 1.0)
+        let no = me.each(whole, 0.0)
+        return me.give(169, whole, [value, yes, no])
+    }
+    if me.shader.types.has_bool(kind) { return me.parted(kind, lies, value, false) }
+    let id = me.id()
+    note_value(mut me.code, 400, own, id, [value])
+    id
+}
+
+fn Spirv.store(mut me: Spirv, given: Place, value: u32) {
+    let place = me.narrowed(given)
+    if place.count == 0 {
+        let pointer = me.held_pointer(place)
+        let kept = me.laid(place.kind, place.lies, value)
+        note(mut me.code, 62, [pointer, kept])
+        return
+    }
+    let rows = me.shader.types.at(place.kind).rows
+    if place.count == rows && me.shader.types.at(place.kind).base != .Bool {
+        let pointer = me.held_pointer(place)
+        let before = me.give(61, place.kind, [pointer])
+        let words: Vec<u32> = [before, value]
+        for row in 0..rows { for i in 0..rows { if pick_at(place.picks, i) == row { words.push(rows + i) } } }
+        let after = me.give(79, place.kind, words)
+        note(mut me.code, 62, [pointer, after])
+        return
+    }
+    for i in 0..place.count {
+        let one = me.narrowed(Place { picks: pick_at(place.picks, i), count: 1, ..place.clone() })
+        let pointer = me.held_pointer(one)
+        let part = me.give(81, one.kind, [value, i])
+        let kept = me.laid(one.kind, one.lies, part)
+        note(mut me.code, 62, [pointer, kept])
+    }
+}
+
+fn Spirv.front_sign(mut me: Spirv, op: Op, kind: u32, value: u32) -> u32 {
+    let one = me.shader.types.at(kind)
+    if one.columns > 1 {
+        let words: Vec<u32> = []
+        let part = vector_of(.Float, one.rows)
+        for i in 0..one.columns { let column = me.give(81, part, [value, i]); words.push(me.give(127, part, [column])) }
+        return me.give(80, kind, words)
+    }
+    me.give(match op { .Not => 168, .Turn => 200, _ => if one.base == .Float { 127 } else { 126 } }, kind, [value])
+}
+
+/// A value with another kind of number.
+fn Spirv.turned(mut me: Spirv, from_: u32, to: u32, value: u32) -> u32 {
+    let (one, two) = (me.shader.types.at(from_), me.shader.types.at(to))
+    if two.base == .Bool {
+        let nothing = me.each(vector_of(if one.base == .Float { .Float } else { .Uint }, one.rows), 0.0)
+        return me.give(if one.base == .Float { 183 } else { 171 }, to, [value, nothing])
+    }
+    if one.base == .Bool {
+        let yes = me.each(to, 1.0)
+        let no = me.each(to, 0.0)
+        return me.give(169, to, [value, yes, no])
+    }
+    let op: u32 = if two.base == .Float { if one.base == .Int { 111 } else { 112 } } else if one.base == .Float { if two.base == .Int { 110 } else { 109 } } else { 124 }
+    me.give(op, to, [value])
+}
+
+/// The same number in all parts.
+fn Spirv.each(mut me: Spirv, kind: u32, value: f64) -> u32 {
+    let values: Vec<f64> = Vec.filled(me.shader.types.size(kind), value)
+    me.constant(kind, values)
+}
+
+/// One number as many.
+fn Spirv.spread(mut me: Spirv, kind: u32, value: u32) -> u32 { me.give(80, kind, Vec.filled(me.shader.types.at(kind).rows.to_u64(), value)) }
+
+/// Two values with a sign between them.
+fn Spirv.sign(mut me: Spirv, op: Op, kind: u32, first: u32, second: u32, a: u32, b: u32) -> u32 {
+    let (one, two) = (me.shader.types.at(first), me.shader.types.at(second))
+    if op == .Same || op == .Other { return me.compared(op, kind, first, a, b) }
+    if op == .OneOf { return me.give(165, kind, [a, b]) }
+    if op == .Multiply && one.base == .Float {
+        if one.columns > 1 && two.columns > 1 { return me.give(146, kind, [a, b]) }
+        if one.columns > 1 { return if two.rows > 1 { me.give(145, kind, [a, b]) } else { me.give(143, kind, [a, b]) } }
+        if two.columns > 1 { return if one.rows > 1 { me.give(144, kind, [a, b]) } else { me.give(143, kind, [b, a]) } }
+        if one.rows > 1 && two.rows == 1 { return me.give(142, kind, [a, b]) }
+        if two.rows > 1 && one.rows == 1 { return me.give(142, kind, [b, a]) }
+    }
+    if one.columns > 1 || two.columns > 1 { return me.matrix_sign(op, kind, first, second, a, b) }
+    let left = if one.rows == 1 && two.rows > 1 { me.spread(vector_of(one.base, two.rows), a) } else { a }
+    let right = if two.rows == 1 && one.rows > 1 { me.spread(vector_of(two.base, one.rows), b) } else { b }
+    me.give(code_of(op, one.base), kind, [left, right])
+}
+
+/// The number of the instruction for a sign between floats, ints or uints.
+fn code_of(op: Op, base: Base) -> u32 {
+    let (float, int, uint): (u32, u32, u32) = match op {
+        .Add => (129, 128, 128)
+        .Subtract => (131, 130, 130)
+        .Multiply => (133, 132, 132)
+        .Divide => (136, 135, 134)
+        .Remain => (141, 139, 137)
+        .Left => (196, 196, 196)
+        .Right => (195, 195, 194)
+        .And => (199, 199, 199)
+        .Or => (197, 197, 197)
+        .Differ => (198, 198, 198)
+        .Less => (184, 177, 176)
+        .More => (186, 173, 172)
+        .AtMost => (188, 179, 178)
+        .AtLeast => (190, 175, 174)
+        .Same => (180, 170, 170)
+        _ => (183, 171, 171)
+    }
+    match base { .Float => float, .Uint => uint, .Bool => if op == .Same { 164 } else { 165 }, _ => int }
+}
+
+/// A sign that works on each column of a matrix.
+fn Spirv.matrix_sign(mut me: Spirv, op: Op, kind: u32, first: u32, second: u32, a: u32, b: u32) -> u32 {
+    let (one, two) = (me.shader.types.at(first), me.shader.types.at(second))
+    let whole = me.shader.types.at(kind)
+    if op == .Divide && two.columns == 1 {
+        let turned = me.give(136, TYPE_FLOAT, [me.single(TYPE_FLOAT, 1.0f32.to_bits()), b])
+        return me.give(143, kind, [a, turned])
+    }
+    let part = vector_of(.Float, whole.rows)
+    let left = if one.columns == 1 { me.spread(part, a) } else { 0 }
+    let right = if two.columns == 1 { me.spread(part, b) } else { 0 }
+    let words: Vec<u32> = []
+    for i in 0..whole.columns {
+        let x = if left > 0 { left } else { me.give(81, part, [a, i]) }
+        let y = if right > 0 { right } else { me.give(81, part, [b, i]) }
+        words.push(me.give(code_of(op, .Float), part, [x, y]))
+    }
+    me.give(80, kind, words)
+}
+
+/// Whether two values are the same, in all their parts or in each one alone.
+fn Spirv.compared(mut me: Spirv, op: Op, kind: u32, first: u32, a: u32, b: u32) -> u32 {
+    let one = me.shader.types.at(first)
+    if is_plain(first) && one.columns == 1 {
+        if one.rows == 1 || kind != TYPE_BOOL { return me.give(code_of(op, one.base), kind, [a, b]) }
+        let each = me.give(code_of(op, one.base), vector_of(.Bool, one.rows), [a, b])
+        return me.give(if op == .Same { 155 } else { 154 }, TYPE_BOOL, [each])
+    }
+    let count: u32 = match one.base { .Array => one.length, .Struct => me.shader.types.fields(first).len().to_u32(), _ => one.columns }
+    let found: u32 = 0
+    for i in 0..count {
+        let part = if one.base == .Struct { me.shader.types.fields(first)[i].kind } else { me.shader.types.part(first, 0).0 }
+        let x = me.give(81, part, [a, i])
+        let y = me.give(81, part, [b, i])
+        let own = me.compared(op, TYPE_BOOL, part, x, y)
+        found = if i == 0 { own } else { me.give(if op == .Same { 167 } else { 166 }, TYPE_BOOL, [found, own]) }
+    }
+    found
+}
+
+fn Spirv.is_read(me: Spirv, number: u32) -> bool { me.shader.nodes[number].op == .Read }
+
+/// Something that costs nothing: a variable or a number.
+fn Spirv.is_leaf(me: Spirv, number: u32) -> bool { let op = me.shader.nodes[number].op; op == .Read || op == .Number }
+
+/// One small step between variables and numbers, for which no jump pays.
+fn Spirv.is_small(me: Spirv, number: u32) -> bool {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Read | .Number => true
+        .Not | .Member | .Pick | .Convert => me.is_leaf(one.a)
+        .Less | .More | .AtMost | .AtLeast | .Same | .Other | .OneOf | .Index => me.is_leaf(one.a) && me.is_leaf(one.b)
+        .Offer => (OFFERS[one.a].name == "any" || OFFERS[one.a].name == "all") && me.is_leaf(me.shader.links[one.b])
+        _ => false
+    }
+}
+
+/// `&&` and `||`: the second value counts only when the first one leaves the answer open.
+fn Spirv.short(mut me: Spirv, one: Node) -> u32 fails { Fault } {
+    let left = me.value(one.a)?
+    let both = one.op == .Both
+    if me.is_small(one.b) { let right = me.value(one.b)?; return me.give(if both { 167 } else { 166 }, TYPE_BOOL, [left, right]) }
+    let more = me.id()
+    let end = me.id()
+    let question = if both { left } else { me.give(168, TYPE_BOOL, [left]) }
+    let before = me.block
+    note(mut me.code, 247, [end, 0])
+    me.fork_(question, more, end)
+    me.label(more)
+    let right = me.value(one.b)?
+    let inner = me.block
+    let _ = me.go(end)
+    me.label(end)
+    me.give(245, TYPE_BOOL, [left, before, right, inner])
+}
+
+/// `yes ? one : other`. Only one of them runs, when it is more than a variable or a number.
+fn Spirv.chosen(mut me: Spirv, one: Node) -> Place fails { Fault } {
+    let yes = me.value(one.a)?
+    if me.is_leaf(one.b) && me.is_leaf(one.c) {
+        let first = me.value(one.b)?
+        let second = me.value(one.c)?
+        return Place { base: me.give(169, one.kind, [yes, first, second]), held: true, kind: one.kind, whole: one.kind }
+    }
+    let own = if one.kind == TYPE_VOID { 0 } else { me.local(me.kind(one.kind)) }
+    let first = me.id()
+    let second = me.id()
+    let end = me.id()
+    note(mut me.code, 247, [end, 0])
+    me.fork_(yes, first, second)
+    for (label, node) in [(first, one.b), (second, one.c)] {
+        me.label(label)
+        let value = me.value(node)?
+        if own > 0 { note(mut me.code, 62, [own, value]) }
+        let _ = me.go(end)
+    }
+    me.label(end)
+    Place { base: own, held: own == 0, kind: one.kind, whole: one.kind }
+}
+
+/// A value of parts.
+fn Spirv.made(mut me: Spirv, one: Node) -> u32 fails { Fault } {
+    let inputs: Vec<u32> = []
+    let kinds: Vec<u32> = []
+    for i in 0..one.c {
+        let node = me.shader.links[one.b + i]
+        let same = i > 0 && me.is_read(node) && me.is_read(me.shader.links[one.b + i - 1]) && me.shader.nodes[node].a == me.shader.nodes[me.shader.links[one.b + i - 1]].a
+        inputs.push(if same { inputs[inputs.len() - 1] } else { me.value(node)? })
+        kinds.push(me.kind_of(node))
+    }
+    let whole = me.shader.types.at(one.kind)
+    if !is_plain(one.kind) { return me.give(80, one.kind, inputs) }
+    if inputs.len() == 1 && is_single(kinds[0]) && whole.columns == 1 { return me.spread(one.kind, inputs[0]) }
+    let first = me.shader.types.at(kinds[0])
+    if first.columns > 1 && whole.columns > 1 { return me.matrix_of_matrix(one.kind, kinds[0], inputs[0]) }
+    if inputs.len() == 1 && whole.columns > 1 && is_single(kinds[0]) {
+        let words: Vec<u32> = []
+        let nothing = me.single(TYPE_FLOAT, 0)
+        for column in 0..whole.columns { words.push(me.give(80, vector_of(.Float, whole.rows), [(if row == column { inputs[0] } else { nothing }) for row in 0..whole.rows])) }
+        return me.give(80, one.kind, words)
+    }
+    if whole.columns > 1 && inputs.len() == whole.columns.to_u64() {
+        let columns = true
+        for kind in kinds { if kind != vector_of(.Float, whole.rows) { columns = false } }
+        if columns { return me.give(80, one.kind, inputs) }
+    }
+    let parts: Vec<u32> = []
+    let size = (whole.rows * whole.columns).to_u64()
+    for i in 0..inputs.len() {
+        let kind = me.shader.types.at(kinds[i])
+        if is_single(kinds[i]) { parts.push(inputs[i]); continue }
+        for column in 0..kind.columns { for row in 0..kind.rows {
+            if parts.len() >= size { continue }
+            parts.push(if kind.columns > 1 { me.give(81, vector_of(kind.base, 1), [inputs[i], column, row]) } else { me.give(81, vector_of(kind.base, 1), [inputs[i], row]) })
+        } }
+    }
+    if whole.columns == 1 { return me.give(80, one.kind, parts) }
+    let words: Vec<u32> = []
+    for column in 0..whole.columns { let from_ = (column * whole.rows).to_u64(); words.push(me.give(80, vector_of(.Float, whole.rows), parts[from_..from_ + whole.rows.to_u64()])) }
+    me.give(80, one.kind, words)
+}
+
+fn Spirv.matrix_of_matrix(mut me: Spirv, kind: u32, from_: u32, value: u32) -> u32 {
+    let (one, two) = (me.shader.types.at(from_), me.shader.types.at(kind))
+    let words: Vec<u32> = []
+    let (nothing, full) = (me.single(TYPE_FLOAT, 0), me.single(TYPE_FLOAT, 1.0f32.to_bits()))
+    let part = vector_of(.Float, two.rows)
+    for column in 0..two.columns {
+        if column >= one.columns { words.push(me.give(80, part, [(if row == column { full } else { nothing }) for row in 0..two.rows])); continue }
+        let own = me.give(81, vector_of(.Float, one.rows), [value, column])
+        if one.rows == two.rows { words.push(own); continue }
+        if one.rows > two.rows {
+            let picks: Vec<u32> = [own, own]
+            for row in 0..two.rows { picks.push(row) }
+            words.push(me.give(79, part, picks))
+            continue
+        }
+        let parts: Vec<u32> = []
+        for row in 0..two.rows { parts.push(if row < one.rows { me.give(81, TYPE_FLOAT, [own, row]) } else if row == column { full } else { nothing }) }
+        words.push(me.give(80, part, parts))
+    }
+    me.give(80, kind, words)
+}
+
+/// The call of a function of the shader. It gets the places of variables that belong only to the call.
+fn Spirv.called(mut me: Spirv, one: Node) -> u32 fails { Fault } {
+    let inputs = me.shader.functions[one.a].inputs.clone()
+    let places: Vec<Place> = []
+    let words: Vec<u32> = [me.function_ids[one.a]]
+    for i in 0..inputs.len() {
+        let node = me.shader.links[one.b + i.to_u32()]
+        if me.shader.variables[inputs[i]].room == .Fixed { places.push(Place { base: me.value(node)?, held: true, kind: me.kind_of(node) }) } else { places.push(me.place(node)?) }
+    }
+    for i in 0..inputs.len() {
+        let wants = me.shader.variables[inputs[i]]
+        if wants.room == .Fixed || wants.room == .Thing { words.push(places[i].base); continue }
+        let own = me.local(me.kind(wants.kind))
+        if wants.first == 0 { let value = me.loaded(places[i]); note(mut me.code, 62, [own, value]) }
+        words.push(own)
+    }
+    let given = me.give(57, one.kind, words)
+    for i in 0..inputs.len() {
+        let wants = me.shader.variables[inputs[i]]
+        if wants.room != .Back { continue }
+        let value = me.give(61, wants.kind, [words[i + 1]])
+        me.store(places[i], value)
+    }
+    given
+}

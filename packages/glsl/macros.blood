@@ -1,0 +1,421 @@
+/// What stands behind `#`: macros, branches, and the numbers of the lines.
+namespace glsl
+
+struct Macro { word: u32, called: bool, inputs: Vec<u32>, body: Vec<Token>, busy: bool = false }
+
+/// Tokens that come before the rest of the text: what a macro stands for. A `wall` ends the text for somebody who reads only this.
+struct Heap { tokens: Vec<Token>, at: u64 = 0, macro: u32 = 0, wall: bool = false }
+
+@derive(Copy) struct Branch { outside: bool, live: bool, done: bool, last: bool = false, line: u32 = 0, file: u32 = 0 }
+
+/// The tokens after all macros.
+struct Macros {
+    words: Words
+    reader: Reader
+    all: Vec<Macro> = []
+    /// For each word the place of its macro in `all` + 1, or 0.
+    places: Vec<u32> = []
+    heaps: Vec<Heap> = []
+    branches: Vec<Branch> = []
+    extensions: Vec<str> = []
+    made: u64 = 0
+}
+
+/// More tokens than this come only from macros that call each other without end in sight.
+const MOST_TOKENS: u64 = 4000000
+
+fn fault(token: Token, words: str) -> Fault { Fault { file: token.file, line: token.line, words: words.clone() } }
+fn missing(token: Token, words: str) -> Fault { Fault { file: token.file, line: token.line, words: "$words is not in this compiler", missing: true } }
+
+fn Macros.place_of(me: Macros, word: u32) -> u32 { if word.to_u64() < me.places.len() { me.places[word] } else { 0 } }
+
+fn Macros.keep(mut me: Macros, move macro: Macro) {
+    let word = macro.word
+    while me.places.len() <= word.to_u64() { me.places.push(0) }
+    me.all.push(move macro)
+    me.places[word] = me.all.len().to_u32()
+}
+
+fn Macros.set(mut me: Macros, name: str, value: str) {
+    let word = me.words.number(name)
+    let body: Vec<Token> = [Token { mark: .Number, word: me.words.number(value) }]
+    me.keep(Macro { word, called: false, inputs: [], body })
+}
+
+fn new_macros(text: str) -> Macros {
+    let me = Macros { words: new_words(), reader: Reader { text: text.clone() } }
+    for (name, value) in [("VULKAN", "100"), ("GL_core_profile", "1"), ("GL_EXT_ray_query", "1"), ("GL_EXT_samplerless_texture_functions", "1")] { me.set(name, value) }
+    me
+}
+
+/// The next token before macros: from what a macro stands for, or from the text.
+fn Macros.pull(mut me: Macros) -> Token fails { Fault } {
+    while me.heaps.len() > 0 {
+        let top = me.heaps.len() - 1
+        let at = me.heaps[top].at
+        if at < me.heaps[top].tokens.len() { me.heaps[top].at = at + 1; return me.heaps[top].tokens[at] }
+        if me.heaps[top].wall { return Token { mark: .End, line: me.reader.line, file: me.reader.file } }
+        me.end_heap()
+    }
+    while true {
+        let token = me.reader.next(mut me.words, false)
+        if token.mark == .Sign && token.word == HASH && token.fresh { me.directive(token)?; continue }
+        if token.mark == .End && me.branches.len() > 0 {
+            let open = me.branches[me.branches.len() - 1]
+            fail Fault { file: open.file, line: open.line, words: "'' : missing #endif" }
+        }
+        return token
+    }
+    Token { mark: .End }
+}
+
+fn Macros.end_heap(mut me: Macros) {
+    let macro = me.heaps[me.heaps.len() - 1].macro
+    if macro > 0 { me.all[macro - 1].busy = false }
+    me.heaps.truncate(me.heaps.len() - 1)
+}
+
+/// The next token of the program.
+fn Macros.next(mut me: Macros) -> Token fails { Fault } {
+    while true {
+        let token = me.pull()?
+        me.made += 1
+        if me.made > MOST_TOKENS { fail fault(token, "the macros make a text without an end") }
+        if token.mark != .Name || token.still { return token }
+        if token.word >= THIS_LINE && token.word <= THIS_VERSION {
+            let value = if token.word == THIS_LINE { token.line } else if token.word == THIS_FILE { token.file } else { 460 }
+            return Token { mark: .Number, word: me.words.number("$value"), ..token }
+        }
+        let place = me.place_of(token.word)
+        if place == 0 { return token }
+        if me.all[place - 1].busy { return Token { still: true, ..token } }
+        if !me.all[place - 1].called {
+            let tokens = [Token { line: token.line, file: token.file, fresh: false, ..one } for one in me.all[place - 1].body]
+            me.all[place - 1].busy = true
+            me.heaps.push(Heap { tokens, macro: place })
+            continue
+        }
+        let after = me.pull()?
+        if after.mark != .Sign || after.word != OPEN {
+            if after.mark != .End || me.heaps.len() == 0 { me.heaps.push(Heap { tokens: [after] }) }
+            return token
+        }
+        let inputs = me.inputs(token, place - 1)?
+        let tokens = me.filled(token, place - 1, inputs)?
+        me.all[place - 1].busy = true
+        me.heaps.push(Heap { tokens, macro: place })
+    }
+    Token { mark: .End }
+}
+
+/// What stands between the brackets behind the name of a macro.
+fn Macros.inputs(mut me: Macros, name: Token, macro: u32) -> Vec<Vec<Token>> fails { Fault } {
+    let inputs: Vec<Vec<Token>> = []
+    let one: Vec<Token> = []
+    let depth: u32 = 0
+    while true {
+        let token = me.pull()?
+        if token.mark == .End { fail fault(name, "'${me.words.text(name.word)}' : a macro without the closing bracket") }
+        if token.mark == .Name && me.place_of(token.word) > 0 && me.all[me.place_of(token.word) - 1].busy { token.still = true }
+        if token.mark == .Sign {
+            if token.word == OPEN { depth += 1 }
+            if token.word == CLOSE {
+                if depth == 0 { break }
+                depth -= 1
+            }
+            if token.word == COMMA && depth == 0 { inputs.push(std.mem.take(mut one)); continue }
+        }
+        one.push(token)
+    }
+    if one.len() > 0 || inputs.len() > 0 || me.all[macro].inputs.len() > 0 { inputs.push(one) }
+    if inputs.len() != me.all[macro].inputs.len() { fail fault(name, "'${me.words.text(name.word)}' : the macro takes ${me.all[macro].inputs.len()} inputs, not ${inputs.len()}") }
+    inputs
+}
+
+/// The tokens alone, with their macros replaced.
+fn Macros.expanded(mut me: Macros, tokens: [Token]) -> Vec<Token> fails { Fault } {
+    let found: Vec<Token> = []
+    me.heaps.push(Heap { tokens: tokens.to_vec(), wall: true })
+    while true {
+        let token = me.next()?
+        if token.mark == .End { break }
+        found.push(token)
+    }
+    me.end_heap()
+    found
+}
+
+fn place_in(words: [u32], word: u32) -> Option<u64> {
+    for i in 0..words.len() { if words[i] == word { return .Some(i) } }
+    .None
+}
+
+/// The text of a macro with its inputs.
+fn Macros.filled(mut me: Macros, name: Token, macro: u32, inputs: [Vec<Token>]) -> Vec<Token> fails { Fault } {
+    let ready: Vec<Vec<Token>> = []
+    for input in inputs { ready.push(me.expanded(input)?) }
+    let body = me.all[macro].body.clone()
+    let names = me.all[macro].inputs.clone()
+    let made: Vec<Token> = []
+    let joins = false
+    for i in 0..body.len() {
+        let token = body[i]
+        if token.mark == .Sign && token.word == JOIN { joins = true; continue }
+        let input: Option<u64> = if token.mark == .Name { place_in(names, token.word) } else { .None }
+        let joined = joins || i + 1 < body.len() && body[i + 1].mark == .Sign && body[i + 1].word == JOIN
+        let part: Vec<Token> = []
+        if input is .Some(at) { part = if joined { inputs[at].clone() } else { ready[at].clone() } } else { part.push(Token { line: name.line, file: name.file, fresh: false, ..token }) }
+        if joins && part.len() > 0 && made.len() > 0 {
+            let last = made[made.len() - 1]
+            made.truncate(made.len() - 1)
+            let reader = Reader { text: "${me.words.text(last.word)}${me.words.text(part[0].word)}", line: name.line, file: name.file }
+            part[0] = reader.next(mut me.words, false)
+            part[0].fresh = false
+            if reader.at < reader.text.len() { fail fault(name, "'##' : '${reader.text}' is not one word") }
+        }
+        joins = false
+        for one in part { made.push(one) }
+    }
+    made
+}
+
+fn Macros.rest(mut me: Macros) -> Vec<Token> {
+    let found: Vec<Token> = []
+    while true {
+        let token = me.reader.next(mut me.words, true)
+        if token.mark == .End { return found }
+        found.push(token)
+    }
+    found
+}
+
+fn Macros.directive(mut me: Macros, hash: Token) fails { Fault } {
+    let name = me.reader.next(mut me.words, true)
+    if name.mark == .End { return }
+    match name.word {
+        DEFINE => me.define(name)?
+        UNDEF => {
+            let word = me.reader.next(mut me.words, true)
+            if me.place_of(word.word) > 0 { me.places[word.word] = 0 }
+        }
+        IFDEF | IFNDEF => {
+            let word = me.reader.next(mut me.words, true)
+            if word.mark != .Name { fail fault(name, "'#ifdef' : needs a name") }
+            me.branch(hash, (me.place_of(word.word) > 0) == (name.word == IFDEF))?
+        }
+        IF => { let yes = me.holds(name)?; me.branch(hash, yes)? }
+        ELIF | ELSE | ENDIF => me.other_branch(name)?
+        LINE => {
+            let given = me.expanded(me.rest())?
+            if given.len() == 0 || given[0].mark != .Number { fail fault(name, "'#line' : needs a number") }
+            if given.len() > 1 { me.reader.file = (std.num.parse_u64(me.words.text(given[1].word)) ?? 0).to_u32() }
+            me.reader.line = (std.num.parse_u64(me.words.text(given[0].word)) ?? 1).to_u32() - 1
+        }
+        EXTENSION => {
+            let given = me.rest()
+            if given.len() < 3 { fail fault(name, "'#extension' : needs a name and what to do") }
+            let extension = me.words.text(given[0].word).to_owned()
+            if me.place_of(given[0].word) == 0 {
+                if me.words.text(given[2].word) == "require" { fail Fault { missing: true, ..fault(name, "'#extension' : the extension $extension is not in this compiler") } }
+                return
+            }
+            me.extensions.push(extension)
+        }
+        VERSION | PRAGMA => { let _ = me.rest() }
+        ERROR => {
+            let words = [me.words.text(token.word).to_owned() for token in me.rest()]
+            fail fault(name, "'#error' : ${std.text.join(words, " ")}")
+        }
+        _ => fail fault(name, "'#' : invalid directive: ${me.words.text(name.word)}")
+    }
+}
+
+fn Macros.define(mut me: Macros, name: Token) fails { Fault } {
+    let word = me.reader.next(mut me.words, true)
+    if word.mark != .Name { fail fault(name, "'#define' : must be followed by a macro name") }
+    let macro = Macro { word: word.word, called: me.reader.byte(0) == '(', inputs: [], body: [] }
+    if macro.called {
+        let _ = me.reader.next(mut me.words, true)
+        while true {
+            let input = me.reader.next(mut me.words, true)
+            if input.mark == .Name { macro.inputs.push(input.word); continue }
+            if input.mark == .Sign && input.word == CLOSE { break }
+            if input.mark != .Sign || input.word != COMMA { fail fault(name, "'#define' : bad names of the inputs of ${me.words.text(word.word)}") }
+        }
+    }
+    macro.body = me.rest()
+    me.keep(move macro)
+}
+
+fn Macros.branch(mut me: Macros, hash: Token, yes: bool) fails { Fault } {
+    me.branches.push(Branch { outside: true, live: yes, done: yes, line: hash.line, file: hash.file })
+    if !yes { me.skip()? }
+}
+
+/// `#elif`, `#else` or `#endif`, when the text before it counted.
+fn Macros.other_branch(mut me: Macros, name: Token) fails { Fault } {
+    if me.branches.len() == 0 { fail fault(name, "'#${me.words.text(name.word)}' : without an #if") }
+    if name.word == ENDIF { me.branches.truncate(me.branches.len() - 1); return }
+    if me.branches[me.branches.len() - 1].last { fail fault(name, "'#${me.words.text(name.word)}' : behind an #else") }
+    if name.word == ELSE { me.branches[me.branches.len() - 1].last = true }
+    me.skip()?
+}
+
+/// Goes over the text that does not count, up to the branch that does or to the end of all branches.
+fn Macros.skip(mut me: Macros) fails { Fault } {
+    let depth: u32 = 0
+    while true {
+        me.reader.over_line()
+        if me.reader.at >= me.reader.text.len() { return }
+        let hash = me.reader.next(mut me.words, true)
+        if hash.mark != .Sign || hash.word != HASH { continue }
+        let name = me.reader.next(mut me.words, true)
+        let top = me.branches.len() - 1
+        match name.word {
+            IF | IFDEF | IFNDEF => { depth += 1 }
+            ENDIF => {
+                if depth == 0 { me.branches.truncate(top); return }
+                depth -= 1
+            }
+            ELSE | ELIF if depth == 0 => {
+                if me.branches[top].last { fail fault(name, "'#${me.words.text(name.word)}' : behind an #else") }
+                if name.word == ELSE { me.branches[top].last = true }
+                if !me.branches[top].done && (name.word == ELSE || me.holds(name)?) { me.branches[top].done = true; return }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Goes to the first word of the next line.
+fn Reader.over_line(mut me: Reader) {
+    while me.at < me.text.len() {
+        let byte = me.text.byte(me.at)
+        if byte == '\n' { me.blanks(false); return }
+        if byte == '/' && me.byte(1) == '*' { me.remark() } else if byte == '/' && me.byte(1) == '/' { me.blanks(true) } else { me.at += 1 }
+    }
+}
+
+/// Whether the condition behind `#if` holds.
+fn Macros.holds(mut me: Macros, name: Token) -> bool fails { Fault } {
+    let tokens: Vec<Token> = []
+    let given = me.rest()
+    let i: u64 = 0
+    while i < given.len() {
+        if given[i].mark != .Name || given[i].word != DEFINED { tokens.push(given[i]); i += 1; continue }
+        let bracket = i + 1 < given.len() && given[i + 1].word == OPEN
+        let at = if bracket { i + 2 } else { i + 1 }
+        if at >= given.len() || given[at].mark != .Name { fail fault(name, "'defined' : needs a name") }
+        tokens.push(Token { mark: .Number, word: me.words.number(if me.place_of(given[at].word) > 0 { "1" } else { "0" }), ..given[at] })
+        i = if bracket { at + 2 } else { at + 1 }
+    }
+    let sum = Sum { tokens: me.expanded(tokens)?, name }
+    let value = sum.value(me.words, 0)?
+    if sum.at < sum.tokens.len() { fail fault(name, "'#if' : something is left behind the condition") }
+    value != 0
+}
+
+/// The condition of `#if`.
+struct Sum { tokens: Vec<Token>, at: u64 = 0, name: Token, depth: u32 = 0 }
+
+fn Sum.one(mut me: Sum, words: Words) -> i64 fails { Fault } {
+    if me.at >= me.tokens.len() { fail fault(me.name, "'#if' : the condition ends too soon") }
+    me.depth += 1
+    if me.depth > MOST_DEPTH { fail fault(me.name, "'#if' : too many brackets") }
+    let token = me.tokens[me.at]
+    me.at += 1
+    let value: i64 = match token.mark {
+        .Name => 0
+        .Number => (whole_number(words.text(token.word)) ?? fail fault(me.name, "'#if' : '${words.text(token.word)}' is not a whole number")).0
+        _ => match token.word {
+            OPEN => {
+                let inner = me.value(words, 0)?
+                if me.at >= me.tokens.len() || me.tokens[me.at].word != CLOSE { fail fault(me.name, "'#if' : a closing bracket is missing") }
+                me.at += 1
+                inner
+            }
+            NOT => if me.one(words)? == 0 { 1 } else { 0 }
+            MINUS => std.i64.wrapping_sub(0, me.one(words)?)
+            PLUS => me.one(words)?
+            TURN => ~me.one(words)?
+            _ => fail fault(me.name, "'#if' : '${words.text(token.word)}' does not belong here")
+        }
+    }
+    me.depth -= 1
+    value
+}
+
+fn Sum.value(mut me: Sum, words: Words, least: u32) -> i64 fails { Fault } {
+    let left = me.one(words)?
+    while me.at < me.tokens.len() && me.tokens[me.at].mark == .Sign {
+        let sign = me.tokens[me.at].word
+        let rank = rank_of(sign)
+        if rank == 0 || rank <= least { return left }
+        me.at += 1
+        let right = me.value(words, rank)?
+        left = match sign {
+            EITHER => one_if(left != 0 || right != 0)
+            BOTH => one_if(left != 0 && right != 0)
+            BAR => left | right
+            HAT => left ^ right
+            AND => left & right
+            SAME => one_if(left == right)
+            OTHER => one_if(left != right)
+            LESS => one_if(left < right)
+            MORE => one_if(left > right)
+            AT_MOST => one_if(left <= right)
+            AT_LEAST => one_if(left >= right)
+            LEFT => if right < 0 || right > 31 { 0 } else { left << right }
+            RIGHT => if right < 0 || right > 63 { 0 } else { left >> right }
+            PLUS => std.i64.wrapping_add(left, right)
+            MINUS => std.i64.wrapping_sub(left, right)
+            STAR => std.i64.wrapping_mul(left, right)
+            SLASH | PERCENT => {
+                if right == 0 || right == -1 && left == std.i64.MIN { fail fault(me.name, "'#if' : division by zero") }
+                if sign == SLASH { left / right } else { left % right }
+            }
+            _ => fail fault(me.name, "'#if' : '${words.text(sign)}' does not belong here")
+        }
+    }
+    left
+}
+
+fn one_if(yes: bool) -> i64 { if yes { 1 } else { 0 } }
+
+/// How strongly a sign between two values binds. 0: it does not stand between two values.
+fn rank_of(sign: u32) -> u32 {
+    match sign {
+        EITHER => 1
+        ONE_OF => 2
+        BOTH => 3
+        BAR => 4
+        HAT => 5
+        AND => 6
+        SAME | OTHER => 7
+        LESS | MORE | AT_MOST | AT_LEAST => 8
+        LEFT | RIGHT => 9
+        PLUS | MINUS => 10
+        STAR | SLASH | PERCENT => 11
+        _ => 0
+    }
+}
+
+/// Brackets, blocks and signs inside of each other: more than this is no shader, and would use up the memory of the thread.
+const MOST_DEPTH: u32 = 200
+
+/// A whole number, and whether it has no sign.
+fn whole_number(text: str) -> Option<(i64, bool)> {
+    let end = text.len()
+    let free = end > 1 && (text.byte(end - 1) == 'u' || text.byte(end - 1) == 'U')
+    if free { end -= 1 }
+    let (base, start): (u64, u64) = if end > 2 && text.byte(0) == '0' && (text.byte(1) == 'x' || text.byte(1) == 'X') { (16, 2) } else if end > 1 && text.byte(0) == '0' { (8, 1) } else { (10, 0) }
+    let value: u64 = 0
+    for i in start..end {
+        let byte = text.byte(i)
+        let digit: u64 = if is_digit(byte) { (byte - '0').to_u64() } else if byte >= 'a' && byte <= 'f' { (byte - 'a').to_u64() + 10 } else if byte >= 'A' && byte <= 'F' { (byte - 'A').to_u64() + 10 } else { 99 }
+        if digit >= base { return .None }
+        value = value * base + digit
+        if value > 0xffffffff { return .None }
+    }
+    .Some((value.to_i64(), free))
+}

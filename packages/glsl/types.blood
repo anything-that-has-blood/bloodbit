@@ -1,0 +1,203 @@
+/// The types of a shader, each known by a number.
+namespace glsl
+
+@derive(Copy, Eq) enum Base { Void, Bool, Int, Uint, Float, Struct, Array, Texture, Sampler, Compare, Pair, Scene, Query }
+
+/// The shape of a picture: how it lies, whether it has layers and samples, and what its pixels are.
+@derive(Copy, Eq) struct Picture { dimensions: u32 = 2, cube: bool = false, layers: bool = false, samples: bool = false, compared: bool = false, texel: Base = Base.Float }
+
+/// `rows` and `columns` are 1 for a single number. An array has `of` its parts, and `length` 0 when only the card knows it. A struct is `of` its number.
+@derive(Copy, Eq) struct Type { base: Base, rows: u32 = 1, columns: u32 = 1, of: u32 = 0, length: u32 = 0, picture: Picture = Picture {} }
+
+@derive(Copy) struct Field { name: u32, kind: u32 }
+
+/// How the parts of a block lie in the memory of the card. `Free`: the card decides.
+@derive(Copy, Eq) enum Lies { Free, Std140, Std430 }
+
+const TYPE_VOID: u32 = 0
+const TYPE_BOOL: u32 = 1
+const TYPE_INT: u32 = 5
+const TYPE_UINT: u32 = 9
+const TYPE_FLOAT: u32 = 13
+const FIRST_MATRIX: u32 = 17
+const FIRST_OTHER: u32 = 26
+
+struct Types { all: Vec<Type>, structs: Vec<Vec<Field>> = [], struct_names: Vec<u32> = [], names: std.Map<str, u32> }
+
+fn vector_of(base: Base, rows: u32) -> u32 {
+    let first = match base { .Bool => TYPE_BOOL, .Int => TYPE_INT, .Uint => TYPE_UINT, _ => TYPE_FLOAT }
+    first + rows - 1
+}
+
+fn matrix_of(columns: u32, rows: u32) -> u32 { FIRST_MATRIX + (columns - 2) * 3 + rows - 2 }
+
+fn new_types() -> Types {
+    let me = Types { all: [Type { base: .Void }], names: std.Map.new() }
+    me.names.insert("void", TYPE_VOID)
+    for (base, single, many) in [(Base.Bool, "bool", "bvec"), (.Int, "int", "ivec"), (.Uint, "uint", "uvec"), (.Float, "float", "vec")] {
+        for rows in 1..5u32 { me.all.push(Type { base, rows }) }
+        me.names.insert(single.clone(), vector_of(base, 1))
+        for rows in 2..5u32 { me.names.insert("$many$rows", vector_of(base, rows)) }
+    }
+    for columns in 2..5u32 { for rows in 2..5u32 { me.all.push(Type { base: .Float, rows, columns }); me.names.insert("mat${columns}x$rows", matrix_of(columns, rows)) } }
+    for side in 2..5u32 { me.names.insert("mat$side", matrix_of(side, side)) }
+    for (name, picture) in [
+        ("1D", Picture { dimensions: 1 })
+        ("2D", Picture {})
+        ("3D", Picture { dimensions: 3 })
+        ("Cube", Picture { cube: true })
+        ("1DArray", Picture { dimensions: 1, layers: true })
+        ("2DArray", Picture { layers: true })
+        ("CubeArray", Picture { cube: true, layers: true })
+        ("2DMS", Picture { samples: true })
+        ("2DMSArray", Picture { samples: true, layers: true })
+    ] {
+        for (letter, texel) in [("", Base.Float), ("i", .Int), ("u", .Uint)] {
+            let own = Picture { texel, ..picture }
+            me.names.insert("${letter}texture$name", me.kind(Type { base: .Texture, picture: own }))
+            me.names.insert("${letter}sampler$name", me.kind(Type { base: .Pair, picture: own }))
+        }
+        if picture.samples || picture.dimensions == 3 { continue }
+        me.names.insert("sampler${name}Shadow", me.kind(Type { base: .Pair, picture: Picture { compared: true, ..picture } }))
+    }
+    me.names.insert("sampler", me.kind(Type { base: .Sampler }))
+    me.names.insert("samplerShadow", me.kind(Type { base: .Compare }))
+    me.names.insert("accelerationStructureEXT", me.kind(Type { base: .Scene }))
+    me.names.insert("rayQueryEXT", me.kind(Type { base: .Query }))
+    me
+}
+
+/// The number of a type.
+fn Types.kind(mut me: Types, kind: Type) -> u32 {
+    for i in FIRST_OTHER..me.all.len().to_u32() { if me.all[i] == kind { return i } }
+    me.all.push(kind)
+    me.all.len().to_u32() - 1
+}
+
+fn Types.array(mut me: Types, of: u32, length: u32) -> u32 { me.kind(Type { base: .Array, of, length }) }
+
+fn Types.at(me: Types, kind: u32) -> Type { me.all[kind] }
+fn Types.fields(me: Types, kind: u32) -> [Field] { me.structs[me.all[kind].of] }
+
+fn is_plain(kind: u32) -> bool { kind > TYPE_VOID && kind < FIRST_OTHER }
+fn is_matrix(kind: u32) -> bool { kind >= FIRST_MATRIX && kind < FIRST_OTHER }
+fn is_single(kind: u32) -> bool { kind == TYPE_BOOL || kind == TYPE_INT || kind == TYPE_UINT || kind == TYPE_FLOAT }
+fn is_vector(kind: u32) -> bool { kind > TYPE_VOID && kind < FIRST_MATRIX && !is_single(kind) }
+
+/// Values that a variable can hold: no pictures and no samplers.
+fn Types.holds(me: Types, kind: u32) -> bool {
+    match me.all[kind].base {
+        .Texture | .Sampler | .Compare | .Pair | .Scene | .Query | .Void => false
+        .Array => me.holds(me.all[kind].of)
+        .Struct => { for field in me.fields(kind) { if !me.holds(field.kind) { return false } }; true }
+        _ => true
+    }
+}
+
+/// How many single numbers a value has, or 0 when it is too large for a constant.
+fn Types.size(me: Types, kind: u32) -> u64 {
+    let one = me.all[kind]
+    match one.base {
+        .Array => std.num.min(one.length.to_u64() * me.size(one.of), MOST_NUMBERS)
+        .Struct => { let sum: u64 = 0; for field in me.fields(kind) { sum += me.size(field.kind) }; std.num.min(sum, MOST_NUMBERS) }
+        _ => (one.rows * one.columns).to_u64()
+    }
+}
+
+const MOST_NUMBERS: u64 = 1048576
+
+/// The part of a value that an index or a field takes, and how many numbers lie before it.
+fn Types.part(me: Types, kind: u32, index: u32) -> (u32, u64) {
+    let one = me.all[kind]
+    if one.base == .Array { return (one.of, index.to_u64() * me.size(one.of)) }
+    if one.base == .Struct {
+        let before: u64 = 0
+        for i in 0..index { before += me.size(me.fields(kind)[i].kind) }
+        return (me.fields(kind)[index].kind, before)
+    }
+    if one.columns > 1 { return (vector_of(one.base, one.rows), (index * one.rows).to_u64()) }
+    (vector_of(one.base, 1), index.to_u64())
+}
+
+/// The name as somebody writes it.
+fn Types.name(me: Types, words: Words, kind: u32) -> str {
+    let one = me.all[kind]
+    match one.base {
+        .Void => "void"
+        .Struct => words.text(me.struct_names[one.of]).to_owned()
+        .Array => "${me.name(words, one.of)}[${if one.length > 0 { "${one.length}" } else { "" }}]"
+        _ => {
+            for name in me.names.keys_view() { if me.names.lookup_str(name) == .Some(kind) { return name.clone() } }
+            "?"
+        }
+    }
+}
+
+fn up_to(size: u32, step: u32) -> u32 { (size + step - 1) / step * step }
+
+/// The size of a part of a block and the step on which it begins, in bytes.
+fn Types.lie(me: Types, kind: u32, lies: Lies) -> (u32, u32) {
+    let one = me.all[kind]
+    match one.base {
+        .Array => { let (_, step) = me.lie(one.of, lies); (me.stride(kind, lies) * one.length, if lies == .Std140 { up_to(step, 16) } else { step }) }
+        .Struct => {
+            let (size, step) = (0u32, 1u32)
+            for field in me.fields(kind) {
+                let (own, begins) = me.lie(field.kind, lies)
+                size = up_to(size, begins) + own
+                step = std.num.max(step, begins)
+            }
+            if lies == .Std140 { step = up_to(step, 16) }
+            (up_to(size, step), step)
+        }
+        _ => {
+            let step = if one.rows == 1 { 4 } else if one.rows == 2 { 8 } else { 16u32 }
+            if one.columns == 1 { return (one.rows * 4, step) }
+            if lies == .Std140 { step = 16 }
+            (step * one.columns, step)
+        }
+    }
+}
+
+/// The bytes from one part of an array to the next.
+fn Types.stride(me: Types, kind: u32, lies: Lies) -> u32 {
+    let (size, step) = me.lie(me.all[kind].of, lies)
+    up_to(size, if lies == .Std140 { up_to(step, 16) } else { step })
+}
+
+/// Where each field of a struct begins.
+fn Types.places(me: Types, kind: u32, lies: Lies) -> Vec<u32> {
+    let at: u32 = 0
+    let found: Vec<u32> = []
+    for field in me.fields(kind) {
+        let (size, step) = me.lie(field.kind, lies)
+        at = up_to(at, step)
+        found.push(at)
+        at += size
+    }
+    found
+}
+
+fn Types.has_bool(types: Types, kind: u32) -> bool {
+    let one = types.at(kind)
+    if one.base == .Array { return types.has_bool(one.of) }
+    if one.base != .Struct { return one.base == .Bool }
+    for field in types.fields(kind) { if types.has_bool(field.kind) { return true } }
+    false
+}
+
+/// Whether a block lies as browsers want it: without gaps between single numbers. Yes and no can only be fields of the block itself.
+fn Types.is_even_block(types: Types, kind: u32, lies: Lies) -> bool {
+    if types.places(kind, lies) != types.places(kind, .Std430) { return false }
+    for field in types.fields(kind) { if types.at(field.kind).base != .Bool && !types.is_even(field.kind, lies) { return false } }
+    true
+}
+
+fn Types.is_even(types: Types, kind: u32, lies: Lies) -> bool {
+    let one = types.at(kind)
+    if one.base == .Array { return types.stride(kind, lies) == types.stride(kind, .Std430) && types.is_even(one.of, lies) }
+    if one.base != .Struct { return one.base != .Bool && (one.columns == 1 || one.rows > 2 || lies == .Std430) }
+    if types.places(kind, lies) != types.places(kind, .Std430) { return false }
+    for field in types.fields(kind) { if !types.is_even(field.kind, lies) { return false } }
+    true
+}

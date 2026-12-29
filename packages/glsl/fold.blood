@@ -1,0 +1,185 @@
+/// Works out what is known before the card sees it: signs, calls and values of parts between numbers alone.
+namespace glsl
+
+fn whole_of(value: f64) -> i64 { value.to_i64() }
+
+/// Keeps a whole number in 32 bits.
+fn wrapped(value: i64, base: Base) -> f64 { if base == .Uint { (value & 0xffffffff).to_f64() } else { value.to_i32().to_f64() } }
+
+fn turned_number(value: f64, from_: Base, to: Base) -> f64 {
+    match to {
+        .Bool => if value != 0.0 { 1.0 } else { 0.0 }
+        .Float => value
+        _ => if from_ == .Float { let kept = if value.is_nan() { 0.0 } else { std.f64.min(std.f64.max(value, -4294967296.0), 4294967296.0) }; wrapped(kept.to_i64(), to) } else { wrapped(whole_of(value), to) }
+    }
+}
+
+fn front_number(op: Op, base: Base, value: f64) -> f64 {
+    match op {
+        .Not => 1.0 - value
+        .Turn => wrapped(~whole_of(value), base)
+        _ => if base == .Float { -value } else { wrapped(0 - whole_of(value), base) }
+    }
+}
+
+fn yes_number(yes: bool) -> f64 { if yes { 1.0 } else { 0.0 } }
+
+/// Two numbers with a sign between them. Nothing when there is no answer.
+fn sign_numbers(op: Op, base: Base, a: f64, b: f64) -> Option<f64> {
+    match op {
+        .Less => return .Some(yes_number(a < b))
+        .More => return .Some(yes_number(a > b))
+        .AtMost => return .Some(yes_number(a <= b))
+        .AtLeast => return .Some(yes_number(a >= b))
+        .Same => return .Some(yes_number(a == b))
+        .Other => return .Some(yes_number(a != b))
+        .Both => return .Some(yes_number(a != 0.0 && b != 0.0))
+        .Either => return .Some(yes_number(a != 0.0 || b != 0.0))
+        .OneOf => return .Some(yes_number((a != 0.0) != (b != 0.0)))
+        _ => {}
+    }
+    if base == .Float { return match op { .Add => .Some(a + b), .Subtract => .Some(a - b), .Multiply => .Some(a * b), .Divide => .Some(a / b), _ => .None } }
+    let (one, two) = (whole_of(a), whole_of(b))
+    let found: i64 = match op {
+        .Add => one + two
+        .Subtract => one - two
+        .Multiply => std.i64.wrapping_mul(one, two)
+        .Divide => { if two == 0 { return .None }; one / two }
+        .Remain => { if two == 0 { return .None }; let left = one % two; if left != 0 && (left < 0) != (two < 0) { left + two } else { left } }
+        .Left => { if two < 0 || two > 31 { return .None }; one << two }
+        .Right => { if two < 0 || two > 31 { return .None }; one >> two }
+        .And => one & two
+        .Or => one | two
+        .Differ => one ^ two
+        _ => return .None
+    }
+    .Some(wrapped(found, base))
+}
+
+fn Shader.fold_sign(mut me: Shader, op: Op, kind: u32, a: u32, b: u32, token: Token) -> Option<u32> fails { Fault } {
+    if !me.is_number(a) || !me.is_number(b) { return .None }
+    let (one, two) = (me.type_of(a), me.type_of(b))
+    let (left, right) = (me.values(a), me.values(b))
+    if op == .Multiply && (one.columns > 1 || two.columns > 1) && !is_single(me.kind_of(a)) && !is_single(me.kind_of(b)) { return .Some(me.number(kind, multiplied(one, two, left, right), token)?) }
+    if kind == TYPE_BOOL && (op == .Same || op == .Other) {
+        let same = true
+        for i in 0..left.len() { if left[i] != right[i] { same = false } }
+        return .Some(me.number(kind, [yes_number(same == (op == .Same))], token)?)
+    }
+    let made: Vec<f64> = []
+    for i in 0..std.num.max(left.len(), right.len()) {
+        let .Some(value) = sign_numbers(op, one.base, left[if left.len() == 1 { 0 } else { i }], right[if right.len() == 1 { 0 } else { i }]) else { return .None }
+        made.push(value)
+    }
+    .Some(me.number(kind, made, token)?)
+}
+
+/// Matrices lie column after column. A vector before a matrix is a row, and one behind it a column.
+fn multiplied(one: Type, two: Type, left: [f64], right: [f64]) -> Vec<f64> {
+    let row = one.columns == 1
+    let (rows, middle) = if row { (1u32, one.rows) } else { (one.rows, one.columns) }
+    let columns = two.columns
+    let made: Vec<f64> = []
+    for column in 0..columns { for r in 0..rows {
+        let sum = 0.0
+        for k in 0..middle { sum += left[k * rows + r] * right[column * two.rows + k] }
+        made.push(sum)
+    } }
+    made
+}
+
+/// A value of parts, when all of them are numbers.
+fn Shader.fold_make(mut me: Shader, kind: u32, inputs: [u32], token: Token) -> Option<u32> fails { Fault } {
+    let all: Vec<f64> = []
+    for input in inputs { if !me.is_number(input) { return .None } }
+    let size = me.types.size(kind)
+    if size >= MOST_NUMBERS { return .None }
+    for input in inputs { for value in me.values(input) { all.push(value) } }
+    let one = me.types.at(kind)
+    if is_plain(kind) {
+        let first = me.type_of(inputs[0])
+        if one.columns > 1 && inputs.len() == 1 && (all.len() == 1 || first.columns > 1) {
+            let made: Vec<f64> = []
+            for column in 0..one.columns { for row in 0..one.rows {
+                let inner = first.columns > 1 && column < first.columns && row < first.rows
+                made.push(if inner { all[column * first.rows + row] } else if column != row { 0.0 } else if all.len() == 1 { all[0] } else { 1.0 })
+            } }
+            all = made
+        }
+        while all.len() < size { all.push(all[0]) }
+        all.truncate(size)
+    }
+    .Some(me.number(kind, all, token)?)
+}
+
+/// A function of floats with one input, by the number of its instruction.
+fn float_offer(code: u32, x: f64) -> Option<f64> {
+    .Some(match code {
+        11 => x * (3.141592653589793 / 180.0)
+        12 => x * (180.0 / 3.141592653589793)
+        13 => std.f64.sin(x)
+        14 => std.f64.cos(x)
+        15 => std.f64.tan(x)
+        16 => std.f64.asin(x)
+        17 => std.f64.acos(x)
+        18 => std.f64.atan(x)
+        27 => std.f64.exp(x)
+        28 => std.f64.ln(x)
+        29 => std.f64.exp2(x)
+        30 => std.f64.log2(x)
+        31 => { if x < 0.0 { return .None }; std.f64.sqrt(x) }
+        32 => { if x <= 0.0 { return .None }; 1.0 / std.f64.sqrt(x) }
+        3 => std.f64.trunc(x)
+        4 => std.f64.abs(x)
+        6 => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+        8 => std.f64.floor(x)
+        9 => std.f64.ceil(x)
+        10 => x - std.f64.floor(x)
+        _ => return .None
+    })
+}
+
+fn sum_of(values: [f64], others: [f64]) -> f64 { let sum = 0.0; for i in 0..values.len() { sum += values[i] * others[i] }; sum }
+
+fn one_of(values: [f64], i: u64) -> f64 { if values.len() == 1 { values[0] } else { values[i] } }
+
+/// A call with numbers alone, for the functions that a shader uses in its constants.
+fn Shader.fold_offer(mut me: Shader, offer: Offer, inputs: [u32], kind: u32, token: Token) -> Option<u32> fails { Fault } {
+    if inputs.len() == 0 { return .None }
+    for input in inputs { if !me.is_number(input) { return .None } }
+    let first = me.values(inputs[0])
+    let made: Vec<f64> = []
+    let rows = me.types.at(kind).rows.to_u64()
+    if offer.takes == .Floats && inputs.len() == 1 && offer.name != "normalize" || offer.takes == .Numbers && inputs.len() == 1 {
+        for value in first { made.push(float_offer(offer.code, value) ?? { return .None }) }
+        return .Some(me.number(kind, made, token)?)
+    }
+    let second: Vec<f64> = if inputs.len() > 1 { me.values(inputs[1]) } else { [] }
+    let third: Vec<f64> = if inputs.len() > 2 { me.values(inputs[2]) } else { [] }
+    match offer.name {
+        "min" | "max" | "pow" | "mod" | "step" | "atan" => {
+            for i in 0..rows {
+                let (a, b) = (one_of(first, i), one_of(second, i))
+                if offer.name == "pow" && a <= 0.0 { return .None }
+                made.push(match offer.name { "min" => std.f64.min(a, b), "max" => std.f64.max(a, b), "pow" => std.f64.pow(a, b), "mod" => a - b * std.f64.floor(a / b), "atan" => std.f64.atan2(a, b), _ => if b < a { 0.0 } else { 1.0 } })
+            }
+        }
+        "clamp" => { for i in 0..rows { made.push(std.f64.min(std.f64.max(one_of(first, i), one_of(second, i)), one_of(third, i))) } }
+        "mix" => {
+            if me.type_of(inputs[2]).base == .Bool { return .None }
+            for i in 0..rows { made.push(one_of(first, i) * (1.0 - one_of(third, i)) + one_of(second, i) * one_of(third, i)) }
+        }
+        "dot" => made = [sum_of(first, second)]
+        "length" => made = [std.f64.sqrt(sum_of(first, first))]
+        "normalize" => {
+            let size = std.f64.sqrt(sum_of(first, first))
+            if size == 0.0 { return .None }
+            for value in first { made.push(value / size) }
+        }
+        "cross" => made = [first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2], first[0] * second[1] - first[1] * second[0]]
+        "floatBitsToUint" | "floatBitsToInt" => { for value in first { made.push(wrapped(value.to_f32().to_bits().to_i64(), if offer.name == "floatBitsToInt" { .Int } else { .Uint })) } }
+        "uintBitsToFloat" | "intBitsToFloat" => { for value in first { made.push(std.f32.from_bits((whole_of(value) & 0xffffffff).to_u32()).to_f64()) } }
+        _ => return .None
+    }
+    .Some(me.number(kind, made, token)?)
+}

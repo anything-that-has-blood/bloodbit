@@ -1,0 +1,557 @@
+/// Reads the values of a shader: what stands behind `=`, in brackets and in conditions.
+namespace glsl
+
+/// Of two kinds of numbers the one that the other becomes.
+fn stronger(a: Base, b: Base) -> Base {
+    if a == .Bool || b == .Bool { return .Bool }
+    if a == .Float || b == .Float { return .Float }
+    if a == .Uint || b == .Uint { return .Uint }
+    .Int
+}
+
+/// The value as another type, where GLSL does that by itself.
+fn Shader.convert(mut me: Shader, node: u32, kind: u32, token: Token) -> u32 fails { Fault } {
+    let own = me.kind_of(node)
+    if own == kind { return node }
+    let (one, two) = (me.types.at(own), me.types.at(kind))
+    let fits = is_plain(own) && is_plain(kind) && one.rows == two.rows && one.columns == two.columns && one.base != .Bool && two.base != .Bool && stronger(one.base, two.base) == two.base
+    if !fits { fail fault(token, "'${me.text(token.word)}' :  cannot convert from '${me.kind_name(own)}' to '${me.kind_name(kind)}'") }
+    me.turned(node, two.base, token)?
+}
+
+/// The value with another kind of number.
+fn Shader.turned(mut me: Shader, node: u32, base: Base, token: Token) -> u32 fails { Fault } {
+    let one = me.type_of(node)
+    if one.base == base { return node }
+    let kind = vector_of(base, one.rows)
+    if me.is_number(node) { return me.number(kind, [turned_number(value, one.base, base) for value in me.values(node)], token)? }
+    me.add(Node { op: .Convert, kind, a: node }, token)?
+}
+
+/// A value that may have commas.
+fn Shader.value(mut me: Shader) -> u32 fails { Fault } {
+    let left = me.one_value()?
+    while me.token.is(COMMA) {
+        let token = me.token
+        me.step()?
+        let right = me.one_value()?
+        left = me.add(Node { op: .Then, kind: me.kind_of(right), a: left, b: right }, token)?
+    }
+    left
+}
+
+const CHANGES: [Op; 10] = [.Add, .Subtract, .Multiply, .Divide, .Remain, .Left, .Right, .And, .Differ, .Or]
+
+/// A value, or something that gets one.
+fn Shader.one_value(mut me: Shader) -> u32 fails { Fault } {
+    me.deeper()?
+    let left = me.choice()?
+    let token = me.token
+    if token.mark == .Sign && token.word == EQUALS {
+        me.placed(left, token)?
+        me.step()?
+        let right = me.one_value()?
+        right = me.convert(right, me.kind_of(left), token)?
+        left = me.add(Node { op: .Set, kind: me.kind_of(left), a: left, b: right }, token)?
+    } else if token.mark == .Sign && token.word >= FIRST_CHANGE && token.word <= LAST_CHANGE {
+        me.placed(left, token)?
+        me.step()?
+        let right = me.one_value()?
+        let how = CHANGES[token.word - FIRST_CHANGE]
+        let kind = me.kind_of(left)
+        let (made, _, input) = me.matched(how, left, right, token)?
+        if made != kind { fail me.no_sign(token, left, right) }
+        left = me.add(Node { op: .Change, how, kind, a: left, b: input }, token)?
+    }
+    me.depth -= 1
+    left
+}
+
+fn Shader.no_sign(me: Shader, token: Token, a: u32, b: u32) -> Fault {
+    let sign = me.text(token.word)
+    fault(token, "'$sign' :  wrong operand types: no operation '$sign' exists that takes a left-hand operand of type '${me.kind_name(me.kind_of(a))}' and a right operand of type '${me.kind_name(me.kind_of(b))}' (or there is no acceptable conversion)")
+}
+
+/// `yes ? one : other`
+fn Shader.choice(mut me: Shader) -> u32 fails { Fault } {
+    let yes = me.signs(0)?
+    let token = me.token
+    if !token.is(QUESTION) { return yes }
+    me.deeper()?
+    me.step()?
+    let one = me.value()?
+    me.wants(COLON)?
+    let two = me.one_value()?
+    me.depth -= 1
+    if me.kind_of(yes) != TYPE_BOOL { fail fault(token, "'?' : boolean expression expected") }
+    let (a, b) = (me.kind_of(one), me.kind_of(two))
+    if a != b {
+        if !is_plain(a) || !is_plain(b) { fail me.no_sign(token, one, two) }
+        let base = stronger(me.types.at(a).base, me.types.at(b).base)
+        if base == .Bool || me.types.at(a).rows != me.types.at(b).rows || is_matrix(a) || is_matrix(b) { fail fault(token, "':' :  wrong operand types: '${me.kind_name(a)}' and '${me.kind_name(b)}'") }
+        one = me.turned(one, base, token)?
+        two = me.turned(two, base, token)?
+    }
+    if me.is_number(yes) && me.is_number(one) && me.is_number(two) { return if me.values(yes)[0] != 0.0 { one } else { two } }
+    me.add(Node { op: .Choose, kind: me.kind_of(one), a: yes, b: one, c: two }, token)?
+}
+
+fn op_of(sign: u32) -> Op {
+    match sign {
+        EITHER => .Either
+        ONE_OF => .OneOf
+        BOTH => .Both
+        BAR => .Or
+        HAT => .Differ
+        AND => .And
+        SAME => .Same
+        OTHER => .Other
+        LESS => .Less
+        MORE => .More
+        AT_MOST => .AtMost
+        AT_LEAST => .AtLeast
+        LEFT => .Left
+        RIGHT => .Right
+        PLUS => .Add
+        MINUS => .Subtract
+        STAR => .Multiply
+        SLASH => .Divide
+        PERCENT => .Remain
+        _ => .Nothing
+    }
+}
+
+/// Values with signs between them that bind more strongly than `least`.
+fn Shader.signs(mut me: Shader, least: u32) -> u32 fails { Fault } {
+    let left = me.front()?
+    while me.token.mark == .Sign {
+        let token = me.token
+        let rank = rank_of(token.word)
+        if rank == 0 || rank <= least { return left }
+        me.step()?
+        let right = me.signs(rank)?
+        left = me.sign(op_of(token.word), left, right, token)?
+    }
+    left
+}
+
+fn is_whole(base: Base) -> bool { base == .Int || base == .Uint }
+
+/// The type that two values give with a sign between them, and the values as the sign wants them.
+fn Shader.matched(mut me: Shader, op: Op, a: u32, b: u32, token: Token) -> (u32, u32, u32) fails { Fault } {
+    let (first, second) = (me.kind_of(a), me.kind_of(b))
+    if op == .Same || op == .Other {
+        if first == second && me.types.holds(first) { return (TYPE_BOOL, a, b) }
+    }
+    if !is_plain(first) || !is_plain(second) { fail me.no_sign(token, a, b) }
+    let (one, two) = (me.types.at(first), me.types.at(second))
+    if op == .Both || op == .Either || op == .OneOf {
+        if first != TYPE_BOOL || second != TYPE_BOOL { fail me.no_sign(token, a, b) }
+        return (TYPE_BOOL, a, b)
+    }
+    if op == .Left || op == .Right {
+        if !is_whole(one.base) || !is_whole(two.base) || two.rows != 1 && two.rows != one.rows { fail me.no_sign(token, a, b) }
+        return (first, a, b)
+    }
+    let base = stronger(one.base, two.base)
+    if base == .Bool { fail me.no_sign(token, a, b) }
+    if (op == .Remain || op == .And || op == .Or || op == .Differ) && base == .Float { fail me.no_sign(token, a, b) }
+    let left = me.turned(a, base, token)?
+    let right = me.turned(b, base, token)?
+    if op == .Same || op == .Other || op == .Less || op == .More || op == .AtMost || op == .AtLeast {
+        let plain = op == .Same || op == .Other
+        if one.rows != two.rows || one.columns != two.columns || !plain && one.rows != 1 { fail me.no_sign(token, a, b) }
+        return (TYPE_BOOL, left, right)
+    }
+    if is_single(first) { return (me.kind_of(right), left, right) }
+    if is_single(second) { return (me.kind_of(left), left, right) }
+    if op == .Multiply && (is_matrix(first) || is_matrix(second)) {
+        if is_matrix(first) && is_matrix(second) { if one.columns != two.rows { fail me.no_sign(token, a, b) }; return (matrix_of(two.columns, one.rows), left, right) }
+        if is_matrix(first) { if one.columns != two.rows { fail me.no_sign(token, a, b) }; return (vector_of(.Float, one.rows), left, right) }
+        if one.rows != two.rows { fail me.no_sign(token, a, b) }
+        return (vector_of(.Float, two.columns), left, right)
+    }
+    if one.rows != two.rows || one.columns != two.columns { fail me.no_sign(token, a, b) }
+    (me.kind_of(left), left, right)
+}
+
+fn Shader.sign(mut me: Shader, op: Op, a: u32, b: u32, token: Token) -> u32 fails { Fault } {
+    let (kind, left, right) = me.matched(op, a, b, token)?
+    me.signed(op, kind, left, right, token)?
+}
+
+fn Shader.signed(mut me: Shader, op: Op, kind: u32, a: u32, b: u32, token: Token) -> u32 fails { Fault } {
+    if me.fold_sign(op, kind, a, b, token)? is .Some(node) { return node }
+    me.add(Node { op, kind, a, b }, token)?
+}
+
+/// A value with signs before it.
+fn Shader.front(mut me: Shader) -> u32 fails { Fault } {
+    let token = me.token
+    if token.mark != .Sign { return me.back()? }
+    match token.word {
+        PLUS | MINUS | NOT | TURN => {
+            me.deeper()?
+            me.step()?
+            let value = me.front()?
+            me.depth -= 1
+            let kind = me.kind_of(value)
+            let base = me.type_of(value).base
+            let fits = is_plain(kind) && match token.word { NOT => kind == TYPE_BOOL, TURN => base == .Int || base == .Uint, _ => base != .Bool }
+            if !fits { fail fault(token, "'${me.text(token.word)}' :  wrong operand type: no operation '${me.text(token.word)}' exists that takes an operand of type '${me.kind_name(kind)}' (or there is no acceptable conversion)") }
+            if token.word == PLUS { return value }
+            let op: Op = match token.word { MINUS => .Negative, NOT => .Not, _ => .Turn }
+            if me.is_number(value) { return me.number(kind, [front_number(op, base, one) for one in me.values(value)], token)? }
+            me.add(Node { op, kind, a: value }, token)?
+        }
+        UP | DOWN => {
+            me.deeper()?
+            me.step()?
+            let place = me.front()?
+            me.depth -= 1
+            me.stepped(.StepBefore, place, token)?
+        }
+        _ => me.back()?
+    }
+}
+
+fn Shader.stepped(mut me: Shader, op: Op, place: u32, token: Token) -> u32 fails { Fault } {
+    me.placed(place, token)?
+    let kind = me.kind_of(place)
+    if !is_plain(kind) || me.types.at(kind).base == .Bool { fail fault(token, "'${me.text(token.word)}' :  wrong operand type: '${me.kind_name(kind)}'") }
+    me.add(Node { op, how: if token.word == UP { .Add } else { .Subtract }, kind, a: place }, token)?
+}
+
+/// A value with something behind it: `[1]`, `.xyz`, `++`.
+fn Shader.back(mut me: Shader) -> u32 fails { Fault } {
+    let value = me.whole_value()?
+    while me.token.mark == .Sign {
+        let token = me.token
+        match token.word {
+            OPEN_INDEX => {
+                me.step()?
+                let index = me.value()?
+                me.wants(CLOSE_INDEX)?
+                value = me.indexed(value, index, token)?
+            }
+            DOT => { me.step()?; value = me.member(value)? }
+            UP | DOWN => { me.step()?; value = me.stepped(.StepAfter, value, token)? }
+            _ => return value
+        }
+    }
+    value
+}
+
+fn Shader.indexed(mut me: Shader, value: u32, index: u32, token: Token) -> u32 fails { Fault } {
+    let kind = me.kind_of(value)
+    let one = me.types.at(kind)
+    if me.kind_of(index) != TYPE_INT && me.kind_of(index) != TYPE_UINT { fail fault(token, "'[]' : scalar integer expression required") }
+    if one.base != .Array && !is_vector(kind) && !is_matrix(kind) { fail fault(token, "'[]' :  left of '[' is not of type array, matrix, or vector ") }
+    let length = if one.base == .Array { one.length } else if one.columns > 1 { one.columns } else { one.rows }
+    let (part, _) = me.types.part(kind, 0)
+    if me.is_number(index) {
+        let at = me.values(index)[0]
+        if at < 0.0 || length > 0 && at >= length.to_f64() { fail fault(token, "'[' :  array index out of range '${at.to_i64()}'") }
+        if me.is_number(value) {
+            let (_, before) = me.types.part(kind, at.to_u32())
+            let size = me.types.size(part)
+            return me.number(part, me.values(value).view_of()[before..before + size], token)?
+        }
+    }
+    me.add(Node { op: .Index, kind: part, a: value, b: index }, token)?
+}
+
+/// What stands behind a dot.
+fn Shader.member(mut me: Shader, value: u32) -> u32 fails { Fault } {
+    let token = me.token
+    if token.mark != .Name { fail me.unexpected() }
+    me.step()?
+    let kind = me.kind_of(value)
+    let one = me.types.at(kind)
+    let name = me.text(token.word)
+    if token.word == LENGTH && me.token.is(OPEN) {
+        me.step()?
+        me.wants(CLOSE)?
+        if one.base == .Array && one.length == 0 { return me.add(Node { op: .Count, kind: TYPE_INT, a: value }, token)? }
+        if one.base != .Array && !is_vector(kind) && !is_matrix(kind) { fail fault(token, "'length' : does not operate on this type: '${me.kind_name(kind)}'") }
+        return me.number(TYPE_INT, [(if one.base == .Array { one.length } else if one.columns > 1 { one.columns } else { one.rows }).to_f64()], token)?
+    }
+    if one.base == .Struct {
+        let fields = me.types.fields(kind).to_vec()
+        for i in 0..fields.len() {
+            if fields[i].name != token.word { continue }
+            if me.is_number(value) {
+                let (_, before) = me.types.part(kind, i.to_u32())
+                return me.number(fields[i].kind, me.values(value).view_of()[before..before + me.types.size(fields[i].kind)], token)?
+            }
+            return me.add(Node { op: .Member, kind: fields[i].kind, a: value, b: i.to_u32() }, token)?
+        }
+        fail fault(token, "'$name' : no such field in structure '${me.kind_name(kind)}'")
+    }
+    if !is_vector(kind) && !is_single(kind) {
+        fail fault(token, "'.' : cannot apply to a matrix or an array: '${me.kind_name(kind)}'")
+    }
+    let picks: u32 = 0
+    let set: u8 = 0
+    if name.len() > 4 { fail fault(token, "'$name' : vector swizzle too long") }
+    for i in 0..name.len() {
+        let (own, at) = letter(name.byte(i))
+        if own == 0 || i > 0 && own != set { fail fault(token, "'$name' : vector swizzle selectors not from the same set") }
+        if at >= one.rows { fail fault(token, "'$name' : vector swizzle selection out of range") }
+        set = own
+        picks = picks | at << (4 * i).to_u32()
+    }
+    if is_single(kind) { return if name.len() == 1 { value } else { me.made(vector_of(one.base, name.len().to_u32()), [value], token)? } }
+    me.picked(value, picks, name.len().to_u32(), token)?
+}
+
+/// The set of names to which a letter belongs, and which number it takes.
+fn letter(byte: u8) -> (u8, u32) {
+    match byte {
+        'x' => (1, 0), 'y' => (1, 1), 'z' => (1, 2), 'w' => (1, 3)
+        'r' => (2, 0), 'g' => (2, 1), 'b' => (2, 2), 'a' => (2, 3)
+        's' => (3, 0), 't' => (3, 1), 'p' => (3, 2), 'q' => (3, 3)
+        _ => (0, 0)
+    }
+}
+
+fn pick_at(picks: u32, i: u32) -> u32 { picks >> (4 * i) & 15 }
+
+fn Shader.picked(mut me: Shader, value: u32, picks: u32, count: u32, token: Token) -> u32 fails { Fault } {
+    let one = me.type_of(value)
+    let kind = vector_of(one.base, count)
+    if me.is_number(value) { let all = me.values(value); return me.number(kind, [all[pick_at(picks, i)] for i in 0..count], token)? }
+    if me.nodes[value].op == .Pick {
+        let inner = me.nodes[value]
+        let both: u32 = 0
+        for i in 0..count { both = both | pick_at(inner.b, pick_at(picks, i)) << (4 * i) }
+        return me.add(Node { op: .Pick, kind, a: inner.a, b: both, c: count }, token)?
+    }
+    me.add(Node { op: .Pick, kind, a: value, b: picks, c: count }, token)?
+}
+
+/// A value alone: a number, a name, a call, or something in brackets.
+fn Shader.whole_value(mut me: Shader) -> u32 fails { Fault } {
+    let token = me.token
+    if token.mark == .Number { me.step()?; return me.written_number(token)? }
+    if token.is(OPEN) {
+        me.step()?
+        let value = me.value()?
+        me.wants(CLOSE)?
+        return value
+    }
+    if token.mark != .Name { fail me.unexpected() }
+    if token.word == TRUE || token.word == FALSE { me.step()?; return me.number(TYPE_BOOL, [if token.word == TRUE { 1.0 } else { 0.0 }], token)? }
+    if me.type_here() is .Some(named) {
+        me.step()?
+        let kind = me.lengths(named)?
+        me.wants(OPEN)?
+        let inputs = me.inputs()?
+        return me.make(kind, move inputs, token)?
+    }
+    let name = me.name()?
+    if me.token.is(OPEN) { me.step()?; let inputs = me.inputs()?; return me.call(name, move inputs)? }
+    let symbol = me.symbol(name.word) ?? me.builtin(name)?
+    match symbol.what {
+        .Variable => me.read(symbol.a, name)?
+        .Member => {
+            let block = me.read(symbol.a, name)?
+            let kind = me.types.fields(me.variables[symbol.a].kind)[symbol.b].kind
+            me.add(Node { op: .Member, kind, a: block, b: symbol.b }, name)?
+        }
+        _ => fail fault(name, "'${me.text(name.word)}' : can't use function syntax on variable")
+    }
+}
+
+fn Shader.read(mut me: Shader, variable: u32, token: Token) -> u32 fails { Fault } {
+    let one = me.variables[variable]
+    me.variables[variable].used = true
+    if one.value > 0 {
+        let first = (one.value - 1).to_u64()
+        return me.add(Node { op: .Number, kind: one.kind, a: first.to_u32() }, token)?
+    }
+    me.add(Node { op: .Read, kind: one.kind, a: variable }, token)?
+}
+
+fn Shader.written_number(mut me: Shader, token: Token) -> u32 fails { Fault } {
+    let text = me.text(token.word)
+    let wrong = fault(token, "'$text' : is not a number")
+    let hexadecimal = text.starts_with("0x") || text.starts_with("0X")
+    if hexadecimal || !(text.contains(".") || text.contains("e") || text.contains("E") || text.ends_with("f") || text.ends_with("F")) {
+        let (value, free) = whole_number(text) ?? fail wrong
+        if !free && value > 0x7fffffff && !hexadecimal && value > 0x80000000 { fail fault(token, "'$text' : numeric literal too big") }
+        let kept = if !free && value > 0x7fffffff { value - 0x100000000 } else { value }
+        return me.number(if free { TYPE_UINT } else { TYPE_INT }, [kept.to_f64()], token)?
+    }
+    let end = text.len()
+    if text.ends_with("lf") || text.ends_with("LF") { fail missing(token, "a double number") }
+    if text.ends_with("f") || text.ends_with("F") { end -= 1 }
+    let digits = text[0..end].clone()
+    if digits.starts_with(".") { digits = "0$digits" }
+    digits = digits.replace(".e", ".0e").replace(".E", ".0e")
+    if digits.ends_with(".") { digits.push("0") }
+    me.number(TYPE_FLOAT, [std.num.parse_f64(digits) ?? fail wrong], token)?
+}
+
+/// The values between the brackets of a call.
+fn Shader.inputs(mut me: Shader) -> Vec<u32> fails { Fault } {
+    let found: Vec<u32> = []
+    if me.token.is(VOID) { me.step()? }
+    if me.takes(CLOSE)? { return found }
+    while true {
+        found.push(me.one_value()?)
+        if me.takes(CLOSE)? { return found }
+        me.wants(COMMA)?
+    }
+    found
+}
+
+/// The call of a function by its name.
+fn Shader.call(mut me: Shader, name: Token, move inputs: Vec<u32>) -> u32 fails { Fault } {
+    let first: u32 = 0
+    if me.symbol(name.word) is .Some(symbol) {
+        if symbol.what != .Function { fail fault(name, "'${me.text(name.word)}' : can't use function syntax on variable") }
+        first = symbol.a
+    }
+    for exact in [true, false] {
+        let one = first
+        while one > 0 {
+            if me.fits(one, inputs, exact) { return me.called(one, move inputs, name)? }
+            one = me.functions[one].next
+        }
+    }
+    let offer = at_word(me.word_offers, name.word)
+    if offer > 0 { return me.offer(offer - 1, move inputs, name)? }
+    let text = me.text(name.word)
+    if first == 0 { for absent in ABSENT { if text.starts_with(absent) { fail missing(name, "'$text'") } } }
+    fail fault(name, "'$text' : no matching overloaded function found")
+}
+
+fn Shader.fits(me: Shader, function: u32, inputs: [u32], exact: bool) -> bool {
+    if me.functions[function].inputs.len() != inputs.len() { return false }
+    for i in 0..inputs.len() {
+        let wants = me.variables[me.functions[function].inputs[i]]
+        let has = me.kind_of(inputs[i])
+        if has == wants.kind { continue }
+        if exact || wants.room == .Back || !is_plain(has) || !is_plain(wants.kind) { return false }
+        let (one, two) = (me.types.at(has), me.types.at(wants.kind))
+        if one.rows != two.rows || one.columns != two.columns || one.base == .Bool || two.base == .Bool || stronger(one.base, two.base) != two.base { return false }
+    }
+    true
+}
+
+fn Shader.called(mut me: Shader, function: u32, move inputs: Vec<u32>, name: Token) -> u32 fails { Fault } {
+    for i in 0..inputs.len() {
+        let wants = me.variables[me.functions[function].inputs[i]]
+        inputs[i] = me.convert(inputs[i], wants.kind, name)?
+        if wants.room == .Back { me.placed(inputs[i], name)? }
+    }
+    if me.inside == function || me.reaches(function, me.inside) { fail fault(name, "'Recursion' : not allowed: ${me.text(name.word)}") }
+    if !me.functions[me.inside].calls.contains(function) { me.functions[me.inside].calls.push(function) }
+    let first = me.link(inputs)
+    me.add(Node { op: .Call, kind: me.functions[function].kind, a: function, b: first, c: inputs.len().to_u32() }, name)?
+}
+
+/// Whether one function calls another one, also through others. A function only calls earlier ones, or those that were only named so far.
+fn Shader.reaches(me: Shader, from_: u32, to: u32) -> bool {
+    if to == 0 { return false }
+    let seen: Vec<bool> = Vec.filled(me.functions.len(), false)
+    let left: Vec<u32> = [from_]
+    while left.len() > 0 {
+        let one = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        if one == to { return true }
+        if seen[one] { continue }
+        seen[one] = true
+        for other in me.functions[one].calls { left.push(other) }
+    }
+    false
+}
+
+/// The variable in which a place lies, + 1, or 0.
+fn Shader.root_of(me: Shader, node: u32) -> u32 {
+    let at = node
+    while true {
+        let one = me.nodes[at]
+        match one.op { .Read => return one.a + 1, .Member | .Index | .Pick => { at = one.a }, _ => return 0 }
+    }
+    0
+}
+
+/// Fails when nothing can be written there.
+fn Shader.placed(mut me: Shader, node: u32, token: Token) fails { Fault } {
+    let root = me.root_of(node)
+    let sign = me.text(token.word)
+    if root == 0 { fail fault(token, "'$sign' :  l-value required${if me.is_number(node) { " (can't modify a const)" } else { "" }}") }
+    let one = me.variables[root - 1]
+    let name = me.text(one.name)
+    if one.fixed { fail fault(token, "'$sign' :  l-value required \"$name\" (can't modify a const)") }
+    if one.room == .Uniform || !one.writes { fail fault(token, "'$sign' :  l-value required \"$name\" (can't modify a ${if one.room == .Uniform { "uniform" } else { "readonly buffer" }})") }
+    if one.room == .Input { fail fault(token, "'$sign' :  l-value required \"$name\" (can't modify shader input)") }
+    if one.room == .Thing || me.types.at(one.kind).base == .Query { fail fault(token, "'$sign' :  l-value required \"$name\"") }
+    me.variables[root - 1].changed = true
+    let last = me.nodes[node]
+    if last.op == .Pick { for i in 0..last.c { for j in 0..i { if pick_at(last.b, i) == pick_at(last.b, j) { fail fault(token, "'$sign' :  l-value of swizzle cannot have duplicate components") } } } }
+}
+
+/// A value of parts: `vec3(1.0)`, `Hit(1, 2.0)`, `float[](1.0, 2.0)`.
+fn Shader.make(mut me: Shader, kind: u32, move inputs: Vec<u32>, token: Token) -> u32 fails { Fault } {
+    let one = me.types.at(kind)
+    let few = fault(token, "'constructor' : not enough data provided for construction")
+    let many = fault(token, "'constructor' : too many arguments")
+    if one.base == .Array {
+        if inputs.len() == 0 || one.length > 0 && inputs.len() != one.length.to_u64() { fail fault(token, "'constructor' : array constructor needs one argument per array element") }
+        for i in 0..inputs.len() { inputs[i] = me.convert(inputs[i], one.of, token)? }
+        let whole = me.types.array(one.of, inputs.len().to_u32())
+        return me.made(whole, inputs, token)?
+    }
+    if one.base == .Struct {
+        let fields = me.types.fields(kind).to_vec()
+        if fields.len() != inputs.len() { fail fault(token, "'constructor' : Number of constructor parameters does not match the number of structure fields") }
+        for i in 0..inputs.len() { inputs[i] = me.convert(inputs[i], fields[i].kind, token)? }
+        return me.made(kind, inputs, token)?
+    }
+    if one.base == .Pair { return me.couple(kind, inputs, token)? }
+    if !is_plain(kind) { fail fault(token, "'${me.kind_name(kind)}' : cannot construct this type") }
+    if inputs.len() == 0 { fail few }
+    for input in inputs { if !is_plain(me.kind_of(input)) { fail fault(token, "'constructor' : cannot convert a '${me.kind_name(me.kind_of(input))}'") } }
+    let first = me.type_of(inputs[0])
+    if inputs.len() == 1 && first.columns > 1 && one.columns > 1 { return me.made(kind, inputs, token)? }
+    let has: u32 = 0
+    for i in 0..inputs.len() {
+        let own = me.type_of(inputs[i])
+        if own.columns > 1 && one.columns > 1 { fail fault(token, "'constructor' : matrix constructed from matrix can only have one argument") }
+        if has >= one.rows * one.columns { fail many }
+        if own.columns > 1 && one.base != .Float { fail missing(token, "a whole number from a matrix") }
+        has += own.rows * own.columns
+        if own.columns == 1 {
+            if inputs.len() == 1 && own.rows > one.rows * one.columns {
+                let picks: u32 = 0
+                for k in 0..one.rows { picks = picks | k << (4 * k) }
+                if one.rows == 1 { inputs[i] = me.picked(inputs[i], picks, 1, token)? }
+            }
+            inputs[i] = me.turned(inputs[i], one.base, token)?
+        }
+    }
+    let single = inputs.len() == 1 && has == 1
+    if !single && has < one.rows * one.columns { fail few }
+    if me.kind_of(inputs[0]) == kind && inputs.len() == 1 { return inputs[0] }
+    me.made(kind, inputs, token)?
+}
+
+fn Shader.made(mut me: Shader, kind: u32, inputs: [u32], token: Token) -> u32 fails { Fault } {
+    if me.fold_make(kind, inputs, token)? is .Some(node) { return node }
+    let first = me.link(inputs)
+    me.add(Node { op: .Make, kind, b: first, c: inputs.len().to_u32() }, token)?
+}
+
+/// `sampler2D(picture, how)`
+fn Shader.couple(mut me: Shader, kind: u32, inputs: [u32], token: Token) -> u32 fails { Fault } {
+    let one = me.types.at(kind).picture
+    if inputs.len() != 2 { fail fault(token, "'${me.kind_name(kind)}' : sampler-constructor requires two arguments") }
+    let (picture, how) = (me.type_of(inputs[0]), me.type_of(inputs[1]))
+    if picture.base != .Texture || (Picture { compared: false, ..one }) != picture.picture { fail fault(token, "'${me.kind_name(kind)}' : sampler-constructor first argument must match type and dimensionality of constructor type") }
+    if how.base != .Sampler && how.base != .Compare { fail fault(token, "'${me.kind_name(kind)}' : sampler-constructor second argument must be a scalar sampler or samplerShadow") }
+    if one.compared != (how.base == .Compare) { fail fault(token, "'${me.kind_name(kind)}' : sampler-constructor second argument presence of shadow must match constructor presence of shadow") }
+    me.add(Node { op: .Couple, kind, a: inputs[0], b: inputs[1] }, token)?
+}

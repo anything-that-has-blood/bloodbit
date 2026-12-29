@@ -1,0 +1,84 @@
+namespace glsl
+
+const HEAD: str = "#version 460\nlayout(location = 0) in vec4 seen;\nlayout(location = 0) out vec4 painted;\n"
+
+fn said(text: str, stage: Stage = Stage.Fragment) -> str { try { spirv(text, stage)?; "" } catch { Wrong { message, .. } => message } }
+fn body(text: str) -> str { said("${HEAD}void main() { $text }") }
+
+const SUMS: [(str, f64); 20] = [
+    ("1 + 2 * 3", 7.0), ("(1 + 2) * 3", 9.0), ("7 / 2", 3.0), ("7.0 / 2", 3.5), ("1 << 3 | 1", 9.0), ("10 - 4 - 3", 3.0), ("0x1F & 0xF", 15.0), ("010", 8.0), ("true ? 2 : 3", 2.0), ("-2 * -3", 6.0), ("1e2 + .5", 100.5), ("~0u >> 31", 1.0)
+    ("vec3(1, 2, 3).zyx.x", 3.0), ("(mat2(1, 2, 3, 4) * vec2(1, 1)).y", 6.0), ("max(2.0, 3.0) + min(1, 2)", 4.0), ("float[](5, 6, 7)[1]", 6.0), ("float[](5, 6, 7).length()", 3.0), ("1 < 2 && 2 < 1 ? 1 : 0", 0.0), ("dot(vec2(3, 4), vec2(3, 4))", 25.0), ("uint(-1) == 0xffffffffu ? 1 : 0", 1.0)
+]
+
+const MISTAKES: [(str, str); 16] = [
+    ("seen = vec4(1.0);", "can't modify shader input"), ("vec2 a = seen.xyz;", "cannot convert"), ("painted = vec4(1.0)", "expecting ;"), ("float a; float a;", "redefinition"), ("break;", "only allowed in"), ("painted.xx = seen.xy;", "duplicate components"), ("painted.q = seen.xyzw.b; painted.xg = seen.xy;", "same set")
+    ("float a[2]; a[2] = 1.0;", "out of range"), ("return 1.0;", "cannot return a value"), ("if (1) { }", "boolean expression expected"), ("painted = sin(1.0, 2.0);", "no matching overloaded function"), ("const float a = 1.0; a = 2.0;", "can't modify a const"), ("vec3 a = vec3(1.0, 2.0);", "not enough data"), ("vec2 a = vec2(1.0, 2.0, 3.0);", "too many arguments")
+    ("switch (1) { case 1: case 1: }", "duplicated value"), ("painted = @;", "syntax error")
+]
+
+/// The number that the compiler works out before a card sees it.
+fn worked_out(text: str) -> f64 {
+    let shader = try { read("${HEAD}const float ANSWER = float($text);\nvoid main() { painted = vec4(ANSWER); }", .Fragment)? } catch { Wrong { .. } => { return -1000000.0 } }
+    for one in shader.variables { if one.value > 0 && shader.text(one.name) == "ANSWER" { return shader.numbers[one.value - 1] } }
+    -2000000.0
+}
+
+test "the known words have the numbers of their names" {
+    let words = new_words()
+    for (text, number) in [("(", OPEN), (")", CLOSE), ("[", OPEN_INDEX), ("]", CLOSE_INDEX), ("{", OPEN_BLOCK), ("}", CLOSE_BLOCK), (".", DOT), (",", COMMA), (";", END), (":", COLON), ("=", EQUALS), ("?", QUESTION), ("+", PLUS), ("-", MINUS), ("*", STAR), ("/", SLASH), ("%", PERCENT)
+        ("~", TURN), ("!", NOT), ("++", UP), ("--", DOWN), ("<<", LEFT), (">>", RIGHT), ("<", LESS), (">", MORE), ("<=", AT_MOST), (">=", AT_LEAST), ("==", SAME), ("!=", OTHER), ("&&", BOTH), ("^^", ONE_OF), ("||", EITHER), ("+=", FIRST_CHANGE), ("|=", LAST_CHANGE)
+        ("#", HASH), ("##", JOIN), ("defined", DEFINED), ("if", IF), ("else", ELSE), ("for", FOR), ("while", WHILE), ("do", DO), ("switch", SWITCH), ("case", CASE), ("default", DEFAULT), ("break", BREAK), ("continue", CONTINUE), ("return", RETURN), ("discard", DISCARD)
+        ("true", TRUE), ("false", FALSE), ("struct", STRUCT), ("const", CONST), ("in", IN), ("out", OUT), ("inout", INOUT), ("uniform", UNIFORM), ("buffer", BUFFER), ("shared", SHARED), ("flat", FLAT), ("smooth", SMOOTH), ("noperspective", NOPERSPECTIVE), ("centroid", CENTROID)
+        ("sample", SAMPLE), ("readonly", READONLY), ("writeonly", WRITEONLY), ("coherent", COHERENT), ("volatile", VOLATILE), ("restrict", RESTRICT), ("invariant", INVARIANT), ("precise", PRECISE), ("layout", LAYOUT), ("highp", HIGHP), ("lowp", LOWP), ("precision", PRECISION)
+        ("length", LENGTH), ("main", MAIN), ("define", DEFINE), ("undef", UNDEF), ("ifdef", IFDEF), ("ifndef", IFNDEF), ("elif", ELIF), ("endif", ENDIF), ("line", LINE), ("extension", EXTENSION), ("version", VERSION), ("pragma", PRAGMA), ("error", ERROR)
+        ("__LINE__", THIS_LINE), ("__FILE__", THIS_FILE), ("__VERSION__", THIS_VERSION), ("void", VOID)] { assert words.number(text) == number }
+    for i in 0..OFFERS.len() { for k in 0..i { assert OFFERS[i].name != OFFERS[k].name } }
+}
+
+test "numbers and signs are worked out in the order of GLSL" {
+    for (text, wanted) in SUMS {
+        assert worked_out(text) == wanted
+    }
+}
+
+test "macros stand for their text, and branches choose" {
+    let text = "#define TWICE(a) ((a) * 2)\n#define JOINED(a, b) a##b\n#define ONE 1\n#define SELF SELF\n#undef GONE\n#if defined(ONE) && TWICE(ONE) == 2 && !defined GONE\nconst int GOOD = JOINED(TW, ICE)(3) + \\\n ONE;\n#elif 1\n#error wrong\n#else\n#error wrong\n#endif\n#ifdef GONE\nthis is no shader ' \" @\n#if 1\n#else\n#endif\n#endif\n"
+    let shader = try { read("$HEAD${text}void main() { painted = vec4(GOOD, __LINE__, 0, 1); }", .Fragment)? } catch { Wrong { .. } => { assert false; return } }
+    for one in shader.variables { if shader.text(one.name) == "GOOD" { assert one.value > 0 && shader.numbers[one.value - 1] == 7.0 } }
+    assert said("$HEAD#line 7 3\n#error a word of the writer\n").starts_with("ERROR: 3:7:")
+}
+
+test "a mistake names its file, its line and its words" {
+    assert said("${HEAD}void main() {\n    painted = vec4(colour, 1.0);\n    painted.x = 1.0 + true;\n}\n") == "ERROR: 0:5: 'colour' : undeclared identifier\nERROR: 0:6: '+' :  wrong operand types: no operation '+' exists that takes a left-hand operand of type 'float' and a right operand of type 'bool' (or there is no acceptable conversion)"
+    assert said("$HEAD#line 1 1\nvoid main() {\npainted = 1.0;\n}\n").starts_with("ERROR: 1:2: '=' :  cannot convert from 'float' to 'vec4'")
+    for (text, words) in MISTAKES { assert body(text).contains(words) }
+    assert said("void a() { a(); }\nvoid main() { a(); }").contains("Recursion") && said("void a();\nvoid main() { a(); }").contains("No function definition") && said("float a;").contains("Missing entry point") && said("void main() {").contains("unexpected end of file") && said("#if 1\nvoid main() {}").contains("missing #endif")
+}
+
+test "a part of GLSL that is not here says so, and is no mistake of the writer" {
+    for text in ["double a = 1.0lf;", "float a = modf(seen.x, seen.y);", "float a[2] = { 1.0, 2.0 };"] {
+        assert try { spirv("${HEAD}void main() { $text }", .Fragment)?; false } catch { Wrong { message, missing } => missing && message.contains("is not in this compiler") }
+    }
+}
+
+test "broken texts end with a mistake, never with a crash or without an end" {
+    let whole = "$HEAD#define PART(a, b) (a.b + PARTS)\n#define PARTS PART(seen, x)\nstruct One { vec3 place; float all[3]; };\nfloat sum(inout One one, const int i) { for (int k = 0; k < 3; k++) { one.all[k] += seen[i] * float(k); if (k == i) continue; } return one.all[i]; }\nvoid main() { One one = One(seen.xyz, float[](1.0, 2.0, 3.0)); switch (int(seen.x)) { case 0: painted = vec4(sum(one, 2)); break; default: painted = seen.x > 0.0 && sum(one, 1) > 1.0 ? seen : -seen.wzyx; } do { painted *= 0.5; } while (painted.x > 1.0); }\n"
+    assert said(whole) == ""
+    let pieces = ["", ")", "}", "#if", "[", "1e", ".", "\"", "/*", "vec4", "\n#define PART PART(PART\n", "??"]
+    let tried: u64 = 0
+    for at in HEAD.len()..whole.len() {
+        if at % 7 != 0 { continue }
+        let piece = pieces[at / 7 % pieces.len()]
+        let _ = said("${whole[0..at]}$piece")
+        let _ = said("${whole[0..at]}$piece${whole[at + 1..whole.len()]}")
+        let _ = said("${whole[0..at]}$piece${whole[std.num.min(at + 3 * piece.len(), whole.len())..whole.len()]}")
+        tried += 1
+    }
+    assert tried > 60
+    let deep = ""
+    for _ in 0..5000 { deep.push("(") }
+    assert body("float a = $deep").contains("inside of each other") && body("float a = ${deep.replace("(", "-")}1.0;").contains("inside of each other") && body(deep.replace("(", "{")).contains("inside of each other")
+    let many = "#define A0 1.0\n"
+    for i in 1..40 { many.push("#define A$i A${i - 1} + A${i - 1}\n") }
+    assert said("$HEAD${many}void main() { painted = vec4(A39); }").contains("without an end")
+}

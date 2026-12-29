@@ -1,0 +1,279 @@
+/// What a shader says: its variables, its functions, and their statements and values as a tree.
+namespace glsl
+
+/// The kinds of the nodes. `a`, `b` and `c` of a node are other nodes, where nothing else stands here.
+@derive(Copy, Eq) enum Op {
+    Nothing
+    /// `a`: where its numbers begin in `numbers`.
+    Number
+    /// `a`: the variable.
+    Read
+    /// `b`: which field.
+    Member
+    Index
+    /// `b`: the picked numbers, four bits for each, `c`: how many.
+    Pick
+    Negative
+    Not
+    Turn
+    Convert
+    /// A value of parts. `b`: where they begin in `links`, `c`: how many.
+    Make
+    Add
+    Subtract
+    Multiply
+    Divide
+    Remain
+    Left
+    Right
+    And
+    Or
+    Differ
+    Less
+    More
+    AtMost
+    AtLeast
+    Same
+    Other
+    Both
+    Either
+    OneOf
+    Choose
+    Set
+    /// `how`: what happens with the old value.
+    Change
+    StepBefore
+    StepAfter
+    /// `a`: the function, `b` and `c`: its inputs as those of `Make`.
+    Call
+    /// `a`: the place in `OFFERS`.
+    Offer
+    Then
+    /// How many parts an array has that only the card knows.
+    Count
+    /// A picture with its sampler.
+    Couple
+    Run
+    /// `a`: the variable, `b`: its first value.
+    Declare
+    /// `b` and `c` as those of `Make`.
+    Block
+    If
+    /// `a`: before it, `b`: how long, `c`: in `links` the step and the body.
+    For
+    While
+    /// `a`: the body, `b`: how long.
+    Do
+    /// `a`: the value, `b` and `c`: what stands in it.
+    Switch
+    Case
+    Default
+    Break
+    Continue
+    Return
+    Discard
+}
+
+@derive(Copy) struct Node { op: Op, how: Op = Op.Nothing, kind: u32 = 0, a: u32 = 0, b: u32 = 0, c: u32 = 0, line: u32 = 0, file: u32 = 0, depth: u32 = 0 }
+
+/// Where a variable lives.
+@derive(Copy, Eq) enum Room { Local, Whole, Group, Given, Fixed, Back, Uniform, Buffer, Thing, Input, Output }
+
+/// `value`: the place of its numbers + 1 when it never changes. `first`: the node of its first value. `builtin`: the number of SPIR-V + 1.
+@derive(Copy) struct Variable {
+    name: u32
+    kind: u32
+    room: Room
+    fixed: bool = false
+    writes: bool = true
+    value: u32 = 0
+    first: u32 = 0
+    set: u32 = 0
+    binding: u32 = 0
+    location: u32 = 0
+    builtin: u32 = 0
+    lies: Lies = Lies.Free
+    flat: bool = false
+    straight: bool = false
+    nameless: bool = false
+    used: bool = false
+    changed: bool = false
+}
+
+/// Its nodes lie between `first` and `body`. `next`: another one with the same name + 1.
+struct Function { name: u32, kind: u32, inputs: Vec<u32>, first: u32 = 0, body: u32 = 0, next: u32 = 0, reached: bool = false, calls: Vec<u32> = [] }
+
+@derive(Copy, Eq) enum What { Variable, Member, Function, Struct }
+
+/// `before`: the symbol that this one hides.
+@derive(Copy) struct Symbol { what: What, word: u32, a: u32, b: u32 = 0, before: u32 = 0 }
+
+@derive(Copy, Eq) pub enum Stage { Vertex, Fragment, Compute }
+
+struct Shader {
+    stage: Stage
+    macros: Macros
+    token: Token = Token { mark: .End }
+    ahead: Option<Token> = .None
+    types: Types
+    /// For each word its type + 1, and its place in `OFFERS` + 1.
+    word_types: Vec<u32> = []
+    word_offers: Vec<u32> = []
+    word_symbols: Vec<u32> = []
+    nodes: Vec<Node> = []
+    links: Vec<u32> = []
+    numbers: Vec<f64> = []
+    variables: Vec<Variable> = []
+    functions: Vec<Function> = []
+    symbols: Vec<Symbol> = []
+    scopes: Vec<u64> = []
+    /// The global variables in their order.
+    globals: Vec<u32> = []
+    group: [u32; 3] = [1, 1, 1]
+    /// The function whose body is read.
+    inside: u32 = 0
+    depth: u32 = 0
+    loops: u32 = 0
+    switches: u32 = 0
+    faults: Vec<Fault> = []
+}
+
+fn at_word(list: [u32], word: u32) -> u32 { if word.to_u64() < list.len() { list[word] } else { 0 } }
+
+fn note_word(mut list: Vec<u32>, word: u32, value: u32) {
+    while list.len() <= word.to_u64() { list.push(0) }
+    list[word] = value
+}
+
+fn new_shader(text: str, stage: Stage) -> Shader {
+    let me = Shader { stage, macros: new_macros(text), types: new_types() }
+    me.nodes.push(Node { op: .Nothing })
+    me.symbols.push(Symbol { what: .Struct, word: 0, a: 0 })
+    me.functions.push(Function { name: 0, kind: 0, inputs: [] })
+    let names = me.types.names.keys()
+    for name in names { note_word(mut me.word_types, me.macros.words.number(name), (me.types.names.lookup_str(name) ?? 0) + 1) }
+    for i in 0..OFFERS.len() { note_word(mut me.word_offers, me.macros.words.number(OFFERS[i].name), i.to_u32() + 1) }
+    me
+}
+
+fn Shader.text(me: Shader, word: u32) -> str { me.macros.words.text(word).to_owned() }
+fn Shader.kind_name(me: Shader, kind: u32) -> str { me.types.name(me.macros.words, kind) }
+fn Shader.type_of(me: Shader, node: u32) -> Type { me.types.all[me.nodes[node].kind] }
+fn Shader.kind_of(me: Shader, node: u32) -> u32 { me.nodes[node].kind }
+
+fn Shader.add(mut me: Shader, node: Node, token: Token) -> u32 fails { Fault } {
+    let below: u32 = 0
+    match node.op {
+        .Nothing | .Number | .Read | .Break | .Continue | .Discard | .Default => {}
+        .Make | .Block | .Call | .Offer | .Switch | .For => {
+            let count: u32 = if node.op == .For { 2 } else { node.c }
+            let first = if node.op == .For { node.c } else { node.b }
+            for i in 0..count { below = std.num.max(below, me.nodes[me.links[first + i]].depth) }
+            if node.op == .Switch || node.op == .For { below = std.num.max(below, me.nodes[node.a].depth) }
+            if node.op == .For { below = std.num.max(below, me.nodes[node.b].depth) }
+        }
+        .Member | .Pick | .Declare => { below = if node.op == .Declare { me.nodes[node.b].depth } else { me.nodes[node.a].depth } }
+        _ => { below = std.num.max(me.nodes[node.a].depth, std.num.max(me.nodes[node.b].depth, me.nodes[node.c].depth)) }
+    }
+    if below > MOST_DEPTH * 2 { fail fault(token, "too many things inside of each other") }
+    me.nodes.push(Node { line: token.line, file: token.file, depth: below + 1, ..node })
+    me.nodes.len().to_u32() - 1
+}
+
+/// Keeps nodes beside each other, and gives the place of the first.
+fn Shader.link(mut me: Shader, nodes: [u32]) -> u32 {
+    let first = me.links.len().to_u32()
+    for node in nodes { me.links.push(node) }
+    first
+}
+
+fn Shader.number(mut me: Shader, kind: u32, values: [f64], token: Token) -> u32 fails { Fault } {
+    let first = me.numbers.len().to_u32()
+    for value in values { me.numbers.push(value) }
+    me.add(Node { op: .Number, kind, a: first }, token)?
+}
+
+fn Shader.is_number(me: Shader, node: u32) -> bool { me.nodes[node].op == .Number }
+
+fn Shader.values(me: Shader, node: u32) -> Vec<f64> {
+    let first = me.nodes[node].a.to_u64()
+    me.numbers.view_of()[first..first + me.types.size(me.nodes[node].kind)].to_vec()
+}
+
+fn Shader.open(mut me: Shader) { me.scopes.push(me.symbols.len()) }
+
+fn Shader.close(mut me: Shader) {
+    let from_ = me.scopes[me.scopes.len() - 1]
+    me.scopes.truncate(me.scopes.len() - 1)
+    while me.symbols.len() > from_ {
+        let last = me.symbols[me.symbols.len() - 1]
+        me.word_symbols[last.word] = last.before
+        me.symbols.truncate(me.symbols.len() - 1)
+    }
+}
+
+fn Shader.know(mut me: Shader, symbol: Symbol, token: Token) fails { Fault } {
+    let before = at_word(me.word_symbols, symbol.word)
+    let start: u64 = if me.scopes.len() > 0 { me.scopes[me.scopes.len() - 1] } else { 1 }
+    if before.to_u64() >= start && before > 0 { fail fault(token, "'${me.text(symbol.word)}' : redefinition") }
+    note_word(mut me.word_symbols, symbol.word, me.symbols.len().to_u32())
+    me.symbols.push(Symbol { before, ..symbol })
+}
+
+fn Shader.symbol(me: Shader, word: u32) -> Option<Symbol> {
+    let at = at_word(me.word_symbols, word)
+    if at == 0 { .None } else { .Some(me.symbols[at]) }
+}
+
+fn Shader.variable(mut me: Shader, variable: Variable, token: Token) -> u32 fails { Fault } {
+    let number = me.variables.len().to_u32()
+    me.variables.push(variable)
+    if !variable.nameless { me.know(Symbol { what: .Variable, word: variable.name, a: number }, token)? }
+    number
+}
+
+/// Goes to the next token.
+fn Shader.step(mut me: Shader) fails { Fault } {
+    if me.ahead is .Some(token) { me.token = token; me.ahead = .None } else { me.token = me.macros.next()? }
+}
+
+fn Shader.peek(mut me: Shader) -> Token fails { Fault } {
+    if me.ahead is .Some(token) { return token }
+    let token = me.macros.next()?
+    me.ahead = .Some(token)
+    token
+}
+
+fn Token.is(token: Token, sign: u32) -> bool { token.word == sign && (token.mark == .Sign || token.mark == .Name) }
+
+/// Goes over a sign when it is there.
+fn Shader.takes(mut me: Shader, sign: u32) -> bool fails { Fault } {
+    if !me.token.is(sign) { return false }
+    me.step()?
+    true
+}
+
+fn Shader.unexpected(me: Shader) -> Fault {
+    let words = match me.token.mark { .End => "'' : syntax error, unexpected end of file", .Name => "'${me.text(me.token.word)}' : syntax error, unexpected name", _ => "'${me.text(me.token.word)}' : syntax error, unexpected ${me.text(me.token.word)}" }
+    fault(me.token, words)
+}
+
+fn Shader.wants(mut me: Shader, sign: u32) fails { Fault } {
+    if !me.token.is(sign) {
+        let found = me.unexpected()
+        fail Fault { words: "${found.words}, expecting ${me.text(sign)}", ..found }
+    }
+    me.step()?
+}
+
+fn Shader.name(mut me: Shader) -> Token fails { Fault } {
+    let token = me.token
+    if token.mark != .Name || token.word < LENGTH || token.word == VOID { fail me.unexpected() }
+    me.step()?
+    token
+}
+
+fn Shader.deeper(mut me: Shader) fails { Fault } {
+    me.depth += 1
+    if me.depth > MOST_DEPTH { fail fault(me.token, "too many things inside of each other") }
+}

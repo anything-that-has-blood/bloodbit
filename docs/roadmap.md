@@ -121,9 +121,9 @@ and it works on all four systems. In this order, because the first ones cost lit
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.
-4. **Shaders** ([#44](https://github.com/anything-that-has-blood/bloodbit/issues/44)): today GLSL, compiled by `glslang` (C++) and naga (Rust). A compiler of our own for our part of GLSL gives a web page without Rust, and a game that compiles new looks without another program.
+4. **Shaders** ([#44](https://github.com/anything-that-has-blood/bloodbit/issues/44)): GLSL becomes SPIR-V in Blood: the package `glsl` compiles all shaders of the engine and of the examples, with the same instructions as `glslang`, in one or two milliseconds each. `glslang` (C++) stays for parts of GLSL that `glsl` does not know, and for the web, where naga (Rust) follows it.
    Shaders written in Blood itself come after that, and need help from the language.
-   - Small step: one shader of a whole picture from GLSL to SPIR-V, with the same pixels.
+   - Next step: WGSL for browsers from `glsl` too, so that a web page needs no Rust.
 5. **Vulkan called from Blood, without NRI**: the largest step. It fits together with ray tracing and mesh shaders, which need more of Vulkan than now.
    - Small step: `cube` through it, beside NRI.
 

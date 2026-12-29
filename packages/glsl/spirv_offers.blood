@@ -1,0 +1,128 @@
+/// The functions that GLSL has already, as SPIR-V.
+namespace glsl
+
+fn Spirv.offered(mut me: Spirv, one: Node) -> u32 fails { Fault } {
+    let offer = OFFERS[one.a].clone()
+    let nodes: Vec<u32> = []
+    for i in 0..one.c { nodes.push(me.shader.links[one.b + i]) }
+    match offer.takes {
+        .Picture => return me.picture(offer.name, one.kind, nodes)?
+        .Atomic => return me.atomic(offer, one.kind, nodes)?
+        .Wait => { me.wait(offer.name); return 0 }
+        .Ray => return me.ray(offer, one.kind, nodes)?
+        _ => {}
+    }
+    let values: Vec<u32> = []
+    let rows: u32 = 1
+    for node in nodes { values.push(me.value(node)?); rows = std.num.max(rows, me.shader.type_of(node).rows) }
+    let first = me.shader.type_of(nodes[0])
+    let last = me.shader.type_of(nodes[nodes.len() - 1])
+    let mixes = offer.takes == .Mix && last.base != .Bool
+    if offer.takes == .Floats || offer.takes == .Numbers || mixes {
+        for i in 0..values.len() {
+            let kind = me.shader.type_of(nodes[i])
+            if kind.rows == 1 && rows > 1 && offer.name != "refract" { values[i] = me.spread(vector_of(kind.base, rows), values[i]) }
+        }
+    }
+    let code = offer.code + if first.base == .Int { offer.ints } else if first.base == .Uint { offer.uints } else { 0 }
+    if offer.takes == .Mix && !mixes { return me.give(169, one.kind, [values[2], values[1], values[0]]) }
+    if offer.name == "atan" && values.len() == 2 { code = 25 }
+    if offer.name == "dot" && rows == 1 { return me.give(133, one.kind, values) }
+    if offer.takes == .Cast && me.kind_of(nodes[0]) == one.kind { return values[0] }
+    if offer.takes == .Parts {
+        let words: Vec<u32> = []
+        let part = vector_of(.Float, first.rows)
+        for i in 0..first.columns { let x = me.give(81, part, [values[0], i]); let y = me.give(81, part, [values[1], i]); words.push(me.give(133, part, [x, y])) }
+        return me.give(80, one.kind, words)
+    }
+    if offer.takes == .Slope && offer.code > 209 { me.need(51) }
+    if offer.plain { me.give(code, one.kind, values) } else { me.extended(code, one.kind, values) }
+}
+
+/// A read of a picture. The words behind the place come in the order of their bits.
+fn Spirv.picture(mut me: Spirv, name: str, kind: u32, nodes: [u32]) -> u32 fails { Fault } {
+    let one = me.shader.type_of(nodes[0])
+    let sampled = one.base == .Pair
+    let source = me.value(nodes[0])?
+    let values: Vec<u32> = []
+    for i in 1..nodes.len() { values.push(me.value(nodes[i])?) }
+    let asks = name == "textureSize" || name == "textureSamples" || name == "textureQueryLevels"
+    if sampled && (asks || name.starts_with("texelFetch")) {
+        let own = me.shader.types.kind(Type { base: .Texture, picture: Picture { compared: false, ..one.picture } })
+        source = me.give(100, own, [source])
+    }
+    if asks { me.need(50) }
+    if name == "textureSize" { return if values.len() > 0 { me.give(103, kind, [source, values[0]]) } else { me.give(104, kind, [source]) } }
+    if name == "textureSamples" { return me.give(107, kind, [source]) }
+    if name == "textureQueryLevels" { return me.give(106, kind, [source]) }
+    if name.starts_with("texelFetch") {
+        if one.picture.samples { return me.give(95, kind, [source, values[0], 64, values[1]]) }
+        if values.len() < 3 { return me.give(95, kind, [source, values[0], 2, values[1]]) }
+        return me.give(95, kind, [source, values[0], 2 | me.moved(nodes[3]), values[1], values[2]])
+    }
+    let words: Vec<u32> = [source, values[0]]
+    let compared = one.picture.compared
+    if name.starts_with("textureGather") {
+        let moves = name == "textureGatherOffset"
+        words.push(if compared { values[1] } else if nodes.len() > (if moves { 3u64 } else { 2 }) { values[values.len() - 1] } else { me.int(0) })
+        if moves {
+            let bit = me.moved(nodes[2])
+            if bit == 16 { me.need(25) }
+            words.push(bit)
+            words.push(values[1])
+        }
+        return me.give(if compared { 97 } else { 96 }, kind, words)
+    }
+    if compared { words.push(me.give(81, TYPE_FLOAT, [values[0], one.picture.spread()])) }
+    let bits: u32 = 0
+    let more: Vec<u32> = []
+    let explicit = name == "textureLod" || name == "textureLodOffset" || name.starts_with("textureGrad")
+    match name {
+        "texture" => { if values.len() > 1 { bits = 1; more = [values[1]] } }
+        "textureOffset" => { bits = 8; if values.len() > 2 { bits = 9; more = [values[2]] }; more.push(values[1]) }
+        "textureLod" => { bits = 2; more = [values[1]] }
+        "textureLodOffset" => { bits = 10; more = [values[1], values[2]] }
+        "textureGrad" => { bits = 4; more = [values[1], values[2]] }
+        _ => { bits = 12; more = [values[1], values[2], values[3]] }
+    }
+    if !explicit && me.shader.stage != .Fragment {
+        explicit = true
+        if bits & 1 > 0 { bits -= 1; more = more.view_of()[1..].to_vec() }
+        let lod: Vec<u32> = [me.single(TYPE_FLOAT, 0)]
+        for word in more { lod.push(word) }
+        bits = bits | 2
+        more = lod
+    }
+    if bits > 0 { words.push(bits); for word in more { words.push(word) } }
+    me.give(if compared { if explicit { 90 } else { 89 } } else if explicit { 88 } else { 87 }, kind, words)
+}
+
+/// The bit for a step to the side: one that is known, or one that the card works out.
+fn Spirv.moved(me: Spirv, node: u32) -> u32 { if me.shader.is_number(node) { 8 } else { 16 } }
+
+fn Spirv.atomic(mut me: Spirv, offer: Offer, kind: u32, nodes: [u32]) -> u32 fails { Fault } {
+    let place = me.place(nodes[0])?
+    let pointer = me.held_pointer(me.narrowed(place))
+    let values: Vec<u32> = []
+    for i in 1..nodes.len() { values.push(me.value(nodes[i])?) }
+    let code = offer.code + if kind == TYPE_UINT { offer.uints } else { 0 }
+    let (all, free) = (me.uint(1), me.uint(0))
+    if values.len() == 2 { return me.give(code, kind, [pointer, all, free, free, values[1], values[0]]) }
+    me.give(code, kind, [pointer, all, free, values[0]])
+}
+
+/// The bits are: before and after (8), buffers (64), shared variables (256), pictures (2048).
+fn Spirv.wait(mut me: Spirv, name: str) {
+    let (scope_, bits): (u32, u32) = match name { "barrier" => (2, 264), "memoryBarrierShared" => (1, 264), "memoryBarrierBuffer" => (1, 72), "groupMemoryBarrier" => (2, 3400), _ => (1, 3400) }
+    let who = me.uint(scope_)
+    let what = me.uint(bits)
+    if name == "barrier" { note(mut me.code, 224, [who, who, what]) } else { note(mut me.code, 225, [who, what]) }
+}
+
+fn Spirv.ray(mut me: Spirv, offer: Offer, kind: u32, nodes: [u32]) -> u32 fails { Fault } {
+    let query = me.place(nodes[0])?.base
+    let words: Vec<u32> = [query]
+    for i in 1..nodes.len() { words.push(if kind != TYPE_VOID { me.int(me.shader.values(nodes[i])[0].to_u32()) } else { me.value(nodes[i])? }) }
+    if kind == TYPE_VOID { note(mut me.code, offer.code, words); return 0 }
+    me.give(offer.code, kind, words)
+}

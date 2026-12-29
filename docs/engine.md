@@ -136,7 +136,7 @@ When a feature cannot keep one of these, write it into the issue of the port.
 ## Packages
 
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `ways` (paths and crowds), `stage` (what is drawn, as plain data;
-meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
+meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` (the compiler of shaders), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](voxel.md). `examples/tarn` is a whole game of blocks with it.
 `peers` is optional too: two or more computers in one game, which send only what the players press, see [`docs/peers.md`](peers.md) and `examples/puck`.
@@ -145,6 +145,17 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME` (`GAME.2` for a second caller at the same time): a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
+
+## The compiler of shaders
+
+The package `glsl` turns the text of a shader into SPIR-V for Vulkan, in Blood and without another program. `gpu.Source.compile` calls it. It knows the part of GLSL 4.60 that the engine and its games use.
+
+- What it does not know (`double`, `modf`, images that a shader writes, blocks between two stages ...) is a mistake with `missing`: "... is not in this compiler". Then `glslang` compiles this one shader, as before.
+- It writes the same instructions in the same order as `glslang` 16.7.0, so a card gets the same work. **When you change it, keep that.** Constants that it works out can differ in the last bit.
+- The way of a text: `words` and `macros` (tokens, `#if`), `read` and `values` (declarations, statements and values as a tree with types), `fold` (what is known before), and then `spirv*` writes the module.
+- A new function of GLSL is one line in `OFFERS` (`offers.blood`) with its instruction. `packages/gpu/numbers_tests.blood` then gets a line with the number that it must give: the test runs it on the card, and also with constants, so that `fold` gives the same.
+- Mistakes have the form `ERROR: file:line: words`; `explained` in `render/texts.blood` shows them with the line of their writer. A mistake inside of a block does not hide the next ones, up to eight.
+- `EDITION` in `glsl.blood` goes up when the same text gives other code. It is part of the names of the compiled files, so no cache keeps the old code.
 
 ## Readers of files
 

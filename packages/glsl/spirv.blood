@@ -1,0 +1,360 @@
+/// Writes a shader as SPIR-V, the numbers that Vulkan reads. The instructions stand in the specification of Khronos (version 1.5).
+namespace glsl
+
+/// Where a `break` or a `continue` goes, and whether somebody went there.
+@derive(Copy) struct Way { out: u32, again: u32, left: bool = false, repeated: bool = false, loop_: bool = true }
+
+struct Spirv {
+    shader: Shader
+    next: u32 = 1
+    needs: Vec<u32> = []
+    marks: Vec<u32> = []
+    globals: Vec<u32> = []
+    /// The variables of the function that is written now, and its instructions.
+    own: Vec<u32> = []
+    code: Vec<u32> = []
+    functions: Vec<u32> = []
+    faces: Vec<u32> = []
+    kinds: Vec<u32> = []
+    pointers: std.Map<u64, u32> = std.Map.new()
+    singles: std.Map<u64, u32> = std.Map.new()
+    groups: std.Map<Vec<u32>, u32> = std.Map.new()
+    variables: Vec<u32> = []
+    function_ids: Vec<u32> = []
+    more: u32 = 0
+    /// The block that is written now. After a jump nothing more belongs into it.
+    block: u32 = 0
+    dead: bool = false
+    ways: Vec<Way> = []
+    depth_written: bool = false
+}
+
+/// A place in the memory of the card, or with `held` a value of the type `whole`, which with `still` never changes. `chain` are the ids of the indices, and `fixed` their numbers, or -1.
+struct Place { base: u32, held: bool = false, whole: u32 = 0, still: bool = false, room: Room = Room.Local, lies: Lies = Lies.Free, kind: u32, chain: Vec<u32> = [], fixed: Vec<i64> = [], picks: u32 = 0, count: u32 = 0 }
+
+fn Room.storage(room: Room) -> u32 {
+    match room { .Local | .Given | .Fixed | .Back => 7, .Whole => 6, .Group => 4, .Uniform => 2, .Buffer => 12, .Thing => 0, .Input => 1, .Output => 3 }
+}
+
+fn note(mut list: Vec<u32>, op: u32, words: [u32]) {
+    list.push((words.len().to_u32() + 1) << 16 | op)
+    for word in words { list.push(word) }
+}
+
+/// An instruction with an id and its type before the other words.
+fn note_value(mut list: Vec<u32>, op: u32, kind: u32, id: u32, words: [u32]) {
+    list.push((words.len().to_u32() + 3) << 16 | op)
+    list.push(kind)
+    list.push(id)
+    for word in words { list.push(word) }
+}
+
+fn Spirv.id(mut me: Spirv) -> u32 { me.next += 1; me.next - 1 }
+fn Spirv.need(mut me: Spirv, capability: u32) { if !me.needs.contains(capability) { me.needs.push(capability) } }
+
+fn Spirv.give(mut me: Spirv, op: u32, kind: u32, words: [u32]) -> u32 {
+    let id = me.id()
+    let type_id = me.kind(kind)
+    note_value(mut me.code, op, type_id, id, words)
+    id
+}
+
+/// An instruction of the extended set.
+fn Spirv.extended(mut me: Spirv, code: u32, kind: u32, words: [u32]) -> u32 {
+    if me.more == 0 { me.more = me.id() }
+    let all: Vec<u32> = [me.more, code]
+    for word in words { all.push(word) }
+    me.give(12, kind, all)
+}
+
+fn Spirv.kind(mut me: Spirv, kind: u32) -> u32 { me.lying(kind, .Free) }
+
+/// The id of a type, as it lies in a block or free.
+fn Spirv.lying(mut me: Spirv, kind: u32, lies: Lies) -> u32 {
+    let one = me.shader.types.at(kind)
+    let way: u64 = if lies == .Free { 0 } else if one.base != .Array && one.base != .Struct { if one.base != .Bool { 0 } else { 1 } } else if lies == .Std140 { 1 } else { 2 }
+    let at = kind.to_u64() * 3 + way
+    while me.kinds.len() <= at { me.kinds.push(0) }
+    if me.kinds[at] > 0 { return me.kinds[at] }
+    if way == 1 && one.base == .Bool { let whole = me.kind(vector_of(.Uint, one.rows)); me.kinds[at] = whole; return whole }
+    if one.base == .Compare || (one.base == .Texture || one.base == .Pair) && one.picture.compared {
+        let same = me.kind(me.shader.types.kind(Type { base: if one.base == .Compare { .Sampler } else { one.base }, picture: Picture { compared: false, ..one.picture } }))
+        me.kinds[at] = same
+        return same
+    }
+    let words: Vec<u32> = []
+    let op: u32 = 0
+    match one.base {
+        .Void => { op = 19 }
+        .Struct => {
+            op = 30
+            for field in me.shader.types.fields(kind).to_vec() { words.push(me.lying(field.kind, lies)) }
+        }
+        .Array => {
+            words.push(me.lying(one.of, lies))
+            if one.length > 0 { op = 28; words.push(me.single(TYPE_UINT, one.length)) } else { op = 29 }
+        }
+        .Texture | .Pair => {
+            let picture = one.picture
+            if one.base == .Pair { op = 27; let own = me.shader.types.kind(Type { base: .Texture, picture }); words = [me.kind(own)] } else {
+                op = 25
+                let dimension: u32 = if picture.cube { 3 } else { picture.dimensions - 1 }
+                if picture.dimensions == 1 { me.need(43) }
+                if picture.cube && picture.layers { me.need(45) }
+                words = [me.kind(vector_of(picture.texel, 1)), dimension, 0, if picture.layers { 1 } else { 0 }, if picture.samples { 1 } else { 0 }, 1, 0]
+            }
+        }
+        .Sampler => { op = 26 }
+        .Scene => { op = 5341; me.need(4472) }
+        .Query => { op = 4472; me.need(4472) }
+        _ => {
+            if one.columns > 1 { op = 24; words = [me.kind(vector_of(.Float, one.rows)), one.columns] }
+            else if one.rows > 1 { op = 23; words = [me.kind(vector_of(one.base, 1)), one.rows] }
+            else { match one.base { .Bool => { op = 20 }, .Int => { op = 21; words = [32, 1] }, .Uint => { op = 21; words = [32, 0] }, _ => { op = 22; words = [32] } } }
+        }
+    }
+    let id = me.id()
+    let all: Vec<u32> = [id]
+    for word in words { all.push(word) }
+    note(mut me.globals, op, all)
+    me.kinds[at] = id
+    if way > 0 { me.mark_places(kind, lies, id) }
+    id
+}
+
+/// Writes where the parts of a block lie.
+fn Spirv.mark_places(mut me: Spirv, kind: u32, lies: Lies, id: u32) {
+    let one = me.shader.types.at(kind)
+    if one.base == .Array { note(mut me.marks, 71, [id, 6, me.shader.types.stride(kind, lies)]); return }
+    let places = me.shader.types.places(kind, lies)
+    let fields = me.shader.types.fields(kind).to_vec()
+    for i in 0..fields.len() {
+        let field = i.to_u32()
+        let inner = me.shader.types.at(fields[i].kind)
+        while inner.base == .Array { inner = me.shader.types.at(inner.of) }
+        if inner.columns > 1 {
+            note(mut me.marks, 72, [id, field, 5])
+            note(mut me.marks, 72, [id, field, 7, if lies == .Std430 && inner.rows == 2 { 8 } else { 16 }])
+        }
+        note(mut me.marks, 72, [id, field, 35, places[i]])
+    }
+}
+
+fn Spirv.pointer(mut me: Spirv, storage: u32, type_id: u32) -> u32 {
+    let key = storage.to_u64() << 32 | type_id.to_u64()
+    if me.pointers.lookup(key) is .Some(id) { return id }
+    let id = me.id()
+    note(mut me.globals, 32, [id, storage, type_id])
+    me.pointers.insert(key, id)
+    id
+}
+
+/// The id of one number, given by its bits.
+fn Spirv.single(mut me: Spirv, kind: u32, bits: u32) -> u32 {
+    let key = kind.to_u64() << 32 | bits.to_u64()
+    if me.singles.lookup(key) is .Some(id) { return id }
+    let type_id = me.kind(kind)
+    let id = me.id()
+    if kind == TYPE_BOOL { note(mut me.globals, if bits > 0 { 41 } else { 42 }, [type_id, id]) } else { note(mut me.globals, 43, [type_id, id, bits]) }
+    me.singles.insert(key, id)
+    id
+}
+
+fn bits_of(base: Base, value: f64) -> u32 { if base == .Float { value.to_f32().to_bits() } else { value.to_i64().to_u32() } }
+
+/// The id of a value that never changes.
+fn Spirv.constant(mut me: Spirv, kind: u32, values: [f64]) -> u32 {
+    let one = me.shader.types.at(kind)
+    if is_single(kind) { return me.single(kind, bits_of(one.base, values[0])) }
+    let count: u32 = match one.base { .Array => one.length, .Struct => me.shader.types.fields(kind).len().to_u32(), _ => if one.columns > 1 { one.columns } else { one.rows } }
+    let words: Vec<u32> = [me.kind(kind)]
+    let at: u64 = 0
+    for i in 0..count {
+        let part = if one.base == .Struct { me.shader.types.fields(kind)[i].kind } else { me.shader.types.part(kind, 0).0 }
+        let size = me.shader.types.size(part)
+        words.push(me.constant(part, values[at..at + size]))
+        at += size
+    }
+    if me.groups.lookup(words) is .Some(id) { return id }
+    let id = me.id()
+    let rest = words.view_of()[1..].to_vec()
+    note_value(mut me.globals, 44, words[0], id, rest)
+    me.groups.insert(words, id)
+    id
+}
+
+fn Spirv.int(mut me: Spirv, value: u32) -> u32 { me.single(TYPE_INT, value) }
+fn Spirv.uint(mut me: Spirv, value: u32) -> u32 { me.single(TYPE_UINT, value) }
+
+fn Spirv.label(mut me: Spirv, id: u32) {
+    note(mut me.code, 248, [id])
+    me.block = id
+    me.dead = false
+}
+
+/// Goes to another block, when this one does not end already.
+fn Spirv.go(mut me: Spirv, to: u32) -> bool {
+    if me.dead { return false }
+    note(mut me.code, 249, [to])
+    me.dead = true
+    true
+}
+
+fn Spirv.fork_(mut me: Spirv, yes: u32, one: u32, two: u32) {
+    note(mut me.code, 250, [yes, one, two])
+    me.dead = true
+}
+
+/// The block where ways meet again. Nobody comes there when all of them end before.
+fn Spirv.meet(mut me: Spirv, id: u32, reached: bool) {
+    me.label(id)
+    if !reached { note(mut me.code, 255, []); me.dead = true }
+}
+
+/// A variable of the function.
+fn Spirv.local(mut me: Spirv, type_id: u32, first: u32 = 0) -> u32 {
+    let pointer = me.pointer(7, type_id)
+    let id = me.id()
+    if first > 0 { note_value(mut me.own, 59, pointer, id, [7, first]) } else { note_value(mut me.own, 59, pointer, id, [7]) }
+    id
+}
+
+/// The id of a variable, which is made when somebody asks for it first.
+fn Spirv.variable(mut me: Spirv, number: u32) -> u32 {
+    while me.variables.len() <= number.to_u64() { me.variables.push(0) }
+    if me.variables[number] > 0 { return me.variables[number] }
+    let one = me.shader.variables[number]
+    let asks = one.room == .Local && me.shader.types.at(one.kind).base == .Query
+    if one.room == .Local && !asks {
+        let own = me.local(me.kind(one.kind))
+        me.variables[number] = own
+        return own
+    }
+    let type_id = me.lying(one.kind, one.lies)
+    let storage: u32 = if asks { 6 } else { one.room.storage() }
+    let pointer = me.pointer(storage, type_id)
+    let id = me.id()
+    note_value(mut me.globals, 59, pointer, id, [storage])
+    me.variables[number] = id
+    me.faces.push(id)
+    match one.room {
+        .Uniform | .Buffer => {
+            note(mut me.marks, 71, [type_id, 2])
+            if !one.writes { note(mut me.marks, 71, [id, 24]) }
+            if !one.writes { for i in 0..me.shader.types.fields(one.kind).len() { note(mut me.marks, 72, [type_id, i.to_u32(), 24]) } }
+            me.mark_binding(id, one)
+        }
+        .Thing => me.mark_binding(id, one)
+        .Input | .Output => {
+            if one.builtin > 0 { note(mut me.marks, 71, [id, 11, one.builtin - 1]) } else { note(mut me.marks, 71, [id, 30, one.location]) }
+            if one.flat { note(mut me.marks, 71, [id, 14]) }
+            if one.straight { note(mut me.marks, 71, [id, 13]) }
+            if one.builtin == 19 { me.need(35) }
+            if one.builtin == 23 { me.depth_written = true }
+        }
+        _ => {}
+    }
+    id
+}
+
+fn Spirv.mark_binding(mut me: Spirv, id: u32, one: Variable) {
+    note(mut me.marks, 71, [id, 33, one.binding])
+    note(mut me.marks, 71, [id, 34, one.set])
+}
+
+/// One function.
+fn Spirv.function(mut me: Spirv, number: u32) fails { Fault } {
+    let inputs = me.shader.functions[number].inputs.clone()
+    let kind = me.shader.functions[number].kind
+    let words: Vec<u32> = [0, me.kind(kind)]
+    let types: Vec<u32> = []
+    for input in inputs {
+        let one = me.shader.variables[input]
+        let own = me.kind(one.kind)
+        types.push(if one.room == .Fixed { own } else { me.pointer(one.room.storage(), own) })
+    }
+    for one in types { words.push(one) }
+    let shape = me.shape(words)
+    let start: Vec<u32> = []
+    note_value(mut start, 54, me.kind(kind), me.function_ids[number], [0, shape])
+    for i in 0..inputs.len() {
+        let id = me.id()
+        note_value(mut start, 55, types[i], id, [])
+        while me.variables.len() <= inputs[i].to_u64() { me.variables.push(0) }
+        me.variables[inputs[i]] = id
+    }
+    note(mut start, 248, [me.next])
+    me.block = me.id()
+    me.dead = false
+    me.own = []
+    me.code = []
+    me.statement(me.shader.functions[number].body)?
+    if !me.dead {
+        if kind == TYPE_VOID { note(mut me.code, 253, []) } else { let nothing = me.give(1, kind, []); note(mut me.code, 254, [nothing]) }
+    }
+    if me.shader.functions[number].name == MAIN {
+        let body = std.mem.take(mut me.code)
+        me.dead = false
+        for one in me.shader.globals.clone() {
+            if me.shader.variables[one].first == 0 || one.to_u64() >= me.variables.len() || me.variables[one] == 0 { continue }
+            let value = me.value(me.shader.variables[one].first)?
+            note(mut me.code, 62, [me.variables[one], value])
+        }
+        for word in body { me.code.push(word) }
+    }
+    for word in start { me.functions.push(word) }
+    for word in me.own { me.functions.push(word) }
+    for word in me.code { me.functions.push(word) }
+    note(mut me.functions, 56, [])
+}
+
+/// The type of a function. The first word is a mark, so that it differs from the values of parts.
+fn Spirv.shape(mut me: Spirv, words: Vec<u32>) -> u32 {
+    if me.groups.lookup(words) is .Some(id) { return id }
+    let id = me.id()
+    let all = words.clone()
+    all[0] = id
+    note(mut me.globals, 33, all)
+    me.groups.insert(words.clone(), id)
+    id
+}
+
+/// The whole module.
+fn spirv_of(move shader: Shader) -> Vec<u32> fails { Fault } {
+    let me = Spirv { shader }
+    let main: u32 = 0
+    for i in 0..me.shader.functions.len() {
+        me.function_ids.push(if me.shader.functions[i].reached { me.id() } else { 0 })
+        if me.shader.functions[i].reached && me.shader.functions[i].name == MAIN { main = i.to_u32() }
+    }
+    for i in 1..me.shader.functions.len().to_u32() { if me.shader.functions[i].reached && i != main { me.function(i)? } }
+    me.function(main)?
+    let whole: Vec<u32> = [0x07230203, 0x00010500, 0, 0, 0]
+    note(mut whole, 17, [1])
+    for one in me.needs { note(mut whole, 17, [one]) }
+    if me.needs.contains(4472) { note(mut whole, 10, words_of("SPV_KHR_ray_query")) }
+    if me.more > 0 {
+        let import: Vec<u32> = [me.more]
+        for word in words_of("GLSL.std.450") { import.push(word) }
+        note(mut whole, 11, import)
+    }
+    note(mut whole, 14, [0, 1])
+    let model: u32 = match me.shader.stage { .Vertex => 0, .Fragment => 4, .Compute => 5 }
+    let entry: Vec<u32> = [model, me.function_ids[main]]
+    for word in words_of("main") { entry.push(word) }
+    for face in me.faces { entry.push(face) }
+    note(mut whole, 15, entry)
+    if model == 4 { note(mut whole, 16, [me.function_ids[main], 7]) }
+    if me.depth_written { note(mut whole, 16, [me.function_ids[main], 12]) }
+    if model == 5 { note(mut whole, 16, [me.function_ids[main], 17, me.shader.group[0], me.shader.group[1], me.shader.group[2]]) }
+    for part in [me.marks, me.globals, me.functions] { for word in part { whole.push(word) } }
+    whole[3] = me.next
+    whole
+}
+
+/// A text as words, four letters in each, with a zero at the end.
+fn words_of(text: str) -> Vec<u32> {
+    let made: Vec<u32> = Vec.filled(text.len() / 4 + 1, 0)
+    for i in 0..text.len() { made[i / 4] = made[i / 4] | text.byte(i).to_u32() << (8 * (i % 4)).to_u32() }
+    made
+}
