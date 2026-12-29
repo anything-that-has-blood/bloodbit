@@ -55,8 +55,16 @@ The limbs find each other by their names, so one set serves each model with the 
 
 The numbers are those of the content. The program itself, the driver of the card and the pictures that a frame needs come on top: about 200 MB of main memory of its own, some hundred MB that the driver maps, and 300 to 400 MB of the card at 1280x720.
 
-**Measured** on 29 December 2026 with the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs) and `app.limit(300, 500)`, on an RTX 3070, three whole rides at 80 metres a second past all of it. The card stays level to the end: 560 to 566 MB in the engine after the start, 693 MB counted by the driver. Main memory: 960 to 985 MB, for some seconds at the start up to 1,060 MB.
-**Not proven yet: that no frame takes more than 33 ms.** The rides had 60 frames a second in the middle, but other programs wanted all threads and the card, and 16 to 79 of about 180 seconds had a slower frame. Most of them waited for those programs. That needs these rides on a quiet computer.
+**Measured** on 30 December 2026 on a quiet computer (RTX 3070, Ryzen 7 5700X), whole rides of 3 minutes at 80 metres a second past the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs), from the disk:
+
+| | `app.limit(300, 500)` | `app.limit(220, 500)` |
+| --- | --- | --- |
+| Slowest frame after the first three seconds | 25.7 ms | 26.8 ms, with other games beside it |
+| Main memory of the whole program | 915 to 985 MB, up to 1,051 MB for some seconds at the start | at most 1,021 MB |
+| Turns with a simple form near the cart | not counted | 443 of 10,700 |
+| The card, counted by the driver | 693 MB, level to the end | 693 MB |
+
+So the whole program needs about 700 MB more than the limit. The first second has one long frame, 424 ms and more, while the game starts.
 
 ```sh
 blood run convoy_make.main --release -- 10 dist/convoy-large     # 3 minutes; delete the folder afterwards
@@ -136,10 +144,12 @@ late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/co
   - `sh tools/mobile/far.sh android dist/far` tries all of it with `convoy` in an open emulator, and `ios-sim` in the simulator. The workflow `phones` does both. `sh tools/mobile/fetch/run.sh` asks bad servers with the code of the Android app, without a phone. `adb logcat -s bloodbit` has a line `network: ...` when the game starts with `BLOODBIT_MEASURE=1`.
   - **Not tried:** a true phone, a true mobile network, and the paid network of an iPhone, which the simulator does not have.
 
-**Measured** with the 10 GB of `convoy` behind `tools/bit serve dist/convoy-large port 8123 slow 100 lost 10` (100 ms for each answer, one of ten lost), a store of 1,000 MB, and the same `app.limit(300, 500)`, on a busy computer:
+**Measured** with the 10 GB of `convoy` behind `tools/bit serve dist/convoy-large port 8123 slow 100 lost 10` (100 ms for each answer, one of ten lost), a store of 1,000 MB, and the same `app.limit(300, 500)`. The first two lines are from a quiet computer, the others from a busy one:
 
 | | What came out |
 | --- | --- |
+| Two whole rides | slowest frame after the first three seconds 23.3 ms, and in the second ride too none over 33 ms except the picture of the test itself; 1,073 and 1,091 MB in main memory at most; 0 turns with a simple form near the cart (counted in the second ride) |
+| One whole ride with `app.limit(220, 500)` | slowest frame 32.9 ms; at most 1,018 MB; 471 of 10,700 turns with a simple form near the cart |
 | Main memory, five rides | 914 to 991 MB, 571 to 607 MB of it own memory of the program |
 | Three whole rides with the limit of the card repaired (830057e) | 1,036 to 1,070 MB in main memory at most; on the card up to 562 MB in the engine and 696 MB counted by the driver, level to the end |
 | The store after them | 876 to 933 MB |
