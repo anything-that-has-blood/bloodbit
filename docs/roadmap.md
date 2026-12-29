@@ -45,7 +45,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Drawn looks**: ink from filters in a chain that know edges, roughness and places, light from all round that a shader counts itself, fog by the distance, the curve of ACES, numbers for all shaders, pictures with layers ([vale](../examples/vale/vale.blood)).
 - **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
 - **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
-- **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
+- **Speed**: many copies in one draw, culling and levels of detail on the card, things with a distance and a simpler shape beyond it, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
 - **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
 - **Packed files from a server**: parts come while somebody plays and stay in a store on the disk with a limit, regions for a journey without a network, a slow, broken or missing network for tests ([packs.md](packs.md#from-a-server)).
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
@@ -235,7 +235,7 @@ Optional packages:
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
 - **Words with an outline** (`Style.outline`): the words of Tarn stand on panels. First try with pictures by day and in a cave whether they read as well without them.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
-- **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` can show simpler plants far away when its pieces of land have a second form.
+- **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` or `Thing.beyond` can show simpler plants far away when its pieces of land have a second form.
 - **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
 - **A look of your own and tracks for a large land** (`land.look`, `land.press`): Tarn is made of voxels and has no `land`. A far land behind its last blocks could use it. Tracks on blocks need squares of a texture for each piece of the voxels.
 - **Multiple scattering** changes the balance of sky light and shiny ore. Check Tarn’s material values before enabling it there.
