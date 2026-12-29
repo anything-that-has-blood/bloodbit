@@ -154,6 +154,7 @@ void vertex() {
 - `OLD_VERTEX` is what `VERTEX` was at the end of `vertex()` in the picture before, in the same space. Before `vertex()` it is the corner as the mesh has it, so set it for each corner. The engine adds the way of the matrix and of the camera.
 - `OLD_TIME` is the `TIME` of the picture before. In a pause both are the same.
 - What comes from a texture or from `scene.give` needs its old numbers too: keep two textures that change places in each turn. When `TIME == OLD_TIME`, nothing moved, whatever the two textures say. The far zombies of `siege` do this (`FAR` in [`horde.blood`](../examples/siege/horde.blood)).
+- Models with bones do this by themselves: the picture of the bones has the pose before below the pose of now. A figure that comes, goes or changes its place among the others has no old pose for one picture.
 - A shader without `OLD_VERTEX` stays as it was. With `POSITION` it has no effect.
 
-Thin bars that only `vertex()` moves, against the same ones that their matrix moves, with half the pixels each way: 2.56 of 255 apart without it, 0.21 with it (`paint_tests.blood`).
+Thin bars that only `vertex()` moves, against the same ones that their matrix moves, with half the pixels each way: 2.56 of 255 apart without it, 0.21 with it (`paint_tests.blood`). The same with bars that a bone moves: 2.24 and 0.04 (`bones_tests.blood` in the package `bloodbit`).

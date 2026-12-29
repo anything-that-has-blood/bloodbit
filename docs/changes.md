@@ -47,6 +47,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `tools/bit GAME "PACKAGE WORDS"`, such as `"sandbox go door"`, is on the tape now when it changes the game. So `hear all`, `check`, `save` and all else that plays the game again hear and see the level that `'GAME.cases#LEVEL'` names, and not the first one.
 - A call of `tools/bit` ends when the shell round it ends, and the game drops its steps. With `nohup` it goes on.
 - `app.tilts(false)` stops the turns at once: a phone or a gamepad in the hands changes no `input.swung` and no `input.spun` until `app.tilts()`. [tarn](../examples/tarn/tarn.blood) has a switch for it in the bag, off at first.
+- Models with bones are sharp in motion with `.Gathered` (the setting "Middle"), `.Learned` and motion blur: these know now where a bone was in the picture before. Your game changes nothing.
 - `trial.app.start_again()` gives the saves to `start` of the new game, as the real game does.
 - **All keys of a keyboard** are in `Key`: Home, End, Insert, the marks (`Equal`, `Minus`, `Comma`, `LeftBracket`...), the pad of numbers (`Pad0`, `PadPlus`...), `Meta`, `CapsLock`, `Pause`, `PrintScreen`. `input.repeated(key)` hears a held key again, `Key.shown` gives its name, and files keep a key by its name.
 - **`app.beside(move world, next: true)`**: the picture of this turn does not wait for the job, the next turn does. So a world can take its steps while its picture is drawn, without a copy ([jobs](jobs.md#when-it-is-done)).
