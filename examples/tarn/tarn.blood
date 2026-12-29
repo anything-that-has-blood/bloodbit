@@ -33,7 +33,7 @@ struct Tarn {
     world: voxel.World, kept: Kept, regions: Map<(i32, i32), Region> = Map.new()
     walk: bloodbit.Walk = bloodbit.Walk { speed: 4.6, fast: 1.55 }, walker: bump.Walker = bump.Walker {}
     sun: bloodbit.Node, lamps: Vec<bloodbit.Node>, near_lamps: Vec<voxel.Spot> = [], beam: bloodbit.Node, hand: bloodbit.Node, torch: bloodbit.Node, dust: bloodbit.Node
-    water: bloodbit.Material, noises: Noises, hud: Hud
+    water: bloodbit.Material, noises: Noises, hud: Hud, goods: Goods, mods: mods.Mods
     puffs: Vec<Puff> = [], glooms: Vec<Gloom> = [], crumbs: Vec<Crumb> = []
     /// After a bite no gloom bites for this long.
     spared: f32 = 0.0
@@ -42,9 +42,10 @@ struct Tarn {
     light: f32 = 1.0, open: f32 = 1.0, wet: bool = false
 }
 
-fn new_world(mut scene: bloodbit.Scene) -> voxel.World {
+fn new_world(mut scene: bloodbit.Scene, goods: Goods) -> voxel.World {
     let grid = voxel.Grid.new(voxel.spot(WIDE, TALL, WIDE))
-    for i in 1..BLOCKS.to_u64() + 1 { let one = KINDS[i]; let _ = grid.paint(voxel.Paint { colour: geo.hex(one.colour), roughness: one.roughness, metalness: one.metalness, glow: one.glow }) }
+    // Two blocks can look the same, so the grid does not choose the number.
+    grid.paints = [voxel.Paint { colour: geo.hex(one.colour), roughness: one.roughness, metalness: one.metalness, glow: one.glow } for one in goods.kinds[1..goods.kinds.len()]]
     let world = voxel.World.new(mut scene, move grid, 1.0)
     world.wear(scene.shader(LOOK))
     world.dust = 1
@@ -60,8 +61,11 @@ impl bloodbit.Game for Tarn {
         app.scene.filters.push(.{ shader: WAVES, on: false })
         let hand = app.scene.box(0.09, 0.09, 0.09, parent: app.scene.eye, shadow: false)
         let kept = app.saved<Kept>("land") ?? Kept { seed: 7 }
+        let more = mods.open(mut app, "examples/tarn/mods")
+        let blocks: bloodbit.Book<Block> = more.book(mut app, "blocks", std.bytes.of_str(own_blocks()))
+        let goods = Goods.new(blocks, app.saved<Vec<str>>("blocks") ?? [])
         let me = Tarn {
-            world: new_world(mut app.scene), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app)
+            world: new_world(mut app.scene, goods), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app, goods), mods: move more, goods
             sun: app.scene.sun(reach: 110.0), lamps: [app.scene.lamp(at: .{ y: -50.0 }, colour: 0xffc27a, energy: 0.0, reach: 13.0, shadow: false) for _ in 0..LAMPS]
             beam: app.scene.cylinder(0.3, 200.0, at: .{ y: -500.0 }, colour: 0xc4f4ff, alpha: 0.2, unlit: true, shadow: false)
             torch: app.scene.lamp(at: .{ x: 0.3, y: 0.1, z: -0.3 }, parent: app.scene.eye, energy: 0.0, shadow: false)
@@ -84,11 +88,12 @@ impl bloodbit.Game for Tarn {
         me.collect(mut app)
         me.noises.tune(mut app, me.light)
         me.kept.life = std.f32.min(me.kept.life + app.seconds * 0.06, LIFE)
-        me.hud.show(mut app, me.kept.bag, goal_of(me.kept.bag, me.kept.beacon, me.light), me.kept.life, me.dig.done, me.bag_open)
+        me.hud.show(mut app, me.goods, me.kept.bag, goal_of(me.kept.bag, me.kept.beacon, me.light), me.kept.life, me.dig.done, me.bag_open)
         if app.every(15.0, 15.0) { me.keep(mut app) }
         me.world.plan(app.scene, me.walk.at)
     }
 
+    fn parts(mut me: Tarn, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.mods, mut app) }
     fn shapes(me: Tarn) -> u64 { me.world.shapes() }
     fn shape(me: Tarn, number: u64) -> stage.Mesh { me.world.shape(number) }
     fn shaped(mut me: Tarn, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) { me.world.shaped(mut app.scene, move meshes) }
@@ -153,6 +158,7 @@ fn Tarn.keep(mut me: Tarn, mut app: bloodbit.App) {
     me.kept.z = me.walker.at.z.to_f32()
     me.kept.turn = me.walk.turn
     app.save("land", me.kept)
+    app.save("blocks", me.goods.names)
 }
 
 /// Makes up to `most` regions that come into view, the nearest first, and forgets those that are far.
@@ -181,7 +187,7 @@ fn Tarn.enter(mut me: Tarn, mut app: bloodbit.App, x: i32, z: i32) {
     for edit in me.kept.edits.lookup((x, z)) ?? [] {
         let at = spot_of((x, z), edit.cell)
         me.world.ground.grid.set(at, edit.block)
-        if edit.block == LAMP || edit.block == BEACON { area.lamps.push(at) }
+        if me.goods.lamps.contains(edit.block) { area.lamps.push(at) }
     }
     me.regions.insert((x, z), move area)
 }
@@ -197,7 +203,7 @@ fn Tarn.note(mut me: Tarn, at: voxel.Spot, block: u8) {
     me.kept.edits.insert(key, move edits)
     if me.regions.remove(key) is .Some(area) {
         area.lamps.retain { spot => spot != at }
-        if block == LAMP || block == BEACON { area.lamps.push(at) }
+        if me.goods.lamps.contains(block) { area.lamps.push(at) }
         me.regions.insert(key, move area)
     }
 }
@@ -271,7 +277,7 @@ fn Tarn.choose(mut me: Tarn, mut app: bloodbit.App) {
     }
     if !me.bag_open { return }
     for (what, _, button) in me.hud.cells { if app.clicked(button) { me.kept.bag.belt[me.kept.bag.slot] = what } }
-    for i in 0..RECIPES.len { if app.clicked(me.hud.recipes[i]) && me.kept.bag.make(RECIPES[i]) { app.play(me.noises.make) } }
+    for i in 0..me.goods.recipes.len() { if app.clicked(me.hud.recipes[i]) && me.kept.bag.make(me.goods.recipes[i]) { app.play(me.noises.make) } }
     if app.menu.changed(me.hud.aims) { let on = app.menu.on(me.hud.aims); app.choose("aims", on); app.tilts(on) }
     if app.clicked(me.hud.anew) { me.begin_anew(mut app) }
 }
@@ -311,10 +317,10 @@ fn Tarn.work(mut me: Tarn, mut app: bloodbit.App) {
     app.scene.sketch.box(geo.Where.of(place.apply(geo.vec3(0.5, 0.5, 0.5)).place(), geo.Quat.of_basis(place.basis), geo.vec3(1.004, 1.004, 1.004)), bloodbit.blend(0x241d3a, 0xffe3a8, me.dig.done))
     if !digs || me.wait > 0.0 { me.dig.done = 0.0; return }
     if me.dig.spot != found.struck.spot || me.dig.part != found.part { me.dig = Dig { spot: found.struck.spot, part: found.part } }
-    let what = kind(found.struck.paint)
+    let what = me.goods.kind(found.struck.paint)
     let pick = me.kept.bag.pick()
     if pick < what.need {
-        if me.hud.telling <= 0.0 { me.hud.tell(mut app, if what.need > 3 { "The root of the land does not break." } else { "${what.name} needs a better pick: ${kind(TIMBER_PICK + what.need.to_u8() - 1).name}." }) }
+        if me.hud.telling <= 0.0 { me.hud.tell(mut app, if what.need > 3 { "The root of the land does not break." } else { "${what.name} needs a better pick: ${me.goods.kind(TIMBER_PICK + what.need.to_u8() - 1).name}." }) }
         return
     }
     me.dig.tap -= app.seconds
@@ -347,10 +353,10 @@ fn Tarn.smash(mut me: Tarn, mut app: bloodbit.App, met: voxel.Met, middle: geo.V
         for i in old..me.world.parts.len() { me.topple(i) }
     }
     app.play(me.noises.crack, pitch: 0.9 + app.chance.single() * 0.3)
-    me.burst(mut app, middle, kind(block).colour, 16)
+    me.burst(mut app, middle, me.goods.kind(block).colour, 16)
     let (what, count) = yield_of(block)
     me.kept.bag.add(what, count)
-    me.crumbs.push(Crumb { node: app.scene.box(0.22, 0.22, 0.22, at: middle.place(), colour: kind(what).colour), from_: middle })
+    me.crumbs.push(Crumb { node: app.scene.box(0.22, 0.22, 0.22, at: middle.place(), colour: me.goods.kind(what).colour), from_: middle })
 }
 
 fn Tarn.topple(mut me: Tarn, part: u64) {
@@ -377,7 +383,7 @@ fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
         return
     }
     let found = met ?? return
-    if what == 0 || what > BLOCKS || found.part.is_some() { return }
+    if !is_block(what) || found.part.is_some() { return }
     let n = found.struck.normal
     let at = found.struck.spot.add(voxel.spot(n.x.to_i32(), n.y.to_i32(), n.z.to_i32()))
     let feet = me.walker.at.vec3()
@@ -398,8 +404,8 @@ fn Tarn.carry(mut me: Tarn, mut app: bloodbit.App) {
     app.scene.move_to(me.hand, x: 0.36, y: (-0.27 + push * 0.4 + bloodbit.sin(me.steps * 3.0) * 0.008).to_f64(), z: (-0.55 - push).to_f64())
     app.scene.turn_to(me.hand, x: -push * 4.0, y: 0.6)
     app.scene.show(me.hand, what != 0)
-    app.scene.set_light(me.torch, colour: 0xffc27a, energy: if what == LAMP { 3.2 } else if what == CRYSTAL || what == EMBER { 0.8 } else { 0.0 }, reach: 12.0, shadow: false)
-    app.scene.paint(me.hand, kind(what).colour)
+    app.scene.set_light(me.torch, colour: 0xffc27a, energy: if what != BEACON && me.goods.lamps.contains(what) { 3.2 } else if what == CRYSTAL || what == EMBER { 0.8 } else { 0.0 }, reach: 12.0, shadow: false)
+    app.scene.paint(me.hand, me.goods.kind(what).colour)
 }
 
 fn Tarn.burst(me: Tarn, mut app: bloodbit.App, at: geo.Vec3, colour: u32, count: u32) {

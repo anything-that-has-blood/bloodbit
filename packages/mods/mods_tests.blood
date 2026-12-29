@@ -1,0 +1,157 @@
+/// Mods of friends and of attackers, written to the disk by each test.
+namespace mods
+
+@derive(bloodbit.Content, Eq, std.Show) struct Fruit { colour: u32 = 1, @bloodbit.Content(low: "0", high: "9") sweet: u32 = 0 }
+
+struct Garden { mods: Mods, fruits: bloodbit.Book<Fruit>, words: str, came: bool }
+
+const FRUITS: str = "[apple]\ncolour = 2\nsweet = 3\n[pear]\nsweet = 5\n"
+
+impl bloodbit.Game for Garden {
+    fn start(mut app: bloodbit.App) -> Garden {
+        let mods = open(mut app, app.saved<str>("home") ?? "")
+        let fruits: bloodbit.Book<Fruit> = mods.book(mut app, "fruits", std.bytes.of_str(FRUITS))
+        let words = app.bytes("assets/words.txt")
+        Garden { fruits, mods: move mods, came: words is .Some(_), words: std.text.from_utf8(words ?? []) ?? "" }
+    }
+    fn turn(mut me: Garden, mut app: bloodbit.App) {}
+    fn parts(mut me: Garden, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.mods, mut app) }
+}
+
+/// Starts the game with the folder of a test, which has these files.
+fn garden(name: str, files: [(str, str)]) -> bloodbit.Trial<Garden> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let home = ".cache/test/mods_$name"
+    if std.sys.Fs.exists(home)? { std.sys.Fs.remove_tree(home)? }
+    std.sys.Fs.make_dir_all(home)?
+    for file in files {
+        std.sys.Fs.make_dir_all("$home/${file.0[0..file.0.rfind("/") ?? 0]}")?
+        std.sys.Fs.write("$home/${file.0}", std.bytes.of_str(file.1))?
+    }
+    begun(home)
+}
+
+fn begun(home: str) -> bloodbit.Trial<Garden> needs { engine.Os, std.sys.Env } {
+    let trial = bloodbit.trial<Garden>()
+    trial.app.save("home", home)
+    trial.app.start_again()
+    trial.wait(0.05)
+    trial
+}
+
+fn ids(mods: Mods) -> str { std.text.join([one.id.clone() for one in mods.all if one.runs()], " ") }
+fn why(mods: Mods, id: str) -> str { for one in mods.all { if one.id == id { return one.broken.clone() } }; "it is not there" }
+
+test "mods add and change entries in a clear order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("order", [
+            ("a/mod.toml", "after = [\"b\"]\nversion = \"2.1\"\n"), ("a/add/fruits.toml", "[apple]\nsweet = 7\n[fig]\nlike = \"pear\"\ncolour = 9\n")
+            ("b/mod.toml", "name = \"The bees\"\n"), ("b/add/fruits.toml", "[apple]\nsweet = 4\ncolour = 8\n[plum]\n")
+        ])?
+        assert trial.app.faults == [] && ids(trial.game.mods) == "b a"
+        let fruits = trial.game.fruits
+        assert fruits.names == ["apple", "pear", "plum", "fig"]
+        assert fruits.get("apple") == .Some(Fruit { colour: 8, sweet: 7 }) && fruits.get("fig") == .Some(Fruit { colour: 9, sweet: 5 }) && fruits.get("plum") == .Some(Fruit {})
+        assert trial.game.mods.all[0].name == "The bees" && trial.game.mods.running()[1].starts_with("a@2.1-")
+    }
+}
+
+test "a file of a mod takes the place of the one of the game, and the last mod wins" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("instead", [("one/mod.toml", ""), ("one/assets/words.txt", "first"), ("two/mod.toml", ""), ("two/assets/words.txt", "second")])?
+        assert trial.game.came && trial.game.words == "second"
+        let _ = bloodbit.ask_part<Garden>(mut trial.game, mut trial.app, ["mods", "off", "two"])
+        trial.wait(0.05)
+        assert ids(trial.game.mods) == "one" && trial.game.words == "first" && trial.app.faults == []
+    }
+}
+
+test "a broken mod is named and left out, and the game goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("broken", [
+            ("bad/mod.toml", ""), ("bad/add/fruits.toml", "[apple]\nsweat = 7\n"), ("bad/assets/words.txt", "bad")
+            ("fine/mod.toml", ""), ("fine/add/fruits.toml", "[apple]\nsweet = 6\n")
+            ("hungry/mod.toml", "needs = [\"bad\"]"), ("lonely/mod.toml", "needs = [\"nobody\"]")
+            ("model/mod.toml", ""), ("model/assets/fox.model", "bloodmodel"), ("naked/readme.txt", "")
+            ("picture/mod.toml", ""), ("picture/assets/a.png", "no picture"), ("sound/mod.toml", ""), ("sound/assets/a.ogg", "no sound")
+            ("ring1/mod.toml", "after = [\"ring2\"]"), ("ring2/mod.toml", "after = [\"ring1\"]"), ("wide/mod.toml", ""), ("wide/add/fruits.toml", "[apple]\nsweet = 10\n")
+        ])?
+        let mods = trial.game.mods
+        assert ids(mods) == "fine" && trial.game.fruits.get("apple") == .Some(Fruit { colour: 2, sweet: 6 }) && trial.game.words == ""
+        assert why(mods, "bad").contains("did you mean `sweet`") && why(mods, "hungry").contains("which is broken") && why(mods, "lonely").contains("\"nobody\"")
+        assert why(mods, "model").contains("fox.model") && why(mods, "naked").contains("mod.toml") && why(mods, "picture").contains("a.png") && why(mods, "sound").contains("a.ogg")
+        assert why(mods, "ring1").contains("waits") && why(mods, "ring2").contains("waits") && why(mods, "wide").contains("from 0 to 9")
+        for id in ["bad", "hungry", "lonely", "model", "naked", "picture", "sound", "ring1", "ring2", "wide"] { assert trial.app.faults.any({ (one: str) -> bool => one.contains("/$id: ") }) }
+    }
+}
+
+test "no path leaves the folder of a mod" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("paths", [("up/mod.toml", ""), ("up/add/fruits.toml", "[apple]\npicture = \"../../secret.png\"\n"), ("root/mod.toml", "words = \"/etc/passwd\""), ("share/mod.toml", "words = '\\\\server\\file'"), ("UPPER/mod.toml", ""), ("link/mod.toml", "")])?
+        for id in ["up", "root", "share"] { assert why(trial.game.mods, id).contains("outside of the game") }
+        assert why(trial.game.mods, "UPPER").contains("small letters") && ids(trial.game.mods) == "link"
+        if std.os.target() is .Windows { return }
+        let home = ".cache/test/mods_paths"
+        std.sys.Fs.write("$home/secret.txt", std.bytes.of_str("secret"))?
+        std.sys.Fs.make_dir_all("$home/link/assets")?
+        std.sys.Fs.symlink("../../secret.txt", "$home/link/assets/words.txt")?
+        std.sys.Fs.symlink("../..", "$home/link/all")?
+        let later = begun(home)
+        assert ids(later.game.mods) == "link" && later.game.words == ""
+    }
+}
+
+test "huge files, long lines, deep values and names that are there twice are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let deep = "a = ${"[".repeat(5000)}${"]".repeat(5000)}\n"
+        let trial = garden("huge", [
+            ("long/mod.toml", "words = \"${"a".repeat(20000)}\"\n"), ("many/mod.toml", "#\n".repeat(5000)), ("large/mod.toml", "#${"a".repeat(1000)}\n".repeat(200))
+            ("deep/mod.toml", deep), ("twice/mod.toml", ""), ("twice/add/fruits.toml", "[fig]\n[fig]\n"), ("field/mod.toml", "name = \"a\"\nname = \"b\"\n")
+        ])?
+        let mods = trial.game.mods
+        assert ids(mods) == "" && why(mods, "long").contains("a line with more than") && why(mods, "many").contains("lines") && why(mods, "large").contains("128 KB")
+        assert why(mods, "deep") != "" && why(mods, "twice").contains("twice") && why(mods, "field").contains("twice")
+        for one in mods.all { assert one.broken.len() < 400 }
+    }
+}
+
+test "the list alone tells what is too much" {
+    let one = Mod { id: "a", folder: "a", files: [bloodbit.FolderFile { path: "mod.toml", size: 10 }, bloodbit.FolderFile { path: "assets/a.model", size: LONGEST_FILE }] }
+    let room = LONGEST_FILE + 10
+    assert one.too_much(mut room) == "" && room == 0 && one.too_much(mut room).contains("MB")
+    one.files[1].size += 1
+    room = MOST_BYTES
+    assert one.too_much(mut room).contains("assets/a.model has more than")
+    one.files[1] = bloodbit.FolderFile { path: "Mod.toml", size: 1 }
+    assert one.too_much(mut room).contains("twice")
+    for i in 0..MOST_FILES { one.files.push(bloodbit.FolderFile { path: "assets/$i.txt", size: 0 }) }
+    assert one.too_much(mut room).contains("$MOST_FILES files")
+    assert mods_in("home", [bloodbit.FolderFile { path: "loose.txt", size: 0 }]).is_empty()
+}
+
+test "the folder of the player comes after the one of the game, and a name in both counts once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("player", [("z/mod.toml", ""), ("z/assets/words.txt", "of the game"), ("kept/mods/z/mod.toml", ""), ("kept/mods/a/mod.toml", ""), ("kept/mods/a/assets/words.txt", "of the player")])?
+        assert ids(trial.game.mods) == "z"
+        trial.app.saves.path = ".cache/test/mods_player/kept.save"
+        trial.app.start_again()
+        trial.wait(0.05)
+        assert ids(trial.game.mods) == "z a" && trial.game.words == "of the player"
+        assert why(trial.game.mods, "kept").contains("mod.toml") && trial.app.faults.any({ (one: str) -> bool => one.contains("kept/mods/z: there is a mod with this name already") })
+    }
+}
+
+test "a tape names the mods" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = garden("tape", [("a/mod.toml", ""), ("b/mod.toml", "")])?
+        let played = trial.game.mods.running()
+        assert played.len() == 2 && trial.game.mods.compared(played) == ""
+        assert trial.game.mods.compared([played[1].clone(), played[0].clone()]).contains("another order")
+        assert trial.game.mods.compared([played[0].clone(), "c@1.0.0-7"]).contains("c@1.0.0-7") && trial.game.mods.compared([played[0].clone()]).contains("without it")
+        let words = ["mods", "played"].to_vec()
+        for one in played { words.push(one.clone()) }
+        assert bloodbit.ask_part<Garden>(mut trial.game, mut trial.app, words).0 == .Some("the mods are those of the tape") && trial.app.faults == []
+        words.push("c@1.0.0-7")
+        let _ = bloodbit.ask_part<Garden>(mut trial.game, mut trial.app, words)
+        assert trial.app.faults.len() == 1 && trial.app.faults[0].contains("c@1.0.0-7")
+    }
+}

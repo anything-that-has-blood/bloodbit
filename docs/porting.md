@@ -145,7 +145,7 @@ Service `Page` in [`web.blood`](../packages/web/web.blood), answered by [`bloodb
 | Call | What it is there for |
 | --- | --- |
 | `page_now`, `page_wall` | `Clock`: milliseconds since the start, and since 1970 |
-| `page_length`, `page_read`, `page_write` | `Fs`: the files that came with the game, and those that it keeps |
+| `page_length`, `page_read`, `page_write` | `Fs`: the files that came with the game, and those that it keeps. A path with a `/` at its end is a folder, and its text has a line for each thing in it |
 | `page_variable` | `Env`: what stands behind the address |
 | `page_say` | `Stdio`: a line of the log |
 | `page_heard`, `page_post` | `Stdio`: messages between the page and the game, see [messages.md](messages.md) |

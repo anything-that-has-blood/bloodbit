@@ -50,6 +50,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - On a phone a panel at `.TopRight` keeps away from the pause button, and `app.thumbs()` tells where the stick and the buttons lie. `tools/bit GAME check menus` names what is still under one of them.
 - `tools/bit GAME "PACKAGE WORDS"`, such as `"sandbox go door"`, is on the tape now when it changes the game. So `hear all`, `check`, `save` and all else that plays the game again hear and see the level that `'GAME.cases#LEVEL'` names, and not the first one.
 - A call of `tools/bit` ends when the shell round it ends, and the game drops its steps. With `nohup` it goes on.
+- **[Mods](mods.md)**: the new package `mods` takes folders of players into a game. They add entries to its text files or put other models, sounds and levels in the place of its own, in a clear order. A broken one is named and left out, and a tape names those that were there.
+- `app.files_in(folder)` lists the files of a folder, `app.instead(path, other)` lets the game read another file in the place of one, `app.on_tape(words)` writes words for a package on the tape, and `app.own_folder()` is where the files of the player are.
+- `app.bytes(path)` in `start` gives the same file as often as somebody asks. Before, only the first call got it.
 - `app.tilts(false)` stops the turns at once: a phone or a gamepad in the hands changes no `input.swung` and no `input.spun` until `app.tilts()`. [tarn](../examples/tarn/tarn.blood) has a switch for it in the bag, off at first.
 - Models with bones are sharp in motion with `.Gathered` (the setting "Middle"), `.Learned` and motion blur: these know now where a bone was in the picture before. Your game changes nothing.
 - `trial.app.start_again()` gives the saves to `start` of the new game, as the real game does.

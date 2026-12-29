@@ -63,7 +63,10 @@ async function readGame({ code, packs }) {
 function pageCalls(memory, files, given) {
     const variables = new URLSearchParams({ ...given, ...Object.fromEntries(new URLSearchParams(location.search)) });
     const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
-    const file = (path, length) => files.get(name(path, length));
+    /// A name with a / at its end is a folder. Its text has a line for each thing in it, and a folder there has the / too.
+    const inside = (folder) => [...new Set([...files.keys()].filter((path) => path.startsWith(folder)).map((path) => path.slice(folder.length).replace(/\/.*/, "/")))].sort();
+    const listed = (folder) => new TextEncoder().encode(inside(folder).join("\n"));
+    const file = (path, length) => (name(path, length).endsWith("/") ? listed(name(path, length)) : files.get(name(path, length)));
     const isPart = (path, length) => name(path, length).includes("#");
     return {
         page_now: () => performance.now(),

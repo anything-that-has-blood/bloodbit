@@ -1,0 +1,362 @@
+/// Folders with `mod.toml` that change a game. In a game: a field `mods: mods.Mods`, `mods.open(mut app, "assets/mods")` first in `start`, and in `fn parts` the line `call.part(mut me.mods, mut app)`.
+namespace mods
+
+/// What `mod.toml` says.
+@derive(bloodbit.Content) struct Label { name: str = "", version: str = "1.0.0", words: str = "", after: Vec<str> = [], needs: Vec<str> = [] }
+
+/// A mod that was found. `id` is the name of its folder.
+pub struct Mod {
+    pub id: str
+    pub folder: str
+    pub name: str = ""
+    pub version: str = ""
+    pub words: str = ""
+    /// The player wants it.
+    pub on: bool = true
+    /// Why it is not in the game. Empty when all is well.
+    pub broken: str = ""
+    /// Of all its files: the same number for the same mod.
+    sum: u64 = 0
+    after: Vec<str> = []
+    needs: Vec<str> = []
+    files: Vec<bloodbit.FolderFile> = []
+    texts: std.Map<str, Vec<u8>> = std.Map.new()
+}
+
+/// All mods, those that run first and in their order.
+pub struct Mods {
+    pub all: Vec<Mod> = []
+    /// What is wrong, a line each.
+    pub faults: Vec<str> = []
+}
+
+/// More than this is no mod of a game but an attack on it, or a mistake.
+const MOST_MODS: u64 = 64
+const MOST_FILES: u64 = 2048
+/// For all mods together.
+const MOST_BYTES: u64 = 268435456
+const LONGEST_FILE: u64 = 67108864
+const LONGEST_TEXT: u64 = 131072
+const MOST_LINES: u64 = 4000
+const LONGEST_LINE: u64 = 16384
+/// For one picture, and for all pictures of a mod.
+const MOST_PIXELS: u64 = 16777216
+const ALL_PIXELS: u64 = 67108864
+const LONGEST_NAME: u64 = 40
+const LONGEST_WORDS: u64 = 300
+
+/// The file that makes a folder a mod, and the folder with entries for the text files of the game. All other folders stand for those of the game.
+const LABEL: str = "mod.toml"
+const ADDS: str = "add/"
+const OFF: str = "mods.off"
+
+/// Looks for mods in a folder of the game and in the folder `mods` of the player, and takes those that are whole. Say it first in `start`: from then on each file of a mod is read in place of the file of the game with the same path.
+/// Later mods win. They come in the order of their names, those of the game first, and `after` in `mod.toml` lets one wait for others.
+pub fn open(mut app: bloodbit.App, folder: str) -> Mods {
+    let me = Mods {}
+    let homes = [folder.clone()].to_vec()
+    if app.own_folder() != "" { homes.push("${app.own_folder()}/mods") }
+    let off = app.saved<Vec<str>>(OFF) ?? []
+    let whole = true
+    let room = MOST_BYTES
+    for home in homes {
+        let files = app.files_in(home) ?? { whole = false; continue }
+        for found in mods_in(home, files) { if me.all.len() < MOST_MODS { me.all.push(found.clone()) } else { me.faults.push("$home/${found.id}: there are more than $MOST_MODS mods, so it is left out"); break } }
+    }
+    for i in 0..me.all.len() {
+        me.all[i].on = !off.contains(me.all[i].id)
+        if !named_well(me.all[i].id) { me.all[i].broken = "the name of its folder must be small letters, numbers, _ and -, at most $LONGEST_NAME"; continue }
+        for j in 0..i { if me.all[j].id == me.all[i].id { me.all[i].broken = "there is a mod with this name already, in ${me.all[j].folder}" } }
+        if me.all[i].broken == "" && !me.all[i].read(mut app, mut room) { whole = false }
+    }
+    if !whole { return Mods {} }
+    me.sort()
+    for one in me.all { if one.broken != "" { me.faults.push(one.fault()) } }
+    me.take_places(mut app)
+    for fault in me.faults { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+    if me.running().len() > 0 { app.on_tape("mods played ${std.text.join(me.running(), " ")}") }
+    me
+}
+
+/// The folders with a mod in a list of files, in the order of their names.
+fn mods_in(home: str, files: [bloodbit.FolderFile]) -> Vec<Mod> {
+    let all: Vec<Mod> = []
+    for file in files {
+        let at = file.path.find("/") ?? continue
+        let id = file.path[0..at].clone()
+        if all.is_empty() || all[all.len() - 1].id != id { all.push(Mod { id: id.clone(), folder: "$home/$id", name: id }) }
+        all[all.len() - 1].files.push(bloodbit.FolderFile { path: file.path[at + 1..file.path.len()].clone(), size: file.size })
+    }
+    all
+}
+
+fn named_well(id: str) -> bool {
+    for letter in std.bytes.of_str(id) { if !(letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' || letter == '_' || letter == '-') { return false } }
+    id != "" && id.len() <= LONGEST_NAME
+}
+
+/// How a file of a mod is tried before the game sees it. Other files are not taken.
+@derive(Copy, Eq) enum Sort { Text, Model, Clips, Picture, Sound, Other }
+
+fn sort_of(path: str) -> Sort {
+    let at = path.rfind(".") ?? return .Other
+    match path[at + 1..path.len()] {
+        "toml" | "scene" | "txt" => .Text,
+        "model" | "material" | "picture" => .Model,
+        "clips" => .Clips,
+        "png" | "jpg" | "jpeg" | "webp" => .Picture,
+        "ogg" | "wav" => .Sound,
+        _ => .Other,
+    }
+}
+
+/// Reads all files and tries them. False until the engine has them.
+fn Mod.read(mut me: Mod, mut app: bloodbit.App, mut room: u64) -> bool {
+    me.broken = me.too_much(mut room)
+    if me.broken != "" { return true }
+    me.files.retain { file => !(sort_of(file.path) is .Other) }
+    let whole = true
+    let pixels = ALL_PIXELS
+    let sum = std.hash.Xxh64.new(0)
+    for i in 0..me.files.len() {
+        let path = me.files[i].path.clone()
+        let bytes = app.bytes("${me.folder}/$path") ?? { whole = false; continue }
+        sum.update(std.bytes.of_str(path))
+        sum.update(bytes)
+        if me.broken == "" { me.broken = trouble_in(path, bytes, mut pixels) }
+        if sort_of(path) is .Text { let _ = me.texts.insert(path, move bytes) }
+    }
+    if !whole { return false }
+    me.sum = sum.finish()
+    if me.broken == "" { me.read_label() }
+    true
+}
+
+/// Known from the list alone, before a byte is read.
+fn Mod.too_much(me: Mod, mut room: u64) -> str {
+    if me.files.len() > MOST_FILES { return "it has more than $MOST_FILES files" }
+    if !me.files.any({ (file: bloodbit.FolderFile) -> bool => file.path == LABEL }) { return "it has no $LABEL" }
+    let sum: u64 = 0
+    let names: std.Set<str> = std.Set.new()
+    for file in me.files {
+        if !names.insert(file.path.lower()) { return "${clipped(file.path)} is there twice, with small and large letters" }
+        let most = if sort_of(file.path) is .Text { LONGEST_TEXT } else { LONGEST_FILE }
+        if !(sort_of(file.path) is .Other) { if file.size > most { return "${file.path} has more than ${most / 1024} KB" }; sum += file.size }
+    }
+    if sum > room { return "with it the mods have more than ${MOST_BYTES / 1048576} MB" }
+    room -= sum
+    ""
+}
+
+/// What is wrong with the bytes of a file, or nothing.
+fn trouble_in(path: str, bytes: Vec<u8>, mut pixels: u64) -> str {
+    match sort_of(path) {
+        .Text => trouble_in_text(path, bytes),
+        .Model => try { let _ = assets.Model.read(bytes.clone())?; "" } catch { assets.Broken { what } => "$path cannot be read: $what" },
+        .Clips => {
+            let size = assets.head_size(bytes) ?? return "$path cannot be read"
+            if size > bytes.len() { return "$path ends too early" }
+            try { let _ = assets.Outline.read(bytes[0..size].to_vec(), bytes.len() - size)?; "" } catch { assets.Broken { what } => "$path cannot be read: $what" }
+        }
+        .Picture => {
+            let head = image.probe(bytes, image.Caps { max_pixels: MOST_PIXELS }) ?? return "$path is no PNG, JPEG or WebP with at most $MOST_PIXELS pixels"
+            let size = head.w.to_u64() * head.h.to_u64()
+            if size > pixels { return "its pictures have more than $ALL_PIXELS pixels together" }
+            pixels -= size
+            if size == 0 || engine.pixels_in(path, bytes) is .None { "$path cannot be read" } else { "" }
+        }
+        .Sound => try { let _ = sound.seconds_of(bytes)?; "" } catch { sound.Error { message } => "$path cannot be read: $message" },
+        .Other => "",
+    }
+}
+
+fn trouble_in_text(path: str, bytes: Vec<u8>) -> str {
+    let (lines, long): (u64, u64) = (0, 0)
+    for letter in bytes { if letter == '\n' { lines += 1; long = 0 } else { long += 1; if long > LONGEST_LINE { return "$path has a line with more than $LONGEST_LINE letters" } } }
+    if lines > MOST_LINES { return "$path has more than $MOST_LINES lines" }
+    if path.ends_with(".txt") { return if std.bytes.is_valid_utf8(bytes) { "" } else { "$path is not a text" } }
+    let paper = papers.read_paper(path, bytes)
+    if paper.faults.len() > 0 { return clipped(paper.faults[0]) }
+    for spot in paper.spots { if spot.what is .Word(word) && leaves(word) { return "$path:${spot.line}: \"${clipped(word)}\" is outside of the game" } }
+    ""
+}
+
+/// Whether a text would be a file of the computer and not one of the game, if the game takes it for a path.
+fn leaves(word: str) -> bool { word.starts_with("/") || word.starts_with("\\") || word.contains(":/") || word.contains(":\\") || word.replace("\\", "/").split("/").contains("..") }
+
+/// Words of a stranger are never long.
+fn clipped(words: str) -> str { if words.len() <= LONGEST_WORDS { words.clone() } else { "${words[0..words.floor_char_boundary(LONGEST_WORDS)]}..." } }
+
+fn Mod.read_label(mut me: Mod) {
+    let paper = papers.read_paper(LABEL, me.texts.lookup_str(LABEL) ?? return)
+    let label: Label = bloodbit.Content.read(mut paper, 0)
+    if paper.faults.len() > 0 { me.broken = clipped(paper.faults[0]); return }
+    if label.name != "" { me.name = clipped(label.name) }
+    me.version = clipped(label.version)
+    me.words = clipped(label.words)
+    for letter in std.bytes.of_str(me.version) { if letter <= ' ' { me.broken = "$LABEL: `version` is one word" } }
+    me.after = move label.after
+    me.needs = move label.needs
+}
+
+/// Whether it is in the game now.
+pub fn Mod.runs(me: Mod) -> bool { me.on && me.broken == "" }
+
+fn Mod.fault(me: Mod) -> str { "${me.folder}: ${me.broken}" }
+
+/// The name on a tape: the same words for the same files.
+fn Mod.stamp(me: Mod) -> str { "${me.id}@${me.version}-${me.sum % 0x100000000}" }
+
+/// The mods that run come first, each behind those that it waits for. One that misses another is broken.
+fn Mods.sort(mut me: Mods) {
+    let left = std.mem.take(mut me.all)
+    let rest: Vec<Mod> = []
+    let placed: Vec<Mod> = []
+    for one in left { if one.runs() { placed.push(one.clone()) } else { rest.push(one.clone()) } }
+    left = move placed
+    let moves = true
+    while moves {
+        moves = false
+        for i in 0..left.len() {
+            for need in left[i].needs { if left[i].broken == "" && !left.any({ (one: Mod) -> bool => one.id == need && one.broken == "" }) { left[i].broken = "it needs the mod \"${clipped(need)}\", which is not here or not on"; moves = true } }
+        }
+    }
+    for one in left { if one.broken != "" { rest.push(one.clone()) } }
+    left.retain { one => one.broken == "" }
+    while left.len() > 0 {
+        let next: Option<u64> = .None
+        for i in 0..left.len() { if next is .None && !left.any({ (one: Mod) -> bool => one.id != left[i].id && (left[i].after.contains(one.id) || left[i].needs.contains(one.id)) }) { next = .Some(i) } }
+        let at = next ?? {
+            for one in left { let late = one.clone(); late.broken = "it waits for a mod that waits for it"; rest.push(move late) }
+            break
+        }
+        me.all.push(left.remove(at) ?? break)
+    }
+    for one in rest { me.all.push(one.clone()) }
+}
+
+/// The mods in the game with their versions, in their order.
+pub fn Mods.running(me: Mods) -> Vec<str> { [one.stamp() for one in me.all if one.runs()] }
+
+/// The entries that this file has at first, and those of all mods over them: `let blocks: bloodbit.Book<Block> = me.mods.book(mut app, "blocks")` reads `add/blocks.toml` of each mod.
+/// An entry with a new name is added. One with an old name changes only the fields that it says. `first` is the text of the game, or empty. A mod with a mistake is left out, and `faults` names it: so read all books right after `open`, before the game asks for models and other files.
+pub fn Mods.book<T: bloodbit.Content + std.Clone>(mut me: Mods, mut app: bloodbit.App, name: str, first: [u8] = []) -> bloodbit.Book<T> {
+    let paper = papers.read_paper("$name.toml", first)
+    let entries = entries_of(paper)
+    let book: bloodbit.Book<T> = bloodbit.Content.read(mut paper, 0)
+    for fault in paper.faults { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+    let path = "$ADDS$name.toml"
+    for i in 0..me.all.len() {
+        if !me.all[i].runs() { continue }
+        let bytes = me.all[i].texts.lookup_str(path) ?? continue
+        let next = papers.read_paper(path, bytes)
+        let own = entries_of(next)
+        let known: Vec<(str, u32)> = [(entry.0.clone(), graft(mut next, paper, entry.1)) for entry in entries]
+        let made: Vec<(str, T)> = []
+        for entry in own {
+            next.like(entry.1, joined(own, known))
+            if spot_named(known, entry.0) is .Some(old) { next.fill(entry.1, old) }
+            next.names.push(entry.0.clone())
+            made.push((entry.0.clone(), bloodbit.Content.read<T>(mut next, entry.1)))
+            let _ = next.names.pop() ?? ""
+        }
+        if next.faults.len() > 0 { me.break_one(mut app, i, clipped(next.faults[0])); continue }
+        for one in made { put_entry(mut book, one.0, one.1.clone()) }
+        entries = joined(own, known)
+        paper = move next
+    }
+    book
+}
+
+/// A text file that mods add to and that the game reads by itself: the paths for `records.World.layer`, in the order of the mods.
+pub fn Mods.files(me: Mods, name: str) -> Vec<str> { ["${one.folder}/$ADDS$name" for one in me.all if one.runs() && one.texts.contains("$ADDS$name")] }
+
+fn entries_of(paper: papers.Paper) -> Vec<(str, u32)> { if paper.value(0) is .Table(all) { all.clone() } else { [] } }
+
+fn spot_named(entries: [(str, u32)], name: str) -> Option<u32> { for one in entries { if one.0 == name { return .Some(one.1) } }; .None }
+
+/// All of `first`, and those of `other` with another name.
+fn joined(first: Vec<(str, u32)>, other: Vec<(str, u32)>) -> Vec<(str, u32)> {
+    let all = first.clone()
+    for one in other { if spot_named(first, one.0) is .None { all.push(one.clone()) } }
+    all
+}
+
+/// Copies a value with all that is in it to another paper.
+fn graft(mut to: papers.Paper, from_: papers.Paper, at: u32) -> u32 {
+    let what: papers.Value = match from_.value(at) {
+        .List(all) => .List([graft(mut to, from_, one) for one in all]),
+        .Table(all) => .Table([(one.0.clone(), graft(mut to, from_, one.1)) for one in all]),
+        other => other,
+    }
+    to.add(from_.line(at), move what)
+}
+
+fn put_entry<T>(mut book: bloodbit.Book<T>, name: str, move value: T) {
+    for i in 0..book.names.len() { if book.names[i] == name { book.all[i] = move value; return } }
+    book.names.push(name.clone())
+    book.all.push(move value)
+}
+
+/// Each file of a mod stands for the one of the game, and the last mod wins.
+fn Mods.take_places(me: Mods, mut app: bloodbit.App) {
+    for one in me.all { for file in one.files { app.instead(file.path, "") } }
+    for one in me.all { if one.runs() { for file in one.files { if !file.path.starts_with(ADDS) && file.path.contains("/") { app.instead(file.path, "${one.folder}/${file.path}") } } } }
+}
+
+/// Leaves a mod out from now on, with those that need it, says why, and gives the game its own files back.
+fn Mods.break_one(mut me: Mods, mut app: bloodbit.App, at: u64, why: str) {
+    me.all[at].broken = why.clone()
+    let fault = me.all[at].fault()
+    me.faults.push(fault.clone())
+    if !app.faults.contains(fault) { app.faults.push(fault) }
+    let id = me.all[at].id.clone()
+    for i in 0..me.all.len() { if me.all[i].runs() && me.all[i].needs.contains(id) { me.break_one(mut app, i, "it needs the mod \"$id\", which is broken") } }
+    me.take_places(mut app)
+}
+
+/// Switches a mod on or off for the next start of the game: say `app.start_again()` when the player has chosen.
+pub fn Mods.switch(mut me: Mods, mut app: bloodbit.App, id: str, on: bool) {
+    let off = app.saved<Vec<str>>(OFF) ?? []
+    off.retain({ (one: str) -> bool => one != id })
+    if !on { off.push(id.clone()) }
+    app.save(OFF, off)
+}
+
+/// What differs between the mods of a tape and those here, or nothing.
+fn Mods.compared(me: Mods, played: [str]) -> str {
+    let here = me.running()
+    let lines: Vec<str> = []
+    for one in played { if !here.contains(one) { lines.push("the tape was played with the mod $one, which is not here") } }
+    for one in here { if !played.any({ (other: str) -> bool => other == one }) { lines.push("the mod $one is here, but the tape was played without it") } }
+    if lines.is_empty() && here != played.to_vec() { lines.push("the tape was played with the same mods in another order") }
+    clipped(std.text.join(lines, "; "))
+}
+
+/// The list for a person or an agent.
+fn Mods.told(me: Mods) -> str {
+    if me.all.is_empty() { return "no mods" }
+    std.text.join([("${one.id} ${one.version} (${one.name}), ${if one.broken != "" { "broken: ${one.broken}" } else if one.on { "on" } else { "off" }}, in ${one.folder}") for one in me.all], "\n")
+}
+
+impl std.Show for Mods { fn show(me: Mods, mut s: str) { s.push("Mods { running: ${std.text.join(me.running(), " ")} }") } }
+
+impl bloodbit.Part for Mods {
+    fn about() -> bloodbit.About { bloodbit.About { name: "mods", fits: "0.1", asks: "list, on ID, off ID" } }
+    fn faults(me: Mods, app: bloodbit.App) -> Vec<str> { me.faults.clone() }
+
+    fn answer(mut me: Mods, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 1 && words[0] == "list" { return .Some(me.told()) }
+        if words.len() == 2 && (words[0] == "on" || words[0] == "off") {
+            if !me.all.any({ (one: Mod) -> bool => one.id == words[1] }) { return .Some("no mod ${words[1]}") }
+            me.switch(mut app, words[1], words[0] == "on")
+            app.start_again()
+            return .Some("${words[1]} is ${words[0]}, and the game starts again")
+        }
+        if words.len() == 0 || words[0] != "played" { return .None }
+        let differs = me.compared(words[1..words.len()])
+        if differs == "" { return .Some("the mods are those of the tape") }
+        if !app.faults.contains(differs) { app.faults.push(differs.clone()) }
+        .Some(differs)
+    }
+}
