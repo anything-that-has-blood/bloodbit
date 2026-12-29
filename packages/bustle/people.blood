@@ -1,0 +1,312 @@
+/// The forms of a person: a line in a list, a walker, a body that falls, somebody who lies there or sits in a car.
+namespace bustle
+
+/// How a person is there now. All else about them stays the same.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Stance {
+    /// `folk` leads them: far away as a line in a list, near a player on their feet.
+    Walks
+    /// A body with weight.
+    Falls(bump.Body)
+    /// Too much hurt to get up.
+    Lies
+    /// In the car with this `id`.
+    Rides(u32)
+    /// Not in the streets. A stranger is forgotten then, and somebody new gets the number.
+    Away
+}
+
+/// What somebody does because something happened.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Answer { Nothing, Runs, Stops, Looks, Films, Calls }
+
+/// Somebody of the town, with the same number as in `folk`.
+@derive(papers.Kept) pub struct Someone {
+    pub stance: Stance = Stance.Walks
+    pub answer: Answer = Answer.Nothing
+    /// From 0 to 1. Who is hurt more than half does not get up.
+    pub hurt: f32 = 0.0
+    /// On the ground, and where they look.
+    pub pose: Pose = Pose {}
+    pub speed: geo.Vec3 = geo.Vec3.ZERO
+    /// Waits at a crossing.
+    pub waits: bool = false
+    /// The district that wanted somebody, and the hour. People of the file have none.
+    pub home: u32 = NONE
+    pub since: f64 = 0.0
+    /// Somebody that a player knows is not forgotten: see `Town.remember`. `name` is the one in `records`.
+    pub matters: bool = false
+    pub name: str = ""
+    /// The number of their look.
+    pub look: u32 = 0
+    /// Their car.
+    pub car: u32 = NONE
+    /// What frightened them, where, and until when at least.
+    pub why: str = ""
+    from_: geo.Vec3 = geo.Vec3.ZERO
+    until: f64 = 0.0
+    seen: u32 = 0
+    /// Goes to their car, and to which place.
+    goes_in: bool = false
+    leads: geo.Vec3 = geo.Vec3.ZERO
+    route: Vec<geo.Vec3> = []
+    old: Pose = Pose {}
+    new: Pose = Pose {}
+    /// Seconds in which the body lay still, and since the stance changed.
+    calm: f32 = 0.0
+    age: f32 = 0.0
+    /// Seconds in which they keep their balance after a push, and how fast it was.
+    pub shoved: f32 = 0.0
+    pub push: geo.Vec3 = geo.Vec3.ZERO
+    /// The hour at which somebody comes back who was brought away.
+    back: f64 = 0.0
+}
+
+const PEOPLE_LAYER: u32 = 8
+/// Seconds between two turns of the people.
+const BEAT: f32 = 0.1
+
+/// Somebody that nobody needs to remember.
+fn Someone.is_stranger(me: Someone) -> bool { me.home != NONE && !me.matters && me.car == NONE }
+
+/// Those of the file, and those that a game added to `folk`.
+fn Town.meet(mut me: Town) { while me.people.len() < me.folk.count().to_u64() { let at = pose_of(me.folk.at(me.people.len().to_u32()), geo.Vec3.FORWARD); me.people.push(Someone { look: me.people.len().to_u32(), since: me.folk.hours(), pose: at, old: at, new: at }) } }
+
+fn Town.fill_people(mut me: Town, first: bool) {
+    let hour = me.folk.hour()
+    let sum = 0u32
+    for one in me.laws.districts { sum += at_hour(one.people, hour) }
+    for d in 0..me.laws.districts.len() {
+        if me.laws.districts[d].corners.is_empty() { continue }
+        let wants = me.wanted(me.laws.districts[d].people, sum, me.laws.text.most.people)
+        let has = me.people.count({ (one: Someone) -> bool => one.home == d.to_u32() && one.stance != .Away }).to_u32()
+        for _ in has..std.num.min(std.num.max(wants, has), if first { wants } else { has + 4 }) { me.new_one(d.to_u32(), first) }
+        if has <= wants { continue }
+        let left = std.num.min(has - wants, 4)
+        for i in 0..me.people.len() {
+            let one = me.people[i].clone()
+            if left == 0 { break }
+            if one.home == d.to_u32() && one.is_stranger() && one.stance == .Walks && me.unseen(one.pose.at) { me.send_home(i, "the hour wants fewer in ${me.laws.districts[d].name}"); left -= 1 }
+        }
+    }
+}
+
+/// Takes somebody out of the streets.
+fn Town.send_home(mut me: Town, i: u64, why: str) {
+    if me.people[i].stance is .Falls(body) { me.space.remove(body) }
+    let at = me.people[i].pose.at
+    me.folk.hold(i.to_u32(), at)
+    me.people[i].stance = .Away
+    me.people[i].answer = .Nothing
+    me.people[i].back = me.folk.hours() + 12.0
+    me.people[i].goes_in = false
+    if me.people[i].matters || me.people[i].name != "" { me.notes.push(Note { person: i.to_u32(), why: why.clone() }) }
+    me.note("${me.folk.name(i.to_u32())}", why)
+}
+
+/// Somebody new walks in this district, at a place that nobody sees.
+fn Town.new_one(mut me: Town, d: u32, first: bool) {
+    for _ in 0..6u32 {
+        let count = me.laws.districts[d.to_u64()].corners.len()
+        let corner = me.laws.districts[d.to_u64()].corners[me.pick(count)]
+        let way = me.stroll(corner)
+        let at = if way.len() > 1 { way[0].lerp(way[1], me.draw()) } else { way[0] }
+        if !first && !me.unseen(at) || me.net.on_road(at) { continue }
+        let _ = me.stranger(d, at, way)
+        return
+    }
+}
+
+/// Puts a stranger here who goes along these places. The number of one who is away and forgotten is taken again.
+fn Town.stranger(mut me: Town, d: u32, at: geo.Vec3, way: [geo.Vec3]) -> u32 {
+    let (group, day) = me.laws.ways_of(d)
+    let places: Vec<(str, geo.Vec3)> = [("start", at)]
+    for place in way { places.push(("corner", place)) }
+    let who = me.folk.count()
+    for i in 0..me.people.len() { if me.people[i].stance == .Away && me.people[i].is_stranger() { who = i.to_u32(); break } }
+    let pose = pose_of(at, if way.len() > 1 { geo.vec3(way[1].x - at.x, 0.0, way[1].z - at.z) } else { geo.Vec3.FORWARD })
+    let one = Someone { home: d, look: me.people.len().to_u32() * 31 + me.steps.to_u32(), since: me.folk.hours(), pose, old: pose, new: pose }
+    if who == me.folk.count() { let _ = me.folk.add(group, day, places); me.people.push(move one) } else { me.folk.replace(who, group, day, places); me.people[who.to_u64()] = move one }
+    who
+}
+
+/// One turn of all people: they wait at the kerb, walk, and change their form.
+fn Town.people_step(mut me: Town) {
+    me.meet()
+    let near = me.folk.near_ones()
+    let (most, sight) = (me.laws.text.most.walkers.to_u64(), me.laws.text.person.near)
+    // Too many walkers: those that are far from the players are only numbers.
+    me.folk.near = if near.len() > most { std.f32.max(me.folk.near * 0.96, 8.0) } else if near.len() * 10 < most * 9 { std.f32.min(me.folk.near * 1.02, sight) } else { me.folk.near }
+    for who in near { me.watch_kerb(who); me.make_way(who) }
+    let (first, others) = (if me.players.is_empty() { geo.Vec3.ZERO } else { me.players[0].at }, [me.players[i].at for i in 1..std.num.max(me.players.len(), 1)])
+    me.folk.others = move others
+    let folk = std.mem.replace(mut me.folk, folk.Folk {})
+    let space = me.space
+    folk.live(BEAT, first, { a, b => space.ray(a.add(geo.vec3(0.0, 1.5, 0.0)).place(), b.sub(a), layers: 1).is_none() })
+    me.folk = move folk
+    for i in 0..me.people.len() {
+        let who = i.to_u32()
+        me.people[i].age += BEAT
+        me.people[i].shoved = std.f32.max(me.people[i].shoved - BEAT, 0.0)
+        match me.people[i].stance {
+            .Walks => {
+                let at = me.folk.at(who)
+                let way = if me.folk.is_near(who) { me.folk.speed(who) } else { at.sub(me.people[i].new.at).scale(1.0 / BEAT) }
+                me.people[i].speed = way
+                let turn = if me.people[i].answer != .Nothing && me.people[i].answer != .Runs { pose_of(at, me.people[i].from_.sub(at).with_y(0.0).add(geo.vec3(0.0, 0.0, 0.001))).turn } else if geo.vec2(way.x, way.z).length() > 0.15 { pose_of(at, geo.vec3(way.x, 0.0, way.z)).turn } else { me.people[i].new.turn }
+                me.people[i].old = me.people[i].new
+                me.people[i].new = Pose { at, turn }
+                me.people[i].pose = me.people[i].old
+            }
+            .Falls(_) => me.folk.hold(who, me.people[i].pose.at)
+            .Rides(id) => if me.car(id) is .Some(k) { let pose = me.cars[k].pose; me.people[i].pose = pose; me.people[i].new = pose; me.folk.hold(who, pose.at) } else { me.back_to_feet(i, me.people[i].pose.at) }
+            .Lies => if me.people[i].age > me.laws.text.car.wreck && me.unseen(me.people[i].pose.at) { me.send_home(i, "hurt, and brought away when nobody looked") }
+            .Away => if !me.people[i].is_stranger() && me.folk.hours() > me.people[i].back && me.unseen(me.people[i].pose.at) { me.people[i].hurt = 0.0; me.back_to_feet(i, me.people[i].pose.at) }
+        }
+    }
+}
+
+/// Gives somebody back to their day at this place.
+fn Town.back_to_feet(mut me: Town, i: u64, at: geo.Vec3) {
+    if me.people[i].stance is .Falls(body) { me.space.remove(body) }
+    let who = i.to_u32()
+    me.folk.hold(who, at)
+    me.folk.let_go(who)
+    me.people[i].stance = .Walks
+    me.people[i].answer = .Nothing
+    me.people[i].age = 0.0
+    me.people[i].new = Pose { at, turn: me.people[i].new.turn }
+    me.people[i].old = me.people[i].new
+    me.people[i].pose = me.people[i].new
+}
+
+/// Who comes to a road looks whether the cars let them over.
+fn Town.watch_kerb(mut me: Town, who: u32) {
+    let i = who.to_u64()
+    let at = me.folk.at(who)
+    me.people[i].waits = false
+    if me.people[i].answer == .Runs { return }
+    for corner in me.folk.corners(who) {
+        let way = geo.vec3(corner.x - at.x, 0.0, corner.z - at.z)
+        if way.length() < 0.3 { continue }
+        if me.net.on_road(at) || !me.net.on_road(at.add(way.normalized().scale(0.9))) { return }
+        let node = me.net.node_at(at, "road", 24.0) ?? return
+        for crossing in me.net.crossings(node) {
+            if std.f32.min(crossing.from_.distance_to(at), crossing.to.distance_to(at)) > 2.0 || std.f32.min(crossing.from_.distance_to(corner), crossing.to.distance_to(corner)) > 2.0 { continue }
+            if !me.traffic.may_walk(me.net, crossing) { me.folk.stay(who, 0.2); me.people[i].waits = true }
+            return
+        }
+        return
+    }
+}
+
+/// Near people move evenly between two turns, and bodies fall.
+fn Town.move_people(mut me: Town, part: f32) {
+    for who in me.folk.near_ones() { let i = who.to_u64(); if i < me.people.len() { me.people[i].pose = me.people[i].old.between(me.people[i].new, part) } }
+    let up: Vec<u64> = []
+    for i in 0..me.people.len() {
+        let body = if me.people[i].stance is .Falls(body) { body } else { continue }
+        let at = me.space.at(body).vec3()
+        me.people[i].pose = Pose { at: at.with_y(at.y - 0.25), turn: me.space.turn(body) }
+        me.people[i].speed = me.space.speed(body)
+        me.people[i].calm = if me.people[i].speed.length() < 0.5 { me.people[i].calm + STEP } else { 0.0 }
+        if me.people[i].calm > 1.8 || me.people[i].age > 12.0 { up.push(i) }
+    }
+    for i in up { me.land(i) }
+}
+
+/// The body lies still: the person gets up, or stays there.
+fn Town.land(mut me: Town, i: u64) {
+    let pose = me.people[i].pose
+    let ahead = pose.turn.apply(geo.Vec3.UP)
+    let turn = if geo.vec2(ahead.x, ahead.z).length() > 0.2 { pose_of(pose.at, geo.vec3(ahead.x, 0.0, ahead.z)).turn } else { geo.Quat.IDENTITY }
+    me.people[i].new = Pose { at: pose.at, turn }
+    if me.people[i].hurt < 0.5 { me.back_to_feet(i, pose.at); return }
+    if me.people[i].stance is .Falls(body) { me.space.remove(body) }
+    me.people[i].stance = .Lies
+    me.people[i].pose = me.people[i].new
+    me.people[i].age = 0.0
+}
+
+/// Somebody gets a push with this speed: below `person.falls` they sway, and above it they fall and it hurts.
+pub fn Town.fall(mut me: Town, who: u32, speed: geo.Vec3) {
+    if me.people[who.to_u64()].stance != .Walks { return }
+    if speed.length() < me.laws.text.person.falls { me.sway(who, speed) } else { me.topple(who, speed) }
+}
+
+/// Nobody walks through a player on foot.
+fn Town.make_way(mut me: Town, who: u32) {
+    if me.people[who.to_u64()].stance != .Walks { return }
+    for player in me.players {
+        let gap = me.folk.at(who).sub(player.at).with_y(0.0)
+        if player.drives != NONE || gap.length() > 0.65 { continue }
+        let aside = if gap.length() > 0.01 { gap.normalized() } else { geo.vec3(1.0, 0.0, 0.0) }
+        me.folk.shove(who, aside.scale(0.65 - gap.length()))
+        return
+    }
+}
+
+fn Town.sway(mut me: Town, who: u32, speed: geo.Vec3) {
+    let i = who.to_u64()
+    if me.people[i].shoved <= 0.0 && speed.length() > 0.5 { me.people[i].push = speed }
+    me.people[i].shoved = 0.8
+    me.folk.stay(who, 0.8)
+}
+
+fn Town.topple(mut me: Town, who: u32, speed: geo.Vec3) {
+    let i = who.to_u64()
+    let pose = me.people[i].pose
+    let spin = geo.Vec3.UP.cross(speed).scale(0.7)
+    let body = me.space.add(.Capsule { radius: 0.22, height: 1.7 }, pose.at.add(geo.vec3(0.0, 0.9, 0.0)).place(), turn: pose.turn, heavy: 72.0, grip: 0.8, layer: PEOPLE_LAYER, meets: 1 | CARS_LAYER, speed: speed.add(geo.vec3(0.0, std.f32.min(speed.length() * 0.18, 2.5), 0.0)), spin: spin, tag: who.to_u64())
+    me.people[i].stance = .Falls(body)
+    me.people[i].goes_in = false
+    me.people[i].calm = 0.0
+    me.people[i].age = 0.0
+    me.people[i].waits = false
+    me.people[i].hurt = std.f32.min(me.people[i].hurt + std.f32.max(speed.length() - me.laws.text.person.falls, 0.0) * me.laws.text.person.hurt, 1.0)
+    me.folk.hold(who, pose.at)
+    if me.people[i].hurt > 0.1 { me.alarm("hurt", pose.at) }
+}
+
+/// Cars that touch people push them aside, or throw them down.
+fn Town.run_over(mut me: Town) {
+    let near = me.folk.near_ones()
+    let hits: Vec<(u32, u64, geo.Vec3, geo.Vec3, f32)> = []
+    for k in 0..me.cars.len() {
+        let car = me.cars[k]
+        if car.speed < 0.3 || car.box.is_none() && !(car.form is .Weight(_)) { continue }
+        let half = me.size(car.kind).scale(0.5)
+        for who in near {
+            if who.to_u64() >= me.people.len() || me.people[who.to_u64()].stance != .Walks { continue }
+            let one = me.people[who.to_u64()]
+            let off = one.pose.at.sub(car.pose.at)
+            if off.length_squared() > 36.0 { continue }
+            let local = car.pose.turn.inverse().apply(off)
+            let (x, z) = (half.x + 0.24 - std.f32.abs(local.x), half.z + 0.24 - std.f32.abs(local.z))
+            if x <= 0.0 || z <= 0.0 || std.f32.abs(local.y) > 1.5 { continue }
+            // A corner that only brushes somebody pushes them aside.
+            let side = if x < std.f32.max(z, 0.3) { geo.vec3(if local.x > 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0) } else { geo.vec3(0.0, 0.0, if local.z > 0.0 { 1.0 } else { -1.0 }) }
+            let normal = car.pose.turn.apply(side)
+            let speed = if car.form is .Weight(ride) { me.space.speed_at(me.rides.all[ride].body, one.pose.at.place()) } else { car.pose.ahead().scale(car.speed) }
+            hits.push((who, k, normal, speed, if x < std.f32.max(z, 0.3) { x } else { z }))
+        }
+    }
+    for (who, k, normal, speed, deep) in hits {
+        let i = who.to_u64()
+        if me.people[i].stance != .Walks { continue }
+        let hard = speed.sub(me.people[i].speed).dot(normal)
+        me.folk.shove(who, normal.scale(deep + 0.03))
+        me.people[i].old.at = me.people[i].old.at.add(normal.scale(deep + 0.03))
+        me.people[i].new.at = me.people[i].new.at.add(normal.scale(deep + 0.03))
+        me.people[i].pose.at = me.people[i].pose.at.add(normal.scale(deep + 0.03))
+        if hard < me.laws.text.person.falls { me.sway(who, normal.scale(hard)); continue }
+        if me.cars[k].driver is .Player(_) { me.matters(who, "a player drove into them") }
+        me.topple(who, speed.scale(0.55).add(normal.scale(hard * 0.45)))
+        if me.cars[k].form is .Weight(ride) { me.space.push(me.rides.all[ride].body, normal.scale(-72.0 * hard), me.people[i].pose.at.add(geo.vec3(0.0, 0.6, 0.0)).place()) } else { let _ = me.weigh(k) }
+    }
+}
+
+/// So many people have which form: numbers, walkers, bodies, hurt ones, and those in cars.
+pub fn Town.count_people(me: Town) -> (u32, u32, u32, u32, u32) {
+    let (far, near, falls, lies, rides) = (0u32, 0u32, 0u32, 0u32, 0u32)
+    for i in 0..me.people.len() { match me.people[i].stance { .Walks => if me.folk.is_near(i.to_u32()) { near += 1 } else { far += 1 }, .Falls(_) => falls += 1, .Lies => lies += 1, .Rides(_) => rides += 1, .Away => {} } }
+    (far, near, falls, lies, rides)
+}

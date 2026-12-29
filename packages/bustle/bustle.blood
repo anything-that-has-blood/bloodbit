@@ -56,6 +56,15 @@ fn pose_of(at: geo.Vec3, ahead: geo.Vec3) -> Pose { Pose { at, turn: geo.Quat.lo
     pub since: f64 = 0.0
     /// Its name in `records`, for one that somebody remembers.
     pub name: str = ""
+    /// It matters to a player, so it does not go by itself.
+    pub matters: bool = false
+    /// The place to park that it drives to, by its number in `spots`.
+    spot: u32 = NONE
+    /// A player took it.
+    taken: bool = false
+    /// Tries to turn back for so many seconds, and the last alarm that it heard.
+    turns: f32 = 0.0
+    heard: u32 = 0
     /// As the traffic knows it, for the way back.
     road: roads.Car
     old: Pose = Pose {}
@@ -75,7 +84,7 @@ fn pose_of(at: geo.Vec3, ahead: geo.Vec3) -> Pose { Pose { at, turn: geo.Quat.lo
 @derive(Eq, std.Show, papers.Kept) pub struct Gone { pub what: str, pub why: str, pub hour: f64 }
 
 /// The whole town as plain data. A game has `town: bustle.Town`, says who plays with `town.players`, and calls `town.step()` 60 times in a second.
-pub struct Town {
+@derive(papers.Kept) pub struct Town {
     /// What the file says. `town.laws.text.car.shock = 3.0` changes it while the game runs.
     pub laws: Laws = .{}
     pub net: roads.Net = roads.Net {}
@@ -85,11 +94,23 @@ pub struct Town {
     pub space: bump.Space = bump.Space {}
     pub players: Vec<Player> = []
     pub cars: Vec<Auto> = []
+    /// All people, by their numbers in `folk`.
+    pub people: Vec<Someone> = []
+    /// The corners of the pavements, from `find_ways`.
+    pub corners: Vec<Corner> = []
     /// More things on the roads that cars see, such as a fence or a player on foot.
     pub things: Vec<roads.Thing> = []
     /// Seconds since it began, in steps.
     pub steps: u64 = 0
     pub gone: Vec<Gone> = []
+    /// Places to park, from `find_ways` and `add_spot`.
+    pub spots: Vec<Spot> = []
+    /// What goes on now, from `alarm`.
+    pub alarms: Vec<Alarm> = []
+    heard: u32 = 0
+    notes: Vec<Note> = []
+    known: Vec<Note> = []
+    known_at: u64 = 0
     last: u32 = 0
     draws: i32 = 0
     ready: bool = false
@@ -97,17 +118,23 @@ pub struct Town {
 
 /// A town without roads: `town.net.lay(...)` draws them, and `town.find_ways()` gives them to the districts. A game with a net of its own puts that there.
 pub fn Town.of(move text: Text) -> Town {
-    let (net, garage, people) = (roads.Net.of(text.ways.clone()), rides.Rides.of(text.garage.clone()), folk.Folk.of(text.people.clone()))
+    let (net, garage, people) = (roads.Net.of(text.ways.clone()), rides.Rides.of(text.garage.clone()), folk.Folk.of(with_strangers(text.people)))
     let me = Town { laws: Laws.of(move text, garage), net: move net, rides: move garage, folk: move people, players: [Player {}] }
     me.rides.breaks = true
+    me.folk.detour = 1.0
+    me.folk.near = me.laws.text.person.near
     me
 }
 
-/// The roads that belong to each district: again after a change of the net.
+/// The roads and pavements that belong to each district: again after a change of the net.
 pub fn Town.find_ways(mut me: Town) {
+    me.find_corners()
+    me.find_spots()
     for i in 0..me.laws.districts.len() {
         let text = me.laws.districts[i].text.clone()
         me.laws.districts[i].ways = [way for way in me.net.all() if me.net.kind(way).net == "road" && me.net.ways[way.to_u64()].at(me.net.ways[way.to_u64()].length * 0.5).0.distance_to(text.at) < text.reach]
+        me.laws.districts[i].spots = [k.to_u32() for k in 0..me.spots.len() if me.spots[k].at.distance_to(text.at) < text.reach]
+        me.laws.districts[i].corners = [k.to_u32() for k in 0..me.corners.len() if me.corners[k].at.distance_to(text.at) < text.reach]
     }
 }
 
@@ -139,17 +166,21 @@ pub fn Town.unseen(me: Town, at: geo.Vec3) -> bool {
 pub fn Town.step(mut me: Town) {
     let part = me.steps % BEATS
     if !me.ready { me.ready = true; me.fill(true) }
-    if part == 0 { me.traffic_step() }
+    if part == 0 { me.turn_cars(); me.traffic_step() }
+    if part == 3 { me.live_alarms(); me.errands(); me.people_step() }
     if me.steps % 30 == 3 { me.fill(false) }
     me.move_boxes((part + 1).to_f32() / BEATS.to_f32())
     me.touch()
+    me.run_over()
     me.steer()
     let (road, beside) = (me.rides.ground(me.laws.text.car.road), me.rides.ground(me.laws.text.car.beside))
     let net = std.mem.replace(mut me.net, roads.Net {})
     me.rides.step(mut me.space, STEP, { at => if road == beside || net.on_road(at.vec3()) { road } else { beside } })
     me.net = move net
+    me.hear_cars()
     me.space.step(STEP)
     me.settle()
+    me.move_people(((me.steps + 4) % BEATS).to_f32() / BEATS.to_f32())
     me.steps += 1
 }
 
@@ -179,6 +210,6 @@ fn Town.told(me: Town) -> str {
     let all: Vec<str> = ["${me.steps} ${me.draws} ${me.folk.hours()}"]
     for car in me.cars { all.push("${car.id} ${car.form} ${car.pose.at} ${car.speed}") }
     for i in 0..me.rides.all.len() { if !me.rides.all[i].gone { all.push("${me.rides.at(me.space, i)} ${me.rides.turn(me.space, i)}") } }
-    for who in me.folk.near_ones() { all.push("$who ${me.folk.at(who)}") }
+    for i in 0..me.people.len() { if me.people[i].stance != .Away { all.push("$i ${me.people[i].stance} ${me.people[i].pose.at}") } }
     std.text.join(all, "\n")
 }

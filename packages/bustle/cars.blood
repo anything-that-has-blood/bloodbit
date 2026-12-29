@@ -1,6 +1,8 @@
 /// The forms of a car: a number in the traffic, a box beside a player, a body with weight, and a thing that stands.
 namespace bustle
 
+/// This bit in the tag of a thing on the road says that it is a person.
+const PERSON: u32 = 0x80000000
 /// How near something with weight must be, in metres, before a car on its lane becomes a body too.
 const TOUCH: f32 = 0.12
 /// A car that stands is calm.
@@ -24,14 +26,31 @@ fn Town.new_car(mut me: Town, kind: u32, colour: u32, form: Form, home: u32) -> 
 pub fn Town.send(mut me: Town, from_: roads.Goal, to: roads.Goal, kind: u32, colour: u32, home: u32 = NONE) -> Option<u32> {
     let id = me.last + 1
     let number = me.traffic.send(me.net, from_, to, me.long(kind) + 0.4, id) ?? return .None
-    let i = me.new_car(kind, colour, .Lane, home)
     let road = me.traffic.cars[me.traffic.find(number) ?? return .None]
+    if me.is_full(me.lane_pose(road, kind), me.size(kind)) { let _ = me.traffic.take(me.net, number); return .None }
+    let i = me.new_car(kind, colour, .Lane, home)
     me.cars[i].road = road
     let pose = me.lane_pose(road, kind)
     me.cars[i].old = pose
     me.cars[i].new = pose
     me.cars[i].pose = pose
     .Some(id)
+}
+
+/// Whether a car that stands or has weight, or a person, is where a car of this size would come.
+fn Town.is_full(me: Town, pose: Pose, size: geo.Vec3) -> bool {
+    for car in me.cars {
+        if car.form == .Lane || car.pose.at.distance_to(pose.at) > 14.0 { continue }
+        let (at, ahead, other) = (pose.turn.inverse().apply(car.pose.at.sub(pose.at)), pose.turn.inverse().apply(car.pose.ahead()), me.size(car.kind))
+        let (along, across) = (std.f32.abs(ahead.z), std.f32.abs(ahead.x))
+        if std.f32.abs(at.x) < (size.x + other.x * along + other.z * across) * 0.5 + 0.2 && std.f32.abs(at.z) < (size.z + other.z * along + other.x * across) * 0.5 + 1.0 { return true }
+    }
+    me.people.any({ (one: Someone) -> bool => one.stance != .Away && is_below(pose, size, one.pose.at) }) || me.players.any({ (one: Player) -> bool => is_below(pose, size, one.at) })
+}
+
+fn is_below(pose: Pose, size: geo.Vec3, at: geo.Vec3) -> bool {
+    let here = pose.turn.inverse().apply(at.sub(pose.at))
+    std.f32.abs(here.x) < size.x * 0.5 + 0.4 && std.f32.abs(here.z) < size.z * 0.5 + 1.5
 }
 
 /// A car that stands, with nobody in it.
@@ -57,6 +76,16 @@ fn Town.on_roads(mut me: Town) {
         let speed = if car.form is .Weight(ride) { me.space.speed(me.rides.all[ride].body) } else { geo.Vec3.ZERO }
         all.push(roads.Thing { at: car.pose.at, ahead: geo.vec3(ahead.x, 0.0, ahead.z).normalized(), long: size.z, wide: size.x, speed, stays: speed.length() < 0.5, tag: car.id })
     }
+    for i in 0..me.people.len() {
+        let one = me.people[i]
+        match one.stance {
+            .Walks => if me.folk.is_near(i.to_u32()) && (one.waits || me.net.on_road(one.new.at)) { all.push(roads.Thing { at: one.new.at, ahead: one.new.ahead(), speed: if one.waits { geo.Vec3.ZERO } else { one.speed }, asks: one.waits, tag: PERSON | i.to_u32() }) }
+            .Falls(_) => if me.net.on_road(one.pose.at) { all.push(roads.Thing { at: one.pose.at, long: 1.9, wide: 1.9, tag: PERSON | i.to_u32() }) }
+            .Lies => if me.net.on_road(one.pose.at) { all.push(roads.Thing { at: one.pose.at, long: 1.9, wide: 1.9, stays: true, tag: PERSON | i.to_u32() }) }
+            _ => {}
+        }
+    }
+    for player in me.players { if player.drives == NONE && me.net.on_road(player.at) { all.push(roads.Thing { at: player.at, tag: PERSON }) } }
     me.traffic.things = move all
 }
 
@@ -86,6 +115,7 @@ fn Town.arrive(mut me: Town, road: roads.Car) {
     let i = me.car(road.tag) ?? return
     let (at, ahead) = me.traffic.place(me.net, road)
     let goal = me.any_goal(NONE) ?? road.goal
+    if me.finds_spot(i, at, ahead) { return }
     if me.traffic.join(me.net, roads.Car { goal, ..road }, at, ahead) { return }
     if me.unseen(at) { me.drop(i, "it came to its goal") } else { let _ = me.weigh(i) }
 }
@@ -107,6 +137,7 @@ fn Town.drop(mut me: Town, i: u64, why: str) {
     if car.form == .Lane { let _ = me.traffic.take(me.net, car.road.number) }
     if car.form is .Weight(ride) { me.rides.remove(mut me.space, ride) }
     if car.box is .Some(box) { me.space.remove(box) }
+    if car.driver is .Person(who) { me.send_home(who.to_u64(), "they were in $words") }
     let _ = me.cars.remove(i) ?? return
     me.note(words, why)
 }
@@ -186,10 +217,12 @@ fn Town.lighten(mut me: Town, i: u64, form: Form) {
     me.cars[i].age = 0.0
 }
 
-/// Whether it can drive on by itself: the motor, the wheels, and a driver.
-pub fn Town.drives(me: Town, i: u64) -> bool {
+/// Whether it drives on by itself: somebody sits at the wheel, and it still runs.
+pub fn Town.drives(me: Town, i: u64) -> bool { me.cars[i].driver != .Nobody && me.runs(i) }
+
+/// Whether the motor and the wheels can still drive.
+pub fn Town.runs(me: Town, i: u64) -> bool {
     let car = me.cars[i]
-    if car.driver == .Nobody { return false }
     let (harm, wheels) = if car.form is .Weight(ride) { (me.rides.all[ride].harm.clone(), [Tyre { flat: one.flat, gone: one.gone, bent: one.bent } for one in me.rides.all[ride].wheels]) } else { (car.harm.clone(), car.wheels.clone()) }
     harm.motor > 0.25 && harm.fire <= 0.0 && !harm.blown && !wheels.any({ (one: Tyre) -> bool => one.gone }) && wheels.count({ (one: Tyre) -> bool => one.flat }) < 2
 }
@@ -208,6 +241,7 @@ fn Town.steer(mut me: Town) {
             me.rides.all[ride].wish = if helps > 1.0 && me.cars[i].driver != .Nobody { rides.Wish { brake: 1.0 } } else { stands }
             continue
         }
+        if me.cars[i].spot != NONE { if me.parks(i, ride) { continue }; continue }
         let pose = me.cars[i].pose
         let (goal, _) = me.net.lane_by(pose.at, pose.ahead(), 7.0) ?? { me.rides.all[ride].wish = stands; continue }
         let local = pose.turn.inverse().apply(goal.sub(pose.at))
@@ -234,6 +268,11 @@ fn Town.blocked(me: Town, but: bump.Body, pose: Pose, size: geo.Vec3, way: f32) 
     for off in [-0.45f32, 0.0, 0.45] {
         if me.space.ray(pose.at.add(geo.vec3(0.0, 0.75, 0.0)).add(side.scale(size.x * off)).place(), ahead.scale(size.z * 0.5 + 1.6), but: but).is_some() { return true }
     }
+    for who in me.folk.near_ones() {
+        if who.to_u64() >= me.people.len() || me.people[who.to_u64()].pose.at.distance_to(pose.at) > size.z { continue }
+        let local = pose.turn.inverse().apply(me.people[who.to_u64()].pose.at.sub(pose.at))
+        if std.f32.abs(local.x) < size.x * 0.5 + 0.3 && -local.z * way > 0.0 && -local.z * way < size.z * 0.5 + 1.6 { return true }
+    }
     false
 }
 
@@ -256,6 +295,7 @@ fn Town.settle(mut me: Town) {
 
 fn Town.go_back(mut me: Town, i: u64) {
     let car = me.cars[i].clone()
+    if car.spot != NONE { return }
     let unseen = me.unseen(car.pose.at)
     let drives = me.drives(i)
     if drives && (car.calm > me.laws.text.car.shock || unseen) {
@@ -264,6 +304,8 @@ fn Town.go_back(mut me: Town, i: u64) {
             if unseen { if me.net.lane_by(car.pose.at, car.pose.ahead(), 0.0) is .Some(lane) { if me.join(i, pose_of(lane.0, lane.1), 9.0) { return } } }
         }
     }
+    // Its driver gets out of a car that does not drive any more.
+    if !drives && car.calm > 2.5 && car.driver != .Nobody { let who = me.get_out(i); if who != NONE { me.people[who.to_u64()].car = NONE; let answer = if me.draw() < 0.5 { Answer.Calls } else { Answer.Looks }; me.frighten(who.to_u64(), "crash", car.pose.at, answer) }; return }
     // What nobody drives any more only stands, and needs no weight.
     if !drives && car.calm > 3.0 && me.far(car.pose.at) > 12.0 { me.lighten(i, .Stands) }
 }
@@ -280,21 +322,4 @@ fn Town.join(mut me: Town, i: u64, pose: Pose, aside: f32) -> bool {
     me.cars[i].new = pose
     me.cars[i].pose = pose
     true
-}
-
-/// A player gets in: the car has weight now, and who sat in it is out.
-pub fn Town.take_car(mut me: Town, player: u64, id: u32) -> bool {
-    let i = me.car(id) ?? return false
-    if player >= me.players.len() || me.cars[i].driver is .Player(_) { return false }
-    let _ = me.weigh(i)
-    me.cars[i].driver = .Player(player.to_u32())
-    me.players[player].drives = id
-    true
-}
-
-/// A player gets out: the car stays where it is, with nobody in it.
-pub fn Town.leave_car(mut me: Town, player: u64) {
-    if player >= me.players.len() { return }
-    if me.car(me.players[player].drives) is .Some(i) { me.cars[i].driver = .Nobody; me.cars[i].calm = 0.0 }
-    me.players[player].drives = NONE
 }

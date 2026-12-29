@@ -1,0 +1,128 @@
+/// What happens spreads: a shot, a crash or a fire makes people run, stop, look, film or call for help, and cars turn or wait.
+namespace bustle
+
+/// Something loud or bad that goes on for a while.
+@derive(Eq, std.Show, papers.Kept) pub struct Alarm { pub name: str, pub at: geo.Vec3, pub until: f64, number: u32 = 0 }
+
+/// The alarms that the town gives by itself, for a file that does not name them.
+fn with_alarms(all: bloodbit.Book<AlarmText>) -> bloodbit.Book<AlarmText> {
+    let book = all.clone()
+    for (name, text) in [
+        ("shot", AlarmText { reach: 60.0, runs: 8.0, calls: 1.0, stops: 1.0, cars: "turn", seconds: 25.0 })
+        ("blast", AlarmText { reach: 80.0, runs: 8.0, films: 1.0, calls: 1.0, cars: "turn", seconds: 40.0 })
+        ("fire", AlarmText { reach: 40.0, runs: 3.0, stops: 2.0, looks: 3.0, films: 3.0, calls: 2.0, cars: "turn", seconds: 12.0 })
+        ("crash", AlarmText { reach: 28.0, runs: 1.0, stops: 2.0, looks: 5.0, films: 2.0, calls: 1.0, cars: "wait", seconds: 12.0 })
+        ("hurt", AlarmText { reach: 28.0, runs: 2.0, stops: 2.0, looks: 3.0, films: 1.0, calls: 3.0, cars: "wait", seconds: 18.0 })
+        ("theft", AlarmText { reach: 18.0, runs: 2.0, stops: 2.0, looks: 3.0, films: 1.0, calls: 2.0, cars: "", seconds: 8.0 })
+    ] { if !book.names.contains(name) { book.names.push(name.clone()); book.all.push(text.clone()) } }
+    book
+}
+
+/// Something happened here: `town.alarm("shot", at)`. The town itself calls "crash", "hurt", "fire", "blast" and "theft". The file says what they do.
+pub fn Town.alarm(mut me: Town, name: str, at: geo.Vec3) {
+    let kind = me.laws.text.alarm.names.find_index({ (one: str) -> bool => one == name }) ?? return
+    let text = me.laws.text.alarm.all[kind].clone()
+    let now = me.seconds()
+    for one in mut me.alarms { if one.name == name && one.at.distance_to(at) < 10.0 { one.until = now + text.seconds.to_f64(); return } }
+    me.heard += 1
+    me.alarms.push(Alarm { name: name.clone(), at, until: now + text.seconds.to_f64(), number: me.heard })
+    for i in 0..me.people.len() { if me.people[i].pose.at.distance_to(at) < text.reach { me.answer_to(i, name, text, at, false) } }
+}
+
+/// What this person does about it, by the parts in the file. Who comes later does not run into it any more.
+fn Town.answer_to(mut me: Town, i: u64, name: str, text: AlarmText, at: geo.Vec3, late: bool) {
+    if me.people[i].stance != .Walks || me.people[i].answer == .Runs { return }
+    let parts = [(Answer.Runs, if late { 0.0 } else { text.runs }), (Answer.Stops, text.stops), (Answer.Looks, text.looks), (Answer.Films, text.films), (Answer.Calls, text.calls)]
+    let sum = 0.0f32
+    for one in parts { sum += one.1 }
+    let left = me.draw() * sum
+    for one in parts { left -= one.1; if left < 0.0 { me.frighten(i, name, at, one.0); return } }
+}
+
+fn Town.frighten(mut me: Town, i: u64, name: str, at: geo.Vec3, answer: Answer) {
+    let extra = me.draw() * 6.0 + 4.0
+    me.people[i].answer = answer
+    me.people[i].why = name.clone()
+    me.people[i].from_ = at
+    me.people[i].until = me.seconds() + extra.to_f64()
+    if answer == .Runs { me.flee(i) } else { let here = me.folk.at(i.to_u32()); me.folk.lead(i.to_u32(), .Some(here), 1.3) }
+}
+
+/// Runs to the next corner that is farther away from it.
+fn Town.flee(mut me: Town, i: u64) {
+    let (at, from_) = (me.folk.at(i.to_u32()), me.people[i].from_)
+    let best = (at, -std.f32.INFINITY)
+    for corner in me.corners {
+        let far = corner.at.distance_to(at)
+        if far > 45.0 || far < 2.0 { continue }
+        let way = corner.at.sub(at)
+        // Not past the place itself, and rather on this side of the road.
+        let passes = from_.distance_to(at.add(way.scale(geo.clamp(from_.sub(at).dot(way) / way.length_squared(), 0.0, 1.0))))
+        let good = corner.at.distance_to(from_) + (if passes < at.distance_to(from_) - 1.0 { -40.0 } else { 0.0 }) - (if me.is_paved(at, corner.at) { 0.0 } else { 25.0 })
+        if good > best.1 { best = (corner.at, good) }
+    }
+    // Each a little beside the others.
+    let side = geo.vec3((i * 7 % 10).to_f32() * 0.2 - 0.9, 0.0, (i * 3 % 10).to_f32() * 0.2 - 0.9)
+    me.folk.lead(i.to_u32(), .Some(best.0.add(side)), me.laws.text.person.runs * (0.92 + (i % 5).to_f32() * 0.04))
+}
+
+/// People go on when it is over, and those who come near while it goes on stop too.
+fn Town.live_alarms(mut me: Town) {
+    let now = me.seconds()
+    me.alarms.retain({ (one: Alarm) -> bool => one.until > now })
+    for i in 0..me.people.len() {
+        let answer = me.people[i].answer
+        if answer == .Nothing { continue }
+        let far = me.people[i].pose.at.distance_to(me.people[i].from_)
+        let goes_on = me.alarms.any({ (one: Alarm) -> bool => one.name == me.people[i].why && one.at.distance_to(me.people[i].from_) < 12.0 })
+        if answer == .Runs && me.people[i].stance == .Walks && me.folk.does(i.to_u32()).1 && far < 90.0 && (goes_on || now < me.people[i].until) { me.flee(i); continue }
+        if answer == .Runs && far < 60.0 && goes_on || answer != .Runs && goes_on || now < me.people[i].until { continue }
+        me.people[i].answer = .Nothing
+        if me.people[i].stance == .Walks { me.folk.lead(i.to_u32(), .None) }
+    }
+    if me.steps % 30 != 9 { return }
+    for alarm in me.alarms.clone() {
+        let kind = me.laws.text.alarm.names.find_index({ (one: str) -> bool => one == alarm.name }) ?? continue
+        let text = me.laws.text.alarm.all[kind].clone()
+        for i in 0..me.people.len() {
+            let one = me.people[i]
+            if one.answer == .Nothing && one.stance == .Walks && one.pose.at.distance_to(alarm.at) < text.reach * 0.6 && one.speed.dot(alarm.at.sub(one.pose.at)) > 0.0 && one.seen != alarm.number { me.people[i].seen = alarm.number; me.answer_to(i, alarm.name, text, alarm.at, true) }
+        }
+        if text.cars == "" { continue }
+        for i in 0..me.cars.len() {
+            let car = me.cars[i].clone()
+            let way = alarm.at.sub(car.pose.at)
+            if car.form != .Lane || car.heard == alarm.number || way.length() > text.reach || way.dot(car.pose.ahead()) < 4.0 { continue }
+            me.cars[i].heard = alarm.number
+            let chance = me.draw()
+            if text.cars == "turn" && way.length() > 9.0 { me.cars[i].turns = 7.0 } else { me.traffic.hold(car.road.number, 1.0 + chance * 2.5) }
+        }
+    }
+}
+
+/// Cars that want to turn back brake, and turn when there is room.
+fn Town.turn_cars(mut me: Town) {
+    for i in 0..me.cars.len() {
+        if me.cars[i].turns <= 0.0 { continue }
+        me.cars[i].turns -= STEP * BEATS.to_f32()
+        if me.cars[i].form != .Lane { me.cars[i].turns = 0.0; continue }
+        let number = me.cars[i].road.number
+        me.traffic.hold(number, 0.3)
+        if me.traffic.turn_back(me.net, number) { me.cars[i].turns = 0.0; me.traffic.hold(number, 0.0) }
+    }
+}
+
+/// What the cars with weight did in the last step.
+fn Town.hear_cars(mut me: Town) {
+    let all: Vec<(str, geo.Vec3)> = []
+    for shock in me.rides.shocks { if shock.blast { all.push(("blast", shock.at.vec3())) } else if shock.speed > me.laws.text.car.loud { all.push(("crash", shock.at.vec3())) } }
+    if me.steps % 60 == 21 { for car in me.cars { if car.form is .Weight(ride) { let harm = me.rides.all[ride].harm; if harm.fire > 0.0 && !harm.blown { all.push(("fire", car.pose.at)) } } } }
+    for (name, at) in all { me.alarm(name, at) }
+    // A car that a player drove into matters from now on.
+    let mine = [me.rides.all[ride].body for ride in [shock.ride for shock in me.rides.shocks if shock.speed > me.laws.text.car.loud] if ride < me.rides.all.len()]
+    if mine.len() < 2 { return }
+    let player = false
+    let hit: Vec<u32> = []
+    for car in me.cars { if car.form is .Weight(ride) { if mine.contains(me.rides.all[ride].body) { if car.driver is .Player(_) { player = true } else if !car.matters { hit.push(car.id) } } } }
+    if player { for id in hit { me.car_matters(id, "a player drove into it") } }
+}

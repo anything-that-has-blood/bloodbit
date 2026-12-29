@@ -1,0 +1,240 @@
+namespace bustle
+
+const WALKS: str = "[most]\npeople = 120\ncars = 40\nwalkers = 60\n[person]\nnear = 60\n[district.ring]\nreach = 400\ncars = [\"0 40\"]\npeople = [\"0 0\", \"8 100\", \"20 100\", \"23 10\"]\n"
+
+/// Four streets round two blocks, with a light in the middle.
+fn blocks(text: str) -> Town {
+    let town = ring(text, 80.0)
+    let _ = town.net.lay(0, [geo.vec3(0.0, 0.0, -80.0), geo.vec3(0.0, 0.0, 80.0)], { _x, _z => 0.0 })
+    let _ = town.net.lay(0, [geo.vec3(-80.0, 0.0, 0.0), geo.vec3(80.0, 0.0, 0.0)], { _x, _z => 0.0 })
+    if town.net.node_at(geo.Vec3.ZERO) is .Some(node) { let _ = town.net.set_lights(node, true) }
+    town.find_ways()
+    town
+}
+
+fn on_crossing(town: Town, at: geo.Vec3) -> bool {
+    for node in 0..town.net.nodes.len() {
+        if town.net.nodes[node].gone { continue }
+        for one in town.net.crossings(node.to_u32()) {
+            let way = one.to.sub(one.from_)
+            let part = geo.clamp(at.sub(one.from_).dot(way) / way.length_squared(), 0.0, 1.0)
+            if at.distance_to(one.from_.add(way.scale(part))) < 1.8 { return true }
+        }
+    }
+    false
+}
+
+test "people walk on the pavements, wait where cars come, and go over the crossings unhurt" {
+    let town = blocks(WALKS)
+    assert town.laws.faults.is_empty()
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    let (waits, over, wrong) = (0u32, 0u32, 0u32)
+    for step in 0..7200u32 {
+        town.step()
+        if step % 10 != 0 { continue }
+        for who in town.folk.near_ones() {
+            let one = town.people[who.to_u64()]
+            if one.waits { waits += 1 }
+            if town.net.on_road(one.pose.at) { if on_crossing(town, one.pose.at) { over += 1 } else { wrong += 1 } }
+        }
+    }
+    let (far, near, falls, lies, rides) = town.count_people()
+    assert far + near == 100 && near > 5 && far > 5 && falls + lies + rides == 0
+    assert waits > 20 && over > 100 && wrong == 0
+    assert !town.people.any({ (one: Someone) -> bool => one.hurt > 0.0 })
+}
+
+test "who is hit falls, gets up with the same number and goes on, and a hard hit stays" {
+    let town = blocks(WALKS)
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    for _ in 0..120u32 { town.step() }
+    let near = town.folk.near_ones()
+    let (soft, hard) = (near[0], near[1])
+    let home = town.people[soft.to_u64()].home
+    town.fall(soft, geo.vec3(4.0, 0.0, 0.0))
+    town.fall(hard, geo.vec3(14.0, 0.0, 0.0))
+    town.step()
+    assert town.people[soft.to_u64()].stance is .Falls(_) && town.folk.is_held(soft)
+    for _ in 0..1000u32 { town.step() }
+    let one = town.people[soft.to_u64()].clone()
+    assert one.stance == .Walks && one.hurt > 0.0 && one.hurt < 0.5 && one.home == home && !town.folk.is_held(soft)
+    assert town.people[hard.to_u64()].stance == .Lies
+}
+
+test "the hour and the limits say how many are there, and only behind the backs somebody comes or goes" {
+    let town = blocks(WALKS)
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    town.laws.text.most.walkers = 10
+    for _ in 0..600u32 { town.step() }
+    assert town.folk.near_ones().len() <= 13 && town.folk.near < 60.0
+    town.players = [Player { at: geo.vec3(86.0, 0.0, 86.0), looks: geo.vec3(1.0, 0.0, 1.0) }]
+    town.folk.set_pace(0.15)
+    let seen = town.people.map({ (one: Someone) -> bool => one.stance == .Away })
+    for _ in 0..6600u32 {
+        town.step()
+        for i in 0..seen.len() {
+            let away = town.people[i].stance == .Away
+            if away && !seen[i] { assert town.unseen(town.people[i].pose.at) }
+            seen[i] = away
+        }
+    }
+    let (far, near, _, _, _) = town.count_people()
+    assert far + near < 60 && town.gone.any({ (one: Gone) -> bool => one.why.contains("the hour wants fewer") })
+    assert town.why_person(0).contains("ring wanted them at")
+}
+
+/// The first person who walks near the player and is not frightened.
+fn calm_one(town: Town) -> u64 {
+    for who in town.folk.near_ones() { if town.people[who.to_u64()].stance == .Walks && town.people[who.to_u64()].answer == .Nothing { return who.to_u64() } }
+    0
+}
+
+test "a shot makes people run away, stop, look, film and call, and cars turn back; later all is as before" {
+    let town = blocks(WALKS)
+    let at = geo.vec3(0.0, 0.0, 9.0)
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    for _ in 0..600u32 { town.step() }
+    town.laws.text.alarm.all[town.laws.text.alarm.names.find_index({ (one: str) -> bool => one == "shot" }) ?? 0] = AlarmText { reach: 60.0, runs: 3.0, stops: 1.0, looks: 1.0, films: 1.0, calls: 1.0, cars: "turn", seconds: 10.0 }
+    town.alarm("shot", at)
+    let runs = [(i, town.people[i].pose.at.distance_to(at)) for i in 0..town.people.len() if town.people[i].answer == .Runs]
+    let calls = town.people.count({ (one: Someone) -> bool => one.answer == .Calls || one.answer == .Films })
+    assert runs.len() > 4 && calls > 3 && town.alarms.len() == 1
+    let edges = [(car.id, roads.way_of(car.road.edge), car.pose.ahead()) for car in town.cars]
+    for _ in 0..480u32 { town.step() }
+    let farther = 0u64
+    for one in runs { if town.people[one.0].pose.at.distance_to(at) > one.1 + 5.0 { farther += 1 } }
+    assert farther * 10 > runs.len() * 7
+    let turned = 0u64
+    for one in edges { let car = town.cars[town.car(one.0) ?? 0].clone(); if roads.way_of(car.road.edge) == one.1 && car.pose.ahead().dot(one.2) < -0.9 { turned += 1 } }
+    assert turned > 0
+    for _ in 0..1800u32 { town.step() }
+    assert town.alarms.is_empty() && !town.people.any({ (one: Someone) -> bool => one.answer != .Nothing })
+}
+
+const PARKS: str = "[most]\npeople = 60\ncars = 46\n[person]\nnear = 60\n[ways.kind.wide]\nedge = 2.6\n[district.ring]\nreach = 400\ncars = [\"0 20\"]\npeople = [\"0 40\"]\nparked = [\"0 24\"]\n"
+
+fn kerbs() -> Town {
+    let town = ring(PARKS, 80.0)
+    let _ = town.net.lay(1, [geo.vec3(0.0, 0.0, -80.0), geo.vec3(0.0, 0.0, 80.0)], { _x, _z => 0.0 })
+    town.find_ways()
+    town.players = [Player { at: geo.vec3(7.0, 0.0, 6.0) }]
+    town
+}
+
+test "drivers park at the kerb and go on on foot, and owners come back and drive away" {
+    let town = kerbs()
+    assert town.spots.len() > 20
+    town.step()
+    let owner = town.people.find_index({ (one: Someone) -> bool => one.car != NONE }) ?? 0
+    let id = town.people[owner].car
+    assert town.parked(0) > 15 && id != NONE && town.cars[town.car(id) ?? 0].form == .Stands
+    town.people[owner].goes_in = true
+    let (drove, outs, near) = (false, 0u32, town.cars.count({ (car: Auto) -> bool => car.driver == .Nobody }))
+    for _ in 0..9000u32 {
+        town.step()
+        let car = town.cars[town.car(id) ?? 0].clone()
+        if car.driver == .Person(owner.to_u32()) && car.form == .Lane && car.speed > 3.0 { drove = true }
+        outs = std.num.max(outs, town.people.count({ (one: Someone) -> bool => one.car != NONE && one.stance == .Walks }).to_u32())
+    }
+    assert drove && outs > 0 && near > 0
+    assert !town.people.any({ (one: Someone) -> bool => one.hurt > 0.0 })
+}
+
+test "a player takes a car: its driver stands beside it, runs, and comes back for it when the player leaves it" {
+    let town = blocks(WALKS)
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    for _ in 0..300u32 { town.step() }
+    let i = town.cars.find_index({ (car: Auto) -> bool => car.form == .Lane && car.box.is_some() }) ?? 0
+    let id = town.cars[i].id
+    town.players[0].at = town.door(i)
+    assert town.car_near(town.players[0].at) is .Some(near) && near == id
+    assert town.take_car(0, id) && town.cars[i].driver == .Player(0) && town.players[0].drives == id
+    let who = town.owner(id)
+    assert who != NONE && town.people[who.to_u64()].stance == .Walks && town.people[who.to_u64()].answer == .Runs && town.people[who.to_u64()].matters
+    town.players[0].wish = rides.Wish { hand: 1.0 }
+    for _ in 0..300u32 { town.step() }
+    let at = town.leave_car(0) ?? geo.Vec3.ZERO
+    assert town.players[0].drives == NONE && at.distance_to(town.cars[town.car(id) ?? 0].pose.at) < 3.5
+    town.players[0].at = at.add(geo.vec3(12.0, 0.0, 12.0))
+    let back = false
+    for _ in 0..3600u32 { town.step(); if town.cars[town.car(id) ?? 0].driver == .Person(who) { back = true } }
+    assert back
+}
+
+test "who matters is written into records, goes home, and comes back later with the same name and look" {
+    let town = blocks(WALKS)
+    let world = records.World {}
+    town.players = [Player { at: geo.vec3(86.0, 0.0, 86.0), looks: geo.vec3(1.0, 0.0, 1.0) }]
+    for _ in 0..60u32 { town.step() }
+    let i = town.people.find_index({ (one: Someone) -> bool => one.stance == .Walks && one.pose.at.x < 0.0 }) ?? 0
+    town.matters(i.to_u32(), "gave the player a key")
+    town.remember(mut world)
+    let (name, look) = (town.people[i].name.clone(), town.people[i].look)
+    assert name == "townsman#1" && world.word(name, "why") == "gave the player a key" && world.place(name) == "streets"
+    town.send_home(i, "tired")
+    town.remember(mut world)
+    assert world.place(name) == "home" && town.people[i].name == "" && !town.people[i].matters
+    town.folk.skip(13.0)
+    for _ in 0..1800u32 { town.step(); town.remember(mut world) }
+    let again = town.people.find_index({ (one: Someone) -> bool => one.name == name }) ?? 9999
+    assert again != 9999 && town.people[again].look == look && world.place(name) == "streets"
+}
+
+test "a saved town goes on where it was" {
+    let town = blocks(WALKS)
+    town.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }]
+    for _ in 0..300u32 { town.step() }
+    town.fall(town.folk.near_ones()[0], geo.vec3(4.0, 0.0, 0.0))
+    town.step()
+    let text = papers.text_of(town)
+    let paper = papers.read_paper("kept", std.bytes.of_str(text))
+    let again = papers.Kept.read<Town>(mut paper, 0)
+    assert std.text.join(paper.faults, ";") == ""
+    let old = town.clone()
+    papers.stay_within(mut again, mut old)
+    assert again.people.len() == town.people.len() && again.count() == town.count() && again.count_people().2 == 1 && again.laws.districts.len() == 1
+    for _ in 0..600u32 { again.step() }
+    assert again.count_people().2 == 0 && again.cars.len() >= 40
+}
+
+test "the same town with the same steps is the same on each computer, also from a copy" {
+    let one = blocks(WALKS)
+    one.players = [Player { at: geo.vec3(6.0, 0.0, 6.0) }, Player { at: geo.vec3(-60.0, 0.0, 6.0) }]
+    for _ in 0..300u32 { one.step() }
+    let other = one.clone()
+    for step in 0..900u32 {
+        if step == 60 { one.alarm("shot", geo.vec3(0.0, 0.0, 9.0)); other.alarm("shot", geo.vec3(0.0, 0.0, 9.0)) }
+        one.step()
+        other.step()
+    }
+    assert one.told() == other.told() && one.told().len() > 1000
+}
+
+test "cars that drive and cars at the kerb share one limit" {
+    let town = kerbs()
+    town.laws.text.most.cars = 22
+    let (most, parked) = (0u64, 0u32)
+    for _ in 0..1800u32 { town.step(); most = std.num.max(most, town.cars.len()); parked = std.num.max(parked, town.parked(0)) }
+    assert most <= 22 && most > 18 && parked > 5 && parked < 18
+}
+
+test "only so many are kept in the streets for the player, and the first gives way" {
+    let town = blocks(WALKS)
+    town.laws.text.most.known = 3
+    for _ in 0..60u32 { town.step() }
+    for who in 0..5u32 { town.matters(who, "spoke with the player") }
+    assert [one.matters for one in town.people[0..5]] == [false, false, true, true, true]
+}
+
+test "the first cars do not come where one stands already" {
+    for k in 0..16u32 {
+        let along = 12.0 + k.to_f32() * 4.0
+        let town = blocks(WALKS)
+        let mine = town.park(0, 0xd8a020, geo.vec3(1.7, 0.0, along), geo.Vec3.FORWARD)
+        town.players = [Player { at: geo.vec3(1.7, 0.0, along) }]
+        assert town.take_car(0, mine)
+        for _ in 0..20u32 { town.step() }
+        let i = town.car(mine) ?? 0
+        assert town.cars[i].form is .Weight(ride) && town.rides.all[ride].harm.dents.is_empty() && town.cars[i].pose.at.distance_to(geo.vec3(1.7, 0.0, along)) < 0.3
+    }
+}

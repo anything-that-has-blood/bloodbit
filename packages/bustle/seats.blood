@@ -1,0 +1,245 @@
+/// In and out of cars: drivers park and go away on foot, owners come back, and a player can take a car.
+namespace bustle
+
+/// A place beside a road where a car can stand, and how a car stands there.
+@derive(Copy, std.Show, papers.Kept) pub struct Spot { pub at: geo.Vec3, pub ahead: geo.Vec3, pub way: u32 = NONE, pub along: f32 = 0.0 }
+
+/// Metres that a parked car needs, and the metres before a junction that stay free.
+const LONG_SPOT: f32 = 6.6
+const CORNER: f32 = 7.0
+
+/// Roads with an edge of at least 2 metres have places to park along the kerb.
+fn Town.find_spots(mut me: Town) {
+    me.spots.retain({ (one: Spot) -> bool => one.way == NONE })
+    for way in me.net.all() {
+        let kind = me.net.kind(way)
+        if kind.net != "road" || kind.edge < 2.0 { continue }
+        let one = me.net.ways[way.to_u64()]
+        let from_ = if me.net.crossings(one.span.from_).is_empty() { 0.0 } else { me.net.cut(one.span.from_) + CORNER }
+        let to = one.length - (if me.net.crossings(one.span.to).is_empty() { 0.0 } else { me.net.cut(one.span.to) + CORNER })
+        let along = from_ + LONG_SPOT * 0.5
+        while along + LONG_SPOT * 0.5 <= to {
+            let (at, line) = one.at(along)
+            let right = geo.vec3(-line.z, 0.0, line.x).normalized().scale(kind.half() - 1.05)
+            me.spots.push(Spot { at: at.add(right), ahead: line, way, along })
+            if !kind.one_way { me.spots.push(Spot { at: at.sub(right), ahead: line.neg(), way, along }) }
+            along += LONG_SPOT
+        }
+    }
+}
+
+/// One more place to park, for example in a yard.
+pub fn Town.add_spot(mut me: Town, at: geo.Vec3, ahead: geo.Vec3) { me.spots.push(Spot { at, ahead: ahead.normalized() }) }
+
+/// Whether no car stands there or is on the way to it.
+fn Town.is_free_spot(me: Town, spot: u32) -> bool {
+    let at = me.spots[spot.to_u64()].at
+    for car in me.cars { if car.spot == spot || car.form != .Lane && car.pose.at.distance_to(at) < 5.0 { return false } }
+    true
+}
+
+/// Cars that stand from the beginning, and later only where nobody sees how they come and go.
+fn Town.fill_spots(mut me: Town, first: bool) {
+    let sum = me.all_cars()
+    for d in 0..me.laws.districts.len() {
+        let wants = me.wanted(me.laws.districts[d].parked, sum, me.laws.text.most.cars)
+        let count = me.laws.districts[d].spots.len()
+        if count == 0 { continue }
+        let has = me.parked(d.to_u32())
+        for _ in has..std.num.min(std.num.max(wants, has), if first { wants } else { has + 1 }) {
+            let spot = me.laws.districts[d].spots[me.pick(count)]
+            let one = me.spots[spot.to_u64()]
+            if !me.has_room() || !me.is_free_spot(spot) || !first && !me.unseen(one.at) { continue }
+            let (kind, colours) = (me.some_kind(), me.laws.text.car.colours.len())
+            let id = me.park(kind, me.laws.text.car.colours[me.pick(colours)], one.at, one.ahead, d.to_u32())
+            let own = me.pick(std.num.max(me.people.len(), 1))
+            // Some belong to somebody who walks here, and will drive away with them.
+            if own < me.people.len() && me.people[own].is_stranger() && me.people[own].stance == .Walks { me.people[own].car = id }
+        }
+        if has <= wants + 1 || me.steps % 60 != 3 { continue }
+        for i in 0..me.cars.len() {
+            let car = me.cars[i]
+            if car.home != d.to_u32() || car.driver != .Nobody || car.form != .Stands || car.matters || me.owner(car.id) != NONE || !me.unseen(car.pose.at) { continue }
+            me.drop(i, "the hour wants fewer parked in ${me.laws.districts[d].name}")
+            break
+        }
+    }
+}
+
+fn Town.parked(me: Town, d: u32) -> u32 { me.cars.count({ (car: Auto) -> bool => car.home == d && car.driver == .Nobody && car.form == .Stands }).to_u32() }
+
+/// Whose car it is: the number of a person, or `NONE`.
+pub fn Town.owner(me: Town, id: u32) -> u32 { for i in 0..me.people.len() { if me.people[i].car == id { return i.to_u32() } }; NONE }
+
+/// Where somebody stands who gets in or out: beside the door, on the side of the pavement or the free one, or behind the car.
+pub fn Town.door(me: Town, i: u64) -> geo.Vec3 {
+    let pose = me.cars[i].pose
+    let size = me.size(me.cars[i].kind)
+    let flat = geo.vec3(pose.ahead().x, 0.0, pose.ahead().z).normalized()
+    let right = geo.vec3(-flat.z, 0.0, flat.x)
+    let (left, other) = (right.scale(-size.x * 0.5 - 0.5).add(flat.scale(0.2)), right.scale(size.x * 0.5 + 0.5).add(flat.scale(0.2)))
+    // At a kerb the side of the pavement is the safe one.
+    let safe = me.net.on_road(pose.at.add(left)) && !me.net.on_road(pose.at.add(other))
+    let sides = [if safe { other } else { left }, if safe { left } else { other }, flat.scale(-size.z * 0.5 - 0.6)]
+    for side in sides {
+        let at = pose.at.add(side)
+        let free = true
+        me.space.touches(.Capsule { radius: 0.25, height: 1.2 }, at.add(geo.vec3(0.0, 1.1, 0.0)).place(), { _touch => free = false }, layers: 1 | CARS_LAYER)
+        if free { return at }
+    }
+    pose.at.add(sides[2])
+}
+
+/// The one at the wheel stands beside the car now, and it is still theirs. Gives the number of the person.
+pub fn Town.get_out(mut me: Town, i: u64) -> u32 {
+    let car = me.cars[i].clone()
+    let at = me.door(i)
+    let who = match car.driver {
+        .Person(who) => { me.back_to_feet(who.to_u64(), at); who }
+        .Stranger => { let corner = me.corner_near(at); if corner == NONE { return NONE }; let way = me.stroll(corner); me.stranger(if car.home == NONE { 0 } else { car.home }, at, way) }
+        _ => return NONE
+    }
+    me.cars[i].driver = .Nobody
+    me.people[who.to_u64()].car = car.id
+    who
+}
+
+/// Somebody sits at the wheel now, and will drive where the town sends them.
+pub fn Town.get_in(mut me: Town, who: u32, id: u32) -> bool {
+    let k = me.car(id) ?? return false
+    let i = who.to_u64()
+    if me.cars[k].driver != .Nobody || me.people[i].stance != .Walks { return false }
+    me.folk.hold(who, me.cars[k].pose.at)
+    me.people[i].stance = .Rides(id)
+    me.people[i].answer = .Nothing
+    me.people[i].goes_in = false
+    me.people[i].age = 0.0
+    me.cars[k].driver = .Person(who)
+    if me.cars[k].form == .Stands && me.drives(k) && !me.unseen(me.cars[k].pose.at) { let _ = me.weigh(k) }
+    me.cars[k].calm = me.laws.text.car.shock
+    true
+}
+
+/// This car is theirs now, and they walk to it, get in and drive away.
+pub fn Town.fetch(mut me: Town, who: u32, id: u32) { me.people[who.to_u64()].car = id; me.people[who.to_u64()].goes_in = true }
+
+/// Sends owners to their cars, and lets them in when they are there.
+fn Town.errands(mut me: Town) {
+    if me.steps % 60 == 15 && !me.cars.is_empty() && me.draw() < 0.2 {
+        // One of those who left a car long enough ago.
+        let i = me.pick(me.people.len())
+        for k in 0..std.num.min(me.people.len(), 40) {
+            let one = (i + k) % me.people.len()
+            if me.people[one].car == NONE || me.people[one].stance != .Walks || me.people[one].goes_in || me.people[one].age < 40.0 { continue }
+            if me.may_leave(one) { me.people[one].goes_in = true }
+            break
+        }
+    }
+    for i in 0..me.people.len() {
+        if !me.people[i].goes_in || me.people[i].answer != .Nothing || me.people[i].stance != .Walks { continue }
+        let who = i.to_u32()
+        if !me.may_leave(i) { me.people[i].goes_in = false; me.folk.lead(who, .None); continue }
+        let k = me.car(me.people[i].car) ?? continue
+        let door = me.door(k)
+        if me.people[i].pose.at.distance_to(door) < 0.7 { let id = me.people[i].car; me.folk.lead(who, .None); let _ = me.get_in(who, id); continue }
+        if me.people[i].leads.distance_to(door) > 0.5 || !me.folk.is_led(who) { me.people[i].leads = door; me.people[i].route = me.route(me.people[i].pose.at, door) } else if !me.folk.does(who).1 { continue }
+        if !me.people[i].route.is_empty() { let next = me.people[i].route.remove(0) ?? door; me.folk.lead(who, .Some(next), 1.5) }
+    }
+}
+
+/// Whether the car of somebody waits for them: nobody sits in it, it drives, and it is not too far.
+fn Town.may_leave(me: Town, i: u64) -> bool {
+    let k = me.car(me.people[i].car) ?? return false
+    let car = me.cars[k]
+    car.driver == .Nobody && car.speed < STILL && me.runs(k) && car.pose.at.distance_to(me.people[i].pose.at) < 160.0 && !(car.form == .Lane)
+}
+
+/// A car that came to its goal looks for a place to park on its side, a little farther on.
+fn Town.finds_spot(mut me: Town, i: u64, at: geo.Vec3, ahead: geo.Vec3) -> bool {
+    let home = me.cars[i].home
+    if home == NONE || me.parked(home) > me.wanted(me.laws.districts[home.to_u64()].parked, me.all_cars(), me.laws.text.most.cars) { return false }
+    let best = (NONE, 26.0f32)
+    for spot in 0..me.spots.len() {
+        let one = me.spots[spot]
+        let far = one.at.sub(at).dot(ahead)
+        if far < 9.0 || far >= best.1 || one.ahead.dot(ahead) < 0.9 || std.f32.abs(one.at.sub(at).cross(ahead).y) > 6.0 || !me.is_free_spot(spot.to_u32()) { continue }
+        best = (spot.to_u32(), far)
+    }
+    if best.0 == NONE { return false }
+    me.cars[i].spot = best.0
+    let _ = me.weigh(i)
+    me.cars[i].calm = me.laws.text.car.shock
+    true
+}
+
+/// Drives into the place at the kerb. True when the car stands there.
+fn Town.parks(mut me: Town, i: u64, ride: u64) -> bool {
+    let spot = me.spots[me.cars[i].spot.to_u64()]
+    let (pose, speed) = (me.cars[i].pose, me.rides.all[ride].speed)
+    let left = spot.at.sub(pose.at).dot(spot.ahead)
+    let stands = rides.Wish { brake: 1.0 }
+    if me.unseen(pose.at) || left < 0.4 && std.f32.abs(speed) < 0.4 || me.cars[i].tries > 25.0 {
+        let clean = me.unseen(pose.at)
+        me.lighten(i, .Stands)
+        if clean { me.cars[i].pose = pose_of(spot.at, spot.ahead) }
+        me.cars[i].spot = NONE
+        let _ = me.get_out(i)
+        return true
+    }
+    me.cars[i].tries += STEP
+    if left < 0.4 + speed * speed * 0.12 || me.blocked(me.rides.all[ride].body, pose, me.size(me.cars[i].kind), 1.0) { me.rides.all[ride].wish = stands; return false }
+    // Comes to the kerb early, and is straight at the end.
+    let goal = spot.at.add(spot.ahead.scale(std.f32.min(4.5 - left * 0.55, 3.5)))
+    let local = pose.turn.inverse().apply(goal.sub(pose.at))
+    let turn = geo.clamp(local.x / std.f32.max(-local.z, 1.0) * 1.8, -1.0, 1.0)
+    me.rides.all[ride].wish = rides.Wish { gas: if speed < 3.0 { 0.4 } else { 0.0 }, steer: turn }
+    false
+}
+
+/// The nearest car whose door a player on foot can open from here.
+pub fn Town.car_near(me: Town, at: geo.Vec3, reach: f32 = 2.6) -> Option<u32> {
+    let best = (NONE, reach)
+    for car in me.cars {
+        if car.pose.at.distance_to(at) > reach + 4.0 || car.driver is .Player(_) { continue }
+        let (size, local) = (me.size(car.kind), car.pose.turn.inverse().apply(at.sub(car.pose.at)))
+        let far = geo.vec2(std.f32.max(std.f32.abs(local.x) - size.x * 0.5, 0.0), std.f32.max(std.f32.abs(local.z) - size.z * 0.5, 0.0)).length()
+        if far < best.1 { best = (car.id, far) }
+    }
+    if best.0 == NONE { .None } else { .Some(best.0) }
+}
+
+/// A player gets in: the car has weight now. Who sat in it stands beside it, knows who has the car, and runs. With `car.crime` in the file all who see it know of it too.
+pub fn Town.take_car(mut me: Town, player: u64, id: u32) -> bool {
+    let i = me.car(id) ?? return false
+    if player >= me.players.len() || me.cars[i].driver is .Player(_) { return false }
+    let _ = me.weigh(i)
+    let owner = me.owner(id)
+    let was = if me.cars[i].driver == .Nobody { NONE } else { me.get_out(i) }
+    let at = me.cars[i].pose.at
+    me.cars[i].driver = .Player(player.to_u32())
+    me.players[player].drives = id
+    me.players[player].at = at
+    if was != NONE || owner != NONE {
+        let who = if was == NONE { owner } else { was }
+        me.matters(who, "a player took their car")
+        me.cars[i].taken = true
+        if me.laws.text.car.crime != "" { let what = "car $id"; let crime = me.laws.text.car.crime.clone(); me.folk.own(what, me.folk.name(who)); let space = me.space; let _ = me.folk.happens(crime, folk.PLAYER, at, what, { a, b => space.ray(a.add(geo.vec3(0.0, 1.5, 0.0)).place(), b.sub(a), layers: 1).is_none() }) }
+        if was != NONE { me.frighten(was.to_u64(), "theft", at, .Runs) }
+        me.alarm("theft", at)
+    }
+    true
+}
+
+/// A player gets out, and gets the place beside the door. The car stays where it is. When it was taken and still drives, its owner comes back for it.
+pub fn Town.leave_car(mut me: Town, player: u64) -> Option<geo.Vec3> {
+    if player >= me.players.len() { return .None }
+    let i = me.car(me.players[player].drives) ?? { me.players[player].drives = NONE; return .None }
+    let at = me.door(i)
+    me.cars[i].driver = .Nobody
+    me.cars[i].calm = 0.0
+    if me.cars[i].form is .Weight(ride) { me.rides.all[ride].wish = rides.Wish { hand: 1.0 } }
+    if me.cars[i].taken { me.cars[i].taken = false; let owner = me.owner(me.cars[i].id); if owner != NONE { me.people[owner.to_u64()].goes_in = true } }
+    me.players[player].drives = NONE
+    me.players[player].at = at
+    .Some(at)
+}

@@ -15,6 +15,7 @@ let looks = bloodbit.Looks {
         ["", "", "Cape"]                                                    // two of three have no cape
     ]
     colours: [("Body Arm", [0xffffff, 0xffc9a0, 0xa8d0ff])]                 // one of these colours over coat and sleeves
+    without: "Helmet Cape"                                                  // shapes that nobody has
     tall: 0.06                                                              // up to six in a hundred larger or smaller
 }
 ```

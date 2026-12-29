@@ -1,0 +1,128 @@
+/// The pavements: corners beside the roads, and how one gets from each to the next, also over the crossings.
+namespace bustle
+
+/// A place on a pavement, and the corners that one can walk to from there in a straight line.
+@derive(papers.Kept) pub struct Corner { pub at: geo.Vec3, pub goes: Vec<u32> = [] }
+
+/// Metres from the edge of the road to the line on which people walk.
+const PAVED: f32 = 0.6
+
+fn Town.corner(mut me: Town, at: geo.Vec3, near: [u32]) -> u32 {
+    for one in near { if me.corners[one.to_u64()].at.distance_to(at) < 1.0 { return one } }
+    me.corners.push(Corner { at })
+    me.corners.len().to_u32() - 1
+}
+
+fn Town.tie(mut me: Town, a: u32, b: u32) {
+    if a == b || me.corners[a.to_u64()].goes.contains(b) { return }
+    me.corners[a.to_u64()].goes.push(b)
+    me.corners[b.to_u64()].goes.push(a)
+}
+
+/// Whether nobody must step on a road between two places.
+fn Town.is_paved(me: Town, a: geo.Vec3, b: geo.Vec3) -> bool {
+    let parts = (a.distance_to(b) / 1.5).to_u32() + 1
+    for i in 0..=parts { if me.net.on_road(a.lerp(b, i.to_f32() / parts.to_f32())) { return false } }
+    true
+}
+
+/// Finds the corners beside all roads. Two of the same road at a junction are the ends of its crossing.
+fn Town.find_corners(mut me: Town) {
+    me.corners = []
+    let at_node: Vec<Vec<(u32, u32)>> = Vec.filled(me.net.nodes.len(), [])
+    for way in me.net.all() {
+        if me.net.kind(way).net != "road" { continue }
+        let one = me.net.ways[way.to_u64()].clone()
+        let half = me.net.kind(way).half() + PAVED
+        let (left, right): (Vec<u32>, Vec<u32>) = ([], [])
+        for (end, node) in [(0.0f32, one.span.from_), (one.length, one.span.to)] {
+            let (at, line) = one.at(end)
+            let side = geo.vec3(line.z, 0.0, -line.x).normalized().scale(half)
+            let (a, b, crosses) = (at.sub(side), at.add(side), false)
+            for crossing in me.net.crossings(node) { if crossing.way == way { a = crossing.from_; b = crossing.to; crosses = true } }
+            let known = [corner.1 for corner in at_node[node.to_u64()]]
+            let (first, second) = (me.corner(a, known), me.corner(b, known))
+            at_node[node.to_u64()].push((way, first))
+            at_node[node.to_u64()].push((way, second))
+            if crosses { me.tie(first, second) }
+            left.push(first)
+            right.push(second)
+        }
+        // A road that bends needs more corners between its ends.
+        let pieces = if one.bend < 600.0 { (one.length / 9.0).to_u32() + 1 } else { 1 }
+        for (ends, sign) in [(left, -1.0f32), (right, 1.0)] {
+            let last = ends[0]
+            for i in 1..pieces {
+                let (at, line) = one.at(one.length * i.to_f32() / pieces.to_f32())
+                let next = me.corner(at.add(geo.vec3(line.z, 0.0, -line.x).normalized().scale(half * sign)), [])
+                me.tie(last, next)
+                last = next
+            }
+            me.tie(last, ends[1])
+        }
+    }
+    for all in at_node {
+        for i in 0..all.len() { for k in i + 1..all.len() {
+            let (a, b) = (all[i], all[k])
+            if a.0 == b.0 || a.1 == b.1 { continue }
+            let (from_, to) = (me.corners[a.1.to_u64()].at, me.corners[b.1.to_u64()].at)
+            if from_.distance_to(to) < 40.0 && me.is_paved(from_, to) { me.tie(a.1, b.1) }
+        } }
+    }
+}
+
+/// The nearest corner.
+fn Town.corner_near(me: Town, at: geo.Vec3) -> u32 {
+    let best = (NONE, std.f32.INFINITY)
+    for i in 0..me.corners.len() { let far = me.corners[i].at.distance_to(at); if far < best.1 { best = (i.to_u32(), far) } }
+    best.0
+}
+
+/// A walk of some corners by chance, and the same way back, so that it can begin again and again.
+fn Town.stroll(mut me: Town, first: u32) -> Vec<geo.Vec3> {
+    let (last, now, side) = (NONE, first, geo.vec3(me.draw() - 0.5, 0.0, me.draw() - 0.5).scale(0.7))
+    let way: Vec<geo.Vec3> = []
+    for _ in 0..8u32 {
+        way.push(me.corners[now.to_u64()].at.add(side))
+        let goes = [to for to in me.corners[now.to_u64()].goes if to != last]
+        if goes.is_empty() { break }
+        let next = goes[me.pick(goes.len())]
+        last = now
+        now = next
+    }
+    let all = way.clone()
+    for i in 2..way.len() { all.push(way[way.len() - i]) }
+    all
+}
+
+/// The way over the pavements and crossings from one place to another. Without one it is the straight line.
+pub fn Town.route(me: Town, from_: geo.Vec3, to: geo.Vec3) -> Vec<geo.Vec3> {
+    if from_.distance_to(to) < 40.0 && me.is_paved(from_, to) { return [to] }
+    let (first, last) = (me.corner_near(from_), me.corner_near(to))
+    if first == NONE { return [to] }
+    let far: Vec<f32> = Vec.filled(me.corners.len(), std.f32.INFINITY)
+    let next: Vec<u32> = Vec.filled(me.corners.len(), NONE)
+    let open: Vec<u32> = [last]
+    far[last.to_u64()] = 0.0
+    // From the goal back, so that `next` leads to it.
+    while !open.is_empty() {
+        let best = 0u64
+        for k in 1..open.len() { if far[open[k].to_u64()] < far[open[best].to_u64()] { best = k } }
+        let now = open.remove(best) ?? break
+        if now == first { break }
+        for other in me.corners[now.to_u64()].goes {
+            let way = far[now.to_u64()] + me.corners[now.to_u64()].at.distance_to(me.corners[other.to_u64()].at)
+            if way >= far[other.to_u64()] { continue }
+            if far[other.to_u64()] == std.f32.INFINITY { open.push(other) }
+            far[other.to_u64()] = way
+            next[other.to_u64()] = now
+        }
+    }
+    let all: Vec<geo.Vec3> = []
+    let now = first
+    while now != NONE { all.push(me.corners[now.to_u64()].at); if now == last { break }; now = next[now.to_u64()] }
+    // Not back to a corner that lies behind.
+    if all.len() > 1 && me.is_paved(from_, all[1]) { let _ = all.remove(0) ?? to }
+    all.push(to)
+    all
+}
