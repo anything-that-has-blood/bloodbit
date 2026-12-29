@@ -1,0 +1,223 @@
+/// The bones of all figures in one picture, from which the card takes them. Only what changed goes there.
+namespace bloodbit
+
+/// The picture has so many bones a row, each with so many bytes.
+const BONES_ACROSS: u64 = 256
+const BONE_BYTES: u64 = 48
+/// Rows with so few others between them go to the card together.
+const ROWS_BETWEEN: u64 = 4
+
+/// The place of a figure in the picture: its bones, and behind them one more for each mesh with shapes. It keeps the place as long as it is seen, so the pose before is always below the pose of now.
+struct BoneSeat {
+    figure: Option<(Node, Model)> = Option.None
+    first: u32 = 0
+    long: u64 = 0
+    /// For each skeleton its first bone.
+    firsts: Vec<u32> = []
+    /// For each mesh with shapes its place, from 1, or 0 when none of them has a say.
+    masks: Vec<u32> = []
+    /// Another place than on the last picture.
+    new: bool = false
+    /// The copies of the figure need other numbers.
+    other: bool = false
+}
+
+struct BonePicture {
+    picture: Option<u32> = Option.None
+    /// So many rows has a pose. `bytes` has them all, and below them those of the picture before.
+    rows: u64 = 0
+    bytes: Vec<u8> = []
+    /// For each figure of the scene its place.
+    seats: Vec<BoneSeat> = []
+    /// The next bone that nobody ever had, and the places that are free again, by their length.
+    next: u64 = 0
+    free: Vec<(u64, Vec<u32>)> = []
+    /// The places with a new pose in this picture. In the next one the pose before becomes the same.
+    went: Vec<(u32, u64)> = []
+    /// The rows of `bytes` that the card does not have yet.
+    stale: Vec<bool> = []
+}
+
+/// The rows of a figure, and which of its meshes have shapes with a say.
+struct Bent { bytes: Vec<u8>, active: Vec<bool> }
+
+fn BonePicture.take(mut me: BonePicture, long: u64) -> u32 {
+    for i in 0..me.free.len() { if me.free[i].0 == long && me.free[i].1.len() > 0 { return me.free[i].1.pop() ?? 0 } }
+    let first = me.next
+    me.next += long
+    first.to_u32()
+}
+
+/// The figure is not seen any more.
+fn BonePicture.leave(mut me: BonePicture, puppet: u64) {
+    let seat = std.mem.replace(mut me.seats[puppet], BoneSeat {})
+    if seat.figure is .None || seat.long == 0 { return }
+    for i in 0..me.free.len() { if me.free[i].0 == seat.long { me.free[i].1.push(seat.first); return } }
+    me.free.push((seat.long, [seat.first]))
+}
+
+/// The scene is another one. The card keeps the picture.
+fn BonePicture.clear(mut me: BonePicture) { me.seats = []; me.free = []; me.next = 0; me.went = [] }
+
+fn BonePicture.half(me: BonePicture) -> u64 { me.rows * BONES_ACROSS * BONE_BYTES }
+
+fn BonePicture.mark(mut me: BonePicture, first: u64, long: u64, below: u64) { for row in first / BONES_ACROSS..(first + long + BONES_ACROSS - 1) / BONES_ACROSS { me.stale[below + row] = true } }
+
+/// What was the pose of now becomes the pose before.
+fn BonePicture.settle(mut me: BonePicture, first: u64, long: u64) {
+    let half = me.half()
+    me.bytes.copy_within(half + first * BONE_BYTES, first * BONE_BYTES, long * BONE_BYTES)
+    me.mark(first, long, me.rows)
+}
+
+fn BonePicture.put(mut me: BonePicture, puppet: u64, bytes: [u8]) {
+    let (first, long) = (me.seats[puppet].first.to_u64(), me.seats[puppet].long)
+    if !me.seats[puppet].new { me.settle(first, long); me.went.push((me.seats[puppet].first, long)) }
+    me.bytes.copy_from_slice(first * BONE_BYTES, bytes, 0, long * BONE_BYTES)
+    me.mark(first, long, 0)
+    if me.seats[puppet].new { me.settle(first, long) }
+}
+
+/// Makes room for all bones that have a place. True when the card needs a new picture.
+fn BonePicture.grow(mut me: BonePicture) -> bool {
+    let rows = std.num.max((me.next + BONES_ACROSS - 1) / BONES_ACROSS, 1)
+    if rows <= me.rows { return false }
+    let whole: u64 = 4
+    while whole < rows { whole *= 2 }
+    let old = me.half()
+    let bytes = Vec.zeroed_u8(whole * 2 * BONES_ACROSS * BONE_BYTES)
+    if old > 0 {
+        bytes.copy_from_slice(0, me.bytes, 0, old)
+        bytes.copy_from_slice(whole * BONES_ACROSS * BONE_BYTES, me.bytes, old, old)
+    }
+    me.bytes = move bytes
+    me.rows = whole
+    me.stale = Vec.filled(whole * 2, false)
+    true
+}
+
+/// Brings the rows that changed to the stage.
+fn BonePicture.send(mut me: BonePicture, picture: u32, mut to: stage.Stage) {
+    let across = BONES_ACROSS * BONE_BYTES
+    let parts: Vec<(u64, u64)> = []
+    let sum: u64 = 0
+    for row in 0..me.stale.len() {
+        if !me.stale[row] { continue }
+        me.stale[row] = false
+        let last = parts.len()
+        if last > 0 { if row - parts[last - 1].1 <= ROWS_BETWEEN { sum += row + 1 - parts[last - 1].1; parts[last - 1].1 = row + 1; continue } }
+        parts.push((row, row + 1))
+        sum += 1
+    }
+    if sum * 4 > me.stale.len() * 3 { to.repaint(picture, 0, me.bytes.clone()); return }
+    for (from_, end) in parts {
+        to.repaint_part(picture, stage.Piece { x: 0, y: from_.to_u32(), width: (BONES_ACROSS * 3).to_u32(), height: (end - from_).to_u32(), bytes: me.bytes.view_range(from_ * across, end * across).to_vec() })
+    }
+}
+
+/// A figure with bones that somebody can see.
+fn Scene.boned(me: Scene, puppet: u64) -> bool { me.puppet_of(me.puppets[puppet].node) is .Some(_) && me.kits[me.puppets[puppet].model.index.to_u64()].model.skeletons.len() > 0 && me.shown(me.puppets[puppet].node) }
+
+/// Gives each figure that comes a place, takes that of each one that goes, and says whose bones must be counted.
+fn Scene.seat_bones(mut me: Scene, mut to: BonePicture) -> Vec<u64> {
+    for (first, long) in std.mem.take(mut to.went) { to.settle(first.to_u64(), long) }
+    while to.seats.len() < me.puppets.len() { to.seats.push(BoneSeat {}) }
+    let bent: Vec<u64> = []
+    for i in 0..me.puppets.len() {
+        to.seats[i].new = false
+        to.seats[i].other = false
+        let seen = me.boned(i)
+        let model = me.puppets[i].model
+        if to.seats[i].figure is .Some(old) { if !seen || old != (me.puppets[i].node, model) { to.leave(i) } }
+        if !seen { continue }
+        if to.seats[i].figure is .None {
+            let kit = me.kits[model.index.to_u64()]
+            let bones: u64 = 0
+            for skeleton in kit.model.skeletons { bones += skeleton.bones.len() }
+            let long = bones + kit.features.masks.len()
+            let first = to.take(long)
+            let seat = BoneSeat { figure: .Some((me.puppets[i].node, model)), first, long, masks: Vec.filled(kit.features.masks.len(), 0), new: true, other: true }
+            for skeleton in kit.model.skeletons { seat.firsts.push(first); first += skeleton.bones.len().to_u32() }
+            to.seats[i] = move seat
+        }
+        if to.seats[i].new || me.puppets[i].bent { bent.push(i) }
+        me.puppets[i].bent = false
+    }
+    bent
+}
+
+/// Three rows of four numbers for each bone, and for each mesh with shapes six pairs: where the moves of a shape begin, and how much it counts.
+fn Scene.bend_figure(me: Scene, puppet: u64) -> Bent {
+    let kit = me.kits[me.puppets[puppet].model.index.to_u64()]
+    let places = me.limb_places(puppet)
+    let count = kit.features.masks.len()
+    for skeleton in kit.model.skeletons { count += skeleton.bones.len() }
+    let bytes = Vec.zeroed_u8(count * BONE_BYTES)
+    let active: Vec<bool> = []
+    let at: u64 = 0
+    for skeleton in kit.model.skeletons {
+        for k in 0..skeleton.bones.len() {
+            let way = places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k])
+            put_row(mut bytes, at, way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x)
+            put_row(mut bytes, at + 16, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y)
+            put_row(mut bytes, at + 32, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z)
+            at += BONE_BYTES
+        }
+    }
+    for mask in kit.features.masks {
+        let pairs = me.puppets[puppet].mimic.active(mask)
+        active.push(pairs.len() > 0)
+        for i in 0..std.num.min(pairs.len(), MOST_ACTIVE) { bytes.put_u32_le(at + i * 8, pairs[i].0.to_bits()); bytes.put_u32_le(at + i * 8 + 4, pairs[i].1.to_bits()) }
+        at += BONE_BYTES
+    }
+    Bent { bytes: move bytes, active: move active }
+}
+
+fn put_row(mut bytes: Vec<u8>, at: u64, x: f32, y: f32, z: f32, w: f32) { std.simd.f32x4.from_array([x, y, z, w]).store(mut bytes, at) }
+
+/// The bones of all figures that moved.
+fn Scene.bend_figures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    let figures = me.seat_bones(mut shown.bones)
+    let rows = [me.bend_figure(i) for i in figures]
+    me.give_bones(figures, rows, mut shown, mut to)
+}
+
+/// The same on all threads.
+fn Scene.bend_figures_wide(mut me: Scene, mut shown: Shown, mut to: stage.Stage) needs { std.tasks.Tasks } {
+    let figures = me.seat_bones(mut shown.bones)
+    let rows = if figures.len() < FEW_FIGURES { [me.bend_figure(i) for i in figures] } else { std.tasks.par_map_dynamic(figures, FIGURES_TOGETHER) { i => me.bend_figure(i) } }
+    me.give_bones(figures, rows, mut shown, mut to)
+}
+
+fn Scene.give_bones(me: Scene, figures: Vec<u64>, rows: Vec<Bent>, mut shown: Shown, mut to: stage.Stage) {
+    if shown.bones.next == 0 { return }
+    let grown = shown.bones.grow()
+    for k in 0..figures.len() {
+        let i = figures[k]
+        shown.bones.put(i, rows[k].bytes)
+        for mask in 0..rows[k].active.len() {
+            let place = if rows[k].active[mask] { shown.bones.seats[i].first + (shown.bones.seats[i].long - rows[k].active.len() + mask + 1).to_u32() } else { 0 }
+            if shown.bones.seats[i].masks[mask] != place { shown.bones.seats[i].masks[mask] = place; shown.bones.seats[i].other = true }
+        }
+    }
+    if shown.bones.picture is .Some(old) {
+        if !grown { shown.bones.send(old, mut to); return }
+        to.drop_picture(old)
+    }
+    let made = to.picture(stage.Picture { width: (BONES_ACROSS * 3).to_u32(), height: (shown.bones.rows * 2).to_u32(), pixels: .Rgba32, layers: [shown.bones.bytes.clone()] })
+    shown.bones.picture = .Some(made)
+    shown.bones.stale = Vec.filled(shown.bones.rows * 2, false)
+    for rim in shown.rims { if rim.bones { to.set_picture(rim.made, "bones", .Some(made)) } }
+    for i in 0..std.num.min(me.skins.len(), shown.materials.len()) { if me.skins[i].bones && shown.materials[i].age % 2 == 0 { to.set_picture(shown.materials[i].made, "bones", .Some(made)) } }
+}
+
+/// Where the bones of a node begin in the picture of all bones, and its shapes, or the numbers that the game gave it.
+fn Scene.first_bone(me: Scene, one: Entry, shown: Shown) -> geo.Vec4 {
+    let strings = one.strings ?? return one.given
+    let at = strings.puppet.to_u64()
+    if at >= shown.bones.seats.len() { return one.given }
+    let seat = shown.bones.seats[at]
+    if strings.skeleton.to_u64() >= seat.firsts.len() { return one.given }
+    let shapes = if strings.mask is .Some(mask) { if mask.to_u64() < seat.masks.len() { seat.masks[mask.to_u64()] } else { 0 } } else { 0 }
+    geo.vec4(seat.firsts[strings.skeleton.to_u64()].to_f32(), shapes.to_f32(), 0.0, 0.0)
+}

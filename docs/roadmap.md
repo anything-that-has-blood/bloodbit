@@ -180,7 +180,7 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses and bones are there, see [jobs.md](jobs.md). Left: the places of all limbs in the world on all threads (now a third of the frame of a crowd), and the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
-- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.
+- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), and only bones that changed go to the card. Left: cheaper clips and forms for far figures, hair, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
 - **Ways over a large land** ([#80](https://github.com/anything-that-has-blood/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.

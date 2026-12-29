@@ -122,6 +122,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[sneak](https://anything-that-has-blood.github.io/bloodbit/sneak/)**: a house at night, and guards that see what is before them ([code](../examples/sneak/sneak.blood))
 - **[sparks](https://anything-that-has-blood.github.io/bloodbit/sparks/)**: fire, smoke and fireflies from particles, trees from sprites ([code](../examples/sparks/sparks.blood))
 - **[speed](https://anything-that-has-blood.github.io/bloodbit/speed/)**: motion blur, and views of what the renderer knows ([code](../examples/speed/speed.blood))
+- **[square](https://anything-that-has-blood.github.io/bloodbit/square/)**: five hundred people on a market square, each with a head, clothes and colours of their own from one model ([code](../examples/square/square.blood))
 - **[swarm](https://anything-that-has-blood.github.io/bloodbit/swarm/)**: 100,000 moving things on all threads ([code](../examples/swarm/swarm.blood))
 - **[tag](https://anything-that-has-blood.github.io/bloodbit/tag/)**: two players in one window, a small map, a portal, a mirror and a film of the yard ([code](../examples/tag/tag.blood))
 - **[tale](https://anything-that-has-blood.github.io/bloodbit/tale/)**: a guard, a smith and a lost ring: talks with choices from a text file ([code](../examples/tale/tale.blood))

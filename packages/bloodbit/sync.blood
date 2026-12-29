@@ -9,8 +9,8 @@ struct Batch { kin: Kin, thing: u32, alive: bool = true, rim: bool = false, clea
 /// Which copy of which batch shows a node.
 @derive(Copy) struct Seat { batch: u32 = NONE, row: u32 = 0 }
 
-/// What the stage has of a node: its shape, its outline, and whether it is among `Shown.lights` and `Shown.strung`.
-@derive(Copy) struct Seats { shape: Seat = Seat {}, rim: Seat = Seat {}, lit: bool = false, strung: bool = false }
+/// What the stage has of a node: its shape, its outline, whether it is among `Shown.lights`, and with which figure it is among `Shown.strung`.
+@derive(Copy) struct Seats { shape: Seat = Seat {}, rim: Seat = Seat {}, lit: bool = false, strung: u32 = NONE }
 
 struct Shown {
     /// What the stage has for each geometry, material and texture of the scene, with its age. An odd age is that of a free place.
@@ -37,22 +37,15 @@ struct Shown {
     table: Option<Table> = Option.None
     /// The thing with the lines of this turn, and its mesh.
     sketch: Option<(u32, u32)> = Option.None
-    /// The picture with all bones, how many rows a pose has, and what is in it: the pose of now, and below it the one before.
-    bones: Option<u32> = Option.None
-    bone_rows: u64 = 0
-    bone_numbers: Vec<f32> = []
-    bone_bytes: Vec<u8> = []
-    bones_went: bool = false
-    /// The figures in it with their first bones. The pose before counts only for the same ones at the same places.
-    bone_order: Vec<(u32, u32)> = []
+    bones: BonePicture = BonePicture {}
     /// Mirrors and portals once more for each other camera of the window: the thing, its material and its picture.
     glasses: Vec<(u32, u32, u32)> = []
     /// Nothing is known of the nodes, so all of them are looked at.
     unknown: bool = true
     places: Vec<Seats> = []
     lights: Vec<u32> = []
-    /// The nodes that bones move.
-    strung: Vec<u32> = []
+    /// The nodes that bones move, each with its figure.
+    strung: Vec<(u32, u32)> = []
     /// The batches with copies that changed.
     busy: Vec<u32> = []
     /// The nodes whose batch is gone.
@@ -183,38 +176,6 @@ fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for one in move std.mem.take(mut me.pieces) { let (index, piece) = move one; to.repaint_part(shown.pictures[index.to_u64()].0, move piece) }
 }
 
-/// All bones are in one picture of 256 bones a row, so that models with one shape are drawn together.
-fn Scene.give_bones(mut me: Scene, move numbers: Vec<f32>, mut shown: Shown, mut to: stage.Stage) {
-    if numbers.len() == 0 { shown.bone_order.clear(); return }
-    let order = [(one.node.index, one.firsts[0]) for one in me.puppets if one.firsts.len() > 0]
-    let stands = numbers == shown.bone_numbers
-    if stands && !shown.bones_went && order == shown.bone_order { return }
-    let rows = std.num.max((numbers.len() / 12 + 255) / 256, 1)
-    let whole = shown.bone_rows
-    if rows > whole { whole = 4; while whole < rows { whole *= 2 } }
-    let pen = assets.Pen {}
-    if !stands { for number in numbers { pen.number(number) } }
-    let now = if stands { shown.bone_bytes.clone() } else { pen.bytes.into_vec() }
-    let before = std.mem.replace(mut shown.bone_bytes, now.clone())
-    shown.bones_went = !stands && order == shown.bone_order
-    if !shown.bones_went { before = now.clone() }
-    let half = whole * 768 * 16
-    let bytes = move now
-    while bytes.len() < half { bytes.push(0) }
-    bytes.append_copy(before)
-    while bytes.len() < half * 2 { bytes.push(0) }
-    if whole > shown.bone_rows || shown.bones is .None {
-        if shown.bones is .Some(old) { to.drop_picture(old) }
-        let made = to.picture(stage.Picture { width: 768, height: whole.to_u32() * 2, pixels: .Rgba32, layers: [move bytes] })
-        shown.bones = .Some(made)
-        shown.bone_rows = whole
-        for rim in shown.rims { if rim.bones { to.set_picture(rim.made, "bones", .Some(made)) } }
-        for i in 0..std.num.min(me.skins.len(), shown.materials.len()) { if me.skins[i].bones && shown.materials[i].age % 2 == 0 { to.set_picture(shown.materials[i].made, "bones", .Some(made)) } }
-    } else if shown.bones is .Some(old) { to.repaint(old, 0, move bytes) }
-    shown.bone_numbers = move numbers
-    shown.bone_order = move order
-}
-
 fn Scene.spare(mut me: Scene, geometry: u64) -> Option<stage.Mesh> {
     if me.spares.len() == 0 { return .None }
     let copies = me.spares.remove(geometry.to_u32()) ?? return .None
@@ -291,7 +252,7 @@ fn Scene.give_materials(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         to.materials[made.to_u64()].order = skin.order
         for (name, numbers) in skin.numbers { to.set(made, name, numbers) }
         for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
-        if skin.bones { to.set_picture(made, "bones", shown.bones) }
+        if skin.bones { to.set_picture(made, "bones", shown.bones.picture) }
         shown.materials[i] = GivenSkin { made, version: skin.version, age }
         shown.changed_skins.insert(i.to_u32())
     }
@@ -299,15 +260,6 @@ fn Scene.give_materials(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let one = stage.Coming.Look { look: to.materials[shown.materials[skin.to_u64()].made.to_u64()].look, forms }
         if !to.coming.contains(one) { to.coming.push(one) }
     }
-}
-
-/// Where the bones of a node begin in the picture of all bones, or the numbers that the game gave it.
-fn Scene.first_bone(me: Scene, one: Entry) -> geo.Vec4 {
-    if one.strings is .Some(strings) {
-        let firsts = me.puppets[strings.puppet.to_u64()].firsts
-        if strings.skeleton.to_u64() < firsts.len() { return geo.vec4(firsts[strings.skeleton.to_u64()].to_f32(), me.shapes_at(strings), 0.0, 0.0) }
-    }
-    one.given
 }
 
 /// The batch goes to the stage with this picture.
@@ -375,12 +327,13 @@ fn Scene.vacate(me: Scene, i: u64, mut shown: Shown, mut to: stage.Stage) {
 /// Writes the numbers of a copy into `row`. Bones have the last word over the corners of a skin, so these count from the whole model.
 fn Scene.write_copy(me: Scene, one: Entry, place: geo.Where, mut shown: Shown) {
     shown.row.clear()
-    stage.push_instance(mut shown.row, if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }.from_place(me.middle), one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one))
+    stage.push_instance(mut shown.row, if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }.from_place(me.middle), one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one, shown))
 }
 
 /// Shows a node and all that it carries as they are now. `above` is the place of its parent, and `outline` what it has from there.
 fn Scene.gather(me: Scene, i: u64, above: geo.Where, outline: Option<Outline>, mut shown: Shown, mut to: stage.Stage) {
     let one = me.entries[i]
+    if !one.laden { return }
     if !one.shown || one.away { me.vacate(i, mut shown, mut to); return }
     shown.looked_at += 1
     let node = i.to_u32()
@@ -409,7 +362,7 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Where, outline: Option<Outline>, m
                     shown.show_copy(node, true, rim.to_u32(), mut to)
                 }
                 shown.show_copy(node, false, at.to_u32(), mut to)
-                if one.strings is .Some(_) && !shown.places[i].strung { shown.places[i].strung = true; shown.strung.push(node) }
+                if one.strings is .Some(strings) { if shown.places[i].strung != strings.puppet { shown.places[i].strung = strings.puppet; shown.strung.push((node, strings.puppet)) } }
             }
         }
         .Light(_) => if !shown.places[i].lit { shown.places[i].lit = true; shown.lights.push(node); shown.lights.sort() }
@@ -471,7 +424,7 @@ fn Scene.give_nodes(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         for node in std.mem.take(mut shown.lost) { me.touch(node.to_u64()) }
         for node in me.touched {
             let i = node.to_u64()
-            if !me.entries[i].alive { shown.leave(node, false, mut to); shown.leave(node, true, mut to); continue }
+            if !me.entries[i].laden || !me.entries[i].alive { shown.leave(node, false, mut to); shown.leave(node, true, mut to); continue }
             let (known, seen, line) = me.carried(i)
             if known { continue }
             let above = if me.alive(me.entries[i].parent) { me.world(me.entries[i].parent) } else { geo.Where.IDENTITY }
@@ -487,11 +440,13 @@ fn Scene.give_nodes(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
 
 /// The bones of a figure can lie elsewhere in the picture of all bones, though nobody touched it.
 fn Scene.follow_strings(me: Scene, mut shown: Shown, mut to: stage.Stage) {
-    let kept: Vec<u32> = []
-    for node in std.mem.take(mut shown.strung) {
+    let kept: Vec<(u32, u32)> = []
+    for (node, puppet) in std.mem.take(mut shown.strung) {
         let i = node.to_u64()
-        if !me.entries[i].alive || me.entries[i].strings is .None || shown.places[i].shape.batch == NONE { shown.places[i].strung = false; continue }
-        kept.push(node)
+        if shown.places[i].strung != puppet { continue }
+        if !shown.bones.seats[puppet.to_u64()].other { kept.push((node, puppet)); continue }
+        if !me.entries[i].alive || me.entries[i].strings is .None || shown.places[i].shape.batch == NONE { shown.places[i].strung = NONE; continue }
+        kept.push((node, puppet))
         me.write_copy(me.entries[i], geo.Where.IDENTITY, mut shown)
         let place = shown.places[i]
         shown.show_copy(node, false, place.shape.batch, mut to)
@@ -609,15 +564,15 @@ fn Scene.focus_metres(me: Scene, focus: Focus) -> f32 {
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.before_stage()
-    let bones = me.bone_numbers()
-    me.give_all(move bones, mut shown, mut to)
+    me.bend_figures(mut shown, mut to)
+    me.give_all(mut shown, mut to)
 }
 
 /// The same with the bones counted on all threads.
 fn Scene.set_stage_wide(mut me: Scene, mut shown: Shown, mut to: stage.Stage) needs { std.tasks.Tasks } {
     me.before_stage()
-    let bones = me.bone_numbers_wide()
-    me.give_all(move bones, mut shown, mut to)
+    me.bend_figures_wide(mut shown, mut to)
+    me.give_all(mut shown, mut to)
 }
 
 /// The place from which all places in shaders count (`MODEL_MATRIX`, `INV_VIEW_MATRIX`, `world_vertex_coords`). It is the middle of the world until the camera is more than
@@ -645,11 +600,10 @@ fn Scene.before_stage(mut me: Scene) {
     me.follow_ranges()
 }
 
-fn Scene.give_all(mut me: Scene, move bones: Vec<f32>, mut shown: Shown, mut to: stage.Stage) {
+fn Scene.give_all(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.follow_middle(mut shown, mut to)
     to.middle = me.middle
     me.give_textures(mut shown, mut to)
-    me.give_bones(move bones, mut shown, mut to)
     me.give_geometries(mut shown, mut to)
     me.give_materials(mut shown, mut to)
     me.give_clouds(mut shown, mut to)

@@ -70,6 +70,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
 - **A world that steps while its picture is drawn** (simulation thread, tick beside the frame, double buffer, fixed step, large city): `app.beside(move world, next: true)`, see [jobs.md](jobs.md#when-it-is-done)
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
+- **Many people who all look different** (crowd, passers-by, pedestrians, npc, random clothes, random character, variation, heads, hats, colours by a seed): `scene.vary` with `Looks`, and `tools/bit mingle` for one model with all parts, see [crowds.md](crowds.md), [square](../examples/square/square.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
 
 ## Hits, weight and force
