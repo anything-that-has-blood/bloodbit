@@ -37,6 +37,9 @@ space.step(app.seconds)                                                         
 if !space.asleep(crate) { app.scene.move_to(node, space.at(crate)); app.scene.set_turn(node, space.turn(crate)) }
 
 space.push(crate, hard, at)                                                                 // kilograms times metres a second
+space.heft(crate, at, way)                                                                  // the kilograms that such a push must move; also middle(crate), weight(crate)
+let boat = space.add(hull, at, heavy: 900.0, balance: .Some(geo.vec3(0.0, -0.4, 0.0)))      // says where the middle of the weight is: low, so that it does not fall over
+space.rest(boat)                                                                            // sleeps now, for a thing that pushes itself in each step
 space.speed(crate); space.spin(crate); space.set_speed(crate, speed, spin); space.gravity
 space.carry(lift, at, turn, seconds)                                                        // before a step: a body without weight goes there, pushes and takes along
 for knock in space.knocks { knock.one; knock.other; knock.at; knock.hard; knock.speed }     // the new hits of the last step, for sounds and damage
