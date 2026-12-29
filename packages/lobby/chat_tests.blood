@@ -1,0 +1,166 @@
+namespace lobby
+
+/// So many players in one room, who all want to read.
+fn talkers(count: u64, move rules: Rules = Rules { chats: true }) -> Party {
+    let party = lobby.party(move rules)
+    for i in 0..count { let at = party.enter("puck-1", "", "", true, std.num.max(count, 2)); party.all[at].chats = true }
+    party.all[0].make()
+    party.run()
+    let code = party.all[0].code.clone()
+    for i in 1..count { party.all[i].join(code) }
+    party.run()
+    party
+}
+
+fn Party.reads(me: Party, at: u64) -> Vec<str> { [line[13..].clone() for line in me.heard[at] if line.starts_with("private chat ")] }
+
+test "all in the room read a line, and only them" {
+    let party = talkers(3)
+    let eve = party.enter()
+    party.all[eve].chats = true
+    party.run()
+    party.all[0].write("Hello  there")
+    party.run()
+    assert party.reads(0) == ["0 Hello there"] && party.reads(1) == ["0 Hello there"] && party.reads(2) == ["0 Hello there"] && party.reads(eve).is_empty()
+    assert party.all[1].said.len() == 1 && party.all[1].said[0].text == "Hello there" && party.all[1].words_of(0) == "Hello there"
+}
+
+test "nobody writes when the server, the game or the player does not want it" {
+    let party = talkers(2, Rules {})
+    party.all[0].write("one")
+    party.run()
+    assert party.reads(1).is_empty()
+    let other = talkers(3)
+    other.all[1].chats = false
+    other.run()
+    other.all[0].write("two")
+    other.all[1].write("three")
+    other.hall.hear(2, "chat say four")
+    other.run()
+    assert other.reads(1).is_empty() && other.reads(2) == ["0 two"] && other.all[1].said.is_empty()
+}
+
+test "signs that steer, icons and huge lines arrive harmless, and a flood does not" {
+    let party = talkers(2)
+    party.hall.hear(1, "chat say [coin]\u{202e} \u{1b}[2J\u{f0001}<b>hi</b>\rprivate name 1 Eve")
+    party.hall.hear(1, "chat say ${std.text.repeat("a\u{301}\u{302}\u{303}", 500)}")
+    party.hall.hear(1, "chat say \u{200b}\u{200b}")
+    party.hall.hear(1, "chat say")
+    party.run()
+    let read = party.reads(1)
+    assert read.len() == 2 && read[0] == "0 (coin) (2J<b>hi</b> private name 1 Eve" && read[1].char_count() <= 2 + LONGEST_WORDS * 3
+    assert party.all[1].name_of(1) == ""
+    for i in 0..500u64 { party.hall.hear(1, "chat say line $i") }
+    party.run()
+    assert party.reads(1).len() == LINES && party.heard[0].contains("lobby slow")
+    party.run(EACH_WORDS)
+    party.hall.hear(1, "chat say more")
+    party.hall.hear(1, "chat say more")
+    party.run()
+    assert party.reads(1).len() == LINES + 1
+}
+
+test "a player does not hear whom they blocked, also in the next room and after a restart, and the other one does not learn it" {
+    let party = talkers(3)
+    party.all[0].block(1)
+    party.run()
+    assert party.all[0].others[1].blocked && !party.heard[1].any({ line => line.starts_with("private blocked 0") })
+    party.all[1].write("one")
+    party.all[0].write("two")
+    party.all[2].write("three")
+    party.run()
+    assert party.reads(0) == ["0 two", "2 three"] && party.reads(1) == ["1 one", "2 three"] && party.reads(2).len() == 3
+    for i in 0..3u64 { party.all[i].leave() }
+    party.run()
+    party.all[1].make()
+    party.run()
+    let code = party.all[1].code.clone()
+    party.all[0].join(code)
+    party.run()
+    assert party.all[0].others.any({ one => one.seat == 0 && one.blocked })
+    let (again, _) = opened(Rules {}, party.hall.text())
+    assert again.blocks(who_has("the-key-of-player-0"), who_has("the-key-of-player-1"))
+    party.all[0].block(0, false)
+    party.run()
+    party.all[1].write("four")
+    party.run()
+    assert party.reads(0).len() == 3
+}
+
+test "strangers who blocked each other are not brought together" {
+    let party = party()
+    let (ada, bob) = (party.seek("europe", 1000.0), party.enter())
+    let place = party.hall.memory.place(who_has("the-key-of-player-0"), 0)
+    party.hall.memory.all[place].blocks.push(who_has("the-key-of-player-1"))
+    party.all[bob].look()
+    party.run(40 * SECOND)
+    assert party.all[ada].looks && party.all[bob].looks
+}
+
+test "a report has what the reporter saw, and three homes make somebody quiet for a day" {
+    let party = talkers(5)
+    party.hall.date(1_800_000_000)
+    party.all[4].block(1)
+    party.run()
+    party.all[1].write("rude \"words\"")
+    party.run()
+    party.all[0].report(1, "words")
+    party.hall.hear(1, "lobby report 1 words")
+    party.hall.hear(1, "lobby report 0 words")
+    party.hall.hear(1, "lobby report 9 words")
+    party.hall.hear(1, "lobby report 2 <script>")
+    party.run()
+    let written = party.hall.reports()
+    assert written.len() == 1
+    let report = std.json.decode<Report>(written[0]) ?? Report { at: 0, game: "", about: "", name: "", why: "", by: "", lines: [] }
+    assert report.at == 1_800_000_000 && report.about == who_has("the-key-of-player-1") && report.why == "words" && report.lines == ["rude \"words\""] && report.game == "puck-1"
+    assert !written[0].contains("10.0.0") && !written[0].contains("the-key") && party.all[0].others[1].blocked
+    party.all[4].report(1, "words")
+    party.run()
+    assert party.hall.reports()[0].contains("\"lines\":[]") && !party.heard[1].contains("lobby quiet")
+    party.all[1].leave()
+    party.run()
+    party.all[2].report(1, "words")
+    party.run()
+    assert party.hall.reports()[0].contains("rude") && party.heard[1].contains("lobby quiet")
+    let code = party.all[0].code.clone()
+    party.all[1].join(code)
+    party.run()
+    party.all[1].write("again")
+    party.run()
+    assert !party.reads(3).any({ line => line.contains("again") })
+    party.hall.date(1_800_000_000 + DAY + 1)
+    party.all[1].write("sorry")
+    party.run()
+    assert party.reads(3).contains("1 sorry")
+}
+
+test "one home cannot make somebody quiet, and one player writes only a few reports" {
+    let party = lobby.party(Rules { chats: true })
+    for _ in 0..8 { party.enter("puck-1", "10.0.0.1", "", true, 8) }
+    party.all[0].make()
+    party.run()
+    let code = party.all[0].code.clone()
+    for i in 1..8u64 { party.all[i].join(code) }
+    party.run()
+    for i in 1..8u64 { party.all[i].report(0, "other"); party.all[7].report(i, "other") }
+    party.run()
+    assert !party.heard[0].contains("lobby quiet") && party.hall.reports().len() == 6 + MOST_REPORTS
+}
+
+test "words that nobody wants become stars" {
+    let rude: Vec<str> = ["darn", "blöd"]
+    assert hide("Darn it, D4RN! blöd darning da.rn", rude) == "**** it, ***** **** darning *****"
+    assert hide("darn", []) == "darn"
+}
+
+test "the hall forgets what was written after some minutes" {
+    let party = talkers(2)
+    party.all[0].write("one")
+    party.run()
+    party.all[0].leave()
+    party.run()
+    assert party.hall.left.len() == 1
+    party.run(LAST_STAYS + 61 * SECOND)
+    assert party.hall.left.is_empty() && party.hall.people.all({ one => one.last.is_empty() })
+}
