@@ -27,7 +27,6 @@ static void *listen_to_door(void *nothing) {
         if (count <= 0) break;
         if (line[count - 1] != '\n') continue;
         line[count - 1] = 0;
-        fprintf(stderr, "TRIAL door hears %s\n", line);
         char *rest = line;
         const char *what = word(&rest);
         if (!strcmp(what, "stop")) phone_stop(word(&rest));

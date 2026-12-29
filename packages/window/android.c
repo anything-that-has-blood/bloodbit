@@ -6,6 +6,14 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/utsname.h>
+
+// This program is for ARM, also where an emulator of x86 plays it. `tools/mobile/pack.sh` brings Blood here.
+int phone_uname(struct utsname* name) {
+    const int failed = uname(name);
+    if (!failed) strcpy(name->machine, "aarch64");
+    return failed;
+}
 
 static jbyteArray bytes_of(JNIEnv* env, const void* bytes, uint64_t length) {
     jbyteArray made = (*env)->NewByteArray(env, (jsize)length);

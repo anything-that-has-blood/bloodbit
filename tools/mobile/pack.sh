@@ -60,9 +60,8 @@ cd "$out/obj"
 sed 's/@main(/@bloodbit_game(/g' ../ir/*-entry.ll >entry.ll
 rm ../ir/*-entry.ll
 if [ "$target" != android ]; then . "$bloodbit/tools/mobile/ios.sh"; exit; fi
-# Blood 0.0.23 uses the x64 futex number for timed waits on Android ARM64.
-for shard in ../ir/*-shard_std_*.ll; do
-    sed -i 's/@syscall(i64 %[^,]*, \(i64 %[^,]*, i32 128,\)/@syscall(i64 98, \1/' "$shard"
-done
+# Blood 0.0.23 uses the x64 futex number for timed waits on Android ARM64. It asks the system for the processor, and an emulator on a PC names that of the PC.
+# Then folders and the kinds of files are read wrong too, so android.c answers in its place.
+sed -i 's/@uname(/@phone_uname(/g' ../ir/*-shard_std_*.ll
 printf '%s\n' ../ir/*.ll entry.ll | xargs -P 6 -n 1 "${BLOOD_CC:-clang}" -target aarch64-linux-android28 -O1 -fPIC -c
 . "$bloodbit/tools/mobile/android.sh"
