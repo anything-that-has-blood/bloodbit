@@ -1,4 +1,4 @@
-# Gives a Windows computer without a graphics card the loader of Vulkan (LunarG) and the software driver lavapipe (Mesa), for this run of GitHub Actions. The loader goes beside the programs in dist. It is the MinGW build of Mesa, because the MSVC builds crash in their own compiled shaders (tried: 25.3.6 to 26.3.3).
+# Gives a Windows computer without a graphics card the loader of Vulkan (LunarG) and the software driver lavapipe (Mesa), for this run of GitHub Actions. The loader goes beside the programs in dist. It is the MinGW build of Mesa, because the MSVC builds crash in their own compiled shaders (tried: 25.3.6 to 26.3.3). It is 25.2.8, as on the Linux of the CI: with 25.3.6 to 26.3.3 four samples for each pixel are three to five times as slow (temple: 384 seconds in place of 92 with 26.3.0).
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -13,11 +13,11 @@ function Get-Checked([string]$url, [string]$sha256, [string]$file) {
 }
 
 Get-Checked "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkan-runtime-components.zip" "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f" "$to\loader.zip"
-Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.0/mesa3d-26.3.0-release-mingw.7z" "7cad3ad4630ba3b2998e17045bfd826b0ac34bbce2a51628e599f2065761321f" "$to\mesa.7z"
+Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/mesa3d-25.2.8-release-mingw.7z" "c5441c2f481b72fa9dd3917e629bc76f840b1743338aa2989a38142c8acbe1c3" "$to\mesa.7z"
 7z e -y "-o$to" "$to\loader.zip" "VulkanRT-X64-1.4.370.0-Components\x64\vulkan-1.dll" | Out-Null
 7z e -y "-o$to" "$to\mesa.7z" "x64\*.dll" "x64\lvp_icd.x86_64.json" | Out-Null
 Copy-Item "$to\vulkan-1.dll" "$root\dist"
-foreach ($needed in "libz-1.dll", "libzstd.dll") {
+foreach ($needed in "zlib1.dll", "libzstd.dll") {
     $found = where.exe $needed | Select-Object -First 1
     if (-not $found) { throw "the driver needs $needed" }
     Copy-Item $found $to
