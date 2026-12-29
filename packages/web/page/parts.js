@@ -122,6 +122,14 @@ export function listLaters(text) {
     return laters;
 }
 
+/// The part of the files that come at once which is here, from 0 to 1.
+export function soonHere() {
+    const soon = [...laters.values()].filter(({ turn }) => turn >= 0);
+    const size = (all) => all.reduce((sum, { stored }) => sum + stored, 0);
+    const missing = soon.filter((later) => parts.has(partOf(later)) && parts.get(partOf(later)).bytes === undefined);
+    return 1 - size(missing) / Math.max(size(soon), 1);
+}
+
 /// The packed files, for a browser that cannot let a program wait: they are there before the game starts.
 export const bringPacked = () => Promise.all([...laters].filter(([, later]) => packed.has(partOf(later))).map(async ([path, later]) => {
     await parts.get(partOf(later)).here;

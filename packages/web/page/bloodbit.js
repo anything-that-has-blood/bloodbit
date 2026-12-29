@@ -2,7 +2,7 @@ import { gpuCalls, openCard } from "./gpu.js";
 import { Memory, struct } from "./memory.js";
 import { dropFile, keepFile, keptFiles } from "./keep.js";
 import { messageCalls } from "./messages.js";
-import { bringLater, bringLaterStanding, bringPacked, laterLength, listLaters, partLength, takeLater, takePart } from "./parts.js";
+import { bringLater, bringLaterStanding, bringPacked, laterLength, listLaters, partLength, soonHere, takeLater, takePart } from "./parts.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
@@ -60,6 +60,18 @@ async function readGame({ code, packs }) {
     return { module, files: new Map(files.flat()) };
 }
 
+/// A game that waits longer than this for a file says so.
+const MOMENT = 400;
+const running = () => document.documentElement.dataset.state === "running";
+
+async function patiently(coming) {
+    const tell = () => { if (running()) message.textContent = soonHere() < 1 ? `Loading ${Math.round(soonHere() * 100)} %` : "Loading"; };
+    const told = setInterval(tell, MOMENT);
+    await coming;
+    clearInterval(told);
+    if (running()) message.textContent = "";
+}
+
 /// These calls let the program wait, when the browser can do that (JavaScript Promise Integration) and the page wants it.
 const WAITING = ["page_bring", "page_sleep"];
 const LATERS = "later-files";
@@ -93,7 +105,7 @@ function pageCalls(memory, files, times, given, waits) {
         },
         page_size: (path, length) => file(path, length)?.length ?? laters.get(name(path, length))?.size ?? -1,
         page_written: (path, length) => times.get(name(path, length)) ?? 0,
-        page_bring: (path, length) => (waits ? bringLater : bringLaterStanding)(name(path, length)),
+        page_bring: (path, length) => (waits ? patiently(bringLater(name(path, length))) : bringLaterStanding(name(path, length))),
         page_sleep: (milliseconds) => (waits ? new Promise((then) => setTimeout(then, milliseconds)) : undefined),
         page_remove(path, length) {
             files.delete(name(path, length));
