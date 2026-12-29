@@ -305,7 +305,7 @@ that here.
 ### Shapes without a limit
 
 1. What stands behind something is not drawn: done, see [drawing.md](drawing.md).
-2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs, and more than 16 copies.
+2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs.
 3. **Pictures and shadows without a limit** ([#40](https://github.com/anything-that-has-blood/bloodbit/issues/40)) (virtual textures, virtual shadow maps).
    - Gives: only the parts of a texture that the picture shows lie on the card, and one very large shadow picture is painted only where somebody sees it.
    - First: 1. Loading while the game runs is there. Shadows as fine as the triangles of 2 need it.

@@ -18,22 +18,23 @@ struct Cluster {
     uvec4 place;
 };
 
-struct Job {
-    vec4 rows[3];
-    // Its first chunk, its first sum and how many sums, and whether its corners move by themselves.
-    uvec4 to;
-};
 
 layout(std430, set = 0, binding = 0) readonly buffer All { Cluster clusters[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Indices { uint indices[]; };
-// The job, the first cluster and how many. After all of them for each sum: its first chunk and how many.
-layout(std430, set = 0, binding = 2) readonly buffer Chunks { uvec4 chunks[]; };
+// Four for each job: the three rows of its place; its first chunk, its first sum and how many sums, and whether its corners move by themselves.
+// Then for each chunk the job, the first cluster and how many. Then for each sum its first chunk and how many.
+layout(std430, set = 0, binding = 2) readonly buffer Table { uvec4 table[]; };
 // `all`: how many chunks, the indices that a picture has room for, how many jobs, the first draw. `sums`: how many sums and pictures.
-layout(std140, set = 0, binding = 3) uniform Jobs { uvec4 all; uvec4 sums; Job jobs[64]; };
+layout(std140, set = 0, binding = 3) uniform Head { uvec4 all; uvec4 sums; };
 layout(std430, set = 0, binding = 5) buffer Cells { uint cells[]; };
 layout(std430, set = 0, binding = 6) buffer Kept { uint kept[]; };
 layout(std430, set = 0, binding = 7) buffer Draws { uint draws[]; };
 layout(std430, set = 0, binding = 8) buffer Seen { uvec4 seen_before[]; };
+
+vec4 row_of(uint job, uint row) { return uintBitsToFloat(table[job * 4u + row]); }
+uvec4 ends_of(uint job) { return table[job * 4u + 3u]; }
+uvec4 chunk_at(uint chunk) { return table[all.z * 4u + chunk]; }
+uvec4 some_of(uint sum) { return table[all.z * 4u + all.x + sum]; }
 
 // In the head stands which step each picture took. A cell has a word for two clusters, then the indices for each step: all in the picture, and those to paint now.
 // After all cells the sums of both, and where the triangles of each begin.
@@ -53,19 +54,19 @@ uint step_of(float error, float metres) {
 }
 
 void main() {
-    uvec4 chunk = chunks[gl_WorkGroupID.x];
+    uvec4 chunk = chunk_at(gl_WorkGroupID.x);
     uint at = gl_LocalInvocationID.x;
     uint note = 0u;
     in_picture[at] = 0u;
     if (at < chunk.z) {
         uint one = chunk.y + at;
-        mat4 model = transpose(mat4(jobs[chunk.x].rows[0], jobs[chunk.x].rows[1], jobs[chunk.x].rows[2], vec4(0.0, 0.0, 0.0, 1.0)));
+        mat4 model = transpose(mat4(row_of(chunk.x, 0u), row_of(chunk.x, 1u), row_of(chunk.x, 2u), vec4(0.0, 0.0, 0.0, 1.0)));
         float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
         uint from = step_of(clusters[one].middle.w * scale, unseen(EYE, (model * vec4(clusters[one].ball.xyz, 1.0)).xyz, clusters[one].ball.w * scale));
         uint to = step_of(clusters[one].extent.w * scale, unseen(EYE, (model * vec4(clusters[one].over.xyz, 1.0)).xyz, clusters[one].over.w * scale));
         vec3 middle = (model * vec4(clusters[one].middle.xyz, 1.0)).xyz;
         mat3 half_axes = mat3(model[0].xyz * clusters[one].extent.x, model[1].xyz * clusters[one].extent.y, model[2].xyz * clusters[one].extent.z);
-        float ball = jobs[chunk.x].to.w == 1u ? (length(half_axes[0]) + length(half_axes[1]) + length(half_axes[2])) * 2.0 + 2.0 : 0.0;
+        float ball = ends_of(chunk.x).w == 1u ? (length(half_axes[0]) + length(half_axes[1]) + length(half_axes[2])) * 2.0 + 2.0 : 0.0;
 #ifdef LATE
         bool wanted = from <= cells[0] && cells[0] < to;
 #else
@@ -115,7 +116,7 @@ void main() {
 layout(local_size_x = 16) in;
 
 void main() {
-    uvec4 some = chunks[all.x + gl_WorkGroupID.x];
+    uvec4 some = some_of(gl_WorkGroupID.x);
     uint at = gl_LocalInvocationID.x;
     uint count = 0u;
     for (uint i = 0u; i < some.y; i++) count += cells[cell_of(VIEW, some.x + i) + 32u + at];
@@ -141,7 +142,8 @@ void main() {
     uint count = 0u;
     for (uint job = 0u; job < all.z; job++) {
         uint start = count;
-        for (uint i = jobs[job].to.y; i < jobs[job].to.y + jobs[job].to.z; i++) {
+        uvec4 ends = ends_of(job);
+        for (uint i = ends.y; i < ends.y + ends.z; i++) {
             uint sum = sum_of(VIEW, i);
             uint more = cells[sum + STEPS + picked];
             bool fits = count + more <= all.y;
@@ -162,14 +164,15 @@ shared uint sizes[64];
 shared uint begin;
 
 void main() {
-    uvec4 chunk = chunks[gl_WorkGroupID.x];
+    uvec4 chunk = chunk_at(gl_WorkGroupID.x);
     uint at = gl_LocalInvocationID.x;
     uint cell = cell_of(VIEW, gl_WorkGroupID.x);
     uint picked = cells[VIEW];
     uint note = cells[cell + at / 2u] >> (at % 2u * 16u) & 0xffffu;
-    uint first = jobs[chunk.x].to.x;
+    uvec4 ends = ends_of(chunk.x);
+    uint first = ends.x;
     uint before = (gl_WorkGroupID.x - first) % 64u;
-    uint sum = cells[sum_of(VIEW, jobs[chunk.x].to.y + (gl_WorkGroupID.x - first) / 64u) + 16u];
+    uint sum = cells[sum_of(VIEW, ends.y + (gl_WorkGroupID.x - first) / 64u) + 16u];
     bool painted = (note >> 9u & 1u) == 1u && picked >= (note >> 1u & 15u) && picked < (note >> 5u & 15u) && sum != NO_ROOM;
     sizes[at] = painted ? clusters[chunk.y + at].place.y : 0u;
     if (at == 0u) {

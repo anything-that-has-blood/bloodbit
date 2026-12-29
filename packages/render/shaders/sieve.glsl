@@ -16,7 +16,8 @@ struct Job {
 
 layout(std430, set = 0, binding = 0) readonly buffer Rows { vec4 rows[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Jobs { Job jobs[]; };
-layout(std430, set = 0, binding = 2) readonly buffer Chunks { uvec2 chunks[]; };
+// The job, which group of 64 of its copies, and those that `cut.glsl` paints instead.
+layout(std430, set = 0, binding = 2) readonly buffer Chunks { uvec4 chunks[]; };
 layout(std430, set = 0, binding = 4) buffer Cells { uint cells[]; };
 layout(std430, set = 0, binding = 5) buffer Kept { uint kept[]; };
 layout(std430, set = 0, binding = 6) buffer Draws { uint draws[]; };
@@ -38,7 +39,7 @@ shared uint in_picture[64];
 float ball_of(uint job, float ball) { return jobs[job].to.z != 0u ? ball * 2.0 + uintBitsToFloat(jobs[job].to.z) : 0.0; }
 
 void main() {
-    uvec2 chunk = chunks[gl_WorkGroupID.x];
+    uvec4 chunk = chunks[gl_WorkGroupID.x];
     uint view = VIEW;
     uint eye = EYE;
     uint job = chunk.x;
@@ -47,7 +48,9 @@ void main() {
     vec3 middle = vec3(0.0);
     mat3 half_axes = mat3(0.0);
     float ball = 0.0;
-    if (one < jobs[job].place.y) {
+    uint word = gl_LocalInvocationID.x / 32u;
+    uint bit = gl_LocalInvocationID.x % 32u;
+    if (one < jobs[job].place.y && (chunk[2u + word] >> bit & 1u) == 0u) {
         uint row = (jobs[job].place.x + one) * 5u;
         mat4 model = transpose(mat4(rows[row], rows[row + 1u], rows[row + 2u], vec4(0.0, 0.0, 0.0, 1.0)));
         middle = (model * vec4(jobs[job].middle.xyz, 1.0)).xyz;
@@ -61,8 +64,6 @@ void main() {
             for (uint level = 1u; level < jobs[job].place.w; level++) if (jobs[job].edges[level / 4u][level % 4u] * scale <= metres) seen = level;
         }
     }
-    uint word = gl_LocalInvocationID.x / 32u;
-    uint bit = gl_LocalInvocationID.x % 32u;
 #ifdef LATE
     in_picture[gl_LocalInvocationID.x] = 0u;
     if (seen < LEVELS) {
@@ -119,7 +120,7 @@ void main() {
 layout(local_size_x = 64) in;
 
 void main() {
-    uvec2 chunk = chunks[gl_WorkGroupID.x];
+    uvec4 chunk = chunks[gl_WorkGroupID.x];
     uint view = VIEW;
     uint job = chunk.x;
     uint at = gl_LocalInvocationID.x;

@@ -100,7 +100,9 @@ For each picture the card takes the clusters that are fine enough there, less th
 - It works by itself, on Vulkan and in a browser. The key 1 in `rocks` turns it off.
 - To cut a million triangles takes a second. Threads beside the game do it, and until then the mesh is drawn whole. In a browser the game waits for it.
 - The clusters need about twice the room of the triangles. All of a mesh lies on the card; nothing is loaded in parts.
-- 16 copies of one thing at most, 64 in all. More copies of a mesh take its simpler shapes, as above. So do looks that the card cannot pick, and meshes whose copies have a room of their own.
+- Copies count alone, also those of one `scene.many`: the first 64 are cut whatever they cost. When there are more, those that need the most triangles come first, up to 1,024 copies with a million clusters
+  in all: 65 with a million triangles each, or 600 with 100,000. All others take their simpler shapes in the same picture, as above: just as exact, but not finer in front than behind. The key 2 in `rocks` puts 240 more towers behind the first ones.
+- Looks that the card cannot pick and meshes whose copies have a room of their own take the simpler shapes too.
 - A mesh that changes is cut again.
 
 Mesh shaders would only be a faster way for the last step, and neither WebGPU nor MoltenVK has them.
