@@ -40,6 +40,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Cheap clips far away**: in a scene with more than 64 figures those that are small in the picture take a new pose in every 2nd, 4th or 8th turn, while their place is new in each picture. 500 figures need less than half of the time. `scene.sparing` sets it, and `report` tells it ([crowds.md](crowds.md#far-figures)).
 - The places of all nodes that moved, such as the limbs of a crowd, are counted on all threads ([jobs.md](jobs.md#what-the-engine-does-on-all-threads-by-itself)).
 - Figures with bones cost less: a figure keeps its place among the bones as long as it is seen, only the rows that changed go to the card, and one that stands still or that nobody sees costs nothing.
+- **A figure whose clip stands still** no longer tells the rays in each picture that something moved, so their light gathers and its noise goes away again.
 - **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it.
