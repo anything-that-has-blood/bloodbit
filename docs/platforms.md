@@ -21,7 +21,7 @@ pages that a push changes, plays `cube` in Chrome, and puts them on [the site](h
 | System | Software drawing (CI) | Real card |
 | --- | --- | --- |
 | Linux | lavapipe | NVIDIA RTX 3070 |
-| Windows | lavapipe, the MinGW build of Mesa | nobody tried Windows itself. The Windows program with Wine 11.0 on Linux, NVIDIA RTX 3070: all 39 examples give the pictures of `docs/pictures`, no window tried |
+| Windows | lavapipe, the MinGW build of Mesa | nobody tried Windows itself. [With Wine 11.0 on Linux](#windows-programs-with-wine), NVIDIA RTX 3070: 96 of 97 examples give the pictures of `docs/pictures` |
 | macOS | the virtual Metal card of the runner | Apple M4 Pro, macOS 27.2: all 24 examples give the pictures of `docs/pictures` |
 | Web | SwiftShader in Chrome | NVIDIA RTX 3070, Chrome on Linux: the same pixels as the native program |
 
@@ -53,6 +53,19 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
   example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.
 - A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
+
+## Windows programs with Wine
+
+Without a computer with Windows, `sh tools/hidden.sh sh tools/wine.sh` plays the Windows program on Linux: it gets the newest one that the CI kept (five days), plays all examples and compares the pictures with
+`docs/pictures`. Names after it play only these, and `sh tools/wine.sh open coins` plays one in a window. It says from which commit the program is.
+
+- It needs `gh`, Wine, and a display also for pictures: without one Wine finds no card. `WINE` takes a path, for example of Wine from nix; the script prints the line for it. Its Windows is in `.tools/wine`.
+- Wine from nix does not find the driver of NVIDIA on another system: `LD_LIBRARY_PATH` needs a folder with links to its libraries (`libnvidia*`, `libGLX_nvidia*`, `libEGL_nvidia*`, `libcuda*`).
+- With lavapipe set `LP_NUM_THREADS=0`, or the program hangs at the start.
+- **Tried on 29 December 2026**, Wine 11.0: all 97 examples play on the RTX 3070 in seven minutes, three at once, and 96 give the pictures of `docs/pictures`. `rocks` is 2.9 of 255 apart: the eye sees no
+  difference, and the CI on Windows itself has 0.5. Probably the cause is `cosf` and `powf`, which Wine has of its own and which give the towers their shape.
+- `coins` in a window of a hidden X display with lavapipe: the arrow keys roll the ball, a coin sounds, the window takes a new size and closes. Three programs at once with an empty cache of shaders all end well.
+- **Not tried: a gamepad**, because a test needs the right to make one in `/dev/uinput`, **and a window on the RTX 3070**: Wine does not draw with it on a hidden display (Xvfb, weston), and nobody looked on a visible one.
 
 ## What Blood supports
 

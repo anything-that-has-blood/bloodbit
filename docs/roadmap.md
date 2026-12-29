@@ -56,7 +56,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
-- **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update.
+- **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update; the Windows program with Wine on Linux ([platforms.md](platforms.md#windows-programs-with-wine)).
 - **Whole games**: [temple](../examples/temple/temple.blood), [siege](../examples/siege/siege.blood) with a million zombies, [mayor](../examples/mayor/mayor.blood), [tarn](../examples/tarn/tarn.blood), [underbough](../examples/underbough/underbough.blood), [climb](../examples/climb/climb.blood), [ruckus](../examples/ruckus/ruckus.blood).
 
 ## Made for agents
@@ -90,12 +90,9 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 
 ## Windows without a computer with Windows
 
-We have no computer with Windows, so [Wine](https://www.winehq.org) stands in for it: it starts the Windows program on Linux with the true card. Tried on 25 December 2026: the program of
-the CI painted all 39 examples on an RTX 3070, and all pictures agree with `docs/pictures` ([platforms.md](platforms.md)). Open:
+We have no computer with Windows, so [Wine](https://www.winehq.org) stands in for it: `sh tools/wine.sh` plays the Windows program of the CI on Linux ([platforms.md](platforms.md#windows-programs-with-wine)). Open:
 
-- **One command for it** ([#39](https://github.com/anything-that-has-blood/bloodbit/issues/39)): the CI keeps its `.exe` files for some days (a side branch did it for the trial), and the command gets them, plays all examples with Wine and compares the
-  pictures. The pictures took about one minute.
-- **A window, keys, sound and a gamepad with Wine.** Not tried: the hidden display of the trial could not show a Vulkan window of the Linux program either.
+- **A gamepad with Wine, and a window on a true card** ([#39](https://github.com/anything-that-has-blood/bloodbit/issues/39)): a person with a gamepad and a visible display runs `sh tools/wine.sh open coins`.
 - What Wine cannot tell: faults of the Windows drivers of NVIDIA, AMD and Intel, and of Windows itself. The CI tests Windows itself with software drawing
   ([#29](https://github.com/anything-that-has-blood/bloodbit/issues/29)). Both together on one computer stay open until somebody with such a computer plays a game.
 
