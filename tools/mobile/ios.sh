@@ -77,6 +77,9 @@ if [ -n "$icon" ]; then
     /usr/libexec/PlistBuddy -c "Merge $out/icon.plist" "$app/Info.plist"
 fi
 if [ "$target" = ios-sim ]; then
+    # A test may send its report to a server on this Mac, which has no https.
+    info "NSAppTransportSecurity dict"
+    info "NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
     codesign --force --sign - "$app/Frameworks/MoltenVK.framework"
     codesign --force --sign - "$app"
     echo "$app"
