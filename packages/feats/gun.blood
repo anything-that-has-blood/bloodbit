@@ -1,0 +1,313 @@
+/// Weapons that shoot: what a weapon is like stands as numbers in a text file, and each bullet meets the zones of a fight and the walls of the space.
+namespace feats
+
+/// One weapon of `assets/guns.toml`. Angles are in degrees.
+@derive(std.Show, bloodbit.Content, papers.Kept) pub struct Gun {
+    /// Shots in a second.
+    pub rate: f32 = 6.0
+    /// It goes on as long as the trigger is down. Else each press is one shot.
+    pub holds: bool = false
+    /// Bullets in one shot: 8 is a shotgun.
+    pub count: u32 = 1
+    pub harm: f32 = 10.0
+    pub shock: f32 = 5.0
+    pub push: f32 = 0.5
+    /// How far a bullet goes beside the aim: at rest, for each shot more, at most, and how fast that ends in a second.
+    pub spread: f32 = 0.4
+    pub widens: f32 = 0.5
+    pub widest: f32 = 6.0
+    pub calms: f32 = 9.0
+    /// So much more at a speed of 1 m/s of who holds it.
+    pub walks: f32 = 0.4
+    /// What a shot throws the aim up and to the side, and which part of it comes back in a second.
+    pub kick: geo.Vec2 = geo.vec2(0.8, 0.25)
+    pub settles: f32 = 7.0
+    /// Metres in a second. With 0 the bullet is there at once.
+    pub speed: f32 = 0.0
+    /// How fast a bullet falls, in metres a second for each second.
+    pub drop: f32 = 0.0
+    pub far: f32 = 100.0
+    /// From where to where the harm goes down, in metres, and the part that is left there.
+    pub fades: geo.Vec2 = geo.Vec2.ZERO
+    pub least: f32 = 0.5
+    /// How thick a bullet is, in metres: an arrow 0.02, a ball of fire 0.3.
+    pub thick: f32 = 0.0
+    /// How many shots are in it, and how long it takes to fill it. With `single` this is the time for each one.
+    pub magazine: u32 = 12
+    pub reload: f32 = 1.4
+    pub single: bool = false
+}
+
+/// A weapon in the hands of a fighter.
+@derive(std.Show, papers.Kept) pub struct Arm {
+    pub who: u64
+    pub gun: str
+    /// Shots that are in it, and shots beside it.
+    pub loaded: u32 = 0
+    pub spare: u32 = 0
+    /// The seconds until it is full again; 0 when nobody fills it.
+    pub fills: f32 = 0.0
+    muzzle: geo.Place = geo.Place.ZERO
+    muzzle_before: geo.Place = geo.Place.ZERO
+    aim: geo.Vec3 = geo.Vec3.FORWARD
+    aim_before: geo.Vec3 = geo.Vec3.ZERO
+    down: bool = false
+    pressed: f32 = 0.0
+    waits: f32 = 0.0
+    heat: f32 = 0.0
+    kicked: geo.Vec2 = geo.Vec2.ZERO
+    moving: f32 = 0.0
+    tale: str = ""
+}
+
+/// A shot in the air. `by` is the one who shot, `arm` the weapon. One without time of flight comes to its end in the turn of the shot.
+@derive(std.Show, papers.Kept) pub struct Bullet { pub gun: str, pub by: u64, pub arm: u64, pub at: geo.Place, pub way: geo.Vec3, gone: f32 = 0.0, begin: f32 = 0.0, off: f32 = 0.0, near: f32 = 1000.0, near_to: str = "", over: bool = false }
+
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum End { Air, Wall, Fighter }
+/// One bullet that came to its end in this turn, for marks and sparks. `normal` shows away from the wall.
+@derive(Copy, std.Show, papers.Kept) pub struct Landing { pub arm: u64, pub from_: geo.Place, pub at: geo.Place, pub normal: geo.Vec3, pub end: End }
+
+/// All weapons and bullets of a place: `me.guns.turn(mut me.fight, mut app.scene, me.space, app.seconds)` after `Fight.turn`.
+@derive(std.Show, papers.Kept) pub struct Guns {
+    pub kinds: bloodbit.Book<Gun> = bloodbit.Book<Gun> {}
+    pub arms: Vec<Arm> = []
+    pub bullets: Vec<Bullet> = []
+    /// The arms that shot in the last turn, once for each shot.
+    pub shots: Vec<u64> = []
+    pub landings: Vec<Landing> = []
+    seed: u32 = 7
+}
+
+/// A press a little too early still counts.
+const TRIGGER: f32 = 0.15
+
+pub fn Guns.of(move kinds: bloodbit.Book<Gun>) -> Guns { Guns { kinds: move kinds } }
+
+pub fn Guns.kind(me: Guns, name: str) -> Gun { for i in 0..me.kinds.names.len() { if me.kinds.names[i] == name { return me.kinds.all[i].clone() } }; Gun {} }
+
+/// Gives a fighter a full weapon, and says its number.
+pub fn Guns.give(mut me: Guns, who: u64, gun: str, spare: u32 = 100000) -> u64 {
+    me.arms.push(Arm { who, gun: gun.clone(), loaded: me.kind(gun).magazine, spare })
+    me.arms.len() - 1
+}
+
+/// Another weapon in the same hands, full.
+pub fn Guns.take(mut me: Guns, arm: u64, gun: str) { me.arms[arm] = Arm { gun: gun.clone(), loaded: me.kind(gun).magazine, fills: 0.0, waits: 0.0, heat: 0.0, tale: "", ..me.arms[arm].clone() } }
+
+/// Where the muzzle is now, and the place that it shall hit: see `Guns.target`. `speed` is how fast its owner goes. Call it in each turn.
+pub fn Guns.hold(mut me: Guns, arm: u64, muzzle: geo.Place, to: geo.Place, speed: f32 = 0.0) {
+    let first = me.arms[arm].aim_before == geo.Vec3.ZERO
+    let way = to.sub(muzzle).normalized()
+    me.arms[arm].muzzle_before = if first { muzzle } else { me.arms[arm].muzzle }
+    me.arms[arm].aim_before = if first { way } else { me.arms[arm].aim }
+    me.arms[arm].muzzle = muzzle
+    me.arms[arm].aim = if way == geo.Vec3.ZERO { me.arms[arm].aim } else { way }
+    me.arms[arm].moving = speed
+}
+
+/// The trigger: `me.guns.pull(rifle, app.input.does("shoot"))` in each turn.
+pub fn Guns.pull(mut me: Guns, arm: u64, down: bool) {
+    if down && !me.arms[arm].down { me.arms[arm].pressed = TRIGGER }
+    me.arms[arm].down = down
+}
+
+/// Begins to fill it. A shot ends that when it takes them one by one.
+pub fn Guns.fill(mut me: Guns, arm: u64) {
+    let kind = me.kind(me.arms[arm].gun)
+    if me.arms[arm].fills > 0.0 || me.arms[arm].loaded >= kind.magazine || me.arms[arm].spare == 0 { return }
+    me.arms[arm].fills = kind.reload
+}
+
+/// How far a bullet can go beside the aim now, in degrees, for a cross on the window that opens.
+pub fn Guns.spread(me: Guns, arm: u64) -> f32 { let kind = me.kind(me.arms[arm].gun); std.f32.min(kind.spread + me.arms[arm].heat + kind.walks * me.arms[arm].moving, std.f32.max(kind.widest, kind.spread)) }
+
+/// What the recoil adds to the view now, in radians: to the right and up.
+pub fn Guns.kick(me: Guns, arm: u64) -> geo.Vec2 { me.arms[arm].kicked }
+
+/// The first thing on a line of sight, such as the middle of the picture: `me.guns.target(me.fight, me.space, hero, app.scene.ray(..))`. A weapon beside the camera then hits what the player sees. What stands between the camera and `who` does not count.
+pub fn Guns.target(me: Guns, fight: Fight, space: bump.Space, who: u64, sight: geo.Sight, asked: bump.Asked = bump.Asked {}, far: f32 = 200.0) -> geo.Place {
+    let way = sight.way.normalized()
+    let begin = sight.from_.add(way.scale(std.f32.max(fight.stands(who).sub(sight.from_).dot(way), 0.0)))
+    let best = if space.ray(begin, way.scale(far), asked) is .Some(hit) { hit.distance } else { far }
+    if fight.on_line(who, begin, way, best, 0.0) is .Some((_, _, along)) { best = along }
+    begin.add(way.scale(best))
+}
+
+/// The zone of an enemy that a line meets first, as it stands now.
+fn Fight.on_line(me: Fight, who: u64, from_: geo.Place, way: geo.Vec3, far: f32, thick: f32) -> Option<(u64, u64, f32)> {
+    let best: Option<(u64, u64, f32)> = .None
+    let least = far
+    for foe in 0..me.all.len() {
+        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() { continue }
+        for z in 0..me.all[foe].zones.len() {
+            let zone = me.all[foe].zones[z]
+            let (a, b) = (zone.now.apply(zone.rod.from_).sub(from_), zone.now.apply(zone.rod.to).sub(from_))
+            let (on, other) = nearest_shares(geo.Vec3.ZERO, way.scale(far), a, b)
+            let gap = way.scale(far * on).distance_to(a.lerp(b, other))
+            let radius = zone.rod.radius + thick
+            if gap > radius { continue }
+            let along = far * on - std.f32.sqrt(radius * radius - gap * gap)
+            if along >= 0.0 && along < least { least = along; best = .Some((foe, z, along)) }
+        }
+    }
+    best
+}
+
+fn Guns.chance(mut me: Guns) -> f32 {
+    me.seed = me.seed ^ (me.seed << 13)
+    me.seed = me.seed ^ (me.seed >> 17)
+    me.seed = me.seed ^ (me.seed << 5)
+    (me.seed >> 8).to_f32() / 16777216.0
+}
+
+/// One turn of all weapons and bullets. What they hit stands in `fight.events`, as for a blow. `asked` names the layers that stop a bullet.
+pub fn Guns.turn(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bump.Space, seconds: f32, asked: bump.Asked = bump.Asked {}) {
+    me.shots.clear()
+    me.landings.clear()
+    if seconds <= 0.0 { return }
+    for i in 0..me.arms.len() { me.serve(fight, i, seconds) }
+    for i in 0..me.bullets.len() { me.fly(mut fight, mut scene, space, i, seconds, asked) }
+    me.bullets.retain({ (one: Bullet) -> bool => !one.over })
+}
+
+/// Shots leave at their own time inside of a turn, so a weapon shoots as fast at 30 turns a second as at 144.
+fn Guns.serve(mut me: Guns, fight: Fight, i: u64, seconds: f32) {
+    let kind = me.kind(me.arms[i].gun)
+    let arm = me.arms[i].clone()
+    if !fight.all[arm.who].alive() { me.arms[i].down = false; return }
+    let now: f32 = 0.0
+    if arm.loaded == 0 && arm.fills <= 0.0 && arm.spare > 0 && (arm.down || arm.pressed > 0.0) { arm.fills = kind.reload }
+    let wants = arm.pressed > 0.0 || kind.holds && arm.down
+    if arm.fills > 0.0 && !(kind.single && wants && arm.loaded > 0) {
+        arm.fills -= seconds
+        while arm.fills <= 0.0 {
+            let room = kind.magazine - arm.loaded
+            let more = std.num.min(if kind.single { 1u32 } else { room }, arm.spare)
+            arm.loaded += more
+            arm.spare -= more
+            if kind.single && arm.loaded < kind.magazine && arm.spare > 0 { arm.fills += kind.reload } else { arm.fills = 0.0; break }
+        }
+        wants = false
+    } else { arm.fills = 0.0 }
+    while wants && arm.loaded > 0 && std.f32.max(arm.waits, now) < seconds {
+        let time = std.f32.max(arm.waits, now)
+        arm.calm(kind, time - now)
+        now = time
+        arm.waits = time + 1.0 / kind.rate
+        arm.loaded -= 1
+        arm.pressed = 0.0
+        me.arms[i] = arm.clone()
+        me.shoot(i, kind, time, seconds)
+        arm.heat = std.f32.min(arm.heat + kind.widens, kind.widest)
+        arm.kicked = arm.kicked.add(geo.vec2(geo.radians(kind.kick.y) * (me.chance() * 2.0 - 1.0), geo.radians(kind.kick.x)))
+        if !kind.holds { break }
+    }
+    arm.calm(kind, seconds - now)
+    arm.waits = std.f32.max(arm.waits - seconds, 0.0)
+    arm.pressed = std.f32.max(arm.pressed - seconds, 0.0)
+    arm.tale = me.arms[i].tale.clone()
+    me.arms[i] = arm
+}
+
+fn Arm.calm(mut me: Arm, kind: Gun, seconds: f32) {
+    me.heat = std.f32.max(me.heat - kind.calms * seconds, 0.0)
+    me.kicked = me.kicked.scale(std.f32.exp(-kind.settles * seconds))
+}
+
+fn Guns.shoot(mut me: Guns, i: u64, kind: Gun, time: f32, seconds: f32) {
+    let arm = me.arms[i].clone()
+    let part = time / seconds
+    let from_ = arm.muzzle_before.lerp(arm.muzzle, part)
+    let aim = arm.aim_before.lerp(arm.aim, part).normalized()
+    let side = aim.cross(if std.f32.abs(aim.y) > 0.95 { geo.Vec3.RIGHT } else { geo.Vec3.UP }).normalized()
+    let up = side.cross(aim)
+    let wide = std.f32.tan(geo.radians(me.spread(i)))
+    me.shots.push(i)
+    for _ in 0..kind.count {
+        let (angle, far) = (me.chance() * geo.TAU, wide * std.f32.sqrt(me.chance()))
+        let way = aim.add(side.scale(geo.cos(angle) * far)).add(up.scale(geo.sin(angle) * far)).normalized()
+        me.bullets.push(Bullet { gun: arm.gun.clone(), by: arm.who, arm: i, at: from_, way: way.scale(if kind.speed > 0.0 { kind.speed } else { kind.far }), begin: part, off: geo.degrees(aim.angle_to(way)) })
+    }
+}
+
+fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bump.Space, i: u64, seconds: f32, asked: bump.Asked) {
+    let one = me.bullets[i].clone()
+    let kind = me.kind(one.gun)
+    let at_once = kind.speed <= 0.0
+    let time = seconds * (1.0 - one.begin)
+    let fall = geo.vec3(0.0, -kind.drop, 0.0)
+    let way = if at_once { one.way } else { one.way.scale(time).add(fall.scale(0.5 * time * time)) }
+    let long = std.f32.min(way.length(), std.f32.max(kind.far - one.gone, 0.0))
+    if way.length() > long { way = way.normalized().scale(long) }
+    let share: f32 = 1.0
+    let end = End.Air
+    let normal = way.normalized().neg()
+    if space.ray(one.at, way, asked) is .Some(hit) { share = hit.distance / std.f32.max(long, 0.0001); end = .Wall; normal = hit.normal }
+    let met: Option<Met> = .None
+    for foe in 0..fight.all.len() {
+        if foe == one.by || fight.all[foe].side == fight.all[one.by].side || !fight.all[foe].alive() { continue }
+        for z in 0..fight.all[foe].zones.len() {
+            let zone = fight.all[foe].zones[z]
+            let moves = arc(zone.before, zone.now)
+            let (first, last) = if at_once { (moves.at(one.begin), moves.at(one.begin)) } else { (moves.at(one.begin), zone.now) }
+            let found = pass(Rod { radius: kind.thick }, (Stand { at: one.at }, Stand { at: one.at.add(way) }), zone.rod, (first, last), 0.0, share, BULLET_FINER)
+            if found.gap < one.near { one.near = found.gap; one.near_to = "`${zone.name}` of $foe after ${fixed(one.gone + long * found.share, 1)} m" }
+            if found.gap <= 0.0 && found.share < share { share = found.share; end = .Fighter; met = .Some(Met { foe, zone: z, pass: found, blade: 0 }) }
+        }
+    }
+    let far = one.gone + long * share
+    let at = one.at.add(way.scale(share))
+    let beside = "It left ${fixed(one.off)} degrees beside the aim."
+    if end == .Fighter {
+        let hit = met ?? return
+        let part = if kind.fades.y > kind.fades.x { geo.mix(1.0, kind.least, geo.clamp((far - kind.fades.x) / (kind.fades.y - kind.fades.x), 0.0, 1.0)) } else { 1.0 }
+        let blow = Move { harm: kind.harm * part, shock: kind.shock, push: kind.push, stop: 0.0 }
+        let told = fight.judge(mut scene, one.by, hit, blow, one.gun, time, true)
+        me.arms[one.arm].tale = "The last bullet of `${one.gun}`: $told of ${hit.foe} after ${fixed(far, 1)} m, with ${fixed(part)} of its harm. $beside"
+    } else if end == .Wall { me.arms[one.arm].tale = "The last bullet of `${one.gun}` hit a wall after ${fixed(far, 1)} m.${one.nearest()} $beside" }
+    me.landings.push(Landing { arm: one.arm, from_: one.at, at, normal, end })
+    if end == .Air && !at_once && far < kind.far - 0.001 {
+        let _ = me.landings.pop() ?? Landing { arm: 0, from_: at, at, normal, end }
+        one.at = at
+        one.way = one.way.add(fall.scale(time))
+        one.gone = far
+        one.begin = 0.0
+        me.bullets[i] = one
+        return
+    }
+    if end == .Air { me.arms[one.arm].tale = "The last bullet of `${one.gun}` flew ${fixed(far, 1)} m and hit nothing.${one.nearest()} $beside" }
+    me.bullets[i].over = true
+}
+
+const BULLET_FINER: u32 = 16
+
+fn Bullet.nearest(me: Bullet) -> str { if me.near_to == "" { "" } else { " It came no nearer than ${fixed(me.near)} m to ${me.near_to}." } }
+
+/// What became of the last bullet of a weapon, in words.
+pub fn Guns.why(me: Guns, arm: u64) -> str {
+    let one = me.arms[arm]
+    let state = if one.fills > 0.0 { "full in ${fixed(one.fills)} s" } else if one.loaded == 0 { "empty" } else { "ready in ${fixed(one.waits)} s" }
+    "${if me.bullets.any({ (bullet: Bullet) -> bool => bullet.arm == arm }) { "The last bullet still flies." } else if one.tale == "" { "It did not shoot yet." } else { one.tale.clone() }}\n`${one.gun}` of ${one.who}: ${one.loaded} shots in it, ${one.spare} beside it, $state, spread ${fixed(me.spread(arm))} degrees"
+}
+
+impl bloodbit.Part for Guns {
+    fn about() -> bloodbit.About { bloodbit.About { name: "guns", fits: "0.1", asks: "list, why NUMBER (what became of the last bullet of this weapon)" } }
+
+    fn faults(me: Guns, app: bloodbit.App) -> Vec<str> {
+        let all: Vec<str> = []
+        for one in me.arms { if !me.kinds.names.contains(one.gun) { all.push("There is no weapon `${one.gun}`; the file has ${std.text.join(me.kinds.names, ", ")}") } }
+        for i in 0..me.kinds.names.len() {
+            let kind = me.kinds.all[i]
+            if kind.rate <= 0.0 { all.push("[${me.kinds.names[i]}] has no `rate`, so it never shoots a second time") }
+            if kind.widest < kind.spread { all.push("[${me.kinds.names[i]}] has a `widest` spread below its `spread` at rest") }
+        }
+        all
+    }
+
+    fn answer(mut me: Guns, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 1 && words[0] == "list" { return .Some(std.text.join([me.why(i) for i in 0..me.arms.len()], "\n")) }
+        if words.len() != 2 || words[0] != "why" { return .None }
+        let arm = std.num.parse_u64(words[1]) ?? return .None
+        .Some(if arm < me.arms.len() { me.why(arm) } else { "There are ${me.arms.len()} weapons, from 0" })
+    }
+}
