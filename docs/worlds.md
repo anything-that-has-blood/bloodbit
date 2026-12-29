@@ -18,8 +18,8 @@ me.at = me.at.add(way.normalized().scale(4.0 * app.seconds))      // Place + Vec
 
 ## Shaders
 
-A shader stays `f32`. All places in it (`MODEL_MATRIX`, `INV_VIEW_MATRIX`, `world_vertex_coords`) count from the middle of the world while the camera is at most 1024 m from it on each axis.
-Farther away they count from a point near the camera, which moves in whole steps of 1024 m. `app.scene.picture_middle()` is this point: give a shader a place as `place.sub(app.scene.picture_middle())`.
+A shader stays `f32`. All places in it (`MODEL_MATRIX`, `INV_VIEW_MATRIX`, `world_vertex_coords`) count from the middle of the world while the camera is at most 4096 m from it on each axis.
+So a world of a few kilometres needs nothing of what follows. Farther away they count from a point near the camera, which moves in whole steps of 1024 m. `app.scene.picture_middle()` is this point: give a shader a place as `place.sub(app.scene.picture_middle())`.
 A pattern that repeats after 1, 2, 4 ... 1024 m does not jump when the point moves.
 
 In the frame in which the point moves, things have no way of their own for `.Gathered` edges.

@@ -37,7 +37,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
   - `bloodbit.around(...)` is a place: `.vec3()` when you need the way.
   - `app.scene.camera`, `at:` of all things and `Survey.update { at => ... }` take and give places. The ground of `Survey` answers with an `f64`.
   - Old saves and tapes load as before. Bodies round their moves in another way, so a pile that falls can lie differently than before: tapes that count on it, and numbers of a state in a test, need a new recording.
-- **A shader that takes a place of the world** as a number gets it from `app.scene.picture_middle()` when the camera goes farther than 1024 m from the middle ([worlds.md](worlds.md#shaders)).
+- **A shader that takes a place of the world** as a number gets it from `app.scene.picture_middle()` when the camera goes farther than 4096 m from the middle ([worlds.md](worlds.md#shaders)).
 - **`Scene.shake`** moves a flat camera by a part of what it sees, and does not turn it any more.
 - **A shader that reads `MODEL_MATRIX`** in `fragment()` or `light()` gets a message. It read a random number before.
 - **A shader made after the start** is not in a page. Name it with `app.scene.shader_later(text)` in `start`; `tools/bit GAME check shaders` finds it.
