@@ -8,8 +8,8 @@ namespace host
 pub enum Want { Meshes(u64), Sheet { at: u64, sheet: assets.Sheet, less: u32 }, Shared { at: u64, sheet: assets.Sheet, less: u32 }, Tracks { clip: u64, piece: u64, limbs: u64 } }
 
 /// What to read. `Pull` only brings it from the server into the store. `known` names the shared pictures that the game has already.
-/// `shares` says where these are when they are packed. `soon` is in how many seconds somebody needs it: what is needed first is read first. `less` leaves the largest copies of all pictures out.
-pub struct Errand { pub kind: Kind, pub supply: Supply = Supply { path: "" }, pub known: Vec<str> = [], pub shares: Vec<(str, Supply)> = [], pub wants: Vec<(Want, Supply)> = [], pub less: u32 = 0, pub soon: f64 = 0.0, pub grown: u64 = 0, number: u64 = 0, tries: u32 = 0 }
+/// `shares` says where these are when they are packed. `soon` is in how many seconds somebody needs it: what is needed first is read first. `less` leaves the largest copies of all pictures out. `brought` are the checksums of the parts that came from the server for it.
+pub struct Errand { pub kind: Kind, pub supply: Supply = Supply { path: "" }, pub known: Vec<str> = [], pub shares: Vec<(str, Supply)> = [], pub wants: Vec<(Want, Supply)> = [], pub less: u32 = 0, pub soon: f64 = 0.0, pub grown: u64 = 0, number: u64 = 0, tries: u32 = 0, brought: Vec<u64> = [] }
 
 /// Why something is not whole: the file, and what is wrong with it. An empty text says that it cannot be opened.
 pub struct Fault { pub path: str, pub what: str = "" }
@@ -62,6 +62,13 @@ fn Errand.origins(errand: Errand) -> Vec<(assets.Cut, Origin)> needs { std.sys.F
     all
 }
 
+/// The same at the end: where each part was when somebody needed it. One from the server counts once, for whoever brought it.
+fn Errand.whence(errand: Errand) -> Vec<(assets.Cut, Origin)> needs { std.sys.Fs } {
+    let left: std.Set<u64> = std.Set.new()
+    for sum in errand.brought { let _ = left.insert(sum) }
+    [(cut.clone(), if left.remove(cut.part.sum) { Origin.Server } else { origin }) for (cut, origin) in errand.origins() if !(origin is .Server)]
+}
+
 /// Those that are in the store, also when others are missing.
 fn Errand.arrived(errand: Errand) -> Vec<(assets.Cut, Origin)> needs { std.sys.Fs } { [one.clone() for one in errand.origins() if one.1 is .Store] }
 
@@ -70,16 +77,18 @@ fn Errand.source(errand: Errand) -> Source { for supply in errand.supplies() { i
 /// For a thread that may wait: brings all from the server first. `patience` says how long, in nanoseconds, and what is left of it goes to the next one.
 pub fn Errand.done_at_last(errand: Errand, mut patience: u64, grow: |u64| -> stage.Mesh) -> Parcel needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let begin = std.sys.Clock.now()
-    let came = errand.origins()
+    let asked = errand.clone()
+    for cut in far_cuts(errand.origins()) { asked.brought.push(cut.part.sum) }
     let tries: u32 = 0
     while true {
         let far = far_cuts(errand.origins())
         if far.is_empty() || std.sys.Clock.now() - begin >= patience { break }
-        let _ = errand.source().bring(far, "now", FIRST_GUESS, tries, { => std.sys.Clock.now() - begin >= patience })
+        let _ = errand.source().bring(far, "now", FIRST_GUESS, tries, { _ => () }, { => std.sys.Clock.now() - begin >= patience })
         tries += 1
         if !errand.here() { std.sys.Clock.sleep(std.time.millis(200)) }
     }
     patience = patience.saturating_sub(std.sys.Clock.now() - begin)
+    let came = asked.whence()
     let parcel = errand.done(grow)
     parcel.note(came)
     if parcel.far { parcel.fault(errand.supply.path, "the server ${errand.source().address} did not give it") }

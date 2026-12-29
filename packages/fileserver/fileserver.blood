@@ -17,14 +17,27 @@ pub fn open(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoErro
     listener
 }
 
+/// What somebody asked for: a file, and with a `size` some bytes of it.
+pub struct Asked { pub file: str, pub at: u64 = 0, pub size: u64 = 0 }
+
+/// The list of a server that runs for long does not grow for ever.
+const MOST_TOLD: u64 = 100000
+
 /// Hands out the files of a folder until it is `over`.
 pub fn serve(listener: std.os.Fd, folder: str, weather: Weather, over: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let told = std.sync.Mutex.new<Vec<Asked>>([])
+    serve_and_tell(listener, folder, weather, over, told)
+    let _ = std.sync.Mutex.into_inner(move told)
+}
+
+/// The same, and `told` has what others asked for, for a test that counts it.
+pub fn serve_and_tell(listener: std.os.Fd, folder: str, weather: Weather, over: std.sync.Atomic<bool>, told: std.sync.Mutex<Vec<Asked>>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let asked = std.sync.Atomic.new(0u64)
-    std.tasks.for_n_unordered(HANDS, HANDS) { _ => hand_out(listener, folder, weather, asked, over) }
+    std.tasks.for_n_unordered(HANDS, HANDS) { _ => hand_out(listener, folder, weather, asked, told, over) }
 }
 
 /// Several of these run at the same time, and `asked` counts for all of them.
-fn hand_out(listener: std.os.Fd, folder: str, weather: Weather, asked: std.sync.Atomic<u64>, over: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+fn hand_out(listener: std.os.Fd, folder: str, weather: Weather, asked: std.sync.Atomic<u64>, told: std.sync.Mutex<Vec<Asked>>, over: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     while !over.load(.Acquire) {
         try {
             if !heard(listener, A_SECOND / 10)? { continue }
@@ -35,7 +48,11 @@ fn hand_out(listener: std.os.Fd, folder: str, weather: Weather, asked: std.sync.
             if read_head(visitor, mut request)? is .Some(end) {
                 let number = asked.fetch_add(1, .Relaxed) + 1
                 if weather.slow > 0 { std.sys.Clock.sleep(std.time.Duration { ns: (weather.slow * 1000000).to_i64() }) }
-                let answer = answer_to(folder, request.view_of()[0..end].to_vec().into_str() ?? "")
+                let words = request.view_of()[0..end].to_vec().into_str() ?? ""
+                let (at, size) = asked_range(words) ?? (0, 0)
+                let one = Asked { file: asked_file(first_line(words)) ?? "", at, size }
+                told.with { mut told => if told.len() < MOST_TOLD { told.push(one.clone()) } }
+                let answer = answer_to(folder, words)
                 if weather.lost > 0 && number % weather.lost == 0 {
                     if number / weather.lost % 2 == 0 { std.sys.Net.send(visitor, answer[0..answer.len() / 2])? } else { let begin = std.sys.Clock.now(); while !over.load(.Acquire) && std.sys.Clock.now() - begin < SILENT { if heard(visitor, A_SECOND / 10)? { break } } }
                     continue

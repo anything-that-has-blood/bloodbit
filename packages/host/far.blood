@@ -4,8 +4,6 @@ namespace host
 /// Where a part was when somebody needed it.
 @derive(Copy, Eq) pub enum Origin { Disk, Store, Server }
 
-/// Parts with fewer bytes than this between them come in one answer.
-const GAP: u64 = 65536
 const MOST_RUN: u64 = 4194304
 /// An answer that says nothing for so many seconds is lost. Each time that it is asked for again it gets twice the time, because a network can be that slow.
 const SILENCE: u64 = 2
@@ -21,7 +19,7 @@ const FIRST_GUESS: u64 = 500 * MILLISECOND
 /// Some bytes of a pack, and the parts in them.
 struct Run { pack: str, at: u64, size: u64, cuts: Vec<assets.Cut> }
 
-/// Parts that lie beside each other come together.
+/// Parts that lie beside each other come together. What lies between others stays where it is, because a network can cost the player money.
 fn runs_of(cuts: Vec<assets.Cut>) -> Vec<Run> {
     let row = cuts.clone()
     row.sort_by({ (a: assets.Cut, b: assets.Cut) -> std.Ordering => if a.pack != b.pack { if a.pack < b.pack { .Less } else { .Greater } } else { a.part.at.cmp(b.part.at) } })
@@ -31,7 +29,7 @@ fn runs_of(cuts: Vec<assets.Cut>) -> Vec<Run> {
         if runs.len() > 0 {
             let last = runs.len() - 1
             let to = runs[last].at + runs[last].size
-            if runs[last].pack == cut.pack && cut.part.at <= to + GAP && end - runs[last].at <= MOST_RUN {
+            if runs[last].pack == cut.pack && cut.part.at <= to && end - runs[last].at <= MOST_RUN {
                 if cut.part.at >= to || runs[last].cuts.is_empty() { runs[last].cuts.push(cut.clone()) }
                 runs[last].size = std.num.max(runs[last].size, end - runs[last].at)
                 continue
@@ -59,8 +57,8 @@ fn how_to_ask(tries: u32) -> Vec<str> {
 /// How long the first byte of an answer may take: some times longer than usual, and twice as long after each try.
 fn patience_for(usual: u64, tries: u32) -> u64 { (usual * 3 + 200 * MILLISECOND) << std.num.min(tries, 2 * MOST_DOUBLED).to_u64() }
 
-/// Runs `curl` until it is done, until `stops`, or until one of its files did not begin in time. Says how long it took until all of them began.
-fn curl(words: Vec<str>, files: Vec<str>, patience: u64, stops: || -> bool) -> Option<u64> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Runs `curl` until it is done, until `stops`, which sees the files, or until one of its files did not begin in time. Says how long it took until all of them began.
+fn curl(words: Vec<str>, files: Vec<str>, patience: u64, stops: |Vec<str>| -> bool) -> Option<u64> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let command = std.sys.command("curl")
     command.args = ["--disable"]
     for word in words { command.args.push(word.clone()) }
@@ -72,29 +70,30 @@ fn curl(words: Vec<str>, files: Vec<str>, patience: u64, stops: || -> bool) -> O
         let time = std.sys.Clock.now() - begin
         if begun is .None && files.all({ (file: str) -> bool => is_there(file) }) { begun = .Some(time) }
         if ended { break }
-        if stops() || begun is .None && time > patience { std.sys.IoChild.abort(move child); return .None }
+        if stops(files) || begun is .None && time > patience { std.sys.IoChild.abort(move child); return .None }
     }
     let _ = try std.sys.IoChild.close_exit(move child)
     begun
 }
 
-/// Asks the server for parts and puts those that came into the store. Nothing says which ones are missing: whoever needs them looks. `usual` is how long the server takes to begin, and the answer how long it took now.
-fn Source.bring(me: Source, cuts: Vec<assets.Cut>, name: str, usual: u64, tries: u32, stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Asks the server for parts and puts each into the store as soon as it is whole; `landed` hears its checksum. Nothing says which ones are missing: whoever needs them looks. `usual` is how long the server takes to begin, and the answer how long it took now.
+fn Source.bring(me: Source, cuts: Vec<assets.Cut>, name: str, usual: u64, tries: u32, landed: |u64| -> (), stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let runs = runs_of(cuts)
     std.sys.Fs.make_dir_all(me.store) ?? return .Lost
     let files: Vec<str> = ["${me.store}/$COMING$name-$i" for i in 0..runs.len()]
-    let way = if me.door == "" { me.bring_by_curl(runs, files, usual, tries, stops) } else {
+    let kept: Vec<u64> = Vec.filled(runs.len(), 0)
+    let way = if me.door == "" { me.bring_by_curl(runs, files, usual, tries, { begun => me.keep_begun(runs, begun, mut kept, { sum => landed(sum) }); stops() }) } else {
         let silence = SILENCE << std.num.min(tries, MOST_DOUBLED).to_u64()
-        by_door(me.door, [Fetch { address: "${me.address}/${runs[i].pack}", to: files[i].clone(), answer: "", at: runs[i].at, size: runs[i].size, silence, moves: true, free: me.free } for i in 0..runs.len()], patience_for(usual, tries), stops)
+        by_door(me.door, [Fetch { address: "${me.address}/${runs[i].pack}", to: files[i].clone(), answer: "", at: runs[i].at, size: runs[i].size, silence, moves: true, free: me.free } for i in 0..runs.len()], patience_for(usual, tries), { begun => me.keep_begun(runs, begun, mut kept, { sum => landed(sum) }); stops() })
     }
     for i in 0..runs.len() {
         let path = files[i].clone()
-        if (try std.sys.Fs.read(path)) is .Ok(bytes) { me.keep(runs[i], bytes, path); std.sys.Fs.remove(path) ?? {} }
+        if (try std.sys.Fs.read(path)) is .Ok(bytes) { me.keep(runs[i], bytes, path, kept[i]) { sum => landed(sum) }; std.sys.Fs.remove(path) ?? {} }
     }
     way
 }
 
-fn Source.bring_by_curl(me: Source, runs: Vec<Run>, files: Vec<str>, usual: u64, tries: u32, stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn Source.bring_by_curl(me: Source, runs: Vec<Run>, files: Vec<str>, usual: u64, tries: u32, stops: |Vec<str>| -> bool) -> Way needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let words: Vec<str> = if runs.len() > 1 { ["--parallel", "--parallel-immediate"] } else { [] }
     for i in 0..runs.len() {
         if i > 0 { words.push("--next") }
@@ -104,20 +103,42 @@ fn Source.bring_by_curl(me: Source, runs: Vec<Run>, files: Vec<str>, usual: u64,
     if curl(words, files, patience_for(usual, tries), stops) is .Some(time) { .Took(time) } else { .Lost }
 }
 
-/// Only whole parts with the right checksum go into the store. A server that knows no ranges gives the whole pack.
-fn Source.keep(me: Source, run: Run, bytes: Vec<u8>, path: str) needs { std.sys.Fs } {
+/// Only whole parts with the right checksum go into the store. A server that knows no ranges gives the whole pack. The first `kept` ones are there already.
+fn Source.keep(me: Source, run: Run, bytes: Vec<u8>, path: str, kept: u64, landed: |u64| -> ()) needs { std.sys.Fs } {
     let start = if bytes.len() > run.size { run.at } else { 0 }
-    for cut in run.cuts {
+    for cut in run.cuts[kept..] {
         let from_ = start + cut.part.at - run.at
         let end = from_ + cut.part.size.to_u64()
-        if end > bytes.len() { continue }
-        let one = bytes[from_..end].to_vec()
-        let _ = cut.part.open(one.clone()) ?? continue
-        let to = part_file(me.store, cut.part.sum)
-        std.sys.Fs.make_dir_all(to[0..to.rfind("/") ?? 0].clone()) ?? continue
-        std.sys.Fs.write("$path-part", one) ?? continue
-        std.sys.Fs.rename("$path-part", to) ?? {}
+        if end <= bytes.len() && me.keep_one(cut, bytes[from_..end].to_vec(), path) { landed(cut.part.sum) }
     }
+}
+
+/// While answers come, their first parts are whole already, and somebody can wait for them. `kept` says how many of each the store has. When a server sends something else, the end sorts it out.
+fn Source.keep_begun(me: Source, runs: Vec<Run>, files: Vec<str>, mut kept: Vec<u64>, landed: |u64| -> ()) needs { std.sys.Fs } {
+    for i in 0..runs.len() {
+        let run = runs[i]
+        if kept[i] + 1 >= run.cuts.len() { continue }
+        let there = (std.sys.Fs.stat(files[i]) ?? continue).len
+        if there > run.size { continue }
+        for cut in run.cuts[kept[i]..run.cuts.len() - 1] {
+            let from_ = cut.part.at - run.at
+            let size = cut.part.size.to_u64()
+            if from_ + size > there { break }
+            let bytes = part_of(files[i], from_, size) ?? break
+            if bytes.len() != size || !me.keep_one(cut, move bytes, files[i]) { break }
+            landed(cut.part.sum)
+            kept[i] += 1
+        }
+    }
+}
+
+fn Source.keep_one(me: Source, cut: assets.Cut, move bytes: Vec<u8>, path: str) -> bool needs { std.sys.Fs } {
+    let _ = cut.part.open(bytes.clone()) ?? return false
+    let to = part_file(me.store, cut.part.sum)
+    std.sys.Fs.make_dir_all(to[0..to.rfind("/") ?? 0].clone()) ?? return false
+    std.sys.Fs.write("$path-part", bytes) ?? return false
+    std.sys.Fs.rename("$path-part", to) ?? return false
+    true
 }
 
 /// So many requests are on their way at the same time.
@@ -126,15 +147,42 @@ const FAR_READERS: u64 = 10
 const ASKS_AGAIN: u64 = 250000000
 const LONGEST_WAIT: u32 = 7
 
+/// Who needs parts that another thread brings already, and their checksums.
+struct Waiter { errand: Errand, sums: Vec<u64> }
+
+/// Each part comes only once: `coming` has the checksums of those that a thread brings now, and `waiting` who else needs them.
 /// `row` waits for a thread, `busy` has the numbers that threads work on, `stops` those that nobody needs any more, `later` what was lost and when it is asked for again. `usual`: how long the server takes to begin an answer.
-struct Far { source: Source = Source {}, usual: u64 = FIRST_GUESS, room: u64 = 0, row: Vec<Errand> = [], busy: Vec<u64> = [], stops: Vec<u64> = [], later: Vec<(u64, Errand)> = [] }
+struct Far { source: Source = Source {}, usual: u64 = FIRST_GUESS, room: u64 = 0, row: Vec<Errand> = [], busy: Vec<u64> = [], stops: Vec<u64> = [], later: Vec<(u64, Errand)> = [], coming: std.Set<u64> = std.Set.new(), waiting: Vec<Waiter> = [] }
 
 fn Far.recall(mut far: Far, number: u64) -> bool {
     if far.busy.contains(number) { far.stops.push(number); return true }
-    let count = far.row.len() + far.later.len()
+    let count = far.row.len() + far.later.len() + far.waiting.len()
     far.row.retain({ (one: Errand) -> bool => one.number != number })
     far.later.retain({ (one: (u64, Errand)) -> bool => one.1.number != number })
-    far.row.len() + far.later.len() < count
+    far.waiting.retain({ (one: Waiter) -> bool => one.errand.number != number })
+    far.row.len() + far.later.len() + far.waiting.len() < count
+}
+
+/// The parts that nobody else brings are now for the one who asks.
+fn Far.claim(mut far: Far, cuts: Vec<assets.Cut>) -> Vec<assets.Cut> { [cut.clone() for cut in cuts if far.coming.insert(cut.part.sum)] }
+
+/// These parts came, or whoever wanted to bring them could not. Those who waited go on, and the answer is how many.
+fn Far.give_back(mut far: Far, sums: Vec<u64>) -> u64 {
+    for sum in sums { let _ = far.coming.remove(sum) }
+    let count = far.waiting.len()
+    let left: Vec<Waiter> = []
+    for one in std.mem.take(mut far.waiting) { if one.sums.any({ (sum: u64) -> bool => far.coming.contains(sum) }) { left.push(one.clone()) } else { far.row.push(one.errand.clone()) } }
+    far.waiting = move left
+    count - far.waiting.len()
+}
+
+/// Somebody gave up, but others wait for what it brings.
+fn Far.awaited(far: Far, cuts: Vec<assets.Cut>) -> bool { far.waiting.any({ (one: Waiter) -> bool => cuts.any({ (cut: assets.Cut) -> bool => one.sums.contains(cut.part.sum) }) }) }
+
+fn Far.hurry(mut far: Far, number: u64, soon: f64) {
+    if hurried(mut far.row, number, soon) { return }
+    for one in mut far.later { if one.1.number == number { one.1.soon = soon } }
+    for one in mut far.waiting { if one.errand.number == number { one.errand.soon = soon } }
 }
 
 /// The game has a server. `room`: how many bytes the store can have.
@@ -194,26 +242,39 @@ pub fn Lines.fetch_far(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.sy
     last.save()
 }
 
+fn Lines.give_back(lines: Lines, sums: Vec<u64>) {
+    let count = lines.far.with { mut far => far.give_back(sums) }
+    for _ in 0..count { let _ = lines.far_rings.try_send(1) }
+}
+
 fn Lines.wait_for_server(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     while true {
         let _ = try { lines.far_rings.recv()? } catch { std.sync.ChannelClosed { .. } => return }
         if lines.far_rings.is_closed() { return }
         let .Some(errand) = lines.far.with { mut far => let one = first_of(mut far.row); if one is .Some(errand) { far.busy.push(errand.number) }; one } else { continue }
         let number = errand.number
-        let came = errand.origins()
-        let usual = lines.far.with { mut far => far.usual }
-        let way = errand.source().bring(far_cuts(came), "$number", usual, errand.tries, { => lines.far_rings.is_closed() || lines.far.with { mut far => far.stops.contains(number) } })
+        let source = errand.source()
+        let missing = far_cuts(errand.origins())
+        let (mine, usual) = lines.far.with { mut far => (far.claim(missing), far.usual) }
+        // Another thread can have brought one between the look and the claim.
+        let cuts = [cut.clone() for cut in mine if source.origin(cut) is .Server]
+        let way: Option<Way> = if cuts.is_empty() { .None } else { .Some(source.bring(cuts, "$number", usual, errand.tries, { sum => lines.give_back([sum]) }, { => lines.far_rings.is_closed() || lines.far.with { mut far => far.stops.contains(number) && !far.awaited(cuts) } })) }
+        let brought: Vec<(assets.Cut, Origin)> = [(cut.clone(), Origin.Server) for cut in cuts if !(source.origin(cut) is .Server)]
+        for (cut, _) in brought { errand.brought.push(cut.part.sum) }
+        lines.give_back([cut.part.sum for cut in mine])
         let stopped = lines.far.with { mut far =>
             let stopped = far.stops.contains(number)
-            if way is .Took(time) { far.usual = (far.usual * 3 + time) / 4 }
+            if way is .Some(.Took(time)) { far.usual = (far.usual * 3 + time) / 4 }
             far.busy.retain({ (one: u64) -> bool => one != number })
             far.stops.retain({ (one: u64) -> bool => one != number })
             stopped
         }
         if lines.far_rings.is_closed() { return }
-        if stopped { lines.keep(errand.arrived()); continue }
-        if way is .Pay { lines.keep(errand.arrived()); lines.deliver(Parcel { number, pays: true }); continue }
+        lines.keep(brought)
+        if stopped { let parcel = Parcel { number }; parcel.note(errand.whence()); lines.deliver(move parcel); continue }
+        if way is .Some(.Pay) { lines.keep(errand.arrived()); lines.deliver(Parcel { number, pays: true }); continue }
         if errand.here() {
+            let came = errand.whence()
             let parcel = errand.done { _ => stage.Mesh {} }
             if !parcel.far {
                 parcel.note(came)
@@ -224,10 +285,23 @@ fn Lines.wait_for_server(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.
             }
         }
         lines.keep(errand.arrived())
-        let wait = ASKS_AGAIN << std.num.min(errand.tries, LONGEST_WAIT).to_u64()
-        errand.tries += 1
-        lines.far.with { mut far => far.later.push((std.sys.Clock.now() + wait, move errand)) }
+        lines.ask_again(errand, brought.len() < cuts.len())
     }
+}
+
+/// Something is missing. What another thread brings is worth to wait for, and what was `lost` is asked for again after a pause.
+fn Lines.ask_again(lines: Lines, move errand: Errand, lost: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let sums = [cut.part.sum for cut in far_cuts(errand.origins())]
+    let now = std.sys.Clock.now()
+    let next = lines.far.with { mut far =>
+        if lost {
+            let wait = ASKS_AGAIN << std.num.min(errand.tries, LONGEST_WAIT).to_u64()
+            errand.tries += 1
+            far.later.push((now + wait, move errand))
+            false
+        } else if sums.any({ (sum: u64) -> bool => far.coming.contains(sum) }) { far.waiting.push(Waiter { errand: move errand, sums }); false } else { far.row.push(move errand); true }
+    }
+    if next { let _ = lines.far_rings.try_send(1) }
 }
 
 /// Two addresses never share a table, but they share the parts that are the same.
@@ -255,8 +329,8 @@ fn Source.bring_table(me: Source, to: str, stops: || -> bool) needs { std.sys.Fs
     if me.door == "" {
         let words = how_to_ask(1)
         for word in ["--output", path.clone(), "${me.address}/${assets.TABLE}"] { words.push(word.clone()) }
-        let _ = curl(words, [path.clone()], patience_for(FIRST_GUESS, 1), stops)
-    } else { let _ = by_door(me.door, [Fetch { address: "${me.address}/${assets.TABLE}", to: path.clone(), answer: "", most: MOST_TABLE, silence: SILENCE * 2, moves: true }], patience_for(FIRST_GUESS, 1), stops) }
+        let _ = curl(words, [path.clone()], patience_for(FIRST_GUESS, 1), { _ => stops() })
+    } else { let _ = by_door(me.door, [Fetch { address: "${me.address}/${assets.TABLE}", to: path.clone(), answer: "", most: MOST_TABLE, silence: SILENCE * 2, moves: true }], patience_for(FIRST_GUESS, 1), { _ => stops() }) }
     let bytes = std.sys.Fs.read(path) ?? return
     if (try assets.Table.read(move bytes)) is .Ok(_) { std.sys.Fs.rename(path, to) ?? {} } else { std.sys.Fs.remove(path) ?? {} }
 }

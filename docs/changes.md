@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A part of a pack comes from the server only once**, also when several models need it in the same moment, and nothing between two parts comes along. `convoy` brings 238 KB in place of 371 KB ([packs.md](packs.md#from-a-server)).
 - **A town whose cars change their form**: with the new package `bustle` a car is a number far away, a box that can be touched near a player, and a body with wheels, dents and weight when somebody hits it. Later it is a number again, with the same place, speed, colour, damage and driver.
   How many drive where at which hour stands in a text file. **[crosstown](../examples/crosstown/crosstown.blood)** has 200 of them, see [bustle.md](bustle.md).
 - **People in other hands**: `hold` and `let_go` of the package `folk` take somebody out of their day, `stay` lets them wait on the way, `lead` sends them to a place, a noise can send them away, and `goes = "stroll"` leads from one place of their own to the next ([folk.md](folk.md#somebody-else-says-where-they-are)).

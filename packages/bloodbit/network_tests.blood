@@ -28,14 +28,18 @@ fn clear_far(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 fn wrong(checks: [(str, bool)]) -> str { std.text.join([name.clone() for (name, good) in checks if !good], ", ") }
 
 /// Plays with the threads of a game, while a server hands out the packs. Gives what `play` found wrong.
-fn with_server(far: str, weather: fileserver.Weather, on: bool, play: |host.Lines, str| -> str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+fn with_server(far: str, weather: fileserver.Weather, on: bool, play: |host.Lines, str| -> str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } { with_count(far, weather, on, play)?.0 }
+
+/// The same, and what the game asked the server for.
+fn with_count(far: str, weather: fileserver.Weather, on: bool, play: |host.Lines, str| -> str) -> (str, Vec<fileserver.Asked>) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
     let listener = fileserver.open(0)?
     defer std.sys.Net.close_quiet(move listener)
     let address = "http://127.0.0.1:${if on { std.sys.Net.local_port(listener)? } else { 1u16 }}"
     let over = std.sync.Atomic.new(false)
+    let told = std.sync.Mutex.new<Vec<fileserver.Asked>>([])
     let lines = host.Lines.new()
     let said = scope {
-        let server = fork { fileserver.serve(listener, "$far/packs", weather, over) }
+        let server = fork { fileserver.serve_and_tell(listener, "$far/packs", weather, over, told) }
         let reader = fork { lines.fetch { _ => stage.Mesh {} } }
         let waiter = fork { lines.fetch_far() }
         let said = play(lines, address)
@@ -47,13 +51,31 @@ fn with_server(far: str, weather: fileserver.Weather, on: bool, play: |host.Line
         said
     }
     host.Lines.release(move lines)
-    said
+    (said, std.sync.Mutex.into_inner(move told))
+}
+
+/// How many times the server gave the part that came most often, and how many bytes of packs it gave.
+fn most_often(far: str, asked: Vec<fileserver.Asked>) -> (u64, u64) needs { std.sys.Fs } fails { std.sys.IoError, assets.Broken } {
+    let table = assets.Table.read(std.sys.Fs.read("$far/packs/table")?)?
+    let (most, bytes): (u64, u64) = (0, 0)
+    for one in asked { bytes += one.size }
+    for part in table.parts {
+        let pack = table.packs[part.pack.to_u64()].name
+        most = std.num.max(most, asked.count({ (one: fileserver.Asked) -> bool => one.file == pack && one.at < part.at + part.size.to_u64() && one.at + one.size > part.at }))
+    }
+    (most, bytes)
 }
 
 fn far_app(far: str, address: str, store: u32 = 1000) -> App needs { engine.Os } { new_app(Window { store }, Place { home: "$far/home", variables: [("BLOODBIT_BUNDLE", address.clone())] }) }
 
 /// A turn, and time for the threads.
 fn App.slow_turn(mut app: App, lines: host.Lines) needs { engine.Os } { app.part_turn(lines, false); std.sys.Clock.sleep(std.time.millis(4)) }
+
+/// Gives the threads time until something is so, for 20 seconds at most.
+fn until(is_so: || -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..4000u32 { if is_so() { return true }; std.sys.Clock.sleep(std.time.millis(5)) }
+    false
+}
 
 /// Turns until all is there, for some seconds at most.
 fn App.wait_for_all(mut app: App, lines: host.Lines, seconds: u64) needs { engine.Os } {
@@ -95,6 +117,50 @@ test "models come from a slow server that loses answers, and the next game needs
             let traffic = app.traffic()
             wrong([("heroes $heroes", heroes == HEROES), ("server", traffic.server == 0), ("store", traffic.store > 100000), ("late", [one.path.clone() for one in traffic.late if one.seconds > 1.0].is_empty())])
         })? == ""
+    }
+}
+
+test "a part that several models need comes from the server only once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("once")?
+        write_far(far, 0)?
+        let server: u64 = 0
+        let (said, asked) = with_count(far, fileserver.Weather { slow: 100 }, true) { lines, address =>
+            let app = far_app(far, address)
+            app.download("two", ["hero0", "hero1"])
+            let heroes = app.whole_heroes(lines, 60)
+            for _ in 0..3000u32 { if app.downloaded("two") == 1.0 { break }; app.slow_turn(lines) }
+            server = app.traffic().server
+            wrong([("heroes $heroes", heroes == HEROES), ("region ${app.downloaded("two")}", app.downloaded("two") == 1.0), ("again", app.traffic().again == 0)])
+        }?
+        let (most, bytes) = most_often(far, asked)?
+        assert said == "" && most == 1 && bytes == server
+    }
+}
+
+test "who gives up takes nothing away from those who wait for the same part, and does not bring it a second time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("gives-up")?
+        write_far(far, 0)?
+        for quitter in 0..3u64 {
+            if std.sys.Fs.exists("$far/home")? { std.sys.Fs.remove_tree("$far/home")? }
+            let (said, asked) = with_count(far, fileserver.Weather { slow: 400 }, true) { lines, address =>
+                let app = far_app(far, address)
+                app.part_turn(lines, false)
+                let piece = host.Supply { path: "assets/hero0.model", source: app.files.shelf.source.clone(), haul: .Some(assets.Haul { cuts: app.files.shelf.cuts_of("assets/hero0.model") }) }
+                let sent = [lines.send(host.Errand { kind: .Pull, supply: piece.clone() }) for _ in 0..3u32]
+                let waits = until { => lines.far.with { mut far => far.waiting.len() == 2 } }
+                let gone = lines.recall(sent[quitter])
+                let came: Vec<u64> = []
+                let all = until { =>
+                    while lines.parcel() is .Some(parcel) { if parcel.number != sent[quitter] { came.push(parcel.number) } }
+                    came.len() == 2
+                }
+                wrong([("waits", waits), ("gone", gone), ("came $came", all)])
+            }?
+            let (most, bytes) = most_often(far, asked)?
+            assert said == "" && most == 1 && bytes > 0
+        }
     }
 }
 
