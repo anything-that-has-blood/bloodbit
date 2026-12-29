@@ -173,23 +173,46 @@ me.walls.clear(mut me.space)                                         // before `
 
 ## The walk through all houses
 
+    tools/bit borough survey                     # through all of it, with a map and a picture of each finding
     tools/bit layout borough                     # streets and houses, and what is wrong with them
-    tools/bit layout borough survey              # walks from the street into each room of each house
-    tools/bit layout borough survey mill_7       # only this one
+    tools/bit layout borough survey              # the walk alone, without the game
+    tools/bit layout borough survey mill_7       # only this house
     tools/bit layout borough seed 12 survey      # with another seed
 
-The answers lie in [the store of kiln](kiln.md#the-store): after a change it walks only through the streets where something changed. 6,847 houses took 27 s the first time and 2 s the second time, on four cores of an Intel Xeon Processor @ 2.30GHz.
-It needs no window, and it ends with 1 when something is wrong:
+It looks at each part of the world and names, with the place and the line of the file that did it:
 
-    mill_7 at 8.1 -8.4: nobody gets in: the front door is walled up by `bricks` (examples/borough/hands/elm.toml:8)
-        see it: camera 8.1 9.0 -5.4 8.1 0 -8.4
+| What | How it finds it |
+| --- | --- |
+| **Rooms that nobody enters** | somebody walks from the street into each room, also over the stairs: "nobody gets in: the front door is walled up by `bricks`" |
+| **Streets where no car gets through** | a car of 1.9 x 4.2 metres goes along each lane, both ways: "no car gets through this street: `cart` stands on it". Also streets that do not meet the others |
+| **Holes, and land that is closed off** | somebody walks from the streets over all the land: "a hole 3.1 metres deep: who falls in does not come out", "nobody gets to these 88 square metres: they lie between `fence_1`, `fence_2`". Less than 10 square metres are a gap behind a bush, and it says nothing |
+| **Things that float** or lie below the ground | what it stands on: the land, a floor, another thing. `hangs = true` under `[thing.lamp]` allows it |
+| **Slow places, and too much memory** | the triangles and bytes of all shapes that one sees from a place, see below |
 
-It goes over the stairs too: "nobody gets up to `up_landing`: the way over the stairs is walled up by `bricks`".
-`tools/bit borough "layout survey"` asks the open game the same. The second line is a step for it: `tools/bit borough camera 8.1 9.0 -5.4 8.1 0 -8.4 look`.
+    1. mill at 10.0 -26.0: no car gets through this street: `cart` (examples/borough/hands/elm.toml:8) stands on it
+        see it: camera 10.0 22.0 -20.0 10.0 0.0 -26.0
+    22 houses and 13 squares of 48 metres walked through, 1 fault
+    the most is to be seen at 24.0 24.0: 87592 triangles, 8.9 megabytes of shapes
+
+![The map of the borough with three findings: a cart on Mill Street, a yard with a fence all round, and a crate in the air](pictures/borough-survey.png)
+
+- `tools/bit GAME survey` puts the map with the numbers of the findings into `dist/survey/GAME/map.svg`, starts the game from its beginning, and makes a picture of each: `dist/live/GAME/survey-1.png`. A game that shows only what is near its player has nothing to show far away: there the map helps.
+- **It walks only where something changed.** The answers for each street and each square of 48 metres lie in [the store of kiln](kiln.md#the-store). 864 houses and 224 squares took 15 s the first time and 0.4 s the second time, on four cores of an Intel Xeon Processor @ 2.30GHz.
+- It needs no window, and it ends with 1 when something is wrong. `tools/bit borough "layout survey"` asks the open game the same, and `town.tour()` does it in a test.
+- Limits stand in the rules, because only the game knows what its players can bear:
+
+```toml
+[limits]
+seen = 240                         # so many metres somebody sees
+triangles = 2000000                # at most so many from one place
+megabytes = 300
+```
+
+It counts what `layout` made and knows no time of a frame: go to the place that it names, and `tools/bit GAME report` measures there.
 
 ## A map
 
-`tools/bit layout borough plan town.svg` draws the streets, rooms, things and names, those by hand in yellow. With `plan town.svg 1` it has the rooms of the first floor. `town.plan()` gives the same text in a game. A house on the map that stands wrong has its name there, so it can go into a file by hand.
+`tools/bit layout borough plan town.svg` draws the streets, rooms, things and names, those by hand in yellow. With `plan town.svg 1` it has the rooms of the first floor. `town.plan()` gives the same text in a game, and `town.plan(0, town.tour().found)` marks what the walk found. A house on the map that stands wrong has its name there, so it can go into a file by hand.
 
 ![The map of the borough with the names of the houses](../examples/borough/plan.svg)
 
@@ -197,4 +220,5 @@ It goes over the stairs too: "nobody gets up to `up_landing`: the way over the s
 
 - Streets of a district form a grid that `wander` bends, also on a hill: they do not go round it. A house stands on its base and is never cut into the slope.
 - On hills the land below a street lies 0.12 metres under its asphalt, so that it never shows through, and a walker goes on the land.
+- The walk is for worlds from these rules. For another one there are [`places`](judge.md#places-what-floats-sticks-or-cannot-be-reached), `bots` and `report`. A closed place that is larger than about 70 metres it does not find on foot, and what a game adds beside `layout` it does not see.
 - Houses are rectangles with walls of boxes, and all floors of one have the same list of rooms, each in another order. For a look of your own read `town.houses`: `rooms`, `doors`, `windows` and `things` are plain data, and `house.place(at)` gives a place of it in the world.
