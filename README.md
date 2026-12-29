@@ -1,10 +1,10 @@
 # Handover: bloodbit on a computer without a graphics card
 
-State: 29 December 2026. You are the new **lead** for the work below. Delete the branch `handover/notes` when you do not need it any more.
+State: 29 December 2026. You are the **lead** for the work in "Your work". Another lead works on the other computer at the same time. Delete the branch `handover/notes` when you do not need it any more.
 
 **The goal of the owner:** "work on all issues in our github issues list and roadmap. Start subagents to speed up work. Work until all is done."
 
-The other computer has an RTX 3070. It keeps the work that needs a card, and the work that joins with code that is only there ("What stays there").
+The other computer has an RTX 3070. It finishes all that is begun, and it keeps the work that needs a card ("What stays there"). Nothing that you get is half finished.
 
 ## Start
 
@@ -16,23 +16,12 @@ The other computer has an RTX 3070. It keeps the work that needs a card, and the
 5. `gh auth status`: you need the right to push to `main`, to write in issues, and to start workflows.
 6. Try it: `sh tools/look.sh cube`.
 
-## Notes and branches
-
-| Work | Note | Branch with unfinished work |
-| --- | --- | --- |
-| Worlds in parts: #41 | [places.md](places.md) | `handover/places` |
-| Vehicles and damage: #72 #84 | [vehicles.md](vehicles.md) | `handover/vehicles` |
-| Armies: #73, and the rest of #76 | [armies.md](armies.md) | `handover/armies` |
-| Packed files: #89 #106 | [packed.md](packed.md) | none: see the first lines of the note |
-| Phones: #93 #95 #97 | [phones.md](phones.md) | none, the next part has no code yet |
-
-Take a branch into a fresh worktree, bring `origin/main` in, finish it, and push to `main` with `sh tools/push.sh part`. Delete the branch afterwards. A commit that begins with "WIP" never goes to `main` as it is.
-
 ## Rules of the owner
 
-- Finished work goes directly to `main`: no question, no branch, no pull request, never force. The branches here are an exception, only for this move.
+- Finished work goes directly to `main`: no question, no branch, no pull request, never force.
 - Several agents: each has a worktree of its own and pushes with `sh tools/push.sh part`. Nobody but the lead runs long checks. See "Several agents at once" in `docs/engine.md`.
 - Pull before you begin and before each push. Never remove a comment that exists. Almost no new comments, no casts, exact versions, no emojis, tests without mocks.
+- Before each push run also `blood lint` and `tools/bit api --check`. The CI is red when one of them is, and `push.sh part` does not run them.
 - Close an issue only when each point of its "Done means" is done, pushed and tested. Otherwise tick what is done and write what is left. Do not claim a test or a device that nobody tried.
 - Never put private data into the repository, an issue, or a request to another service. The repository is public.
 
@@ -46,37 +35,35 @@ Take a branch into a fresh worktree, bring `origin/main` in, finish it, and push
 - Do not paint `docs/pictures` again to make a difference go away. For a new example, paint its picture and say in the issue that no true card compared it yet.
 - Ray queries, DLSS and the finer looks of light need the other computer. Write what to try there into the issue, under the words "For the computer with a card".
 
-## Order of the work
+## Your work
 
-First finish what is begun:
+**You can begin these now.** They change other packages than the work on the other computer:
 
-1. #41 worlds in parts. It touches the core, so it goes alone in `nodes`, `stage`, `bump` and `land`. #80, #81, #87, #107 and #108 wait for it.
-2. #72, then #84 (vehicles).
-3. #73 (armies), then the rest of #76 (brushes, level ground, plans, spread colours).
-4. #89, then #106 (packed files, and files from a server).
-5. #93, #95, #97: the simulator of the iPhone, in the CI.
+| Issue | Remark |
+| --- | --- |
+| #93 #95 #97 phones | only the simulator of the iPhone is left, in the CI. The plan and the traps are in [phones.md](phones.md) |
+| #71 film scenes as text | |
+| #56 mods | |
+| #86 content for a large world | step 2 (rules and a seed) needs nothing; step 3 waits for #41, #80 and #81 |
+| #43 network | the way with a server; it uses Bloodline |
+| #57 online services, #58 live games | try them with a server of your own, not with accounts |
+| #62 screen reader outside of the browser | Linux can be tried here; Windows and macOS only compile in the CI |
+| #29 Windows at home | needs KVM, and a question about the licence for the owner |
 
-Then new work. All of it can begin without a card:
+**These wait** until the other computer has its part on `main`. Look at the issue in the second column: when it is closed, or says that this part is pushed, begin.
 
 | Issue | Waits for | Remark |
 | --- | --- | --- |
-| #78 work on all threads | #41 | `Scene.gather` and the step of `bump` |
-| #42 water, cloth, soft bodies | #78 | rules first, convex shapes are part of it |
-| #107 wind and gravity | | the issue needs nothing, but it changes `bump`: not beside #41 |
-| #71 film scenes as text | | |
-| #56 mods | | |
-| #43 network | | the way with a server; it uses Bloodline |
-| #57 online services, #58 live games | | try them with a server of your own, not with accounts |
-| #62 screen reader outside of the browser | | Linux can be tried here; Windows and macOS only compile in the CI |
 | #80 ways over a large land | #41 | |
-| #86 content for a large world | step 3: #41, #80, #81 | step 2 (rules and a seed) can begin |
-| #110 land from map data | houses: #86 | the issue says: wait until a game needs it. So take it late |
-| #85 a search | #72, #79, #80 | the chase on foot can begin |
-| #109 flight | #72, #107 | the issue says: wait until a game needs it. So take it late |
-| #108 a round world | #41 | the rules here, the looks on a card |
+| #78 work on all threads | #41 | `Scene.gather` and the step of `bump` |
+| #107 wind and gravity | #41, #72 | the issue needs nothing, but it changes `bump` and the plants |
+| #42 water, cloth, soft bodies | #72, #78 | both change `bump`; convex shapes are part of it |
+| rest of #76: brushes, level ground, plans, spread colours | #41, #73 | both change `land` or `plans` |
 | #79 people and traffic | #72, #78 | the rules here, the many figures on a card |
-| #77 borough | #76 and the city packages | |
-| #29 Windows at home | | needs KVM and a licence question for the owner |
+| #85 a search | #72, #79, #80 | the chase on foot can begin after #72 |
+| #108 a round world | #41 | the rules here, the looks on a card |
+| #77 borough | #76 | |
+| #109 flight, #110 land from map data | #72 #107, and #86 | their issues say: wait until a game needs it. So take them last |
 
 From `docs/roadmap.md`, also without a card: "Made for agents", "More of it in Blood", the lists for two dimensions and voxels, "Next for tarn" where it is no light, and the conditions in `docs/release.md`.
 
@@ -84,11 +71,19 @@ Give agents that work at the same time different packages. Six agents filled 16 
 
 ## What stays there
 
-- #70 action and close combat: it must join with the example `fray`, whose commits are not on GitHub yet. An agent works on it now. Do not begin it.
+**Do not begin these.** Agents work on the first five now:
+
+- #41 worlds in parts (`land`, `bloodbit`, `stage`).
+- #72 #84 vehicles and damage (`bump`, `rides`).
+- #73 armies (`army`, `plans`, `ways`, `ecs`).
+- #89 #106 packed files, also from a server (`host`, `agent`, `bit`).
+- #70 action and close combat. It joins with the example `fray`, whose commits are not on GitHub yet.
 - #18, #40, #81, #82, #83, #105: they are about the time and the picture of a card.
 - #87 downtown: the last one, it needs nearly all others.
-- #128: the check of the last examples with `phone` runs there now.
+- #128: the check of the last examples with `phone`.
 - The comparison of all pictures on a true card, after each group of parts.
+
+Branches `handover/places`, `handover/vehicles` and `handover/armies` belong to these agents, who delete them. Leave them alone.
 
 **Before you begin an issue, look whether a comment says that somebody works on it, and write one when you begin.** Both computers push to the same `main`.
 
@@ -104,8 +99,8 @@ Give agents that work at the same time different packages. Six agents filled 16 
 
 - Pictures on the RTX 3070 at `a511237`: 101 of 102 agreed. `mayor` did not, and it agrees since `413f23e`.
 - The last whole green CI on Linux and Windows was at `d3f25e2`, on macOS at `1353827`.
-- Later runs were red for three reasons. Each has a repair: `traces_pictures` (`fda2029`), `mayor` (`413f23e`), and four types of `rides` without an explanation (the commit "The page of the API explains Motor, Rotor, Hull and Ride").
-- The CI confirms the first two on Linux and Windows. **No finished run confirms the third one, and no run was green as a whole after `d3f25e2`.** So look at the newest run of `check` and `check-macos` first, and repair what is red before you begin new work.
+- Later runs were red for three reasons. Each has a repair: `traces_pictures` (`fda2029`), `mayor` (`413f23e`), and four types of `rides` without an explanation (`e7dbe76`), with a warning of the linter that came to light after it (`b49fcb4`).
+- The CI confirms the first two on Linux and Windows. **No finished run confirms the third one yet, and no run was green as a whole after `d3f25e2`.** The other lead watches this and repairs it. Look at the newest run before you blame a commit of your own.
 - With Mesa 26.3.2, two checks of the ray tests fail (`packages/render/paint_tests.blood`, lines 394 and 845). The CI has Mesa 25.2.8 and passes. The reason is not known.
 
 ## Small things without an issue
@@ -116,7 +111,7 @@ Give agents that work at the same time different packages. Six agents filled 16 
 - `rocks` with Wine differs by 2.890, probably from the maths of Wine.
 - `examples/court/test.txt` stopped once at `feel.run.speed` on a busy computer. Nobody repeated it.
 - Tests with rays can reach their limit of 30 s on a busy computer: `BLOOD_TEST_TIMEOUT_MS=240000`.
-- More are in the notes of each part.
+- The near zombies of `siege` move their corners in the shader and do not tell `OLD_VERTEX`. Nobody measured it.
 
 ## Text for a new agent
 
