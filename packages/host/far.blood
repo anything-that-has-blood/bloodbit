@@ -1,0 +1,262 @@
+/// Brings parts of packed files from a server. A plain server for files is enough. The program `curl` does the work, as for reports.
+namespace host
+
+/// Where a part was when somebody needed it.
+@derive(Copy, Eq) pub enum Origin { Disk, Store, Server }
+
+/// Parts with fewer bytes than this between them come in one answer.
+const GAP: u64 = 65536
+const MOST_RUN: u64 = 4194304
+/// An answer that says nothing for so many seconds is lost. Each time that it is asked for again it gets twice the time, because a network can be that slow.
+const SILENCE: u64 = 2
+const MOST_DOUBLED: u32 = 3
+/// How long a request lasts at most, in seconds.
+const LONGEST: str = "120"
+const MILLISECOND: u64 = 1000000
+/// So long an answer takes to begin, until the game knows better.
+const FIRST_GUESS: u64 = 500 * MILLISECOND
+
+/// Some bytes of a pack, and the parts in them.
+struct Run { pack: str, at: u64, size: u64, cuts: Vec<assets.Cut> }
+
+/// Parts that lie beside each other come together.
+fn runs_of(cuts: Vec<assets.Cut>) -> Vec<Run> {
+    let row = cuts.clone()
+    row.sort_by({ (a: assets.Cut, b: assets.Cut) -> std.Ordering => if a.pack != b.pack { if a.pack < b.pack { .Less } else { .Greater } } else { a.part.at.cmp(b.part.at) } })
+    let runs: Vec<Run> = []
+    for cut in row {
+        let end = cut.part.at + cut.part.size.to_u64()
+        if runs.len() > 0 {
+            let last = runs.len() - 1
+            let to = runs[last].at + runs[last].size
+            if runs[last].pack == cut.pack && cut.part.at <= to + GAP && end - runs[last].at <= MOST_RUN {
+                if cut.part.at >= to || runs[last].cuts.is_empty() { runs[last].cuts.push(cut.clone()) }
+                runs[last].size = std.num.max(runs[last].size, end - runs[last].at)
+                continue
+            }
+        }
+        runs.push(Run { pack: cut.pack.clone(), at: cut.part.at, size: cut.part.size.to_u64(), cuts: [cut.clone()] })
+    }
+    runs
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn Source.origin(me: Source, cut: assets.Cut) -> Origin needs { std.sys.Fs } {
+    if me.folder != "" && is_there("${me.folder}/${cut.pack}") { return .Disk }
+    let size = try { std.sys.Fs.stat(part_file(me.store, cut.part.sum))?.len } catch { _ => return .Server }
+    if size == cut.part.size.to_u64() { .Store } else { .Server }
+}
+
+/// How `curl` asks for one thing, after so many tries.
+fn how_to_ask(tries: u32) -> Vec<str> {
+    let silence = "${SILENCE << std.num.min(tries, MOST_DOUBLED).to_u64()}"
+    ["--silent", "--fail", "--location", "--proto", "=https,http", "--connect-timeout", silence.clone(), "--speed-limit", "1", "--speed-time", silence, "--max-time", LONGEST.clone()]
+}
+
+/// How long the first byte of an answer may take: some times longer than usual, and twice as long after each try.
+fn patience_for(usual: u64, tries: u32) -> u64 { (usual * 3 + 200 * MILLISECOND) << std.num.min(tries, 2 * MOST_DOUBLED).to_u64() }
+
+/// Runs `curl` until it is done, until `stops`, or until one of its files did not begin in time. Says how long it took until all of them began.
+fn curl(words: Vec<str>, files: Vec<str>, patience: u64, stops: || -> bool) -> Option<u64> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let command = std.sys.command("curl")
+    command.args = ["--disable"]
+    for word in words { command.args.push(word.clone()) }
+    let begin = std.sys.Clock.now()
+    let begun: Option<u64> = .None
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false }) ?? return .None
+    while true {
+        let ended = (std.sys.IoChild.wait_within(mut child, 20 * MILLISECOND) ?? break) is .Some(_)
+        let time = std.sys.Clock.now() - begin
+        if begun is .None && files.all({ (file: str) -> bool => is_there(file) }) { begun = .Some(time) }
+        if ended { break }
+        if stops() || begun is .None && time > patience { std.sys.IoChild.abort(move child); return .None }
+    }
+    let _ = try std.sys.IoChild.close_exit(move child)
+    begun
+}
+
+/// Asks the server for parts and puts those that came into the store. Nothing says which ones are missing: whoever needs them looks. `usual` is how long the server takes to begin, and the answer how long it took now.
+fn Source.bring(me: Source, cuts: Vec<assets.Cut>, name: str, usual: u64, tries: u32, stops: || -> bool) -> Option<u64> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let runs = runs_of(cuts)
+    std.sys.Fs.make_dir_all(me.store) ?? return .None
+    let words: Vec<str> = if runs.len() > 1 { ["--parallel", "--parallel-immediate"] } else { [] }
+    for i in 0..runs.len() {
+        if i > 0 { words.push("--next") }
+        for word in how_to_ask(tries) { words.push(word.clone()) }
+        for word in ["--range", "${runs[i].at}-${runs[i].at + runs[i].size - 1}", "--output", "${me.store}/$COMING$name-$i", "${me.address}/${runs[i].pack}"] { words.push(word.clone()) }
+    }
+    let files: Vec<str> = ["${me.store}/$COMING$name-$i" for i in 0..runs.len()]
+    let took = curl(words, files, patience_for(usual, tries), stops)
+    for i in 0..runs.len() {
+        let path = files[i].clone()
+        if (try std.sys.Fs.read(path)) is .Ok(bytes) { me.keep(runs[i], bytes, path); std.sys.Fs.remove(path) ?? {} }
+    }
+    took
+}
+
+/// Only whole parts with the right checksum go into the store. A server that knows no ranges gives the whole pack.
+fn Source.keep(me: Source, run: Run, bytes: Vec<u8>, path: str) needs { std.sys.Fs } {
+    let start = if bytes.len() > run.size { run.at } else { 0 }
+    for cut in run.cuts {
+        let from_ = start + cut.part.at - run.at
+        let end = from_ + cut.part.size.to_u64()
+        if end > bytes.len() { continue }
+        let one = bytes[from_..end].to_vec()
+        let _ = cut.part.open(one.clone()) ?? continue
+        let to = part_file(me.store, cut.part.sum)
+        std.sys.Fs.make_dir_all(to[0..to.rfind("/") ?? 0].clone()) ?? continue
+        std.sys.Fs.write("$path-part", one) ?? continue
+        std.sys.Fs.rename("$path-part", to) ?? {}
+    }
+}
+
+/// So many requests are on their way at the same time.
+const FAR_READERS: u64 = 10
+/// What was lost is asked for again after so long, then after twice the time, up to the longest.
+const ASKS_AGAIN: u64 = 250000000
+const LONGEST_WAIT: u32 = 7
+
+/// `row` waits for a thread, `busy` has the numbers that threads work on, `stops` those that nobody needs any more, `later` what was lost and when it is asked for again. `usual`: how long the server takes to begin an answer.
+struct Far { source: Source = Source {}, usual: u64 = FIRST_GUESS, room: u64 = 0, row: Vec<Errand> = [], busy: Vec<u64> = [], stops: Vec<u64> = [], later: Vec<(u64, Errand)> = [] }
+
+fn Far.recall(mut far: Far, number: u64) -> bool {
+    if far.busy.contains(number) { far.stops.push(number); return true }
+    let count = far.row.len() + far.later.len()
+    far.row.retain({ (one: Errand) -> bool => one.number != number })
+    far.later.retain({ (one: (u64, Errand)) -> bool => one.1.number != number })
+    far.row.len() + far.later.len() < count
+}
+
+/// The game has a server. `room`: how many bytes the store can have.
+pub fn Lines.begin_far(lines: Lines, move source: Source, room: u64) {
+    lines.far.with { mut far => far.source = source.clone(); far.room = room }
+    let _ = lines.far_rings.try_send(0)
+}
+
+fn Lines.send_far(lines: Lines, move errand: Errand) {
+    let number = errand.number
+    lines.far.with { mut far => far.row.push(move errand) }
+    let _ = lines.far_rings.try_send(number)
+}
+
+/// Sends again for what was lost, when its time came. The game calls this in each turn.
+pub fn Lines.wake(lines: Lines) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let count = lines.far.try_with { mut far =>
+        let due: Vec<Errand> = [one.1.clone() for one in far.later if one.0 <= now]
+        far.later.retain({ (one: (u64, Errand)) -> bool => one.0 > now })
+        for one in due { far.row.push(one.clone()) }
+        due.len()
+    } ?? 0
+    for _ in 0..count { let _ = lines.far_rings.try_send(1) }
+}
+
+/// The store marks what somebody used, and forgets the oldest when it is full.
+fn Lines.keep(lines: Lines, came: Vec<(assets.Cut, Origin)>) needs { std.sys.Fs } {
+    if came.is_empty() { return }
+    let gone = lines.store.with { mut store =>
+        for (cut, origin) in came { if !(origin is .Disk) { store.use(cut.part.sum, cut.part.size.to_u64()) } }
+        if store.folder == "" { Vec<u64>.new() } else { store.let_go() }
+    }
+    if gone.is_empty() { return }
+    let folder = lines.far.with { mut far => far.source.store.clone() }
+    for sum in gone { std.sys.Fs.remove(part_file(folder, sum)) ?? {} }
+}
+
+/// The parts with these checksums stay in the store.
+pub fn Lines.pin(lines: Lines, sums: Vec<u64>) { lines.store.with { mut store => store.pinned = std.Set.new(); for sum in sums { let _ = store.pinned.insert(sum) } } }
+
+/// The work of the threads that wait for a server, until `hang_up`. A game without one has a single thread here, and it sleeps.
+pub fn Lines.fetch_far(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let _ = try { lines.far_rings.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+    if lines.far_rings.is_closed() { return }
+    let (source, room) = lines.far.with { mut far => (far.source.clone(), far.room) }
+    let there = Store.open(source.store, room)
+    lines.store.with { mut store =>
+        for (sum, kept) in store.parts.entries() { there.use(sum, kept.size) }
+        there.pinned = store.pinned.clone()
+        store = there.clone()
+    }
+    std.tasks.for_n_unordered(FAR_READERS + 1, FAR_READERS + 1) { i =>
+        if i == 0 { source.renew_table({ => lines.far_rings.is_closed() }) } else { lines.wait_for_server() }
+    }
+    let last = lines.store.with { mut store => store.clone() }
+    last.save()
+}
+
+fn Lines.wait_for_server(lines: Lines) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while true {
+        let _ = try { lines.far_rings.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.far_rings.is_closed() { return }
+        let .Some(errand) = lines.far.with { mut far => let one = first_of(mut far.row); if one is .Some(errand) { far.busy.push(errand.number) }; one } else { continue }
+        let number = errand.number
+        let came = errand.origins()
+        let usual = lines.far.with { mut far => far.usual }
+        let took = errand.source().bring(far_cuts(came), "$number", usual, errand.tries, { => lines.far_rings.is_closed() || lines.far.with { mut far => far.stops.contains(number) } })
+        let stopped = lines.far.with { mut far =>
+            let stopped = far.stops.contains(number)
+            if took is .Some(time) { far.usual = (far.usual * 3 + time) / 4 }
+            far.busy.retain({ (one: u64) -> bool => one != number })
+            far.stops.retain({ (one: u64) -> bool => one != number })
+            stopped
+        }
+        if lines.far_rings.is_closed() { return }
+        if stopped { lines.keep(errand.arrived()); continue }
+        if errand.here() {
+            let parcel = errand.done { _ => stage.Mesh {} }
+            if !parcel.far {
+                parcel.note(came)
+                parcel.tries = errand.tries
+                lines.deliver(move parcel)
+                lines.keep(came)
+                continue
+            }
+        }
+        lines.keep(errand.arrived())
+        let wait = ASKS_AGAIN << std.num.min(errand.tries, LONGEST_WAIT).to_u64()
+        errand.tries += 1
+        lines.far.with { mut far => far.later.push((std.sys.Clock.now() + wait, move errand)) }
+    }
+}
+
+/// Two addresses never share a table, but they share the parts that are the same.
+fn Source.table_file(me: Source) -> str {
+    let name = "${me.store}/${assets.TABLE}-"
+    std.text.push_hex_u64(mut name, std.hash.xxh64(std.bytes.of_str(me.address), 0), 16)
+    name
+}
+
+/// The table of the packs on the server. The one that the last game brought counts for this whole game, so that a game never sees two versions. Only the first game must wait for it.
+pub fn Source.table(me: Source) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let path = me.table_file()
+    if is_there("$path-next") { std.sys.Fs.rename("$path-next", path) ?? {} }
+    for wait in [0i64, 300, 900] {
+        if is_there(path) { break }
+        std.sys.Clock.sleep(std.time.millis(wait))
+        me.bring_table(path, { => false })
+    }
+    if (try std.sys.Fs.read(path)) is .Ok(bytes) { .Some(bytes) } else { .None }
+}
+
+fn Source.bring_table(me: Source, to: str, stops: || -> bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    std.sys.Fs.make_dir_all(me.store) ?? return
+    let path = "${me.store}/${COMING}table"
+    let words = how_to_ask(1)
+    for word in ["--output", path.clone(), "${me.address}/${assets.TABLE}"] { words.push(word.clone()) }
+    let _ = curl(words, [path.clone()], patience_for(FIRST_GUESS, 1), stops)
+    let bytes = std.sys.Fs.read(path) ?? return
+    if (try assets.Table.read(move bytes)) is .Ok(_) { std.sys.Fs.rename(path, to) ?? {} } else { std.sys.Fs.remove(path) ?? {} }
+}
+
+/// Brings the newest table for the next game, beside the one of this game.
+fn Source.renew_table(me: Source, stops: || -> bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let path = me.table_file()
+    let next = "$path-next"
+    for _ in 0..5u32 {
+        me.bring_table(next, stops)
+        if stops() { return }
+        if is_there(next) { if (std.sys.Fs.read(next) ?? []) == (std.sys.Fs.read(path) ?? []) { std.sys.Fs.remove(next) ?? {} }; return }
+        for _ in 0..50u32 { if stops() { return }; std.sys.Clock.sleep(std.time.millis(100)) }
+    }
+}

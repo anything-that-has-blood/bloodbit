@@ -2,19 +2,20 @@
 namespace host
 
 /// What a file is for the game. `Shape` is no file: the game itself makes it from a number. `Parts` are some parts of a model that has a head.
-@derive(Copy, Eq) pub enum Kind { Model, Picture, Bytes, Shape, Parts }
+@derive(Copy, Eq) pub enum Kind { Model, Picture, Bytes, Shape, Parts, Pull }
 
 /// One part of a model: all its meshes, a picture without its `less` largest copies (`Shared`: from its own file), or the tracks of a piece of a clip.
 pub enum Want { Meshes(u64), Sheet { at: u64, sheet: assets.Sheet, less: u32 }, Shared { at: u64, sheet: assets.Sheet, less: u32 }, Tracks { clip: u64, piece: u64, limbs: u64 } }
 
-/// What to read. `known` names the shared pictures that the game has already.
+/// What to read. `Pull` only brings it from the server into the store. `known` names the shared pictures that the game has already.
 /// `shares` says where these are when they are packed. `soon` is in how many seconds somebody needs it: what is needed first is read first. `less` leaves the largest copies of all pictures out.
-pub struct Errand { pub kind: Kind, pub supply: Supply = Supply { path: "" }, pub known: Vec<str> = [], pub shares: Vec<(str, Supply)> = [], pub wants: Vec<(Want, Supply)> = [], pub less: u32 = 0, pub soon: f64 = 0.0, pub grown: u64 = 0, number: u64 = 0 }
+pub struct Errand { pub kind: Kind, pub supply: Supply = Supply { path: "" }, pub known: Vec<str> = [], pub shares: Vec<(str, Supply)> = [], pub wants: Vec<(Want, Supply)> = [], pub less: u32 = 0, pub soon: f64 = 0.0, pub grown: u64 = 0, number: u64 = 0, tries: u32 = 0 }
 
 /// Why something is not whole: the file, and what is wrong with it. An empty text says that it cannot be opened.
 pub struct Fault { pub path: str, pub what: str = "" }
 
-pub struct Parcel { pub number: u64, pub model: Option<assets.Model> = Option.None, pub picture: Option<assets.Sheet> = Option.None, pub wide: bool = false, pub bytes: Vec<u8> = [], pub shape: Option<stage.Mesh> = Option.None, pub spares: Vec<Vec<stage.Mesh>> = [], pub meshes: Vec<stage.Mesh> = [], pub sheets: Vec<(u64, assets.Sheet)> = [], pub tracks: Vec<(u64, u64, Vec<assets.Track>)> = [], pub faults: Vec<Fault> = [] }
+/// `came` says how many bytes of packs came from where, when the game has a server, and `tries` how often they were lost. `far`: something of it is still on the server.
+pub struct Parcel { pub number: u64, pub model: Option<assets.Model> = Option.None, pub picture: Option<assets.Sheet> = Option.None, pub wide: bool = false, pub bytes: Vec<u8> = [], pub shape: Option<stage.Mesh> = Option.None, pub spares: Vec<Vec<stage.Mesh>> = [], pub meshes: Vec<stage.Mesh> = [], pub sheets: Vec<(u64, assets.Sheet)> = [], pub tracks: Vec<(u64, u64, Vec<assets.Track>)> = [], pub faults: Vec<Fault> = [], pub came: Vec<(u64, Origin)> = [], pub tries: u32 = 0, far: bool = false }
 
 /// Does it. `grow` makes the shape for a number.
 pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { std.sys.Fs } {
@@ -27,7 +28,8 @@ pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { 
         return parcel
     }
     if errand.kind == .Parts { for want in errand.wants { parcel.open_part(want) }; return parcel }
-    let bytes = try { errand.supply.read()? } catch { Lost { what } => { parcel.fault(errand.supply.path, what); return parcel } }
+    if errand.kind == .Pull { return parcel }
+    let bytes = try { errand.supply.read()? } catch { Lost { what, far } => { parcel.lost(errand.supply.path, what, far); return parcel } }
     match errand.kind {
         .Model => parcel.open_model(errand, move bytes),
         .Picture => parcel.open_picture(errand, move bytes),
@@ -36,12 +38,59 @@ pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { 
     parcel
 }
 
-/// Whether all bytes are there, or the thread that does it can wait for them.
+/// Whether all bytes are on this computer. On a page of the web this also sends for them.
 pub fn Errand.here(errand: Errand) -> bool needs { std.sys.Fs } {
-    let all = errand.supply.here()
-    for want in errand.wants { if !want.1.here() { all = false } }
+    let all = true
+    for supply in errand.supplies() { if !supply.here() { all = false } }
     all
 }
+
+fn Errand.supplies(errand: Errand) -> Vec<Supply> {
+    let all: Vec<Supply> = [errand.supply.clone()]
+    for (_, supply) in errand.shares { all.push(supply.clone()) }
+    for (_, supply) in errand.wants { all.push(supply.clone()) }
+    all
+}
+
+/// The parts of packs that it needs, and where each of them is now. Empty when the game has no server.
+fn Errand.origins(errand: Errand) -> Vec<(assets.Cut, Origin)> needs { std.sys.Fs } {
+    let all: Vec<(assets.Cut, Origin)> = []
+    for supply in errand.supplies() {
+        if supply.source.address == "" { continue }
+        if supply.haul is .Some(haul) { for cut in haul.cuts { all.push((cut.clone(), supply.source.origin(cut))) } }
+    }
+    all
+}
+
+/// Those that are in the store, also when others are missing.
+fn Errand.arrived(errand: Errand) -> Vec<(assets.Cut, Origin)> needs { std.sys.Fs } { [one.clone() for one in errand.origins() if one.1 is .Store] }
+
+fn Errand.source(errand: Errand) -> Source { for supply in errand.supplies() { if supply.source.address != "" { return supply.source.clone() } }; Source {} }
+
+/// For a thread that may wait: brings all from the server first. `patience` says how long, in nanoseconds, and what is left of it goes to the next one.
+pub fn Errand.done_at_last(errand: Errand, mut patience: u64, grow: |u64| -> stage.Mesh) -> Parcel needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let begin = std.sys.Clock.now()
+    let came = errand.origins()
+    let tries: u32 = 0
+    while true {
+        let far = far_cuts(errand.origins())
+        if far.is_empty() || std.sys.Clock.now() - begin >= patience { break }
+        let _ = errand.source().bring(far, "now", FIRST_GUESS, tries, { => std.sys.Clock.now() - begin >= patience })
+        tries += 1
+        if !errand.here() { std.sys.Clock.sleep(std.time.millis(200)) }
+    }
+    patience = patience.saturating_sub(std.sys.Clock.now() - begin)
+    let parcel = errand.done(grow)
+    parcel.note(came)
+    if parcel.far { parcel.fault(errand.supply.path, "the server ${errand.source().address} did not give it") }
+    parcel
+}
+
+fn far_cuts(origins: Vec<(assets.Cut, Origin)>) -> Vec<assets.Cut> { [cut.clone() for (cut, origin) in origins if origin is .Server] }
+
+fn Parcel.note(mut parcel: Parcel, came: Vec<(assets.Cut, Origin)>) { for (cut, origin) in came { parcel.came.push((cut.part.size.to_u64(), origin)) } }
+
+fn Parcel.lost(mut parcel: Parcel, path: str, what: str, far: bool) { if far { parcel.far = true } else { parcel.fault(path, what) } }
 
 /// Copies of a large mesh for the card and for the levels, so that the game itself has none to make.
 fn spares_of(mesh: stage.Mesh) -> Vec<stage.Mesh> { if mesh.full() < stage.MANY_INDICES { [] } else if mesh.wants_levels() { [mesh.clone(), mesh.clone()] } else { [mesh.clone()] } }
@@ -59,7 +108,7 @@ fn Parcel.fault(mut parcel: Parcel, path: str, what: str) { parcel.faults.push(F
 /// A part that cannot be read is left out, and what stands in for it stays.
 fn Parcel.open_part(mut parcel: Parcel, want: (Want, Supply)) needs { std.sys.Fs } {
     let from_ = want.1
-    let bytes = try { from_.read()? } catch { Lost { what } => { parcel.fault(from_.path, what); return } }
+    let bytes = try { from_.read()? } catch { Lost { what, far } => { parcel.lost(from_.path, what, far); return } }
     try {
         match want.0 {
             .Meshes(count) => for mesh in assets.read_meshes(move bytes, count)? { let mesh = mesh.clone(); mesh.squeeze(); parcel.spares.push(spares_of(mesh)); parcel.meshes.push(move mesh) },
@@ -81,7 +130,7 @@ fn Parcel.open_model(mut parcel: Parcel, errand: Errand, move bytes: Vec<u8>) ne
         let file = "${folder}shared/${model.sheets[i].shared}.picture"
         let from_ = Supply { path: file.clone() }
         for (name, one) in errand.shares { if name == model.sheets[i].shared { from_ = one.clone() } }
-        let shared = try { from_.read()? } catch { Lost { what } => { parcel.fault(file, what); continue } }
+        let shared = try { from_.read()? } catch { Lost { what, far } => { parcel.lost(file, what, far); continue } }
         let picture = try { assets.Model.read(move shared)? } catch { assets.Broken { what } => { parcel.fault(file, what); continue } }
         if !model.sheets[i].fill(move picture) { parcel.fault(file, "it has another picture than ${errand.supply.path} needs; add the model again") }
     }

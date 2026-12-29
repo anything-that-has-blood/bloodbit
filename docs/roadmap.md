@@ -45,6 +45,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
 - **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
 - **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
+- **Packed files from a server**: parts come while somebody plays and stay in a store on the disk with a limit, regions for a journey without a network, a slow, broken or missing network for tests ([packs.md](packs.md#from-a-server)).
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
 - **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)).
 - **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
@@ -200,7 +201,6 @@ Core, because many games use them:
 - **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. It is built ([worlds.md](worlds.md)): `tower` falls the same way 6,400 km away, bit for bit. Open is the rest of 12 below.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
-- **Packed files from a server** ([#106](https://github.com/anything-that-has-blood/bloodbit/issues/106)): a store on the disk with a limit, and a journey without a network.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
 
 Optional packages and a tool. They wait until a game needs them:

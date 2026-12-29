@@ -26,6 +26,8 @@ struct Arrival {
     less: u32 = 0
     /// On a page of the web: what to do when its bytes came, and in how many seconds somebody needs it.
     errand: Option<host.Errand> = Option.None
+    /// It waits for the network until this turn.
+    due: u64 = 0
     /// Nobody waits for it, such as the next piece of a clip that plays.
     quiet: bool = false
 }
@@ -69,8 +71,9 @@ const AT_ONCE: u64 = 6
 const MADE: str = "a file that `sh tools/assets.sh` made"
 
 /// Reads something at once.
-fn App.fetch(app: App, kind: host.Kind, path: str) -> host.Parcel needs { std.sys.Fs, std.sys.Stdio } {
-    let parcel = app.errand(kind, path, 0).done { _ => stage.Mesh {} }
+fn App.fetch(mut app: App, kind: host.Kind, path: str) -> host.Parcel needs { engine.Os } {
+    let parcel = app.errand(kind, path, 0).done_at_last(mut app.files.network.patience) { _ => stage.Mesh {} }
+    let _ = app.note_way(parcel)
     app.complain(parcel, kind, path)
     parcel
 }
@@ -93,7 +96,7 @@ fn App.complain(app: App, parcel: host.Parcel, kind: host.Kind, path: str) needs
     }
 }
 
-fn App.know_model(mut app: App, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+fn App.know_model(mut app: App, path: str) needs { engine.Os } {
     if app.files.known.contains(path) || app.know_head(path) { return }
     let parcel = app.fetch(.Model, path)
     let model = app.scene.keep_model(std.mem.take(mut parcel.model) ?? missing_model())
@@ -153,6 +156,7 @@ fn App.unpack(mut app: App, mut one: Arrival, move parcel: host.Parcel, slow: bo
         .Shape => { one.geometries = [app.scene.geometry(std.mem.take(mut parcel.shape) ?? stage.Mesh {})]; if one.material is .Some(material) { one.skins = [material] } }
         .Parts => app.unpack_parts(mut one, mut parcel),
         .Bytes => app.files.bytes.insert(one.path.clone(), std.mem.take(mut parcel.bytes)),
+        .Pull => {}
     }
     if !slow { return }
     for texture in one.textures { app.scene.slow_textures.push(texture.index) }
@@ -248,36 +252,59 @@ fn App.start_clips(mut app: App) {
 }
 
 /// Reads all that the game asked for since the last frame, before the next picture.
-fn App.read_files<G: Game>(mut app: App, alone: bool) needs { engine.Os } {
+fn App.read_files<G: Game>(mut app: App, hidden: bool, alone: bool) needs { engine.Os } {
     for one in app.asked() {
         let arrival = one.clone()
         let errand = app.errand(arrival.kind, arrival.path, arrival.grown)
-        if !errand.here() { app.files.total += 1; arrival.errand = .Some(move errand); app.files.arrivals.push(move arrival); continue }
-        let parcel = errand.done { number => G.grow(number) }
-        app.complain(parcel, arrival.kind, arrival.path)
-        app.unpack(mut arrival, move parcel, false)
-        app.finish(arrival)
+        if app.holds(errand.kind) || !hidden && !errand.here() { app.hold(move arrival, move errand) } else { app.arrive<G>(arrival, errand) }
     }
     if alone { app.read_rest(); return }
-    for (one, errand) in app.want_parts(false) {
-        let arrival = one.clone()
-        let parcel = errand.done { _ => stage.Mesh {} }
-        app.complain(parcel, .Parts, arrival.path)
-        app.unpack(mut arrival, move parcel, false)
-        app.finish(arrival)
+    for (one, errand) in app.want_parts(app.holds(.Parts)) {
+        if app.holds(.Parts) || !hidden && !errand.here() { app.hold(one.clone(), errand.clone()) } else { app.arrive<G>(one, errand) }
+    }
+    if hidden {
+        for i in 0..app.files.arrivals.len() {
+            if app.files.arrivals[i].due > app.files.turn { continue }
+            let errand = std.mem.replace(mut app.files.arrivals[i].errand, .None) ?? continue
+            let one = std.mem.replace(mut app.files.arrivals[i], Arrival { kind: .Bytes, open: true })
+            app.arrive<G>(one, errand)
+        }
+        app.files.arrivals.retain({ (one: Arrival) -> bool => one.errand is .Some(_) })
     }
     app.start_clips()
     app.read_rest()
 }
 
+/// Reads it now, and shows it.
+fn App.arrive<G: Game>(mut app: App, one: Arrival, errand: host.Errand) needs { engine.Os } {
+    let arrival = one.clone()
+    let parcel = errand.done_at_last(mut app.files.network.patience) { number => G.grow(number) }
+    let _ = app.note_way(parcel)
+    app.complain(parcel, arrival.kind, arrival.path)
+    app.unpack(mut arrival, move parcel, false)
+    app.finish(arrival)
+}
+
+/// Whether the network that an agent plays holds it back. Shapes come from the code of the game.
+fn App.holds(app: App, kind: host.Kind) -> bool { app.files.network.net != .Good && kind != .Shape }
+
+fn App.hold(mut app: App, move one: Arrival, move errand: host.Errand) {
+    if !one.quiet { app.files.total += 1 }
+    one.due = app.due()
+    one.errand = .Some(move errand)
+    app.files.arrivals.push(move one)
+}
+
 /// The same while the game runs: threads read, and the card gets small parts. Before the first picture, and for a picture that nobody waits for, all is read at once.
 fn App.read_beside<G: Game>(mut app: App, lines: host.Lines, hidden: bool, alone: bool) needs { engine.Os } {
-    if hidden || !app.files.whole { app.files.whole = true; app.read_files<G>(alone); return }
+    app.tend_network(lines, alone)
+    if hidden || !app.files.whole { app.files.whole = true; app.read_files<G>(hidden, alone); return }
     if app.files.arrivals.is_empty() { app.files.total = 0 }
     for one in app.asked() {
         let arrival = one.clone()
-        app.files.total += 1
         let errand = app.errand(arrival.kind, arrival.path, arrival.grown)
+        if app.holds(arrival.kind) { app.hold(move arrival, move errand); continue }
+        app.files.total += 1
         if !alone { arrival.number = lines.send(move errand) } else if errand.here() {
             let parcel = errand.done { number => G.grow(number) }
             app.complain(parcel, arrival.kind, arrival.path)
@@ -287,13 +314,15 @@ fn App.read_beside<G: Game>(mut app: App, lines: host.Lines, hidden: bool, alone
     }
     for (one, errand) in app.want_parts(true) {
         let arrival = one.clone()
+        if app.holds(.Parts) { app.hold(move arrival, errand.clone()); continue }
         if !arrival.quiet { app.files.total += 1 }
         if alone { arrival.errand = .Some(errand.clone()) } else { arrival.number = lines.send(errand.clone()) }
         app.files.arrivals.push(move arrival)
     }
     app.order_parts(lines)
-    if alone { app.open_parts() }
+    if alone { app.open_parts() } else { app.send_held(lines) }
     while lines.parcel() is .Some(parcel) {
+        if app.note_way(parcel) { continue }
         if app.sounds.take_part(mut parcel) { continue }
         for i in 0..app.files.arrivals.len() {
             if app.files.arrivals[i].number != parcel.number { continue }
@@ -311,10 +340,17 @@ fn App.read_beside<G: Game>(mut app: App, lines: host.Lines, hidden: bool, alone
     app.read_rest()
 }
 
+fn App.send_held(mut app: App, lines: host.Lines) {
+    for i in 0..app.files.arrivals.len() {
+        if app.files.arrivals[i].due > app.files.turn { continue }
+        if std.mem.replace(mut app.files.arrivals[i].errand, .None) is .Some(errand) { app.files.arrivals[i].number = lines.send(move errand) }
+    }
+}
+
 /// On a page of the web: the bytes of the first ones in the row come at the same time, and one arrival is opened in each frame.
 fn App.open_parts(mut app: App) needs { std.sys.Fs, std.sys.Stdio } {
     let row: Vec<(f64, u64)> = []
-    for i in 0..app.files.arrivals.len() { if app.files.arrivals[i].errand is .Some(errand) { row.push((errand.soon, i)) } }
+    for i in 0..app.files.arrivals.len() { if app.files.arrivals[i].due <= app.files.turn && app.files.arrivals[i].errand is .Some(errand) { row.push((errand.soon, i)) } }
     row.sort_by({ (a: (f64, u64), b: (f64, u64)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } })
     row.truncate(AT_ONCE)
     for (_, at) in row {

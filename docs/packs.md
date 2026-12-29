@@ -9,6 +9,7 @@ app.prepare("castle", 5.0)                // needed in 5 seconds, so it is read 
 let castle = app.model("castle", at: far)
 app.clips(hero, "fight")                  // assets/fight.clips, for all heroes with this model
 app.drop_clips(hero, "fight")             // and its memory goes
+app.download("coast", ["models/coast/"])  // stays on the disk, for a game with its packs on a server
 ```
 
 ## Packed files
@@ -65,6 +66,69 @@ BLOODBIT_BUNDLE=dist/convoy-large BLOODBIT_MEASURE=1 BLOODBIT_WINDOW=1 BLOODBIT_
 ## What comes first
 
 What a node shows is needed in as many seconds as somebody with 20 metres a second takes to it. `app.prepare` says it for a model without a node. A request that nobody needs any more is taken back before it is read.
+
+## From a server
+
+A game with more content than somebody wants to download gets its packs from a server, part by part, when it needs them:
+
+```blood
+fn window() -> bloodbit.Window { bloodbit.Window { title: "Convoy", packs: "https://example.com/convoy", store: 4000 } }
+```
+
+`packs` is the address of a folder with the table and the packs, and `store` says how many megabytes of them stay on the disk of the player. Nothing else changes in the code: a game does not know where a model comes from. Without `packs` a game never asks a network for content.
+
+- **`tools/bit pack NAME`** leaves the packs out of such a game and says where they are: `dist/NAME-packs`. Bring this folder to the server, first the packs, then the file `table`, because it names the packs. Any server for files does it. Leave the old packs there for the players who still have the old table; `tools/bit bundle ... keep` never removes one.
+- **The store** is a folder beside the saves. Each part is a file there with its checksum as its name, so it comes only once, and two versions of a game share what is the same and never mix. When the store is full, the parts that nobody used for the longest time go.
+- **A new version** counts from the next start: the game asks for the new table while it runs and uses the old one until its end.
+- **What comes first** is the same as from a disk: what is needed soon. A request that nobody needs any more is stopped.
+- **Late or lost**: a game never waits in a turn. A model shows its boxes until the true one comes. The game learns how fast the server begins to answer, so it notices a silent answer soon and asks again, each time after a longer pause. A part with a wrong checksum counts as lost.
+- **Without a network** a game plays with what the store has. `tools/bit pack` puts the table into the game, so the first start works too, with boxes for the models. Copy packs that the first minutes need into the folder `packs` beside it, and they are there from the start.
+
+The rules see the same in each turn, however slow the network is, so a tape gives the same end. One thing waits: `app.bytes`, the materials, and all that a game asks for before its first picture come before the game goes on, at most 20 seconds.
+
+### A journey without a network
+
+```blood
+app.download("coast", ["models/coast/", "castle", "sounds/sea.ogg"])   // a folder, a model, a file
+let part = app.downloaded("coast")                                      // from 0 to 1
+app.forget_download("coast")
+```
+
+A region comes after all that the game needs now. It stays in the store until `forget_download`, also after the next start; `app.downloads()` has the names. Give the store more room than all its regions need.
+
+### Try a bad network
+
+```sh
+tools/bit convoy net slow wait 5 look report      # also broken (one answer of three is lost), gone, good
+tools/bit serve dist/packs port 8123 slow 100 lost 10     # a true server here: each answer waits 100 ms, one of ten is lost
+BLOODBIT_BUNDLE=http://127.0.0.1:8123 tools/bit convoy wait 5 look report     # or tools/run.sh convoy
+```
+
+The step `net` holds back the models, pictures and clips that the game asks for from then on, also those of loose files, always in the same way, and a tape has it. It does not hold back sounds. `BLOODBIT_NET=slow` before the command does the same from the first turn. `report` tells what came from where and what came too late, and `app.traffic()` gives it to the code of a game:
+
+```
+network    0 KB from the server, 82.9 MB from the store, 0 KB from the packs of the game; 54 answers were lost
+late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/convoy/t6.model 2.2 s, ...
+```
+
+`BLOODBIT_STORE=1000` is another limit for the store, in megabytes. While you work, the store is `.cache/home/store`, and for `tools/bit` it is beside the hidden game in `dist/live`.
+
+### Which systems
+
+- **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. Only Linux was tried.
+- **A page of the web** always gets its parts from its own server and has the store of the browser, with the limit of the browser. It needs no `packs`, and `app.download` works there too.
+- **Phones** have no `curl`, so `packs` does nothing there yet: such a game has its files with it.
+
+**Measured** with the 10 GB of `convoy` behind `tools/bit serve dist/convoy-large port 8123 slow 100 lost 10` (100 ms for each answer, one of ten lost), a store of 1,000 MB, and the same `app.limit(300, 500)`, on a busy computer:
+
+| | What came out |
+| --- | --- |
+| Main memory, five rides | 914 to 991 MB, 571 to 607 MB of it own memory of the program |
+| The store after them | 876 to 933 MB |
+| Turns with boxes near the cart, a ride of 40 s at 80 metres a second | 0, two times (about 30 programs wanted the 16 threads) |
+| The same in the whole ride of 3 minutes | 1,082 and 1,672 of 10,700 with 30 to 75 such programs, and more than half with more than 90 |
+
+So a server like this is fast enough, but each request starts `curl`, and that takes long when the processor has no time.
 
 ## See what has the memory
 

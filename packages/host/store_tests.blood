@@ -1,0 +1,41 @@
+/// The store for parts from a server, with true files.
+namespace host
+
+const STORED: str = ".cache/test/store"
+
+fn put_part(sum: u64, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = part_file(STORED, sum)
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+    std.sys.Fs.write(path, Vec.filled(size, 7u8))?
+}
+
+test "the store forgets what nobody used for the longest time, keeps regions, and knows the order after a new start" {
+    provide { std.sys.Host } {
+        if std.sys.Fs.exists(STORED)? { std.sys.Fs.remove_tree(STORED)? }
+        for i in 1..=20u64 { put_part(i << 40 | i, 1000)? }
+        std.sys.Fs.write("$STORED/${COMING}5-0", Vec.filled(50, 1u8))?
+        let store = Store.open(STORED, 16000)
+        assert store.sum == 20000 && store.parts.len() == 20 && !std.sys.Fs.exists("$STORED/${COMING}5-0")?
+        for i in 1..=20u64 { store.use(i << 40 | i, 1000) }
+        let _ = store.pinned.insert(2 << 40 | 2)
+        store.use(1 << 40 | 1, 1000)
+        let gone = store.let_go()
+        assert store.sum <= 13500 && gone.len() == 7 && gone[0] == 3 << 40 | 3
+        assert !gone.contains(1 << 40 | 1) && !gone.contains(2 << 40 | 2) && store.let_go().is_empty()
+        for sum in gone { std.sys.Fs.remove(part_file(STORED, sum))? }
+        store.save()
+        let again = Store.open(STORED, 16000)
+        assert again.order() == store.order() && again.sum == store.sum
+        std.sys.Fs.write("$STORED/$ORDER", [1, 2, 3])?
+        assert Store.open(STORED, 16000).parts.len() == 13
+    }
+}
+
+fn cut_at(pack: str, at: u64, size: u32) -> assets.Cut { assets.Cut { pack: pack.clone(), part: assets.Part { pack: 0, at, size, full: size, packed: false, sum: at } } }
+
+test "parts that lie beside each other come in one answer" {
+    let runs = runs_of([cut_at("b", 0, 10), cut_at("a", 100, 50), cut_at("a", 0, 100), cut_at("a", 100, 50), cut_at("a", 5000000, 70), cut_at("a", 200, 30)])
+    assert [run.cuts.len() for run in runs] == [3, 1, 1]
+    assert runs[0].at == 0 && runs[0].size == 230 && runs[1].at == 5000000 && runs[2].pack == "b"
+    assert runs_of([cut_at("a", 0, 3000000), cut_at("a", 3000000, 3000000)]).len() == 2
+}

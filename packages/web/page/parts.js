@@ -7,6 +7,8 @@ const LONGEST = 30000;
 const LATE = 20000;
 const KEEP = 1000;
 
+const NOTHING = new Uint8Array(0);
+
 const parts = new Map();
 const row = [];
 let running = 0;
@@ -54,11 +56,13 @@ async function bring(part) {
     for (let time = AGAIN; part.bytes === undefined; time = Math.min(time * 2, LONGEST)) {
         try {
             part.bytes = await ask(part);
-            if (part.bytes) keep(key, part.bytes.slice());
+            if (part.bytes && !part.only) keep(key, part.bytes.slice());
+            if (part.bytes && part.only) await keep(key, part.bytes);
         } catch {
             await wait(time);
         }
     }
+    if (part.only && part.bytes) part.bytes = NOTHING;
 }
 
 async function work() {
@@ -71,13 +75,15 @@ async function work() {
 }
 
 /// How many bytes of `path#at+size` are there: -2 while they come, and -1 when the server does not have them.
+/// With a `!` at the end the browser only keeps them for later, after all that the game needs now.
 export function partLength(name) {
     let part = parts.get(name);
     if (!part) {
-        const [, path, at, size] = name.match(/^(.*)#(\d+)\+(\d+)$/);
-        part = { path, at: Number(at), size: Number(size), bytes: undefined };
+        const [, path, at, size, later] = name.match(/^(.*)#(\d+)\+(\d+)(!?)$/);
+        part = { path, at: Number(at), size: Number(size), only: later === "!", bytes: undefined };
         parts.set(name, part);
-        row.push(part);
+        const first = part.only ? -1 : row.findIndex(({ only }) => only);
+        row.splice(first < 0 ? row.length : first, 0, part);
         work();
     }
     return part.bytes === undefined ? -2 : part.bytes === null ? -1 : part.bytes.length;

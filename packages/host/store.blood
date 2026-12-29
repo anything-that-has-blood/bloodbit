@@ -1,0 +1,73 @@
+/// The parts of packed files that came from a server. They stay on the disk, so each comes only once, and the oldest go when there are too many.
+namespace host
+
+/// Where the parts of packs are, in the order in which they are looked for: a folder with packs, the store, the server. Without an address the folder has all.
+@derive(Eq) pub struct Source { pub folder: str = "", pub store: str = "", pub address: str = "" }
+
+@derive(Copy) struct Kept { size: u64, used: u64 }
+
+/// Each part is a file of its own with the checksum as its name, so that two versions of a game share what is the same and never mix.
+pub struct Store { folder: str = "", limit: u64 = 0, parts: std.Map<u64, Kept> = std.Map.new(), sum: u64 = 0, turn: u64 = 0, pinned: std.Set<u64> = std.Set.new() }
+
+/// The checksums in the order in which somebody used the parts, the oldest first.
+const ORDER: str = "order"
+/// Such files are on their way. One that is there at the start is from a game that broke off.
+const COMING: str = "coming-"
+
+fn part_file(store: str, sum: u64) -> str {
+    let name = ""
+    std.text.push_hex_u64(mut name, sum, 16)
+    "$store/${name[0..2]}/$name"
+}
+
+/// Looks at what is there. A part that the list of the last game does not have counts as used just now.
+fn Store.open(folder: str, limit: u64) -> Store needs { std.sys.Fs } {
+    let store = Store { folder: folder.clone(), limit }
+    let ranks: std.Map<u64, u64> = std.Map.new()
+    let order = std.sys.Fs.read("$folder/$ORDER") ?? []
+    for i in 0..order.len() / 8 { let sum: u64 = 0; for k in 0..8u64 { sum = sum | order[i * 8 + k].to_u64() << (k * 8).to_u32() }; ranks.insert(sum, i + 1) }
+    store.turn = order.len() / 8 + 1
+    for one in std.sys.Fs.list(folder) ?? [] {
+        if one.name.starts_with(COMING) { std.sys.Fs.remove("$folder/${one.name}") ?? {}; continue }
+        if one.name.len() != 2 { continue }
+        for part in std.sys.Fs.list("$folder/${one.name}") ?? [] {
+            let sum = std.num.parse_u64_radix(part.name, 16) ?? continue
+            let size = (std.sys.Fs.stat("$folder/${one.name}/${part.name}") ?? continue).len
+            store.sum += size
+            store.parts.insert(sum, Kept { size, used: ranks.lookup(sum) ?? store.turn })
+        }
+    }
+    store
+}
+
+/// Somebody used it now.
+fn Store.use(mut me: Store, sum: u64, size: u64) {
+    me.turn += 1
+    if me.parts.lookup(sum) is .Some(old) { me.sum -= old.size }
+    me.sum += size
+    me.parts.insert(sum, Kept { size, used: me.turn })
+}
+
+/// Forgets what nobody used for the longest time, until a tenth of the room is free. What a region keeps stays.
+fn Store.let_go(mut me: Store) -> Vec<u64> {
+    let most = me.limit - me.limit / 16
+    if me.sum <= most { return [] }
+    let row: Vec<(u64, u64)> = [(kept.used, sum) for (sum, kept) in me.parts.entries() if !me.pinned.contains(sum)]
+    row.sort()
+    let gone: Vec<u64> = []
+    for (_, sum) in row {
+        if me.sum <= most - most / 10 { break }
+        if me.parts.remove(sum) is .Some(old) { me.sum -= old.size; gone.push(sum) }
+    }
+    gone
+}
+
+fn Store.order(me: Store) -> Vec<u8> {
+    let row: Vec<(u64, u64)> = [(kept.used, sum) for (sum, kept) in me.parts.entries()]
+    row.sort()
+    let bytes: Vec<u8> = Vec.with_capacity(row.len() * 8)
+    for (_, sum) in row { bytes.push_u64_le(sum) }
+    bytes
+}
+
+fn Store.save(me: Store) needs { std.sys.Fs } { if me.folder != "" { std.sys.Fs.write_atomic("${me.folder}/$ORDER", me.order()) ?? {} } }

@@ -1,0 +1,206 @@
+/// Packed files from a true server on this computer, which is slow, loses answers and goes away.
+namespace bloodbit
+
+const SERVED: str = ".cache/test/far-"
+const HEROES: u64 = 5
+
+/// Models that differ, some sounds, and the packs of both.
+fn write_far(far: str, first: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, assets.Broken, bundle.Trouble } {
+    let made = bundle.Bundle.open("$far/packs")?
+    made.keep = true
+    let model = assets.Model.read(std.sys.Fs.read(KNIGHT)?)?
+    for i in 0..HEROES {
+        for body in mut model.bodies { for k in 0..body.mesh.numbers.len() / 64 { body.mesh.numbers[k * 64] += (first + i + 1).to_f32() * 0.0001 } }
+        let _ = made.add("assets/hero$i.model", model.write())?
+    }
+    let _ = made.add("assets/hit.wav", sound.wave_file(Vec.filled(4000, 0.5f32), 44100, 1))?
+    let _ = made.close()?
+}
+
+/// Each test has a folder of its own, because they run at the same time.
+fn clear_far(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let far = "$SERVED$name"
+    if std.sys.Fs.exists(far)? { std.sys.Fs.remove_tree(far)? }
+    far
+}
+
+/// The checks that are false, by their names.
+fn wrong(checks: [(str, bool)]) -> str { std.text.join([name.clone() for (name, good) in checks if !good], ", ") }
+
+/// Plays with the threads of a game, while a server hands out the packs. Gives what `play` found wrong.
+fn with_server(far: str, weather: fileserver.Weather, on: bool, play: |host.Lines, str| -> str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = fileserver.open(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    let address = "http://127.0.0.1:${if on { std.sys.Net.local_port(listener)? } else { 1u16 }}"
+    let over = std.sync.Atomic.new(false)
+    let lines = host.Lines.new()
+    let said = scope {
+        let server = fork { fileserver.serve(listener, "$far/packs", weather, over) }
+        let reader = fork { lines.fetch { _ => stage.Mesh {} } }
+        let waiter = fork { lines.fetch_far() }
+        let said = play(lines, address)
+        lines.hang_up()
+        over.store(true, .Release)
+        std.tasks.Task.join_ok(move waiter)
+        std.tasks.Task.join_ok(move reader)
+        std.tasks.Task.join_ok(move server)
+        said
+    }
+    host.Lines.release(move lines)
+    said
+}
+
+fn far_app(far: str, address: str, store: u32 = 1000) -> App needs { engine.Os } { new_app(Window { store }, Place { home: "$far/home", variables: [("BLOODBIT_BUNDLE", address.clone())] }) }
+
+/// A turn, and time for the threads.
+fn App.slow_turn(mut app: App, lines: host.Lines) needs { engine.Os } { app.part_turn(lines, false); std.sys.Clock.sleep(std.time.millis(4)) }
+
+/// Turns until all is there, for some seconds at most.
+fn App.wait_for_all(mut app: App, lines: host.Lines, seconds: u64) needs { engine.Os } {
+    let begin = std.sys.Clock.now()
+    for turn in 0..100000u32 {
+        app.slow_turn(lines)
+        if turn > 3 && app.loading().left == 0 || std.sys.Clock.now() - begin > seconds * 1000000000 { return }
+    }
+}
+
+fn App.whole_heroes(mut app: App, lines: host.Lines, seconds: u64) -> u64 needs { engine.Os } {
+    app.part_turn(lines, false)
+    let nodes = [app.model("hero$i") for i in 0..HEROES]
+    app.wait_for_all(lines, seconds)
+    let count: u64 = 0
+    for node in nodes { if app.ready(node) { count += 1 } }
+    count
+}
+
+test "models come from a slow server that loses answers, and the next game needs no network" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("slow")?
+        write_far(far, 0)?
+        assert with_server(far, fileserver.Weather { slow: 30, lost: 3 }, true, { lines, address =>
+            let app = far_app(far, address)
+            let heroes = app.whole_heroes(lines, 40)
+            let traffic = app.traffic()
+            let hit = app.sound("assets/hit.wav")
+            app.read_sounds()
+            for _ in 0..2000u32 { app.slow_turn(lines); app.pour(lines, false, false); if !app.sounds.clips[0].away { break } }
+            let clip = app.sounds.clips[hit.index.to_u64()]
+            wrong([("heroes $heroes", heroes == HEROES), ("server ${traffic.server}", traffic.server > 100000), ("disk", traffic.disk == 0), ("again", traffic.again > 0), ("sound", !clip.away && !clip.lost)])
+        })? == ""
+        let name = host.Source { store: "$far/home/store", address: "http://127.0.0.1:1" }.table_file()
+        for one in std.sys.Fs.list("$far/home/store")? { if one.name.starts_with("table-") { std.sys.Fs.rename("$far/home/store/${one.name}", name)? } }
+        assert with_server(far, fileserver.Weather {}, false, { lines, address =>
+            let app = far_app(far, address)
+            let heroes = app.whole_heroes(lines, 10)
+            let traffic = app.traffic()
+            wrong([("heroes $heroes", heroes == HEROES), ("server", traffic.server == 0), ("store", traffic.store > 100000), ("late", traffic.late.is_empty())])
+        })? == ""
+    }
+}
+
+test "without a network and without a store the game goes on with what it has" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("none")?
+        assert with_server(far, fileserver.Weather {}, false, { lines, address =>
+            let app = far_app(far, address)
+            let _ = app.whole_heroes(lines, 2)
+            wrong([("nodes", app.scene.entries.len() >= HEROES)])
+        })? == ""
+    }
+}
+
+test "a new version comes beside the old one and never mixes with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("new")?
+        write_far(far, 0)?
+        assert with_server(far, fileserver.Weather {}, true, { lines, address =>
+            let sums: Vec<Vec<u64>> = []
+            let good = true
+            for version in 0..3u64 {
+                let app = far_app(far, address)
+                app.part_turn(lines, false)
+                if version == 0 { write_far(far, 100) ?? { good = false } }
+                if app.whole_heroes(lines, 20) != HEROES { good = false }
+                sums.push([cut.part.sum for cut in app.files.shelf.cuts_of("assets/hero0.model")])
+                let next = "${app.files.shelf.source.table_file()}-next"
+                if version == 0 { app.files.shelf.source.renew_table({ => false }); if !there(next) { good = false } }
+            }
+            wrong([("whole", good), ("new", sums[0] != sums[1]), ("same", sums[1] == sums[2])])
+        })? == ""
+    }
+}
+
+test "a broken part in the store comes again, and a broken pack on the server never comes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("broken")?
+        write_far(far, 0)?
+        assert with_server(far, fileserver.Weather {}, true, { lines, address =>
+            let first = far_app(far, address)
+            let good = first.whole_heroes(lines, 20) == HEROES
+            for (hero, size) in [("hero1", 3u64), ("hero2", 0)] {
+                for cut in first.files.shelf.cuts_of("assets/$hero.model") { std.sys.Fs.write(host.part_file(first.files.shelf.source.store, cut.part.sum), Vec.filled(if size == 0 { cut.part.size.to_u64() } else { size }, 5u8)) ?? { good = false } }
+            }
+            let app = far_app(far, address)
+            wrong([("first", good), ("heroes", app.whole_heroes(lines, 20) == HEROES), ("store", app.traffic().store > 0)])
+        })? == ""
+        std.sys.Fs.remove_tree("$far/home")?
+        for one in std.sys.Fs.list("$far/packs")? { if one.name.ends_with(".parts") { let bytes = std.sys.Fs.read("$far/packs/${one.name}")?; for i in 0..bytes.len() { if i % 50 == 7 { bytes[i] ^= 255 } }; std.sys.Fs.write("$far/packs/${one.name}", bytes)? } }
+        assert with_server(far, fileserver.Weather {}, true, { lines, address =>
+            let app = far_app(far, address)
+            wrong([("heroes", app.whole_heroes(lines, 2) == 0), ("waits", app.loading().left > 0)])
+        })? == ""
+    }
+}
+
+test "the store never has more than its limit, and a region stays for a journey without a network" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("limit")?
+        write_far(far, 0)?
+        assert with_server(far, fileserver.Weather {}, true, { lines, address =>
+            let app = far_app(far, address, 1)
+            app.download("heroes", ["hero0", "assets/hero1.model"])
+            for _ in 0..3000u32 { app.slow_turn(lines); if app.downloaded("heroes") == 1.0 { break } }
+            wrong([("share ${app.downloaded("heroes")}", app.downloaded("heroes") == 1.0), ("names", app.downloads() == ["heroes"]), ("nothing", app.downloaded("nothing") == 0.0), ("heroes", app.whole_heroes(lines, 20) == HEROES)])
+        })? == ""
+        let kept: std.Set<u64> = std.Set.new()
+        let size: u64 = 0
+        for one in std.sys.Fs.list("$far/home/store")? { if one.name.len() == 2 { for part in std.sys.Fs.list("$far/home/store/${one.name}")? { let _ = kept.insert(std.num.parse_u64_radix(part.name, 16)?); size += std.sys.Fs.stat("$far/home/store/${one.name}/${part.name}")?.len } } }
+        assert size <= 1048576 || "$size" == ""
+        let table = assets.Table.read(std.sys.Fs.read("$far/packs/table")?)?
+        for i in 0..2u64 { for cut in table.haul(table.find("assets/hero$i.model") ?? 0, 0, NEVER).cuts { assert kept.contains(cut.part.sum) } }
+    }
+}
+
+/// A figure walks while others come, over a network of some kind. What the rules see, as a number for each turn.
+fn play_net(net: Net, better: u64) -> (Vec<u64>, u64) needs { std.sys.Host, std.tasks.Tasks } {
+    let app = new_app(Window {}, Place {})
+    app.read_files<Hill>(true, false)
+    app.play_network(net)
+    let nodes: Vec<Node> = []
+    let said: Vec<u64> = []
+    let boxes: u64 = 0
+    for turn in 0..400u64 {
+        if turn % 40 == 0 && turn < 240 { let node = app.model("$PARTED/${turn / 40}.model", at: .{ x: turn.to_f64() }); app.scene.play(node, "Walking_A"); nodes.push(node) }
+        if turn == better { app.play_network(.Good) }
+        app.read_files<Hill>(true, false)
+        app.scene.advance(1.0 / 60.0)
+        said.push(app.scene.state() ^ app.scene.playing(nodes[0]).len() << 8 ^ app.scene.entries.len() << 16)
+        for node in nodes { if !app.ready(node) { boxes += 1 } }
+    }
+    (said, boxes)
+}
+
+test "the rules see the same game with a good, a slow, a broken and a missing network" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let _ = write_parted()?
+        let (good, none) = play_net(.Good, 1000)
+        assert none == 0
+        for net in [Net.Slow, .Broken, .Gone] {
+            let (said, boxes) = play_net(net, 1000)
+            assert said == good && boxes > 50
+            assert play_net(net, 1000) == (said, boxes)
+        }
+        let (said, boxes) = play_net(.Gone, 300)
+        assert said == good && boxes < play_net(.Gone, 1000).1
+    }
+}

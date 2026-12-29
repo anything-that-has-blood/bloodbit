@@ -84,6 +84,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
   documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
 - `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
+- `tools/bit serve FOLDER port 8123 slow 100 lost 10`: a server for files on this computer with a bad network (the package `fileserver`, which the tests use too), for a game that gets its packs from a server, see [packs.md](packs.md#try-a-bad-network).
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
 - [The loop](games.md#the-loop): `tools/bit` to see, test and measure an example.
 
@@ -206,7 +207,9 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_MESSAGES=1` | standard input and output are `app.messages` and `app.post`, see [`docs/messages.md`](messages.md) |
 | `BLOODBIT_STATE=1000` | writes the number of the state each 1,000 turns, with even turns and with keys pressed by chance (use it with `BLOODBIT_FRAMES=10000`) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
-| `BLOODBIT_BUNDLE=folder` | reads models, clips and sounds from the packed files in this folder, see [packs.md](packs.md) |
+| `BLOODBIT_BUNDLE=folder` | reads models, clips and sounds from the packed files in this folder, or from a server with `http://...`, see [packs.md](packs.md) |
+| `BLOODBIT_STORE=1000` | so many megabytes of the packs of a server stay on the disk |
+| `BLOODBIT_NET=slow` | plays a network that is `slow`, `broken` or `gone`, as the step `net` of `tools/bit` |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws, the triangles and the memory of the card, the slowest frame of each second with its parts, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
 | `BLOODBIT_METER=1` | shows the frames a second in a corner of a window, and `debug` there (or F3) opens the times of the last 5 seconds, the draws and the triangles. All examples have it, by `tools/run.sh` and on their web pages; `0` leaves it out, also behind the address of a page: `?BLOODBIT_METER=0` |

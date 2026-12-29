@@ -2,10 +2,11 @@
 namespace host
 
 /// Why bytes are not there. An empty text says that the file cannot be opened.
-pub struct Lost { pub what: str = "" }
+/// `far`: a server has them, and they are not here yet.
+pub struct Lost { pub what: str = "", pub far: bool = false }
 
-/// Some bytes, or with the size 0 all bytes from `at` on. With a `haul` they lie in the packs of the folder.
-pub struct Supply { pub path: str, pub at: u64 = 0, pub size: u64 = 0, pub folder: str = "", pub haul: Option<assets.Haul> = Option.None }
+/// Some bytes, or with the size 0 all bytes from `at` on. With a `haul` they lie in the packs of the source.
+pub struct Supply { pub path: str, pub at: u64 = 0, pub size: u64 = 0, pub source: Source = Source {}, pub haul: Option<assets.Haul> = Option.None }
 
 pub fn Supply.read(me: Supply) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
     let .Some(haul) = me.haul else {
@@ -15,7 +16,7 @@ pub fn Supply.read(me: Supply) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
     let all: Vec<u8> = Vec.with_capacity(haul.size)
     let skip = haul.from_
     for cut in haul.cuts {
-        let bytes = cut_of(me.folder, cut)?
+        let bytes = me.source.cut_of(cut)?
         let end = std.num.min(bytes.len(), skip + haul.size - all.len())
         if all.is_empty() && skip == 0 && end == bytes.len() { all = move bytes } else { all.append_copy(bytes[skip..end].to_vec()) }
         skip = 0
@@ -23,24 +24,51 @@ pub fn Supply.read(me: Supply) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
     all
 }
 
-/// False while a page of the web still waits for the bytes: it has one thread, so nothing else may wait there. Everywhere else the reading itself waits.
+/// False while the bytes are only on a server. A page of the web sends for them here, because it has one thread and nothing else may wait there; everywhere else `Lines.fetch_far` does.
 pub fn Supply.here(me: Supply) -> bool needs { std.sys.Fs } {
-    if !(std.os.target() is .Wasm) { return true }
+    let .Some(haul) = me.haul else { return true }
+    if std.os.target() is .Wasm { return me.sent_for("") }
+    if me.source.address == "" { return true }
+    for cut in haul.cuts { if me.source.origin(cut) is .Server { return false } }
+    true
+}
+
+/// On a page of the web: whether the browser keeps the bytes for later. It sends for them when it does not.
+pub fn Supply.kept(me: Supply) -> bool needs { std.sys.Fs } { me.sent_for("!") }
+
+fn Supply.sent_for(me: Supply, how: str) -> bool needs { std.sys.Fs } {
     let .Some(haul) = me.haul else { return true }
     let all = true
-    for cut in haul.cuts { if !(std.sys.Fs.exists(far_name(me.folder, cut)) ?? true) { all = false } }
+    for cut in haul.cuts { if !(std.sys.Fs.exists("${far_name(me.source.folder, cut)}$how") ?? true) { all = false } }
     all
 }
+
+/// How many bytes of packs it has.
+pub fn Supply.weight(me: Supply) -> u64 {
+    let sum: u64 = 0
+    if me.haul is .Some(haul) { for cut in haul.cuts { sum += cut.part.size.to_u64() } }
+    sum
+}
+
+pub fn Supply.add(mut me: Supply, cut: assets.Cut) { if std.mem.take(mut me.haul) is .Some(haul) { haul.cuts.push(cut.clone()); me.haul = .Some(move haul) } }
 
 /// What a page of the web calls some bytes of a file on its server.
 fn far_name(folder: str, cut: assets.Cut) -> str { "$folder/${cut.pack}#${cut.part.at}+${cut.part.size}" }
 
 /// One part of a pack, unpacked and with the right checksum.
-fn cut_of(folder: str, cut: assets.Cut) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
-    let path = "$folder/${cut.pack}"
-    let bytes = if std.os.target() is .Wasm { std.sys.Fs.read(far_name(folder, cut)) ?? fail Lost {} } else { part_of(path, cut.part.at, cut.part.size.to_u64()) ?? fail Lost {} }
+fn Source.cut_of(me: Source, cut: assets.Cut) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
+    let path = "${me.folder}/${cut.pack}"
+    if me.address != "" && !(me.origin(cut) is .Disk) { return me.stored(cut)? }
+    let bytes = if std.os.target() is .Wasm { std.sys.Fs.read(far_name(me.folder, cut)) ?? fail Lost {} } else { part_of(path, cut.part.at, cut.part.size.to_u64()) ?? fail Lost {} }
     if bytes.len() != cut.part.size.to_u64() { fail Lost { what: "$path ends too early" } }
     try { cut.part.open(move bytes)? } catch { assets.Broken { what } => fail Lost { what: "$path: $what" } }
+}
+
+/// One part from the store. A broken one goes, so that it comes again.
+fn Source.stored(me: Source, cut: assets.Cut) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
+    let path = part_file(me.store, cut.part.sum)
+    let bytes = std.sys.Fs.read(path) ?? fail Lost { far: true }
+    try { cut.part.open(move bytes)? } catch { assets.Broken { .. } => { std.sys.Fs.remove(path) ?? {}; fail Lost { far: true } } }
 }
 
 /// Some bytes of a file, fewer when it ends before. A page of the web has its files in memory already, and opens none.

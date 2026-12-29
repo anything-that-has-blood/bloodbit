@@ -18,6 +18,10 @@ pub struct Lines {
     sent: std.sync.Atomic<u64>
     /// The bytes of parts that came since the allocator last gave memory back.
     passed: std.sync.Atomic<u64>
+    /// What waits for a server, with a ring for each of it, and the store for what came.
+    far: std.sync.Mutex<Far>
+    far_rings: std.sync.Channel<u64>
+    store: std.sync.Mutex<Store>
     warm_jobs: std.sync.Channel<render.WarmJob>
     warmed: std.sync.Channel<render.Warmed>
     /// Work that a picture waits for, work that the next turn waits for, and work that has time.
@@ -88,7 +92,7 @@ pub fn Lines.finished_work(lines: Lines) -> Option<Work> { if lines.worked.try_r
 pub fn Lines.awaited_work(lines: Lines) -> Option<Work> { try { .Some(lines.worked.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 pub fn Lines.new() -> Lines {
-    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), wants: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Mutex.new<Vec<Errand>>([]), rings: std.sync.Channel.new<u64>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), passed: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), urgent: std.sync.Channel.new<Work>(0), soon: std.sync.Channel.new<Work>(0), patient: std.sync.Channel.new<Work>(0), bells: std.sync.Channel.new<u64>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), wants: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Mutex.new<Vec<Errand>>([]), rings: std.sync.Channel.new<u64>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), passed: std.sync.Atomic.new(0u64), far: std.sync.Mutex.new<Far>(Far {}), far_rings: std.sync.Channel.new<u64>(0), store: std.sync.Mutex.new<Store>(Store {}), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), urgent: std.sync.Channel.new<Work>(0), soon: std.sync.Channel.new<Work>(0), patient: std.sync.Channel.new<Work>(0), bells: std.sync.Channel.new<u64>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
 }
 
 /// The mixer that `speak` takes.
@@ -110,36 +114,51 @@ pub fn Lines.fetch(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs }
         let _ = try { lines.rings.recv()? } catch { std.sync.ChannelClosed { .. } => return }
         if lines.rings.is_closed() { return }
         let .Some(errand) = lines.next_errand() else { continue }
+        let came = errand.origins()
+        if came.any({ (one: (assets.Cut, Origin)) -> bool => one.1 is .Server }) { lines.send_far(move errand); continue }
         let parcel = errand.done(grow)
-        let bytes = parcel.weight()
-        let _ = lines.parcels.try_send(move parcel)
-        if bytes > 0 && lines.passed.fetch_add(bytes, .Relaxed) + bytes >= MANY_PARTS { lines.passed.store(0, .Relaxed); let _ = std.mem.trim_heap() }
+        if parcel.far { lines.send_far(move errand); continue }
+        parcel.note(came)
+        lines.keep(came)
+        lines.deliver(move parcel)
     }
+}
+
+fn Lines.deliver(lines: Lines, move parcel: Parcel) {
+    let bytes = parcel.weight()
+    let _ = lines.parcels.try_send(move parcel)
+    if bytes > 0 && lines.passed.fetch_add(bytes, .Relaxed) + bytes >= MANY_PARTS { lines.passed.store(0, .Relaxed); let _ = std.mem.trim_heap() }
 }
 
 /// Where so many bytes of parts came, about as many went. The allocator keeps those until somebody asks, and here no frame waits for it.
 const MANY_PARTS: u64 = 100000000
 
 /// What somebody needs first.
-fn Lines.next_errand(lines: Lines) -> Option<Errand> {
-    lines.errands.with { mut row =>
-        if row.is_empty() { return Option<Errand>.None }
-        let best: u64 = 0
-        for i in 1..row.len() { if row[i].soon < row[best].soon || row[i].soon == row[best].soon && row[i].number < row[best].number { best = i } }
-        try { Option<Errand>.Some(row.swap_remove(best)?) } catch { std.NotFound {} => Option<Errand>.None }
-    }
+fn Lines.next_errand(lines: Lines) -> Option<Errand> { lines.errands.with { mut row => first_of(mut row) } }
+
+fn first_of(mut row: Vec<Errand>) -> Option<Errand> {
+    if row.is_empty() { return .None }
+    let best: u64 = 0
+    for i in 1..row.len() { if row[i].soon < row[best].soon || row[i].soon == row[best].soon && row[i].number < row[best].number { best = i } }
+    try { .Some(row.swap_remove(best)?) } catch { std.NotFound {} => .None }
 }
 
-/// Somebody needs it earlier or later than before.
-pub fn Lines.hurry(lines: Lines, number: u64, soon: f64) { lines.errands.with { mut row => for one in mut row { if one.number == number { one.soon = soon } } } }
+/// Somebody needs it earlier or later than before. The game says so in each turn, so it never waits here for a thread that has the row: the next turn says it again.
+pub fn Lines.hurry(lines: Lines, number: u64, soon: f64) {
+    let here = lines.errands.try_with { mut row => hurried(mut row, number, soon) } ?? true
+    if !here { let _ = lines.far.try_with { mut far => if far.source.address != "" && !hurried(mut far.row, number, soon) { for one in mut far.later { if one.1.number == number { one.1.soon = soon } } } } }
+}
 
-/// Nobody needs it any more. False when a thread has it already.
+fn hurried(mut row: Vec<Errand>, number: u64, soon: f64) -> bool { for one in mut row { if one.number == number { one.soon = soon; return true } }; false }
+
+/// Nobody needs it any more. False when a thread has it already, or has the row just now; one that waits for a server stops.
 pub fn Lines.recall(lines: Lines, number: u64) -> bool {
-    lines.errands.with { mut row =>
+    let here = lines.errands.try_with { mut row =>
         let count = row.len()
         row.retain({ (one: Errand) -> bool => one.number != number })
         row.len() < count
-    }
+    } ?? false
+    here || (lines.far.try_with { mut far => far.recall(number) } ?? false)
 }
 
 /// Reads what waits now, without a thread.
@@ -170,12 +189,13 @@ pub fn Lines.hang_up(lines: Lines) {
     lines.orders.close()
     lines.jobs.close()
     lines.rings.close()
+    lines.far_rings.close()
     lines.warm_jobs.close()
     lines.bells.close()
 }
 
 pub fn Lines.release(move lines: Lines) {
-    let Lines { mixers, orders, wants, mixed, jobs, levels, errands, rings, parcels, sent, passed, warm_jobs, warmed, urgent, soon, patient, bells, worked, heard } = move lines
+    let Lines { mixers, orders, wants, mixed, jobs, levels, errands, rings, parcels, sent, passed, far, far_rings, store, warm_jobs, warmed, urgent, soon, patient, bells, worked, heard } = move lines
     std.sync.Channel.release(move mixers)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move wants)
@@ -183,6 +203,9 @@ pub fn Lines.release(move lines: Lines) {
     std.sync.Channel.release(move levels)
     let _ = std.sync.Mutex.into_inner(move errands)
     std.sync.Channel.release(move rings)
+    let _ = std.sync.Mutex.into_inner(move far)
+    std.sync.Channel.release(move far_rings)
+    let _ = std.sync.Mutex.into_inner(move store)
     std.sync.Channel.release(move parcels)
     std.sync.Channel.release(move warm_jobs)
     std.sync.Channel.release(move warmed)
