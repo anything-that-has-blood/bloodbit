@@ -9,7 +9,7 @@ let hit = app.sound("assets/hit.ogg")                       // in start
 app.play(hit, from: ball, volume: 0.8)                      // in turn
 ```
 
-Labels of `Playback`: `volume`, `pitch`, `repeat`, `from` (a node; the sound follows it), `near` (so far away it is as loud as the file), `reach` (farther nobody hears it), `group`, `fast`.
+Labels of `Playback`: `volume`, `pitch`, `repeat`, `from` (a node; the sound follows it), `near` (so far away it is as loud as the file), `reach` (farther nobody hears it), `group`, `fast`, `begin` (so many seconds into the sound), `waits` (silent while the pause menu is open, as the sound of a node is).
 
 A file with more than 512 KB, such as music, stays on the disk: the engine reads parts of about 4 seconds while it plays, so an hour of music needs some hundred KB of memory. A game sees no difference.
 `app.sounds.playing(voice)` follows the clock of the game and not the loudspeaker, so a tape ends the same on each computer, also when a part came late. A late part makes a short pause, and then the sound is where it would be without it.

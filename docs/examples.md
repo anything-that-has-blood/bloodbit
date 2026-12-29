@@ -97,6 +97,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[loaf](https://anything-that-has-blood.github.io/bloodbit/loaf/)**: five porters carry grain, flour and bread; take the mill away, and each place says what it lacks ([code](../examples/loaf/loaf.blood))
 - **[marble](https://anything-that-has-blood.github.io/bloodbit/marble/)**: a maze on a tray that the player tilts with the phone ([code](../examples/marble/marble.blood))
 - **[materials](https://anything-that-has-blood.github.io/bloodbit/materials/)**: roughness, metal, textures, glass ([code](../examples/materials/materials.blood))
+- **[matinee](https://anything-that-has-blood.github.io/bloodbit/matinee/)**: a small cinema with a curtain: a film with sound on a screen and on the whole window, and the seats shine with it ([code](../examples/matinee/matinee.blood))
 - **[outfit](https://anything-that-has-blood.github.io/bloodbit/outfit/)**: helmets and coats that change while a figure moves, and what it does in a text file ([code](../examples/outfit/outfit.blood))
 - **[panel](https://anything-that-has-blood.github.io/bloodbit/panel/)** Change a round ceiling light at fixed power and move a block through its penumbra. ([code](../examples/panel/panel.blood))
 - **[pasture](https://anything-that-has-blood.github.io/bloodbit/pasture/)**: a shepherd and his shy deer, flat as in a picture book and drawn from outlines in the code ([code](../examples/pasture/pasture.blood))

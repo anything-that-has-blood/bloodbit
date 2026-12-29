@@ -294,6 +294,9 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code. `app.free_sound(sound)` gives the memory of one back, such as a line that nobody says again; the voices that play it end. A long file is read in parts while it plays.
 - `let steps = app.sounds.steps(.Stone)` in `start` (also `.Grass`, `.Wood`) are the steps of a person, without a file: `if app.scene.stepped(hero) { me.steps.play(mut app, from: hero) }`.
 - Music in layers that follows the game on the bar (`app.music`, `app.layer`, `app.beat`), one of several sounds (`bloodbit.variants`), walls (`app.muffle`), echo (`app.sounds.zone`), quiet music while somebody speaks (`app.sounds.hush`): [sound.md](sound.md), `examples/hark`.
+- `Playback { begin: 2.5 }` begins so many seconds into the sound, `app.sounds.at(voice)` tells where it is, and `Playback { waits: true }` is silent in the pause menu. `app.sounds.from_bytes(bytes)` makes a sound from the bytes of an Ogg or WAV file.
+- A film with sound ([reel.md](reel.md), the package `reel`): `let film = reel.film(mut app, "trip.webm")` in `start`, `film.play(mut app)`, and `film.turn(mut app)` in each turn. `film.material` shows it on any mesh, `film.fill_window(mut app)` on the whole window,
+  `film.jump(mut app, 4.0)` goes to a second, and `film.ended` tells the end.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.
 
 ## Chance and noise

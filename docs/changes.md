@@ -18,6 +18,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `app.tilts()` turns the gyroscope of a gamepad on too: `input.swung` and `bloodbit.Walk` aim with it. `input.pad_finger()` is the touchpad and `app.pad_light(colour)` the light. A game with `Walk` that calls `app.tilts()` for a phone must not add `input.swung` to it a second time.
 - `input.pen()` and `input.pen_strokes()`: a pen with its pressure and its tilt, also in a page. **[brush](../examples/brush/brush.blood)** draws ink with it.
 - `app.microphone(true)` asks the player for the microphone, then `input.loudness` tells how loud it is and `app.microphone_sound()` has the numbers. No tape has the sound. **[hum](../examples/hum/hum.blood)** is played with the voice.
+- `reel.film(mut app, "assets/trip.webm")`: a film with sound on a screen in the scene or on the whole window, from the new package `reel`. **[matinee](../examples/matinee/matinee.blood)** is a small cinema, and [reel.md](reel.md) has all about it.
+- `Playback` has `begin`, so many seconds into the sound, and `waits`, for a sound that is silent while the pause menu is open. `app.sounds.at(voice)` tells where a voice is, and `app.sounds.from_bytes(bytes)` makes a sound from the bytes of an Ogg or WAV file.
 
 ### What your game must do
 

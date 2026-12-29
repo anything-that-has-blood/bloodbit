@@ -1,0 +1,611 @@
+/// Reads the pictures of a VP8 film, after RFC 6386. Each packet gives one picture, most of them as the difference to earlier ones.
+namespace reel
+
+const NEAREST: u8 = 5
+const NEAR: u8 = 6
+const STILL: u8 = 7
+const NEW: u8 = 8
+/// Its parts move in different ways.
+const SPLIT: u8 = 9
+
+const KEY_WAYS: [i8; 8] = [-4, 2, 4, 6, 0, -1, -2, -3]
+const WAYS: [i8; 8] = [0, 2, 4, 6, -1, -2, -3, -4]
+const TINT_WAYS: [i8; 6] = [0, 2, -1, 4, -2, -3]
+const SMALL_WAYS: [i8; 18] = [0, 2, -1, 4, -2, 6, 8, 12, -3, 10, -5, -6, -4, 14, -7, 16, -8, -9]
+const STEPS: [i8; 14] = [2, 8, 4, 6, 0, -1, -2, -3, 10, 12, -4, -5, -6, -7]
+const PARTS: [i8; 6] = [-3, 2, -2, 4, 0, -1]
+const KEY_ODDS: [u8; 4] = [145, 156, 163, 128]
+const KEY_TINT_ODDS: [u8; 3] = [142, 114, 183]
+const SMALL_ODDS: [u8; 9] = [120, 90, 79, 133, 87, 85, 80, 111, 151]
+const PARTS_ODDS: [u8; 3] = [110, 111, 150]
+/// Which part each small block belongs to: upper and lower half, left and right half, quarters.
+const SHARES: [[u64; 16]; 4] = [
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1], [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1],
+    [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+]
+const BANDS: [u64; 16] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7]
+const ZIGZAG: [u64; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+
+/// What the film learned about how often each thing comes.
+struct Odds { numbers: Vec<u8> = [], moves: [u8; 38] = MOVES, ways: [u8; 4] = [112, 86, 140, 37], tints: [u8; 3] = [162, 101, 204] }
+
+/// A large block of 16 pixels.
+@derive(Copy) struct Tile {
+    way: u8 = 0
+    tint: u8 = 0
+    /// 0: the picture itself, 1: the last one, 2: the golden one, 3: the other one.
+    from_: u8 = 0
+    segment: u8 = 0
+    /// It has numbers of its own or moves in parts, so it is softened inside too.
+    inside: bool = false
+    move_: Move = Move {}
+}
+
+/// Up to four kinds of tile, each with its own quality and softness.
+@derive(Copy) struct Segments { on: bool = false, mapped: bool = false, whole: bool = false, quality: [i32; 4] = [0; 4], levels: [i32; 4] = [0; 4], odds: [u8; 3] = [255; 3] }
+
+/// What the begin of a packet says.
+@derive(Copy) struct Head {
+    key: bool = false
+    version: u32 = 0
+    simple: bool = false
+    level: i32 = 0
+    sharp: i32 = 0
+    /// How coarse the numbers are, for each segment: first and other ones of a small block, of the first numbers, of a colour.
+    steps: [[i32; 6]; 4] = [[1; 6]; 4]
+    skips: bool = false
+    skip_odds: u32 = 0
+    own_odds: u32 = 0
+    last_odds: u32 = 0
+    golden_odds: u32 = 0
+}
+
+const LARGEST: u64 = 4096
+
+pub struct Vp8 {
+    /// The size of the film in pixels; 0 before the first picture.
+    pub width: u64 = 0
+    pub height: u64 = 0
+    columns: u64 = 0
+    rows: u64 = 0
+    /// The light first, then blue and red with half of the width and the height.
+    pictures: Vec<Vec<u8>> = []
+    /// Which picture is shown, the last one, the golden one and the other one.
+    newest: [u64; 4] = [0; 4]
+    /// Moves of these pictures point the other way.
+    turned: [bool; 4] = [false; 4]
+    odds: Odds = Odds {}
+    segments: Segments = Segments {}
+    changes: bool = false
+    changes_from: [i32; 4] = [0; 4]
+    changes_way: [i32; 4] = [0; 4]
+    /// With one more at the left and above.
+    tiles: Vec<Tile> = []
+    /// Sixteen for each tile.
+    moves: Vec<Move> = []
+    ways: Vec<u8> = []
+    /// Which small blocks above and at the left had numbers.
+    above: Vec<u64> = []
+    left: [u64; 9] = [0; 9]
+    waves: Vec<i32> = []
+    spare: Vec<u8> = []
+}
+
+pub fn Vp8.new() -> Vp8 { Vp8 { waves: Vec.filled(400, 0i32), spare: Vec.zeroed_u8(576) } }
+
+/// Reads one packet. True when it gave a picture to show; some pictures only help later ones.
+pub fn Vp8.read(mut film: Vp8, packet: [u8]) -> bool fails { Error } {
+    if packet.len() == 0 { return film.width > 0 }
+    if packet.len() < 3 { fail Error { message: "a packet of the film is cut" } }
+    let begin = packet[0].to_u64() | packet[1].to_u64() << 8 | packet[2].to_u64() << 16
+    let head = Head { key: begin & 1 == 0, version: (begin >> 1 & 7).to_u32() }
+    let shown = begin >> 4 & 1 == 1
+    let size = begin >> 5
+    let at: u64 = 3
+    if head.key {
+        if packet.len() < 10 || packet[3] != 0x9d || packet[4] != 0x01 || packet[5] != 0x2a { fail Error { message: "this is not a VP8 film" } }
+        let (width, height) = ((packet[6].to_u64() | packet[7].to_u64() << 8) & 0x3fff, (packet[8].to_u64() | packet[9].to_u64() << 8) & 0x3fff)
+        if width > LARGEST || height > LARGEST { fail Error { message: "the film has $width x $height pixels, and a side has at most $LARGEST" } }
+        film.set_size(width, height)
+        at = 10
+    }
+    if film.width == 0 || film.height == 0 || !head.key && film.odds.numbers.len() == 0 { fail Error { message: "the film does not begin with a whole picture" } }
+    if head.version > 3 || at + size > packet.len() { fail Error { message: "a packet of the film is cut" } }
+    let coder = Coder.of(at, at + size)
+    if head.key {
+        let _ = coder.number(packet, 2)
+        film.odds = Odds { numbers: COEFS[..].to_vec() }
+        film.segments = Segments {}
+        film.changes_from = [0; 4]
+        film.changes_way = [0; 4]
+        film.turned = [false; 4]
+    }
+    film.read_segments(mut coder, packet)
+    head.simple = coder.flag(packet)
+    head.level = coder.number(packet, 6).to_i32()
+    head.sharp = coder.number(packet, 3).to_i32()
+    film.changes = coder.flag(packet)
+    if film.changes && coder.flag(packet) {
+        for i in 0..4u64 { if coder.flag(packet) { film.changes_from[i] = coder.signed(packet, 6) } }
+        for i in 0..4u64 { if coder.flag(packet) { film.changes_way[i] = coder.signed(packet, 6) } }
+    }
+    let coders = find_parts(packet, at + size, 1u64 << coder.number(packet, 2))?
+    film.read_quality(mut coder, packet, mut head)
+    let fresh = film.free_picture()
+    let next = film.newest
+    next[0] = fresh
+    let kept = head.key
+    if head.key { next = [fresh; 4] } else {
+        let (golden, other) = (coder.flag(packet), coder.flag(packet))
+        let copy_golden = if golden { 0 } else { coder.number(packet, 2) }
+        let copy_other = if other { 0 } else { coder.number(packet, 2) }
+        film.turned[2] = coder.flag(packet)
+        film.turned[3] = coder.flag(packet)
+        kept = coder.flag(packet)
+        next[2] = if golden { fresh } else if copy_golden == 1 { film.newest[1] } else if copy_golden == 2 { film.newest[3] } else { film.newest[2] }
+        next[3] = if other { fresh } else if copy_other == 1 { film.newest[1] } else if copy_other == 2 { film.newest[2] } else { film.newest[3] }
+        if coder.flag(packet) { next[1] = fresh }
+    }
+    if head.key { kept = coder.flag(packet) }
+    let before = if kept { Odds {} } else { film.odds.clone() }
+    film.read_odds(mut coder, packet, mut head)
+    let picture = std.mem.take(mut film.pictures[fresh])
+    film.above = Vec.filled(film.columns * 9, 0u64)
+    for row in 0..film.rows {
+        film.left = [0; 9]
+        for column in 0..film.columns {
+            let here = (row + 1) * (film.columns + 1) + column + 1
+            let skipped = film.read_tile(mut coder, packet, head, here, column, row)
+            let any = false
+            if skipped { film.skip_numbers(film.tiles[here].way, column) } else { any = film.read_numbers(mut coders[row % coders.len()], packet, head, here, column) }
+            film.tiles[here].inside = any || film.tiles[here].way == OWN || film.tiles[here].way == SPLIT
+            film.paint(mut picture, head, here, column, row, any)
+        }
+    }
+    if head.level > 0 { film.soften(mut picture, head) }
+    film.pictures[fresh] = move picture
+    film.newest = next
+    if !kept { film.odds = move before }
+    shown
+}
+
+/// The size of the light and of each colour, and then their pixels, without the rest of the last blocks: for tests and for other programs.
+pub fn Vp8.write_flat(film: Vp8, mut out: std.bytes.Bytes) {
+    let planes = film.planes()
+    for i in 0..3u64 {
+        let half: u64 = if i == 0 { 1 } else { 2 }
+        let (width, height) = ((film.width + half - 1) / half, (film.height + half - 1) / half)
+        for y in 0..height { let line = planes[i].at + y * planes[i].width; out.push_bytes(film.pictures[film.newest[0]][line..line + width]) }
+    }
+}
+
+/// The picture with red, green, blue and alpha for each pixel.
+@overflow(wrap)
+pub fn Vp8.colours(film: Vp8) -> Vec<u8> {
+    let planes = film.planes()
+    let (width, height) = (film.width, film.height)
+    let out = Vec.zeroed_u8(width * height * 4)
+    if film.pictures.len() == 0 { return out }
+    let from_ = film.pictures[film.newest[0]].view_of()
+    for y in 0..height {
+        let light = from_[y * planes[0].width..(y + 1) * planes[0].width]
+        let blues = from_[planes[1].at + y / 2 * planes[1].width..planes[1].at + (y / 2 + 1) * planes[1].width]
+        let reds = from_[planes[2].at + y / 2 * planes[2].width..planes[2].at + (y / 2 + 1) * planes[2].width]
+        let x: u64 = 0
+        while x + 16 <= width {
+            colour_line(light[x..x + 16], blues[x / 2..x / 2 + 8], reds[x / 2..x / 2 + 8], mut out[(y * width + x) * 4..(y * width + x) * 4 + 64], 16)
+            x += 16
+        }
+        if x < width { colour_line(light[x..x + 16], blues[x / 2..x / 2 + 8], reds[x / 2..x / 2 + 8], mut out[(y * width + x) * 4..(y + 1) * width * 4], width - x) }
+    }
+    out
+}
+
+@inline(always) @overflow(wrap)
+fn colour_line(light: [u8], blues: [u8], reds: [u8], mut out: [u8], count: u64) {
+    for x in 0..count {
+        let (bright, blue, red) = ((light[x].to_i32() - 16) * 76309 + 32768, blues[x / 2].to_i32() - 128, reds[x / 2].to_i32() - 128)
+        out[x * 4] = pixel(bright + 104597 * red >> 16)
+        out[x * 4 + 1] = pixel(bright - 25675 * blue - 53279 * red >> 16)
+        out[x * 4 + 2] = pixel(bright + 132201 * blue >> 16)
+        out[x * 4 + 3] = 255
+    }
+}
+
+/// The mean colour of the picture, from some of its pixels.
+@overflow(wrap)
+pub fn Vp8.shade(film: Vp8) -> u32 {
+    if film.pictures.len() == 0 { return 0 }
+    let from_ = film.pictures[film.newest[0]].view_of()
+    let means: [u64; 3] = [0; 3]
+    let planes = film.planes()
+    for i in 0..3u64 {
+        let (sum, count) = (0u64, 0u64)
+        let step: u64 = if i == 0 { 16 } else { 8 }
+        for y in 0..planes[i].height / step { for x in 0..planes[i].width / step { sum += from_[planes[i].at + (y * step + step / 2) * planes[i].width + x * step + step / 2].to_u64(); count += 1 } }
+        means[i] = sum / count
+    }
+    let out: [u8; 4] = [0; 4]
+    colour_line([means[0].to_u8()], [means[1].to_u8()], [means[2].to_u8()], mut out, 1)
+    out[0].to_u32() << 16 | out[1].to_u32() << 8 | out[2].to_u32()
+}
+
+fn Vp8.set_size(mut film: Vp8, width: u64, height: u64) {
+    if width == film.width && height == film.height { return }
+    film.width = width
+    film.height = height
+    film.columns = (width + 15) / 16
+    film.rows = (height + 15) / 16
+    let size = film.columns * film.rows * 384
+    film.pictures = []
+    for _ in 0..4u64 { film.pictures.push(Vec.zeroed_u8(size)) }
+    film.newest = [0; 4]
+    let tiles = (film.columns + 1) * (film.rows + 1)
+    film.tiles = Vec.filled(tiles, Tile {})
+    film.moves = Vec.filled(tiles * 16, Move {})
+    film.ways = Vec.zeroed_u8(tiles * 16)
+}
+
+/// A picture that no later one needs.
+fn Vp8.free_picture(film: Vp8) -> u64 {
+    for i in 0..4u64 { if i != film.newest[1] && i != film.newest[2] && i != film.newest[3] { return i } }
+    0
+}
+
+fn Vp8.read_segments(mut film: Vp8, mut coder: Coder, packet: [u8]) {
+    film.segments.on = coder.flag(packet)
+    film.segments.mapped = false
+    if !film.segments.on { return }
+    film.segments.mapped = coder.flag(packet)
+    if coder.flag(packet) {
+        film.segments.whole = coder.flag(packet)
+        for i in 0..4u64 { film.segments.quality[i] = coder.change(packet, 7) }
+        for i in 0..4u64 { film.segments.levels[i] = coder.change(packet, 6) }
+    }
+    if film.segments.mapped { for i in 0..3u64 { film.segments.odds[i] = if coder.flag(packet) { coder.number(packet, 8).to_u8() } else { 255 } } }
+}
+
+/// The numbers of the tiles are in up to eight parts, so that several workers could read them.
+fn find_parts(packet: [u8], from_: u64, count: u64) -> Vec<Coder> fails { Error } {
+    let parts: Vec<Coder> = []
+    let at = from_ + 3 * (count - 1)
+    if at > packet.len() { fail Error { message: "a packet of the film is cut" } }
+    for i in 0..count {
+        let end = packet.len()
+        if i + 1 < count {
+            let place = from_ + 3 * i
+            end = std.num.min(end, at + (packet[place].to_u64() | packet[place + 1].to_u64() << 8 | packet[place + 2].to_u64() << 16))
+        }
+        parts.push(Coder.of(at, end))
+        at = end
+    }
+    parts
+}
+
+fn Vp8.read_quality(film: Vp8, mut coder: Coder, packet: [u8], mut head: Head) {
+    let base = coder.number(packet, 7).to_i32()
+    let more: [i32; 5] = [0; 5]
+    for i in 0..5u64 { more[i] = coder.change(packet, 4) }
+    for i in 0..4u64 {
+        let quality = if !film.segments.on { base } else if film.segments.whole { film.segments.quality[i] } else { base + film.segments.quality[i] }
+        head.steps[i] = [
+            step_of(DC_STEPS, quality + more[0]), step_of(AC_STEPS, quality), step_of(DC_STEPS, quality + more[1]) * 2,
+            std.num.max(step_of(AC_STEPS, quality + more[2]) * 155 / 100, 8), std.num.min(step_of(DC_STEPS, quality + more[3]), 132), step_of(AC_STEPS, quality + more[4])
+        ]
+    }
+}
+
+fn step_of(steps: [i32], quality: i32) -> i32 { steps[std.num.clamp(quality, 0, 127).to_u64()] }
+
+fn Vp8.read_odds(mut film: Vp8, mut coder: Coder, packet: [u8], mut head: Head) {
+    for i in 0..1056u64 { if coder.bit(packet, COEF_CHANGES[i].to_u32()) { film.odds.numbers[i] = coder.number(packet, 8).to_u8() } }
+    head.skips = coder.flag(packet)
+    if head.skips { head.skip_odds = coder.number(packet, 8) }
+    if head.key { return }
+    head.own_odds = coder.number(packet, 8)
+    head.last_odds = coder.number(packet, 8)
+    head.golden_odds = coder.number(packet, 8)
+    if coder.flag(packet) { for i in 0..4u64 { film.odds.ways[i] = coder.number(packet, 8).to_u8() } }
+    if coder.flag(packet) { for i in 0..3u64 { film.odds.tints[i] = coder.number(packet, 8).to_u8() } }
+    for i in 0..38u64 { if coder.bit(packet, MOVE_CHANGES[i].to_u32()) { film.odds.moves[i] = std.num.max(coder.number(packet, 7) * 2, 1).to_u8() } }
+}
+
+/// Reads how a tile is made. True when it has no numbers.
+fn Vp8.read_tile(mut film: Vp8, mut coder: Coder, packet: [u8], head: Head, here: u64, column: u64, row: u64) -> bool {
+    let tile = Tile { segment: film.tiles[here].segment }
+    if film.segments.mapped {
+        let odds = film.segments.odds
+        tile.segment = if coder.bit(packet, odds[0].to_u32()) { 2 + coder.one(packet, odds[2].to_u32()).to_u8() } else { coder.one(packet, odds[1].to_u32()).to_u8() }
+    } else if head.key { tile.segment = 0 }
+    let skipped = head.skips && coder.bit(packet, head.skip_odds)
+    if !head.key && coder.bit(packet, head.own_odds) {
+        film.read_moves(mut coder, packet, head, here, column, row, mut tile)
+        film.tiles[here] = tile
+        return skipped
+    }
+    tile.way = if head.key { coder.leaf(packet, KEY_WAYS, KEY_ODDS) } else { coder.leaf(packet, WAYS, film.odds.ways) }
+    if tile.way == OWN {
+        let up = (here - film.columns - 1) * 16
+        for i in 0..16u64 {
+            let place = here * 16 + i
+            let odds = if head.key {
+                let above = film.ways[if i < 4 { up + 12 + i } else { place - 4 }].to_u64()
+                let left = film.ways[if i % 4 == 0 { place - 13 } else { place - 1 }].to_u64()
+                OWN_WAYS[(above * 10 + left) * 9..(above * 10 + left) * 9 + 9]
+            } else { SMALL_ODDS[..] }
+            film.ways[place] = coder.leaf(packet, SMALL_WAYS, odds)
+        }
+    } else {
+        let like: [u8; 4] = [0, 2, 3, 1]
+        for i in 0..16u64 { film.ways[here * 16 + i] = like[tile.way.to_u64()] }
+    }
+    tile.tint = if head.key { coder.leaf(packet, TINT_WAYS, KEY_TINT_ODDS) } else { coder.leaf(packet, TINT_WAYS, film.odds.tints) }
+    if !head.key { for i in 0..16u64 { film.moves[here * 16 + i] = Move {} } }
+    film.tiles[here] = tile
+    skipped
+}
+
+/// How far a tile may be out of the picture.
+fn Vp8.held(film: Vp8, move_: Move, column: u64, row: u64) -> Move {
+    let (right, down) = ((film.columns - column).to_i32() * 128, (film.rows - row).to_i32() * 128)
+    Move { x: std.num.clamp(move_.x, -128 * (column.to_i32() + 1), right), y: std.num.clamp(move_.y, -128 * (row.to_i32() + 1), down) }
+}
+
+/// Reads from where a tile came. The neighbours that move already say what is likely.
+fn Vp8.read_moves(mut film: Vp8, mut coder: Coder, packet: [u8], head: Head, here: u64, column: u64, row: u64, mut tile: Tile) {
+    tile.from_ = if coder.bit(packet, head.last_odds) { 2 + coder.one(packet, head.golden_odds).to_u8() } else { 1 }
+    let up = here - film.columns - 1
+    let near: [Move; 4] = [Move {}; 4]
+    let counts: [u64; 4] = [0; 4]
+    let found: u64 = 0
+    let around = [film.tiles[up], film.tiles[here - 1], film.tiles[up - 1]]
+    let weights: [u64; 3] = [2, 2, 1]
+    for i in 0..3u64 {
+        let other = around[i]
+        if other.from_ == 0 { continue }
+        if other.move_.is_none() { counts[0] += weights[i]; continue }
+        let its = if film.turned[other.from_.to_u64()] != film.turned[tile.from_.to_u64()] { Move { x: -other.move_.x, y: -other.move_.y } } else { other.move_ }
+        if its != near[found] { found += 1; near[found] = its }
+        counts[found] += weights[i]
+    }
+    if counts[3] > 0 && near[found] == near[1] { counts[1] += 1 }
+    counts[3] = 0
+    for i in 0..3u64 { if around[i].way == SPLIT { counts[3] += weights[i] } }
+    if counts[2] > counts[1] {
+        let (count, move_) = (counts[1], near[1])
+        counts[1] = counts[2]
+        counts[2] = count
+        near[1] = near[2]
+        near[2] = move_
+    }
+    if counts[1] >= counts[0] { near[0] = near[1] }
+    let best = film.held(near[0], column, row)
+    tile.way = STILL
+    let level: u64 = 0
+    while level < 4 && coder.bit(packet, NEAR_ODDS[counts[level] * 4 + level].to_u32()) {
+        level += 1
+        tile.way = [STILL, NEAREST, NEAR, NEW, SPLIT][level]
+    }
+    if tile.way == SPLIT { film.read_parts(mut coder, packet, here, best); tile.move_ = film.moves[here * 16 + 15]; return }
+    tile.move_ = if tile.way == NEAREST { film.held(near[1], column, row) } else if tile.way == NEAR { film.held(near[2], column, row) } else if tile.way == NEW { film.read_move(mut coder, packet).plus(best) } else { Move {} }
+    for i in 0..16u64 { film.moves[here * 16 + i] = tile.move_ }
+}
+
+fn Vp8.read_parts(mut film: Vp8, mut coder: Coder, packet: [u8], here: u64, best: Move) {
+    let share = SHARES[coder.leaf(packet, PARTS, PARTS_ODDS).to_u64()]
+    let base = here * 16
+    let up = (here - film.columns - 1) * 16
+    for part in 0..share[15] + 1 {
+        let first: u64 = 0
+        while share[first] != part { first += 1 }
+        let left = film.moves[if first % 4 == 0 { base - 13 + first } else { base + first - 1 }]
+        let above = film.moves[if first < 4 { up + 12 + first } else { base + first - 4 }]
+        let near: u64 = if left == above { if left.is_none() { 4 } else { 3 } } else if above.is_none() { 2 } else if left.is_none() { 1 } else { 0 }
+        let move_ = left
+        if coder.bit(packet, PART_ODDS[near * 3].to_u32()) {
+            move_ = above
+            if coder.bit(packet, PART_ODDS[near * 3 + 1].to_u32()) {
+                move_ = if coder.bit(packet, PART_ODDS[near * 3 + 2].to_u32()) { film.read_move(mut coder, packet).plus(best) } else { Move {} }
+            }
+        }
+        for i in first..16u64 { if share[i] == part { film.moves[base + i] = move_ } }
+    }
+}
+
+fn Vp8.read_move(film: Vp8, mut coder: Coder, packet: [u8]) -> Move {
+    let y = read_way(mut coder, packet, film.odds.moves[0..19])
+    Move { x: read_way(mut coder, packet, film.odds.moves[19..38]), y }
+}
+
+fn read_way(mut coder: Coder, packet: [u8], odds: [u8]) -> i32 {
+    let sum: i32 = 0
+    if coder.bit(packet, odds[0].to_u32()) {
+        for i in 0..3u64 { sum += coder.one(packet, odds[9 + i].to_u32()).to_i32() << i.to_i32() }
+        for i in 0..6u64 { sum += coder.one(packet, odds[18 - i].to_u32()).to_i32() << 9 - i.to_i32() }
+        if sum < 16 || coder.bit(packet, odds[12].to_u32()) { sum += 8 }
+    } else { sum = coder.leaf(packet, STEPS, odds[2..9]).to_i32() }
+    if sum != 0 && coder.bit(packet, odds[1].to_u32()) { sum = -sum }
+    sum * 2
+}
+
+fn Vp8.skip_numbers(mut film: Vp8, way: u8, column: u64) {
+    let count: u64 = if way == OWN || way == SPLIT { 8 } else { 9 }
+    for i in 0..count { film.left[i] = 0; film.above[column * 9 + i] = 0 }
+}
+
+/// Reads the numbers of a tile. True when there are any.
+fn Vp8.read_numbers(mut film: Vp8, mut coder: Coder, packet: [u8], head: Head, here: u64, column: u64) -> bool {
+    let steps = head.steps[film.tiles[here].segment.to_u64()]
+    let any = false
+    let top = column * 9
+    let first: u64 = 0
+    let kind: u64 = 3
+    let way = film.tiles[here].way
+    if way != OWN && way != SPLIT {
+        let count = read_waves(mut coder, packet, film.odds.numbers, 1, film.left[8] + film.above[top + 8], 0, steps[2], steps[3], mut film.waves, 384)
+        let some = if count > 0 { 1u64 } else { 0 }
+        film.left[8] = some
+        film.above[top + 8] = some
+        any = count > 0
+        first = 1
+        kind = 0
+    }
+    for i in 0..24u64 {
+        let (left, above) = if i < 16 { (i / 4, i % 4) } else { (4 + (i - 16) / 4 * 2 + i / 2 % 2, 4 + (i - 16) / 4 * 2 + i % 2) }
+        let near = film.left[left] + film.above[top + above]
+        let begin = if i < 16 { first } else { 0u64 }
+        let count = if i < 16 { read_waves(mut coder, packet, film.odds.numbers, kind, near, first, steps[0], steps[1], mut film.waves, i * 16) } else { read_waves(mut coder, packet, film.odds.numbers, 2, near, 0, steps[4], steps[5], mut film.waves, i * 16) }
+        let some = if count > begin { 1u64 } else { 0 }
+        film.left[left] = some
+        film.above[top + above] = some
+        any = any || count > begin
+    }
+    any
+}
+
+/// Reads up to sixteen numbers of a small block, and says where they end.
+@overflow(wrap)
+fn read_waves(mut coder: Coder, packet: [u8], odds: [u8], kind: u64, near: u64, first: u64, one: i32, more: i32, mut waves: [i32], base: u64) -> u64 {
+    let place = first
+    let row = (kind * 8 + BANDS[place]) * 33 + near * 11
+    if !coder.bit(packet, odds[row].to_u32()) { return place }
+    loop {
+        while !coder.bit(packet, odds[row + 1].to_u32()) {
+            place += 1
+            if place == 16 { return 16 }
+            row = (kind * 8 + BANDS[place]) * 33
+        }
+        let (number, next) = if coder.bit(packet, odds[row + 2].to_u32()) { (read_large(mut coder, packet, odds[row..row + 11]), 2u64) } else { (1i32, 1u64) }
+        if coder.bit(packet, 128) { number = -number }
+        waves[base + ZIGZAG[place]] = number * if place == 0 { one } else { more }
+        place += 1
+        if place == 16 { return 16 }
+        row = (kind * 8 + BANDS[place]) * 33 + next * 11
+        if !coder.bit(packet, odds[row].to_u32()) { return place }
+    }
+}
+
+fn read_large(mut coder: Coder, packet: [u8], odds: [u8]) -> i32 {
+    if !coder.bit(packet, odds[3].to_u32()) {
+        if !coder.bit(packet, odds[4].to_u32()) { return 2 }
+        return 3 + coder.one(packet, odds[5].to_u32()).to_i32()
+    }
+    if !coder.bit(packet, odds[6].to_u32()) { return if coder.bit(packet, odds[7].to_u32()) { more_bits(mut coder, packet, 7, [165, 145]) } else { more_bits(mut coder, packet, 5, [159]) } }
+    if !coder.bit(packet, odds[8].to_u32()) { return if coder.bit(packet, odds[9].to_u32()) { more_bits(mut coder, packet, 19, [176, 155, 140, 135]) } else { more_bits(mut coder, packet, 11, [173, 148, 140]) } }
+    if coder.bit(packet, odds[10].to_u32()) { more_bits(mut coder, packet, 67, [254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129]) } else { more_bits(mut coder, packet, 35, [180, 157, 141, 134, 130]) }
+}
+
+fn more_bits(mut coder: Coder, packet: [u8], least: i32, odds: [u32]) -> i32 {
+    let sum: i32 = 0
+    for one in odds { sum = sum << 1 | coder.one(packet, one).to_i32() }
+    least + sum
+}
+
+fn Vp8.planes(film: Vp8) -> [Plane; 3] {
+    let (width, height) = (film.columns * 16, film.rows * 16)
+    let size = width * height
+    [Plane { at: 0, width, height }, Plane { at: size, width: width / 2, height: height / 2 }, Plane { at: size + size / 4, width: width / 2, height: height / 2 }]
+}
+
+/// Paints one tile.
+fn Vp8.paint(mut film: Vp8, mut to: [u8], head: Head, here: u64, column: u64, row: u64, any: bool) {
+    let tile = film.tiles[here]
+    let planes = film.planes()
+    let wide = planes[0].width
+    let at = row * 16 * wide + column * 16
+    if tile.from_ > 0 { film.paint_moved(mut to, head, tile, here, column, row) } else {
+        if tile.way != OWN { fill_block(mut to, at, wide, 16, tile.way, row == 0, column == 0) }
+        for plane in [planes[1], planes[2]] { fill_block(mut to, plane.at + row * 8 * plane.width + column * 8, plane.width, 8, tile.tint, row == 0, column == 0) }
+    }
+    if any && tile.way != OWN && tile.way != SPLIT { spread_firsts(mut film.waves) }
+    if tile.way == OWN { film.paint_own(mut to, here, column, row, any) } else if any { for i in 0..16u64 { add_block(mut to, at + i / 4 * 4 * wide + i % 4 * 4, wide, mut film.waves, i * 16) } }
+    if !any { return }
+    for i in 0..8u64 {
+        let plane = planes[1 + i / 4]
+        add_block(mut to, plane.at + (row * 8 + i % 4 / 2 * 4) * plane.width + column * 8 + i % 2 * 4, plane.width, mut film.waves, 256 + i * 16)
+    }
+}
+
+/// Adds the numbers of a small block, when it has some.
+fn add_block(mut to: [u8], at: u64, stride: u64, mut waves: [i32], base: u64) {
+    let others: i32 = 0
+    for i in base + 1..base + 16 { others = others | waves[i] }
+    if others != 0 { add_waves(mut to, at, stride, mut waves[base..base + 16]) } else if waves[base] != 0 {
+        add_flat(mut to, at, stride, waves[base])
+        waves[base] = 0
+    }
+}
+
+/// Paints a tile where each small block has a way of its own, from what the ones before it show.
+@overflow(wrap)
+fn Vp8.paint_own(mut film: Vp8, mut to: [u8], here: u64, column: u64, row: u64, any: bool) {
+    let wide = film.columns * 16
+    let beyond: [i32; 4] = [127; 4]
+    if row > 0 { for i in 0..4u64 { beyond[i] = to[(row * 16 - 1) * wide + std.num.min(column * 16 + 16 + i, wide - 1)].to_i32() } }
+    for i in 0..16u64 {
+        let (x, y) = (column * 16 + i % 4 * 4, row * 16 + i / 4 * 4)
+        let at = y * wide + x
+        let rim: [i32; 13] = [127; 13]
+        for k in 0..4u64 { rim[k] = if x == 0 { 129 } else { to[at + (3 - k) * wide - 1].to_i32() } }
+        if y > 0 {
+            rim[4] = if x == 0 { 129 } else { to[at - wide - 1].to_i32() }
+            for k in 0..4u64 { rim[5 + k] = to[at - wide + k].to_i32() }
+            for k in 0..4u64 { rim[9 + k] = if i % 4 == 3 { beyond[k] } else { to[at - wide + 4 + k].to_i32() } }
+        }
+        fill_small(mut to, at, wide, film.ways[here * 16 + i], rim)
+        if any { add_block(mut to, at, wide, mut film.waves, i * 16) }
+    }
+}
+
+/// Paints a tile that comes from an earlier picture.
+fn Vp8.paint_moved(mut film: Vp8, mut to: [u8], head: Head, tile: Tile, here: u64, column: u64, row: u64) {
+    let planes = film.planes()
+    let old = film.newest[tile.from_.to_u64()]
+    let taps = if head.version == 0 { SIX_TAPS[..] } else { TWO_TAPS[..] }
+    let (x, y) = (column * 16, row * 16)
+    if tile.way != SPLIT {
+        take_block(film.pictures[old], mut to, planes[0], x, y, 16, tile.move_, taps, mut film.spare)
+        let half = tinted(Move { x: tile.move_.x / 2, y: tile.move_.y / 2 }, head)
+        for plane in [planes[1], planes[2]] { take_block(film.pictures[old], mut to, plane, x / 2, y / 2, 8, half, taps, mut film.spare) }
+        return
+    }
+    let base = here * 16
+    for i in 0..16u64 { take_block(film.pictures[old], mut to, planes[0], x + i % 4 * 4, y + i / 4 * 4, 4, film.moves[base + i], taps, mut film.spare) }
+    for i in 0..4u64 {
+        let first = base + i / 2 * 8 + i % 2 * 2
+        let sum = film.moves[first].plus(film.moves[first + 1]).plus(film.moves[first + 4]).plus(film.moves[first + 5])
+        let half = tinted(Move { x: eighth(sum.x), y: eighth(sum.y) }, head)
+        for plane in [planes[1], planes[2]] { take_block(film.pictures[old], mut to, plane, x / 2 + i % 2 * 4, y / 2 + i / 2 * 4, 4, half, taps, mut film.spare) }
+    }
+}
+
+fn eighth(sum: i32) -> i32 { (if sum < 0 { sum - 4 } else { sum + 4 }) / 8 }
+
+/// The simplest kind of film moves its colours by whole pixels.
+fn tinted(move_: Move, head: Head) -> Move { if head.version == 3 { Move { x: move_.x & -8, y: move_.y & -8 } } else { move_ } }
+
+fn Vp8.soften(film: Vp8, mut to: [u8], head: Head) {
+    let planes = film.planes()
+    for row in 0..film.rows { for column in 0..film.columns {
+        let tile = film.tiles[(row + 1) * (film.columns + 1) + column + 1]
+        let soft = film.softness(head, tile)
+        if soft.edge > 0 { soften_block(mut to, planes, column, row, soft, tile.inside, head.simple) }
+    } }
+}
+
+fn Vp8.softness(film: Vp8, head: Head, tile: Tile) -> Softness {
+    let level = head.level
+    if film.segments.on {
+        let its = film.segments.levels[tile.segment.to_u64()]
+        level = std.num.clamp(if film.segments.whole { its } else { level + its }, 0, 63)
+    }
+    if film.changes {
+        level += film.changes_from[tile.from_.to_u64()]
+        if tile.from_ == 0 { if tile.way == OWN { level += film.changes_way[0] } } else if tile.way == STILL { level += film.changes_way[1] } else if tile.way == SPLIT { level += film.changes_way[3] } else { level += film.changes_way[2] }
+        level = std.num.clamp(level, 0, 63)
+    }
+    let inner = level
+    if head.sharp > 0 { inner = std.num.min(inner >> if head.sharp > 4 { 2 } else { 1 }, 9 - head.sharp) }
+    let busy = if level < 15 { 0 } else if head.key { if level < 40 { 1 } else { 2 } } else if level < 20 { 1 } else if level < 40 { 2 } else { 3 }
+    Softness { edge: level, inner: std.num.max(inner, 1), busy }
+}

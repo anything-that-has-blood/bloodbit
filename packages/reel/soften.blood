@@ -1,0 +1,136 @@
+/// Makes the edges between the blocks of a finished picture soft.
+namespace reel
+
+/// How strong one large block is softened.
+@derive(Copy) struct Softness { edge: i32 = 0, inner: i32 = 0, busy: i32 = 0 }
+
+@inline(always) @overflow(wrap) fn gap(a: i32, b: i32) -> i32 { std.i32.abs(a - b) }
+@inline(always) fn short(number: i32) -> i32 { std.num.clamp(number, -128, 127) }
+
+/// Softens a line of 8 or 16 pixels where two blocks meet. `across` is the way over the edge, `along` the way to the next place.
+fn soften_edge(mut to: [u8], at: u64, across: u64, along: u64, count: u64, limit: i32, soft: Softness, outer: bool) { if count == 16 { soften_sized(mut to, at, across, along, 16, limit, soft, outer) } else { soften_sized(mut to, at, across, along, 8, limit, soft, outer) } }
+
+@inline(always) @overflow(wrap)
+fn soften_sized(mut to: [u8], at: u64, across: u64, along: u64, count: u64, limit: i32, soft: Softness, outer: bool) {
+    // The four pixels before the edge and the four behind it, for each place of the line.
+    let lines: [[u8; 16]; 8] = [[0; 16]; 8]
+    let begin = at - 4 * across
+    for i in 0..count {
+        if across == 1 {
+            let old = to[begin + i * along..begin + i * along + 8]
+            for k in 0..8u64 { lines[k][i] = old[k] }
+        } else if i < 8 { copy(to[begin + i * across..begin + i * across + count], mut lines[i], count) }
+    }
+    let places: u32 = if count == 16 { 0xffff } else { 0xff }
+    if !soften_lines(mut lines, places, limit.to_u8(), soft, outer) { return }
+    for i in 0..count {
+        if across == 1 {
+            let new = begin + i * along
+            if outer { to[new + 1] = lines[1][i]; to[new + 6] = lines[6][i] }
+            for k in 2..6u64 { to[new + k] = lines[k][i] }
+        } else if i < 8 && (i >= 2 && i < 6 || outer && i >= 1 && i < 7) { copy(lines[i], mut to[begin + i * across..begin + i * across + count], count) }
+    }
+}
+
+@inline(always) fn far(a: simd<u8, 16>, b: simd<u8, 16>) -> simd<u8, 16> { std.simd.u8x16.sat_sub(a, b) | std.simd.u8x16.sat_sub(b, a) }
+@inline(always) fn far_of(lines: [[u8; 16]; 8], a: u64) -> simd<u8, 16> { far(std.simd.u8x16.load(lines[a], 0), std.simd.u8x16.load(lines[a + 1], 0)) }
+
+/// Numbers with a sign, from -128 to 127.
+@inline(always)
+fn signed(line: [u8]) -> simd<i8, 16> {
+    let moved: [u8; 16] = [0; 16]
+    std.simd.u8x16.store(std.simd.u8x16.load(line, 0) ^ std.simd.u8x16.splat(128), mut moved, 0)
+    std.simd.i8x16.load(moved, 0)
+}
+
+@inline(always)
+fn keep_signed(numbers: simd<i8, 16>, mut line: [u8]) {
+    std.simd.i8x16.store(numbers, mut line, 0)
+    std.simd.u8x16.store(std.simd.u8x16.load(line, 0) ^ std.simd.u8x16.splat(128), mut line, 0)
+}
+
+/// A part of 128 of each number.
+@inline(always) @overflow(wrap)
+fn part_of(numbers: simd<i8, 16>, part: i16) -> simd<i8, 16> {
+    let wide = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(numbers) * std.simd.i16x16.splat(part) + std.simd.i16x16.splat(63) >> 7)
+    let small: [i8; 16] = [0; 16]
+    for i in 0..16u64 { small[i] = wide[i].to_i8() }
+    std.simd.i8x16.from_array(small)
+}
+
+/// Sixteen places at once. False when nothing changes.
+@inline(always) @overflow(wrap)
+fn soften_lines(mut lines: [[u8; 16]; 8], places: u32, limit: u8, soft: Softness, outer: bool) -> bool {
+    let (inner_left, inner_right) = (far_of(lines, 2), far_of(lines, 4))
+    let step = std.simd.u8x16.max(inner_left, inner_right)
+    let rough = std.simd.u8x16.max(std.simd.u8x16.max(std.simd.u8x16.max(far_of(lines, 0), far_of(lines, 1)), std.simd.u8x16.max(far_of(lines, 5), far_of(lines, 6))), step)
+    let edge = far_of(lines, 3)
+    let near = std.simd.u8x16.sat_add(std.simd.u8x16.sat_add(edge, edge), far(std.simd.u8x16.load(lines[2], 0), std.simd.u8x16.load(lines[5], 0)) >> 1)
+    let on = (near <= std.simd.u8x16.splat(limit)) & (rough <= std.simd.u8x16.splat(soft.inner.to_u8()))
+    if std.simd.boolx16.bitmask(on) & places == 0 { return false }
+    let busy = step > std.simd.u8x16.splat(soft.busy.to_u8())
+    let none = std.simd.i8x16.splat(0)
+    let (c, d, e, f) = (signed(lines[2]), signed(lines[3]), signed(lines[4]), signed(lines[5]))
+    let side = std.simd.i8x16.sat_sub(c, f)
+    let gap = std.simd.i8x16.sat_sub(e, d)
+    let sum = std.simd.i8x16.sat_add(std.simd.i8x16.sat_add(std.simd.i8x16.sat_add(if outer { side } else { std.simd.i8x16.select(busy, side, none) }, gap), gap), gap)
+    let all = std.simd.i8x16.select(on, sum, none)
+    // One pixel at each side, or two when the place is calm.
+    let much = if outer { std.simd.i8x16.select(busy, all, none) } else { all }
+    let (back, forth) = (std.simd.i8x16.sat_add(much, std.simd.i8x16.splat(4)) >> 3, std.simd.i8x16.sat_add(much, std.simd.i8x16.splat(3)) >> 3)
+    d = std.simd.i8x16.sat_add(d, forth)
+    e = std.simd.i8x16.sat_sub(e, back)
+    if outer {
+        // Three pixels at each side.
+        let wide = std.simd.i8x16.select(busy, none, all)
+        let (first, second, third) = (part_of(wide, 27), part_of(wide, 18), part_of(wide, 9))
+        d = std.simd.i8x16.sat_add(d, first)
+        e = std.simd.i8x16.sat_sub(e, first)
+        c = std.simd.i8x16.sat_add(c, second)
+        f = std.simd.i8x16.sat_sub(f, second)
+        keep_signed(std.simd.i8x16.sat_add(signed(lines[1]), third), mut lines[1])
+        keep_signed(std.simd.i8x16.sat_sub(signed(lines[6]), third), mut lines[6])
+    } else {
+        let less = std.simd.i8x16.select(busy, none, back + std.simd.i8x16.splat(1) >> 1)
+        c = std.simd.i8x16.sat_add(c, less)
+        f = std.simd.i8x16.sat_sub(f, less)
+    }
+    keep_signed(c, mut lines[2])
+    keep_signed(d, mut lines[3])
+    keep_signed(e, mut lines[4])
+    keep_signed(f, mut lines[5])
+    true
+}
+
+/// The simple form: only one pixel at each side, and only where it is bright or dark.
+@overflow(wrap)
+fn soften_simply(mut to: [u8], at: u64, across: u64, along: u64, limit: i32) {
+    let here = at
+    for _ in 0..16u64 {
+        let (c, d, e, f) = (to[here - 2 * across].to_i32(), to[here - across].to_i32(), to[here].to_i32(), to[here + across].to_i32())
+        if gap(d, e) * 2 + (gap(c, f) >> 1) <= limit {
+            let step = short(3 * (e - d) + short(c - f))
+            to[here - across] = pixel(d + (std.num.min(step + 3, 127) >> 3))
+            to[here] = pixel(e - (std.num.min(step + 4, 127) >> 3))
+        }
+        here += along
+    }
+}
+
+/// Softens one large block: its left side, inside, its upper side, inside.
+@overflow(wrap)
+fn soften_block(mut to: [u8], planes: [Plane; 3], column: u64, row: u64, soft: Softness, inside: bool, simple: bool) {
+    let (outer, inner) = ((soft.edge + 2) * 2 + soft.inner, soft.edge * 2 + soft.inner)
+    for number in 0..(if simple { 1u64 } else { 3 }) {
+        let plane = planes[number]
+        let size: u64 = if number == 0 { 16 } else { 8 }
+        let wide = plane.width
+        let at = plane.at + row * size * wide + column * size
+        for way in 0..2u64 {
+            let (across, along) = if way == 0 { (1u64, wide) } else { (wide, 1u64) }
+            if (if way == 0 { column } else { row }) > 0 { if simple { soften_simply(mut to, at, across, along, outer) } else { soften_edge(mut to, at, across, along, size, outer, soft, true) } }
+            if !inside { continue }
+            for part in 1..size / 4 { if simple { soften_simply(mut to, at + part * 4 * across, across, along, inner) } else { soften_edge(mut to, at + part * 4 * across, across, along, size, inner, soft, false) } }
+        }
+    }
+}

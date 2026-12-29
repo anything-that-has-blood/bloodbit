@@ -1,0 +1,134 @@
+/// Fills a block from the pixels round it, and adds the numbers of the film to it.
+namespace reel
+
+const FLAT: u8 = 0
+const DOWN: u8 = 1
+const ACROSS: u8 = 2
+const SLOPE: u8 = 3
+/// Each of the sixteen small blocks has a way of its own.
+const OWN: u8 = 4
+
+@inline(always) fn pixel(number: i32) -> u8 { std.num.clamp(number, 0, 255).to_u8() }
+
+/// What is above and at the left. Outside of the picture that is 127 above and 129 at the left.
+@derive(Copy) struct Rim { above: [i32; 16] = [127; 16], left: [i32; 16] = [129; 16], corner: i32 = 127 }
+
+@overflow(wrap)
+fn rim_of(to: [u8], at: u64, stride: u64, size: u64, top: bool, first: bool) -> Rim {
+    let rim = Rim {}
+    if !top { for i in 0..size { rim.above[i] = to[at - stride + i].to_i32() } }
+    if !first { for i in 0..size { rim.left[i] = to[at + i * stride - 1].to_i32() } }
+    if !top { rim.corner = if first { 129 } else { to[at - stride - 1].to_i32() } }
+    rim
+}
+
+/// Fills a block of 8 or 16 pixels in one of the four plain ways.
+@overflow(wrap)
+fn fill_block(mut to: [u8], at: u64, stride: u64, size: u64, way: u8, top: bool, first: bool) {
+    let rim = rim_of(to, at, stride, size, top, first)
+    if way == FLAT {
+        let (sum, sides) = (0i32, 0i32)
+        if !top { for i in 0..size { sum += rim.above[i] }; sides += 1 }
+        if !first { for i in 0..size { sum += rim.left[i] }; sides += 1 }
+        let count = size.to_i32() * sides
+        let even = if sides == 0 { 128u8 } else { pixel((sum + count / 2) / count) }
+        for y in 0..size { for x in 0..size { to[at + y * stride + x] = even } }
+        return
+    }
+    for y in 0..size {
+        let line = at + y * stride
+        for x in 0..size {
+            to[line + x] = if way == DOWN { rim.above[x].to_u8() } else if way == ACROSS { rim.left[y].to_u8() } else { pixel(rim.left[y] + rim.above[x] - rim.corner) }
+        }
+    }
+}
+
+@inline(always) @overflow(wrap) fn two(a: i32, b: i32) -> u8 { (a + b + 1 >> 1).to_u8() }
+@inline(always) @overflow(wrap) fn three(a: i32, b: i32, c: i32) -> u8 { (a + 2 * b + c + 2 >> 2).to_u8() }
+
+/// Fills a small block of four pixels. The rim goes round it: from the left at the bottom up to the corner, which is number 4, and then eight pixels to the right.
+@overflow(wrap)
+fn fill_small(mut to: [u8], at: u64, stride: u64, way: u8, rim: [i32; 13]) {
+    let made: [u8; 16] = [0; 16]
+    if way == 0 {
+        let sum: i32 = 4
+        for i in 0..4u64 { sum += rim[i] + rim[5 + i] }
+        made = [(sum >> 3).to_u8(); 16]
+    } else if way == 9 {
+        let (a, b, c, d) = (rim[3], rim[2], rim[1], rim[0])
+        let steps: [u8; 7] = [two(a, b), three(a, b, c), two(b, c), three(b, c, d), two(c, d), three(c, d, d), d.to_u8()]
+        for y in 0..4u64 { for x in 0..4u64 { made[y * 4 + x] = steps[std.num.min(2 * y + x, 6)] } }
+    } else {
+        for y in 0..4u64 { for x in 0..4u64 {
+            let here = y * 4 + x
+            made[here] = match way {
+                1 => pixel(rim[3 - y] + rim[5 + x] - rim[4])
+                2 => three(rim[4 + x], rim[5 + x], rim[6 + x])
+                3 => three(rim[4 - y], rim[3 - y], rim[if y == 3 { 0 } else { 2 - y }])
+                4 => three(rim[5 + x + y], rim[6 + x + y], rim[std.num.min(7 + x + y, 12)])
+                5 => three(rim[3 + x - y], rim[4 + x - y], rim[5 + x - y])
+                6 => if y == 0 { two(rim[4 + x], rim[5 + x]) } else if y == 1 { three(rim[3 + x], rim[4 + x], rim[5 + x]) } else if x == 0 { three(rim[4 - y], rim[5 - y], rim[6 - y]) } else { made[here - 9] }
+                7 => if y == 0 { two(rim[5 + x], rim[6 + x]) } else if y == 1 { three(rim[5 + x], rim[6 + x], rim[7 + x]) } else if x == 3 { three(rim[7 + y], rim[8 + y], rim[9 + y]) } else { made[here - 7] }
+                _ => if x >= 2 && y > 0 { made[here - 6] } else if x == 0 { two(rim[3 - y], rim[4 - y]) } else { three(rim[2 + x - y], rim[3 + x - y], rim[4 + x - y]) }
+            }
+        } }
+    }
+    for y in 0..4u64 { for x in 0..4u64 { to[at + y * stride + x] = made[y * 4 + x] } }
+}
+
+@inline(always) @overflow(wrap) fn by_cosine(number: i32) -> i32 { number + (number * 20091 >> 16) }
+@inline(always) @overflow(wrap) fn by_sine(number: i32) -> i32 { number * 35468 >> 16 }
+
+/// Adds sixteen numbers of waves to a small block, and makes them 0 again.
+@overflow(wrap)
+fn add_waves(mut to: [u8], at: u64, stride: u64, mut waves: [i32]) {
+    let half: [i32; 16] = [0; 16]
+    for i in 0..4u64 {
+        let (a, b, c, d) = (waves[i], waves[4 + i], waves[8 + i], waves[12 + i])
+        let (even, odd) = (a + c, a - c)
+        let (low, high) = (by_sine(b) - by_cosine(d), by_cosine(b) + by_sine(d))
+        half[i] = even + high
+        half[12 + i] = even - high
+        half[4 + i] = odd + low
+        half[8 + i] = odd - low
+    }
+    for i in 0..16u64 { waves[i] = 0 }
+    for y in 0..4u64 {
+        let (a, b, c, d) = (half[y * 4], half[y * 4 + 1], half[y * 4 + 2], half[y * 4 + 3])
+        let (even, odd) = (a + c + 4, a - c + 4)
+        let (low, high) = (by_sine(b) - by_cosine(d), by_cosine(b) + by_sine(d))
+        let line = at + y * stride
+        to[line] = pixel(to[line].to_i32() + (even + high >> 3))
+        to[line + 1] = pixel(to[line + 1].to_i32() + (odd + low >> 3))
+        to[line + 2] = pixel(to[line + 2].to_i32() + (odd - low >> 3))
+        to[line + 3] = pixel(to[line + 3].to_i32() + (even - high >> 3))
+    }
+}
+
+/// The same when only the first number is not 0.
+@overflow(wrap)
+fn add_flat(mut to: [u8], at: u64, stride: u64, number: i32) {
+    let more = number + 4 >> 3
+    for y in 0..4u64 { for x in 0..4u64 { let here = at + y * stride + x; to[here] = pixel(to[here].to_i32() + more) } }
+}
+
+/// The last sixteen numbers of a large block are the first numbers of its small blocks.
+@overflow(wrap)
+fn spread_firsts(mut waves: [i32]) {
+    let half: [i32; 16] = [0; 16]
+    for i in 0..4u64 {
+        let (a, b, c, d) = (waves[384 + i], waves[388 + i], waves[392 + i], waves[396 + i])
+        half[i] = a + d + b + c
+        half[4 + i] = b - c + a - d
+        half[8 + i] = a + d - b - c
+        half[12 + i] = a - d - b + c
+    }
+    for i in 0..4u64 {
+        let (a, b, c, d) = (half[i * 4], half[i * 4 + 1], half[i * 4 + 2], half[i * 4 + 3])
+        waves[i * 64] = a + d + b + c + 3 >> 3
+        waves[i * 64 + 16] = b - c + a - d + 3 >> 3
+        waves[i * 64 + 32] = a + d - b - c + 3 >> 3
+        waves[i * 64 + 48] = a - d - b + c + 3 >> 3
+    }
+    for i in 384..400u64 { waves[i] = 0 }
+}

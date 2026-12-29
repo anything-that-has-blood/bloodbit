@@ -1,0 +1,205 @@
+/// A film in a game: on a screen in the scene, or on the whole window, with its sound.
+namespace reel
+
+/// So far the pictures and the sound may be apart, in seconds.
+const APART: f64 = 0.12
+/// So many pictures are read in one turn, when the film is late or after a jump.
+const MOST: u64 = 12
+
+pub struct Film {
+    /// In pixels; 0 until the file is read.
+    pub width: u32 = 0
+    pub height: u32 = 0
+    /// How long it is, and where it is now, in seconds.
+    pub seconds: f64 = 0.0
+    pub at: f64 = 0.0
+    pub playing: bool = false
+    /// It played to its end. `play` begins again.
+    pub ended: bool = false
+    pub repeat: bool = false
+    /// Shows the film as bright as it is, without light and shadow, on any mesh.
+    pub material: bloodbit.Material
+    /// The picture alone, for a material of your own. It is another one when the file is read.
+    pub picture: bloodbit.Texture
+    /// Why the file cannot be read; empty when all is well.
+    pub trouble: str = ""
+    path: str
+    file: Webm = Webm {}
+    eye: Vp8 = Vp8 {}
+    /// The next picture to read.
+    next: u64 = 0
+    sound: Option<bloodbit.Sound> = .None
+    how: bloodbit.Playback = bloodbit.Playback {}
+    voice: bloodbit.Voice = bloodbit.Voice {}
+    cover: bloodbit.Node = bloodbit.Node.NONE
+    cover_look: bloodbit.Material = bloodbit.Material.NONE
+}
+
+impl std.Show for Film { fn show(film: Film, mut s: str) { s.push("${film.path} at ${film.at} of ${film.seconds} s") } }
+
+const LOOK: str = "shader_type spatial;
+render_mode unshaded, shadows_disabled;
+uniform sampler2D picture : source_color, filter_linear, repeat_disable;
+void fragment() { ALBEDO = texture(picture, UV).rgb; }
+"
+
+const COVER: str = "shader_type spatial;
+render_mode unshaded, fog_disabled, shadows_disabled, cull_disabled;
+uniform sampler2D picture : source_color, filter_linear, repeat_disable;
+uniform vec2 size;
+void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.9999, 1.0); }
+void fragment() {
+    float by = min(VIEWPORT_SIZE.x / size.x, VIEWPORT_SIZE.y / size.y);
+    vec2 at = (SCREEN_UV * VIEWPORT_SIZE - (VIEWPORT_SIZE - size * by) * 0.5) / (size * by);
+    float inside = step(0.0, at.x) * step(0.0, at.y) * step(at.x, 1.0) * step(at.y, 1.0);
+    ALBEDO = texture(picture, at).rgb * inside;
+}
+"
+
+/// A film from a WebM file (VP8 and Vorbis). Ask for it in `start`, and it is there at once: `reel.film(mut app, "assets/trip.webm")`. In `turn` it comes some frames later, and is black before.
+pub fn film(mut app: bloodbit.App, path: str) -> Film {
+    let picture = app.scene.texture(bloodbit.Pixels { width: 1, height: 1, bytes: [0u8, 0, 0, 255] })
+    let material = app.scene.shader(LOOK)
+    app.scene.give_texture(material, "picture", picture)
+    app.scene.shader_later(COVER)
+    let made = Film { path: path.clone(), picture, material }
+    let _ = made.open(mut app)
+    made
+}
+
+/// Whether the file is read.
+pub fn Film.ready(film: Film) -> bool { film.width > 0 }
+
+fn Film.open(mut film: Film, mut app: bloodbit.App) -> bool {
+    if film.ready() || film.trouble != "" { return film.ready() }
+    let .Some(bytes) = app.bytes(film.path) else { return false }
+    try {
+        if bytes.len() == 0 { fail Error { message: "the file is empty or not there" } }
+        film.file = Webm.open(move bytes)?
+        film.eye = Vp8.new()
+        let first = film.file.shots[0]
+        let _ = film.eye.read(film.file.bytes[first.at..first.at + first.size])?
+    } catch { Error { message } => { film.trouble = message.clone(); app.fault("${film.path}: $message"); return false } }
+    film.next = 1
+    film.seconds = film.file.seconds
+    film.paint(mut app)
+    if film.file.sound.len() > 0 { film.sound = app.sounds.from_bytes(std.mem.take(mut film.file.sound)) }
+    true
+}
+
+/// Puts the picture that was read last on its texture.
+fn Film.paint(mut film: Film, mut app: bloodbit.App) {
+    let (width, height) = (film.eye.width.to_u32(), film.eye.height.to_u32())
+    if width == film.width && height == film.height { app.scene.repaint(film.picture, film.eye.colours()); return }
+    let old = film.picture
+    film.width = width
+    film.height = height
+    film.picture = app.scene.texture(bloodbit.Pixels { width, height, bytes: film.eye.colours(), single: true })
+    app.scene.give_texture(film.material, "picture", film.picture)
+    if film.cover != bloodbit.Node.NONE { film.dress_cover(mut app) }
+    app.scene.free_texture(old)
+}
+
+/// Begins the film, or goes on after `pause`. `how` is for its sound: `bloodbit.Playback { from: screen }` lets it come from the screen.
+pub fn Film.play(mut film: Film, mut app: bloodbit.App, how: bloodbit.Playback = bloodbit.Playback {}) {
+    if film.ended { film.at = 0.0; film.ended = false }
+    film.playing = true
+    film.how = how
+    film.sing(mut app)
+}
+
+pub fn Film.pause(mut film: Film, mut app: bloodbit.App) {
+    film.playing = false
+    app.sounds.stop(film.voice)
+}
+
+/// Goes to a second of the film.
+pub fn Film.jump(mut film: Film, mut app: bloodbit.App, seconds: f64) {
+    film.at = std.f64.clamp(seconds, 0.0, film.seconds)
+    film.ended = false
+    if film.playing { film.sing(mut app) }
+}
+
+fn Film.playback(film: Film, app: bloodbit.App) -> bloodbit.Playback { bloodbit.Playback { pitch: film.how.pitch * std.f32.max(app.speed, 0.01), begin: (film.at - film.file.sound_from).to_f32(), waits: true, ..film.how } }
+
+/// The sound begins where the pictures are.
+fn Film.sing(mut film: Film, mut app: bloodbit.App) {
+    app.sounds.stop(film.voice)
+    if film.sound is .Some(sound) && film.at >= film.file.sound_from { film.voice = app.play(sound, film.playback(app)) }
+}
+
+/// Shows the next picture. Call it in each turn of the game.
+pub fn Film.turn(mut film: Film, mut app: bloodbit.App) {
+    if !film.open(mut app) { return }
+    if film.playing {
+        let before = film.at
+        film.at += app.seconds.to_f64() * film.how.pitch.to_f64()
+        if film.at >= film.seconds {
+            if film.repeat { film.at -= film.seconds; film.sing(mut app) } else {
+                film.at = film.seconds
+                film.playing = false
+                film.ended = true
+            }
+        } else if app.sounds.at(film.voice) is .Some(heard) {
+            if std.f64.abs(heard + film.file.sound_from - before) > APART { film.sing(mut app) } else { app.sounds.change(film.voice, film.playback(app)) }
+        } else if before <= film.file.sound_from && film.at >= film.file.sound_from { film.sing(mut app) }
+    }
+    if !app.unseen { film.look(mut app) }
+}
+
+/// The mean colour of the picture, for a lamp that shines with the film.
+pub fn Film.shade(film: Film) -> u32 { film.eye.shade() }
+
+/// Reads the pictures up to the present one. After a jump it begins at the last one that is whole.
+fn Film.look(mut film: Film, mut app: bloodbit.App) {
+    let wanted = film.shot_at(film.at)
+    if wanted + 1 == film.next { return }
+    let key = wanted
+    while key > 0 && !film.file.shots[key].key { key -= 1 }
+    if wanted < film.next || key > film.next { film.next = key }
+    let count: u64 = 0
+    let fresh = false
+    while film.next <= wanted && count < MOST {
+        let shot = film.file.shots[film.next]
+        fresh = (film.eye.read(film.file.bytes[shot.at..shot.at + shot.size]) ?? false) || fresh
+        film.next += 1
+        count += 1
+    }
+    if fresh { film.paint(mut app) }
+}
+
+/// The last picture that begins before a second of the film.
+fn Film.shot_at(film: Film, seconds: f64) -> u64 {
+    let (low, high) = (0u64, film.file.shots.len())
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if film.file.shots[middle].seconds <= seconds + 0.0005 { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// Shows the film on the whole window, with black at the sides when it has another shape. Words and buttons are over it.
+pub fn Film.fill_window(mut film: Film, mut app: bloodbit.App) {
+    if film.cover != bloodbit.Node.NONE { return }
+    film.cover_look = app.scene.shader(COVER)
+    film.dress_cover(mut app)
+    let mesh = bloodbit.quad(1.0, 1.0)
+    mesh.low = geo.vec3(-1e6, -1e6, -1e6)
+    mesh.high = geo.vec3(1e6, 1e6, 1e6)
+    let geometry = app.scene.geometry(move mesh)
+    film.cover = app.scene.mesh(geometry, material: film.cover_look, shadow: false)
+    app.scene.name(film.cover, "film")
+}
+
+fn Film.dress_cover(film: Film, mut app: bloodbit.App) {
+    app.scene.give_texture(film.cover_look, "picture", film.picture)
+    app.scene.give(film.cover_look, "size", [std.f32.max(film.width.to_f32(), 1.0), std.f32.max(film.height.to_f32(), 1.0)])
+}
+
+/// Shows the game again.
+pub fn Film.leave_window(mut film: Film, mut app: bloodbit.App) {
+    if film.cover == bloodbit.Node.NONE { return }
+    app.scene.remove(film.cover)
+    app.scene.free_material(film.cover_look)
+    film.cover = bloodbit.Node.NONE
+}
