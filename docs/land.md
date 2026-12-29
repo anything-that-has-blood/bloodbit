@@ -28,6 +28,8 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 
 ## Ground that the player changes
 
+![A house on ground that a brush made level, and the plan to raise a hill beside it, with its price](pictures/terraforming.png)
+
 `land.Edits` is what somebody changed of a ground, as plain data. It needs no picture, so it can stand in a world of [`orders`](orders.md) on another thread, in a saved game and in a test.
 
 ```blood
@@ -53,7 +55,9 @@ for room in me.hills.follow(mut app.scene, mut me.space, ground) { ... }        
 - `Moved` has the cubic metres up and down, the area, how `steep` the new ground is, and `cut` when it reached the lowest or the highest height that the land allows. `ground.each(change, first) { x, z, old, new => ... }` goes through the places: a game finds out who stands there.
 - `ground.form(room, first, { x, z, height => ... })` is for other shapes, such as a crater. `ground.height(x, z, first)` is the ground now.
 - **A preview**: put the change into a clone, `let seen = ground.clone(); let _ = seen.put(change)`, and let the land `follow` the clone. When the player drops the plan, it follows `ground` again.
-- `follow` gives the rooms that changed: `cover_near` for the paints, `map.refresh(space, room)` for [`ways`](ways.md). Use it or `form` for a land, not both: each square belongs to the edits as soon as they have it.
+- **A whole example is [`knoll`](../examples/knoll/village.blood)**: the order `Shape` has a price for each cubic metre and says why not (a road, a house, too steep), a house brings its own level ground, and an undo gives back the ground and the money.
+- After an order went out, show its ground until the world has done it, or the picture jumps back for a few frames: see `Given` in [`knoll`](../examples/knoll/knoll.blood).
+- `follow` gives the rooms that changed: `hills.cover_room(mut app.scene, room, paint)` for the paints, `map.refresh(space, room)` for [`ways`](ways.md). Use it or `form` for a land, not both: each square belongs to the edits as soon as they have it.
 - For agents: `tools/bit GAME "land moved"` tells how much ground was moved, and `ground.tell(words, first)` gives the same from `tell` of a world.
 - Measured with `blood bench packages/land/edits_bench.blood` (1025 x 1025 heights, a brush of 32 m, one thread of a Xeon at 2.3 GHz): one picture of a drag takes 3 ms, at the end of a line of 1,200 m 6 ms, and a picture without a change 0.2 ms on a land that is changed everywhere.
 
