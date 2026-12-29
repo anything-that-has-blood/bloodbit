@@ -92,6 +92,10 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_air_sun;
     // How many rows of copies lie before those of the last picture.
     uvec4 engine_half;
+    // The sky as it is seen; w of the first: 1 when its light on rough things has the other colours of `engine_sky_top` and so on.
+    vec4 engine_dome_top;
+    vec4 engine_dome_middle;
+    vec4 engine_dome_ground;
     // What rough facets give back, for `engine_returned`.
     vec4 engine_furnace[81];
 };

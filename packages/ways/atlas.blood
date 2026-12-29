@@ -1,0 +1,196 @@
+/// A large land of which only some tiles are in memory. They come and go, and those that are there are one map.
+namespace ways
+
+/// The floor beyond a border is the one that the tile saw there when it was made, if it is not farther than this.
+const SAME: f32 = 0.05
+
+/// `map` has all tiles that are there now: `path`, `flow`, `walk`, `near` and `free` go over their borders. Beside them it has no floor.
+pub struct Atlas {
+    pub map: Map
+    /// All tiles that were made or read once, for long ways.
+    pub chart: Chart
+    form: Form
+    /// The tile whose corner is the middle of all numbers.
+    middle: Tile
+    tiles: Vec<Option<Tile>>
+    rims: Vec<Vec<Rim>> = []
+    links: Vec<Vec<Link>> = []
+}
+
+impl std.Show for Atlas { fn show(me: Atlas, mut s: str) { s.push("${me.count()} of ${me.tiles.len()} tiles, "); std.Show.show(me.map, mut s) } }
+
+/// An atlas for at most so many tiles at once. `near` is where the game begins: 8 km away from there places are right to half a millimetre.
+pub fn Atlas.new(form: Form, most: u32 = 9, near: geo.Place = geo.Place.ZERO) -> Atlas requires most > 0 {
+    let side = form.side()
+    assert form.fits() && most.to_u64() * (side * side).to_u64() < 65535
+    let middle = form.tile(near)
+    let map = Map { person: form.person, base: form.corner(middle), at: geo.vec3(0.0, form.low, 0.0), size: geo.vec3(form.wide, form.high - form.low, form.wide), wide: 0, deep: 0, chunks: [], lots: Lots { side, corners: Vec.filled(most.to_u64(), (0, 0)) } }
+    for _ in 0..most * (side * side).to_u32() { map.chunks.push(Chunk {}) }
+    Atlas { map: move map, chart: Chart.new(form), form, middle, tiles: Vec.filled(most.to_u64(), Option<Tile>.None), rims: Vec.filled(most.to_u64(), []), links: Vec.filled(most.to_u64(), []) }
+}
+
+pub fn Atlas.form(me: Atlas) -> Form { me.form }
+
+/// How many tiles are there.
+pub fn Atlas.count(me: Atlas) -> u64 { let sum: u64 = 0; for one in me.tiles { if one.is_some() { sum += 1 } }; sum }
+
+pub fn Atlas.has(me: Atlas, tile: Tile) -> bool { me.slot_of(tile).is_some() }
+
+fn Atlas.key(me: Atlas, tile: Tile) -> (i32, i32) { ((tile.x - me.middle.x).to_i32(), (tile.z - me.middle.z).to_i32()) }
+fn Atlas.slot_of(me: Atlas, tile: Tile) -> Option<u32> { me.map.lots.slots.lookup(me.key(tile)) }
+fn Atlas.free_slot(me: Atlas) -> Option<u32> { for i in 0..me.tiles.len() { if me.tiles[i].is_none() { return .Some(i.to_u32()) } }; .None }
+
+/// Puts a tile into the map, or takes a new form of one that is there. It is false when there is no place: let another one go before.
+pub fn Atlas.put(mut me: Atlas, move sheet: Sheet) -> bool {
+    assert sheet.side == me.form.side()
+    let tile = sheet.tile
+    let old = me.slot_of(tile)
+    let slot = old ?? me.free_slot() ?? return false
+    let key = me.key(tile)
+    let corner = (key.0 * me.form.side() * SIDE, key.1 * me.form.side() * SIDE)
+    sheet.settle(slot, corner, me.form.person.cell)
+    if old.is_some() { for side in 0u64..4 { me.part(slot, side) } }
+    let first = me.first_chunk(slot)
+    let i = first
+    for chunk in move sheet.chunks {
+        chunk.version = me.map.chunks[i].version + 1
+        me.map.chunks[i] = move chunk
+        i += 1
+    }
+    me.tiles[slot.to_u64()] = .Some(tile)
+    me.rims[slot.to_u64()] = move sheet.rims
+    me.map.lots.corners[slot.to_u64()] = corner
+    me.map.lots.slots.insert(key, slot)
+    for side in 0u64..4 { me.tie(slot, side) }
+    let _ = me.chart.learn(sheet.outline)
+    me.links[slot.to_u64()] = std.mem.take(mut sheet.outline.links)
+    me.gather_links()
+    true
+}
+
+/// Takes a tile out of the map and out of the memory.
+pub fn Atlas.drop(mut me: Atlas, tile: Tile) {
+    let slot = me.slot_of(tile) ?? return
+    for side in 0u64..4 { me.part(slot, side) }
+    let first = me.first_chunk(slot)
+    for i in first..first + me.chunks_of_tile() { me.map.chunks[i] = Chunk { version: me.map.chunks[i].version + 1 } }
+    me.tiles[slot.to_u64()] = .None
+    me.rims[slot.to_u64()] = []
+    let _ = me.map.lots.slots.remove(me.key(tile))
+    me.links[slot.to_u64()] = []
+    me.gather_links()
+}
+
+/// The links of all tiles that are there. One between two tiles is on both, and counts once.
+fn Atlas.gather_links(mut me: Atlas) {
+    let all: Vec<Link> = []
+    for some in me.links { for one in some { if !all.any({ (other: Link) -> bool => other == one }) { all.push(one.clone()) } } }
+    me.map.set_links(all)
+}
+
+/// Shuts all links with this name or opens them again, also where no tile is in memory.
+pub fn Atlas.shut(mut me: Atlas, name: str, shut: bool = true) {
+    me.map.shut(name, shut)
+    me.chart.close(name, shut)
+}
+
+/// The part of its tile in which a place is, when the tile is there.
+fn Atlas.area_at(me: Atlas, at: geo.Place) -> Option<u32> {
+    let slot = me.slot_of(me.form.tile(at))?
+    let id = me.map.under(at.sub(me.map.base))
+    if id == NOTHING { return .None }
+    let plate = me.map.cell(id).plate
+    let chunk = (plate >> 16).to_u64()
+    if chunk / me.chunks_of_tile() != slot.to_u64() || me.map.chunks[chunk].areas.len() != me.map.chunks[chunk].plates.len() { return .None }
+    .Some(me.map.chunks[chunk].areas[(plate & 0xFFFF).to_u64()])
+}
+
+/// The gates of its tile that one reaches from a place, with the price of the way there, and how many plates it looked at for that.
+fn Atlas.reached(me: Atlas, at: geo.Place, can: u32) -> (Vec<(u32, f32)>, i32) {
+    let tile = me.form.tile(at)
+    let area = me.area_at(at) ?? return (me.chart.reached(at), 1)
+    let corner = me.form.corner(tile)
+    let looked: i32 = 0
+    let found: Vec<(u32, f32)> = []
+    let own = me.chart.of(tile)
+    for i in 0..own.gates.len() {
+        if own.gates[i].area != area { continue }
+        let search = me.map.search(at, corner.add(own.gates[i].at), can)
+        while !search.work(me.map, 100000) {}
+        looked += search.visits.len().to_i32()
+        if search.price(me.map) < std.f32.INFINITY { found.push((i.to_u32(), search.price(me.map))) }
+    }
+    (found, looked)
+}
+
+/// The tiles that are nearer than so many metres to one of these places and not there, the nearest first.
+pub fn Atlas.wanted(me: Atlas, places: [geo.Place], reach: f32) -> Vec<Tile> {
+    let found: Vec<(f32, Tile)> = []
+    for at in places {
+        let more = geo.vec3(reach, 0.0, reach)
+        let (first, last) = (me.form.tile(at.back(more)), me.form.tile(at.add(more)))
+        for z in first.z..last.z + 1 { for x in first.x..last.x + 1 {
+            let tile = Tile { x, z }
+            let far = me.form.far(tile, at)
+            if far >= reach || me.has(tile) { continue }
+            let known = false
+            for one in mut found { if one.1 == tile { known = true; one.0 = std.f32.min(one.0, far) } }
+            if !known { found.push((far, tile)) }
+        } }
+    }
+    found.sort_by({ (a: (f32, Tile), b: (f32, Tile)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    [one.1 for one in found]
+}
+
+/// Takes the tiles away that are so many metres or more from all of these places.
+pub fn Atlas.leave(mut me: Atlas, places: [geo.Place], reach: f32) {
+    for one in me.tiles.clone() { if one is .Some(tile) { if !places.any({ at => me.form.far(tile, at) < reach }) { me.drop(tile) } } }
+}
+
+fn Atlas.chunks_of_tile(me: Atlas) -> u64 { (me.form.side() * me.form.side()).to_u64() }
+fn Atlas.first_chunk(me: Atlas, slot: u32) -> u64 { slot.to_u64() * me.chunks_of_tile() }
+
+fn Atlas.beside(me: Atlas, slot: u32, side: u64) -> Option<u32> {
+    let tile = me.tiles[slot.to_u64()]?
+    me.slot_of(Tile { x: tile.x + STEP_X[side].to_i64(), z: tile.z + STEP_Z[side].to_i64() })
+}
+
+/// The chunks of a tile along one side get their doors again.
+fn Atlas.open_side(mut me: Atlas, slot: u32, side: u64) {
+    let across = me.form.side().to_u64()
+    let first = me.first_chunk(slot)
+    for k in 0..across { me.map.open(first + (if side == 0 { k * across + across - 1 } else if side == 1 { (across - 1) * across + k } else if side == 2 { k * across } else { k })) }
+}
+
+/// Joins a tile with the one on this side, where both say that one gets over.
+fn Atlas.tie(mut me: Atlas, slot: u32, side: u64) {
+    let there = me.beside(slot, side) ?? return
+    let back = (side + 2) % 4
+    let theirs: std.Map<u32, u32> = std.Map.new()
+    for rim in me.rims[there.to_u64()] {
+        if rim.side.to_u64() != back { continue }
+        let id = rim.cell + (me.first_chunk(there).to_u32() << 16)
+        let cell = me.map.cell(id)
+        let own = me.map.find(cell.x + STEP_X[back], cell.z + STEP_Z[back], rim.y, SAME)
+        if own != NOTHING { theirs.insert(own, id) }
+    }
+    for rim in me.rims[slot.to_u64()] {
+        if rim.side.to_u64() != side { continue }
+        let id = rim.cell + (me.first_chunk(slot).to_u32() << 16)
+        let other = theirs.lookup(id) ?? continue
+        let cell = me.map.cell(id)
+        if me.map.find(cell.x + STEP_X[side], cell.z + STEP_Z[side], rim.y, SAME) != other { continue }
+        me.map.chunks[(id >> 16).to_u64()].cells[(id & 0xFFFF).to_u64()].sides[side] = other
+        me.map.chunks[(other >> 16).to_u64()].cells[(other & 0xFFFF).to_u64()].sides[back] = id
+    }
+    me.open_side(slot, side)
+    me.open_side(there, back)
+}
+
+/// The tile on this side does not lead here any more.
+fn Atlas.part(mut me: Atlas, slot: u32, side: u64) {
+    let there = me.beside(slot, side) ?? return
+    let back = (side + 2) % 4
+    for rim in me.rims[there.to_u64()] { if rim.side.to_u64() == back { let id = rim.cell + (me.first_chunk(there).to_u32() << 16); me.map.chunks[(id >> 16).to_u64()].cells[(id & 0xFFFF).to_u64()].sides[back] = NOTHING } }
+    me.open_side(there, back)
+}

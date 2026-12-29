@@ -1,0 +1,145 @@
+/// What a coarse map knows of a tile that is not in memory: where one gets in and out, and how far that is through the tile.
+namespace ways
+
+/// The gates along a border are at most so many squares wide, or an eighth of the tile.
+const GATE: i32 = 32
+/// The side of a gate that is no border but the end of a link.
+const BEGIN: u32 = 4
+const END: u32 = 5
+
+/// A part of a tile in which one gets from each square to each other one. `at` counts from the corner of the tile.
+@derive(Copy, Eq, bind.Pack) struct Area { squares: u32, at: geo.Vec3 }
+
+/// Squares beside one another over which one gets to the next tile, from the first to the last one along the border, or the end of a link.
+@derive(Copy, Eq, bind.Pack) struct Gate { side: u32, first: i32, last: i32, low: f32, high: f32, area: u32, at: geo.Vec3, link: u32 = NOTHING }
+
+/// `mostly` says for each chunk in which area most of it lies. `far` has the price of the way between two gates, for each pair once.
+@derive(Eq, bind.Pack) pub struct Outline { pub tile: Tile, areas: Vec<Area> = [], mostly: Vec<u32> = [], gates: Vec<Gate> = [], far: Vec<f32> = [], links: Vec<Link> = [], guessed: bool = false }
+
+impl std.Show for Outline { fn show(me: Outline, mut s: str) { s.push("${me.areas.len()} parts and ${me.gates.len()} gates") } }
+
+fn Outline.far(me: Outline, one: u32, other: u32) -> f32 {
+    if one == other { return 0.0 }
+    let (low, high) = (std.num.min(one, other).to_u64(), std.num.max(one, other).to_u64())
+    if me.guessed { flat_way(me.gates[low].at, me.gates[high].at) * 1.2 } else { me.far[high * (high - 1) / 2 + low] }
+}
+
+fn Form.gate(form: Form) -> i32 { std.num.max(form.side() / 8, 1) * SIDE }
+
+/// A tile that nobody made yet counts as open ground, a little worse than what is known.
+fn Form.guess(form: Form) -> Outline {
+    let me = Outline { tile: Tile { x: 0, z: 0 }, areas: [Area { squares: 0, at: geo.Vec3.ZERO }], mostly: Vec.filled((form.side() * form.side()).to_u64(), 0u32), guessed: true }
+    let count = form.side() * SIDE
+    for side in 0u32..4 {
+        let first: i32 = 0
+        while first < count {
+            let last = std.num.min(first + form.gate(), count) - 1
+            let along = (first + last + 1).to_f32() * 0.5 * form.person.cell
+            let at = if side == 0 { geo.vec3(form.wide, 0.0, along) } else if side == 1 { geo.vec3(along, 0.0, form.wide) } else if side == 2 { geo.vec3(0.0, 0.0, along) } else { geo.vec3(along, 0.0, 0.0) }
+            me.gates.push(Gate { side, first, last, low: std.f32.NEG_INFINITY, high: std.f32.INFINITY, area: 0, at })
+            first = last + 1
+        }
+    }
+    me
+}
+
+/// Finds the parts of the tile that belong together, from plate to plate.
+fn Making.flood(mut me: Making) {
+    let side = me.form.side()
+    for i in 0..me.map.chunks.len() { me.map.chunks[i].areas = Vec.filled(me.map.chunks[i].plates.len(), NOTHING) }
+    let open: Vec<u32> = []
+    for i in 0..me.map.chunks.len() {
+        for k in 0..me.map.chunks[i].plates.len() {
+            if me.map.chunks[i].areas[k] != NOTHING { continue }
+            let area = me.outline.areas.len().to_u32()
+            let squares: u32 = 0
+            let (widest, spot): (u32, u32) = (0, NOTHING)
+            me.map.chunks[i].areas[k] = area
+            open.push((i.to_u32() << 16) | k.to_u32())
+            while (try open.pop()).ok() is .Some(id) {
+                let chunk = (id >> 16).to_u64()
+                let plate = me.map.plate(id)
+                let size = ((plate.end_x - plate.x + 1) * (plate.end_z - plate.z + 1)).to_u32()
+                squares += size
+                if size > widest { widest = size; spot = me.map.on_plate(chunk, id, (plate.x + plate.end_x) / 2, (plate.z + plate.end_z) / 2) }
+                for door in plate.first..plate.end {
+                    let to = me.map.chunks[chunk].doors[door.to_u64()].to
+                    if me.map.chunks[(to >> 16).to_u64()].areas[(to & 0xFFFF).to_u64()] != NOTHING { continue }
+                    me.map.chunks[(to >> 16).to_u64()].areas[(to & 0xFFFF).to_u64()] = area
+                    open.push(to)
+                }
+            }
+            me.outline.areas.push(Area { squares, at: if spot == NOTHING { geo.Vec3.ZERO } else { me.map.spot(spot) } })
+        }
+    }
+    for z in 0..side { for x in 0..side { me.outline.mostly.push(me.main_area(((z + 1) * (side + 2) + x + 1).to_u64())) } }
+}
+
+/// The area of most squares of a chunk.
+fn Making.main_area(me: Making, i: u64) -> u32 {
+    let sums: std.Map<u32, i32> = std.Map.new()
+    let (best, most): (u32, i32) = (NOTHING, 0)
+    for k in 0..me.map.chunks[i].plates.len() {
+        let plate = me.map.chunks[i].plates[k]
+        let area = me.map.chunks[i].areas[k]
+        let sum = (sums.lookup(area) ?? 0) + (plate.end_x - plate.x + 1) * (plate.end_z - plate.z + 1)
+        sums.insert(area, sum)
+        if sum > most { best = area; most = sum }
+    }
+    best
+}
+
+fn Making.area_of(me: Making, square: u32) -> u32 { let plate = me.map.cell(square).plate; if plate == NOTHING { NOTHING } else { me.map.chunks[(plate >> 16).to_u64()].areas[(plate & 0xFFFF).to_u64()] } }
+
+/// Finds the gates along the borders, also those above one another, and the ends of the links.
+fn Making.find_gates(mut me: Making) {
+    let (count, wide) = (me.form.side() * SIDE, me.form.gate())
+    for side in 0u64..4 {
+        let along: u64 = if side == 0 || side == 2 { 1 } else { 0 }
+        let open: Vec<(Gate, u32, u32)> = []
+        for k in 0..count {
+            let (x, z) = if side == 0 { (SIDE + count - 1, SIDE + k) } else if side == 1 { (SIDE + k, SIDE + count - 1) } else if side == 2 { (SIDE, SIDE + k) } else { (SIDE + k, SIDE) }
+            let chunk = me.map.chunk_at(x, z)
+            let column = column_of(x, z)
+            for i in me.map.chunks[chunk.to_u64()].columns[column]..me.map.chunks[chunk.to_u64()].columns[column + 1] {
+                let id = (chunk << 16) | i
+                let cell = me.map.cell(id)
+                if cell.sides[side] == NOTHING { continue }
+                let known = false
+                if k % wide != 0 { for one in mut open {
+                    if known || one.0.last != k - 1 || me.map.cell(one.2).sides[along] != id { continue }
+                    known = true
+                    one.0.last = k
+                    one.0.low = std.f32.min(one.0.low, cell.y)
+                    one.0.high = std.f32.max(one.0.high, cell.y)
+                    one.2 = id
+                    if (k - one.0.first) % 2 == 0 { one.1 = me.map.cell(one.1).sides[along] }
+                } }
+                if !known { open.push((Gate { side: side.to_u32(), first: k, last: k, low: cell.y, high: cell.y, area: me.area_of(id), at: geo.Vec3.ZERO }, id, id)) }
+            }
+        }
+        for (gate, middle, _) in open { me.outline.gates.push(Gate { at: me.map.spot(middle), ..gate }) }
+    }
+    for i in 0..me.outline.links.len() {
+        let link = me.outline.links[i].clone()
+        for (side, at) in [(BEGIN, link.from_), (END, link.to)] {
+            if me.form.tile(at) != me.tile { continue }
+            let id = me.map.under(at.sub(me.map.base))
+            if id == NOTHING { continue }
+            let spot = me.map.spot(id)
+            me.outline.gates.push(Gate { side, first: 0, last: 0, low: spot.y, high: spot.y, area: me.area_of(id), at: spot, link: i.to_u32() })
+        }
+    }
+}
+
+/// The prices from one gate to those before it.
+fn Making.measure(mut me: Making, i: u64) {
+    let one = me.outline.gates[i]
+    for k in 0..i {
+        let other = me.outline.gates[k]
+        if one.area != other.area || one.area == NOTHING { me.outline.far.push(std.f32.INFINITY); continue }
+        let search = me.map.search_from(one.at, other.at, 0)
+        while !search.work(me.map, 100000) {}
+        me.outline.far.push(search.price(me.map))
+    }
+}

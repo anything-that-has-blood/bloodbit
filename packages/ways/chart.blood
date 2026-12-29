@@ -1,0 +1,165 @@
+/// A coarse map over all tiles of a land. It is small, so it is always there, and a long way is found on it first.
+namespace ways
+
+/// It knows the outline of each tile that was made or read once. `whole`: it knows all of the land, so what it does not know is no ground.
+pub struct Chart {
+    pub whole: bool = false
+    /// Grows when something changed that can change a long way.
+    pub version: u32 = 0
+    form: Form
+    tiles: std.Map<Tile, Outline> = std.Map.new()
+    guess: Outline
+    shut: Vec<str> = []
+}
+
+/// Which links count: none, those that the walker can use now, or all.
+@derive(Copy) enum By { Floor, Open, All }
+
+/// A gate on the way to a far goal. `tile` is the one through which one gets there.
+@derive(Copy, Eq, std.Show) struct Hop { tile: Tile, gate: u32, at: geo.Place }
+
+/// A gate that the search came to. `cost` is the price from the start.
+@derive(Copy) struct Stop { tile: Tile, gate: u32, from_: u32, at: geo.Place, cost: f32, link: bool, done: bool = false }
+
+/// The search for a long way on the chart, in parts.
+pub struct Trip {
+    from_: geo.Place
+    to: geo.Place
+    can: u32
+    /// The gates of the first and of the last tile with their price from the start and to the goal.
+    begins: Vec<(u32, f32)>
+    ends: Vec<(u32, f32)>
+    stops: Vec<Stop> = []
+    seen: std.Map<(Tile, u32), u32> = std.Map.new()
+    heap: std.BinaryHeap<Next> = std.BinaryHeap.new<Next>()
+    best: f32 = std.f32.INFINITY
+    last: u32 = NOTHING
+    ended: bool = false
+    /// Gates that led nowhere when somebody went there.
+    bad: Vec<(Tile, u32)> = []
+}
+
+pub fn Chart.new(form: Form) -> Chart { Chart { form, guess: form.guess() } }
+
+/// Notes a tile. It is true when the chart knew something else before.
+pub fn Chart.learn(mut me: Chart, outline: Outline) -> bool {
+    if me.tiles.get_view(outline.tile) is .Some(old) { if old == outline { return false } }
+    me.tiles.insert(outline.tile, outline.clone())
+    me.version += 1
+    true
+}
+
+/// How many tiles it knows.
+pub fn Chart.count(me: Chart) -> u64 { me.tiles.len() }
+pub fn Chart.knows(me: Chart, tile: Tile) -> bool { me.tiles.contains(tile) }
+
+fn Chart.has(me: Chart, tile: Tile) -> bool { !me.whole || me.tiles.contains(tile) }
+fn Chart.of(me: Chart, tile: Tile) -> view Outline from { me } { if me.tiles.get_view(tile) is .Some(one) { one } else { me.guess } }
+
+/// Shuts a link for long ways, or opens it again. `Atlas.shut` does it for the map too.
+fn Chart.close(mut me: Chart, name: str, shut: bool) {
+    if me.shut.contains(name) == shut { return }
+    if shut { me.shut.push(name.clone()) } else { me.shut.retain({ (one: str) -> bool => one != name }) }
+    me.version += 1
+}
+
+/// The area of its tile in which a place most likely is: the tile is not in memory.
+fn Chart.mostly_at(me: Chart, at: geo.Place) -> u32 {
+    let own = at.sub(me.form.corner(me.form.tile(at)))
+    let long = SIDE.to_f32() * me.form.person.cell
+    let last = me.form.side() - 1
+    me.of(me.form.tile(at)).mostly[(std.num.min(geo.floor_whole(own.z / long), last) * me.form.side() + std.num.min(geo.floor_whole(own.x / long), last)).to_u64()]
+}
+
+/// The gates of a tile that one reaches from a place in it, as far as the crow flies: the tile is not in memory.
+fn Chart.reached(me: Chart, at: geo.Place) -> Vec<(u32, f32)> {
+    let tile = me.form.tile(at)
+    let one = me.of(tile)
+    let own = at.sub(me.form.corner(tile))
+    let part = me.mostly_at(at)
+    if part == NOTHING || !me.has(tile) { return [] }
+    [(i.to_u32(), flat_way(one.gates[i].at, own)) for i in 0..one.gates.len() if one.gates[i].area == part]
+}
+
+fn flat_way(a: geo.Vec3, b: geo.Vec3) -> f32 { a.flat().distance_to(b.flat()) }
+
+fn Chart.trip(me: Chart, from_: geo.Place, to: geo.Place, can: u32, move begins: Vec<(u32, f32)>, move ends: Vec<(u32, f32)>) -> Trip {
+    let trip = Trip { from_, to, can, begins, ends }
+    let tile = me.form.tile(from_)
+    for i in 0..trip.begins.len() { let (gate, cost) = trip.begins[i]; trip.come(me, tile, gate, NOTHING, cost) }
+    trip
+}
+
+fn Trip.come(mut trip: Trip, chart: Chart, tile: Tile, gate: u32, from_: u32, cost: f32) {
+    if cost == std.f32.INFINITY || cost >= trip.best || trip.bad.any({ (one: (Tile, u32)) -> bool => one.0 == tile && one.1 == gate }) { return }
+    let old = trip.seen.lookup((tile, gate)) ?? NOTHING
+    if old != NOTHING { if trip.stops[old.to_u64()].done || trip.stops[old.to_u64()].cost <= cost { return } }
+    let at = chart.form.corner(tile).add(chart.of(tile).gates[gate.to_u64()].at)
+    let stop = Stop { tile, gate, from_, at, cost, link: chart.of(tile).gates[gate.to_u64()].side >= BEGIN }
+    let place = if old == NOTHING { trip.stops.push(stop); trip.stops.len().to_u32() - 1 } else { trip.stops[old.to_u64()] = stop; old }
+    trip.seen.insert((tile, gate), place)
+    trip.heap.push(Next { saved: std.u32.MAX - rank(cost + flat_way(at.sub(trip.to), geo.Vec3.ZERO)), visit: place })
+}
+
+/// Looks at so many gates more, and says whether the search has ended.
+fn Trip.work(mut trip: Trip, chart: Chart, most: i32) -> bool {
+    let goal = chart.form.tile(trip.to)
+    for _ in 0..most {
+        if trip.ended { return true }
+        let next = trip.heap.pop() ?? { trip.ended = true; return true }
+        let stop = trip.stops[next.visit.to_u64()]
+        if stop.done { continue }
+        trip.stops[next.visit.to_u64()].done = true
+        // All that is left is farther than the way that is known.
+        if (std.u32.MAX - next.saved).to_f32() * 0.001 >= trip.best { trip.ended = true; return true }
+        if stop.tile == goal { for (gate, more) in trip.ends { if gate == stop.gate && stop.cost + more < trip.best { trip.best = stop.cost + more; trip.last = next.visit } } }
+        let own = chart.of(stop.tile)
+        let gate = own.gates[stop.gate.to_u64()]
+        for other in 0..own.gates.len().to_u32() { if other != stop.gate && own.gates[other.to_u64()].area == gate.area { trip.come(chart, stop.tile, other, next.visit, stop.cost + own.far(stop.gate, other)) } }
+        for (tile, other, cost) in chart.beyond(stop.tile, stop.gate, trip.can, .Open) { trip.come(chart, tile, other, next.visit, stop.cost + cost) }
+    }
+    trip.ended
+}
+
+/// The gates on the other side of a gate, with the price to get there.
+fn Chart.beyond(me: Chart, tile: Tile, at: u32, can: u32, by: By) -> Vec<(Tile, u32, f32)> {
+    let gate = me.of(tile).gates[at.to_u64()]
+    let found: Vec<(Tile, u32, f32)> = []
+    if gate.side >= BEGIN {
+        let link = me.of(tile).links[gate.link.to_u64()].clone()
+        if by is .Floor || (gate.side == END && !link.back) || (by is .Open && me.barred(link, can)) { return found }
+        let to = me.form.tile(if gate.side == BEGIN { link.to } else { link.from_ })
+        if !me.knows(to) { return found }
+        let theirs = me.of(to)
+        for i in 0..theirs.gates.len() { let one = theirs.gates[i]; if one.side == BEGIN + END - gate.side && theirs.links[one.link.to_u64()] == link { found.push((to, i.to_u32(), link.price)) } }
+        return found
+    }
+    let beside = Tile { x: tile.x + STEP_X[gate.side.to_u64()].to_i64(), z: tile.z + STEP_Z[gate.side.to_u64()].to_i64() }
+    if !me.has(beside) { return found }
+    let place = me.form.corner(tile).add(gate.at)
+    let theirs = me.of(beside)
+    for i in 0..theirs.gates.len() {
+        let one = theirs.gates[i]
+        if one.side != (gate.side + 2) % 4 || one.last < gate.first || one.first > gate.last || one.low > gate.high + 0.5 || one.high < gate.low - 0.5 { continue }
+        found.push((beside, i.to_u32(), flat_way(me.form.corner(beside).add(one.at).sub(place), geo.Vec3.ZERO)))
+    }
+    found
+}
+
+/// Whether a walker with these bits cannot use a link now.
+fn Chart.barred(me: Chart, link: Link, can: u32) -> bool { link.needs & can != link.needs || me.shut.contains(link.name) }
+
+/// The gates of the way, without the goal: for each tile the one through which one leaves it, and both ends of a link.
+fn Trip.hops(trip: Trip) -> Vec<Hop> {
+    let hops: Vec<Hop> = []
+    let at = trip.last
+    while at != NOTHING {
+        let stop = trip.stops[at.to_u64()]
+        let entered = if stop.from_ == NOTHING { false } else { trip.stops[stop.from_.to_u64()].tile != stop.tile }
+        let passed = if hops.is_empty() { false } else { hops[hops.len() - 1].tile == stop.tile && !stop.link }
+        if !entered && !passed { hops.push(Hop { tile: stop.tile, gate: stop.gate, at: stop.at }) }
+        at = stop.from_
+    }
+    hops.reverse()
+    hops
+}

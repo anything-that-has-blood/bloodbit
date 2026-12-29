@@ -50,4 +50,6 @@ last       `ways to the gates` 100 % of these frames
 
 - The poses and the bones of figures, from 8 figures on: 500 figures that walk cost 4.6 ms a frame in place of 5.9 ms (M4 Pro).
 - `ecs` rules and drawing, `Game.shape`, levels of detail, files, shaders and sound.
-- Not yet: where the limbs of figures stand in the world, and the step of `bump`.
+- Where all nodes that moved stand in the world, with all that they carry, such as the limbs of figures. The threads only read, and one thread takes what they found in the order of the scene.
+  With the poses and the bones, 9.3 of the 10.8 ms that 500 figures that walk need on one thread can run on all of them (Xeon with 2.3 GHz).
+- Not yet: the step of `bump`.

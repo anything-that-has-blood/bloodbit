@@ -11,12 +11,21 @@ const MOVE: i64 = 50
 pub const LOUD: f32 = 45.0
 pub const REACH: f32 = 90.0
 const EACH: f32 = 0.1
+/// Cubic metres of ground for one coin, and the steepest that new ground may be.
+const EARTH: f64 = 10.0
+const STEEP: f32 = 1.5
 
 @derive(papers.Kept, Copy, Eq, std.Show) pub enum Kind { House, Tree, Mill }
 @derive(papers.Kept, Copy, Eq, std.Show) pub struct Thing { pub number: u64 = 0, pub kind: Kind = Kind.Tree, pub x: f32 = 0.0, pub z: f32 = 0.0, pub turn: f32 = 0.0 }
 
-/// `Take` with all the money and the trees that fell is how `Put` is undone.
-@derive(papers.Kept, Eq, std.Show) pub enum Order { Put { thing: Thing, price: i64, back: Vec<Thing> }, Take { number: u64, price: i64, back: Vec<Thing> }, Move { number: u64, x: f32, z: f32, turn: f32, price: i64, back: Vec<Thing>, fells: bool } }
+/// `Take` with all the money, the trees that fell and the old ground is how `Put` is undone. An order that is `new` makes level ground below its house, and pays for it.
+@derive(papers.Kept, Eq, std.Show) pub enum Order {
+    Put { thing: Thing, price: i64, back: Vec<Thing>, ground: land.Change, new: bool }
+    Take { number: u64, price: i64, back: Vec<Thing>, ground: land.Change }
+    Move { number: u64, x: f32, z: f32, turn: f32, price: i64, back: Vec<Thing>, ground: land.Change, new: bool }
+    Shape { work: land.Work }
+    Reshape { ground: land.Change, price: i64 }
+}
 
 @derive(papers.Kept) pub struct Village {
     pub things: Vec<Thing> = []
@@ -26,9 +35,12 @@ const EACH: f32 = 0.1
     cents: i64 = 0
     pub noise: spread.Grid
     pub smoke: spread.Grid
+    /// The hills before anybody changed them, and all changes.
+    @papers.Kept(how: "stays") first: land.Field = land.Field { across: 0, along: 0, cell: 1.0, numbers: [] }
+    pub ground: land.Edits = land.Edits {}
 }
 
-pub struct View { pub things: Vec<Thing>, pub money: i64, pub rent: f32, pub noise: spread.Grid, pub smoke: spread.Grid }
+pub struct View { pub ground: land.Edits, pub things: Vec<Thing>, pub money: i64, pub rent: f32, pub noise: spread.Grid, pub smoke: spread.Grid }
 
 /// The middle of the road at a place along x.
 pub fn road_z(x: f32) -> f32 { 34.0 * std.f32.sin(x / 62.0) + 14.0 * std.f32.sin(x / 27.0 + 1.0) }
@@ -40,10 +52,55 @@ pub fn ground(x: f32, z: f32) -> f32 {
     let soft = geo.Noise { seed: 9, wide: 160.0, layers: 1 }.flat(x, road_z(x)) * 14.0
     soft + (hills * 46.0 - 14.0) * geo.smooth_step(14.0, 120.0, from_road(x, z))
 }
-fn steep(x: f32, z: f32) -> f32 { let (a, b) = (ground(x + 3.0, z) - ground(x - 3.0, z), ground(x, z + 3.0) - ground(x, z - 3.0)); std.f32.sqrt(a * a + b * b) / 6.0 }
+pub fn first_hills() -> land.Field { land.Field.new(241, 241, WIDE / 240.0, ground) }
+
+pub fn Village.height(me: Village, x: f32, z: f32) -> f32 { me.ground.height(x.to_f64(), z.to_f64(), { a, b => me.first.nearest(a, b) }) }
+fn Village.steep(me: Village, x: f32, z: f32) -> f32 { let (a, b) = (me.height(x + 3.0, z) - me.height(x - 3.0, z), me.height(x, z + 3.0) - me.height(x, z - 3.0)); std.f32.sqrt(a * a + b * b) / 6.0 }
+
+/// Level ground below a house, as high as the hill in its middle. A tree needs none.
+pub fn floor(thing: Thing, height: f32) -> Option<land.Work> {
+    let size = match thing.kind { .House => geo.vec2(3.7, 3.3), .Mill => geo.vec2(9.0, 9.0), .Tree => { return .None } }
+    let round = geo.Quat.turned(geo.Vec3.UP, thing.turn)
+    .Some(.Floor { corners: [geo.place(thing.x.to_f64(), 0.0, thing.z.to_f64()).add(round.apply(geo.vec3(size.x * x, 0.0, size.y * z))) for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]], height: height.to_f64(), rim: 2.0 })
+}
+
+/// The ground that a thing needs, and what it costs.
+fn Village.bed(me: Village, thing: Thing) -> (land.Change, i64) {
+    let work = floor(thing, me.height(thing.x, thing.z)) ?? return (land.Change {}, 0)
+    let change = me.ground.work(work, { x, z => me.first.nearest(x, z) })
+    let price = earth(me.ground.moved(change, { x, z => me.first.nearest(x, z) }))
+    (change, price)
+}
+pub fn earth(moved: land.Moved) -> i64 { std.f64.ceil((moved.up + moved.down) / EARTH).to_i64() }
+
+/// Why the player cannot change the ground so.
+fn Village.shape(me: Village, change: land.Change) -> orders.Offer {
+    if change.is_empty() { return orders.Offer.no("nothing changes here") }
+    let moved = me.ground.moved(change, { x, z => me.first.nearest(x, z) })
+    if moved.cut { return orders.Offer.no("the ground cannot go so far") }
+    if moved.steep > STEEP { return orders.Offer.no("it gets too steep: ${percent(moved.steep)} percent, at most ${percent(STEEP)}") }
+    let houses = [one for one in me.things if one.kind != .Tree]
+    let why = ""
+    me.ground.each(change, { x, z => me.first.nearest(x, z) }) { x, z, old, new =>
+        if why != "" || std.f32.abs(new - old) < 0.05 { return }
+        let (px, pz) = (x.to_f32(), z.to_f32())
+        if from_road(px, pz) < 4.0 { why = "the road is here"; return }
+        for one in houses { let (a, b) = (one.x - px, one.z - pz); if a * a + b * b < half(one.kind) * half(one.kind) { why = if one.kind == .Mill { "the sawmill stands here" } else { "a house stands here" } } }
+    }
+    if why != "" { return orders.Offer.no(why) }
+    me.afford(orders.Offer {}, earth(moved))
+}
+fn percent(steep: f32) -> i64 { std.f32.round(steep * 100.0).to_i64() }
+
+fn Village.afford(me: Village, move offer: orders.Offer, price: i64) -> orders.Offer {
+    if offer.why == "" && me.poor(price) { return orders.Offer.no("it costs $price, and there are only ${me.money}") }
+    offer.price = price.to_f64()
+    offer
+}
 
 pub fn Village.new() -> Village {
-    let me = Village { noise: spread.Grid.new(120, 120, 4.0), smoke: spread.Grid.flowing(120, 120, 4.0, 0.7, 0.012) }
+    let first = first_hills()
+    let me = Village { ground: land.Edits.new(first.bounds()), first: move first, noise: spread.Grid.new(120, 120, 4.0), smoke: spread.Grid.flowing(120, 120, 4.0, 0.7, 0.012) }
     let place = geo.Chance.new(3)
     let wood = geo.Noise { seed: 21, wide: 70.0, layers: 2 }
     for _ in 0..2600 {
@@ -80,7 +137,7 @@ fn half(kind: Kind) -> f32 { match kind { .House => 5.0, .Tree => 1.0, .Mill => 
 fn Village.room(me: Village, thing: Thing) -> orders.Offer {
     if std.f32.abs(thing.x) > HALF - 12.0 || std.f32.abs(thing.z) > HALF - 12.0 { return orders.Offer.no("this is the end of the land") }
     if from_road(thing.x, thing.z) < 3.5 + half(thing.kind) { return orders.Offer.no("the road is here") }
-    if thing.kind != .Tree && steep(thing.x, thing.z) > 0.42 { return orders.Offer.no("the hill is too steep") }
+    if thing.kind != .Tree && me.steep(thing.x, thing.z) > 0.42 { return orders.Offer.no("the hill is too steep") }
     let offer = orders.Offer {}
     for one in me.things {
         let (a, b) = (one.x - thing.x, one.z - thing.z)
@@ -100,8 +157,8 @@ fn Village.fell(mut me: Village, numbers: [u64]) -> Vec<Thing> {
 }
 
 pub fn price(kind: Kind) -> i64 { match kind { .House => HOUSE, .Tree => TREE, .Mill => 0 } }
-pub fn put(kind: Kind, x: f32, z: f32, turn: f32) -> Order { .Put { thing: .{ kind, x, z, turn }, price: price(kind), back: [] } }
-pub fn move_to(number: u64, x: f32, z: f32, turn: f32) -> Order { .Move { number, x, z, turn, price: MOVE, back: [], fells: true } }
+pub fn put(kind: Kind, x: f32, z: f32, turn: f32) -> Order { .Put { thing: .{ kind, x, z, turn }, price: price(kind), back: [], ground: land.Change {}, new: true } }
+pub fn move_to(number: u64, x: f32, z: f32, turn: f32) -> Order { .Move { number, x, z, turn, price: MOVE, back: [], ground: land.Change {}, new: true } }
 
 /// What a house pays in a step, in cents: all in silence, nothing where it is loud.
 fn Village.rent(me: Village, one: Thing) -> i64 {
@@ -122,58 +179,62 @@ impl orders.World<Order, View> for Village {
 
     fn ask(me: Village, order: Order) -> orders.Offer {
         match order {
-            .Put { thing, price, .. } => {
-                let offer = me.room(thing)
-                if offer.why == "" && me.poor(price) { return orders.Offer.no("it costs $price, and there are only ${me.money}") }
-                offer.price = price.to_f64()
-                offer
-            }
+            .Put { thing, price, new, .. } => me.afford(me.room(thing), price + (if new { me.bed(thing).1 } else { 0 }))
             .Take { number, price, .. } => if me.find(number) is .Some(i) { if me.things[i].kind == .Mill { orders.Offer.no("the village needs its sawmill") } else { orders.Offer { price: -price.to_f64(), gone: [number], removes: [if me.things[i].kind == .House { "a house" } else { "a tree" }] } } } else { orders.Offer.no("nothing stands here", true) }
-            .Move { number, x, z, price, .. } => {
+            .Move { number, x, z, turn, price, new, .. } => {
                 let i = me.find(number) ?? { return orders.Offer.no("nothing stands here", true) }
-                let offer = me.room(Thing { x, z, ..me.things[i] })
-                if offer.why == "" && me.poor(price) { return orders.Offer.no("it costs $price, and there are only ${me.money}") }
-                offer.price = price.to_f64()
-                offer
+                let thing = Thing { x, z, turn, ..me.things[i] }
+                me.afford(me.room(thing), price + (if new { me.bed(thing).1 } else { 0 }))
             }
+            .Shape { work } => me.shape(me.ground.work(work, { x, z => me.first.nearest(x, z) }))
+            .Reshape { price, .. } => me.afford(orders.Offer {}, price)
         }
     }
 
     fn obey(mut me: Village, order: Order) -> Order {
         match order {
-            .Put { thing, price, back } => {
-                me.money -= price
+            .Put { thing, price, back, ground, new } => {
+                let (bed, more) = if new { me.bed(thing) } else { (ground.clone(), 0i64) }
+                me.money -= price + more
                 let fallen = me.fell(me.room(thing).gone)
                 for one in back { let _ = me.stand(one) }
                 let number = me.stand(thing)
-                .Take { number, price, back: move fallen }
+                .Take { number, price: price + more, back: move fallen, ground: me.ground.put(bed) }
             }
-            .Take { number, price, back } => {
+            .Take { number, price, back, ground } => {
                 me.money += price
                 let gone = me.fell([number])
                 let _ = me.noise.take(number)
                 for one in back { let _ = me.stand(one) }
-                .Put { thing: gone[0], price, back: [] }
+                .Put { thing: gone[0], price, back: [], ground: me.ground.put(ground), new: false }
             }
-            .Move { number, x, z, turn, price, back, fells } => {
-                me.money -= price
+            .Move { number, x, z, turn, price, back, ground, new } => {
                 let i = me.find(number) ?? 0
                 let old = me.things[i]
-                let new = Thing { x, z, turn, ..old }
-                let fallen = if fells { me.fell(me.room(new).gone) } else { [] }
+                let thing = Thing { x, z, turn, ..old }
+                let (bed, more) = if new { me.bed(thing) } else { (ground.clone(), 0i64) }
+                me.money -= price + more
+                let fallen = if new { me.fell(me.room(thing).gone) } else { [] }
                 for one in back { let _ = me.stand(one) }
                 let place = me.find(number) ?? 0
-                me.things[place] = new
-                me.hum(new)
-                .Move { number, x: old.x, z: old.z, turn: old.turn, price: -price, back: move fallen, fells: !fells }
+                me.things[place] = thing
+                me.hum(thing)
+                .Move { number, x: old.x, z: old.z, turn: old.turn, price: -price - more, back: move fallen, ground: me.ground.put(bed), new: false }
             }
+            .Shape { work } => {
+                let change = me.ground.work(work, { x, z => me.first.nearest(x, z) })
+                let price = earth(me.ground.moved(change, { x, z => me.first.nearest(x, z) }))
+                me.money -= price
+                .Reshape { ground: me.ground.put(change), price: -price }
+            }
+            .Reshape { ground, price } => { me.money -= price; .Reshape { ground: me.ground.put(ground), price: -price } }
         }
     }
 
     fn show(me: Village) -> View {
         let rent = 0i64
         for one in me.things { rent += me.rent(one) }
-        View { things: me.things.clone(), money: me.money, rent: rent.to_f32() / 100.0 / EACH, noise: me.noise.clone(), smoke: me.smoke.clone() }
+        View { ground: me.ground.clone(), things: me.things.clone(), money: me.money, rent: rent.to_f32() / 100.0 / EACH, noise: me.noise.clone(), smoke: me.smoke.clone() }
     }
 
     fn values(me: Village) -> Vec<(str, f64)> {
@@ -186,12 +247,21 @@ impl orders.World<Order, View> for Village {
         if words.len() < 3 { return .None }
         let (x, z) = (std.num.parse_f32(words[1]) ?? { return .None }, std.num.parse_f32(words[2]) ?? { return .None })
         let turn = if words.len() > 3 { std.num.parse_f32(words[3]) ?? 0.0 } else { 0.0 }
-        match words[0] { "house" => .Some(put(.House, x, z, turn)), "tree" => .Some(put(.Tree, x, z, turn)), _ => .None }
+        let brush = land.Brush { radius: if words.len() > 4 { std.num.parse_f32(words[4]) ?? 12.0 } else { 12.0 } }
+        let line: Vec<geo.Place> = [geo.place(x.to_f64(), turn.to_f64(), z.to_f64())]
+        match words[0] {
+            "house" => .Some(put(.House, x, z, turn))
+            "tree" => .Some(put(.Tree, x, z, turn))
+            "level" => .Some(.Shape { work: .Level { line, brush } })
+            "raise" => .Some(.Shape { work: .Raise { line, brush, by: turn } })
+            "smooth" => .Some(.Shape { work: .Smooth { line, brush } })
+            _ => .None
+        }
     }
 
     fn tell(me: Village, words: [str]) -> Option<str> {
         if words.len() == 0 { return .None }
         let rest = words[1..words.len()]
-        match words[0] { "noise" => me.noise.tell(rest), "smoke" => me.smoke.tell(rest), _ => .None }
+        match words[0] { "ground" => me.ground.tell(rest, { x, z => me.first.nearest(x, z) }), "noise" => me.noise.tell(rest), "smoke" => me.smoke.tell(rest), _ => .None }
     }
 }

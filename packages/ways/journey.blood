@@ -1,0 +1,196 @@
+/// Somebody goes far: first a rough way over the gates of the tiles, then always the next part of it as an exact path.
+namespace ways
+
+/// So many metres of a long way are exact at once, in sides of a tile, if the tiles are there.
+const AHEAD: f32 = 1.5
+/// So often a gate that leads nowhere is left out before the search gives up.
+const MOST_BAD: u64 = 12
+
+/// How it goes with a journey.
+@derive(Copy, Eq, std.Show) pub enum Going {
+    /// It looks for a way.
+    Thinks
+    Goes
+    /// The next tile is not there yet.
+    Waits
+    Arrived
+    NoWay
+}
+
+/// `atlas.journey(goal)` begins one. In each turn `work` thinks, and `way` says where to go.
+pub struct Journey {
+    pub to: geo.Place
+    pub can: u32 = 0
+    pub state: Going = .Thinks
+    /// The next part, exact.
+    pub route: Route = Route {}
+    hops: Vec<Hop> = []
+    /// The hop to which `route` leads. After the last one comes the goal.
+    target: u64 = 0
+    aim: u64 = 0
+    links: Vec<(u64, Link)> = []
+    trip: Option<Trip> = Option.None
+    search: Option<Search> = Option.None
+    planned: bool = false
+    /// Without a tile under the walker the way goes from gate to gate in straight lines.
+    rough: bool = false
+    version: u32 = 0
+    refreshes: u32 = 0
+    bad: Vec<(Tile, u32)> = []
+}
+
+/// A long way to a place, for a walker who can use links with these bits. Give the walker's place to `work` and to `way`.
+pub fn Atlas.journey(me: Atlas, to: geo.Place, can: u32 = 0) -> Journey { Journey { to, can, version: me.chart.version, refreshes: me.map.refreshes } }
+
+/// The places of the rough way that are still ahead, the goal last.
+pub fn Journey.ahead(me: Journey) -> Vec<geo.Place> {
+    let all = [me.hops[i].at for i in std.num.min(me.target, me.hops.len())..me.hops.len()]
+    all.push(me.to)
+    all
+}
+
+/// The link on which the walker is now: it stands at one end and wants to the other one, `route.path[route.next]`.
+pub fn Journey.link(me: Journey) -> Option<Link> { for (at, link) in me.links { if me.route.next == at + 1 { return .Some(link.clone()) } }; .None }
+
+/// The direction to go from here, one metre long. Zero while it thinks or waits, and at the goal. `close` is how near a corner counts as reached: more than the length of a step.
+pub fn Journey.way(mut me: Journey, at: geo.Place, close: f32 = 0.15) -> geo.Vec3 {
+    while me.route.next < me.route.path.len() {
+        let way = me.route.path[me.route.next].sub(at)
+        let lands = me.links.any({ (one: (u64, Link)) -> bool => me.route.next == one.0 + 1 })
+        if way.flat().length() > close { let line = way.flat().normalized(); return geo.vec3(line.x, 0.0, line.y) }
+        if lands && std.f32.abs(way.y) > 1.0 { return geo.Vec3.ZERO }
+        me.route.next += 1
+    }
+    if me.state is .Goes { me.state = if me.target == me.hops.len() { .Arrived } else { .Waits } }
+    geo.Vec3.ZERO
+}
+
+fn Journey.left(me: Journey, at: geo.Place) -> f32 {
+    let sum: f32 = 0.0
+    let before = at
+    for i in me.route.next..me.route.path.len() { sum += before.distance_to(me.route.path[i]); before = me.route.path[i] }
+    sum
+}
+
+fn Journey.place(me: Journey, atlas: Atlas, i: u64) -> (Tile, geo.Place) { if i < me.hops.len() { (me.hops[i].tile, me.hops[i].at) } else { (atlas.form.tile(me.to), me.to) } }
+
+/// The farthest hop up to which all tiles are there and which is not too far for now.
+fn Journey.reachable(me: Journey, atlas: Atlas, at: geo.Place) -> Option<u64> {
+    let best: Option<u64> = .None
+    let far: f32 = 0.0
+    let before = at
+    for i in me.target..=me.hops.len() {
+        let (tile, place) = me.place(atlas, i)
+        if !atlas.has(tile) { break }
+        far += before.distance_to(place)
+        if i > me.target + 1 && far > atlas.form.wide * AHEAD { break }
+        best = .Some(i)
+        before = place
+    }
+    best
+}
+
+/// Thinks for a while: `most` is how many plates and gates it looks at, about 1,000 in a millisecond. It gives back how many it needed: 0 when there is nothing to think about.
+pub fn Journey.work(mut me: Journey, atlas: Atlas, at: geo.Place, most: i32) -> i32 {
+    if me.state is .Arrived || me.link().is_some() { return 0 }
+    let used: i32 = 0
+    while used < most {
+        let more = me.think(atlas, at, most - used)
+        if more == 0 { break }
+        used += more
+    }
+    used
+}
+
+fn Journey.think(mut me: Journey, atlas: Atlas, at: geo.Place, most: i32) -> i32 {
+    if move std.mem.take(mut me.trip) is .Some(trip) {
+        let before = trip.stops.len()
+        if !trip.work(atlas.chart, most) { let looked = trip.stops.len() - before; me.trip = .Some(trip); return most + looked.to_i32() }
+        me.planned = true
+        me.hops = trip.hops()
+        me.target = 0
+        me.search = .None
+        me.refreshes = atlas.map.refreshes - 1
+        if trip.last == NOTHING && trip.best == std.f32.INFINITY { me.state = .NoWay; me.route = Route {} }
+        return 1 + (trip.stops.len() - before).to_i32()
+    }
+    if !me.planned || me.version != atlas.chart.version { return me.begin(atlas, at) }
+    if me.state is .NoWay { return 0 }
+    if move std.mem.take(mut me.search) is .Some(search) {
+        let before = search.visits.len()
+        if !search.work(atlas.map, most) { let looked = search.visits.len() - before; me.search = .Some(search); return most + looked.to_i32() }
+        let (path, links) = search.corners(atlas.map, 0.0)
+        if path.is_empty() { return me.miss(atlas) }
+        me.route = Route { path: [atlas.map.base.add(one) for one in path] }
+        me.links = [(corner, atlas.map.links[link.to_u64()].clone()) for (corner, link) in links]
+        me.target = me.aim
+        me.rough = false
+        me.refreshes = atlas.map.refreshes
+        me.state = .Goes
+        return 1 + (search.visits.len() - before).to_i32()
+    }
+    let here = atlas.form.tile(at)
+    if !atlas.has(here) {
+        if me.rough && me.state is .Goes | .Waits { return 0 }
+        me.route = Route { path: me.ahead() }
+        me.links = []
+        me.target = me.hops.len()
+        me.rough = true
+        me.state = .Goes
+        return 1
+    }
+    if me.rough { me.rough = false; me.planned = false; return 1 }
+    let aim = me.reachable(atlas, at) ?? return 0
+    if me.refreshes == atlas.map.refreshes && (aim == me.target || me.left(at) > atlas.form.wide * AHEAD * 0.5) { return 0 }
+    me.aim = aim
+    me.refreshes = atlas.map.refreshes
+    me.search = .Some(atlas.map.search(at, me.place(atlas, aim).1, me.can))
+    1
+}
+
+/// Begins the search for the rough way.
+fn Journey.begin(mut me: Journey, atlas: Atlas, at: geo.Place) -> i32 {
+    if me.version != atlas.chart.version { me.bad.clear() }
+    me.version = atlas.chart.version
+    let (trip, looked) = atlas.trip(at, me.to, me.can)
+    trip.bad = me.bad.clone()
+    me.trip = .Some(trip)
+    looked
+}
+
+/// The search over the gates between two places, and how many plates it looked at to begin.
+fn Atlas.trip(me: Atlas, from_: geo.Place, to: geo.Place, can: u32) -> (Trip, i32) {
+    let (begins, one) = me.reached(from_, can)
+    let (ends, other) = me.reached(to, can)
+    let trip = me.chart.trip(from_, to, can, begins, ends)
+    if me.form.tile(from_) == me.form.tile(to) { trip.best = me.direct(from_, to, can) }
+    (trip, 1 + one + other)
+}
+
+/// The price of the way inside of one tile.
+fn Atlas.direct(me: Atlas, from_: geo.Place, to: geo.Place, can: u32) -> f32 {
+    if !me.has(me.form.tile(from_)) { return flat_way(from_.sub(to), geo.Vec3.ZERO) }
+    let search = me.map.search(from_, to, can)
+    while !search.work(me.map, 100000) {}
+    search.price(me.map)
+}
+
+/// What a long way costs in metres of good floor, by the coarse map and at once: for a choice between goals. Infinity when no way leads there.
+pub fn Atlas.price(me: Atlas, from_: geo.Place, to: geo.Place, can: u32 = 0) -> f32 {
+    let (trip, _) = me.trip(from_, to, can)
+    while !trip.work(me.chart, 100000) {}
+    trip.best
+}
+
+/// The exact search found no way to a gate of which the chart said that there is one. It looks for another way without this gate.
+fn Journey.miss(mut me: Journey, atlas: Atlas) -> i32 {
+    // The chart guessed in which part of its tile the goal lies while that was not there: now it can see.
+    let goal = (atlas.form.tile(me.to), NOTHING)
+    let known = me.bad.any({ (one: (Tile, u32)) -> bool => one.0 == goal.0 && one.1 == NOTHING })
+    if me.aim == me.hops.len() && !known { me.bad.push(goal); me.planned = false; return 1 }
+    if me.aim == me.hops.len() || me.bad.len() >= MOST_BAD { me.state = .NoWay; me.route = Route {}; me.planned = true; return 1 }
+    let hop = me.hops[me.aim]
+    me.bad.push((hop.tile, hop.gate))
+    me.planned = false
+    1
+}

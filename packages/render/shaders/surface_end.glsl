@@ -431,9 +431,11 @@ vec3 engine_sky_seen(vec3 way, float rough) {
         }
         if (total > 0.0) return light / total;
     }
-    if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
-    if (engine_around_at.w > 1.5) world = engine_room_way(point - engine_around_at.xyz, engine_around_room.xyz, world);
-    return engine_around_seen(world, rough, 0.0) * engine_around_share.x;
+    vec3 seen;
+    if (engine_around_at.w < 0.5) seen = engine_sky_light(engine_dome_top.rgb, engine_dome_middle.rgb, engine_dome_ground.rgb, world, rough);
+    else seen = engine_around_seen(engine_around_at.w > 1.5 ? engine_room_way(point - engine_around_at.xyz, engine_around_room.xyz, world) : world, rough, 0.0) * engine_around_share.x;
+    if (engine_dome_top.w < 0.5) return seen;
+    return mix(seen, engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough), smoothstep(0.1, 0.6, rough));
 }
 
 // A local reflection never supplies diffuse light.

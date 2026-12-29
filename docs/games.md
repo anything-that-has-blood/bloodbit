@@ -77,7 +77,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
   After larger changes `. bloodbit/tools/env.sh; blood check game` names the mistakes sooner, without a picture.
   The game stays open and stands still between two calls: begin with `again` when the steps need the start.
   After new code or a restart it plays its whole history again before the steps, and says how long that is: `plays 96.7 s (5800 turns) again`. `again` (or `seed 7`) as the first step prevents that. Use it when the old state is not needed.
-  When a call ends before its answer, for example at a time limit, the game drops its steps, and the next call says so. The game then stands where it stood before them. The same happens when only the shell round the call ends: `nohup tools/bit ...` goes on without it.
+  When a call ends before its answer, for example at a time limit, the game drops its steps, and the next call says so. The game then stands where it stood before them. The same happens when only something round the call ends, such as the shell of `timeout 600 tools/bit ...`: `nohup tools/bit ...` and `setsid tools/bit ...` go on without it (write `timeout 600 nohup tools/bit ...`, because `timeout` forgets a `nohup` before it).
   **Two agents in one folder** have a game each: the second one gets `dist/live/GAME.2`, with an input, saved tapes and pictures of its own, and hears whose game is open. The name of an agent is its session (Claude Code and Codex tell it).
   Agents of one session, and programs that tell none, share a game: a second call waits and says for which process. Give each one a name to keep them apart: `BLOODBIT_CALLER=ada tools/bit coins look`. `stop` and `fresh` close only the game of the caller.
   The sources in the folder are the same for all, so new code of one agent reaches the games of the others with their next call. For work on different changes take a worktree each.
@@ -89,6 +89,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
   graphics card: `bloodbit.trial<Coins>()` in `examples/coins/coins_tests.blood`, run by `blood test coins`.
 - What must always hold is said once in `fn promises` of the game ("the ball stays between the walls"). `tools/bit` stops in the turn that breaks it and names the values
   ([docs/api.md](api.md#tests-of-the-rules)). A finished game contains nothing of it.
+- **A call takes longer than 120 s**, such as `check` on a computer without a graphics card: `tools/bit GAME within 900 check` waits 900 s, and all limits inside the game grow with it. When the time is over, the answer says where it was: "It was at step 2, `check`, part `jumps` in turn 60". `tools/bit GAME check jumps` tries one part alone. A page has the same as `tools/bit browser FOLDER --within 900`.
 - `tools/bit GAME bots 1000` plays a thousand sessions by chance on all threads, and tells crashes, turns that never end, broken promises and, when `promises` names a goal, whether and how
   fast the game was won. Each finding is a tape for `load`. Run it after a change of the rules.
 - **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
@@ -102,6 +103,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
 - **When a value is wrong: `tools/bit GAME when lives < 0`** goes to the first turn where it is, and `who lives` names the line that wrote it. `fork hold Right 1 or do jump` tries several ways from one moment, and `tapes` tells what your change does to all saved tapes ([judge.md](judge.md#time-back-to-the-cause-several-ways-old-tapes)).
 - **When the user says that something is wrong: ask for F12.** While a person plays, it writes the folder `problems/GAME-DATE-TIME` with a replay, pictures and their words. Read its `state.md`, then `tools/bit GAME load problems/NAME look` stands at that moment ([problems.md](problems.md)).
 - **Before you say that it feels good: `tools/bit GAME feel`** measures the controls, the jump and the camera, and `feel hit health` tells which hits have no sound and no movement ([judge.md](judge.md)).
+- **A game may keep very long lists** (heights, cells, a crowd): `value heights[70000]`, `until`, `expect` and `feel` read only what they need of them. Only `same`, `save` and `fork` still read all of it, and a million numbers take about 0.2 s each time. `checks/large` is such a game.
 - When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, which nodes changed, and why some
   frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it
   `report against old`: that tells only differences larger than chance. For true numbers `tools/bit GAME fast report`. Read the lines with

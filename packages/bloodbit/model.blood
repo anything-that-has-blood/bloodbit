@@ -28,7 +28,8 @@ pub struct Act {
     pub adds: bool = false
 }
 
-struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], moments: Option<Strides> = Option.None, falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), bound: std.Map<u64, Node> = std.Map.new(), features: Features = Features {}, used: u64 = 0, weight: Weight = Weight {}, parted: Parted = Parted {}, reels: Vec<Reel> = [] }
+/// `parents` and `rests` have what each figure needs of each limb of the model in each turn: its parent, or `NONE`, and how it rests. `tall` is from its lowest limb to its highest one.
+struct Kit { model: assets.Model = assets.Model {}, parents: Vec<u32> = [], rests: Vec<assets.Stand> = [], tall: f32 = 0.0, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], moments: Option<Strides> = Option.None, falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), bound: std.Map<u64, Node> = std.Map.new(), features: Features = Features {}, used: u64 = 0, weight: Weight = Weight {}, parted: Parted = Parted {}, reels: Vec<Reel> = [] }
 
 /// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
 @derive(papers.Kept) struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None, adds: bool = false, full: f32 = 0.0 }
@@ -39,8 +40,8 @@ fn Player.soft(me: Player) -> f32 { if me.full <= 0.0 || me.share >= me.full { m
 /// The part of a clip that a turn played. With `rounds` it began again so many times.
 @derive(Copy, papers.Kept) struct Passed { clip: u64, from_: f32, to: f32, rounds: f32, share: f32 }
 
-/// A node that shows a model, and the nodes of its limbs.
-@derive(papers.Kept) struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, treading: Option<Treading> = Option.None, glances: Vec<Glance> = [], stepping: Option<Stepping> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], @papers.Kept(how: "not") rises: Option<Rises> = Option.None, mimic: Mimic = Mimic {} }
+/// A node that shows a model, and the nodes of its limbs. `bent`: a limb stands in another way than on the last picture. It takes one new pose in `every` turns, the next one after `waits`, and `still` says that it took none in this turn.
+@derive(papers.Kept) struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], @papers.Kept(how: "not") bent: bool = true, every: u32 = 1, waits: u32 = 0, @papers.Kept(how: "not") still: bool = false, paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, treading: Option<Treading> = Option.None, glances: Vec<Glance> = [], stepping: Option<Stepping> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], @papers.Kept(how: "not") rises: Option<Rises> = Option.None, mimic: Mimic = Mimic {} }
 
 /// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
 @derive(Copy, std.Show, papers.Kept) struct Strings { puppet: u32, skeleton: u32, mask: Option<u32> = Option.None }
@@ -67,6 +68,11 @@ fn Scene.keep_model_as(mut me: Scene, move model: assets.Model, source: str, wai
     let moves = me.features_of(mut model, mut kit)
     if moves is .Some(texture) { for one in kit.skinned { if one is .Some(material) { me.skins[material.index.to_u64()].pictures.push(("moves", texture)) } } }
     for i in 0..model.bodies.len() { kit.geometries.push(me.geometry(std.mem.replace(mut model.bodies[i].mesh, stage.Mesh {}))) }
+    for limb in model.limbs { kit.parents.push(limb.parent ?? NONE) }
+    kit.rests = model.rests()
+    let (low, high) = (0.0f32, 0.0f32)
+    for place in model.places(kit.rests) { low = std.f32.min(low, place.origin.y); high = std.f32.max(high, place.origin.y) }
+    kit.tall = high - low
     kit.model = move model
     let (index, age) = me.kit_places.take()
     put_at(mut me.kits, index, move kit)
@@ -130,7 +136,9 @@ fn Scene.dress(mut me: Scene, node: Node, model: Model) {
     for gear in kit.model.gear {
         let row = limbs[gear.limb.to_u64()].index.to_u64()
         if gear.lamp is .Some(lamp) { me.entries[row].what = .Light(light_of(lamp)) } else if gear.camera is .Some(camera) { me.entries[row].what = .Camera(Lens { angle: camera.angle, flat: camera.flat, near: camera.near, far: camera.far }) }
+        me.lade(limbs[gear.limb.to_u64()])
     }
+    for limb in limbs { me.entries[limb.index.to_u64()].limb = puppet }
     put_at(mut me.puppets, puppet, Puppet { node, model, limbs, mimic: kit.features.still() })
     me.entries[node.index.to_u64()].puppet = .Some(puppet)
     me.kits[model.index.to_u64()] = move kit
@@ -332,9 +340,10 @@ fn Scene.advance_models_wide(mut me: Scene, seconds: f32) needs { std.tasks.Task
 /// Moves the clips of all figures on, and says which figures need a new pose.
 fn Scene.advance_clips(mut me: Scene, seconds: f32) -> Vec<u64> {
     let moving: Vec<u64> = []
+    me.choose_paces()
     for i in 0..me.puppets.len() {
         let seconds = seconds * me.pace_of(me.puppets[i].node)
-        me.puppets[i].mimic.advance(seconds)
+        if me.puppets[i].mimic.advance(seconds) { me.puppets[i].bent = true }
         if me.puppets[i].players.len() == 0 || me.puppet_of(me.puppets[i].node) is .None { continue }
         if me.puppets[i].paces is .Some(paces) { if paces.flies { me.puppets[i].paces = .Some(Paces { away: paces.away + seconds, ..paces.clone() }) } }
         let after: Vec<str> = []
@@ -367,7 +376,7 @@ fn Scene.advance_clips(mut me: Scene, seconds: f32) -> Vec<u64> {
         me.puppets[i].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
         for name in after { me.play(me.puppets[i].node, name) }
         if me.puppets[i].rises is .Some(rises) { let left = rises.left - seconds / rises.seconds; me.puppets[i].rises = if left > 0.0 { .Some(Rises { left, ..rises.clone() }) } else { .None } }
-        moving.push(i)
+        if me.puppets[i].renews() { moving.push(i) }
     }
     moving
 }
@@ -380,8 +389,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) { let pose = me.posed(puppet); me.put_
 
 fn Scene.posed(me: Scene, puppet: u64) -> Posed {
     let kit = me.kits[me.puppets[puppet].model.index.to_u64()]
-    let rest: Vec<assets.Stand> = []
-    for limb in kit.model.limbs { rest.push(limb.stand()) }
+    let rest = kit.rests
     let stands = rest.clone()
     let whole: f32 = 0.0
     let late = false
@@ -420,6 +428,7 @@ fn Scene.posed(me: Scene, puppet: u64) -> Posed {
 
 fn Scene.put_pose(mut me: Scene, puppet: u64, pose: Posed) {
     let stands = pose.stands
+    me.puppets[puppet].bent = true
     me.puppets[puppet].mimic.played = pose.played.clone()
     if me.alive(me.puppets[puppet].node) { me.touch(me.puppets[puppet].node.index.to_u64()) }
     for i in 0..stands.len() {
@@ -446,11 +455,11 @@ fn Kit.add_clip(kit: Kit, player: Player, rest: Vec<assets.Stand>, mut stands: V
 
 /// Where the limbs of a puppet are, seen from its node. A limb that the game took away stays at the place of its parent.
 fn Scene.limb_places(me: Scene, puppet: u64) -> Vec<geo.Transform> {
-    let limbs = me.kits[me.puppets[puppet].model.index.to_u64()].model.limbs
-    let places: Vec<geo.Transform> = Vec.with_capacity(limbs.len())
-    for i in 0..limbs.len() {
+    let parents = me.kits[me.puppets[puppet].model.index.to_u64()].parents
+    let places: Vec<geo.Transform> = Vec.with_capacity(parents.len())
+    for i in 0..parents.len() {
         let node = me.puppets[puppet].limbs[i]
-        let above = if limbs[i].parent is .Some(parent) { places[parent.to_u64()] } else { geo.Transform {} }
+        let above = if parents[i] != NONE { places[parents[i].to_u64()] } else { geo.Transform {} }
         if !me.alive(node) { places.push(above); continue }
         let one = me.entries[node.index.to_u64()]
         places.push(above.mul(geo.placed(one.at.vec3(), one.turn, one.stretch)))
@@ -458,55 +467,11 @@ fn Scene.limb_places(me: Scene, puppet: u64) -> Vec<geo.Transform> {
     places
 }
 
-/// Three rows of four numbers for each bone of all models that are shown, and where the bones of each of them begin.
-fn Scene.bone_numbers(mut me: Scene) -> Vec<f32> { let rows = [me.bone_rows(i) for i in me.boned()]; me.join_bones(rows) }
-
-/// The same on all threads.
-fn Scene.bone_numbers_wide(mut me: Scene) -> Vec<f32> needs { std.tasks.Tasks } {
-    let figures = me.boned()
-    if figures.len() < FEW_FIGURES { return me.bone_numbers() }
-    let rows = std.tasks.par_map_dynamic(figures, FIGURES_TOGETHER) { i => me.bone_rows(i) }
-    me.join_bones(rows)
-}
-
-/// The figures with bones that somebody can see.
-fn Scene.boned(me: Scene) -> Vec<u64> {
-    [i for i in 0..me.puppets.len() if me.puppet_of(me.puppets[i].node) is .Some(_) && me.kits[me.puppets[i].model.index.to_u64()].model.skeletons.len() > 0 && me.shown(me.puppets[i].node)]
-}
-
-fn Scene.bone_rows(me: Scene, puppet: u64) -> Vec<f32> {
-    let model = me.kits[me.puppets[puppet].model.index.to_u64()].model
-    let places = me.limb_places(puppet)
-    let numbers: Vec<f32> = []
-    for skeleton in model.skeletons {
-        for k in 0..skeleton.bones.len() {
-            let way = places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k])
-            for number in [way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z] { numbers.push(number) }
-        }
-    }
-    numbers
-}
-
-/// All in one row, always in the order of the figures.
-fn Scene.join_bones(mut me: Scene, rows: Vec<Vec<f32>>) -> Vec<f32> {
-    let numbers: Vec<f32> = []
-    for i in 0..me.puppets.len() { me.puppets[i].firsts.clear() }
-    let figures = me.boned()
-    for at in 0..figures.len() {
-        let i = figures[at]
-        me.push_shapes(i, mut numbers)
-        let first = numbers.len() / 12
-        for skeleton in me.kits[me.puppets[i].model.index.to_u64()].model.skeletons {
-            me.puppets[i].firsts.push(first.to_u32())
-            first += skeleton.bones.len()
-        }
-        for number in rows[at] { numbers.push(number) }
-    }
-    numbers
-}
-
 /// From where the corners of a node count. Bones have the last word over the corners of a skin, so these count from the whole model.
 fn Scene.shape_place(me: Scene, node: Node) -> geo.Where { if me.entries[me.row(node)].strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { me.entries[node.index.to_u64()].measured(me.world(node)) } }
+
+/// The shape that is seen now. Bones move only the fine one.
+fn Entry.shape(one: Entry, whole: Geometry) -> Geometry { if one.simple && one.strings is .None { one.beyond } else { whole } }
 
 fn Entry.measured(one: Entry, place: geo.Where) -> geo.Where { if one.measure == geo.Vec3.ONE { place } else { geo.Where { basis: place.basis.scaled_local(one.measure), origin: place.origin } } }
 

@@ -1,7 +1,7 @@
 # Build tools, and maps of values on the ground
 
 Two optional packages. `plans` lets the player draw what to build, and shows it before the click. `spread` keeps a number for each square of the land, such as noise or dirt, and paints it on the ground.
-They fit to [`orders`](orders.md), which knows the price and the reason. [`examples/knoll`](../examples/knoll/knoll.blood) has houses along a road, a wood in a free outline, and a loud sawmill.
+They fit to [`orders`](orders.md), which knows the price and the reason. [`examples/knoll`](../examples/knoll/knoll.blood) has houses along a road, a wood in a free outline, a brush for the hills, and a loud sawmill.
 
 ## A plan
 
@@ -35,7 +35,7 @@ me.plan.say(mut app, "9, price 900")                                            
 - `ground` gives the height at a place: `fn ground(x: f32, z: f32) -> f32`. The pointer meets it without a body and without a mesh.
 - Mouse: press, drag, let go. Gamepad: the right stick moves the pointer from the middle of the window, and the lower button is the mouse button. Fingers: a finger draws, the plan then waits (`plan.asks()`), and the button "Build" says yes.
 - Another tool with a mark on the ground takes the same pointer: `pointer: plans.Pointer`, then `pointer.ray(app)` once in each turn, and `pointer.pad` says that a gamepad points now.
-- A `Brush` has a `plan.radius` in metres, between `plan.least` and `plan.largest`, and a `plan.strength` from 0 to 1. `plan.open(mut app, size: "Size")` gives the player the action `plan size`, which goes from size to size and fits a gamepad and fingers; [ and ] change it by a step.
+- A `Brush` has a `plan.radius` in metres, between `plan.least` and `plan.largest`, and a `plan.strength` from 0 to 1. `plan.open_brush(mut app)` after `open` gives the player the action `plan size`, which goes from size to size and fits a gamepad and fingers; [ and ] change it by a step.
   The button for a turn makes the brush stronger, and weak again after the strongest. `plan.mark` draws its rim. When the game already shows the new ground while the player draws, give `turn` the ground without it, or the line runs away below the pointer.
 - A test or a bot gives a `plans.Hand` to `plan.feel(hand, ground)`. `trial.drag([(480.0, 160.0), (760.0, 420.0)])` drags the mouse in a test.
 - With `true` as its last value `give_row` does the orders of a row that fit and leaves the others out. `Offer.fits` says which ones, and `Offer.gone` has the numbers of the things that go away, so that the game can paint them.

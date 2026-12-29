@@ -10,11 +10,20 @@ pub struct Facts {
     pub nodes: Vec<(str, u32, u32)> = []
     /// Where it keeps its sounds, with their numbers.
     pub sounds: Vec<(str, u32)> = []
+    /// The lists that are not in `all` with everything: how many things each has, and a number for the rest of one that the game did not say.
+    pub cut: Vec<(str, u64, str)> = []
 }
+
+/// So many things of one list are written down, and all of a list that holds nodes. A game with a picture or a map in its fields has millions of numbers, and nobody reads them.
+const MOST_ITEMS: u64 = 2000
+
+/// What `tools/bit` wants to know of a game, for the first line of its text. See `packages/bloodbit/told.blood`.
+fn asked_path(path: str) -> str { "${bloodbit.TOLD_PATH}$path\n" }
 
 const EMPTY: str = "empty"
 
-struct Reader { text: Vec<u8>, at: u64 = 0 }
+/// `wanted` is a path that somebody asked for: it is found in a very long list too.
+struct Reader { text: Vec<u8>, at: u64 = 0, wanted: str = "", most: u64 = MOST_ITEMS }
 
 fn Reader.here(me: Reader) -> u8 { if me.at < me.text.len() { me.text[me.at] } else { 0 } }
 fn Reader.follows(me: Reader, letter: u8) -> bool { me.here() == letter }
@@ -56,16 +65,45 @@ fn Reader.name(mut me: Reader) -> str {
     ""
 }
 
+/// Goes past one thing of a list with all that is in it, without writing it down.
+fn Reader.leap(mut me: Reader) {
+    let open: u64 = 0
+    while me.at < me.text.len() {
+        let letter = me.text[me.at]
+        if letter == 91 || letter == 40 || letter == 123 { open += 1 }
+        if letter == 93 || letter == 41 || letter == 125 { if open == 0 { return }; open -= 1 }
+        if letter == 44 && open == 0 { return }
+        me.at += 1
+    }
+}
+
+/// Whether the path that somebody wants is this one or leads through it.
+fn Reader.wants(me: Reader, path: str) -> bool {
+    me.wanted.starts_with(path) && (me.wanted.len() == path.len() || me.wanted.byte(path.len()) == 91 || me.wanted.byte(path.len()) == 46)
+}
+
 /// What stands between the two signs of a list or a tuple.
 fn Reader.items(mut me: Reader, path: str, end: u8, dotted: bool, mut to: Facts) {
     me.at += 1
     let count: u64 = 0
+    let looks = me.wants(path)
+    let before_nodes = to.nodes.len()
     while true {
         me.skip()
         if me.at >= me.text.len() { return }
-        if me.follows(end) { me.at += 1; if count == 0 && !dotted { to.all.push(Fact { path: path.clone(), value: EMPTY.clone() }) }; return }
+        if me.follows(1) {
+            me.at += 1
+            let words = me.word().split(" ")
+            to.cut.push((path.clone(), std.num.parse_u64(words[0]) ?? 0, if words.len() > 1 { words[1].clone() } else { "" }))
+            if me.follows(end) { me.at += 1 }
+            return
+        }
+        if me.follows(end) { me.at += 1; if count > me.most { to.cut.push((path.clone(), count, "")) }; if count == 0 && !dotted { to.all.push(Fact { path: path.clone(), value: EMPTY.clone() }) }; return }
         let before = me.at
+        let many = count >= me.most && to.nodes.len() == before_nodes
+        if many && !looks { me.leap(); count += 1; me.past(before); continue }
         let key = if dotted { "" } else { me.name() }
+        if many && !me.wants(if key == "" { "$path[$count]" } else { "$path[$key]" }) { me.leap(); count += 1; me.past(before); continue }
         me.value(if dotted { "$path.$count" } else if key == "" { "$path[$count]" } else { "$path[$key]" }, mut to)
         count += 1
         me.past(before)
@@ -109,6 +147,7 @@ fn Reader.value(mut me: Reader, path: str, mut to: Facts) {
     } else {
         if kind == "Sound" && inner.all.len() == 2 { to.sounds.push((path.clone(), (std.num.parse_u64(inner.all[0].value) ?? 0).to_u32())) }
         to.sounds.append_move(move inner.sounds)
+        to.cut.append_move(move inner.cut)
         if word.contains(".") && word != "Option.Some" { to.all.push(Fact { path: path.clone(), value: kind }) }
         to.all.append_move(move inner.all)
         to.nodes.append_move(move inner.nodes)
@@ -124,6 +163,7 @@ fn tidy(word: str) -> str {
 
 /// How many things a list of the game has: the highest number in brackets behind its path.
 fn Facts.length(me: Facts, path: str) -> Option<u64> {
+    for one in me.cut { if one.0 == path { return .Some(one.1) } }
     let count: u64 = 0
     let paths = [one.path.clone() for one in me.all]
     for one in me.nodes { paths.push(one.0.clone()) }
@@ -138,10 +178,13 @@ fn Facts.length(me: Facts, path: str) -> Option<u64> {
     .None
 }
 
-pub fn Facts.read(text: str) -> Facts {
+/// `wanted` is the path of a value that must be there even when it stands far back in a very long list. With a larger `most` more of each list is there.
+pub fn Facts.read(text: str, wanted: str = "", most: u64 = MOST_ITEMS) -> Facts {
     let found = Facts {}
-    let reader = Reader { text: std.bytes.of_str(text) }
-    if text != "" { reader.value("", mut found) }
+    let reader = Reader { text: std.bytes.of_str(text), wanted: wanted.clone(), most }
+    if text.starts_with(bloodbit.TOLD) { reader.at = (text.find("\n") ?? 0) + 1 }
+    if reader.at < text.len() { reader.value("", mut found) }
+    for (path, _, rest) in found.cut { if rest != "" { found.all.push(Fact { path: "$path.rest", value: rest.clone() }) } }
     found
 }
 
@@ -149,6 +192,7 @@ pub fn Facts.read(text: str) -> Facts {
 pub fn Facts.text(me: Facts) -> str {
     let parts: Vec<str> = []
     for one in me.all { parts.push("${one.path} ${one.value}") }
+    for one in me.cut { parts.push("${one.0}.len ${one.1}") }
     let names: Vec<str> = []
     for one in me.nodes { names.push(one.0.clone()) }
     let nodes = grouped(names)

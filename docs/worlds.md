@@ -62,6 +62,26 @@ me.tiles.height(at); me.tiles.weather = land.Weather { wind: .{ x: 6.0 }, wet: 1
 - **Houses and people**: `tiles.arrived(1)` and `tiles.left(1)` name the tiles of a level that came and went in this turn. [`records`](records.md) keeps what the player changed there.
 - `tools/bit fells "tiles size"` tells how many tiles, plants and bodies are there, and `"tiles height 2000 4096"` how high the ground is.
 
+### Dig in it
+
+![A trench and a mound in the meadow of fells, with grass that went down with the ground](pictures/digging.png)
+
+The player raises, digs, levels and smooths a land of tiles with the same `land.Edits` as a [`land.Land`](land.md#ground-that-the-player-changes), and an undo is exact.
+
+```blood
+ground: land.Edits = land.Edits.new(form.bounds())                                  // plain data, for the saved game and for a world of `orders`
+let change = me.ground.work(work, { x, z => me.tiles.first(x, z) })
+let back = me.ground.put(change)
+for room in me.tiles.follow(mut app, mut me.space, me.ground) { ... }               // in each turn, before `carry`
+```
+
+- The bodies and `tiles.height` have the change in the same turn. The other threads make the picture again, the finest tile first and one tile in each frame, so the picture of a large change comes some frames later, and no frame waits for it.
+- A tile that goes away and comes back has its changes, also in the coarse levels. In a loaded game give the edits to the first `follow`: then the tiles are born with them.
+- Trees and grass go up and down with the ground below them, and `cover` gets the new height and slope, so rock comes out on a steep side. `Ground.height` still gives the first heights; what a building stands on is up to `plants` and the game.
+- `tiles.first` is the height before all changes. When the heights come from files it is right only near the player, where the finest tiles are.
+- The rooms that come back are for the [ways](ways.md): `map.refresh(space, room)`, or make the tiles of an `Atlas` again that touch them.
+- `tools/bit GAME "tiles changed"` tells how much of the ground is changed and whether the picture has all of it.
+
 **How it works.** Each level has 5 x 5 tiles of 128 x 128 squares round the player, in one picture on the card. Near the player lies level 0, and each next one is twice as wide.
 Before a level ends, its corners, slopes and paints change softly to those of the next one, so there is no gap and no jump. A tile that comes late makes only the reach of its level shorter for a moment.
 The picture waits for tiles only at the start and after a jump to a far place.
@@ -71,4 +91,4 @@ At most one tile goes to the card in a frame, and the other threads make the num
 Measured with `fells` in a window (1280x720, RTX 3070, 4 km in 200 seconds, down to the snow), while other programs used the computer too: 60 frames a second in the middle of all seconds, and no frame longer than 81 ms after the start. In 95 of 100 seconds no frame is longer than 46 ms, on a quiet computer 23 ms.
 In the woods at the end, with 275,000 plants, a frame takes the processor 3.9 ms and the card 2.1 ms. The card holds 224 MB at the start and 301 MB from the first thick wood to the end; the game itself never holds more than 315 MB.
 
-**What it cannot do**: dig (`form` is only in [`land.Land`](land.md)), caves, a round planet ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)), and saves: a loaded game makes the tiles again in `start`.
+**What it cannot do**: caves, a round planet ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)), and saves of the tiles: a loaded game makes them again in `start`, and only `land.Edits` stands in the file.

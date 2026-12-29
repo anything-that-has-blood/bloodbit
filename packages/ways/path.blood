@@ -2,7 +2,7 @@
 namespace ways
 
 /// A plate that the search came to: from which one, through which door and where.
-@derive(Copy) struct Visit { plate: u32, from_: u32, side: u64 = 0, right: geo.Vec2, left: geo.Vec2, at: geo.Vec2, cost: f32, done: bool = false }
+@derive(Copy) struct Visit { plate: u32, from_: u32, side: u64 = 0, right: geo.Vec2, left: geo.Vec2, at: geo.Vec2, cost: f32, done: bool = false, tie: u32 = NOTHING }
 
 /// The largest is the next to look at: the one with the least cost.
 @derive(Copy, Eq, Ord) struct Next { saved: u32, visit: u32 }
@@ -19,14 +19,16 @@ pub struct Search {
     ended: bool = false
     found: u32 = NOTHING
     refreshes: u32
+    can: u32 = 0
 }
 
-pub fn Map.search(map: Map, from_: geo.Place, to: geo.Place) -> Search { map.search_from(from_.sub(map.base), to.sub(map.base)) }
+/// `can` says which links the walker may use, see `Link.needs`.
+pub fn Map.search(map: Map, from_: geo.Place, to: geo.Place, can: u32 = 0) -> Search { map.search_from(from_.sub(map.base), to.sub(map.base), can) }
 
-fn Map.search_from(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Search {
+fn Map.search_from(map: Map, from_: geo.Vec3, to: geo.Vec3, can: u32) -> Search {
     let first = map.under(from_)
     let last = map.under(to)
-    let search = Search { start: from_, goal: to, first, last, refreshes: map.refreshes }
+    let search = Search { start: from_, goal: to, first, last, refreshes: map.refreshes, can }
     if first == NOTHING || last == NOTHING { search.ended = true; return search }
     let goal = map.spot(last)
     if last != map.find_exact(to) { search.goal = goal }
@@ -41,7 +43,7 @@ fn Map.find_exact(map: Map, at: geo.Vec3) -> u32 { let (x, z) = map.square(at); 
 
 /// Looks at up to `most` plates more, and says whether the search has ended. After a change of the map it begins again.
 pub fn Search.work(mut search: Search, map: Map, most: i32) -> bool {
-    if search.refreshes != map.refreshes { search = map.search_from(search.start, search.goal) }
+    if search.refreshes != map.refreshes { search = map.search_from(search.start, search.goal, search.can) }
     let goal = search.goal.flat()
     let last = if search.last == NOTHING { NOTHING } else { map.cell(search.last).plate }
     for _ in 0..most {
@@ -58,20 +60,33 @@ pub fn Search.work(mut search: Search, map: Map, most: i32) -> bool {
             let door = map.chunks[chunk].doors[i.to_u64()]
             let at = through(visit.at, goal, door)
             let cost = visit.cost + visit.at.distance_to(at) * plate.cost.to_f32()
-            let old = search.seen.get(door.to) ?? NOTHING
-            if old != NOTHING {
-                if search.visits[old.to_u64()].done || search.visits[old.to_u64()].cost <= cost { continue }
-                search.visits[old.to_u64()] = Visit { plate: door.to, from_: next.visit, side: door.side, right: door.right, left: door.left, at, cost }
-                search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: old })
-            } else {
-                let new = search.visits.len().to_u32()
-                search.visits.push(Visit { plate: door.to, from_: next.visit, side: door.side, right: door.right, left: door.left, at, cost })
-                search.seen.insert(door.to, new)
-                search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: new })
-            }
+            search.come(Visit { plate: door.to, from_: next.visit, side: door.side, right: door.right, left: door.left, at, cost }, goal)
+        }
+        if map.ties.is_empty() { continue }
+        let .Some(ties) = map.tied.get_view(visit.plate) else { continue }
+        for i in ties {
+            let tie = map.ties[i.to_u64()]
+            if !tie.open || tie.needs & search.can != tie.needs { continue }
+            let at = tie.landing.flat()
+            search.come(Visit { plate: tie.to, from_: next.visit, right: at, left: at, at, cost: visit.cost + visit.at.distance_to(tie.at.flat()) * plate.cost.to_f32() + tie.price, tie: i }, goal)
         }
     }
     search.ended
+}
+
+/// Notes a plate that the search found, if no better way led there before.
+fn Search.come(mut search: Search, visit: Visit, goal: geo.Vec2) {
+    let old = search.seen.get(visit.plate) ?? NOTHING
+    if old != NOTHING {
+        if search.visits[old.to_u64()].done || search.visits[old.to_u64()].cost <= visit.cost { return }
+        search.visits[old.to_u64()] = visit
+        search.heap.push(Next { saved: std.u32.MAX - rank(visit.cost + visit.at.distance_to(goal)), visit: old })
+    } else {
+        let new = search.visits.len().to_u32()
+        search.visits.push(visit)
+        search.seen.insert(visit.plate, new)
+        search.heap.push(Next { saved: std.u32.MAX - rank(visit.cost + visit.at.distance_to(goal)), visit: new })
+    }
 }
 
 /// Costs in millimetres, so that they compare the same on each system.
@@ -90,17 +105,43 @@ fn through(from_: geo.Vec2, goal: geo.Vec2, door: Door) -> geo.Vec2 {
 
 /// The corners of the way, the goal last. Empty when there is no way, when the search has not ended, or when the map changed after its last `work`. `room` is for a flat map: how far a body stays from the walls, at most half of a square.
 pub fn Search.path(search: Search, map: Map, room: f32 = 0.0) -> Vec<geo.Place> {
-    if search.found == NOTHING || search.refreshes != map.refreshes { return [] }
+    [map.base.add(one) for one in search.corners(map, room).0]
+}
+
+/// The corners of the way, and for each link on it the corner at which it begins. The next corner is its end.
+fn Search.corners(search: Search, map: Map, room: f32) -> (Vec<geo.Vec3>, Vec<(u64, u32)>) {
+    if search.found == NOTHING || search.refreshes != map.refreshes { return ([], []) }
     let doors: Vec<Visit> = []
     let at = search.found
     while at != NOTHING { let visit = search.visits[at.to_u64()]; if visit.from_ != NOTHING { doors.push(visit) }; at = visit.from_ }
     doors.reverse()
-    [map.base.add(one) for one in pull(map, search.start, search.goal, doors, room)]
+    if !doors.any({ (one: Visit) -> bool => one.tie != NOTHING }) { return (pull(map, search.start, search.goal, doors, room), []) }
+    let (path, links): (Vec<geo.Vec3>, Vec<(u64, u32)>) = ([], [])
+    let from_ = search.start
+    let some: Vec<Visit> = []
+    for visit in doors {
+        if visit.tie == NOTHING { some.push(visit); continue }
+        let tie = map.ties[visit.tie.to_u64()]
+        path.append_move(pull(map, from_, tie.at, some, room))
+        links.push((path.len() - 1, tie.link))
+        path.push(tie.landing)
+        from_ = tie.landing
+        some.clear()
+    }
+    path.append_move(pull(map, from_, search.goal, some, room))
+    (path, links)
+}
+
+/// What the way costs: its metres, more on slow floors, with the prices of its links. Infinity when there is none.
+pub fn Search.price(search: Search, map: Map) -> f32 {
+    if search.found == NOTHING || search.refreshes != map.refreshes { return std.f32.INFINITY }
+    let visit = search.visits[search.found.to_u64()]
+    visit.cost + visit.at.distance_to(search.goal.flat()) * map.plate(visit.plate).cost.to_f32()
 }
 
 /// The corners of the shortest way, the goal last. Empty when there is none. `room` as for `Search.path`.
-pub fn Map.path(map: Map, from_: geo.Place, to: geo.Place, room: f32 = 0.0) -> Vec<geo.Place> {
-    let search = map.search(from_, to)
+pub fn Map.path(map: Map, from_: geo.Place, to: geo.Place, room: f32 = 0.0, can: u32 = 0) -> Vec<geo.Place> {
+    let search = map.search(from_, to, can)
     while !search.work(map, 100000) {}
     search.path(map, room)
 }

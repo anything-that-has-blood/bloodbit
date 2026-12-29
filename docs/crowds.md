@@ -1,0 +1,65 @@
+# Many people
+
+A crowd of figures with bones, of which no two look the same. [`examples/square`](../examples/square/square.blood) has 500 of them.
+
+![A market square full of people](pictures/square.png)
+
+```blood
+let node = app.model("people")                         // one model with all heads, hats, coats and legs
+app.scene.vary(node, 7, looks)                         // the look with the number 7: always the same one, on each system
+
+let looks = bloodbit.Looks {
+    parts: [
+        ["Rogue_Head", "Knight_Head", "Knight_Head Knight_Helmet"]          // one of these heads, the last one with a helmet
+        ["Rogue_Body", "Knight_Body"]
+        ["", "", "Cape"]                                                    // two of three have no cape
+    ]
+    colours: [("Body Arm", [0xffffff, 0xffc9a0, 0xa8d0ff])]                 // one of these colours over coat and sleeves
+    tall: 0.06                                                              // up to six in a hundred larger or smaller
+}
+```
+
+A word means the limb with this name, or else all whose names contain it. A shape that no list names is always seen.
+
+A part that is not seen costs nothing, and all figures with an equal part are drawn together, also in different colours. So a person needs no mesh and no material of its own.
+
+## One model from several
+
+`tools/bit mingle` puts the shapes of models with the same limbs into one:
+
+```
+tools/bit mingle trader:Rogue_ farmer:Barbarian_ guard:Knight_ to people
+```
+
+- Behind a colon stand words: only shapes whose names contain one of them come along. Without words all do.
+- The first model gives the limbs, the bones and the clips. A model that somebody brought at another height gets the size of the first one.
+- A shape with a name that is there already gets a `2` behind it. A picture that two models share is there one time.
+- It writes the names of all shapes, for `Looks`. Say in `people.model.txt` what it was made of.
+
+Models of one maker often have the same limbs, such as those of [KayKit](assets.md#figures-with-clips).
+
+## What a figure costs
+
+- The clips of all figures and their bones are counted [on all threads](jobs.md#what-the-engine-does-on-all-threads-by-itself).
+- A figure keeps its place among the bones as long as it is seen. Only rows that changed go to the card.
+- A figure that stands still, or that `scene.show` hides, costs nothing until it moves again.
+- Limbs that carry nothing to see are not looked at for a picture.
+
+## Far figures
+
+From 65 figures with clips on, small ones take a new pose less often. Their place is new in each picture, and head, hat and sword ride along; only the limbs wait.
+
+| Part of the height of the picture | A new pose |
+| --- | --- |
+| one of the 64 largest, or more than a tenth | in each turn |
+| up to a tenth | in every 2nd turn |
+| up to a twentieth | in every 4th turn |
+| up to a fortieth | in every 8th turn |
+
+500 figures that walk need 4.6 ms in place of 12.3 ms on one thread that way (Xeon with 2.3 GHz), and most of it runs [on all threads](jobs.md#what-the-engine-does-on-all-threads-by-itself).
+
+- `app.scene.sparing = .{ whole: 200, small: 0.05 }` says how many always move fully, and what counts as small. With `whole: 1000000` each figure moves in each turn.
+- The largest view counts when more than one camera shows the scene.
+- `gaze`, `reach`, `plant`, `sway` and `drape` do nothing in a turn in which the pose waits, so a game calls them in each turn as always. `stride`, `stepped`, `marked` and `moved` count in each turn, whatever the pose does.
+- Where a hand or a foot of a small figure is depends on the camera then. A game whose rules ask for that, and that must be the same on several computers, sets `whole` high enough.
+- `tools/bit GAME report` has a line that starts with `figures`, and `app.scene.figures()` gives the same numbers.
