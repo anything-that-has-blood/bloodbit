@@ -20,7 +20,9 @@ fi
 blood build "$name.main" --release -o "$out/compiler"
 if [ "$(uname)" = Darwin ]; then export DYLD_LIBRARY_PATH="$bloodbit/packages/gpu/vendor/moltenvk"; fi
 BLOODBIT_RESOURCES="$out/assets/game" BLOODBIT_SHADERS="$out/assets/game/shaders" "$out/compiler"
+offers=$(find "$out/assets/game" -name offers.toml)
 said() { sed -n "s/^$1 //p" "$out/assets/game/shaders/window"; }
+sh "$bloodbit/tools/bit" packed "$name" "$out/assets/game"
 id=$(said id)
 id=${id:-org.bloodbit.$name}
 title=$(said title)
@@ -51,6 +53,9 @@ signed=debug
 [ -z "${SIGN:-}" ] || [ "$SIGN" = - ] || signed=upload
 printf 'id %s\ntitle %s\nversion %s\nbuild %s\nicon %s\nsigned %s\n' "$id" "$title" "$version" "$build" "$icon" "$signed" >"$out/app.txt"
 blood build "$name.main" --target "$target-arm64" --emit ir -o "$out/ir"
+# Which functions send letters, without those of `tally`: they do it only with a server, and say so by `app.collects`.
+letters=$(awk '/^define/ { ours = /@blood\$tally_tally\./ } /call .*App\.send_letter/ && !ours { print "yes"; exit }' "$out"/ir/*.ll)
+[ -z "$letters" ] || [ -n "$(said letters)" ] || echo "$name sends letters. Say in \`start\` what they tell about the player, for Apple: app.collects([.ProductInteraction]), or app.collects([])" >&2
 cd "$out/obj"
 sed 's/@main(/@bloodbit_game(/g' ../ir/*-entry.ll >entry.ll
 rm ../ir/*-entry.ll

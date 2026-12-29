@@ -1,0 +1,64 @@
+/// The way to a server on a phone, where no program like `curl` is: the system itself brings what the game asks for.
+/// `packages/window/door.c` opens the door and says its number in `BLOODBIT_DOOR`. A line goes in, and the answer is a file, so a thread that waits needs nothing but files.
+namespace host
+
+/// What shall come into the file `to`: `size` bytes from `at` on, or with the size 0 all, when these are not more than `most`. At the end `answer` has the three digits of the server, `000` when nothing whole came, or `pay`.
+/// `silence` is how many seconds the server may say nothing. `moves`: it may lead to another address. `free`: only over a network that costs the player nothing, and `pay` is the answer when there is none.
+pub struct Fetch { pub address: str, pub to: str, pub answer: str, pub at: u64 = 0, pub size: u64 = 0, pub most: u64 = 0, pub silence: u64 = 20, pub moves: bool = false, pub free: bool = false }
+
+/// The variable with the number of the door.
+pub const DOOR: str = "BLOODBIT_DOOR"
+const PAY: str = "pay"
+/// The door ends each request by itself after `LONGEST`. Later than this nobody answers any more, for example because the system took the door away.
+const NO_DOOR: u64 = 150000 * MILLISECOND
+
+/// How a request ended: after so many nanoseconds all answers had begun, something was lost, or the network costs money.
+@derive(Copy, Eq, std.Show) enum Way { Took(u64), Lost, Pay }
+
+fn Fetch.line(me: Fetch) -> str { "fetch\t${me.address}\t${me.to}\t${me.answer}\t${me.at}\t${me.size}\t${me.most}\t${me.silence}\t${digit(me.moves)}\t${digit(me.free)}" }
+
+/// Sends for it. False when there is no door, or when the line would not mean what it says.
+pub fn Fetch.ask(me: Fetch, door: str) -> bool needs { std.sys.Fs } { tell_door(door, me.line(), 9) }
+
+/// Nobody needs it any more. What came until now goes away.
+pub fn Fetch.stop(me: Fetch, door: str) needs { std.sys.Fs } { let _ = tell_door(door, "stop\t${me.to}", 1) }
+
+/// Each line goes in with one write, so that two threads never mix theirs.
+fn tell_door(door: str, line: str, tabs: u64) -> bool needs { std.sys.Fs } {
+    let number = std.num.parse_i32(door) ?? return false
+    let count: u64 = 0
+    for one in std.bytes.of_str(line) { if one == 9 { count += 1 } else if one < 32 { return false } }
+    if count != tabs { return false }
+    let hole = std.os.from_raw(number)
+    let went = (try std.sys.Fs.write_all(hole, std.bytes.of_str("$line\n"))) is .Ok(_)
+    let _ = std.os.into_raw(move hole)
+    went
+}
+
+fn is_over(answer: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(answer) ?? []).len() == 3 }
+
+/// The same as `curl` for a phone. The files get names of their own until the end, so that an answer that comes too late never writes into a later one.
+fn by_door(door: str, wishes: Vec<Fetch>, patience: u64, stops: || -> bool) -> Way needs { std.sys.Fs, std.sys.Clock } {
+    let begin = std.sys.Clock.now()
+    let own: Vec<Fetch> = [Fetch { to: "${one.to}-$begin", answer: "${one.to}-$begin.answer", ..one.clone() } for one in wishes]
+    let begun: Option<u64> = .None
+    let asked = own.all({ (one: Fetch) -> bool => one.ask(door) })
+    while true {
+        let time = std.sys.Clock.now() - begin
+        if begun is .None && own.all({ (one: Fetch) -> bool => is_there(one.to) }) { begun = .Some(time) }
+        if asked && own.all({ (one: Fetch) -> bool => is_over(one.answer) }) { break }
+        let silent = time > patience && own.any({ (one: Fetch) -> bool => !is_there(one.to) && !is_over(one.answer) })
+        if !asked || stops() || silent || time > NO_DOOR {
+            for one in own { one.stop(door); std.sys.Fs.remove(one.answer) ?? {}; std.sys.Fs.remove(one.to) ?? {} }
+            return .Lost
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    let pays = false
+    for i in 0..own.len() {
+        if (std.sys.Fs.read_text(own[i].answer) ?? "") == PAY { pays = true }
+        std.sys.Fs.remove(own[i].answer) ?? {}
+        std.sys.Fs.rename(own[i].to, wishes[i].to) ?? {}
+    }
+    if pays { .Pay } else if begun is .Some(time) { .Took(time) } else { .Lost }
+}
