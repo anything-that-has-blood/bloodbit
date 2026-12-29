@@ -581,7 +581,7 @@ export function windowCalls({ memory, canvas }) {
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
         window_tell: tell,
-        window_keyed(kind, value, text, length) { if (kind) tell(text, length); },
+        window_keyed(node, kind, value, text, length) { if (kind) tell(text, length); },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),

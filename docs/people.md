@@ -52,14 +52,18 @@ Pressing Escape in `coins` gives "Paused, Go on, button", then "Settings, button
 | | How | Tried with |
 | --- | --- | --- |
 | Browser | the page has the words in a part that screen readers watch (`aria-live`) | the text of the page |
-| Linux | AT-SPI ([`reader.blood`](../packages/window/reader.blood)) | Orca 46.1 on X11 |
-| Windows, macOS, phones | not yet | |
+| Linux | AT-SPI ([`reader.blood`](../packages/window/reader.blood)) | Orca 46.1 on X11, from its log |
+| Windows | UI Automation ([`said.c`](../packages/window/said.c)) | no screen reader yet, only the questions of a program: `tools\speech\windows.ps1` |
+| macOS | NSAccessibility ([`said.m`](../packages/window/said.m)) | no screen reader yet, only the questions of a program: `sh tools/speech/macos.sh` |
+| Phones | not yet | |
 
 - **What is there**: the window with its title, and in it the one control that has the keys, as a button, check box, slider or field. Words that nobody can reach with the keys are not there, so say what matters with `app.announce`.
 - **Without a screen reader nothing happens**: on Linux one thread sleeps until the system says that one is on, also while the game runs already. A game without a window opens no connection, and without a bus it plays as always.
+  Windows opens its library when a program asks for the first time. On macOS each move of the keys tells the system, which drops it when nobody listens.
+- **What a screen reader cannot do**: press a button or move a slider itself. The player does it with the keys, as without one.
 - **Why not AccessKit**, which has all three systems behind one C interface: it is written in Rust, so each release would need one more ready library for each system. For Linux alone it brings about 110 packages of others and 2 MB for each finished game.
-  D-Bus is a socket with simple messages, so Blood speaks it itself, without a library.
-- `sh tools/hidden.sh sh tools/speech/linux.sh dist/coins` asks the bus for the names in the pause menu, as a screen reader does. It needs `at-spi2-core` and `gdbus`. The CI runs it.
+  D-Bus is a socket with simple messages, so Blood speaks it itself, without a library. Windows and macOS have theirs built in, and one control needs only a few hundred lines there.
+- `sh tools/hidden.sh sh tools/speech/linux.sh dist/coins` asks the bus for the names in the pause menu, as a screen reader does. It needs `at-spi2-core` and `gdbus`. The CI runs it, and those for Windows and macOS.
 - To hear a game yourself: `orca --debug-file=orca.log`, then the game. The lines with `SPEECH OUTPUT` in the log are what Orca said.
 
 ## Checks

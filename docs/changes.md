@@ -13,10 +13,10 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **What players do**: with the new package `tally` a game notes numbers such as how long a round took, and `tools/bit tally GAME` shows them ([tally.md](tally.md)). `coins` does it.
 - **A world from rules**: with the new package `layout` a text file says what a district must have, and a seed makes its streets, houses, rooms and furniture. What somebody changed by hand lies in a file of its own and stays when the rules run again.
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
-- **Screen readers on Linux**: a game in a window says its menus to Orca, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)).
 - **Assets in parts**: with the new package `kiln` a text file says what is made from what. `tools/bit kiln GAME` makes only what changed, on all threads, takes from a shared folder what another computer made, and leaves alone what somebody changed by hand.
   `tools/bit kiln GAME count` tells what is large and what is there twice ([kiln.md](kiln.md)).
 - `tools/bit layout GAME survey` walks only through the streets that changed, and `tools/bit layout GAME plan FILE.svg` draws a map.
+- **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it.
   `servers/gate` makes the program of the server from it: WebSockets, the pages of the game, and a world in a file that stays after a restart. It needs no window and no graphics card. `servers/bridge` connects a game that is no page.

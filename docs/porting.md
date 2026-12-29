@@ -64,7 +64,7 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `SDL_InitSubSystem`, `SDL_QuitSubSystem`, `SDL_AttachVirtualJoystick`, `SDL_DetachVirtualJoystick`, `SDL_OpenJoystick`, `SDL_CloseJoystick`, `SDL_SetJoystickVirtualButton`, `SDL_SetJoystickVirtualAxis`, `SDL_SetJoystickVirtualHat`, `SDL_UpdateJoysticks`, `SDL_SendJoystickVirtualSensorData`, `SDL_SetJoystickVirtualTouchpad`, `SDL_PushEvent`, `SDL_SetHint`, `SDL_malloc`, `SDL_memcpy` | Only for tests: gamepads, wheels and pens that are not true ([`pretend.blood`](../packages/window/pretend.blood)). A port needs none of them |
 | `window_languages` | What the player reads, the best first: `de-DE en` |
 | `window_tell` | Words for a screen reader that stand nowhere. May do nothing |
-| `window_keyed` | The control that has the keys, for a screen reader: words (1), a button (2), a check box with 0 or 1 (3), a slider from 0 to 100 (4) or a field (5), and its name. 0 when none has them. May do nothing |
+| `window_keyed` | The control that has the keys, for a screen reader: its number, words (1), a button (2), a check box with 0 or 1 (3), a slider from 0 to 100 (4) or a field (5), and its name. 0 when none has them. May do nothing |
 | `window_wire` | Opens a line to a program on this computer, for the bus of the screen reader on Linux. -1 where there is none |
 | `window_ask` | Asks the system: a page (0), share (1), a review (2), remind (3), forget (4), send a file (5). 0 where it cannot |
 | `window_run_library` | Loads a library and calls `play_on`. Only for the work on a game: -1 |

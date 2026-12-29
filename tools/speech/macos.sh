@@ -1,0 +1,31 @@
+#!/bin/sh
+# Asks macOS what a screen reader hears of the pause menu of coins, over the accessibility of the system: `sh tools/speech/macos.sh [PROGRAM]`. The terminal needs the right "Accessibility".
+set -e
+cd "$(dirname "$0")/../.."
+program="${1:-dist/coins}"
+folder="$(mktemp -d)"
+trap 'kill $game 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
+cat > "$folder/ask" <<'END'
+on run argv
+    tell application "System Events"
+        set game to first process whose unix id is ((item 1 of argv) as integer)
+        set part to first UI element of (first UI element of window 1 of game whose role is "AXGroup")
+        set heard to (role of part) & "|" & (description of part)
+        if role of part is "AXSlider" then set heard to heard & "|" & ((value of part) as integer)
+        return (name of window 1 of game) & "|" & heard & "|" & (focused of part)
+    end tell
+end run
+END
+BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS=tools/speech/hands.txt BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
+game=$!
+for wanted in "Coins|AXButton|Paused, Go on|true" "Coins|AXButton|Settings|true" "Coins|AXSlider|Sound|100|true"; do
+    heard=""
+    for _ in $(seq 300); do
+        kill -0 $game || { cat "$folder/game" >&2; exit 1; }
+        heard="$(osascript "$folder/ask" $game 2> "$folder/error" || true)"
+        [ "$heard" != "$wanted" ] || break
+        sleep 0.05
+    done
+    [ "$heard" = "$wanted" ] || { echo "A screen reader hears \"$heard\" in place of \"$wanted\"." >&2; cat "$folder/error" "$folder/game" >&2; exit 1; }
+    echo "$heard"
+done
