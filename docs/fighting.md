@@ -92,6 +92,8 @@ Small faults of the engine on the way, all repaired:
 - The figure from a file and the bodies of the physics differ by 3 to 4 cm at the hand, so the sword goes where the hand of the figure is.
 - A head that came off rolled through the yard for seven seconds, as a ball does. It is a box now.
 - `tools/bit feel` does not see what lies in a fixed array such as `[Fighter; 2]`; a `Vec<Fighter>` it sees.
+- `tools/bit feel hit` called a blow still when the camera already shook from the one before, and it hid the bad hits behind "and 1 more". Repaired. C_FEEL
+- `Follow.frame` with `avoid` brings the camera near when a wall is behind it, but it does not look for another side. `Show.inside` in the package `fray` does that for a yard with four walls.
 - One process that the graphics driver cannot end stopped each game on the computer, and `tools/bit` said only "No answer in 120 s". It says why now. [#173](https://github.com/anything-that-has-blood/bloodbit/issues/173)
 
 **How well does `tools/bit` show a fault in motion?** A sheet of pictures every 0.05 to 0.1 s of a sandbox case showed most faults: a shield that points to the side, a plank that stands up, a leg in the air. It did not show three kinds. A shield that the physics had 11 cm away from the picture looked right. A single jump between two pictures needed `check jumps`. And whether the fight is fair needed a test that plays badly on purpose.
