@@ -60,18 +60,18 @@ const unpacked = async (bytes) => new Uint8Array(await new Response(new Blob([by
 
 async function bring(part) {
     const key = new URL(`${part.path}?at=${part.at}&size=${part.size}`, location.href).href;
-    part.bytes = await kept(key);
-    for (let time = AGAIN; part.bytes === undefined; time = Math.min(time * 2, LONGEST)) {
+    let bytes = await kept(key);
+    for (let time = AGAIN; bytes === undefined; time = Math.min(time * 2, LONGEST)) {
         try {
-            part.bytes = await ask(part);
-            if (part.bytes && !part.only) keep(key, part.bytes.slice());
-            if (part.bytes && part.only) await keep(key, part.bytes);
+            bytes = await ask(part);
+            if (bytes && !part.only) keep(key, bytes.slice());
+            if (bytes && part.only) await keep(key, bytes);
         } catch {
             await wait(time);
         }
     }
-    if (part.only && part.bytes) part.bytes = NOTHING;
-    else if (part.bytes && packed.has(part.name)) part.bytes = await unpacked(part.bytes);
+    if (part.only && bytes) part.bytes = NOTHING;
+    else part.bytes = bytes && packed.has(part.name) ? await unpacked(bytes) : bytes;
 }
 
 async function work() {
