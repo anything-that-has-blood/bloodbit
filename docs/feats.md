@@ -1,0 +1,133 @@
+# Fights, and ways over walls
+
+The optional package `feats` has blows with their times, zones that they hit, combos, block, parry and dodge, a lock on an enemy with its camera, and a walker that hangs on ledges, pulls itself up and jumps over low walls. Each part works without the others. [`examples/bailey`](../examples/bailey/bailey.blood) uses all of them: a knight, two warriors, and a yard with walls.
+
+![The knight strikes a warrior in the yard](pictures/bailey.png)
+
+| You want | Take |
+| --- | --- |
+| blows, combos, shields, dodges | [`Fight`](#a-fight) and a [file of moves](#the-moves) |
+| a camera for a fight, the next enemy | [`Sight` and `Fight.best`](#lock-on) |
+| sounds, sparks and shakes of the hits | [`Feel`](#how-a-hit-feels) |
+| hang, pull up, climb a box, jump over a wall | [`Mover`](#over-walls), in the place of a `bump.Walker` |
+| whether a bar or a blade meets a limb, alone | [`feats.pass`](#nothing-is-missed) |
+
+Damage with rules, such as poison and armour, is in [`rules`](rules.md): read `fight.events` and give the harm to it.
+
+## A fight
+
+```blood
+struct Play { space: bump.Space, fight: feats.Fight, .. }
+
+let fight = feats.Fight.of(app.content("moves"))                                  // assets/moves.toml
+let hero = fight.add(app.scene, figure, 0)                                        // side 0; the zones come from the limbs
+fight.arm(app.scene, hero, "sword", sword, .{ y: 0.15 }, .{ y: 1.1 })             // the blade, on the node of the sword
+fight.zone(app.scene, hero, "shield", shield, .{ y: -0.2 }, .{ y: 0.2 }, 0.2, shields: true)
+
+fn parts(mut me: Play, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.fight, mut app) }
+
+if app.input.did("strike") { me.fight.ask(mut app.scene, hero, "strike") }        // in `turn`
+if app.input.did("dodge") { me.fight.ask(mut app.scene, hero, "dodge", wish) }
+me.fight.hold(mut app.scene, hero, "block", app.input.does("block"))
+walker.walk(me.space, me.fight.way(hero, wish, app.seconds), app.seconds)
+if !me.fight.busy(hero) { app.scene.stride(figure, walker.speed) }
+me.fight.turn(mut app, me.space, layers: WALLS)                                   // the last line, when all figures stand
+for event in me.fight.events { .. }                                               // what happened in this turn
+```
+
+- **`Fight.turn` is the last line**: it measures where the limbs are, and a picture shows them there. A line after it that bends a limb makes both differ.
+- **`way`** is the wish of the player, as far as the move leaves it, with the way of the move and the push of a blow. It goes to the walker, so a wall stops a dodge. **`yaw`** is the angle: to the target, and no turn while the blade is sharp.
+- **An opponent of the computer calls the same `ask`.** Set `fight.all[foe].target = .Some(hero)`.
+- **`events`**: `Swing`, `Cut`, `Block`, `Parry`, `Slip` (a dodge saved it), `Break` (the guard is broken) and `Fall`, with who, whom, the zone, the place, the way of the blade and the harm.
+- **Life, breath and side** are fields of `fight.all[who]`. `fight.revive(mut scene, who, 100.0)` brings one back.
+- **Zones** of a person come from the names of the bones: head (harm times 1.6), body, arms (0.6) and legs (0.7). Something without bones gets one zone round all of it. `fight.zones` can be changed.
+
+## The moves
+
+```toml
+[moves.slice]
+clip = "Slice"
+by = "strike"          # the word of the player; without it the name
+hits = [0.3, 0.5]      # the blade is sharp
+link = 0.6             # from here on the next one of the row may begin
+free = 0.8             # from here on anything may begin
+harm = 14.0
+shock = 20.0           # how hard it stops the other one, and what a guard loses
+
+[moves.back]
+clip = "Slice back"
+by = "strike"
+after = ["slice"]      # so three presses of one key are three blows
+```
+
+All times are seconds of the clip, as `tools/bit sandbox` shows them, also with another `speed`.
+
+| Field | What it does |
+| --- | --- |
+| `yields = ["dodge"]` | what may break it off before the blade is sharp |
+| `safe`, `parries` | windows in which nothing hurts, and in which a blow from the front is turned away |
+| `holds`, `guards = 120`, `part`, `walks` | as long as the key is down, stop blows from this angle, move only this limb, and leave so much of the walk |
+| `goes`, `over`, `toward`, `near` | how many metres it goes and when, `"Ahead"` to the target or `"Wish"` as the player wants, and how near |
+| `push`, `stop` | how fast it throws back, and how long both stand still at a hit |
+| `tough` | a blow with no more shock than this does not stop it |
+| `cost` | breath. Without breath a move with a cost does not begin |
+| `blade` | only this one of more blades |
+
+**The rules ask for some words by themselves**: `hurt`, `guarded`, `parried`, `broken`, `dead`. A move with this name, or with `by` one of them, is the answer. With `least = 50` it is only for a shock of 50 or more. `open = 1.6` makes who does it lose more.
+
+A press that comes too early counts for `fight.early` seconds, 0.3 at first.
+
+## Nothing is missed
+
+Between two turns a blade goes along an arc, and each limb along its own. `Fight` measures the nearest place of the two on the whole way, so a hit does not depend on how many turns a second has. A blade hits one enemy one time in each move. A wall between them stops it: say its layer in `Fight.turn`.
+
+`feats.pass(rod, (before, now), other, (before, now))` is this measure alone: the gap, the moment and the place, for a rolling log or a propeller.
+
+## Lock on
+
+```blood
+me.fight.keep_target(me.space, hero, app.seconds, layers: WALLS)                  // a dead or hidden one is let go
+if app.input.did("lock") { me.fight.all[hero].target = me.fight.best(me.space, hero, me.sight.ahead(), layers: WALLS) }
+me.fight.all[hero].target = me.fight.beside(me.space, hero, 1.0)                  // the next one to the right
+let wish = me.sight.way(app.input.way()).scale(3.4)                               // the stick, as the camera sees it
+me.sight.turn(mut app, me.fight, hero, me.space, look, layers: WALLS)             // after `Fight.turn`
+```
+
+With a target the camera goes behind the fighter, a little beside the line, and keeps both in the picture. Without one the player turns it with `look`.
+
+## How a hit feels
+
+`feats.Feel.new(mut app)` in `start` and `me.feel.tell(mut app, me.fight, hero)` after `Fight.turn`: air that a blade cuts, a dull hit, iron on iron, sparks, dust, a shake of the camera and of the gamepad. The sounds are made from numbers and need no file: put your own into its fields. The short stop at a hit is `stop` of the move.
+
+## Over walls
+
+```blood
+let mover = feats.Mover { walker: bump.Walker { height: 1.8, radius: 0.3, layers: STONE } }
+mover.fit(app.scene, figure)                                                      // in `start`: how long the arms are
+me.mover.turn(me.space, .{ go: wish, jump: app.input.did("jump"), drop: app.input.did("drop") }, app.seconds)
+me.mover.show(mut app.scene, figure, me.space, app.seconds)                       // place, clips, hands and feet
+```
+
+**No level needs a mark.** At each jump, and in the air, it looks for edges in the bodies of the space before it:
+
+| The edge is | It |
+| --- | --- |
+| lower than `walker.step` | walks up |
+| up to the shoulders, and there is room on it | goes onto it |
+| up to the shoulders and thin, and it runs | jumps over it, without losing its speed |
+| as high as the hands come with a jump | hangs on it |
+
+Who hangs goes along with left and right, up with jump or a long push ahead, down with `drop`, and away from the wall with jump and back. A ledge on a lift takes it along. The hands lie on the edge and the feet stand at the wall. `Mover` plays the clips "Hang", "Rise" and "Vault", or those in `mover.clips`. A figure without such clips gets them from [poses](poses.md): [climb.poses](../examples/bailey/make/climb.poses).
+
+`mover.stance` says what it does now. `leap` is how high it jumps, `reach` how near a wall must be, `shuffle` how fast it goes along.
+
+## What an agent can ask
+
+    tools/bit bailey "fight list"                      # life, breath, move and target of each
+    tools/bit bailey press J wait 1 "fight why 0"      # what became of the last blow: how near the blade came, or what stopped it
+    tools/bit bailey "fight zones 1"                   # the zones and blades in numbers
+    tools/bit bailey "fight draw" press J wait 0.4 look   # zones, blades and the way of the blade as lines
+    tools/bit bailey press Space "mover why"           # the edges before the hero, and why one does not count
+    tools/bit bailey check parts                       # moves that can never begin, clips that are not there
+
+`tools/bit bailey.cases open` shows each moment alone, with knobs, for a person who judges it.

@@ -1,0 +1,96 @@
+/// Whom a fighter looks at, and a camera that keeps both in the picture.
+namespace feats
+
+/// Farther than this a lock is lost, in metres.
+const LOST: f32 = 16.0
+/// The camera goes no farther to the side than this, in radians, because forward must stay the way to the enemy.
+const FARTHEST_SIDE: f32 = 0.7
+/// The camera looks at this height, so that it starts over the ground.
+const CHEST: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.9, z: 0.0 }
+
+/// The best enemy to lock on: near, and near to the middle of the view. `ahead` is where the camera looks; walls on the layers of `asked` hide one.
+pub fn Fight.best(me: Fight, space: bump.Space, who: u64, ahead: geo.Vec3, asked: bump.Asked = bump.Asked {}, far: f32 = 14.0) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 1000.0
+    for foe in 0..me.all.len() {
+        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() || me.gap(who, foe) > far || !me.sees(space, who, foe, asked) { continue }
+        let way = me.stands(foe).sub(me.stands(who)).with_y(0.0)
+        let worth = way.length() + ahead.with_y(0.0).angle_to(way) * 5.0
+        if worth < least { least = worth; best = .Some(foe) }
+    }
+    best
+}
+
+/// The next enemy to the right (1) or to the left (-1) of the one it looks at, as the camera sees them. Without one it stays.
+pub fn Fight.beside(me: Fight, space: bump.Space, who: u64, side: f32, asked: bump.Asked = bump.Asked {}, far: f32 = 14.0) -> Option<u64> {
+    let now = me.all[who].target ?? return .None
+    let middle = me.stands(now).sub(me.stands(who)).with_y(0.0)
+    let best: Option<u64> = .Some(now)
+    let least: f32 = geo.TAU
+    for foe in 0..me.all.len() {
+        if foe == who || foe == now || me.all[foe].side == me.all[who].side || !me.all[foe].alive() || me.gap(who, foe) > far || !me.sees(space, who, foe, asked) { continue }
+        let way = me.stands(foe).sub(me.stands(who)).with_y(0.0)
+        let angle = geo.wrap(std.f32.atan2(middle.z * way.x - middle.x * way.z, middle.dot(way)) * -side, geo.TAU)
+        if angle < least { least = angle; best = .Some(foe) }
+    }
+    best
+}
+
+fn Fight.sees(me: Fight, space: bump.Space, who: u64, foe: u64, asked: bump.Asked) -> bool {
+    let way = me.stands(foe).sub(me.stands(who))
+    if space.ray(me.stands(who), way, asked) is .Some(hit) { hit.distance > way.length() - 0.3 } else { true }
+}
+
+/// Lets go of a target that is dead, far away, or was behind a wall for a while; then it takes the next one that is near. Call it in each turn.
+pub fn Fight.keep_target(mut me: Fight, space: bump.Space, who: u64, seconds: f32, asked: bump.Asked = bump.Asked {}) {
+    let foe = me.all[who].target ?? return
+    me.all[who].hidden = if me.sees(space, who, foe, asked) { 0.0 } else { me.all[who].hidden + seconds }
+    if me.all[foe].alive() && me.gap(who, foe) < LOST && me.all[who].hidden < 1.5 { return }
+    let way = me.stands(foe).sub(me.stands(who))
+    let dead = !me.all[foe].alive()
+    me.all[who].hidden = 0.0
+    me.all[who].target = if dead { me.best(space, who, way, asked, 8.0) } else { .None }
+}
+
+/// A camera behind the shoulder. With a target it goes behind the fighter so that both are in the picture; without one the player turns it.
+/// `me.sight.turn(mut app, me.fight, hero, me.space, app.input.stick(.Right))` after `Fight.turn`.
+@derive(Copy, std.Show, papers.Kept) pub struct Sight {
+    pub view: bloodbit.Follow = bloodbit.Follow { distance: 4.2, lift: 0.3, soft: 0.1, above: .{ y: 1.15 }, nearest: 3.6, farthest: 12.0 }
+    /// How far beside the line between the two it stands, in radians, so that the fighter does not hide the enemy.
+    pub beside: f32 = 0.38
+    /// So many metres apart the two are in the picture when they stand near each other.
+    pub apart: f32 = 0.75
+    /// How fast it goes round for the enemy, as a part of the angle in a second.
+    pub quick: f32 = 5.0
+    locked: f32 = 0.0
+}
+
+/// `look` turns the view, in radians for this turn: right and down.
+pub fn Sight.turn(mut me: Sight, mut app: bloodbit.App, fight: Fight, who: u64, space: bump.Space, look: geo.Vec2 = geo.Vec2.ZERO, asked: bump.Asked = bump.Asked {}) {
+    let at = app.scene.world_position(fight.all[who].figure)
+    let seconds = app.seconds
+    if fight.all[who].target is .Some(foe) {
+        let there = app.scene.world_position(fight.all[foe].figure)
+        let way = there.sub(at)
+        me.locked = std.f32.min(me.locked + seconds * 3.0, 1.0)
+        if way.flat().length() > 0.3 {
+            let wish = std.f32.atan2(-way.x, -way.z)
+            let side: f32 = if geo.angle_between(wish, me.view.turn) < 0.0 { -1.0 } else { 1.0 }
+            let beside = std.f32.max(me.beside, std.f32.min(std.f32.atan2(me.apart, way.flat().length()), FARTHEST_SIDE))
+            me.view.turn += geo.angle_between(me.view.turn, wish + side * beside) * (1.0 - std.f32.exp(-me.quick * seconds))
+        }
+        me.view.lift += (0.36 - me.view.lift) * (1.0 - std.f32.exp(-3.0 * seconds))
+        me.view.frame(mut app, [at.add(CHEST), there.add(CHEST)], 1.5)
+    } else {
+        me.locked = std.f32.max(me.locked - seconds * 3.0, 0.0)
+        me.view.look(-look.x, look.y)
+        me.view.update(mut app, at)
+    }
+    me.view.avoid(mut app, space, asked)
+}
+
+/// Where the camera looks over the ground, for `Fight.best` and for the way that a stick means.
+pub fn Sight.ahead(me: Sight) -> geo.Vec3 { geo.vec3(-geo.sin(me.view.turn), 0.0, -geo.cos(me.view.turn)) }
+
+/// A stick or the keys as a way over the ground: `me.sight.way(app.input.way()).scale(3.0)`.
+pub fn Sight.way(me: Sight, stick: geo.Vec2) -> geo.Vec3 { let ahead = me.ahead(); ahead.scale(stick.y).add(geo.vec3(-ahead.z, 0.0, ahead.x).scale(stick.x)) }

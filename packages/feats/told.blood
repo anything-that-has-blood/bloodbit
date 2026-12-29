@@ -1,0 +1,99 @@
+/// What the fight tells an agent: the zones as lines, and why a blow missed.
+namespace feats
+
+fn fixed(number: f32, digits: u64 = 2) -> str { std.text.fmt_f32_fixed(number, digits) }
+
+const ZONE: u32 = 0x4fc3f7
+const SHIELD: u32 = 0xffd54f
+const EDGE: u32 = 0xff5252
+const SAFE: u32 = 0x81c784
+
+fn Fight.draw_way(mut me: Fight, who: u64, name: str, begin: f32, end: f32) {
+    for blade in me.all[who].blades {
+        if name != "" && blade.name != name { continue }
+        let way = arc(blade.before, blade.now)
+        for k in 0..=4u32 {
+            let stand = way.at(geo.mix(begin, end, k.to_f32() / 4.0))
+            me.drawn.push((stand.apply(blade.rod.from_), stand.apply(blade.rod.to)))
+        }
+    }
+}
+
+fn Fight.draw(me: Fight, mut scene: bloodbit.Scene) {
+    for who in 0..me.all.len() {
+        let one = me.all[who]
+        if one.gone { continue }
+        let safe = if me.now(who) is .Some(at) { within(me.moves.all[at].safe, one.time) } else { false }
+        for zone in one.zones {
+            let (a, b) = (zone.now.apply(zone.rod.from_), zone.now.apply(zone.rod.to))
+            let colour = if zone.shields { SHIELD } else if safe { SAFE } else { ZONE }
+            for end in [a, b] { scene.sketch.ball(end, zone.rod.radius, colour) }
+            let line = b.sub(a)
+            if line.length() < 0.001 { continue }
+            let side = line.cross(if std.f32.abs(line.normalized().y) > 0.9 { geo.Vec3.RIGHT } else { geo.Vec3.UP }).normalized().scale(zone.rod.radius)
+            let other = line.normalized().cross(side)
+            for off in [side, side.neg(), other, other.neg()] { scene.sketch.line(a.add(off), b.add(off), colour) }
+        }
+        for blade in one.blades { scene.sketch.line(blade.now.apply(blade.rod.from_), blade.now.apply(blade.rod.to), EDGE) }
+    }
+    for (from_, to) in me.drawn { scene.sketch.line(from_, to, EDGE) }
+}
+
+/// Why the last blow of a fighter did what it did, in words.
+pub fn Fight.why(me: Fight, who: u64) -> str {
+    let one = me.all[who]
+    let waits = if one.refused == "" { "" } else { " The last press that had to wait: ${one.refused}." }
+    let tale = one.tale.clone() ?? return "$who struck no blow yet.$waits"
+    let at = place_in(me.moves, tale.move_) ?? return "The move `${tale.move_}` is gone.$waits"
+    let now = me.moves.all[at]
+    let name = "`${tale.move_}` of $who"
+    if tale.end != "" { return "$name: ${tale.end}.$waits" }
+    if !tale.sharp { return "$name is at ${fixed(one.time)} s and gets sharp at ${fixed(now.hits.x)} s.$waits" }
+    if tale.hidden { return "$name missed ${tale.to}: a wall is between them.$waits" }
+    if one.blades.is_empty() { return "$name missed: the fighter has no blade, see `Fight.arm`.$waits" }
+    if tale.near > 900.0 { return "$name missed: no living enemy within $FAR m.$waits" }
+    let far = me.gap(who, tale.to)
+    "$name missed ${tale.to}: the blade came no nearer than ${fixed(tale.near)} m to `${tale.zone}`, at ${fixed(tale.time)} s of its clip (sharp from ${fixed(now.hits.x)} to ${fixed(now.hits.y)} s). They stand ${fixed(far)} m apart now; the move goes at most ${fixed(now.goes)} m and stops at ${fixed(now.near)} m.$waits"
+}
+
+fn Fight.line_of(me: Fight, who: u64) -> str {
+    let one = me.all[who]
+    "$who side ${one.side}: life ${fixed(one.life, 0)}, breath ${fixed(one.breath, 0)}, ${if one.gone { "gone" } else if one.doing == "" { "free" } else { "`${one.doing}` at ${fixed(one.time)} s" }}${if one.target is .Some(foe) { ", looks at $foe, ${fixed(me.gap(who, foe))} m away" } else { "" }}"
+}
+
+fn Fight.zones_told(me: Fight, who: u64) -> str {
+    let lines: Vec<str> = [me.line_of(who)]
+    for zone in me.all[who].zones { let (a, b) = (zone.now.apply(zone.rod.from_), zone.now.apply(zone.rod.to)); lines.push("  ${zone.name}: harm times ${fixed(zone.worth, 1)}${if zone.shields { ", shields" } else { "" }}, from ${told(a)} to ${told(b)}, ${fixed(zone.rod.radius)} m thick") }
+    for blade in me.all[who].blades { lines.push("  blade ${blade.name}: from ${told(blade.now.apply(blade.rod.from_))} to ${told(blade.now.apply(blade.rod.to))}") }
+    std.text.join(lines, "\n")
+}
+
+fn told(at: geo.Place) -> str { "${fixed(at.x.to_f32())} ${fixed(at.y.to_f32())} ${fixed(at.z.to_f32())}" }
+
+impl bloodbit.Part for Fight {
+    fn about() -> bloodbit.About { bloodbit.About { name: "fight", fits: "0.1", asks: "list, zones NUMBER, why NUMBER (what became of its last blow), draw (zones and blades as lines, once more: off)" } }
+
+    fn faults(me: Fight, app: bloodbit.App) -> Vec<str> {
+        let all = moves_faults(me.moves)
+        for i in 0..me.all.len() {
+            let one = me.all[i]
+            if one.gone { continue }
+            let names = [clip.0.clone() for clip in app.scene.clips(one.figure)]
+            for blade in one.blades { if blade.rod.from_ == blade.rod.to { all.push("The blade `${blade.name}` of fighter $i has no length") } }
+            if one.zones.is_empty() { all.push("Fighter $i has no zones, so nothing hits it") }
+            if i > 0 { continue }
+            for k in 0..me.moves.names.len() { let clip = me.moves.all[k].clip.clone(); if clip != "" && !names.contains(clip) { all.push("[${me.moves.names[k]}] plays `$clip`, which the model of fighter 0 does not have") } }
+        }
+        all
+    }
+
+    fn answer(mut me: Fight, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 1 && words[0] == "list" { return .Some(std.text.join([me.line_of(i) for i in 0..me.all.len()], "\n")) }
+        if words.len() == 1 && words[0] == "draw" { me.draws = !me.draws; return .Some(if me.draws { "Zones and blades are drawn from the next turn on" } else { "Nothing is drawn any more" }) }
+        if words.len() != 2 { return .None }
+        let who = std.num.parse_u64(words[1]) ?? return .None
+        if who >= me.all.len() { return .Some("There are ${me.all.len()} fighters, from 0") }
+        if words[0] == "zones" { return .Some(me.zones_told(who)) }
+        if words[0] == "why" { .Some(me.why(who)) } else { .None }
+    }
+}

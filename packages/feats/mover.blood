@@ -1,0 +1,351 @@
+/// A walker that also hangs, climbs and jumps over things. It finds the places by itself in the bodies of the space.
+namespace feats
+
+@derive(Copy, Eq, std.Show) pub enum Stance { Walk, Hang, Rise, Vault }
+
+/// A jump still counts so many seconds before the ground, and after the edge of a floor.
+const EARLY: f32 = 0.12
+const LATE: f32 = 0.1
+
+/// What the player wants in this turn. `go` is in metres a second, in the world.
+@derive(Copy, std.Show) pub struct Go { pub go: geo.Vec3 = geo.Vec3.ZERO, pub jump: bool = false, pub drop: bool = false }
+
+/// The names of the clips that `Mover.show` plays, for a model that calls them in another way. One that is not there is left out.
+@derive(std.Show) pub struct MoverClips { pub hang: str = "Hang", pub rise: str = "Rise", pub vault: str = "Vault" }
+
+/// `me.mover.turn(me.space, .{ go: wish, jump: app.input.did("jump"), drop: app.input.did("drop") }, app.seconds)`, and then `me.mover.show(mut app.scene, hero, me.space)`.
+@derive(std.Show) pub struct Mover {
+    pub walker: bump.Walker = bump.Walker {}
+    pub stance: Stance = .Walk
+    /// Where the figure looks, level.
+    pub front: geo.Vec3 = geo.Vec3.FORWARD
+    /// The edge that it holds, or goes over.
+    pub edge: Option<Edge> = Option.None
+    /// How high a jump goes, in metres.
+    pub leap: f32 = 1.0
+    /// How high over the feet the hands hold an edge, with arms that are nearly straight. `Mover.fit` measures it.
+    pub hands: f32 = 1.8
+    /// How far from the wall the middle of the figure hangs. `Mover.fit` measures it.
+    pub near: f32 = 0.34
+    /// From the walker to the wall, in metres, so that hands still get there.
+    pub reach: f32 = 0.55
+    /// Up to this height over the feet it goes up without hanging. `Mover.fit` sets it with the hands.
+    pub chest: f32 = 1.1
+    /// Along an edge, in metres a second.
+    pub shuffle: f32 = 1.0
+    /// Faster than this over the ground it jumps over a thin thing, and does not stand on it.
+    pub runs: f32 = 2.2
+    pub clips: MoverClips = MoverClips {}
+    /// Draws the edges that it sees.
+    pub draws: bool = false
+    /// The edges before it, from the last time that it looked.
+    pub seen: Vec<Edge> = []
+    looked: bool = false
+    /// The edge and the way as the body has them, so that it goes along with a lift.
+    hold: geo.Vec3 = geo.Vec3.ZERO
+    hold_out: geo.Vec3 = geo.Vec3.ZERO
+    from_: geo.Vec3 = geo.Vec3.ZERO
+    to: geo.Vec3 = geo.Vec3.ZERO
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    share: f32 = 0.0
+    lasts: f32 = 0.5
+    went: f32 = 0.0
+    pulls: f32 = 0.0
+    tired: f32 = 0.0
+    air: f32 = 0.0
+    wants: f32 = 0.0
+    limbs: Vec<str> = []
+}
+
+fn named_limb(scene: bloodbit.Scene, limbs: [(str, bloodbit.Node)], names: [str]) -> str { if limb(scene, limbs, names) is .Some(node) { scene.name_of(node) } else { "" } }
+
+/// Measures the arms of a figure that stands, and finds its hands and feet.
+pub fn Mover.fit(mut me: Mover, scene: bloodbit.Scene, figure: bloodbit.Node) {
+    let limbs: Vec<(str, bloodbit.Node)> = []
+    for node in scene.bones(figure) { limbs.push((plain(scene.name_of(node)), node)) }
+    me.limbs = []
+    for (side, word) in [("l", "left"), ("r", "right")] { me.limbs.push(named_limb(scene, limbs, ["hand$side", "${word}hand", "wrist$side"])); me.limbs.push(named_limb(scene, limbs, ["foot$side", "${word}foot", "ankle$side"])) }
+    let shoulder = limb(scene, limbs, ["upperarml", "leftarm", "leftupperarm"]) ?? return
+    let elbow = limb(scene, limbs, ["lowerarml", "leftforearm", "leftlowerarm"]) ?? return
+    let hand = limb(scene, limbs, ["handl", "lefthand", "wristl"]) ?? return
+    let arm = scene.world_position(shoulder).distance_to(scene.world_position(elbow)) + scene.world_position(elbow).distance_to(scene.world_position(hand))
+    let high = scene.world_position(shoulder).sub(scene.world_position(figure)).y
+    me.near = std.f32.min(me.walker.radius + 0.04, arm * 0.55)
+    me.hands = high + std.f32.sqrt(arm * arm * 0.72 - me.near * me.near)
+    me.chest = high
+}
+
+/// One turn. In `.Walk` it is `Walker.walk`.
+pub fn Mover.turn(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    if seconds <= 0.0 { return }
+    me.tired = std.f32.max(me.tired - seconds, 0.0)
+    if me.stance != .Walk { if me.edge is .Some(edge) { if !space.alive(edge.body) { me.let_go() } } }
+    match me.stance {
+        .Walk => me.on_foot(space, wish, seconds)
+        .Hang => me.hangs(space, wish, seconds)
+        _ => me.goes_over(space, seconds)
+    }
+}
+
+fn Mover.on_foot(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let flat = wish.go.with_y(0.0)
+    if flat.length() > 0.1 { me.front = flat.normalized() }
+    let stood = me.walker.stands()
+    me.air = if stood { 0.0 } else { me.air + seconds }
+    me.wants = if wish.jump { EARLY } else { std.f32.max(me.wants - seconds, 0.0) }
+    if me.wants > 0.0 && (stood || me.air < LATE && me.walker.speed.y <= 0.0) {
+        me.wants = 0.0
+        me.look(space)
+        if me.best_near() is .Some(edge) {
+            if edge.thick < 0.95 && me.walker.speed.with_y(0.0).length() > me.runs && me.over(space, edge) { return }
+            if edge.stands { me.begin(space, edge, .Rise, edge.at.add(edge.out.scale(-std.f32.min(me.walker.radius, edge.thick * 0.5))), geo.Vec3.ZERO, 0.3 + edge.high * 0.2); return }
+        }
+        me.walker.ground = if stood { me.walker.ground } else { me.under(space) }
+        me.walker.jump(me.leap)
+        me.air = 1.0
+    }
+    me.walker.walk(space, wish.go, seconds)
+    if me.walker.stands() || me.tired > 0.0 || flat.length() <= 0.1 && !me.looked { me.looked = me.looked && !me.walker.stands(); return }
+    if me.walker.speed.y > 2.5 || me.walker.speed.y < -14.0 { return }
+    let drop = std.f32.max(-me.walker.speed.y, 0.0) * seconds
+    for edge in edges(space, me.walker, me.front, me.walker.radius + me.reach, me.hands - 0.3 - drop, me.hands + 0.06) {
+        if edge.flaw != .Fine || edge.high < me.hands - 0.34 - drop || edge.high > me.hands + 0.06 { continue }
+        if !me.clear_below(space, edge) { continue }
+        me.grab(space, edge)
+        return
+    }
+}
+
+/// The body just below the feet, for a jump a moment after the edge of a floor.
+fn Mover.under(me: Mover, space: bump.Space) -> bump.Body { if space.ray(me.walker.at.add(.{ y: 0.1 }), geo.vec3(0.0, -2.0, 0.0), layers: me.walker.layers, but: me.walker.but) is .Some(hit) { hit.body } else { bump.Body.NONE } }
+
+/// Room for the whole figure before the wall, down to its feet.
+fn Mover.clear_below(me: Mover, space: bump.Space, edge: Edge) -> bool { room_at(space, me.walker, edge.at.add(edge.out.scale(me.walker.radius + 0.04)).add(.{ y: 0.05 - me.hands })) }
+
+/// Looks for edges from the feet up to where a jump brings the hands, and says of each one why it does not count.
+pub fn Mover.look(mut me: Mover, space: bump.Space) {
+    let top = me.hands + me.leap
+    me.seen = edges(space, me.walker, me.front, me.walker.radius + me.reach, 0.05, top + 0.6)
+    me.looked = true
+    for edge in mut me.seen {
+        if edge.flaw != .Fine { continue }
+        edge.flaw = if edge.high <= me.walker.step { Flaw.Low } else if edge.high > top { .High } else if edge.high <= me.chest && !edge.stands && edge.thick >= 0.95 { .Full } else { .Fine }
+    }
+}
+
+/// The highest edge that it goes up or over without hanging.
+fn Mover.best_near(me: Mover) -> Option<Edge> {
+    let best: Option<Edge> = .None
+    for edge in me.seen { if edge.flaw == .Fine && edge.high <= me.chest { best = .Some(edge) } }
+    best
+}
+
+/// Jumps over a thin thing, when there is ground and room behind it.
+fn Mover.over(mut me: Mover, space: bump.Space, edge: Edge) -> bool {
+    let behind = edge.at.add(edge.out.scale(-(edge.thick + me.walker.radius + 0.25)))
+    let ground = space.ray(behind.add(.{ y: 0.2 }), geo.vec3(0.0, -edge.high - 1.2, 0.0), layers: me.walker.layers, but: me.walker.but) ?? return false
+    if !room_at(space, me.walker, ground.at.add(.{ y: 0.05 })) || !room_at(space, me.walker, behind.add(.{ y: 0.1 })) { return false }
+    let fast = me.walker.speed.with_y(0.0).length()
+    me.begin(space, edge, .Vault, ground.at, edge.out.scale(-fast), geo.clamp(ground.at.sub(me.walker.at).with_y(0.0).length() / fast, 0.35, 0.7))
+    true
+}
+
+fn seen_from(space: bump.Space, body: bump.Body, at: geo.Place) -> geo.Vec3 { space.turn(body).inverse().apply(at.sub(space.at(body))) }
+fn back_from(space: bump.Space, body: bump.Body, at: geo.Vec3) -> geo.Place { space.at(body).add(space.turn(body).apply(at)) }
+
+fn Mover.keep_edge(mut me: Mover, space: bump.Space, edge: Edge) {
+    me.edge = .Some(edge)
+    me.hold = seen_from(space, edge.body, edge.at)
+    me.hold_out = space.turn(edge.body).inverse().apply(edge.out)
+}
+
+/// The edge where its body is now.
+fn Mover.edge_now(me: Mover, space: bump.Space) -> Option<Edge> {
+    let edge = me.edge ?? return .None
+    .Some(Edge { at: back_from(space, edge.body, me.hold), out: space.turn(edge.body).apply(me.hold_out).with_y(0.0).normalized(), ..edge })
+}
+
+fn Mover.begin(mut me: Mover, space: bump.Space, edge: Edge, stance: Stance, to: geo.Place, speed: geo.Vec3, lasts: f32) {
+    me.keep_edge(space, edge)
+    me.stance = stance
+    me.from_ = seen_from(space, edge.body, me.walker.at)
+    me.to = seen_from(space, edge.body, to)
+    me.speed = speed
+    me.lasts = lasts
+    me.share = 0.0
+    me.front = edge.out.neg()
+    me.walker.ground = bump.Body.NONE
+}
+
+fn Mover.hangs_at(me: Mover, at: geo.Place, out: geo.Vec3) -> geo.Place { at.add(out.scale(me.near)).add(.{ y: -me.hands }) }
+
+fn Mover.grab(mut me: Mover, space: bump.Space, edge: Edge) {
+    me.keep_edge(space, edge)
+    me.stance = .Hang
+    me.from_ = seen_from(space, edge.body, me.walker.at)
+    me.share = 0.0
+    me.went = 0.0
+    me.pulls = 0.0
+    me.walker.ground = bump.Body.NONE
+    me.walker.speed = geo.Vec3.ZERO
+}
+
+/// Falls from where it is. It holds nothing again for a moment.
+pub fn Mover.let_go(mut me: Mover) {
+    me.stance = .Walk
+    me.edge = .None
+    me.tired = 0.4
+    me.air = 1.0
+    me.looked = false
+    me.walker.speed = geo.Vec3.ZERO
+    me.walker.ground = bump.Body.NONE
+}
+
+fn Mover.hangs(mut me: Mover, space: bump.Space, wish: Go, seconds: f32) {
+    let edge = me.edge_now(space) ?? { me.let_go(); return }
+    let (into, across) = (-wish.go.dot(edge.out), wish.go.dot(geo.Vec3.UP.cross(edge.out)))
+    let much = wish.go.with_y(0.0).length()
+    if wish.drop { me.let_go(); return }
+    if wish.jump && into < -0.3 * much && much > 0.1 {
+        me.let_go()
+        me.walker.speed = edge.out.scale(4.0).with_y(std.f32.sqrt(2.0 * me.walker.gravity * me.leap * 0.6))
+        me.front = edge.out
+        return
+    }
+    me.pulls = if much > 0.1 && into > much * 0.7 { me.pulls + seconds } else { 0.0 }
+    if (wish.jump || me.pulls > 0.45) && edge.stands && me.share >= 1.0 {
+        me.begin(space, edge, .Rise, edge.at.add(edge.out.scale(-std.f32.min(me.walker.radius, edge.thick * 0.5))), geo.Vec3.ZERO, 0.75)
+        return
+    }
+    me.front = edge.out.neg()
+    if much > 0.1 && std.f32.abs(across) > much * 0.5 && me.share >= 1.0 { edge = me.go_along(space, edge, if across > 0.0 { 1.0 } else { -1.0 }, seconds) }
+    me.share = std.f32.min(me.share + seconds / 0.12, 1.0)
+    let goal = me.hangs_at(edge.at, edge.out)
+    let before = me.walker.at
+    me.walker.at = back_from(space, edge.body, me.from_).lerp(goal, me.share)
+    me.walker.speed = me.walker.at.sub(before).over(seconds)
+}
+
+/// One step along the edge, when the hand before it finds something to hold.
+fn Mover.go_along(mut me: Mover, space: bump.Space, edge: Edge, side: f32, seconds: f32) -> Edge {
+    let along = geo.Vec3.UP.cross(edge.out).scale(side)
+    let far = me.shuffle * seconds
+    let found: Option<Edge> = .None
+    for off in [0.2f32, 0.0] {
+        let from_ = bump.Walker { at: me.hangs_at(edge.at, edge.out).add(along.scale(far + off)), ..me.walker }
+        found = .None
+        for one in edges(space, from_, edge.out.neg(), me.walker.radius + 0.35, me.hands - 0.2, me.hands + 0.2) { if one.flaw == .Fine && std.f32.abs(one.high - me.hands) < 0.16 { found = .Some(one) } }
+        if found is .None { return edge }
+    }
+    let next = found ?? return edge
+    if !me.clear_below(space, next) { return edge }
+    me.went += far * side
+    me.keep_edge(space, next)
+    next
+}
+
+/// On its way up or over. The way counts from the body, so a lift takes it along.
+fn Mover.goes_over(mut me: Mover, space: bump.Space, seconds: f32) {
+    let edge = me.edge_now(space) ?? { me.let_go(); return }
+    me.share = std.f32.min(me.share + seconds / me.lasts, 1.0)
+    let (from_, to) = (back_from(space, edge.body, me.from_), back_from(space, edge.body, me.to))
+    let before = me.walker.at
+    let top = (edge.at.y - from_.y).to_f32()
+    let part = me.share
+    me.walker.at = if me.stance == .Rise {
+        let up = soft(geo.clamp(part / 0.7, 0.0, 1.0))
+        let on = soft(geo.clamp((part - 0.45) / 0.55, 0.0, 1.0))
+        from_.lerp(to, on).with_y(from_.y + ((top + 0.02) * up).to_f64())
+    } else {
+        let high = from_.y + ((to.y - from_.y).to_f32() * part + std.f32.max(top * 0.75, 0.3) * 4.0 * part * (1.0 - part)).to_f64()
+        from_.lerp(to, part).with_y(high)
+    }
+    me.walker.speed = me.walker.at.sub(before).over(seconds)
+    if me.share < 1.0 { return }
+    me.stance = .Walk
+    me.edge = .None
+    me.walker.at = to.add(.{ y: 0.01 })
+    me.walker.speed = me.speed
+    me.walker.ground = edge.body
+    me.air = 0.0
+}
+
+fn soft(part: f32) -> f32 { part * part * (3.0 - 2.0 * part) }
+
+/// The angle for the figure: its -z looks to `front`.
+pub fn Mover.yaw(me: Mover) -> f32 { std.f32.atan2(-me.front.x, -me.front.z) }
+
+/// Puts the figure where the mover is, with its clips, and its hands and feet where the wall is. With `busy` another clip has the say, such as a blow. `gait` names clips for `Scene.stride`, for example to go sideways.
+pub fn Mover.show(me: Mover, mut scene: bloodbit.Scene, figure: bloodbit.Node, space: bump.Space, seconds: f32, busy: bool = false, gait: bloodbit.Gait = bloodbit.Gait {}) {
+    scene.move_to(figure, me.walker.at)
+    if !busy { scene.set_turn(figure, scene.turn(figure).slerp(geo.Quat.turned(geo.Vec3.UP, me.yaw()), 1.0 - std.f32.exp(-seconds * 14.0))) }
+    let edge = if me.stance == .Walk { Option<Edge>.None } else { me.edge_now(space) }
+    let hold = edge ?? {
+        if !busy { scene.stride(figure, me.walker.speed, bloodbit.Gait { ground: me.walker.stands(), ..gait.clone() }) }
+        if me.walker.stands() { scene.plant(figure, space, layers: me.walker.layers, but: me.walker.but) }
+        return
+    }
+    let clip = match me.stance { .Hang => me.clips.hang.clone(), .Rise => me.clips.rise.clone(), _ => me.clips.vault.clone() }
+    let long = scene.clip_length(figure, clip)
+    if long > 0.0 && scene.playing(figure) != clip { scene.play(figure, clip, once: me.stance != .Hang, fade: 0.1, speed: if me.stance == .Hang { 1.0 } else { long / me.lasts }) }
+    me.hold_on(mut scene, figure, space, hold)
+}
+
+/// Hands on the edge one after the other, feet against the wall below it.
+fn Mover.hold_on(me: Mover, mut scene: bloodbit.Scene, figure: bloodbit.Node, space: bump.Space, edge: Edge) {
+    let along = geo.Vec3.UP.cross(edge.out)
+    let share = if me.stance == .Hang { me.share } else { 1.0 - soft(geo.clamp((me.share - 0.5) / 0.25, 0.0, 1.0)) }
+    if share <= 0.0 { return }
+    let wide = me.walker.radius * 0.7
+    for i in 0..me.limbs.len() {
+        if me.limbs[i] == "" { continue }
+        let side: f32 = if i < 2 { -1.0 } else { 1.0 }
+        let hand = i % 2 == 0
+        if me.stance == .Vault && (!hand || side > 0.0) { continue }
+        let (off, lift) = pace_of(me.went, wide * 2.0, if hand == (side > 0.0) { 0.0 } else { 0.5 })
+        let spot = along.scale(side * wide + off)
+        if hand { scene.reach(figure, me.limbs[i], edge.at.add(spot).add(edge.out.scale(0.01)).add(.{ y: 0.03 + lift }), share); continue }
+        if me.stance != .Hang { continue }
+        let from_ = me.walker.at.add(spot).add(.{ y: me.walker.height * (if side > 0.0 { 0.16 } else { 0.1 }) + lift })
+        if space.ray(from_, edge.out.scale(-me.walker.radius - 0.35), layers: me.walker.layers, but: me.walker.but) is .Some(wall) { scene.reach(figure, me.limbs[i], wall.at.add(edge.out.scale(me.walker.height * 0.07)), share) }
+    }
+}
+
+/// How far a hand that keeps its place is from the middle of its room, and how high it is on its way to the next place.
+fn pace_of(went: f32, stride: f32, phase: f32) -> (f32, f32) {
+    let steps = went / stride + phase
+    let whole = std.f32.floor(steps)
+    let part = geo.clamp((steps - whole - 0.5) * 2.0, 0.0, 1.0)
+    ((whole + soft(part) - steps + 0.25) * stride * 0.8, geo.sin(part * geo.PI) * 0.06)
+}
+
+/// What the mover saw when it last looked, and what became of it, in words.
+pub fn Mover.why(me: Mover) -> str {
+    let state = "It ${match me.stance { .Walk => if me.walker.stands() { "stands on the ground" } else { "is in the air" }, .Hang => "hangs", .Rise => "goes up", .Vault => "goes over" }}, hands reach ${fixed(me.hands)} m, with a jump ${fixed(me.hands + me.leap)} m."
+    if !me.looked && me.seen.is_empty() { return "$state It did not look for an edge yet: it does at each jump." }
+    if me.seen.is_empty() { return "$state At the last jump there was no edge within ${fixed(me.walker.radius + me.reach)} m before it: nothing to hold, or a wall that goes on higher than ${fixed(me.hands + me.leap + 0.6)} m." }
+    let lines: Vec<str> = ["$state It saw:"]
+    for edge in me.seen { lines.push("  ${edge.told()}, at ${told(edge.at)}") }
+    std.text.join(lines, "\n")
+}
+
+impl bloodbit.Part for Mover {
+    fn about() -> bloodbit.About { bloodbit.About { name: "mover", fits: "0.1", asks: "why (the edges that it saw at the last jump, and why one does not count), draw (these edges as lines, once more: off)" } }
+
+    fn after(mut me: Mover, mut app: bloodbit.App) {
+        if !me.draws { return }
+        for edge in me.seen {
+            let along = geo.Vec3.UP.cross(edge.out).scale(0.3)
+            app.scene.sketch.line(edge.at.add(along), edge.at.add(along.neg()), if edge.flaw == .Fine { SAFE } else { EDGE })
+            app.scene.sketch.line(edge.at, edge.at.add(edge.out.scale(0.2)), if edge.flaw == .Fine { SAFE } else { EDGE })
+        }
+    }
+
+    fn faults(me: Mover, app: bloodbit.App) -> Vec<str> { if me.limbs.contains("") || me.limbs.is_empty() { ["The mover does not know the hands and feet of the figure: call `Mover.fit` in `start`"] } else { [] } }
+
+    fn answer(mut me: Mover, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 { return .None }
+        if words[0] == "draw" { me.draws = !me.draws; return .Some(if me.draws { "The edges are drawn from the next turn on" } else { "Nothing is drawn any more" }) }
+        if words[0] == "why" { .Some(me.why()) } else { .None }
+    }
+}

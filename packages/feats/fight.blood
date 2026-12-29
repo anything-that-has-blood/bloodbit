@@ -1,0 +1,457 @@
+/// Who fights, with which blades and zones, and what each blow meets.
+namespace feats
+
+/// What happened. `Slip`: it would have hit, but the other one dodged.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Deed { Swing, Cut, Block, Parry, Slip, Break, Fall }
+
+/// `by` did it to `to`. `way` is how fast the place on the blade moved, in metres a second, and `hard` goes from 0 for a touch to 1 for the hardest.
+@derive(std.Show, papers.Kept) pub struct Event { pub deed: Deed, pub by: u64, pub to: u64, pub move_: str = "", pub zone: str = "", pub at: geo.Place = geo.Place.ZERO, pub way: geo.Vec3 = geo.Vec3.ZERO, pub hard: f32 = 0.0, pub harm: f32 = 0.0 }
+
+/// Something on a limb. `rod` counts from the limb, in metres.
+@derive(std.Show, papers.Kept) pub struct Blade { pub name: str, pub node: bloodbit.Node, pub rod: Rod, before: Stand = Stand {}, now: Stand = Stand {} }
+/// `worth` multiplies the harm: 2 for a head. A zone that `shields` stops the blow.
+@derive(std.Show, papers.Kept) pub struct Zone { pub name: str, pub node: bloodbit.Node, pub rod: Rod, pub worth: f32 = 1.0, pub shields: bool = false, before: Stand = Stand {}, now: Stand = Stand {} }
+
+/// What became of a blow, for `tools/bit GAME "fight why"`.
+@derive(std.Show, papers.Kept) struct Tale { move_: str, to: u64 = 0, near: f32 = 1000.0, zone: str = "", time: f32 = 0.0, sharp: bool = false, end: str = "", hidden: bool = false }
+
+@derive(std.Show, papers.Kept) pub struct Fighter {
+    pub figure: bloodbit.Node
+    /// Fighters of one side do not hit each other.
+    pub side: u32 = 0
+    pub life: f32 = 100.0
+    pub breath: f32 = 100.0
+    /// How much breath comes back in a second, after a short rest.
+    pub rests: f32 = 30.0
+    /// Whom it looks at and goes to when it strikes.
+    pub target: Option<u64> = Option.None
+    /// The move that runs, or nothing.
+    pub doing: str = ""
+    /// How far its clip is, in seconds.
+    pub time: f32 = 0.0
+    pub blades: Vec<Blade> = []
+    pub zones: Vec<Zone> = []
+    pub gone: bool = false
+    asked: str = ""
+    asked_for: f32 = 0.0
+    asked_way: geo.Vec3 = geo.Vec3.ZERO
+    held: Vec<str> = []
+    /// The part of a turn that the clip went, in its seconds.
+    went: f32 = 0.0
+    paced: f32 = 1.0
+    fresh: bool = true
+    swung: bool = false
+    met: Vec<u64> = []
+    spent: bool = false
+    stop: f32 = 0.0
+    tired: f32 = 0.0
+    dash: geo.Vec3 = geo.Vec3.ZERO
+    slide: geo.Vec3 = geo.Vec3.ZERO
+    hidden: f32 = 0.0
+    tale: Option<Tale> = Option.None
+    refused: str = ""
+}
+
+/// All fighters of a place. A field of the game: `me.fight.ask(mut app.scene, hero, "strike")` when the player presses, and `me.fight.turn(mut app, me.space)` at the end of `Game.turn`, when all figures stand where the picture shows them.
+@derive(papers.Kept) pub struct Fight {
+    pub moves: bloodbit.Book<Move> = bloodbit.Book<Move> {}
+    pub all: Vec<Fighter> = []
+    /// What happened in the last turn.
+    pub events: Vec<Event> = []
+    /// A press counts for so many seconds, until its move can begin.
+    pub early: f32 = 0.3
+    /// Draws the zones and the way of each blade.
+    pub draws: bool = false
+    drawn: Vec<(geo.Place, geo.Place)> = []
+}
+
+pub fn Fight.of(move moves: bloodbit.Book<Move>) -> Fight { Fight { moves: move moves } }
+
+/// Adds a figure with the zones that its limbs give, and says its number.
+pub fn Fight.add(mut me: Fight, scene: bloodbit.Scene, figure: bloodbit.Node, side: u32, life: f32 = 100.0) -> u64 {
+    me.all.push(Fighter { figure, side, life, zones: zones_of(scene, figure) })
+    me.all.len() - 1
+}
+
+/// A blade on a node, between two places that count as in `scene.trail`: `me.fight.arm(app.scene, hero, "sword", sword, .{ y: 0.3 }, .{ y: 1.1 })`.
+pub fn Fight.arm(mut me: Fight, scene: bloodbit.Scene, who: u64, name: str, node: bloodbit.Node, from_: geo.Vec3, to: geo.Vec3, radius: f32 = 0.03) {
+    me.all[who].blades.push(Blade { name: name.clone(), node, rod: measured(scene, node, from_, to, radius) })
+}
+
+/// One more zone, such as a shield or a weak place. The same name can have more than one.
+pub fn Fight.zone(mut me: Fight, scene: bloodbit.Scene, who: u64, name: str, node: bloodbit.Node, from_: geo.Vec3, to: geo.Vec3, radius: f32, worth: f32 = 1.0, shields: bool = false) {
+    me.all[who].zones.push(Zone { name: name.clone(), node, rod: measured(scene, node, from_, to, radius), worth, shields })
+}
+
+fn measured(scene: bloodbit.Scene, node: bloodbit.Node, from_: geo.Vec3, to: geo.Vec3, radius: f32) -> Rod {
+    let place = scene.world(node)
+    let stand = stand_of(scene, node)
+    Rod { from_: stand.seen(place.apply(from_)), to: stand.seen(place.apply(to)), radius }
+}
+
+fn stand_of(scene: bloodbit.Scene, node: bloodbit.Node) -> Stand { Stand { at: scene.world_position(node), turn: scene.world_turn(node) } }
+
+fn plain(name: str) -> str { name.lower().replace("_", "").replace(".", "").replace("-", "") }
+
+fn limb(scene: bloodbit.Scene, limbs: [(str, bloodbit.Node)], names: [str]) -> Option<bloodbit.Node> {
+    for name in names { for one in limbs { if one.0 == name { return .Some(one.1) } } }
+    .None
+}
+
+/// Head, body, arms and legs of a person, from the names of its limbs and from how far they are apart.
+pub fn zones_of(scene: bloodbit.Scene, figure: bloodbit.Node) -> Vec<Zone> {
+    let limbs: Vec<(str, bloodbit.Node)> = []
+    for node in scene.bones(figure) { limbs.push((plain(scene.name_of(node)), node)) }
+    let made: Vec<Zone> = []
+    let room = scene.room(figure)
+    let tall = room.size.y
+    let head = limb(scene, limbs, ["head"])
+    if head is .Some(node) {
+        let low = scene.world_position(node)
+        let top = std.f32.max(room.at.sub(low).y + tall, tall * 0.08)
+        let radius = std.f32.min(top * 0.5, tall * 0.2)
+        made.push(Zone { name: "head", node, worth: 1.6, rod: rod_to(scene, node, low.add(.{ y: radius }), low.add(.{ y: std.f32.max(top - radius, radius) }), radius) })
+    }
+    let (left, right) = (limb(scene, limbs, ["upperarml", "leftarm", "leftupperarm"]), limb(scene, limbs, ["upperarmr", "rightarm", "rightupperarm"]))
+    let wide = if left is .Some(a) && right is .Some(b) { scene.world_position(a).distance_to(scene.world_position(b)) } else { tall * 0.24 }
+    if limb(scene, limbs, ["hips", "pelvis"]) is .Some(hips) {
+        let radius = geo.clamp(wide * 0.5, tall * 0.07, tall * 0.17)
+        let low = scene.world_position(hips)
+        let node = limb(scene, limbs, ["chest", "spine2", "spine1", "spine"]) ?? hips
+        let up = if head is .Some(node) { scene.world_position(node).sub(low).y } else { tall * 0.3 }
+        made.push(Zone { name: "body", node, rod: rod_to(scene, node, low.add(.{ y: std.f32.min(radius, up * 0.5) }), low.add(.{ y: std.f32.max(up - radius, up * 0.5) }), radius) })
+    }
+    for (side, word) in [("l", "left"), ("r", "right")] {
+        let arm = [limb(scene, limbs, ["upperarm$side", "${word}arm", "${word}upperarm"]), limb(scene, limbs, ["lowerarm$side", "${word}forearm", "${word}lowerarm"]), limb(scene, limbs, ["hand$side", "${word}hand", "wrist$side"])]
+        let leg = [limb(scene, limbs, ["upperleg$side", "${word}upleg", "${word}upperleg"]), limb(scene, limbs, ["lowerleg$side", "${word}leg", "${word}lowerleg"]), limb(scene, limbs, ["foot$side", "${word}foot", "ankle$side"])]
+        for (name, row, thick, worth) in [("arm.$side", arm, tall * 0.04, 0.6f32), ("leg.$side", leg, tall * 0.055, 0.7)] {
+            for i in 0..2u64 {
+                if row[i] is .Some(node) && row[i + 1] is .Some(next) { made.push(Zone { name: name.clone(), node, worth, rod: rod_to(scene, node, scene.world_position(node), scene.world_position(next), thick) }) }
+            }
+        }
+    }
+    if made.is_empty() {
+        let radius = std.f32.max(room.size.x, room.size.z) * 0.4
+        let low = room.at.add(geo.vec3(room.size.x * 0.5, 0.0, room.size.z * 0.5))
+        made.push(Zone { name: "body", node: figure, rod: rod_to(scene, figure, low.add(.{ y: std.f32.min(radius, tall * 0.5) }), low.add(.{ y: std.f32.max(tall - radius, tall * 0.5) }), radius) })
+    }
+    made
+}
+
+fn rod_to(scene: bloodbit.Scene, node: bloodbit.Node, from_: geo.Place, to: geo.Place, radius: f32) -> Rod { let stand = stand_of(scene, node); Rod { from_: stand.seen(from_), to: stand.seen(to), radius } }
+
+/// Gives a fighter its life back, for example at another place. Nothing of its old moves stays.
+pub fn Fight.revive(mut me: Fight, mut scene: bloodbit.Scene, who: u64, life: f32) {
+    me.finish(mut scene, who)
+    let old = me.all[who].clone()
+    for blade in mut old.blades { blade.before = Stand {}; blade.now = Stand {} }
+    for zone in mut old.zones { zone.before = Stand {}; zone.now = Stand {} }
+    me.all[who] = Fighter { figure: old.figure, side: old.side, life, rests: old.rests, target: old.target, blades: old.blades.clone(), zones: old.zones.clone() }
+    scene.pace(old.figure, 1.0)
+}
+
+pub fn Fighter.alive(me: Fighter) -> bool { !me.gone && me.life > 0.0 }
+
+fn Fight.now(me: Fight, who: u64) -> Option<u64> { if me.all[who].doing == "" { .None } else { place_in(me.moves, me.all[who].doing) } }
+
+/// A move of the whole body runs, so the legs have no say: call `scene.stride` only when this is false.
+pub fn Fight.busy(me: Fight, who: u64) -> bool { if me.now(who) is .Some(at) { me.moves.all[at].part == "" } else { !me.all[who].alive() } }
+
+/// The time from which on another move may begin.
+fn Fight.free_at(me: Fight, at: u64, long: f32) -> f32 { let one = me.moves.all[at]; if one.free > 0.0 { one.free } else if one.end > 0.0 { one.end } else { long } }
+
+/// The player or an opponent wants this. It begins at once, or as soon as it can within `early` seconds. `way` is where a dodge goes, in the world.
+pub fn Fight.ask(mut me: Fight, mut scene: bloodbit.Scene, who: u64, word: str, way: geo.Vec3 = geo.Vec3.ZERO) {
+    if !me.all[who].alive() { return }
+    me.all[who].asked = word.clone()
+    me.all[who].asked_for = me.early
+    me.all[who].asked_way = way
+    if me.all[who].stop <= 0.0 { if me.answer_asked(mut scene, who) { me.all[who].fresh = true } }
+}
+
+/// A key that stays down, for moves with `holds`: `me.fight.hold(mut app.scene, hero, "block", app.input.does("block"))` in each turn.
+pub fn Fight.hold(mut me: Fight, mut scene: bloodbit.Scene, who: u64, word: str, yes: bool) {
+    let had = me.all[who].held.contains(word)
+    if yes && !had { me.all[who].held.push(word.clone()) }
+    if !yes && had { me.all[who].held.retain({ (one: str) -> bool => one != word }) }
+    if yes && !had && me.all[who].alive() && me.all[who].stop <= 0.0 { if me.answer_to(scene, who, word) is .Ok(at) { me.begin(mut scene, who, at); me.all[who].fresh = true } }
+}
+
+/// The move that answers to a word now. The text says why none does.
+fn Fight.answer_to(me: Fight, scene: bloodbit.Scene, who: u64, word: str) -> Result<u64, str> {
+    let one = me.all[who]
+    let now = me.now(who)
+    let first: Option<u64> = .None
+    let why = "no move answers to `$word`"
+    for i in 0..me.moves.names.len() {
+        let other = me.moves.all[i]
+        if me.moves.names[i] != word && other.by != word { continue }
+        if other.after.is_empty() { if first is .None { first = .Some(i) }; continue }
+        if now is .None || !other.after.contains(one.doing) { why = "`${me.moves.names[i]}` only follows ${std.text.join(other.after, ", ")}"; continue }
+        let old = now ?? continue
+        let from_ = if me.moves.all[old].link > 0.0 { me.moves.all[old].link } else { me.free_at(old, scene.clip_length(one.figure, me.moves.all[old].clip)) }
+        if one.time >= from_ { return me.pays(who, i) }
+        return .Err("`${me.moves.names[i]}` may follow `${one.doing}` from $from_ s on, and it is at ${one.time} s")
+    }
+    let at = first ?? return .Err(why)
+    let old = now ?? return me.pays(who, at)
+    let running = me.moves.all[old]
+    if running.holds || one.time >= me.free_at(old, scene.clip_length(one.figure, running.clip)) { return me.pays(who, at) }
+    if running.yields.contains(word) && (running.hits.y <= running.hits.x || one.time < running.hits.x) { return me.pays(who, at) }
+    .Err("`${one.doing}` is at ${one.time} s and free from ${me.free_at(old, scene.clip_length(one.figure, running.clip))} s on")
+}
+
+fn Fight.pays(me: Fight, who: u64, at: u64) -> Result<u64, str> { if me.moves.all[at].cost > 0.0 && me.all[who].breath < 1.0 { .Err("no breath for `${me.moves.names[at]}`") } else { .Ok(at) } }
+
+fn Fight.answer_asked(mut me: Fight, mut scene: bloodbit.Scene, who: u64) -> bool {
+    let word = me.all[who].asked.clone()
+    if word == "" { return false }
+    match me.answer_to(scene, who, word) {
+        .Ok(at) => { me.all[who].asked = ""; me.all[who].refused = ""; me.begin(mut scene, who, at); true }
+        .Err(why) => { me.all[who].refused = "$word: $why"; false }
+    }
+}
+
+fn Fight.begin(mut me: Fight, mut scene: bloodbit.Scene, who: u64, at: u64) {
+    let one = me.moves.all[at].clone()
+    me.end_tale(who, "broken off by `${me.moves.names[at]}`")
+    me.drop_part(mut scene, who, one.part)
+    let figure = me.all[who].figure
+    if one.clip != "" { scene.play(figure, one.clip, once: !one.holds, part: one.part, fade: one.fade, start: one.start, speed: one.speed) }
+    me.all[who].doing = me.moves.names[at].clone()
+    me.all[who].time = one.start
+    me.all[who].fresh = false
+    me.all[who].swung = false
+    me.all[who].spent = false
+    me.all[who].met = []
+    me.all[who].breath = std.f32.max(me.all[who].breath - one.cost, 0.0)
+    if one.cost > 0.0 { me.all[who].tired = 0.6 }
+    let ahead = scene.world_turn(figure).apply(geo.Vec3.FORWARD).with_y(0.0).normalized()
+    let wish = me.all[who].asked_way.with_y(0.0)
+    me.all[who].dash = if one.toward == .Wish { if wish.length() > 0.01 { wish.normalized() } else { ahead.neg() } } else { ahead }
+    if one.hits.y > one.hits.x { me.all[who].tale = .Some(Tale { move_: me.moves.names[at].clone() }) }
+}
+
+/// The clip of a limb goes when a move without it begins.
+fn Fight.drop_part(mut me: Fight, mut scene: bloodbit.Scene, who: u64, part: str) {
+    let at = me.now(who) ?? return
+    let old = me.moves.all[at].clone()
+    if old.part != "" && old.part != part && old.clip != "" { scene.play(me.all[who].figure, old.clip, part: old.part, weight: 0.0, fade: 0.15) }
+}
+
+/// The rules want an answer to a blow: the move with this word and the highest `least` that the shock reaches.
+fn Fight.react(mut me: Fight, mut scene: bloodbit.Scene, who: u64, word: str, shock: f32 = 0.0) {
+    let best: Option<u64> = .None
+    for i in 0..me.moves.names.len() {
+        let one = me.moves.all[i]
+        if me.moves.names[i] != word && one.by != word || one.least > shock { continue }
+        if best is .Some(old) { if me.moves.all[old].least >= one.least { continue } }
+        best = .Some(i)
+    }
+    if best is .Some(at) { me.begin(mut scene, who, at) } else if me.all[who].doing != "" { me.finish(mut scene, who) }
+}
+
+fn Fight.finish(mut me: Fight, mut scene: bloodbit.Scene, who: u64) {
+    let at = me.now(who) ?? { me.all[who].doing = ""; return }
+    if me.moves.all[at].part != "" { me.drop_part(mut scene, who, "") } else if me.moves.all[at].clip != "" { scene.rest(me.all[who].figure, 0.15) }
+    me.end_tale(who, "")
+    me.all[who].doing = ""
+    me.all[who].time = 0.0
+}
+
+fn Fight.end_tale(mut me: Fight, who: u64, why: str) {
+    let tale = me.all[who].tale.clone() ?? return
+    if tale.end != "" { return }
+    let at = me.now(who) ?? return
+    if me.all[who].doing != tale.move_ || me.all[who].time > me.moves.all[at].hits.y { return }
+    tale.end = why.clone()
+    me.all[who].tale = .Some(tale)
+}
+
+/// How fast the figure shall go in this turn, in metres a second: what the player wants, as far as the move leaves it, the way of the move itself, and what a blow threw it back. Give it to the walker. `seconds` is the length of this turn.
+pub fn Fight.way(me: Fight, who: u64, wish: geo.Vec3, seconds: f32) -> geo.Vec3 {
+    let one = me.all[who]
+    if one.stop > 0.0 { return geo.Vec3.ZERO }
+    if !one.alive() { return one.slide }
+    let at = me.now(who) ?? return wish.add(one.slide)
+    let now = me.moves.all[at]
+    let own = wish.scale(if now.part != "" && now.walks == 0.0 { 1.0 } else { now.walks }).add(one.slide)
+    let over = if now.over.y > now.over.x { now.over } else { geo.vec2(now.start, now.hits.y) }
+    if now.goes <= 0.0 || one.fresh || seconds <= 0.0 { return own }
+    let (begin, end) = open_part(over, one.time, one.time + seconds * now.speed) ?? return own
+    let fast = now.goes * now.speed / (over.y - over.x) * (end - begin)
+    if now.toward == .Ahead && one.target is .Some(foe) {
+        let far = me.gap(who, foe) - now.near
+        let left = std.f32.max((over.y - one.time) / now.speed, seconds)
+        return own.add(one.dash.scale(geo.clamp(far / left, 0.0, fast)))
+    }
+    own.add(one.dash.scale(fast))
+}
+
+/// From the middle of one to the middle of another, over the ground.
+pub fn Fight.gap(me: Fight, who: u64, other: u64) -> f32 { let (a, b) = (me.stands(who), me.stands(other)); geo.vec3((a.x - b.x).to_f32(), 0.0, (a.z - b.z).to_f32()).length() }
+
+fn Fight.stands(me: Fight, who: u64) -> geo.Place { for zone in me.all[who].zones { if zone.name == "body" { return zone.now.at } }; if me.all[who].zones.is_empty() { geo.Place.ZERO } else { me.all[who].zones[0].now.at } }
+
+/// The angle that the figure shall have after this turn: to its target, else where it goes. While its blade is sharp it keeps its way.
+pub fn Fight.yaw(me: Fight, scene: bloodbit.Scene, who: u64, wish: geo.Vec3, seconds: f32) -> f32 {
+    let one = me.all[who]
+    let ahead = scene.world_turn(one.figure).apply(geo.Vec3.FORWARD)
+    let yaw = std.f32.atan2(-ahead.x, -ahead.z)
+    if !one.alive() || one.stop > 0.0 { return yaw }
+    let quick: f32 = 12.0
+    if me.now(who) is .Some(at) {
+        let now = me.moves.all[at]
+        if REACTIONS.to_vec().contains(one.doing) || REACTIONS.to_vec().contains(now.by) { return yaw }
+        if now.hits.y > now.hits.x { quick = if one.time < now.hits.x { 8.0 } else { 0.0 } }
+    }
+    let way = if one.target is .Some(foe) { scene.world_position(me.all[foe].figure).sub(scene.world_position(one.figure)) } else { wish }
+    if way.flat().length() < 0.05 { return yaw }
+    let gap = geo.angle_between(yaw, std.f32.atan2(-way.x, -way.z))
+    yaw + gap * (1.0 - std.f32.exp(-quick * seconds * 1.4))
+}
+
+/// One turn of the fight, after all figures were placed and posed. It fills `events`. `asked` names the layers of the space that stop a blow, such as walls.
+pub fn Fight.turn(mut me: Fight, mut app: bloodbit.App, space: bump.Space, asked: bump.Asked = bump.Asked {}) {
+    me.events.clear()
+    me.drawn.clear()
+    let seconds = app.seconds
+    if seconds <= 0.0 { return }
+    me.measure(app.scene, seconds)
+    for who in 0..me.all.len() { me.strike(mut app.scene, who, space, asked, seconds) }
+    for who in 0..me.all.len() { me.go_on(mut app.scene, who, seconds) }
+    if me.draws { me.draw(mut app.scene) }
+}
+
+/// Where all limbs and blades are now, and how far the clips went.
+fn Fight.measure(mut me: Fight, scene: bloodbit.Scene, seconds: f32) {
+    for who in 0..me.all.len() {
+        if me.all[who].gone { continue }
+        if !scene.alive(me.all[who].figure) { me.all[who].gone = true; continue }
+        for i in 0..me.all[who].zones.len() { let now = stand_of(scene, me.all[who].zones[i].node); let old = me.all[who].zones[i].now; me.all[who].zones[i].before = if old.at == geo.Place.ZERO { now } else { old }; me.all[who].zones[i].now = now }
+        for i in 0..me.all[who].blades.len() { let now = stand_of(scene, me.all[who].blades[i].node); let old = me.all[who].blades[i].now; me.all[who].blades[i].before = if old.at == geo.Place.ZERO { now } else { old }; me.all[who].blades[i].now = now }
+        let speed = if me.now(who) is .Some(at) { me.moves.all[at].speed } else { 1.0 }
+        me.all[who].went = if me.all[who].fresh || me.all[who].doing == "" { 0.0 } else { seconds * speed * me.all[who].paced }
+        me.all[who].time += me.all[who].went
+        me.all[who].fresh = false
+    }
+}
+
+@derive(Copy) struct Met { foe: u64, zone: u64, pass: Pass, blade: u64 }
+
+/// Farther than this from middle to middle no blade is measured, in metres.
+const FAR: f32 = 6.0
+
+fn Fight.strike(mut me: Fight, mut scene: bloodbit.Scene, who: u64, space: bump.Space, asked: bump.Asked, seconds: f32) {
+    let at = me.now(who) ?? return
+    let one = me.moves.all[at].clone()
+    let time = me.all[who].time
+    let (begin, end) = open_part(one.hits, time - me.all[who].went, time) ?? return
+    if me.all[who].went <= 0.0 || !me.all[who].alive() { return }
+    if !me.all[who].swung { me.all[who].swung = true; me.events.push(Event { deed: .Swing, by: who, to: who, move_: me.all[who].doing.clone(), at: me.stands(who) }) }
+    if me.all[who].spent { return }
+    let tale = me.all[who].tale.clone() ?? Tale { move_: me.all[who].doing.clone() }
+    tale.sharp = true
+    let all: Vec<Met> = []
+    for foe in 0..me.all.len() {
+        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() || me.all[who].met.contains(foe) || me.gap(who, foe) > FAR { continue }
+        let best: Option<Met> = .None
+        for b in 0..me.all[who].blades.len() {
+            let blade = me.all[who].blades[b]
+            if one.blade != "" && blade.name != one.blade { continue }
+            for z in 0..me.all[foe].zones.len() {
+                let zone = me.all[foe].zones[z]
+                let found = pass(blade.rod, (blade.before, blade.now), zone.rod, (zone.before, zone.now), begin, end)
+                if me.all[who].met.is_empty() && found.gap < tale.near { tale.near = found.gap; tale.to = foe; tale.zone = zone.name.clone(); tale.time = time - me.all[who].went * (1.0 - found.share) }
+                if found.gap > 0.0 { continue }
+                if best is .Some(old) { if old.pass.share < found.share || old.pass.share == found.share && !zone.shields { continue } }
+                best = .Some(Met { foe, zone: z, pass: found, blade: b })
+            }
+        }
+        if best is .Some(met) { all.push(met) }
+    }
+    all.sort_by({ (a: Met, b: Met) -> std.Ordering => if a.pass.share < b.pass.share { .Less } else if a.pass.share > b.pass.share { .Greater } else { a.foe.cmp(b.foe) } })
+    if me.draws { me.draw_way(who, one.blade, begin, end) }
+    for met in all {
+        if me.all[who].spent { break }
+        let from_ = me.stands(who)
+        let way = met.pass.at.sub(from_)
+        if space.ray(from_, way, asked) is .Some(wall) { if wall.distance < way.length() - 0.05 { tale.hidden = true; continue } }
+        tale.end = me.judge(mut scene, who, met, one, seconds)
+    }
+    me.all[who].tale = .Some(tale)
+}
+
+/// What a touch becomes. It gives the words of what happened.
+fn Fight.judge(mut me: Fight, mut scene: bloodbit.Scene, who: u64, met: Met, one: Move, seconds: f32) -> str {
+    let foe = met.foe
+    let (name, worth, shields) = (me.all[foe].zones[met.zone].name.clone(), me.all[foe].zones[met.zone].worth, me.all[foe].zones[met.zone].shields)
+    let way = met.pass.way.over(std.f32.max(seconds, 0.001))
+    let hard = geo.clamp(way.length() / 16.0, 0.2, 1.0)
+    let event = Event { deed: .Cut, by: who, to: foe, move_: me.all[who].doing.clone(), zone: name.clone(), at: met.pass.at, way, hard }
+    let there = me.stands(who).sub(me.stands(foe)).with_y(0.0).normalized()
+    let front = scene.world_turn(me.all[foe].figure).apply(geo.Vec3.FORWARD).with_y(0.0).normalized().dot(there)
+    let time = me.all[foe].time - me.all[foe].went * (1.0 - met.pass.share)
+    let its = if me.now(foe) is .Some(at) { me.moves.all[at].clone() } else { Move {} }
+    me.all[who].met.push(foe)
+    if within(its.safe, time) { event.deed = .Slip; me.events.push(event); return "it met `$name`, but `${me.all[foe].doing}` is safe from ${its.safe.x} to ${its.safe.y} s and was at $time s" }
+    if within(its.parries, time) && front > 0.0 {
+        event.deed = .Parry
+        me.events.push(event)
+        me.all[who].spent = true
+        me.stop(who, 0.1)
+        me.stop(foe, 0.05)
+        me.react(mut scene, who, PARRIED)
+        return "`${me.all[foe].doing}` turned it away"
+    }
+    let back = there.neg().scale(one.push)
+    if shields && front > -0.2 || its.guards > 0.0 && front >= std.f32.cos(geo.radians(its.guards * 0.5)) {
+        event.deed = .Block
+        me.all[who].spent = true
+        me.stop(who, one.stop)
+        me.all[foe].breath -= one.shock
+        me.all[foe].tired = 0.6
+        me.all[foe].slide = back.scale(0.6)
+        if me.all[foe].breath <= 0.0 { me.all[foe].breath = 0.0; event.deed = .Break }
+        let broken = event.deed == .Break
+        me.events.push(event)
+        me.react(mut scene, foe, if broken { BROKEN } else { GUARDED }, one.shock)
+        return if broken { "it broke the guard" } else { "the guard stopped it" }
+    }
+    event.harm = one.harm * worth * its.open
+    me.all[foe].life = std.f32.max(me.all[foe].life - event.harm, 0.0)
+    me.all[foe].slide = back
+    me.stop(who, one.stop)
+    me.stop(foe, one.stop)
+    me.events.push(event)
+    if me.all[foe].life <= 0.0 { me.events.push(Event { deed: .Fall, by: who, to: foe, at: me.stands(foe) }); me.react(mut scene, foe, DEAD, one.shock) } else if one.shock > its.tough { me.react(mut scene, foe, HURT, one.shock) }
+    "it hit `$name`"
+}
+
+fn Fight.stop(mut me: Fight, who: u64, seconds: f32) { me.all[who].stop = std.f32.max(me.all[who].stop, seconds) }
+
+/// The rest of the turn of one fighter: moves end, keys that wait get their turn, breath comes back.
+fn Fight.go_on(mut me: Fight, mut scene: bloodbit.Scene, who: u64, seconds: f32) {
+    if me.all[who].gone { return }
+    me.all[who].stop = std.f32.max(me.all[who].stop - seconds, 0.0)
+    if me.all[who].stop < 0.001 { me.all[who].stop = 0.0 }
+    me.all[who].paced = if me.all[who].stop > 0.0 { 0.0 } else { 1.0 }
+    scene.pace(me.all[who].figure, me.all[who].paced)
+    if me.all[who].stop > 0.0 { return }
+    me.all[who].slide = me.all[who].slide.scale(std.f32.exp(-seconds * 7.0))
+    if me.all[who].slide.length() < 0.05 { me.all[who].slide = geo.Vec3.ZERO }
+    if !me.all[who].alive() { return }
+    me.all[who].tired -= seconds
+    if me.all[who].tired <= 0.0 { me.all[who].breath = std.f32.min(me.all[who].breath + me.all[who].rests * seconds, 100.0) }
+    if me.now(who) is .Some(at) {
+        let one = me.moves.all[at]
+        let over = if one.holds { !me.all[who].held.contains(me.moves.names[at]) && !me.all[who].held.contains(one.by) } else { me.all[who].time >= (if one.end > 0.0 { one.end } else { scene.clip_length(me.all[who].figure, one.clip) }) - 0.0001 }
+        if over { me.finish(mut scene, who) }
+    }
+    me.all[who].asked_for -= seconds
+    if me.all[who].asked_for < 0.0 { me.all[who].asked = "" }
+    let _ = me.answer_asked(mut scene, who)
+    if me.all[who].doing == "" { for word in me.all[who].held.clone() { if me.all[who].doing == "" { if me.answer_to(scene, who, word) is .Ok(at) { me.begin(mut scene, who, at) } } } }
+}
+
+impl std.Show for Fight { fn show(me: Fight, mut s: str) { s.push("${me.all.len()} fighters"); for i in 0..me.all.len() { s.push("; $i: life ${me.all[i].life}, breath ${me.all[i].breath}, ${if me.all[i].doing == "" { "free" } else { me.all[i].doing }} ${me.all[i].time}") } } }

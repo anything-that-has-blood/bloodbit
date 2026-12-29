@@ -1,0 +1,255 @@
+/// Two fighters whose arm turns with the time of the move, so that each number is known.
+namespace feats
+
+const MOVES: str = """
+[moves.slice]
+by = "strike"
+end = 1.0
+hits = [0.3, 0.5]
+link = 0.6
+free = 0.8
+harm = 10.0
+shock = 20.0
+yields = ["dodge"]
+
+[moves.back]
+by = "strike"
+after = ["slice"]
+end = 1.0
+hits = [0.3, 0.5]
+link = 0.6
+free = 0.8
+harm = 12.0
+shock = 20.0
+
+[moves.chop]
+by = "strike"
+after = ["back"]
+end = 1.0
+hits = [0.3, 0.5]
+harm = 30.0
+shock = 60.0
+goes = 2.0
+over = [0.0, 0.3]
+near = 1.0
+
+[moves.dodge]
+end = 0.5
+safe = [0.0, 0.4]
+goes = 2.5
+over = [0.0, 0.4]
+toward = "Wish"
+
+[moves.block]
+holds = true
+guards = 120.0
+walks = 0.5
+
+[moves.parry]
+end = 0.6
+parries = [0.0, 0.5]
+
+[moves.hurt]
+end = 0.4
+
+[moves.stagger]
+by = "hurt"
+least = 50.0
+end = 0.9
+
+[moves.broken]
+end = 1.2
+open = 2.0
+
+[moves.parried]
+end = 1.0
+open = 1.5
+"""
+
+@derive(bloodbit.Content) struct Sheet { moves: bloodbit.Book<Move> }
+
+fn sheet(text: str) -> bloodbit.Book<Move> {
+    let paper = papers.read_paper("moves.toml", std.bytes.of_str(text))
+    let made = bloodbit.Content.read<Sheet>(mut paper, 0)
+    assert std.text.join(paper.faults, "; ") == ""
+    made.moves
+}
+
+struct Ring { fight: Fight, space: bump.Space = bump.Space {}, arms: Vec<bloodbit.Node> = [], told: Vec<Event> = [] }
+
+impl bloodbit.Game for Ring {
+    fn start(mut app: bloodbit.App) -> Ring {
+        app.scene.camera(at: .{ y: 2.0, z: 6.0 }, to: .{})
+        let me = Ring { fight: Fight.of(sheet(MOVES)) }
+        for (side, z, turn) in [(0u32, 0.0f64, 0.0f32), (1, -1.5, geo.PI)] {
+            let figure = app.scene.group(at: .{ z }, turn: .{ y: turn })
+            app.scene.box(0.5, 1.8, 0.4, at: .{ y: 0.9 }, parent: figure)
+            let arm = app.scene.group(at: .{ y: 1.2 }, parent: figure)
+            me.arms.push(arm)
+            let who = me.fight.add(app.scene, figure, side)
+            me.fight.arm(app.scene, who, "sword", arm, .{ z: -0.3 }, .{ z: -1.4 })
+        }
+        me.fight.all[0].target = .Some(1)
+        me.fight.all[1].target = .Some(0)
+        me
+    }
+
+    fn turn(mut me: Ring, mut app: bloodbit.App) {
+        for who in 0..2u64 {
+            let one = me.fight.all[who]
+            let time = one.time + (if one.fresh { 0.0 } else { app.seconds * one.paced })
+            app.scene.set_turn(me.arms[who], geo.Quat.from_euler(geo.vec3(0.0, if one.doing == "" { -1.6 } else { geo.mix(-1.6, 1.6, geo.clamp((time - 0.3) / 0.2, 0.0, 1.0)) }, 0.0)))
+            app.scene.move_to(one.figure, app.scene.world_position(one.figure).add(me.fight.way(who, geo.Vec3.ZERO, app.seconds).scale(app.seconds)))
+        }
+        me.fight.turn(mut app, me.space)
+        for event in me.fight.events { me.told.push(event.clone()) }
+    }
+}
+
+fn Ring.ask(mut me: Ring, mut app: bloodbit.App, who: u64, word: str) { me.fight.ask(mut app.scene, who, word) }
+fn Ring.count(me: Ring, deed: Deed) -> u64 { let sum: u64 = 0; for event in me.told { if event.deed == deed { sum += 1 } }; sum }
+fn ring() -> bloodbit.Trial<Ring> needs { std.sys.Host, std.tasks.Tasks } { bloodbit.trial<Ring>() }
+
+test "a blow hits one time, at 30, 60 and 144 turns a second, and hurts by the zone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for speed in [2.0f32, 1.0, 60.0 / 144.0] {
+            let trial = ring()
+            trial.app.speed = speed
+            trial.game.ask(mut trial.app, 0, "strike")
+            for _ in 0..(72.0 / speed).to_u32() { trial.turn([]) }
+            assert trial.game.count(.Swing) == 1 && trial.game.count(.Cut) == 1
+            assert trial.game.fight.all[1].life == 90.0 && trial.game.fight.all[0].life == 100.0
+            assert trial.game.fight.why(0).contains("it hit `body`")
+            assert trial.game.fight.all[1].doing == ""
+        }
+    }
+}
+
+test "three early presses give three blows in a row, and the last one goes to the enemy" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.game.fight.all[1].life = 1000.0
+        let seen: Vec<str> = []
+        for turn in 0u32..180 {
+            if [0u32, 25, 62].to_vec().contains(turn) { trial.game.ask(mut trial.app, 0, "strike") }
+            trial.turn([])
+            let doing = trial.game.fight.all[0].doing.clone()
+            if doing != "" && !seen.contains(doing) { seen.push(doing) }
+        }
+        assert seen == ["slice", "back", "chop"]
+        assert trial.game.fight.all[1].life == 1000.0 - 10.0 - 12.0 - 30.0
+        assert trial.game.count(.Cut) == 3
+    }
+}
+
+test "a press that is far too early is forgotten, and the fight says why it waited" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(0.1)
+        trial.game.ask(mut trial.app, 0, "strike")
+        assert trial.game.fight.why(0).contains("`back` may follow `slice` from 0.6 s on")
+        trial.wait(1.2)
+        assert trial.game.fight.all[0].doing == "" && trial.game.count(.Swing) == 1
+    }
+}
+
+test "a dodge is safe in its window only, and breaks off a blow that is not sharp yet" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (wait, deed) in [(0.2f64, Deed.Slip), (0.0, .Cut)] {
+            let trial = ring()
+            trial.game.fight.moves.all[3].goes = 0.0
+            if wait == 0.0 { trial.game.fight.ask(mut trial.app.scene, 1, "dodge"); trial.wait(0.2) }
+            trial.game.ask(mut trial.app, 0, "strike")
+            trial.wait(wait)
+            if wait > 0.0 { trial.game.ask(mut trial.app, 1, "dodge") }
+            trial.wait(1.0)
+            assert trial.game.count(deed) == 1
+        }
+        let trial = ring()
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(0.1)
+        trial.game.ask(mut trial.app, 0, "dodge")
+        assert trial.game.fight.all[0].doing == "dodge"
+        assert trial.game.fight.why(0).contains("broken off by `dodge`")
+    }
+}
+
+test "a dodge goes where the player wants, as far as its text says, at each number of turns" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for speed in [2.0f32, 1.0, 0.5] {
+            let trial = ring()
+            trial.app.speed = speed
+            trial.game.fight.ask(mut trial.app.scene, 0, "dodge", geo.vec3(3.0, 0.0, 0.0))
+            for _ in 0..(60.0 / speed).to_u32() { trial.turn([]) }
+            let at = trial.app.scene.world_position(trial.game.fight.all[0].figure)
+            assert std.f64.abs(at.x - 2.5) < 0.01 && std.f64.abs(at.z) < 0.001
+        }
+    }
+}
+
+test "a guard stops blows until the breath is gone, and a parry opens who struck" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.game.fight.hold(mut trial.app.scene, 1, "block", true)
+        trial.game.fight.all[1].breath = 30.0
+        trial.game.fight.all[1].rests = 0.0
+        for _ in 0..2 { trial.game.ask(mut trial.app, 0, "strike"); trial.wait(1.4) }
+        assert trial.game.count(.Block) == 1 && trial.game.count(.Break) == 1
+        assert trial.game.fight.all[1].life == 100.0
+        let other = ring()
+        other.game.ask(mut other.app, 0, "strike")
+        other.wait(0.15)
+        other.game.ask(mut other.app, 1, "parry")
+        other.wait(0.5)
+        assert other.game.count(.Parry) == 1 && other.game.fight.all[1].life == 100.0
+        assert other.game.fight.all[0].doing == "parried"
+    }
+}
+
+test "a guard does not help from behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.app.scene.set_turn(trial.game.fight.all[1].figure, geo.Quat.IDENTITY)
+        trial.game.fight.hold(mut trial.app.scene, 1, "block", true)
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(1.0)
+        assert trial.game.count(.Cut) == 1
+    }
+}
+
+test "a wall between them stops the blow, and a miss says how far it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.game.space.add(.Box { size: geo.vec3(4.0, 4.0, 0.05) }, geo.place(0.0, 1.0, -0.75))
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(1.0)
+        assert trial.game.count(.Cut) == 0 && trial.game.fight.why(0).contains("a wall is between them")
+        let far = ring()
+        far.app.scene.move_to(far.game.fight.all[1].figure, geo.place(0.0, 0.0, -2.6))
+        far.game.ask(mut far.app, 0, "strike")
+        far.wait(1.0)
+        assert far.game.count(.Cut) == 0 && far.game.count(.Swing) == 1
+        assert far.game.fight.why(0).contains("the blade came no nearer than 0.")
+    }
+}
+
+test "a hard shock takes the answer with the highest least, and who has no life falls once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = ring()
+        trial.game.fight.moves.all[0].shock = 60.0
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(0.6)
+        assert trial.game.fight.all[1].doing == "stagger"
+        trial.game.fight.all[1].life = 5.0
+        trial.wait(1.0)
+        trial.game.ask(mut trial.app, 0, "strike")
+        trial.wait(1.0)
+        assert trial.game.count(.Fall) == 1 && !trial.game.fight.all[1].alive()
+    }
+}
+
+test "wrong moves are named" {
+    let faults = std.text.join(moves_faults(sheet("[moves.a]\nafter = [\"b\"]\nyields = [\"c\"]\nhits = [0.2, 0.4]\nfree = 0.3\n")), "; ")
+    for part in ["comes after `b`", "yields to `c`", "free at 0.3 s, before", "no `harm`"] { assert faults.contains(part) }
+}
