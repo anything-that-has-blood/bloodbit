@@ -1,0 +1,212 @@
+namespace army
+
+const SIDE: i32 = 120
+const WALL: i32 = 60
+
+/// A flat land of 120 x 120 metres with a wall across it, and a gate from 56 to 64.
+fn walled(x: i32, z: i32) -> bool { z >= WALL - 1 && z <= WALL && (x < 56 || x >= 64) }
+
+fn field_of(wall: |i32, i32| -> bool, kinds: Vec<Kind>) -> Army {
+    let costs: Vec<u8> = []
+    for z in 0..SIDE { for x in 0..SIDE { costs.push(if wall(x, z) { 0 } else { 1 }) } }
+    let half = SIDE.to_f32() * 0.5
+    let ground = Ground.new(SIDE / 2, SIDE / 2, 2.0, { _, _ => 0.0 }, { x, z => if wall(geo.floor_whole(x + half), geo.floor_whole(z + half)) { 5.0 } else { 0.0 } }, geo.place(half.to_f64(), 0.0, half.to_f64()))
+    Army.new(ways.Map.flat(costs, SIDE), move ground, kinds.clone())
+}
+
+fn swords() -> Vec<Kind> { [Kind { name: "sword", sight: 44.0 }] }
+fn all_of(army: Army, band: u64) -> Vec<ecs.Entity> { army.field.bands[band].members.clone() }
+fn place_of(army: Army, id: ecs.Entity) -> geo.Place { if Unit.get(army.units, id) is .Some(unit) { unit.at } else { geo.Place.INF } }
+fn go(who: Vec<ecs.Entity>, deed: Deed, x: f64, z: f64) -> Command { Command { who: who.clone(), order: Order { deed, to: geo.place(x, 0.0, z) } } }
+/// How many of a band are at a z below this one.
+fn beyond(army: Army, who: Vec<ecs.Entity>, z: f64) -> u64 { [id for id in who if place_of(army, id).z < z].len() }
+
+/// The share of a band that is near its place in the formation.
+fn in_shape(army: Army, band: u64) -> f32 {
+    let here = army.field.bands[band]
+    let near = 0.0f32
+    let next: u64 = 0
+    for row in rows(here.trail, here.shape, here.front, here.members.len(), army.field.gap) {
+        for k in 0..row.count {
+            if here.trail.at(row.along, row.first + k.to_f32() * army.field.gap).sub(place_of(army, here.members[next])).flat().length() < 1.0 { near += 1.0 }
+            next += 1
+        }
+    }
+    near / here.members.len().to_f32()
+}
+
+test "a formation of 200 goes through a gate, comes together again, and the other side sees it only then" {
+    let army = field_of(walled, swords())
+    let blue = army.muster(0, 0, 200, geo.place(60.0, 0.0, 100.0), geo.vec2(0.0, -1.0))
+    let red = army.muster(1, 0, 200, geo.place(60.0, 0.0, 14.0), geo.vec2(0.0, 1.0))
+    let who = all_of(army, blue)
+    assert who.len() == 200 && all_of(army, red).len() == 200 && in_shape(army, blue) > 0.95
+    assert army.ask(go(who, .Move, 60.0, 44.0)) == ""
+    army.give(go(who, .Move, 60.0, 44.0))
+    let first_seen: Option<(u64, f64, u64)> = .None
+    let steps: u64 = 0
+    while army.field.bands[blue].row.len() > 0 && steps < 2400 {
+        army.step(0.05)
+        steps += 1
+        if first_seen is .None && who.any({ id => army.sees(1, place_of(army, id)) }) {
+            let foremost = std.f64.INFINITY
+            for id in who { foremost = std.f64.min(foremost, place_of(army, id).z) }
+            first_seen = .Some((steps, foremost, beyond(army, who, 59.0)))
+        }
+    }
+    let .Some((seen_at, foremost, through)) = first_seen else { assert false; return }
+    dbg("steps $steps seen $seen_at foremost $foremost through $through beyond ${beyond(army, who, 59.0)} shape ${in_shape(army, blue)} late ${army.field.bands[blue].late}")
+    assert foremost > 55.0 && foremost < 63.0 && through < 10
+    for _ in 0..160 { army.step(0.05) }
+    for id in who { if Unit.get(army.units, id) is .Some(unit) { if unit.at.z > 59.0 { dbg("$unit") } } }
+    assert steps < 1200 && beyond(army, who, 59.0) == 200 && in_shape(army, blue) > 0.95
+}
+
+test "the sight of a side is the same as a new calculation, and walls hide" {
+    let army = field_of(walled, swords())
+    let blue = army.muster(0, 0, 40, geo.place(30.0, 0.0, 80.0), geo.vec2(0.0, -1.0))
+    assert army.sees(0, geo.place(30.0, 0.0, 70.0)) && !army.sees(0, geo.place(30.0, 0.0, 50.0)) && !army.knows(0, geo.place(30.0, 0.0, 50.0))
+    army.give(go(all_of(army, blue), .Move, 60.0, 40.0))
+    for step in 0..600u64 {
+        army.step(0.05)
+        if step % 50 != 0 { continue }
+        let fresh = Sight.new(army.field.ground)
+        for part in army.units.parts { for i in 0..part.ids.len() { fresh.look(mut army.field.ground, part.square[i], army.field.ground.range(44.0), true) } }
+        assert fresh.counts == army.field.sights[0].counts
+    }
+    assert army.sees(0, geo.place(60.0, 0.0, 30.0)) && army.knows(0, geo.place(30.0, 0.0, 70.0)) && !army.sees(0, geo.place(4.0, 0.0, 116.0))
+}
+
+fn archers() -> Vec<Kind> { [Kind { name: "sword", sight: 44.0 }, Kind { name: "bow", sight: 44.0, reach: 20.0, notices: 22.0, harm: 6.0 }] }
+fn open_land(x: i32, z: i32) -> bool { false }
+fn middle_of(army: Army, band: u64) -> geo.Vec2 {
+    let sum = geo.Vec2.ZERO
+    for id in all_of(army, band) { sum = sum.add(place_of(army, id).vec3().flat()) }
+    sum.scale(1.0 / all_of(army, band).len().to_f32())
+}
+fn run(mut army: Army, steps: u64) { for _ in 0..steps { army.step(0.05) } }
+
+test "two bands that meet in the gate let each other pass" {
+    let army = field_of(walled, swords())
+    let one = army.muster(0, 0, 40, geo.place(60.0, 0.0, 80.0), geo.vec2(0.0, -1.0), .Column)
+    let two = army.muster(0, 0, 40, geo.place(60.0, 0.0, 40.0), geo.vec2(0.0, 1.0), .Column)
+    army.give(go(all_of(army, one), .Move, 60.0, 36.0))
+    army.give(go(all_of(army, two), .Move, 60.0, 84.0))
+    run(mut army, 1200)
+    assert beyond(army, all_of(army, one), 59.0) == 40 && beyond(army, all_of(army, two), 60.0) == 0
+    assert in_shape(army, one) > 0.9 && in_shape(army, two) > 0.9
+}
+
+test "orders one after the other, a patrol that turns round, and a guard that comes back" {
+    let army = field_of(open_land, swords())
+    let band = army.muster(0, 0, 12, geo.place(30.0, 0.0, 30.0), geo.vec2(1.0, 0.0))
+    let who = all_of(army, band)
+    army.give(go(who, .Move, 50.0, 30.0))
+    army.give(Command { later: true, ..go(who, .Move, 50.0, 60.0) })
+    assert army.field.bands[band].row.len() == 2
+    run(mut army, 240)
+    assert army.field.bands[band].row.len() == 1
+    run(mut army, 300)
+    assert army.field.bands[band].row.is_empty() && middle_of(army, band).distance_to(geo.vec2(50.0, 60.0)) < 1.5
+    army.give(go(who, .Patrol, 80.0, 60.0))
+    let (far, near, turned) = (false, false, 0u64)
+    for _ in 0..1600 {
+        army.step(0.05)
+        let x = middle_of(army, band).x
+        if x > 77.0 && !far { far = true; near = false; turned += 1 }
+        if x < 53.0 && far { near = true; far = false; turned += 1 }
+    }
+    assert turned >= 3
+    army.give(Command { who, order: Order { deed: .Stop } })
+    let stands = middle_of(army, band)
+    let foe = army.muster(1, 0, 2, geo.place(stands.x.to_f64(), 0.0, stands.y.to_f64() + 10.0), geo.vec2(0.0, -1.0))
+    run(mut army, 400)
+    assert all_of(army, foe).is_empty() && all_of(army, band).len() >= 10 && middle_of(army, band).distance_to(stands) < 1.5
+}
+
+test "an attack fights on the way, a move does not, and a wall stops arrows" {
+    let army = field_of(walled, archers())
+    let bows = army.muster(0, 1, 20, geo.place(20.0, 0.0, 66.0), geo.vec2(0.0, -1.0))
+    let behind = army.muster(1, 0, 10, geo.place(20.0, 0.0, 53.0), geo.vec2(0.0, 1.0))
+    run(mut army, 100)
+    assert all_of(army, behind).len() == 10 && army.units.count() == 30
+    let field = field_of(open_land, archers())
+    let walkers = field.muster(0, 0, 30, geo.place(20.0, 0.0, 60.0), geo.vec2(1.0, 0.0))
+    let posts = field.muster(1, 0, 4, geo.place(50.0, 0.0, 66.0), geo.vec2(-1.0, 0.0))
+    let who = all_of(field, walkers)
+    field.give(go(who, .Attack, 90.0, 60.0))
+    run(mut field, 900)
+    assert all_of(field, posts).is_empty() && middle_of(field, walkers).x > 88.0
+    let _ = bows
+}
+
+test "who follows stays behind, a wedge gets wider to the back, and a new formation keeps the orders" {
+    let army = field_of(open_land, swords())
+    let first = army.muster(0, 0, 16, geo.place(30.0, 0.0, 60.0), geo.vec2(1.0, 0.0))
+    let second = army.muster(0, 0, 16, geo.place(20.0, 0.0, 80.0), geo.vec2(1.0, 0.0))
+    army.give(Command { shape: .Some(.Wedge), ..go(all_of(army, first), .Move, 90.0, 60.0) })
+    army.give(Command { who: all_of(army, second), order: Order { deed: .Follow, whom: all_of(army, first)[0] } })
+    run(mut army, 200)
+    army.give(Command { who: all_of(army, first), order: Order { deed: .Form }, shape: .Some(.Column) })
+    assert army.field.bands[first].row.len() == 1
+    run(mut army, 700)
+    let (lead, tail) = (middle_of(army, first), middle_of(army, second))
+    assert lead.distance_to(geo.vec2(90.0, 60.0)) < 1.5 && tail.distance_to(lead) < 14.0 && tail.x < lead.x - 2.0
+    let places = [row.count for row in rows(trail_of(army.field.map, [geo.place(10.0, 0.0, 60.0), geo.place(90.0, 0.0, 60.0)], 40.0), .Wedge, 60.0, 16, 1.5)]
+    assert places == [1u64, 3, 5, 7]
+}
+
+fn attackers() -> Army {
+    let army = field_of(walled, archers())
+    let blue = army.muster(0, 0, 60, geo.place(50.0, 0.0, 84.0), geo.vec2(0.0, -1.0))
+    army.muster(1, 1, 40, geo.place(60.0, 0.0, 30.0), geo.vec2(0.0, 1.0))
+    army.give(go(all_of(army, blue), .Attack, 60.0, 30.0))
+    army
+}
+
+test "the same orders give the same army, also after it was saved in the middle" {
+    let (one, two) = (attackers(), attackers())
+    run(mut one, 700)
+    run(mut two, 300)
+    let paper = papers.read_paper("army", std.bytes.of_str(papers.text_of(two)))
+    let saved = papers.Kept.read<Army>(mut paper, 0)
+    assert paper.faults.is_empty()
+    papers.Kept.stay<Army>(mut saved, mut two)
+    run(mut saved, 400)
+    assert one.units.hash() == saved.units.hash() && one.units.count() < 100 && one.units.count() > 0
+}
+
+test "an agent hears why somebody stands, and gives orders in words" {
+    let army = field_of(walled, swords())
+    let band = army.muster(0, 0, 9, geo.place(30.0, 0.0, 80.0), geo.vec2(0.0, -1.0))
+    let id = all_of(army, band)[0]
+    run(mut army, 5)
+    assert army.why(id) == "it stands at its place in the line: its band has no order and guards the place"
+    let command = command_of(["band", "0", "move", "60", "40", "wedge"]) ?? { assert false; return }
+    assert army.ask(command) == ""
+    army.give(command)
+    run(mut army, 40)
+    assert army.why(id).contains("move 60.") && army.why(id).contains("fight nobody on the way")
+    assert army.tell(["band", "0"]) is .Some(words) && words.contains("9 units") && words.contains("m to go")
+    assert army.tell(["sight", "30", "50"]) is .Some(sight) && sight.contains("side 0 never saw it")
+    assert army.ask(command_of(["band", "7", "stop"]) ?? command) == "nobody is there who can do it"
+    assert army.ask(go(all_of(army, band), .Follow, 0.0, 0.0)) != ""
+}
+
+test "when a wall falls the army looks again, sees what was behind it, and goes straight over it" {
+    let army = field_of(walled, swords())
+    let band = army.muster(0, 0, 9, geo.place(30.0, 0.0, 70.0), geo.vec2(0.0, -1.0))
+    run(mut army, 5)
+    assert !army.sees(0, geo.place(30.0, 0.0, 50.0))
+    army.give(go(all_of(army, band), .Move, 30.0, 45.0))
+    run(mut army, 2)
+    let round = army.field.bands[band].trail.long()
+    army.field.ground.change({ _, _ => 0.0 }, { _, _ => 0.0 })
+    army.field.map = ways.Map.flat(Vec.filled((SIDE * SIDE).to_u64(), 1u8), SIDE)
+    army.look_again()
+    assert army.sees(0, geo.place(30.0, 0.0, 50.0))
+    run(mut army, 2)
+    assert army.field.bands[band].trail.long() < round * 0.7
+    run(mut army, 300)
+    assert beyond(army, all_of(army, band), 52.0) == 9
+}

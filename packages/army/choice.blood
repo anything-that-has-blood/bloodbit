@@ -1,0 +1,221 @@
+/// Whom the player chose, and what he tells them, with a mouse, a gamepad or fingers. It changes nothing: `turn` gives a command, and the game gives that to the army.
+namespace army
+
+/// Mouse: a click takes one unit, a second click all of its kind on the window, a drag all in a frame. The right button sends them: to the ground, at an enemy, or behind a unit of the own side;
+/// a drag with it says where they look. 1 to 9 take a group, and with Ctrl they make one. Shift adds to the choice, and puts an order behind the others.
+/// Gamepad: the right stick points. A takes one, twice all of its kind, and held it paints a growing circle. B sends. The cross takes the groups, makes one and stops.
+/// Fingers: a tap takes one or sends those who are chosen, and a drag draws the frame. The other deeds are buttons.
+pub struct Choice {
+    pub side: u32 = 0
+    pub picked: Vec<ecs.Entity> = []
+    pub groups: Vec<Vec<ecs.Entity>> = [[], [], [], [], [], [], [], [], []]
+    /// What the next order for a place says. It is `.Move` again after that order.
+    pub deed: Deed = Deed.Move
+    pub shape: Shape = Shape.Line
+    /// Where the pointer is on the ground.
+    pub at: Option<geo.Vec3> = Option.None
+    pointer: plans.Pointer = plans.Pointer {}
+    /// Where the player pressed, on the window, and for how long.
+    began: Option<geo.Vec2> = Option.None
+    held: f32 = 0.0
+    frame: Option<(geo.Vec2, geo.Vec2)> = Option.None
+    circle: f32 = 0.0
+    /// Where the button of the orders went down on the ground.
+    aimed: Option<geo.Vec3> = Option.None
+    tapped: ecs.Entity = ecs.Entity.NONE
+    since: f32 = 10.0
+    group: u64 = 0
+}
+
+/// A press that moves less than this over the window is a click. A second click within `TWICE` seconds is a double one.
+const STILL: f32 = 0.012
+const TWICE: f32 = 0.4
+/// How far beside a unit a click still takes it, in heights of the window.
+const NEAR: f32 = 0.03
+const DIGITS: [bloodbit.Key; 9] = [.One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine]
+const DEEDS: [Deed; 4] = [Deed.Move, .Attack, .Guard, .Patrol]
+
+/// Gives the actions their buttons, in `start` of the game. Let the camera be a `Survey` with `pull: .Never, stick: false, right: false`.
+pub fn Choice.open(me: Choice, mut app: bloodbit.App) {
+    app.action("army deed", "Move, attack, guard, patrol", keys: [.R], pad: [.West])
+    app.action("army shape", "Formation", keys: [.F], pad: [.North])
+    app.action("army all", "All", keys: [.C], pad: [.LeftShoulder])
+    app.action("army later", "Then", keys: [.Shift], pad: [.RightShoulder])
+    app.action("army stop", "Stop", keys: [.X], pad: [.Down])
+    app.action("army pick", "", keys: [], pad: [.South])
+    app.action("army go", "", keys: [], pad: [.East])
+    app.action("army group", "", keys: [], pad: [.Right])
+    app.action("army keep", "", keys: [], pad: [.Up])
+}
+
+/// The unit that is drawn nearest to a point of the window.
+fn under(app: bloodbit.App, shown: Shown, part: geo.Vec2) -> Option<Look> {
+    let best: Option<Look> = .None
+    let least = NEAR
+    let aspect = app.aspect()
+    for unit in shown.units {
+        let seen = app.scene.seen(unit.at.add(geo.vec3(0.0, 1.0, 0.0)), aspect)
+        if seen.z <= 0.0 { continue }
+        let far = geo.vec2((seen.x - part.x) * aspect, seen.y - part.y).length()
+        if far < least { least = far; best = .Some(unit) }
+    }
+    best
+}
+
+/// The own units in a rectangle of the window, of one kind or of all.
+fn Choice.framed(me: Choice, app: bloodbit.App, shown: Shown, a: geo.Vec2, b: geo.Vec2, kind: Option<u32> = Option.None) -> Vec<ecs.Entity> {
+    let (low, high) = (a.min(b), a.max(b))
+    let found: Vec<ecs.Entity> = []
+    for unit in shown.units {
+        if unit.side != me.side || (kind ?? unit.kind) != unit.kind { continue }
+        let seen = app.scene.seen(unit.at.add(geo.vec3(0.0, 0.8, 0.0)), app.aspect())
+        if seen.z > 0.0 && seen.x >= low.x && seen.x <= high.x && seen.y >= low.y && seen.y <= high.y { found.push(unit.id) }
+    }
+    found
+}
+
+fn Choice.take(mut me: Choice, found: Vec<ecs.Entity>, more: bool) {
+    if !more { me.picked = found.clone(); return }
+    let known = std.Set.new<ecs.Entity>()
+    for id in me.picked { known.insert(id) }
+    for id in found { if known.insert(id) { me.picked.push(id) } }
+}
+
+/// Reads the player, in each turn, and gives the command that he gave. `shown` is the newest step, and `ground` the height at a place.
+pub fn Choice.turn(mut me: Choice, app: bloodbit.App, shown: Shown, ground: |f32, f32| -> f32) -> Option<Command> {
+    me.forget(shown)
+    let more = app.input.does("army later")
+    let (pick, go) = (app.input.did("army pick"), app.input.did("army go"))
+    let part = me.pointer.part(app, pick || go)
+    let pad = me.pointer.pad
+    me.at = plans.meets_ground(if pad { app.scene.ray(part, app.aspect()) } else { app.ray() }, ground, std.f32.max(app.scene.lens().far, 2000.0))
+    me.since += app.seconds
+    me.keys(app.input, shown, more)
+    if app.input.did("army deed") { me.deed = match me.deed { .Move => .Attack, .Attack => .Guard, .Guard => .Patrol, _ => .Move } }
+    if app.input.did("army stop") && me.picked.len() > 0 { return .Some(me.tell(Order { deed: .Stop }, false)) }
+    if app.input.did("army shape") {
+        me.shape = match me.shape { .Line => .Column, .Column => .Wedge, .Wedge => .Line }
+        if me.picked.len() > 0 { return .Some(me.tell(Order { deed: .Form }, false)) }
+    }
+    if (if pad { pick } else { app.input.clicked(.Left) }) { me.began = .Some(part); me.held = 0.0 }
+    let sent = me.hold(app, shown, part, pad, more)
+    if sent is .Some(_) { return sent }
+    if pad { return if go { me.send(app, shown, part, me.at, more) } else { .None } }
+    if app.input.clicked(.Right) { me.aimed = me.at }
+    if app.input.let_go(.Right) { let aimed = me.aimed; me.aimed = .None; return me.send(app, shown, part, aimed, more) }
+    .None
+}
+
+/// The groups, and all.
+fn Choice.keys(mut me: Choice, input: bloodbit.Input, shown: Shown, more: bool) {
+    for i in 0..DIGITS.len() {
+        if !input.pressed(DIGITS[i]) { continue }
+        me.group = i
+        if input.held(.Control) { me.groups[i] = me.picked.clone() } else { me.take(me.groups[i].clone(), more) }
+    }
+    if input.did("army keep") && me.picked.len() > 0 { me.group = me.free_group(); me.groups[me.group] = me.picked.clone() }
+    if input.did("army group") {
+        for step in 1..=DIGITS.len() { let next = (me.group + step) % DIGITS.len(); if me.groups[next].len() > 0 { me.group = next; me.take(me.groups[next].clone(), more); break } }
+    }
+    if input.did("army all") { me.take([unit.id for unit in shown.units if unit.side == me.side], false) }
+}
+
+fn Choice.free_group(me: Choice) -> u64 { for i in 0..me.groups.len() { if me.groups[i].is_empty() { return i } }; me.group }
+
+/// The button that chooses: a frame with a mouse or a finger, a circle with a gamepad, and what a short press did.
+fn Choice.hold(mut me: Choice, app: bloodbit.App, shown: Shown, part: geo.Vec2, pad: bool, more: bool) -> Option<Command> {
+    let began = me.began ?? return .None
+    me.held += app.seconds
+    if if pad { app.input.does("army pick") } else { app.input.button(.Left) } {
+        if pad { me.circle = if me.held > 0.25 { 1.5 + (me.held - 0.25) * 9.0 } else { 0.0 } } else if me.frame.is_some() || part.distance_to(began) > STILL { me.frame = .Some((began, part)) }
+        return .None
+    }
+    let (frame, circle) = (me.frame, me.circle)
+    me.began = .None
+    me.frame = .None
+    me.circle = 0.0
+    if frame is .Some((a, b)) { me.take(me.framed(app, shown, a, b), more); return .None }
+    if circle > 0.0 {
+        let at = me.at ?? return .None
+        me.take([unit.id for unit in shown.units if unit.side == me.side && unit.at.vec3().sub(at).flat().length() <= circle], more)
+        return .None
+    }
+    let hit = under(app, shown, part)
+    if hit is .Some(unit) && unit.side == me.side {
+        let twice = me.tapped == unit.id && me.since < TWICE
+        me.tapped = unit.id
+        me.since = 0.0
+        me.take(if twice { me.framed(app, shown, geo.Vec2.ZERO, geo.Vec2.ONE, .Some(unit.kind)) } else { [unit.id] }, more)
+        return .None
+    }
+    if app.fingers() && me.picked.len() > 0 { return me.send(app, shown, part, me.at, more) }
+    if !more { me.picked = [] }
+    .None
+}
+
+/// The order for what lies at this point: an enemy, somebody of the own side who is not chosen, or the ground.
+fn Choice.send(mut me: Choice, app: bloodbit.App, shown: Shown, part: geo.Vec2, aimed: Option<geo.Vec3>, later: bool) -> Option<Command> {
+    if me.picked.is_empty() { return .None }
+    let at = aimed ?? return .None
+    let drag = if me.at is .Some(now) && !me.pointer.pad { now.sub(at).flat() } else { geo.Vec2.ZERO }
+    if drag.length() < 2.0 && under(app, shown, part) is .Some(unit) && !me.picked.contains(unit.id) { return .Some(me.tell(Order { deed: if unit.side == me.side { .Follow } else { .Attack }, whom: unit.id, to: unit.at }, later)) }
+    let order = Order { deed: me.deed, to: at.place(), looks: if drag.length() < 2.0 { geo.Vec2.ZERO } else { geo.vec2(drag.y, -drag.x).normalized() } }
+    if !later { me.deed = .Move }
+    .Some(me.tell(order, later))
+}
+
+fn Choice.tell(me: Choice, order: Order, later: bool) -> Command { Command { who: me.picked.clone(), order, later, shape: .Some(me.shape) } }
+
+/// Those who fell go out of the choice and the groups.
+fn Choice.forget(mut me: Choice, shown: Shown) {
+    if shown.units.is_empty() { return }
+    let here = std.Set.new<ecs.Entity>()
+    for unit in shown.units { if unit.side == me.side { here.insert(unit.id) } }
+    me.picked = [id for id in me.picked if here.contains(id)]
+    for i in 0..me.groups.len() { me.groups[i] = [id for id in me.groups[i] if here.contains(id)] }
+}
+
+fn colour_of(deed: Deed) -> u32 { match deed { .Attack | .Patrol => plans.NOT, .Guard | .Follow => 0xf2e6a0, _ => plans.FITS } }
+
+/// Draws the choice on the ground: a ring round each one, the frame or the circle, and the orders of the chosen bands one after the other.
+pub fn Choice.mark(me: Choice, app: bloodbit.App, mut marks: plans.Marks, shown: Shown, ground: |f32, f32| -> f32) {
+    let chosen = std.Set.new<ecs.Entity>()
+    for id in me.picked { chosen.insert(id) }
+    let bands = std.Set.new<u32>()
+    for unit in shown.units {
+        if !chosen.contains(unit.id) { continue }
+        bands.insert(unit.band)
+        marks.ring(on(unit.at, ground), 0.55, plans.Pen { width: 2.5 })
+    }
+    for way in shown.ways {
+        if !bands.contains(way.band) || way.row.is_empty() { continue }
+        let pen = plans.Pen { colour: colour_of(way.row[0].deed), width: 3.0, dashed: true }
+        marks.path([on(at, ground) for at in way.places], pen)
+        let from_ = way.row[0].to
+        for i in 0..way.row.len() {
+            let order = way.row[i]
+            if order.whom != ecs.Entity.NONE { continue }
+            let here = plans.Pen { colour: colour_of(order.deed), width: 3.0 }
+            if i > 0 { marks.path(steps(from_, order.to, ground), here) }
+            marks.ring(on(order.to, ground), 1.4, plans.Pen { fill: 0.35, ..here })
+            if order.looks.length() > 0.1 { marks.arrow(on(order.to, ground), on(order.to.add(deep(order.looks).scale(5.0)), ground), here) }
+            from_ = order.to
+        }
+    }
+    if me.frame is .Some((a, b)) {
+        let corners: Vec<geo.Vec3> = []
+        for (x, y) in [(a.x, a.y), (b.x, a.y), (b.x, b.y), (a.x, b.y)] { if plans.meets_ground(app.scene.ray(geo.vec2(x, y), app.aspect()), ground) is .Some(at) { corners.push(at) } }
+        if corners.len() == 4 { marks.area(corners, plans.Pen { colour: 0x9fe07a, width: 2.0, fill: 0.12 }) }
+    }
+    let at = me.at ?? return
+    if me.pointer.pad { marks.ring(at, if me.circle > 0.0 { me.circle } else { 0.8 }, plans.Pen { colour: colour_of(me.deed), width: 3.0, fill: 0.15 }) }
+    if me.aimed is .Some(from_) && at.sub(from_).flat().length() > 2.0 { marks.line(from_, at, plans.Pen { colour: colour_of(me.deed) }); let way = at.sub(from_).flat(); marks.arrow(from_.lerp(at, 0.5), from_.lerp(at, 0.5).add(deep(geo.vec2(way.y, -way.x).normalized()).scale(5.0)), plans.Pen { colour: colour_of(me.deed) }) }
+}
+
+fn on(at: geo.Place, ground: |f32, f32| -> f32) -> geo.Vec3 { let (x, z) = (at.x.to_f32(), at.z.to_f32()); geo.vec3(x, ground(x, z), z) }
+
+/// A line over hills in short pieces.
+fn steps(from_: geo.Place, to: geo.Place, ground: |f32, f32| -> f32) -> Vec<geo.Vec3> {
+    let count = std.num.max((from_.distance_to(to) / 4.0).to_u64(), 1)
+    [on(from_.lerp(to, i.to_f32() / count.to_f32()), ground) for i in 0..=count]
+}

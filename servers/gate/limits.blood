@@ -1,0 +1,89 @@
+/// How much one address may do, so that one computer cannot take the server from all others.
+namespace gate
+
+/// A caller may send so many bytes in a second, and at once so many when they were quiet before. A game of eight that also talks needs about 20 KB.
+const EACH_SECOND: u64 = 64 * 1024
+const AT_ONCE: u64 = 128 * 1024
+/// All callers of one address together may send so many times as much.
+const OF_ADDRESS: u64 = 8
+const ALL_AT_ONCE: u64 = 1024 * 1024
+/// What a line costs beside its letters.
+const COST_OF_LINE: u64 = 64
+/// So many new connections one address may open at once, and after how many turns one more.
+const MOST_NEW: u64 = 40
+const EACH_NEW: u64 = 60
+/// Whoever sends more than they may for so many turns has to go.
+const MOST_FLOOD: u64 = 600
+
+/// What is left for somebody.
+struct Purse { bytes: u64 = AT_ONCE }
+
+fn Purse.fill(mut purse: Purse, times: u64) { purse.bytes = std.num.min(purse.bytes + EACH_SECOND * times / 60, AT_ONCE * times) }
+fn Purse.pay(mut purse: Purse, line: u64) { purse.bytes -= std.num.min(purse.bytes, line + COST_OF_LINE) }
+
+/// One address, as long as it has callers or opened some a moment ago. Nothing of it is kept after that.
+struct Address { from_: str, callers: u64 = 0, fresh: u64 = MOST_NEW, purse: Purse = Purse { bytes: ALL_AT_ONCE } }
+
+struct Limits { most: u64 = 0, turn: u64 = 0, all: Vec<Address> = [] }
+
+fn Limits.find(limits: Limits, from_: str) -> Option<u64> { limits.all.find_index({ one => one.from_ == from_ }) }
+
+/// Whether one more connection of this address may stay. An address that nobody knows has no limit.
+fn Limits.let_in(mut limits: Limits, from_: str) -> bool {
+    if from_ == "" || limits.most == 0 { return true }
+    let at = limits.find(from_) ?? { limits.all.push(Address { from_: from_.clone() }); limits.all.len() - 1 }
+    if limits.all[at].fresh == 0 || limits.all[at].callers >= limits.most { return false }
+    limits.all[at].fresh -= 1
+    limits.all[at].callers += 1
+    true
+}
+
+fn Limits.let_out(mut limits: Limits, from_: str) { if limits.find(from_) is .Some(at) { limits.all[at].callers -= std.num.min(limits.all[at].callers, 1) } }
+
+/// Whether this address may say one more line now.
+fn Limits.may(limits: Limits, from_: str) -> bool { if limits.find(from_) is .Some(at) { limits.all[at].purse.bytes > 0 } else { true } }
+fn Limits.pay(mut limits: Limits, from_: str, line: u64) { if limits.find(from_) is .Some(at) { limits.all[at].purse.pay(line) } }
+
+fn Limits.step(mut limits: Limits) {
+    limits.turn += 1
+    for one in mut limits.all { one.purse.fill(OF_ADDRESS); if limits.turn % EACH_NEW == 0 { one.fresh = std.num.min(one.fresh + 1, MOST_NEW) } }
+    limits.all.retain({ one => one.callers > 0 || one.fresh < MOST_NEW })
+}
+
+/// The address as the limits count it. A home with IPv6 has more addresses than anybody can count, so the first half of one stands for all of them.
+fn counted(address: str) -> str {
+    match (std.sys.IpAddr.parse(address.trim()) ?? return "") {
+        .V4(one) => std.sys.IpAddr.text(.V4(one))
+        .V6(one) => {
+            let bytes = one.octets()
+            let old = true
+            for i in 0..10u64 { if bytes[i] != 0 { old = false } }
+            if old && bytes[10] == 255 && bytes[11] == 255 { return "${bytes[12]}.${bytes[13]}.${bytes[14]}.${bytes[15]}" }
+            for i in 8..16u64 { bytes[i] = 0 }
+            std.sys.IpAddr.text(.V6(std.sys.Ipv6Addr.from_octets(bytes)))
+        }
+    }
+}
+
+/// The address that the proxy before this server saw: the last one in its line, because the player can write the others.
+fn seen_by_proxy(line: str) -> str { let all = line.split(","); counted(all[all.len() - 1]) }
+
+/// Who is on the other side of a socket. Empty when the system does not say it.
+pub service Addresses { fn of(socket: i32) -> str }
+
+pub layer Addresses.Live: Addresses needs { std.os.Libc } {
+    fn of(socket: i32) -> str {
+        if std.os.target() is .Windows { return "" }
+        let one = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+        let size = std.os.SockLen { len: 128 }
+        let _ = std.os.Libc.getpeername(socket, mut one, mut size) ?? return ""
+        if size.len != 16 { return "" }
+        "${one.addr & 255}.${one.addr >> 8 & 255}.${one.addr >> 16 & 255}.${one.addr >> 24}"
+    }
+}
+
+/// What the system must give a server, beside `std.sys.Host`, `std.tasks.PoolTasks` and a layer of `bl.Log`.
+pub bundle Machine = { Addresses.Live, std.os.Libc }
+
+/// For tests: all callers have this address.
+pub layer Addresses.Fixed(address: str): Addresses { fn of(_socket: i32) -> str { address.clone() } }

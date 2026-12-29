@@ -35,7 +35,10 @@ const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
 /// Those of the numbers of `window.Ask` that a page can do.
-const ASKS = { page: 0, share: 1 };
+const ASKS = { page: 0, share: 1, send: 5 };
+/// Like `packages/bloodbit/letters.blood`: no text of a server is longer, and none waits longer.
+const LONGEST_TEXT = 65536;
+const LETTER_MS = 40000;
 /// What the unseen field has at first, so that the key that takes a letter away always finds one.
 const FILLER = " ".repeat(32);
 /// Those of the numbers of `window.Stand` that a page has.
@@ -344,7 +347,31 @@ function makeGlass(waiting, canvas) {
     };
 }
 
-export function windowCalls({ memory, canvas }) {
+/// Sends a file of the game to a server, or asks there for a text when there is none. The number of the answer goes into the file `answer`, and 000 when no whole answer came.
+async function sendLetter(files, address, file, answer) {
+    const put = (name, text) => files.set(name, new TextEncoder().encode(text));
+    try {
+        const about = { credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(LETTER_MS) };
+        const reply = await fetch(address, file ? { ...about, method: "POST", keepalive: true, headers: { "content-type": "text/plain; charset=utf-8" }, body: files.get(file) } : about);
+        if (!file) {
+            const parts = [];
+            let size = 0;
+            for (const reader = reply.body.getReader(); ;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                size += value.length;
+                if (size > LONGEST_TEXT) { reader.cancel().catch(() => {}); throw new Error("the text is too long"); }
+                parts.push(value);
+            }
+            put(answer.replace(/answer$/, "text"), await new Blob(parts).text());
+        }
+        put(answer, String(reply.status));
+    } catch {
+        put(answer, "000");
+    }
+}
+
+export function windowCalls({ memory, canvas, files }) {
     const waiting = [];
     const watchPads = padWatcher(waiting);
     const phone = phoneWatcher(waiting);
@@ -613,6 +640,11 @@ export function windowCalls({ memory, canvas }) {
         window_ask(what, name, nameLength, title, titleLength, words, wordsLength) {
             if (what === ASKS.page) {
                 open(memory.text(name, nameLength), "_blank", "noopener");
+                return 1;
+            }
+            if (what === ASKS.send) {
+                const path = (at, length) => memory.text(at, length).replace(/^\/+/, "");
+                sendLetter(files, memory.text(name, nameLength), path(title, titleLength), path(words, wordsLength));
                 return 1;
             }
             if (what !== ASKS.share || !navigator.share) return 0;

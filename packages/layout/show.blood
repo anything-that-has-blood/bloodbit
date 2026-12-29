@@ -1,24 +1,28 @@
-/// The picture of a world: two shapes for each house. When the rules run again, only the houses that changed are made again.
+/// The picture of a world: two shapes for each house, and one for the things outside in each square of the ground. When the rules run again, only what changed is made again.
 namespace layout
 
 /// The nodes of a house: what stands on the ground, and what lies above the ground floor.
 @derive(Copy) pub struct Shown { pub ground: bloodbit.Node, pub above: bloodbit.Node, shapes: [bloodbit.Geometry; 2], print: u64 }
 
-/// `sight: layout.Sight` in the game, and `me.sight.show(mut app.scene, me.town)` whenever the world changed.
+/// The things outside in one square.
+@derive(Copy) struct Field { node: bloodbit.Node, shape: bloodbit.Geometry, print: u64 }
+
+/// `sight: layout.Sight` in the game, and `me.sight.show(mut app.scene, me.town)` whenever the world changed. For a large world call `near` in each turn in its place.
 pub struct Sight {
     houses: std.Map<str, Shown> = std.Map.new()
-    outside: Option<bloodbit.Node> = Option.None
-    outside_shape: Option<bloodbit.Geometry> = Option.None
+    fields: std.Map<(i32, i32), Field> = std.Map.new()
+    signs: Vec<bloodbit.Node> = []
     material: Option<bloodbit.Material> = Option.None
     roads: roads.Sight = roads.Sight {}
     streets: str = ""
+    town_seen: u64 = 0
     /// So many houses were made for the last picture.
     pub made: u32 = 0
 }
 
 /// A number that is the same for houses that look the same, wherever they stand.
 pub fn Town.print(me: Town, house: House) -> u64 {
-    let lines: Vec<str> = ["${house.wide} ${house.deep} ${house.floors} ${house.high} ${house.walls} ${house.roofs} ${house.roof}"]
+    let lines: Vec<str> = ["${house.wide} ${house.deep} ${house.floors} ${house.high} ${house.walls} ${house.roofs} ${house.roof} ${house.sign}"]
     for one in house.rooms { lines.push("${one.low} ${one.high} ${(me.rules.room.get(one.kind) ?? RoomKind {}).floor}") }
     for one in house.doors { lines.push("$one") }
     for one in house.windows { lines.push("$one") }
@@ -26,35 +30,68 @@ pub fn Town.print(me: Town, house: House) -> u64 {
     std.hash.xxh64(std.bytes.of_str(std.text.join(lines, "\n")), 1)
 }
 
+/// Shows the whole world.
 pub fn Sight.show(mut me: Sight, mut scene: bloodbit.Scene, town: Town) {
-    let material = me.material ?? scene.material(roughness: 0.9)
-    me.material = .Some(material)
-    let streets = std.text.join([("${lane.way} ${lane.half} ${lane.points}") for lane in town.lanes], "\n")
-    if streets != me.streets { me.roads.show(mut scene, roads.Net {}, flat_ground) }
-    me.roads.show(mut scene, town.net, flat_ground)
-    me.streets = move streets
-    me.made = 0
+    me.begin(mut scene, town)
+    for house in town.houses { me.house(mut scene, town, house) }
     for name in [one.clone() for one in me.houses.keys()] { if town.house(name) is .None { me.take(mut scene, name) } }
-    for house in town.houses {
-        let print = town.print(house)
-        if me.houses.lookup(house.name) is .Some(old) && old.print == print { scene.move_to(old.ground, on(house.at).place()); scene.turn_to(old.ground, y: house.turn); continue }
-        me.take(mut scene, house.name)
-        let Shapes { ground, above } = town.shapes(house)
-        let shapes = [scene.geometry(move ground), scene.geometry(move above)]
-        let node = scene.mesh(shapes[0], .{ at: on(house.at).place(), turn: .{ y: house.turn }, material })
-        me.houses.insert(house.name.clone(), Shown { ground: node, above: scene.mesh(shapes[1], .{ material, parent: node }), shapes, print })
-        me.made += 1
+    for square in [one for one in me.fields.keys()] { if !town.fields.contains(square) { me.clear_field(mut scene, square) } }
+    for square in [one for one in town.fields.keys()] { me.field(mut scene, town, square) }
+    me.town_seen = town.stamp
+}
+
+/// Shows the streets, and houses and things only so near to a place. It makes at most `most` new houses in a turn, the nearest first, so no picture comes late.
+pub fn Sight.near(mut me: Sight, mut scene: bloodbit.Scene, town: Town, at: geo.Vec3, reach: f32 = 200.0, most: u32 = 4) {
+    me.begin(mut scene, town)
+    let here = geo.vec2(at.x, at.z)
+    for name in [one.clone() for one in me.houses.keys()] {
+        let number = town.house(name)
+        if number is .Some(one) && town.houses[one.to_u64()].at.distance_to(here) < reach * 1.15 { continue }
+        me.take(mut scene, name)
     }
-    if me.outside is .Some(node) { scene.remove(node) }
-    if me.outside_shape is .Some(shape) { scene.free_geometry(shape) }
-    let mesh = stage.Mesh {}
-    for one in town.things { let to = turned(one.turn, one.at); for block in town.blocks(one) { push(mut mesh, block, to) } }
-    me.outside = .None
-    me.outside_shape = .None
-    if mesh.indices.is_empty() { return }
-    let shape = scene.geometry(move mesh)
-    me.outside_shape = .Some(shape)
-    me.outside = .Some(scene.mesh(shape, .{ material }))
+    let list = [(town.houses[number.to_u64()].at.distance_to(here), number) for number in town.near(at, reach)]
+    list.sort_by({ (a: (f32, u32), b: (f32, u32)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    for (_, number) in list { if me.made >= most { break }; me.house(mut scene, town, town.houses[number.to_u64()]) }
+    for square in [one for one in me.fields.keys()] {
+        let off = geo.vec2((square.0.to_f32() + 0.5) * FIELD, (square.1.to_f32() + 0.5) * FIELD).distance_to(here)
+        if off > reach * 1.15 + FIELD || !town.fields.contains(square) { me.clear_field(mut scene, square) }
+    }
+    let (low, high) = (square_of(geo.vec2(at.x - reach, at.z - reach)), square_of(geo.vec2(at.x + reach, at.z + reach)))
+    for x in low.0..=high.0 { for z in low.1..=high.1 { if town.fields.contains((x, z)) && !(me.fields.contains((x, z)) && me.town_seen == town.stamp) { me.field(mut scene, town, (x, z)) } } }
+    me.town_seen = town.stamp
+}
+
+fn Sight.begin(mut me: Sight, mut scene: bloodbit.Scene, town: Town) {
+    me.material = .Some(me.material ?? scene.material(roughness: 0.9))
+    me.made = 0
+    if me.streets == town.streets { return }
+    me.roads.show(mut scene, roads.Net {}, flat_ground)
+    me.roads.show(mut scene, town.net, flat_ground)
+    me.streets = town.streets.clone()
+    for node in me.signs { scene.remove(node) }
+    me.signs = []
+    for one in town.signs {
+        let node = scene.group(at: one.at.place(), turn: .{ y: one.turn })
+        let wide = one.words.len().to_f32() * 0.27 + 0.5
+        scene.box(0.09, 2.7, 0.09, at: .{ y: 1.35 }, colour: 0x4a4f55, parent: node)
+        scene.box(wide, 0.5, 0.06, at: .{ y: 2.75 }, colour: 0x2b5c8a, parent: node)
+        for (z, turn) in [(0.04f64, 0.0f32), (-0.04, geo.PI)] { scene.words(one.words, .{ at: .{ y: 2.75, z }, turn: .{ y: turn }, height: 0.36, facing: false, lit: true, rim_width: 0.0, parent: node }) }
+        me.signs.push(node)
+    }
+}
+
+fn Sight.house(mut me: Sight, mut scene: bloodbit.Scene, town: Town, house: House) {
+    let old = me.houses.lookup(house.name)
+    if old is .Some(shown) && me.town_seen == town.stamp { return }
+    let print = town.print(house)
+    if old is .Some(shown) && shown.print == print { scene.move_to(shown.ground, on(house.at).place()); scene.turn_to(shown.ground, y: house.turn); return }
+    me.take(mut scene, house.name)
+    let Shapes { ground, above } = town.shapes(house)
+    let shapes = [scene.geometry(move ground), scene.geometry(move above)]
+    let node = scene.mesh(shapes[0], .{ at: on(house.at).place(), turn: .{ y: house.turn }, material: me.material ?? return })
+    if house.sign != "" { let (at, _) = board(house); scene.words(house.sign, .{ at: at.add(geo.vec3(0.0, 0.0, 0.06)).place(), height: 0.36, colour: 0xf4e3b4, facing: false, lit: true, rim_width: 0.0, parent: node }) }
+    me.houses.insert(house.name.clone(), Shown { ground: node, above: scene.mesh(shapes[1], .{ material: me.material ?? return, parent: node }), shapes, print })
+    me.made += 1
 }
 
 fn Sight.take(mut me: Sight, mut scene: bloodbit.Scene, name: str) {
@@ -63,8 +100,29 @@ fn Sight.take(mut me: Sight, mut scene: bloodbit.Scene, name: str) {
     for shape in old.shapes { scene.free_geometry(shape) }
 }
 
+fn Sight.field(mut me: Sight, mut scene: bloodbit.Scene, town: Town, square: (i32, i32)) {
+    let mesh = stage.Mesh {}
+    let words = ""
+    for number in town.fields.lookup(square) ?? [] { let one = town.things[number.to_u64()]; words.push("${one.at} ${one.turn} ${town.blocks(one)}\n") }
+    let print = std.hash.xxh64(std.bytes.of_str(words), 1)
+    if me.fields.lookup(square) is .Some(old) && old.print == print { return }
+    me.clear_field(mut scene, square)
+    for number in town.fields.lookup(square) ?? [] { let one = town.things[number.to_u64()]; let to = turned(one.turn, one.at); for block in town.blocks(one) { push(mut mesh, block, to) } }
+    let shape = scene.geometry(move mesh)
+    me.fields.insert(square, Field { node: scene.mesh(shape, .{ material: me.material ?? return }), shape, print })
+}
+
+fn Sight.clear_field(mut me: Sight, mut scene: bloodbit.Scene, square: (i32, i32)) {
+    let old = me.fields.remove(square) ?? return
+    scene.remove(old.node)
+    scene.free_geometry(old.shape)
+}
+
 /// The nodes of a house by its name.
 pub fn Sight.of(me: Sight, name: str) -> Option<Shown> { me.houses.lookup(name) }
 
 /// The house in which this place is.
-pub fn Town.inside_of(me: Town, at: geo.Vec3) -> Option<u32> { for i in 0..me.houses.len() { if me.houses[i].plot().has(geo.vec2(at.x, at.z)) { return .Some(i.to_u32()) } }; .None }
+pub fn Town.inside_of(me: Town, at: geo.Vec3) -> Option<u32> {
+    for number in me.near(at, 30.0) { if me.houses[number.to_u64()].plot().has(geo.vec2(at.x, at.z)) { return .Some(number) } }
+    .None
+}

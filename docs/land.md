@@ -51,6 +51,7 @@ app.scene.give(hills.material, "water", [1.5])          // numbers and pictures 
 | `normal` | the way up of the ground, in the world. Tilt it and call `normalize` |
 | `rough` | from 0 (wet) to 1 (dry) |
 
+It works for `land.Land`; the tiles of `land.Tiles` have their own look with rain and snow.
 The text can have more functions and uniforms. Call `look` once in `start`, because a web page has only the shaders that are known then, and switch parts with a uniform. The example
 [`dunes`](../examples/dunes/dunes.blood) makes ripples and a wet rim with it.
 
@@ -65,6 +66,7 @@ hills.press(mut app.scene, foot, foot, .{ wide: 0.3 })                        //
 Every piece stays, on the whole land, until `hills.smooth()` takes all away as fresh snow does. `hills.pressed()` gives them as plain data for `app.save`, and `press_again` lays them again after a load.
 
 - `deep` and `rim` go from 0 to 1: how dark and steep the groove is, and how much snow or mud stands beside it. `colour` of `tracks` is that of the bottom; without it the ground gets darker.
+- It is for `land.Land`, not for the tiles of `land.Tiles`.
 - It is the look alone. The heights do not change, so nothing falls into a track; `form` makes real holes.
 - The tracks are seen round the eye, as far as 800 dots of `dot` metres: 50 m with 0.0625. A mark thinner than two dots gets weak. For tyres of a car seen from above take `dot: 0.125` and see 100 m.
 - Press a piece when the thing went on by some centimetres, and not in each turn while it stands: the pieces are kept, 28 bytes each.
@@ -85,6 +87,6 @@ Marks that fade, on any ground, are the ribbons of `scene.trail`. The example [`
 ## What it cannot do
 
 - No caves and no overhangs: one height for each place. Put a mesh there, or use [`voxel`](voxel.md).
-- All of the map is in memory. A world without an end is on the [roadmap](roadmap.md).
+- All of the map is in memory. For a larger land, or one without an end, take `land.Tiles`: [land that loads in parts](worlds.md#land-that-loads-in-parts).
 - Of a material only the colours and the normals count, with one roughness for each paint.
 - It makes no rivers, no wear by rain, and no grass; it has the heights for them.

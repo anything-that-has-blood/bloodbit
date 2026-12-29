@@ -1,0 +1,97 @@
+/// Orders for units: `army.ask(command)` says whether it goes, and `army.give(command)` does it.
+namespace army
+
+/// Why a command is not possible, or an empty text.
+pub fn Army.ask(me: Army, command: Command) -> str {
+    let who = me.living(me.meant(command))
+    if who.is_empty() { return "nobody is there who can do it" }
+    let order = me.named(command.order)
+    if order.deed == .Stop || order.deed == .Form { return "" }
+    if order.deed == .Follow && !me.units.alive(order.whom) { return "whom they should follow is not there" }
+    if order.deed == .Follow && who.contains(order.whom) { return "nobody can follow himself" }
+    if order.whom != ecs.Entity.NONE { return if me.units.alive(order.whom) { "" } else { "the enemy is not there any more" } }
+    if me.field.map.near(order.to) is .None { return "nobody can stand there" }
+    if me.field.middle(who) is .Some(from_) { if me.field.map.path(from_, order.to).is_empty() { return "no way leads there" } }
+    ""
+}
+
+/// Gives an order to units of one side. Those who get the same order become one band. A command that `ask` has something against does nothing.
+pub fn Army.give(mut me: Army, command: Command) {
+    me.see()
+    if me.ask(command) != "" { return }
+    let who = me.living(me.meant(command))
+    let leader = me.field.man(who[0]) ?? return
+    let first = me.field.men[leader].band.to_u64()
+    let band = me.join(who, first, command.shape ?? me.field.bands[first].shape)
+    let order = me.named(command.order)
+    if order.deed == .Form { me.field.begin(band); me.field.hand_out(mut me.units); return }
+    if order.whom == ecs.Entity.NONE && order.deed != .Stop { order.to = me.field.map.near(order.to) ?? order.to }
+    if command.later && order.deed != .Stop && me.field.bands[band].row.len() > 0 { me.field.bands[band].row.push(order); return }
+    me.field.bands[band].row = if order.deed == .Stop { [] } else { [order] }
+    me.field.start_order(band)
+    me.field.hand_out(mut me.units)
+}
+
+/// Whom a command is for.
+fn Army.meant(me: Army, command: Command) -> Vec<ecs.Entity> {
+    let band = command.band ?? return command.who.clone()
+    if band.to_u64() < me.field.bands.len() { me.field.bands[band.to_u64()].members.clone() } else { [] }
+}
+
+/// An agent names a unit by its number alone, without its age.
+fn Army.named(me: Army, order: Order) -> Order { if order.whom.age == 0 && order.whom.index != 0 { Order { whom: me.unit(order.whom.index) ?? order.whom, ..order } } else { order } }
+
+/// Those of the first one's side who are alive, each of them once.
+fn Army.living(me: Army, who: [ecs.Entity]) -> Vec<ecs.Entity> {
+    let all: Vec<ecs.Entity> = []
+    let seen = std.Set.new<ecs.Entity>()
+    let side: Option<u32> = Option.None
+    for id in who {
+        if !me.units.alive(id) { continue }
+        let man = me.field.men[(me.field.man(id) ?? continue)]
+        if (side ?? man.side) != man.side { continue }
+        side = .Some(man.side)
+        if seen.insert(id) { all.push(id) }
+    }
+    all
+}
+
+/// The band of exactly these units: the one that they have, or a new one that they leave their old ones for. It keeps the orders of the first of them.
+fn Army.join(mut me: Army, who: Vec<ecs.Entity>, first: u64, shape: Shape) -> u64 {
+    if me.field.bands[first].members.len() == who.len() {
+        let whole = true
+        for id in who { if me.field.man(id) is .Some(i) { if me.field.men[i].band.to_u64() != first { whole = false } } }
+        if whole { me.field.bands[first].shape = shape; return first }
+    }
+    let band = me.field.new_band(me.field.bands[first].side, shape)
+    me.field.bands[band].row = me.field.bands[first].row.clone()
+    me.field.bands[band].looks = me.field.bands[first].looks
+    me.field.bands[band].members = who.clone()
+    for id in who { if me.field.man(id) is .Some(i) { me.field.men[i].band = band.to_u32() } }
+    for part in mut me.units.parts { for i in 0..part.ids.len() { if me.field.man(part.ids[i]) is .Some(man) { part.band[i] = me.field.men[man].band } } }
+    for i in 0..me.field.bands.len() {
+        if i == band { continue }
+        me.field.bands[i].members = [id for id in me.field.bands[i].members if me.field.man(id) is .Some(man) && me.field.men[man].band.to_u64() == i]
+    }
+    if me.field.bands[band].row.len() > 0 { me.field.begin(band) }
+    band
+}
+
+/// An army is a world for `orders.Simulation`: `orders.Simulation.new<army.Army, army.Command, army.Shown>(move army, 0.05)`. A game with more rules puts the army into a world of its own.
+/// What the units did cannot be undone, so the order that takes a command back is one for nobody.
+impl orders.World<Command, Shown> for Army {
+    fn step(mut me: Army, number: u64) { me.step(me.each) }
+    fn ask(me: Army, command: Command) -> orders.Offer { let why = me.ask(command); if why == "" { orders.Offer {} } else { orders.Offer.no(why, command.who.is_empty() && command.band is .None) } }
+    fn obey(mut me: Army, command: Command) -> Command { me.give(command); Command { who: [], order: Order { deed: .Stop } } }
+    fn show(me: Army) -> Shown { me.show(me.watched) }
+    fn values(me: Army) -> Vec<(str, f64)> { me.counts() }
+    fn order(words: [str]) -> Option<Command> { command_of(words) }
+    fn tell(me: Army, words: [str]) -> Option<str> { me.tell(words) }
+}
+
+/// How many units each side has.
+fn Army.counts(me: Army) -> Vec<(str, f64)> {
+    let all = [("units ${side}", 0.0f64) for side in 0..me.field.sights.len()]
+    for part in me.units.parts { for side in part.side { all[side.to_u64()].1 += 1.0 } }
+    all
+}

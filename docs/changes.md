@@ -10,16 +10,22 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
-- **What players do**: with the new package `tally` a game notes numbers such as how long a round took, and `tools/bit tally GAME` shows them ([tally.md](tally.md)). `coins` does it.
+- **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
+  Nothing goes to a server before the player says yes, a no stays, and a page shows and deletes all that is kept. Settings from a server change values while people play, and experiments with two groups say whether a difference is larger than chance.
+  `servers/hub` is the program for the server. **[orchard](../examples/orchard/orchard.blood)** has all of it, and `coins` notes its rounds.
+- `app.send_letter` sends a short text to a server or asks it for one, and the answer comes as a message. `app.give_content` gives `app.renew` a text from elsewhere.
 - **A world from rules**: with the new package `layout` a text file says what a district must have, and a seed makes its streets, houses, rooms and furniture. What somebody changed by hand lies in a file of its own and stays when the rules run again.
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
 - **Assets in parts**: with the new package `kiln` a text file says what is made from what. `tools/bit kiln GAME` makes only what changed, on all threads, takes from a shared folder what another computer made, and leaves alone what somebody changed by hand.
   `tools/bit kiln GAME count` tells what is large and what is there twice ([kiln.md](kiln.md)).
-- `tools/bit layout GAME survey` walks only through the streets that changed, and `tools/bit layout GAME plan FILE.svg` draws a map.
+- `tools/bit layout GAME survey` walks only through the streets that changed, and `tools/bit layout GAME plan FILE.svg` draws a map. The rules know plants, things round a house, signs and a file for each district, and `sight.near` shows only what is near in a large world.
 - **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it.
   `servers/gate` makes the program of the server from it: WebSockets, the pages of the game, and a world in a file that stays after a restart. It needs no window and no graphics card. `servers/bridge` connects a game that is no page.
+- **Players find each other by a code of five letters**: the new package `lobby` with its window, for games of `peers` and of `realm`. The server is a small ready program, `servers/hall`, which each developer runs; without one the game says so and goes on.
+  Names and codes of strangers cannot do harm, and one address gets only so many tries, connections and bytes. [lobby.md](lobby.md) has all about it, with what a server knows of a player. **puck** and **cove** have it.
+- `app.private_messages()` has what other people said: lines that begin with `private `, which no tape and no report of a problem keeps.
 - `papers.difference(old, old_at, now, now_at)` writes the difference between two papers in a line, and `paper.changed(at, line)` makes the new one from it.
 - **Film scenes as text**, the optional package `cutscene` ([cutscene.md](cutscene.md)): who goes where, says what and is seen by which camera, with cameras such as `close on Ada` and `over Ben to Ada`. It begins where all stand, and played or skipped it leaves the same world. It says talks of a `story` with a camera that goes to who speaks, moves faces and mouths, and `"cutscene play NAME"` lists its cuts and tells who is not seen in them. [farewell](../examples/farewell/farewell.blood) shows it. New for it, and for all: `app.sounds.length`, `app.input.any()`, `scene.head(node)` and `story.line_of`.
 - **[vale](../examples/vale/vale.blood)**, a drawn valley, shows what is new for games that look drawn:
@@ -40,6 +46,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Much new for the card in one turn** (large pictures, many layers of `scene.repaint_layer`, thousands of copies) needs only the room that it takes. From 32 MB on each write made a new buffer, so some hundred MB took ten GB and more.
 - A camera with its own light (`Studio`) stopped the game when the scene had `surroundings`. It draws now, without them.
 - **Ten thousands of `scene.many` nodes and of ranges cost almost no time of the processor** while they stand still. Before, each picture looked at all their copies and places again.
+- **A plain rectangle of a menu is painted once.** It was painted two times, so a half-clear shade was too dark: a shade of 45 % took 70 % of the light.
 - `app.keep_picture(path)` writes the window of this turn into a PNG file.
 - `app.count_cost()` and `app.cost()` tell a game what each picture costs on the processor and on the card.
 - `app.stay()` keeps the window open that the player just closed.
@@ -63,7 +70,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Tracks that stay**: `land.press(mut scene, from, to, mark)` presses feet, tyres and skis into a land. All of them are still there when the player comes back, and `pressed` gives them for a save ([land.md](land.md#tracks-that-stay), **[sled](../examples/sled/sled.blood)**).
 - **`land.look(mut scene, text)`** gives a ground a look of your own: one function `ground` changes colour, slope and roughness after the paints, and `land.material` takes its numbers. No game must copy the shader of the land any more ([land.md](land.md#a-look-of-your-own), **[dunes](../examples/dunes/dunes.blood)**).
 - Things to drive, fly and sail: the new package `rides` moves cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with helps for the player, drivers of the computer, dust, marks and sounds. **[rally](../examples/rally/rally.blood)** is a race in the hills, and [rides.md](rides.md) has all about it.
-- Fights and ways over walls: the new package `feats` has blows with their times in a text file, zones that a blade cannot miss between two turns, combos, block, parry, dodge, a lock with its camera, and a walker that finds ledges by itself, hangs, pulls itself up and jumps over low walls. **[bailey](../examples/bailey/bailey.blood)** is a yard with two warriors, and [feats.md](feats.md) has all about it.
+- Fights and ways over walls: the new package `feats` has blows with their times in a text file, zones that a blade cannot miss between two turns, combos, block, parry, dodge, a lock with its camera, weapons that shoot from a text file, and a walker that finds ledges by itself, hangs, pulls itself up, jumps over low walls, climbs ivy, swims, slides and takes cover. **[bailey](../examples/bailey/bailey.blood)** is a yard with two warriors, and [feats.md](feats.md) has all about it.
 - A body can say where the middle of its weight is: `space.add(shape, at, heavy: 900.0, balance: .Some(geo.vec3(0.0, -0.4, 0.0)))`. `space.heft`, `space.middle` and `space.weight` tell what a push must move, and `space.rest(body)` lets a body sleep at once.
 - On a phone a panel at `.TopRight` keeps away from the pause button, and `app.thumbs()` tells where the stick and the buttons lie. `tools/bit GAME check menus` names what is still under one of them.
 - `tools/bit GAME "PACKAGE WORDS"`, such as `"sandbox go door"`, is on the tape now when it changes the game. So `hear all`, `check`, `save` and all else that plays the game again hear and see the level that `'GAME.cases#LEVEL'` names, and not the first one.
@@ -97,8 +104,13 @@ Before version 1.0 the second number grows when a changed name can break a game,
   - Drawings have words with an outline, pictures, style boxes, lines through points and many lines at once (`engine.Stroke.Words`, `.Picture`, `.Frame`, `.Path`, `.Lines`).
   - Icons come from the bytes of a file, SVG in any size, with smaller copies (`image_load_svg_from_buffer`, `image_load_from_buffer`, `image_generate_mipmaps`). An attribute that a tag gives two times counts with its last value. SVG files know a `mask` on the things that lie directly in the file.
   - The line of a separator is at least one pixel wide, also when the menus are small.
+- `app.start_parts(mut play)` starts the packages of a game that a case of the sandbox begins, see [sandbox.md](sandbox.md#cases-a-mechanic-alone).
+- Armies: the new package `army` has selection with a mouse, a gamepad and fingers, orders one after the other, formations that go through a gate, fights, and fog over land that a side does not see. **[rampart](../examples/rampart/rampart.blood)** has 200 against 200, and [army.md](army.md) has all about it.
+- `Survey.right: false` leaves the right button to the game. `map.free(at, way, most)` of `ways` tells how much floor lies ahead before a wall, and `map.clear(from_, to)` whether a straight way is free. An `ecs.Entity` can be a field of a saved game.
 - `plans.Pointer` is the pointer of `plans.Plan` alone, for other tools: `pointer.part(app)` is the point of the window that a mouse, a finger or the right stick means, and `pointer.ray(app)` the line through it. Before, the stick moved the mark of a plan down when the player pushed it up.
 - `tools/bit add` needs no other program for ZIP files, DDS pictures, and KTX2 pictures that are not of Basis. ZIP files with names in the letters of old computers come in too.
+- `land.Tiles`: a land of any size that loads in parts while the player walks, from rules or from files, with plants in the wind, wet ground and snow. **[fells](../examples/fells/fells.blood)** is a walk of 4 km, and [worlds.md](worlds.md#land-that-loads-in-parts) has all about it.
+- `scene.repaint_piece(texture, bytes, x, y, width, height)` puts a small picture into a large one without the bytes of the rest. An optional package can have `worked`, which comes after the jobs of the turn.
 
 ### What your game must do
 

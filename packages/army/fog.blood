@@ -1,0 +1,80 @@
+/// The fog over the land that a side does not see, painted by the place on the ground: dark where nobody was, dim where somebody was before.
+namespace army
+
+/// How the fog looks. `dim` and `dark` are how much of the picture it hides.
+@derive(Copy) pub struct Mist { pub colour: u32 = 0x0b1016, pub dim: f32 = 0.55, pub dark: f32 = 0.97, pub fade: f32 = 0.35 }
+
+pub struct Fog {
+    mist: Mist
+    across: u32
+    along: u32
+    picture: bloodbit.Texture
+    node: bloodbit.Node
+    /// How much of each square is hidden now, from 0 to 255.
+    bytes: Vec<u8>
+    goal: Vec<u8>
+}
+
+const PAINT: str = "shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled, depth_test_disabled, depth_draw_never;
+uniform vec4 size;
+uniform vec4 middle;
+uniform vec4 tint : source_color;
+uniform sampler2D picture : filter_linear, repeat_disable;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+void fragment() {
+    if (FRONT_FACING) discard;
+    float far = texture(depths, SCREEN_UV).r;
+    if (far <= 0.0) discard;
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, far, 1.0);
+    vec3 place = (INV_VIEW_MATRIX * vec4(behind.xyz / behind.w, 1.0)).xyz;
+    vec2 share = (place.xz - middle.xz) / size.xy + 0.5;
+    vec2 cell = 0.6 / size.zw;
+    float hidden = textureLod(picture, share, 0.0).r * 0.4;
+    hidden += (textureLod(picture, share + vec2(cell.x, cell.y), 0.0).r + textureLod(picture, share + vec2(-cell.x, cell.y), 0.0).r + textureLod(picture, share + vec2(cell.x, -cell.y), 0.0).r + textureLod(picture, share - cell, 0.0).r) * 0.15;
+    ALBEDO = tint.rgb;
+    ALPHA = hidden;
+}
+"
+
+/// Makes the fog of a ground, dark everywhere. `high` is how many metres of the world above and below the middle it covers.
+pub fn Fog.new(mut app: bloodbit.App, ground: Ground, mist: Mist = Mist {}, high: f32 = 200.0) -> Fog {
+    let (across, along) = (ground.across.to_u32(), ground.along.to_u32())
+    let bytes = Vec.filled((across * along).to_u64(), share(mist.dark))
+    let picture = app.scene.texture(.{ width: across, height: along, bytes: four_each(bytes), single: true })
+    let material = app.scene.shader(PAINT)
+    let (wide, long) = (across.to_f32() * ground.cell, along.to_f32() * ground.cell)
+    let middle = ground.middle.vec3()
+    let tint = geo.hex(mist.colour)
+    app.scene.give(material, "size", [wide, long, across.to_f32(), along.to_f32()])
+    app.scene.give(material, "middle", [middle.x, middle.y, middle.z, 0.0])
+    app.scene.give(material, "tint", [tint.r, tint.g, tint.b, 1.0])
+    app.scene.give_texture(material, "picture", picture)
+    let node = app.scene.mesh(app.scene.geometry(stage.box(geo.vec3(wide * 3.0, high * 2.0, long * 3.0))), at: ground.middle, material: material, shadow: false)
+    Fog { mist, across, along, picture, node, goal: bytes.clone(), bytes: move bytes }
+}
+
+fn share(part: f32) -> u8 { (geo.clamp(part, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+fn four_each(bytes: [u8]) -> Vec<u8> { let all: Vec<u8> = Vec.with_capacity(bytes.len() * 4); for one in bytes { all.push(one); all.push(one); all.push(one); all.push(255) }; all }
+
+/// Shows what `Shown.sight` says, in each turn. The fog comes and goes softly, and only the part that changes goes to the card.
+pub fn Fog.show(mut me: Fog, mut app: bloodbit.App, sight: [u8]) {
+    app.scene.show(me.node, true)
+    let steps = [share(me.mist.dark), share(me.mist.dim), 0u8]
+    for i in 0..sight.len() { me.goal[i] = steps[sight[i].to_u64()] }
+    let most = std.num.max((app.seconds * 255.0 / std.f32.max(me.mist.fade, 0.001)).to_i32(), 1)
+    let (left, right, top, low) = (me.across, 0u32, me.along, 0u32)
+    for z in 0..me.along {
+        for x in 0..me.across {
+            let i = (z * me.across + x).to_u64()
+            let (now, goal) = (me.bytes[i].to_i32(), me.goal[i].to_i32())
+            if now == goal { continue }
+            me.bytes[i] = (now + geo.clamp_whole(goal - now, -most, most)).to_u8()
+            left = std.num.min(left, x); right = std.num.max(right, x + 1); top = std.num.min(top, z); low = std.num.max(low, z + 1)
+        }
+    }
+    if right > left { app.scene.repaint_part(me.picture, four_each(me.bytes), left, top, right - left, low - top) }
+}
+
+/// Takes the fog away, for a look at the whole land.
+pub fn Fog.hide(me: Fog, mut app: bloodbit.App) { app.scene.show(me.node, false) }

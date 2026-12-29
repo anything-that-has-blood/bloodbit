@@ -1,0 +1,98 @@
+/// What comes in: letters with entries, and questions for settings.
+namespace hub
+
+/// A letter of the game has at most 200 entries, and each is shorter than 80 letters.
+const LONGEST: u64 = 32768
+const MOST_ENTRIES: u64 = 200
+/// The server knows the numbers of so many letters. An older one that comes again would count twice.
+const REMEMBERED: u64 = 100000
+
+/// A letter that has the right form: its number, where it comes from, and the entries.
+@derive(std.Show) struct Letter { number: str, from_: str, entries: Vec<ledger.Entry> }
+
+/// Nothing of a letter gets into the file as it came: each line is read, and what is no entry ends it.
+fn letter_in(text: str) -> Option<Letter> {
+    let lines = text.lines()
+    if lines.len() < 3 || lines.len() > MOST_ENTRIES + 4 { return .None }
+    let number = after(lines[0], "letter ") ?? return .None
+    if number.len() != 16 || !is_hex(number) || lines[1] != ledger.HEAD { return .None }
+    let letter = Letter { number, from_: "", entries: [] }
+    for line in lines[2..lines.len()] {
+        let word = after(line, "version ") ?? after(line, "system ") ?? ""
+        if word != "" && letter.entries.len() == 0 && ledger.is_name(word.replace(".", "-")) { letter.from_ = "${letter.from_} $word"; continue }
+        letter.entries.push(ledger.entry_in(line) ?? return .None)
+    }
+    .Some(letter)
+}
+
+fn after(line: str, start: str) -> Option<str> { if line.starts_with(start) { .Some(line[start.len()..line.len()].clone()) } else { .None } }
+
+fn is_hex(text: str) -> bool { for one in std.bytes.of_str(text) { if !(one >= '0' && one <= '9' || one >= 'a' && one <= 'f') { return false } }; true }
+
+/// The numbers of the letters that are in the file.
+struct Known { numbers: std.Map<str, bool> = std.Map.new(), row: Vec<str> = [], at: u64 = 0, read: bool = false }
+
+fn Known.add(mut me: Known, number: str) {
+    if me.numbers.lookup_str(number) is .Some(_) { return }
+    me.numbers.insert(number.clone(), true)
+    if me.row.len() < REMEMBERED { me.row.push(number.clone()); return }
+    let _ = me.numbers.remove(me.row[me.at])
+    me.row[me.at] = number.clone()
+    me.at = (me.at + 1) % REMEMBERED
+}
+
+/// The day and nothing smaller, so that nobody can compare the time with that of another list.
+fn day() -> str needs { std.sys.Clock } { let when = std.time.format_rfc3339(std.sys.Clock.wall()); when[0..10].clone() }
+
+/// A game can be on any site, so each page may write here and read the settings. There is nothing secret in them.
+layer Post(plan: Plan): bl.Web needs { bl.Log, std.sys.Fs, std.sys.Clock } {
+    let known: std.sync.Mutex<Known> = std.sync.Mutex.new(Known {})
+
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            let answer = if req.path == "/letters" {
+                    if req.method == "OPTIONS" { bl.Resp.empty(204).with_header("access-control-allow-headers", "content-type") }
+                    else if req.method != "POST" { bl.Fail.NotFound.to_resp() }
+                    else { std.sync.Mutex.with<Known, bl.Resp>(known) { mut known => take(plan, mut known, req.body) } }
+                }
+                else if req.method != "GET" && req.method != "HEAD" { bl.Fail.NotFound.to_resp() }
+                else if req.path == "/healthz" { bl.Health {}.healthz() }
+                else if after(req.path, "/settings/") is .Some(name) { settings(plan, name) }
+                else if plan.page == "" { bl.Fail.NotFound.to_resp() }
+                else if req.path == "/" && !req.raw_query.split("&").any({ part => part == "server" }) { bl.Resp.empty(302).with_header("location", if req.raw_query == "" { "/?server" } else { "/?server&${req.raw_query}" }) }
+                else if req.path == "/favicon.ico" { bl.Resp.empty(204) }
+                else { bl.recover(try bl.serve_file(plan.page, req.path[1..req.path.len()], req)) }
+            answer.with_default_header("access-control-allow-origin", "*").with_default_header("x-content-type-options", "nosniff").with_default_header("referrer-policy", "no-referrer")
+        }
+    }
+}
+
+fn settings(plan: Plan, name: str) -> bl.Resp needs { std.sys.Fs } {
+    if !name.ends_with(".toml") || !ledger.is_name(name[0..name.len() - 5].clone()) { return bl.Fail.NotFound.to_resp() }
+    let text = std.sys.Fs.read_text("${plan.folder}/settings/$name") ?? return bl.Fail.NotFound.to_resp()
+    bl.Resp.text(200, text).with_header("cache-control", "no-store")
+}
+
+/// 204 when the entries are in the file, also when they were there before. 422 for what is no letter: a game does not send that again. 507 when the file is full.
+fn take(plan: Plan, mut known: Known, body: str) -> bl.Resp needs { bl.Log, std.sys.Fs, std.sys.Clock } {
+    let file = "${plan.folder}/${ledger.FILE}"
+    if body.len() > LONGEST { return bl.Resp.text(413, "The letter is too long.\n") }
+    let letter = letter_in(body) ?? return bl.Resp.text(422, "This is no letter of a game.\n")
+    if !known.read {
+        known.read = true
+        for line in (std.sys.Fs.read_text(file) ?? "").lines() { if after(line, "letter ") is .Some(words) { known.add(words.split(" ")[0]) } }
+    }
+    if known.numbers.lookup_str(letter.number) is .Some(_) { return bl.Resp.empty(204) }
+    let size = if std.sys.Fs.exists(file) ?? false { try { std.sys.Fs.stat(file)?.len } catch { _ => plan.most } } else { 0 }
+    let lines = "letter ${letter.number} ${day()}${letter.from_}\n${std.text.join([one.line() for one in letter.entries], "\n")}\n"
+    if size + lines.len() > plan.most { bl.Log.error("$file is full. Move it away, and a new one begins."); return bl.Resp.empty(507) }
+    if (try write_down(file, lines)) is .Err(e) { bl.Log.error("The letter is not in $file: $e"); return bl.Resp.empty(500) }
+    known.add(letter.number)
+    bl.Resp.empty(204)
+}
+
+fn write_down(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, std.bytes.of_str(text))?
+}

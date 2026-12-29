@@ -67,7 +67,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `tools/bit web cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.
 - `sh tools/site.sh NAMES`: the fast way to the site. It builds these pages here and puts them online in some minutes, without a test. `sh tools/push.sh site` does it for the changed examples
   before its checks, and pushes then as always. Both are only for a person who wants to see a page soon; the push alone is enough.
-- The CI tests each push on Linux, Windows and macOS (`check.yml`, on Linux and Windows with the tests in a job of their own, and `check-macos.yml` alone because a free Mac can be missing; `again.yml` then starts the run again; `speech.yml` asks Windows and macOS what a screen reader hears, when that part changed), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
+- The CI tests each push on Linux, Windows and macOS (`check.yml`, on Linux and Windows with the tests in a job of their own, and `check-macos.yml` alone because a free Mac can be missing; `again.yml` then starts the run again; `speech.yml` asks each system what a screen reader hears, when that part changed), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
@@ -159,8 +159,9 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](voxel.md). `examples/tarn` is a whole game of blocks with it.
 `peers` is optional too: two or more computers in one game, which send only what the players press, see [`docs/peers.md`](peers.md) and `examples/puck`.
 `realm` is optional too: a server that holds the state and sends each player only what they may see, see [`docs/realm.md`](realm.md) and `examples/cove`.
+`lobby` is optional too: rooms with a code for both of these, and the window for them, see [`docs/lobby.md`](lobby.md). Its server is `servers/hall`.
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
-`tally` is optional too: what players do, as numbers under names, see [`docs/tally.md`](tally.md) and `examples/coins`.
+`tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
@@ -209,6 +210,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_PROBLEMS=1` | F12 writes the folder of a [problem](problems.md) also without a window; `0` turns the key off |
 | `BLOODBIT_SAVES=file` | keeps what `app.save` writes in this file; without a window nothing is kept otherwise |
+| `BLOODBIT_SERVER=http://127.0.0.1:8124` | letters of the game (`app.send_letter`, the package [`tally`](tally.md)) go to this server; without it a hidden game sends none |
 | `BLOODBIT_MESSAGES=1` | standard input and output are `app.messages` and `app.post`, see [`docs/messages.md`](messages.md) |
 | `BLOODBIT_STATE=1000` | writes the number of the state each 1,000 turns, with even turns and with keys pressed by chance (use it with `BLOODBIT_FRAMES=10000`) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |

@@ -1,0 +1,113 @@
+/// What the island looks like: its shape comes from files, and rules add the small bumps, the paints and all that grows.
+namespace fells
+
+/// The island has 8 x 8 km, and the files have a height each 8 metres of it.
+pub const FORM: land.Form = land.Form { cell: 1.0, levels: 6, low: -60.0, high: 700.0, first: Option.Some((0, 0)), last: Option.Some((2, 2)) }
+pub const FINEST: u32 = 3
+/// A page has one thread and less memory, so there the player sees half as far.
+fn form_here() -> land.Form { if std.os.target() is .Wasm { FORM.nearer() } else { FORM } }
+/// The path goes along x at this z.
+pub const PATH: f64 = 4096.0
+
+const WOODS: u32 = 2
+const FIR: u32 = 0
+const BIRCH: u32 = 1
+const STONE: u32 = 2
+const TUFT: u32 = 3
+
+@overflow(wrap)
+pub fn chance(x: i64, z: i64, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65535.0
+}
+
+/// Soft noise from 0 to 1.
+pub fn noise(x: f64, z: f64, seed: u32) -> f32 {
+    let (left, back) = (std.f64.floor(x), std.f64.floor(z))
+    let (u, v) = ((x - left).to_f32(), (z - back).to_f32())
+    let (column, row) = (left.to_i64(), back.to_i64())
+    let across = u * u * (3.0 - 2.0 * u)
+    let along = v * v * (3.0 - 2.0 * v)
+    let near = bloodbit.mix(chance(column, row, seed), chance(column + 1, row, seed), across)
+    bloodbit.mix(near, bloodbit.mix(chance(column, row + 1, seed), chance(column + 1, row + 1, seed), across), along)
+}
+
+/// Where the path is at x: it bends a little from side to side.
+pub fn path(x: f64) -> f64 { PATH + std.f64.sin(x * 0.0041) * 26.0 + std.f64.sin(x * 0.0113 + 1.0) * 9.0 }
+
+fn off_path(x: f64, z: f64) -> f32 { std.f64.abs(z - path(x)).to_f32() }
+
+/// How much wood stands there, from 0 to 1.
+fn wood(x: f64, z: f64, height: f32) -> f32 {
+    let much = noise(x * 0.0051, z * 0.0051, 41) * 0.7 + noise(x * 0.021, z * 0.021, 42) * 0.3
+    let open = bloodbit.clamp((off_path(x, z) - 7.0) * 0.05, 0.0, 1.0)
+    bloodbit.clamp((much - 0.42) * 5.0, 0.0, 1.0) * open * bloodbit.clamp((330.0 - height) * 0.01, 0.0, 1.0) * bloodbit.clamp((height - 4.0) * 0.3, 0.0, 1.0)
+}
+
+pub struct Island { sheets: land.Sheets = land.Sheets { folder: "examples/fells/land", level: FINEST } }
+
+impl land.Ground for Island {
+    fn files(me: Island, form: land.Form, tile: land.Tile) -> Vec<str> { land.Ground.files<land.Sheets>(me.sheets, form, tile) }
+    fn read(mut me: Island, form: land.Form, tile: land.Tile, move files: Vec<Vec<u8>>) { land.Ground.read<land.Sheets>(mut me.sheets, form, tile, move files) }
+
+    fn height(me: Island, x: f64, z: f64) -> f32 {
+        let bumps = (noise(x * 0.031, z * 0.031, 11) - 0.5) * 5.0 + (noise(x * 0.09, z * 0.09, 12) - 0.5) * 1.8 + (noise(x * 0.31, z * 0.31, 13) - 0.5) * 0.35
+        let trodden = bloodbit.clamp((off_path(x, z) - 1.0) / 9.0, 0.06, 1.0)
+        land.Ground.height<land.Sheets>(me.sheets, x, z) + bumps * trodden
+    }
+
+    /// Grass, rock, earth and snow.
+    fn cover(me: Island, site: land.Site) -> [f32; 4] {
+        let wild = noise(site.x * 0.043, site.z * 0.043, 21) - 0.5
+        let steep = bloodbit.clamp((site.slope - 0.72 + wild * 0.35) * 4.0, 0.0, 1.0)
+        let snow = bloodbit.clamp((site.height - 400.0 + wild * 90.0) * 0.03, 0.0, 1.0) * bloodbit.clamp((1.1 - site.slope) * 3.0, 0.0, 1.0)
+        let shore = bloodbit.clamp((3.0 + wild * 3.0 - site.height) * 0.7, 0.0, 1.0)
+        let trail = bloodbit.clamp(1.9 + wild * 1.2 - off_path(site.x, site.z), 0.0, 1.0)
+        let earth = std.f32.max(std.f32.max(shore, trail), std.f32.max(wood(site.x, site.z, site.height) * 0.6, bloodbit.clamp((site.height - 260.0 + wild * 160.0) * 0.008, 0.0, 0.7)))
+        let rest = 1.0 - snow
+        [rest * (1.0 - steep) * (1.0 - earth), rest * steep, rest * (1.0 - steep) * earth, snow]
+    }
+
+    fn plants(me: Island, form: land.Form, tile: land.Tile) -> Vec<land.Plant> {
+        let plants: Vec<land.Plant> = []
+        if tile.level != WOODS && tile.level != 0 { return plants }
+        let apart: f64 = if tile.level == 0 { 1.15 } else { 6.5 }
+        let corner = form.corner(tile)
+        let count = (form.wide(tile.level) / apart).to_i64()
+        for row in 0..count { for column in 0..count {
+            let (a, b) = (tile.x * count + column, tile.z * count + row)
+            let x = corner.x + (column.to_f64() + chance(a, b, 51).to_f64()) * apart
+            let z = corner.z + (row.to_f64() + chance(a, b, 52).to_f64()) * apart
+            let pick = chance(a, b, 53)
+            if off_path(x, z) < 1.7 { continue }
+            let height = me.height_there(x, z)
+            let turn = geo.Quat.turned(geo.Vec3.UP, chance(a, b, 54) * std.f32.TAU)
+            let grown = 0.7 + chance(a, b, 55) * 0.6
+            let slope = me.slope_there(x, z, height)
+            let wooded = wood(x, z, height)
+            if height < 3.5 { continue }
+            if tile.level == 0 {
+                if slope > 0.8 || height > 390.0 || pick < wooded * 0.8 { continue }
+                plants.push(land.Plant { kind: TUFT, at: geo.place(x, (height - 0.03).to_f64(), z), turn, size: geo.vec3(grown, grown * (0.6 + noise(x * 0.05, z * 0.05, 56) * 0.9), grown), colour: tint(a, b, 0.75, 0.25) })
+                continue
+            }
+            let kind = if pick < wooded * 0.62 && slope < 0.85 { if noise(x * 0.012, z * 0.012, 57) + chance(a, b, 58) * 0.3 < 0.47 { BIRCH } else { FIR } } else if pick > 0.988 { STONE } else { continue }
+            let size = if kind == FIR { 8.0 + grown * 9.0 } else if kind == BIRCH { 6.0 + grown * 6.0 } else { grown * grown * 1.6 }
+            plants.push(land.Plant { kind, at: geo.place(x, (height - 0.02 * size).to_f64(), z), turn, size: geo.vec3(size, size, size), colour: tint(a, b, 0.8, 0.2) })
+        } }
+        plants
+    }
+}
+
+fn Island.height_there(me: Island, x: f64, z: f64) -> f32 { land.Ground.height<Island>(me, x, z) }
+
+fn Island.slope_there(me: Island, x: f64, z: f64, height: f32) -> f32 {
+    let (by_x, by_z) = (me.height_there(x + 1.0, z) - height, me.height_there(x, z + 1.0) - height)
+    std.f32.sqrt(by_x * by_x + by_z * by_z)
+}
+
+fn tint(x: i64, z: i64, least: f32, more: f32) -> u32 {
+    let light = least + chance(x, z, 61) * more
+    geo.rgb(light * (0.93 + chance(x, z, 62) * 0.07), light, light * 0.93).number()
+}

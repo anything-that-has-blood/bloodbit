@@ -1,0 +1,116 @@
+/// The way of a band, metre by metre, with the room beside it. A formation is a row of places on it, so it gets narrow before a gate and wide again behind it.
+namespace army
+
+/// How the units of a band stand: next to one another, behind one another, or like a point.
+@derive(Copy, Eq, std.Show, papers.Kept, bind.Pack) pub enum Shape { Line, Column, Wedge }
+
+/// A place on a way, where it goes from there, and the metres of free floor to the left and to the right.
+@derive(Copy, papers.Kept) struct Spot { at: geo.Place, way: geo.Vec2, left: f32 = 0.0, right: f32 = 0.0 }
+
+/// From one spot to the next, in metres.
+const STRIDE: f32 = 1.0
+/// The most who stand next to one another.
+const WIDEST: u64 = 40
+/// A formation gets so many metres narrower on each side in each metre before a gate.
+const FUNNEL: f32 = 1.0
+
+@derive(papers.Kept) struct Trail { spots: Vec<Spot> = [] }
+
+fn right_of(way: geo.Vec2) -> geo.Vec2 { geo.vec2(-way.y, way.x) }
+fn deep(way: geo.Vec2) -> geo.Vec3 { geo.vec3(way.x, 0.0, way.y) }
+
+fn Trail.long(me: Trail) -> f32 { std.f32.max(me.spots.len().to_f32() - 1.0, 0.0) * STRIDE }
+
+/// The spot at so many metres along the way, and the way goes on straight before its begin and after its end.
+fn Trail.spot(me: Trail, along: f32) -> Spot {
+    let last = me.spots.len() - 1
+    let on = along / STRIDE
+    if on <= 0.0 { let first = me.spots[0]; return Spot { at: first.at.add(deep(first.way).scale(along)), ..first } }
+    if on >= last.to_f32() { let end = me.spots[last]; return Spot { at: end.at.add(deep(end.way).scale(along - last.to_f32() * STRIDE)), ..end } }
+    let from_ = me.spots[on.to_u64()]
+    let to = me.spots[on.to_u64() + 1]
+    let part = on - on.to_u64().to_f32()
+    Spot { at: from_.at.lerp(to.at, part), way: from_.way.lerp(to.way, part).normalized(), left: geo.mix(from_.left, to.left, part), right: geo.mix(from_.right, to.right, part) }
+}
+
+fn Spot.beside(spot: Spot, aside: f32) -> geo.Place { spot.at.add(deep(right_of(spot.way)).scale(aside)) }
+fn Trail.at(me: Trail, along: f32, aside: f32) -> geo.Place { me.spot(along).beside(aside) }
+
+/// Where a place is on the way: metres along it and to the right. It looks round `near`, or at the whole way.
+fn Trail.find(me: Trail, at: geo.Place, near: Option<f32> = Option.None) -> (f32, f32) {
+    let last = me.spots.len() - 1
+    let (from_, to) = if near is .Some(along) { let middle = geo.clamp(along / STRIDE, 0.0, last.to_f32()).to_u64(); (std.num.max(middle, 4) - 4, std.num.min(middle + 4, last)) } else { (0u64, last) }
+    let best = from_
+    let least = std.f32.INFINITY
+    for i in from_..=to {
+        let far = me.spots[i].at.sub(at).flat().length_squared()
+        if far < least { least = far; best = i }
+    }
+    let spot = me.spots[best]
+    let way = at.sub(spot.at).flat()
+    (best.to_f32() * STRIDE + way.dot(spot.way), way.dot(right_of(spot.way)))
+}
+
+/// A way through these corners on the floor of the map, with at most `most` metres of room to each side.
+fn trail_of(map: ways.Map, corners: [geo.Place], most: f32) -> Trail {
+    let spots: Vec<Spot> = [Spot { at: corners[0], way: geo.Vec2.UP }]
+    for i in 1..corners.len() {
+        loop {
+            let at = spots[spots.len() - 1].at
+            let ahead = corners[i].sub(at).flat()
+            let far = ahead.length()
+            if far < STRIDE * if i + 1 == corners.len() { 0.5 } else { 1.0 } { break }
+            let next = map.walk(at, deep(ahead.scale(std.f32.min(STRIDE / far, 1.0))))
+            if next.sub(at).flat().length() < STRIDE * 0.2 { break }
+            spots.push(Spot { at: next, way: ahead.scale(1.0 / far) })
+        }
+    }
+    let last = spots.len() - 1
+    let places = [spot.at for spot in spots]
+    for i in 0..=last {
+        let way = places[std.num.min(i + 3, last)].sub(places[std.num.max(i, 3) - 3]).flat()
+        if way.length() > 0.1 { spots[i].way = way.normalized() } else if corners.len() > 1 { let whole = corners[corners.len() - 1].sub(corners[0]).flat(); if whole.length() > 0.01 { spots[i].way = whole.normalized() } }
+        let right = deep(right_of(spots[i].way))
+        spots[i].left = map.free(places[i], right.neg(), most)
+        spots[i].right = map.free(places[i], right, most)
+    }
+    for i in 1..=last { spots[i].left = std.f32.min(spots[i].left, spots[i - 1].left + FUNNEL * STRIDE); spots[i].right = std.f32.min(spots[i].right, spots[i - 1].right + FUNNEL * STRIDE) }
+    for k in 1..=last { let i = last - k; spots[i].left = std.f32.min(spots[i].left, spots[i + 1].left + FUNNEL * STRIDE); spots[i].right = std.f32.min(spots[i].right, spots[i + 1].right + FUNNEL * STRIDE) }
+    Trail { spots }
+}
+
+/// So many want to stand in a row, counted from the front.
+fn Shape.wide(shape: Shape, count: u64, row: u64) -> u64 {
+    match shape {
+        .Line => geo.clamp_whole(((count + 3) / 4).to_i32(), 1, WIDEST.to_i32()).to_u64()
+        .Column => std.num.max(std.f32.sqrt(count.to_f32() / 5.0).to_u64(), 2)
+        .Wedge => row * 2 + 1
+    }
+}
+
+/// How many metres a formation is deep on open land.
+fn Shape.depth(shape: Shape, count: u64, gap: f32) -> f32 {
+    let (left, row) = (count, 0u64)
+    while left > 0 { left -= std.num.min(shape.wide(count, row), left); row += 1 }
+    std.num.max(row, 1).to_f32() * gap - gap
+}
+
+/// A row of a formation: where it is on the way, how many stand in it, and where the first one on the left stands.
+@derive(Copy) struct Row { along: f32, count: u64, first: f32 }
+
+/// The rows of a formation whose first row is at `front`. Each has as many units as its shape wants and as the room there lets in.
+fn rows(trail: Trail, shape: Shape, front: f32, count: u64, gap: f32) -> Vec<Row> {
+    let all: Vec<Row> = []
+    let left = count
+    while left > 0 {
+        let along = front - all.len().to_f32() * gap
+        let spot = trail.spot(along)
+        let fits = ((spot.left + spot.right) / gap).to_u64() + 1
+        let here = std.num.min(std.num.min(shape.wide(count, all.len()), fits), left)
+        let half = (here - 1).to_f32() * gap * 0.5
+        let middle = geo.clamp(0.0, half - spot.left, std.f32.max(spot.right - half, half - spot.left))
+        all.push(Row { along, count: here, first: middle - half })
+        left -= here
+    }
+    all
+}

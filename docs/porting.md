@@ -162,7 +162,7 @@ All other packages reach the system only through capabilities (`needs`). This is
 | `std.sys.Clock` | `now` for the turns, `wall` for dates, `sleep` in the thread of the sound and while nobody sees the window | needed |
 | `std.sys.Env` | the variables that begin with `BLOODBIT_`, and `LOCALAPPDATA`, `XDG_DATA_HOME` or `HOME` for the folder of the saves ([`place.blood`](../packages/bloodbit/place.blood)) | no variable is there. A port sets `XDG_DATA_HOME` for the saves and `BLOODBIT_RESOURCES` for the files of the game before it starts the game, as `mobile.c` does |
 | `std.sys.Stdio` | `eprintln` for the log, input and output for messages | nothing is written |
-| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `git` and `curl`: the first one only without a pack, the last only to send a report of a crash | reports are not sent, or go through `window_ask` as on phones |
+| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `git` and `curl`: the first one only without a pack, the last only to send a report of a crash or a letter of `app.send_letter`, and to ask a server for a text | reports and letters are not sent, or go through `window_ask` as on phones |
 | `std.tasks` | threads: meshes, sound, files, shaders that are made ready | `PoolTasks` with one thread, as on the web. The frame does the work |
 
 ## In which order

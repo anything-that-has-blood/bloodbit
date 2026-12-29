@@ -15,7 +15,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[ruckus](https://anything-that-has-blood.github.io/bloodbit/ruckus/)**: four fighters on floating roofs, for one to four players, also over a network; models on one computer made all pictures and sounds, in two sizes ([code](../examples/ruckus/ruckus.blood))
 - **[stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/)**: sharp 2D: a drawn figure made of limbs, layers of a forest, a lantern and 10,000 leaves ([code](../examples/stroll/stroll.blood))
 - **[pinball](https://anything-that-has-blood.github.io/bloodbit/pinball/)**: a fast ball, bumpers and flippers ([code](../examples/pinball/pinball.blood))
-- **[puck](https://anything-that-has-blood.github.io/bloodbit/puck/)**: air hockey against the computer, or against somebody in a second window ([code](../examples/puck/puck.blood))
+- **[puck](https://anything-that-has-blood.github.io/bloodbit/puck/)**: air hockey against the computer, or against somebody in a second window, or far away with a code of five letters ([code](../examples/puck/puck.blood))
 - **[cove](https://anything-that-has-blood.github.io/bloodbit/cove/)**: gather pearls on a beach at night and bury them where nobody looks; a server tells each player only what their lantern shows ([code](../examples/cove/cove.blood))
 
 ## Large worlds
@@ -87,6 +87,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[furnace](https://anything-that-has-blood.github.io/bloodbit/furnace/)** Return light lost between rough facets and check white metal and paint in a white furnace. ([code](../examples/furnace/furnace.blood))
 - **[gates](https://anything-that-has-blood.github.io/bloodbit/gates/)**: three levels with plates, gates, guards and slow motion ([code](../examples/gates/gates.blood))
 - **[glare](https://anything-that-has-blood.github.io/bloodbit/glare/)** Compare a lens scattering profile with bloom at different exposures and spreads. ([code](../examples/glare/glare.blood))
+- **[fells](https://anything-that-has-blood.github.io/bloodbit/fells/)**: a walk of 4 km through an island that loads in parts, with woods and grass in the wind, rain and snow ([code](../examples/fells/fells.blood))
 - **[golem](https://anything-that-has-blood.github.io/bloodbit/golem/)**: a stone figure that came without bones and walks ([code](../examples/golem/golem.blood))
 - **[golf](https://anything-that-has-blood.github.io/bloodbit/golf/)**: three small holes from a text file ([code](../examples/golf/golf.blood))
 - **[hamlet](https://anything-that-has-blood.github.io/bloodbit/hamlet/)**: houses for money with undo, and 50,000 people at up to 64 times the speed ([code](../examples/hamlet/hamlet.blood))
@@ -96,10 +97,11 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[hum](https://anything-that-has-blood.github.io/bloodbit/hum/)**: a paper bird that rises with the voice of the player, after the player agreed to the microphone ([code](../examples/hum/hum.blood))
 - **[hybrid](https://anything-that-has-blood.github.io/bloodbit/hybrid/)**: a block behind the camera casts a shadow and appears in brushed metal. Compare shadow maps, Vulkan ray queries and path tracing ([code](../examples/hybrid/hybrid.blood)).
 - **[rally](https://anything-that-has-blood.github.io/bloodbit/rally/)**: a race in the hills against a driver of the computer, with springs, tyres, gears, and a switch for each help ([code](../examples/rally/rally.blood))
-- **[bailey](https://anything-that-has-blood.github.io/bloodbit/bailey/)**: a knight fights two warriors and climbs the walls of a yard, with combos, shield, dodge and a lock ([code](../examples/bailey/bailey.blood))
+- **[bailey](https://anything-that-has-blood.github.io/bloodbit/bailey/)**: a knight fights two warriors and climbs the walls of a yard, with combos, shield, dodge, a lock and a crossbow, ivy, a pool, a beam to slide under and walls for cover ([code](../examples/bailey/bailey.blood))
 - **[kart](https://anything-that-has-blood.github.io/bloodbit/kart/)**: a steering wheel with pedals drives a kart, and the wheel pushes back ([code](../examples/kart/kart.blood))
 - **[knoll](https://anything-that-has-blood.github.io/bloodbit/knoll/)**: houses along a road by a drag, a wood in a free outline, and the noise of a sawmill as colours on the hills ([code](../examples/knoll/knoll.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))
+- **[rampart](https://anything-that-has-blood.github.io/bloodbit/rampart/)**: 200 against 200 and a wall with one gate; choose units, send them in a line, a column or a wedge, and see only what they see ([code](../examples/rampart/rampart.blood))
 - **[lights](https://anything-that-has-blood.github.io/bloodbit/lights/)**: sun, point and spot lights with shadows ([code](../examples/lights/lights.blood))
 - **[limber](https://anything-that-has-blood.github.io/bloodbit/limber/)**: one mole with its bones made in five ways, who walks, raises its hands and bends each finger while you see the skeleton ([code](../examples/limber/limber.blood))
 - **[loaf](https://anything-that-has-blood.github.io/bloodbit/loaf/)**: five porters carry grain, flour and bread; take the mill away, and each place says what it lacks ([code](../examples/loaf/loaf.blood))
@@ -109,6 +111,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[outfit](https://anything-that-has-blood.github.io/bloodbit/outfit/)**: helmets and coats that change while a figure moves, and what it does in a text file ([code](../examples/outfit/outfit.blood))
 - **[panel](https://anything-that-has-blood.github.io/bloodbit/panel/)** Change a round ceiling light at fixed power and move a block through its penumbra. ([code](../examples/panel/panel.blood))
 - **[pasture](https://anything-that-has-blood.github.io/bloodbit/pasture/)**: a shepherd and his shy deer, flat as in a picture book and drawn from outlines in the code ([code](../examples/pasture/pasture.blood))
+- **[orchard](https://anything-that-has-blood.github.io/bloodbit/orchard/)**: catch apples, and see what its maker learns from it: statistics after a yes, settings from a server, an experiment with a wider basket ([code](../examples/orchard/orchard.blood))
 - **[plush](https://anything-that-has-blood.github.io/bloodbit/plush/)** Grow a windblown coat on a moving mesh and thin it at a distance. ([code](../examples/plush/plush.blood))
 - **[pocket](https://anything-that-has-blood.github.io/bloodbit/pocket/)**: what a phone can do beside the game: shake, share, remind ([code](../examples/pocket/pocket.blood))
 - **[relight](https://anything-that-has-blood.github.io/bloodbit/relight/)**: 128 moving lamps on the GPU. May freeze slow devices ([code](../examples/relight/relight.blood))

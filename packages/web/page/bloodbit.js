@@ -83,7 +83,7 @@ function pageCalls(memory, files, given) {
         page_write(path, length, from, size) {
             const bytes = memory.bytes(from, size).slice();
             files.set(name(path, length), bytes);
-            keepFile(name(path, length), bytes);
+            if (!PASSING.test(name(path, length))) keepFile(name(path, length), bytes);
         },
         page_variable(name, length, to, room) {
             const value = variables.get(memory.text(name, length));
@@ -92,6 +92,8 @@ function pageCalls(memory, files, given) {
     };
 }
 
+/// Letters to a server and their answers. The browser does not keep them.
+const PASSING = /(^|\/)letters\/[^/]*$/;
 /// What the engine writes about a mistake of the game.
 const FAULT = /^(error: |A shader of the game is )/;
 const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
@@ -128,7 +130,7 @@ async function play() {
     const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
-    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas, files }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
     const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
     if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
     const { exports } = await WebAssembly.instantiate(module, { env: calls });

@@ -1,0 +1,172 @@
+/// Weapons that shoot at the two fighters of the ring.
+namespace feats
+
+const ARMS: str = """
+[guns.rifle]
+rate = 10.0
+holds = true
+harm = 10.0
+spread = 0.0
+widens = 0.6
+widest = 4.0
+calms = 5.0
+walks = 0.0
+magazine = 100
+
+[guns.bow]
+rate = 1.0
+harm = 40.0
+spread = 0.0
+speed = 20.0
+far = 18.0
+thick = 0.02
+magazine = 1
+reload = 0.5
+
+[guns.lob]
+rate = 1.0
+spread = 0.0
+speed = 10.0
+drop = 10.0
+far = 60.0
+
+[guns.shot]
+rate = 2.0
+count = 8
+harm = 5.0
+spread = 1.0
+fades = [2.0, 10.0]
+least = 0.2
+magazine = 4
+reload = 0.4
+single = true
+"""
+
+@derive(bloodbit.Content) struct Rack { guns: bloodbit.Book<Gun> }
+
+fn rack() -> Guns {
+    let paper = papers.read_paper("guns.toml", std.bytes.of_str(ARMS))
+    let made = bloodbit.Content.read<Rack>(mut paper, 0)
+    assert std.text.join(paper.faults, "; ") == ""
+    Guns.of(made.guns)
+}
+
+/// The ring with a target so many metres away, and a weapon at the height of the chest.
+struct Range { trial: bloodbit.Trial<Ring>, guns: Guns, arm: u64, to: geo.Place, from_: geo.Place = geo.Place { x: 0.0, y: 1.0, z: -0.5 }, shots: u64 = 0, landings: Vec<Landing> = [], events: Vec<Event> = [] }
+
+fn range(gun: str, far: f32) -> Range needs { std.sys.Host, std.tasks.Tasks } {
+    let me = Range { trial: ring(), guns: rack(), arm: 0, to: geo.place(0.0, 1.0, -0.5 - far.to_f64()) }
+    me.arm = me.guns.give(0, gun)
+    me.trial.app.scene.move_to(me.trial.game.fight.all[1].figure, me.to.with_y(0.0))
+    me.trial.game.fight.all[1].life = 100000.0
+    me.trial.wait(0.05)
+    me
+}
+
+fn Range.go(mut me: Range, seconds: f32, down: bool, lap: f32 = 0.0166667) needs { std.sys.Host, std.tasks.Tasks } {
+    me.trial.app.speed = lap * 60.0
+    for _ in 0..std.f32.round_ties_even(seconds / lap).to_u32() {
+        me.trial.turn([])
+        me.guns.hold(me.arm, me.from_, me.to)
+        me.guns.pull(me.arm, down)
+        me.guns.turn(mut me.trial.game.fight, mut me.trial.app.scene, me.trial.game.space, lap)
+        me.shots += me.guns.shots.len()
+        for one in me.guns.landings { me.landings.push(one) }
+        for one in me.trial.game.fight.events { me.events.push(one.clone()) }
+    }
+}
+
+test "a weapon shoots as fast at 30 as at 144 turns a second, and its bullets hit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for lap in [1.0f32 / 30.0, 1.0 / 60.0, 1.0 / 144.0] {
+            let me = range("rifle", 3.0)
+            me.go(2.0, true, lap)
+            assert me.shots >= 20 && me.shots <= 21
+            assert me.events.len() == me.shots && me.events[0].deed == .Cut && me.events[0].zone == "body"
+        }
+    }
+}
+
+test "the spread grows with each shot, stays below its most, and calms down" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let me = range("rifle", 30.0)
+        me.go(0.05, true)
+        assert me.guns.spread(0) > 0.3 && me.guns.spread(0) < 0.61
+        me.go(3.0, true)
+        assert me.guns.spread(0) <= 4.0 && me.guns.kick(0).y > 0.0
+        for one in me.landings { let way = one.at.sub(one.from_); assert way.angle_to(geo.Vec3.FORWARD) <= geo.radians(4.01) }
+        me.go(1.0, false)
+        assert me.guns.spread(0) < 0.001 && std.f32.abs(me.guns.kick(0).y) < 0.001
+    }
+}
+
+test "a bullet with a time of flight comes later, misses who went away, and hits who is led" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for lap in [1.0f32 / 30.0, 1.0 / 60.0] {
+            let me = range("bow", 10.0)
+            me.go(0.05, true, lap)
+            me.go(0.35, false, lap)
+            assert me.events.len() == 0 && me.guns.bullets.len() == 1
+            me.go(0.2, false, lap)
+            assert me.events.len() == 1 && std.f64.abs(me.events[0].at.z + 10.0) < 0.6
+        }
+        for (lead, hits) in [(0.0f64, 0u64), (2.0, 1)] {
+            let me = range("bow", 10.0)
+            let foe = me.trial.game.fight.all[1].figure
+            me.to = me.to.add(.{ x: lead.to_f32() })
+            for turn in 0..60u32 {
+                me.trial.app.scene.move_to(foe, geo.place(turn.to_f64() / 60.0 * 4.0, 0.0, -10.5))
+                me.go(1.0 / 60.0, turn < 2)
+            }
+            assert "${me.events.len()} ${if me.events.len() == hits { "" } else { me.guns.why(0) }}" == "$hits "
+            if hits == 0 { assert me.guns.why(0).contains("came no nearer than") }
+        }
+    }
+}
+
+test "a bullet that falls lands where the sum says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for lap in [1.0f32 / 30.0, 1.0 / 60.0] {
+            let me = range("lob", 50.0)
+            me.trial.game.space.add(.Box { size: geo.vec3(100.0, 1.0, 100.0) }, geo.place(0.0, -0.5, 0.0))
+            me.trial.app.scene.move_to(me.trial.game.fight.all[1].figure, geo.place(9.0, 0.0, 9.0))
+            me.go(0.05, true, lap)
+            me.go(1.0, false, lap)
+            assert me.landings.len() == 1 && me.landings[0].end == .Wall
+            assert std.f64.abs(me.landings[0].at.z + 0.5 + 10.0 * std.f64.sqrt(0.2)) < 0.05
+        }
+    }
+}
+
+test "a wall stops a bullet, also one that is there at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for gun in ["rifle", "bow"] {
+            let me = range(gun, 8.0)
+            me.trial.game.space.add(.Box { size: geo.vec3(4.0, 4.0, 0.01) }, geo.place(0.0, 1.0, -4.0))
+            me.go(1.0, true)
+            assert me.events.len() == 0 && me.landings[0].end == .Wall && std.f64.abs(me.landings[0].at.z + 3.995) < 0.01
+            assert me.guns.why(0).contains("hit a wall after 3.5 m")
+        }
+    }
+}
+
+test "a shotgun has many bullets that lose harm on the way, and is filled one by one until a shot" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let me = range("shot", 1.8)
+        me.go(0.02, true)
+        assert me.landings.len() == 8
+        let near = me.trial.game.fight.all[1].life
+        assert near < 100000.0 - 20.0
+        let far = range("shot", 12.0)
+        far.go(0.02, true)
+        for one in far.events { assert one.harm < 2.0 }
+        me.go(0.5, false)
+        for _ in 0..3 { me.go(LAP, true); me.go(0.5, false) }
+        assert me.shots == 4 && me.guns.arms[0].loaded == 0
+        me.guns.fill(0)
+        me.go(0.85, false)
+        assert me.guns.arms[0].loaded == 2
+        me.go(0.05, true)
+        assert me.shots == 5 && me.guns.arms[0].loaded == 1 && me.guns.arms[0].fills == 0.0
+    }
+}

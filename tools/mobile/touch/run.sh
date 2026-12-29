@@ -39,6 +39,8 @@ server=$!
 xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 play others -only-testing:Touch/Touch/testCrashReport -only-testing:Touch/Touch/testKeyboard -only-testing:Touch/Touch/testPocket
 kill "$server" 2>/dev/null || true
+# Its second reminder would cover the count of coins.
+xcrun simctl uninstall "$device" org.bloodbit.pocket
 xcrun simctl spawn "$device" log show --start "$first" --style compact --predicate 'eventMessage CONTAINS[c] "review" AND (process == "pocket" OR process CONTAINS[c] "store")' >"$pictures/review.txt"
 began=$(date "+%Y-%m-%d %H:%M:%S")
 play touch -only-testing:Touch/Touch/testFingersSleepAndSaves
