@@ -41,6 +41,7 @@ toil = 1.0            # an entry that is there already changes only what it says
 - **The name** is the one of the folder: small letters, numbers, `_` and `-`. The same name in both places counts once, and the one of the game stays.
 - **The order**: first those of the game, then those of the player, each by name. `after = ["trees"]` waits for another mod if it is there, `needs = ["trees"]` must have it. **The last one wins.**
 - **Files in the place of others** have the same path as in the game. They can be models, materials, pictures (PNG, JPEG, WebP), clips, sounds, texts (`.toml`, `.txt`) and saved scenes, which are levels. All else in the folder is not read. The pictures of menus cannot be changed.
+  A model from `bloodbit add` can share its pictures: the mod then brings `assets/shared/NAME.picture` too, and the mistake names the file when it is not there.
 - **`like = "Slate"`** works in `add` too, also with entries of the game and of mods before.
 - `more.files("world.toml")` gives the paths of `add/world.toml` of all mods, for [`records`](records.md): `for path in more.files("world.toml") { world.layer(mut app, path) }`.
 
@@ -77,7 +78,7 @@ for wish in provide { Sight(me.world) } { me.mods.run(mut app) } {              
 - **An ask** (`asks`) only looks: the layer has a `view` of the game, so it cannot change anything. **A deed** (`deeds`) comes out of `run`, in the order of the mods.
 - **Check each wish as if a stranger said it.** `wish.whole(0)`, `wish.number(0)`, `wish.word(3)` and `wish.yes(0)` give 0 or nothing for a wrong value, never more than an `i32` and never more than 300 letters. If the place exists, if it is near, if a player may do it: that only the game knows.
 - **Values** are numbers, texts, `true`, `false` and `nil`, at most 8 in a call.
-- **What the code keeps** is `keep`: numbers, texts and tables, at most 64 KB. `me.mods.keep(mut app)` saves it with `app.save`, in the turn in which the game saves its world, and `open` reads it. A game with `app.save_game` puts the text of `me.mods.kept(mut app)` into its own state, leaves the field out of its save with `@papers.Kept(how: "not")`, and calls `me.mods.remember(mut app, text)` after a load.
+- **What the code keeps** is `keep`: numbers, texts and tables, at most 64 KB. `me.mods.keep(mut app)` saves it with `app.save`, in the turn in which the game saves its world, and `open` reads it. A game with `app.save_game` puts the text of `me.mods.kept(mut app)` into its own state, writes `@papers.Kept(how: "stays")` before the field `mods`, and calls `me.mods.remember(mut app, text)` after a load.
 - **`print`** goes to `tools/bit tarn "mods said moon_bridge"`, the last 20 lines.
 - The file is one. `require` is not there, and other files with `.lua` are not run.
 
