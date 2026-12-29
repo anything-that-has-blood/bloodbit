@@ -1,0 +1,183 @@
+namespace render
+
+const YARD_LOOK: str = "shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.8); }\n"
+
+/// A yard with walls, thin bars, a roof that hangs over it and things far away, in a low sun.
+fn a_yard(mut old: stage.Stage) -> stage.Stage {
+    let scene = a_stage(mut old)
+    let grey = scene.material(scene.look(YARD_LOOK))
+    let _ = scene.still(stage.box(geo.vec3(400.0, 0.2, 400.0)), grey)
+    let boxes = scene.still(stage.box(geo.vec3(1.0, 1.0, 1.0)), grey)
+    let places: Vec<f32> = []
+    for (at, size) in [
+        (geo.vec3(-2.0, 1.1, -2.0), geo.vec3(0.3, 2.0, 3.0))
+        (geo.vec3(2.0, 2.1, -4.0), geo.vec3(3.0, 0.2, 3.0))
+        (geo.vec3(0.5, 0.6, -1.0), geo.vec3(0.04, 1.0, 0.04))
+        (geo.vec3(0.9, 0.6, -1.0), geo.vec3(0.04, 1.0, 0.04))
+        (geo.vec3(-8.0, 3.1, -20.0), geo.vec3(4.0, 6.0, 4.0))
+        (geo.vec3(12.0, 5.1, -45.0), geo.vec3(8.0, 10.0, 6.0))
+    ] { stage.push_instance(mut places, geo.placed(at, geo.Quat.turned(geo.Vec3.UP, 0.3), size), geo.Colour.WHITE, geo.Vec4 {}) }
+    scene.set_instances(boxes, move places)
+    scene.lowest = 0.0
+    scene.highest = 11.0
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(0.0, 1.7, 4.0), geo.Quat.turned(geo.Vec3.RIGHT, -0.12), geo.Vec3.ONE), perspective: true, size: 60.0, near: 0.1, far: 300.0 }
+    scene.sun = stage.Sun { way: geo.vec3(0.5, 0.7, 0.35), energy: 2.0, reach: 120.0, steps: 4 }
+    scene
+}
+
+const YARD: (u32, u32) = (320, 180)
+
+fn Renderer.yard(mut me: Renderer, mut scene: stage.Stage, pictures: u32) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    for _ in 1..pictures { let _ = me.whole(mut scene, YARD.0, YARD.1)? }
+    me.whole(mut scene, YARD.0, YARD.1)?
+}
+
+/// How many pixels are light in one picture and dark in the other, though all their neighbours are alike in both: a gap, a dot or a line, and not only an edge that lies a little elsewhere.
+fn gaps(one: [u8], other: [u8]) -> u64 {
+    let (wide, high) = (YARD.0.to_u64(), YARD.1.to_u64())
+    let count: u64 = 0
+    for y in 1..high - 1 { for x in 1..wide - 1 {
+        let at = (y * wide + x) * 4
+        if std.num.max(one[at], other[at]) - std.num.min(one[at], other[at]) < 40 { continue }
+        let (low, top) = (255u8, 0u8)
+        for near in [at - 4, at, at + 4, at - wide * 4, at + wide * 4, at - wide * 4 - 4, at - wide * 4 + 4, at + wide * 4 - 4, at + wide * 4 + 4] { low = std.num.min(low, other[near]); top = std.num.max(top, other[near]) }
+        if top - low < 20 { count += 1 }
+    } }
+    count
+}
+
+/// How many pixels are not alike.
+fn unlike(one: [u8], other: [u8]) -> u64 {
+    let count: u64 = 0
+    for i in 0..one.len() / 4 { if std.num.max(one[i * 4], other[i * 4]) - std.num.min(one[i * 4], other[i * 4]) > 40 { count += 1 } }
+    count
+}
+
+fn Renderer.pages_there(me: Renderer) -> (bool, bool, u64, u64) {
+    if me.pages is .Some(pages) { (pages.ready, pages.moving, pages.paints.len(), pages.known.len()) } else { (false, false, 0, 0) }
+}
+
+const YARD_QUALITY: Quality = Quality { samples: 1, smooth: false, shadow_size: 2048, lamp_size: 256, soft_shadow: false }
+
+test "the shadow of the sun in pages is that of a very fine shadow picture" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("pages")?
+        let old = stage.Stage {}
+        let scene = a_yard(mut old)
+        let sun = scene.sun
+        for (soft, wide) in [(false, 0.0f32), (true, 0.0), (true, 0.02)] {
+            scene.sun = stage.Sun { wide, ..sun }
+            renderer.take_quality(Quality { shadow_size: 8192, soft_shadow: soft, ..YARD_QUALITY })?
+            let fine = renderer.yard(mut scene, 3)?
+            renderer.take_quality(Quality { soft_shadow: soft, ..YARD_QUALITY })?
+            let steps = renderer.yard(mut scene, 3)?
+            scene.sun.pages = true
+            let paged = renderer.yard(mut scene, 16)?
+            let there = renderer.pages_there()
+            assert there.0 && !there.1 && there.2 == 0 && there.3 < 192
+            assert unlike(paged, fine) < 140 && gaps(paged, fine) <= gaps(steps, fine) + 1
+        }
+        ends_clean(mut renderer)
+    }
+}
+
+test "things that move, come and go have the right shadow in each picture, and a page is painted once" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("pages move")?
+        let old = stage.Stage {}
+        let scene = a_yard(mut old)
+        renderer.take_quality(YARD_QUALITY)?
+        let mover = scene.still(stage.box(geo.vec3(0.5, 0.5, 0.5)), 0)
+        let truth: Vec<Vec<u8>> = []
+        for round in 0..2 {
+            scene.sun.pages = round == 1
+            for turn in 0..60u32 {
+                // It moves for ten pictures, stands, is gone from the fortieth picture on, and the camera goes on at the end.
+                let along = std.num.min(turn, 10).to_f32() * 0.2
+                if turn <= 10 { let places: Vec<f32> = []; stage.push_instance(mut places, geo.placed(geo.vec3(along - 1.0, 0.5, 0.5), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.Colour.WHITE, geo.Vec4 {}); scene.set_instances(mover, move places) }
+                scene.show(mover, turn < 40)
+                scene.camera.place.origin.x = if turn < 50 { 0.0 } else { (turn - 49).to_f32() * 0.3 }
+                let now = renderer.yard(mut scene, if turn == 0 { 16 } else { 1 })?
+                if round == 0 { truth.push(move now); continue }
+                let there = renderer.pages_there()
+                assert there.0 && unlike(now, truth[turn.to_u64()]) < 140 && gaps(now, truth[turn.to_u64()]) == 0
+                // The box is in the pages after a while, and pages come only with the way of the camera.
+                assert there.1 == (turn > 0 && turn < 32)
+                if turn > 3 && turn < 30 || turn > 34 && turn < 40 || turn > 43 && turn < 50 { assert there.2 == 0 }
+                if turn >= 50 { assert there.2 <= 8 }
+            }
+        }
+        ends_clean(mut renderer)
+    }
+}
+
+test "a second camera, a sun that moves and a card without room for pages have the shadows of the steps" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("pages none")?
+        let old = stage.Stage {}
+        let scene = a_yard(mut old)
+        scene.sides.push(stage.Side { key: 1, name: "right", camera: scene.camera, area: stage.Area { x: 0.5, width: 0.5 } })
+        scene.area = .Some(stage.Area { width: 0.5 })
+        renderer.take_quality(YARD_QUALITY)?
+        let two = renderer.yard(mut scene, 3)?
+        scene.sun.pages = true
+        renderer.take_quality(Quality { pages: 0, ..YARD_QUALITY })?
+        assert renderer.yard(mut scene, 3)? == two && !renderer.paged
+        renderer.take_quality(YARD_QUALITY)?
+        let paged = renderer.yard(mut scene, 16)?
+        let there = renderer.pages_there()
+        assert renderer.paged && there.0 && !there.1 && there.2 == 0
+        let (left, right) = (0u64, 0u64)
+        for i in 0..two.len() / 4 { if two[i * 4] != paged[i * 4] { if i % YARD.0.to_u64() < YARD.0.to_u64() / 2 { left += 1 } else { right += 1 } } }
+        assert left > 0 && right == 0
+
+        scene.sides.clear()
+        scene.area = .None
+        for i in 0..6u32 {
+            scene.sun.way = geo.vec3(0.5, 0.7, 0.3 + i.to_f32() * 0.02)
+            scene.sun.pages = false
+            let steps = renderer.yard(mut scene, 1)?
+            scene.sun.pages = true
+            scene.sun.way.z += 0.01
+            let _ = renderer.yard(mut scene, 1)?
+            scene.sun.way.z -= 0.01
+            assert renderer.yard(mut scene, 1)? == steps && !renderer.pages_there().0
+        }
+        ends_clean(mut renderer)
+    }
+}
+
+test "fewer pages than the picture needs make all of them coarser, and what is far away gets its pages first" {
+    let ground = PageGround { way: geo.Vec3.UP, top: 0.0, deep: 1.0, base: 9 }
+    let pages = Pages { list: Vec.filled(128, Page {}), ground, heard: 1 }
+    let coarse = coarsest_pages((-4, -4), 9)
+    for y in 0i32..10 { for x in 0i32..10 { pages.wanted.push(PageName { level: 3, x, y }); pages.wanted.push(PageName { level: 6, x, y }) } }
+    let first: u64 = 0
+    for now in 1u64..40 {
+        pages.settle(coarse, now, 8)
+        assert pages.paints.len() <= PAINTED_PAGES && pages.groups.len() <= 8
+        if first == 0 && pages.ready { first = now }
+    }
+    assert first == 2 && pages.more > 1.5 && pages.paints.is_empty()
+    assert coarse.all(|name| pages.shows(name))
+    // Beside the coarsest level is room for 64.
+    assert pages.wanted.fold(0u64, |sum, name| if name.level == 6 && pages.shows(name) { sum + 1 } else { sum }) == 64
+    pages.wanted.clear()
+    for now in 40u64..200 { pages.settle(coarse, now, 8) }
+    assert pages.more == FINER && pages.known.len() == 128
+}
+
+test "the shadow in pages is in the shaders of a game that asks for it, for Vulkan and for browsers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let texts = Texts.read("packages/render/shaders")?
+        let looks = [stage.Look.read(YARD_LOOK)]
+        let (without, with) = (texts.sources(looks, stage.Block {}), texts.sources(looks, stage.Block {}, false, [], false, false, true))
+        for one in without { assert !one.code.contains("#define PAGES") && one.name != "pages" && with.any({ other => other.file() == one.file() }) }
+        let more: Vec<gpu.Source> = []
+        for one in with { if !without.any({ other => other.file() == one.file() }) { more.push(one.clone()) } }
+        assert more.len() >= 6
+        let folder = "${std.sys.temp_dir()}/bloodbit-pages-${std.sys.Clock.now()}"
+        for web in [false, true] { for one in more { if !web || !one.code.contains("#define HYBRID") { one.compile(folder, web)? } } }
+        std.sys.Fs.remove_tree(folder) ?? {}
+    }
+}

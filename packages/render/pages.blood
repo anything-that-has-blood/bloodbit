@@ -1,0 +1,466 @@
+/// The shadow of the sun as one very large picture that is painted in pages, only where the camera sees them. A page stays as it is until something in it changes.
+/// After "Virtual Shadow Maps" of the Unreal Engine and Ola Olsson and others, "Efficient Virtual Shadow Maps for Many Lights" (2014).
+/// Around the camera lie levels, each with pixels twice as wide as the one before. Where the fine page is not there yet, the coarser one shows, and the coarsest level is there as a whole.
+/// Things that move stay in the steps of `sun.blood`, and so does everything until the coarsest level is painted.
+namespace render
+
+/// The pixels of a page, its rim that it shares with its neighbours, and what is left between them. `pages_seen.glsl` has the same numbers.
+const PAGE: u32 = 256
+const PAGE_RIM: f32 = 4.0
+const PAGE_INNER: f32 = 248.0
+/// The metres of the finest pixel.
+const FINEST: f32 = 0.002
+const PAGE_LEVELS: u64 = 14
+const FINER: f32 = -0.5
+/// So many pages lie around the camera in each level each way, and in the coarsest one.
+const AROUND_PAGES: i32 = 32
+const COARSE_PAGES: i32 = 8
+/// So many pages at least, or there are no pages at all: the coarsest level alone needs 64.
+const LEAST_PAGES: u64 = 128
+/// So many pages are painted in one picture, and so many groups of 2 x 2 neighbours get lists of their own from the sieve.
+const PAINTED_PAGES: u64 = 32
+/// Pages that show something that is gone cannot wait, so they get twice as many.
+const PAGE_GROUPS: u64 = 8
+/// After so many pictures without a change a thing stands still.
+const CALM: u64 = 20
+const PAGE_ROWS: u64 = 20
+const PAGES_FROM: u64 = CROWD_BYTES / 16
+const PAGES_BYTES: u64 = (PAGE_ROWS + PAGE_LEVELS * 256) * 16
+const NOTED: u64 = PAGE_LEVELS * 1024
+const MARKS: u64 = 40 + PAGE_LEVELS * 4
+
+/// `Wrong`: it shows something that is no longer there. `Lacking`: something new is not in it yet.
+@derive(Copy, Eq) enum PageState { Empty, Good, Lacking, Wrong }
+@derive(Copy, Eq, Hash) struct PageName { level: u32, x: i32, y: i32 }
+@derive(Copy) struct Page { name: PageName = PageName { level: 0, x: 0, y: 0 }, state: PageState = PageState.Empty, used: u64 = 0 }
+
+/// Where a thing throws its shadow. `Both`: the pages that lack it are not painted yet.
+@derive(Copy, Eq) enum Caster { Nowhere, Steps, Both, Pages }
+/// What a pass over the shadow picture takes.
+@derive(Copy, Eq) enum Casts { All, Moving, Still }
+/// All that the shadow of a thing depends on, and whether there is one.
+@derive(Copy, Eq) struct CastKey { mesh: u32 = 0, shape: u32 = 0, material: u32 = 0, skin: u32 = 0, copies: u32 = 0, there: bool = false }
+@derive(Copy) struct Cast { caster: Caster = Caster.Nowhere, key: CastKey = CastKey {}, since: u64 = 0, room: geo.Aabb = geo.Aabb {} }
+
+/// What the pages of a picture have in common. Another one makes all of them new.
+@derive(Copy, Eq) struct PageGround { way: geo.Vec3, top: f32, deep: f32, base: u32 }
+
+struct Pages {
+    list: Vec<Page>
+    known: std.Map<PageName, u64> = std.Map.new()
+    ground: PageGround = PageGround { way: geo.Vec3.ZERO, top: 0.0, deep: 1.0, base: 0 }
+    /// Since which picture the ground is the same.
+    since: u64 = 0
+    /// How many levels coarser everything is: a little finer than the pixels of the picture at first, and coarser when there are not enough pages.
+    more: f32 = FINER
+    casts: Vec<Cast> = []
+    restless: std.Map<(u32, u64), bool> = std.Map.new()
+    /// Whether this picture has its shadows from the pages.
+    ready: bool = false
+    /// Whether something throws its shadow into the steps besides.
+    moving: bool = false
+    /// The pages that the last pictures needed, and the corners of the levels of each picture whose answer is on the way.
+    wanted: Vec<PageName> = []
+    corners: Vec<(u32, Vec<(i32, i32)>)> = []
+    heard: u32 = 0
+    /// What is painted in this picture: the place of a page and its group.
+    paints: Vec<(u64, u64)> = []
+    groups: Vec<PageName> = []
+    eyes: Vec<Eye> = []
+    rows_made: u32 = 0
+    table: Vec<u32> = []
+    written_to: Option<gpu.Buffer> = Option.None
+    marker: Option<Marker> = Option.None
+    noted: Option<gpu.Buffer> = Option.None
+}
+
+struct Marker { layout: gpu.GroupLayout, computer: gpu.Computer, group: gpu.Group, numbers: gpu.Buffer, view: u32 }
+
+/// How many pages lie beside each other and below each other in a shadow picture of this size.
+fn page_places(quality: Quality) -> (u32, u32) {
+    let across = quality.shadow_size / PAGE
+    if across == 0 { return (0, 0) }
+    (across, std.num.min((quality.pages + across - 1) / across, (HIGHEST - std.num.min(quality.shadow_size, HIGHEST)) / PAGE))
+}
+/// Every card takes pictures of so many pixels.
+const HIGHEST: u32 = 8192
+
+fn Quality.has_pages(quality: Quality) -> bool { let (across, down) = page_places(quality); (across * down).to_u64() >= LEAST_PAGES }
+
+/// The picture for the steps of the sun, and below them the pages when somebody wants them.
+fn Renderer.make_sun_map(mut me: Renderer) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    me.device.free_picture(me.shadow)
+    let size = me.quality.shadow_size
+    let (across, down) = if me.paged { page_places(me.quality) } else { (0u32, 0u32) }
+    me.shadow = me.device.picture(gpu.TextureShape { width: size, height: size + down * PAGE, format: .Depth, drawn: true })?
+    me.bindings += 1
+    if std.mem.take(mut me.pages) is .Some(old) { me.drop_pages(move old) }
+    if me.paged { me.pages = .Some(Pages { list: Vec.filled((across * down).to_u64(), Page {}) }) }
+}
+
+fn Renderer.drop_pages(mut me: Renderer, move pages: Pages) {
+    for eye in pages.eyes { me.device.free_group(eye.group); me.device.free_buffer(eye.numbers) }
+    if pages.marker is .Some(marker) { me.drop_marker(marker) }
+    if pages.noted is .Some(buffer) { me.device.free_buffer(buffer) }
+}
+
+fn Renderer.drop_marker(mut me: Renderer, marker: Marker) {
+    me.device.free_group(marker.group)
+    me.device.free_buffer(marker.numbers)
+    me.device.free_computer(marker.computer)
+}
+
+/// All pages are empty and nothing is known of the things.
+fn Pages.start_again(mut pages: Pages) {
+    pages.known.clear()
+    pages.list = Vec.filled(pages.list.len(), Page {})
+    pages.casts.clear()
+    pages.wanted.clear()
+    pages.corners.clear()
+    pages.ready = false
+}
+
+/// Turns the pages on for all looks when a sun wants them for the first time, or when the quality has room for them again.
+fn Renderer.want_pages(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let paged = (me.paged || scene.sun.pages && scene.sun.shadow) && me.quality.has_pages()
+    if paged == me.paged { return }
+    me.paged = paged
+    me.make_sun_map()?
+}
+
+/// The metres of a pixel and of a page in a level.
+fn pixel_of_level(level: u32) -> f32 { FINEST * std.f32.pow(2.0, level.to_f32()) }
+fn metres_of_page(level: u32) -> f32 { pixel_of_level(level) * PAGE_INNER }
+
+/// Across, up and towards the sun, as `sun_step` has them.
+fn towards_sun(way: geo.Vec3) -> geo.Basis {
+    let z = way.normalized()
+    let x = (if std.f32.abs(z.y) > 0.9999 { geo.Vec3.BACK } else { geo.Vec3.UP }).cross(z).normalized()
+    geo.Basis { x, y: z.cross(x), z }.transposed()
+}
+
+/// The coarsest level covers the way that shadows go, and all levels look from far above everything that can throw a shadow.
+fn page_ground(scene: stage.Stage) -> PageGround {
+    let reach = geo.clamp(shadow_end(scene.camera, scene.sun.reach), 1.0, 10000.0)
+    let base = geo.clamp(std.f32.ceil(std.f32.log2(reach / (3.2 * PAGE_INNER * FINEST))), 1.0, (PAGE_LEVELS - 1).to_f32())
+    let deep = std.f32.pow(2.0, std.f32.ceil(std.f32.log2(4.0 * (shadow_way(scene) + reach + scene.highest - scene.lowest))))
+    let height = towards_sun(scene.sun.way).apply(scene.camera.place.origin).z
+    PageGround { way: scene.sun.way.normalized(), top: (std.f32.floor(height / (deep / 4.0)) + 2.5) * deep / 4.0, deep, base: base.to_u32() }
+}
+
+/// The first page of a level around the camera.
+fn corner_of(eye: geo.Vec3, level: u32, base: u32) -> (i32, i32) {
+    let half = if level == base { COARSE_PAGES / 2 } else { AROUND_PAGES / 2 }
+    let long = metres_of_page(level)
+    let off: f32 = if level == base { 0.5 } else { 0.0 }
+    (std.f32.floor(eye.x / long + off).to_i32() - half, std.f32.floor(-eye.y / long + off).to_i32() - half)
+}
+
+/// Whether the shadow of a look changes by itself, with the time, with the camera or with numbers that the whole game shares.
+fn restless(look: stage.Look, globals: stage.Block) -> bool {
+    if !look.has_vertex && !look.code.contains("discard") && !look.code.contains("ALPHA_SCISSOR_THRESHOLD") { return false }
+    for word in ["TIME", "MAIN_CAM", "CAMERA_", "VIEW_MATRIX", "FRAGCOORD"] { if look.code.contains(word) { return true } }
+    look.mode("by_bones") || globals.fields.any(|field| look.code.contains(field.name))
+}
+
+/// Whether a shadow falls on a page, both seen from the sun.
+fn Page.under(page: Page, low: geo.Vec3, high: geo.Vec3) -> bool {
+    let long = metres_of_page(page.name.level)
+    let rim = long * PAGE_RIM / PAGE_INNER * 1.5
+    let (x, y) = (page.name.x.to_f32() * long, page.name.y.to_f32() * long)
+    high.x > x - rim && low.x < x + long + rim && -low.y > y - rim && -high.y < y + long + rim
+}
+
+fn Pages.touch(mut pages: Pages, room: geo.Aabb, state: PageState) {
+    if pages.known.is_empty() { return }
+    let seen = room.moved(geo.transform(towards_sun(pages.ground.way), geo.Vec3.ZERO))
+    for i in 0..pages.list.len() {
+        if pages.list[i].state == .Empty || pages.list[i].state == .Wrong || !pages.list[i].under(seen.at, seen.end()) { continue }
+        pages.list[i].state = state
+    }
+}
+
+/// Finds what changed since the last picture, and which things stand still.
+fn Renderer.sort_casters(mut me: Renderer, mut pages: Pages, scene: stage.Stage) {
+    let now = me.pictures_drawn
+    let starts = pages.casts.is_empty()
+    while pages.casts.len() < scene.things.len() { pages.casts.push(Cast {}) }
+    for i in 0..pages.casts.len() {
+        let old = pages.casts[i]
+        let key = me.caster_key(scene, i)
+        if key != old.key {
+            if old.caster == .Pages || old.caster == .Both { pages.touch(old.room, .Wrong) }
+            pages.casts[i] = Cast { caster: if key.there { .Steps } else { .Nowhere }, key, since: now, room: if i < me.held.len() && me.held[i] is .Some(held) { held.room } else { geo.Aabb {} } }
+        }
+        if pages.casts[i].caster != .Steps || !starts && now - pages.casts[i].since < CALM { continue }
+        let look = scene.materials[scene.things[i].material.to_u64()].look
+        let name = (look, scene.looks[look.to_u64()].code.len())
+        let moves = pages.restless.get_cloned(name) ?? { let found = restless(scene.looks[look.to_u64()], scene.globals); pages.restless.insert(name, found); found }
+        if moves { continue }
+        pages.casts[i].caster = .Both
+        pages.touch(pages.casts[i].room, .Lacking)
+    }
+}
+
+fn Renderer.caster_key(me: Renderer, scene: stage.Stage, i: u64) -> CastKey {
+    let none = CastKey {}
+    if i >= scene.things.len() { return none }
+    let thing = scene.things[i]
+    if !thing.alive || !thing.shown || !thing.shadow || thing.instances.len() == 0 || i >= me.held.len() || me.held[i] is .None { return none }
+    let look = scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]
+    if !look.shadow || look.blend != .Solid { return none }
+    let shape = me.shapes[thing.mesh.to_u64()] ?? return none
+    let skin = me.skins[thing.material.to_u64()] ?? return none
+    CastKey { mesh: thing.mesh, shape: shape.version, material: thing.material, skin: skin.version, copies: thing.version, there: true }
+}
+
+/// Whether a thing belongs into a pass over the shadow picture.
+fn Renderer.casts_in(me: Renderer, thing: u64, casts: Casts) -> bool {
+    if casts == .All { return true }
+    let caster = if me.pages is .Some(pages) && thing < pages.casts.len() { pages.casts[thing].caster } else { Caster.Steps }
+    if casts == .Still { caster == .Pages || caster == .Both } else { caster == .Steps || caster == .Both }
+}
+
+/// Takes what the card noted some pictures ago.
+fn Pages.hear(mut pages: Pages, told: [u32]) {
+    if told.len() < NOTED { return }
+    let last: u32 = 0
+    for number in told { last = std.num.max(last, number) }
+    if last == pages.heard { return }
+    pages.heard = last
+    let found = pages.corners.len()
+    for i in 0..pages.corners.len() { if pages.corners[i].0 == last { found = i } }
+    if found == pages.corners.len() { return }
+    let corners = pages.corners[found].1.clone()
+    pages.corners = pages.corners[found + 1..pages.corners.len()].to_vec()
+    pages.wanted.clear()
+    for i in 0..NOTED {
+        if told[i] != last { continue }
+        let level = i / 1024
+        if level >= corners.len() { continue }
+        pages.wanted.push(PageName { level: level.to_u32(), x: corners[level].0 + (i % 32).to_i32(), y: corners[level].1 + (i % 1024 / 32).to_i32() })
+    }
+}
+
+fn coarsest_pages(corner: (i32, i32), base: u32) -> Vec<PageName> {
+    let names: Vec<PageName> = []
+    for y in 0..COARSE_PAGES { for x in 0..COARSE_PAGES { names.push(PageName { level: base, x: corner.0 + x, y: corner.1 + y }) } }
+    names
+}
+
+/// Gives each wanted page a place, the coarsest level first and fine pages last. Then the pages to paint now.
+fn Pages.settle(mut pages: Pages, coarse: [PageName], now: u64, groups: u64) {
+    let names = coarse.to_vec()
+    let fine = [name for name in pages.wanted if name.level < pages.ground.base]
+    let room = pages.list.len() - coarse.len()
+    if pages.heard > 0 && now % 4 == 0 {
+        if fine.len() > room * 9 / 10 { pages.more = std.f32.min(pages.more + 0.25, 6.0) } else if fine.len() * 100 < room * 40 { pages.more = std.f32.max(pages.more - 0.25, FINER) }
+    }
+    fine.sort_by_key { name => (pages.ground.base - name.level, name.y, name.x) }
+    fine.truncate(room)
+    names.append_copy(fine)
+    for name in names { if pages.known.get_cloned(name) is .Some(at) { pages.list[at].used = now } }
+    let free: Vec<(u64, u64)> = []
+    for i in 0..pages.list.len() {
+        let page = pages.list[i]
+        if page.used == now { continue }
+        if page.state == .Wrong || page.state == .Lacking { pages.known.remove(page.name); pages.list[i] = Page {} }
+        free.push((if pages.list[i].state == .Empty { 0 } else { page.used }, i))
+    }
+    free.sort()
+    let next: u64 = 0
+    for name in names {
+        if pages.known.contains(name) || next >= free.len() { continue }
+        let at = free[next].1
+        next += 1
+        if pages.list[at].state != .Empty { pages.known.remove(pages.list[at].name) }
+        pages.list[at] = Page { name, used: now }
+        pages.known.insert(name, at)
+    }
+    pages.paints.clear()
+    pages.groups.clear()
+    for turn in [PageState.Wrong, .Empty, .Lacking] { for only_coarse in [true, false] { for name in names {
+        let at = pages.known.get_cloned(name) ?? continue
+        if pages.list[at].state != turn || (name.level == pages.ground.base) != only_coarse || pages.paints.len() >= PAINTED_PAGES { continue }
+        let group = PageName { level: name.level, x: half_of(name.x), y: half_of(name.y) }
+        let place = pages.groups.len()
+        for i in 0..pages.groups.len() { if pages.groups[i] == group { place = i } }
+        if place >= (if turn == .Wrong { groups * 2 } else { groups }) { continue }
+        if place == pages.groups.len() { pages.groups.push(group) }
+        pages.paints.push((at, place))
+    } } }
+    for (at, _) in pages.paints { pages.list[at].state = .Good }
+    let lacking = false
+    for i in 0..pages.list.len() { if pages.list[i].state == .Wrong { pages.list[i].state = .Empty } else if pages.list[i].state == .Lacking { lacking = true } }
+    if !lacking { for i in 0..pages.casts.len() { if pages.casts[i].caster == .Both { pages.casts[i].caster = .Pages } } }
+    pages.ready = coarse.all(|name| pages.shows(name))
+    pages.moving = pages.casts.any(|cast| cast.caster == .Steps || cast.caster == .Both)
+}
+
+fn half_of(x: i32) -> i32 { if x < 0 { (x - 1) / 2 } else { x / 2 } }
+
+fn Pages.shows(pages: Pages, name: PageName) -> bool { if pages.known.get_cloned(name) is .Some(at) { pages.list[at].state != .Empty } else { false } }
+
+/// What `pages_seen.glsl` reads: the head, and for each level where its pages lie.
+fn Pages.numbers(pages: Pages, corners: [(i32, i32)], size: u32, reach: f32, seek: u32) -> Vec<u32> {
+    let across = size / PAGE
+    let down = pages.list.len().to_u32() / across * PAGE
+    let turn = towards_sun(pages.ground.way)
+    let numbers: Vec<u32> = [pages.ground.base + 1, across, size, seek]
+    let rows = page_rows(turn, pages.ground)
+    for row in rows { for number in [row.x, row.y, row.z, row.w] { numbers.push(number.to_bits()) } }
+    for number in [FINEST, pages.more, reach, 0.0, 1.0 / size.to_f32(), 1.0 / (size + down).to_f32(), 0.0, 0.0] { numbers.push(number.to_bits()) }
+    for level in 0..PAGE_LEVELS { for number in grid_row(corners, level) { numbers.push(number.to_bits()) } }
+    while numbers.len() < (PAGE_ROWS + PAGE_LEVELS * 256) * 4 { numbers.push(0) }
+    for i in 0..pages.list.len() {
+        let name = pages.list[i].name
+        if pages.list[i].state == .Empty || name.level.to_u64() >= corners.len() { continue }
+        let (x, y) = (name.x - corners[name.level.to_u64()].0, name.y - corners[name.level.to_u64()].1)
+        if x < 0 || y < 0 || x >= AROUND_PAGES || y >= AROUND_PAGES { continue }
+        let mark = i.to_u32() + 1
+        let bit: u32 = 65536
+        for (a, b) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+            if name.level < pages.ground.base && !pages.shows(PageName { level: name.level, x: name.x + a, y: name.y + b }) { mark = mark | bit }
+            bit = bit * 2
+        }
+        numbers[PAGE_ROWS * 4 + name.level.to_u64() * 1024 + (y * AROUND_PAGES + x).to_u64()] = mark
+    }
+    numbers
+}
+
+/// The rows from the world to the picture of the sun: metres across and down, and the depth.
+fn page_rows(turn: geo.Basis, ground: PageGround) -> [geo.Vec4; 3] {
+    [geo.vec4(turn.x.x, turn.y.x, turn.z.x, 0.0), geo.vec4(-turn.x.y, -turn.y.y, -turn.z.y, 0.0), geo.vec4(turn.x.z / ground.deep, turn.y.z / ground.deep, turn.z.z / ground.deep, 1.0 - ground.top / ground.deep)]
+}
+
+/// The corner of a level in metres, how many pages a metre has, and the metres of a pixel.
+fn grid_row(corners: [(i32, i32)], level: u64) -> [f32; 4] {
+    if level >= corners.len() { return [0.0, 0.0, 0.0, 1.0] }
+    let long = metres_of_page(level.to_u32())
+    [corners[level].0.to_f32() * long, corners[level].1.to_f32() * long, 1.0 / long, pixel_of_level(level.to_u32())]
+}
+
+/// How the sun sees so many pages of a level. `rims`: with the rim round them.
+fn page_step(ground: PageGround, name: PageName, many: f32, rims: bool) -> SunStep {
+    let long = metres_of_page(name.level)
+    let wide = long * many + (if rims { long / PAGE_INNER * PAGE_RIM * 2.0 } else { 0.0 })
+    let middle = geo.vec2((name.x.to_f32() + 0.5) * long * many, -(name.y.to_f32() + 0.5) * long * many)
+    SunStep { view: geo.transform(towards_sun(ground.way), geo.vec3(-middle.x, -middle.y, -ground.top)).matrix(), projection: geo.Matrix.parallel(wide, wide, 0.0, ground.deep), metres: pixel_of_level(name.level) }
+}
+
+/// Decides for this picture whether its shadows come from pages, and which of them are painted. True when nothing is left for the steps.
+fn Renderer.sync_pages(mut me: Renderer, scene: stage.Stage, others: u64, wanted: bool) -> bool needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.seat.key != 0 { return false }
+    let pages = std.mem.take(mut me.pages) ?? return false
+    pages.paints.clear()
+    pages.groups.clear()
+    if !wanted || !scene.sun.pages || !scene.sun.shadow || !scene.camera.perspective || me.elsewhere { pages.start_again(); me.pages = .Some(move pages); return false }
+    let ground = page_ground(scene)
+    if ground != pages.ground {
+        pages.ground = ground
+        pages.since = me.pictures_drawn
+        pages.start_again()
+    }
+    // A sun that moves makes all pages old in each picture, so the steps have the shadows until it stands.
+    if me.pictures_drawn - pages.since < 3 { me.pages = .Some(move pages); return false }
+    me.sort_casters(mut pages, scene)
+    pages.hear(me.device.told_too)
+    let eye = towards_sun(ground.way).apply(scene.camera.place.origin)
+    let corners = [corner_of(eye, level, ground.base) for level in 0..ground.base + 1]
+    pages.settle(coarsest_pages(corners[ground.base.to_u64()], ground.base), me.pictures_drawn, std.num.min(PAGE_GROUPS, (VIEWS - 1).saturating_sub(others) / 2))
+    while pages.eyes.len() < pages.paints.len() {
+        let numbers = me.device.buffer(gpu.UNIFORM, FRAME * 4)?
+        pages.eyes.push(Eye { numbers, group: me.device.group(me.frame_layout, me.lit_by_nothing(numbers))? })
+    }
+    if pages.rows_made != me.rows_made {
+        pages.rows_made = me.rows_made
+        for i in 0..pages.eyes.len() { me.device.free_group(pages.eyes[i].group); pages.eyes[i].group = me.device.group(me.frame_layout, me.lit_by_nothing(pages.eyes[i].numbers))? }
+    }
+    for i in 0..pages.paints.len() {
+        let step = page_step(ground, pages.list[pages.paints[i].0].name, 1.0, true)
+        me.write_eye(scene, pages.eyes[i], step.view, step.view.undone(), step.projection, [], PAGE, PAGE, .Light)
+    }
+    let ready = pages.ready
+    let alone = ready && !pages.moving
+    if me.seat.crowd is .Some(buffer) && ready {
+        let table = pages.numbers(corners, me.quality.shadow_size, shadow_end(scene.camera, scene.sun.reach), wide_level(scene.sun, ground.base))
+        if table != pages.table || !(pages.written_to is .Some(old) && old == buffer) {
+            me.device.write_numbers(buffer, PAGES_FROM * 16, table)
+            pages.table = move table
+            pages.written_to = .Some(buffer)
+        }
+    }
+    pages.corners.push((me.pictures_drawn.to_u32(), move corners))
+    if pages.corners.len() > 16 { pages.corners = pages.corners[1..pages.corners.len()].to_vec() }
+    me.pages = .Some(move pages)
+    alone
+}
+
+/// The level whose pixels are fine enough to look for what throws a wide shadow.
+fn wide_level(sun: stage.Sun, base: u32) -> u32 { geo.clamp(std.f32.ceil(std.f32.log2(std.f32.max(std.f32.tan(sun.wide / 2.0) * 60.0 / (32.0 * FINEST), 1.0))), 0.0, base.to_f32()).to_u32() }
+
+fn Renderer.pages_ready(me: Renderer) -> bool { if me.pages is .Some(pages) { pages.ready } else { false } }
+
+/// What the sieve looks at for the pages of this picture.
+fn Renderer.push_page_sights(mut me: Renderer, casters: Sight) {
+    if me.pages is .Some(pages) { for group in pages.groups {
+        let step = page_step(pages.ground, group, 2.0, true)
+        me.seat.sights.push(Sight { sides: sides_of(step.projection.mul(step.view)), sun: .None, pixel: step.metres, own: step.metres, casts: .Still, ..casters })
+    } }
+}
+
+/// Paints the new pages. The others stay as they are.
+fn Renderer.draw_pages(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, wipe: gpu.Pipeline) needs { gpu.Native, std.Unsafe } {
+    let paints: Vec<(PageName, u64, u64)> = []
+    let eyes: Vec<Eye> = []
+    let ground = PageGround { way: geo.Vec3.UP, top: 0.0, deep: 1.0, base: 0 }
+    if me.pages is .Some(pages) { ground = pages.ground; eyes = pages.eyes.clone(); for (at, group) in pages.paints { paints.push((pages.list[at].name, at, group)) } }
+    let first = me.seat.sights.len()
+    if me.pages is .Some(pages) { first -= pages.groups.len() }
+    let across = me.quality.shadow_size / PAGE
+    for i in 0..paints.len() {
+        let (name, at, group) = paints[i]
+        let step = page_step(ground, name, 1.0, true)
+        pass.part(at.to_u32() % across * PAGE, me.quality.shadow_size + at.to_u32() / across * PAGE, PAGE, PAGE)
+        pass.group(0, eyes[i].group)
+        pass.pipeline(wipe)
+        pass.draw(3, 1, 0)
+        let sight = Sight { sides: sides_of(step.projection.mul(step.view)), ..me.seat.sights[first + group] }
+        me.draw(mut pass, scene, sight, Detail { metres: step.metres }, false, true, .Some(first + group))
+    }
+}
+
+/// Lets the card note which pages this picture needs. The answer comes some pictures later.
+fn Renderer.mark_pages(mut me: Renderer, view: View, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let pages = std.mem.take(mut me.pages) ?? return
+    if me.seat.key != 0 || pages.corners.is_empty() || pages.corners[pages.corners.len() - 1].0 != me.pictures_drawn.to_u32() { me.pages = .Some(move pages); return }
+    me.mark("pages")
+    let many = view.wish.samples > 1
+    let noted = pages.noted ?? { let made = me.device.buffer(gpu.WRITTEN, NOTED * 4)?; pages.noted = .Some(made); me.device.write_numbers(made, 0, Vec.filled(NOTED, 0u32)); made }
+    if pages.marker is .Some(old) && old.view != me.seat.view_version { me.drop_marker(old); pages.marker = .None }
+    if pages.marker is .None {
+        let layout = me.device.group_layout(hide_slots(many))?
+        let computer = me.device.computer(layout, me.device.shader(me.texts.marks(many))?)?
+        let numbers = me.device.buffer(gpu.UNIFORM, MARKS * 4)?
+        let group = me.device.group(layout, [.View(view.picture(.Depth).view), .Uniform(numbers, MARKS * 4), .Written(noted, NOTED * 4)])?
+        pages.marker = .Some(Marker { layout: move layout, computer, group, numbers, view: me.seat.view_version })
+    }
+    if pages.marker is .Some(marker) {
+        let numbers: Vec<f32> = []
+        push_matrix(mut numbers, scene.camera.place.matrix().mul(turned_over(scene.camera.projection(view.width.to_f32() / view.height.to_f32())).unproject()))
+        let rows = page_rows(towards_sun(pages.ground.way), pages.ground)
+        push_quad(mut numbers, rows[0])
+        push_quad(mut numbers, rows[1])
+        push_quad(mut numbers, scene.camera.place.origin.with_w(shadow_end(scene.camera, scene.sun.reach)))
+        push_quad(mut numbers, scene.camera.place.basis.z.neg().normalized().with_w(2.0 * std.f32.tan(geo.radians(scene.camera.size) / 2.0) / view.height.to_f32()))
+        let air = scene.looks.any(|look| look.code.contains("engine_sun_in_air"))
+        for number in [FINEST, pages.more, if scene.sun.wide > 0.0 { wide_level(scene.sun, pages.ground.base).to_f32() } else { -1.0 }, if air { 1.0 } else { 0.0 }] { numbers.push(number) }
+        for number in [view.width, view.height, pages.ground.base + 1, me.pictures_drawn.to_u32()] { numbers.push(std.f32.from_bits(number)) }
+        let corners = pages.corners[pages.corners.len() - 1].1.clone()
+        for level in 0..PAGE_LEVELS { for number in grid_row(corners, level) { numbers.push(number) } }
+        me.device.write_floats(marker.numbers, 0, numbers)
+        me.device.compute(marker.computer, marker.group, (view.width + 15) / 16, (view.height + 15) / 16)
+        me.device.ask(noted, NOTED, true)?
+    }
+    me.pages = .Some(move pages)
+}

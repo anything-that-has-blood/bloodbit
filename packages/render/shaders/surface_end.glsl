@@ -157,7 +157,7 @@ layout(location = 6) out vec4 painted_environment;
 #endif
 #endif
 
-float engine_shadow_at(vec2 at, float depth) { return engine_compared(engine_shadow_map, at, depth); }
+float engine_shadow_at(vec2 at, float depth) { return engine_compared(engine_shadow_map, ENGINE_STEPS_AT(at), depth); }
 
 float engine_sun_step(int step, vec2 at, float depth) {
     if (depth >= 1.0 || depth <= 0.0) return 1.0;
@@ -204,7 +204,7 @@ float engine_wide_sun_step(int step, vec2 at, float depth, vec3 normal) {
     for (int i = 0; i < WIDE_SEEKS; i++) {
         float angle = float(i) * 2.39996323 + turn;
         vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(WIDE_SEEKS)) * engine_sun_wide * WIDE_FAR;
-        float before = texelFetch(engine_shadow_map, ivec2(clamp(at + off * metre, low, high) * vec2(pixels)), 0).r - depth - dot(off, lean);
+        float before = texelFetch(engine_shadow_map, ivec2(ENGINE_STEPS_AT(clamp(at + off * metre, low, high)) * vec2(pixels)), 0).r - depth - dot(off, lean);
         if (before > deep * (engine_sun_pixels[step] + length(off) * 0.1)) { distances += before; found += 1.0; }
     }
     if (found < 0.5) return engine_sun_step(step, alone, depth);
@@ -239,15 +239,42 @@ vec3 engine_left_after(float metres) { return pow(clamp(SSS_TRANSMITTANCE_COLOR.
 // Light spreads in the body, so it does not end where the surface turns away.
 float engine_far_side() { return clamp(0.3 - dot(NORMAL, LIGHT), 0.0, 1.0) * (1.0 - METALLIC); }
 
+#ifdef PAGES
+vec3 engine_paged_through() {
+    vec3 at = engine_page_place((INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz);
+    float reach = SSS_TRANSMITTANCE_DEPTH * 0.5;
+    int level = int(clamp(log2(reach / (3.0 * engine_page_floats(4).x)), engine_page_level(lit_place.z), float(engine_page_row(0).x) - 1.0));
+    EnginePage page = engine_page(level, at.xy);
+    if (page.level < 0 || at.z >= 1.0 || at.z <= 0.0) return vec3(0.0);
+    vec2 size = vec2(textureSize(engine_shadow_map, 0));
+    float deep = length(engine_page_floats(3).xyz);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 2.39996323;
+        vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 8.0) * max(min(reach, page.metres * 3.0), page.metres);
+        sum += engine_left_after((texelFetch(engine_shadow_map, ivec2(engine_page_at(page, at.xy + off) * size), 0).r - at.z) / deep);
+    }
+    return sum / 8.0;
+}
+#endif
+
 // How many metres the light of the sun went through the body, by its shadow picture. Below 0 without one.
 vec3 engine_sun_through() {
     if (SSS_TRANSMITTANCE_DEPTH <= 0.0 || engine_sun_way.w < 0.5) return vec3(0.0);
+#ifdef PAGES
+    // What moves has its picture in the steps, and what stands still has it in the pages: the longer way through one of them counts.
+    if (engine_half.z > 0u && engine_sun_colour.w < 0.5) return engine_paged_through();
+    vec3 paged = engine_half.z > 0u ? engine_paged_through() : vec3(1e9);
+#define ENGINE_THROUGH(light) min(light, paged)
+#else
+#define ENGINE_THROUGH(light) (light)
+#endif
     vec4 world = INV_VIEW_MATRIX * vec4(lit_place, 1.0);
     ivec2 size = textureSize(engine_shadow_map, 0);
     for (int step = 0; step < min(int(engine_sun_colour.w), 4); step++) {
         vec3 clip = (engine_sun_views[step] * world).xyz;
         if (max(abs(clip.x), abs(clip.y)) >= 0.98) continue;
-        if (clip.z >= 1.0 || clip.z <= 0.0) return vec3(0.0);
+        if (clip.z >= 1.0 || clip.z <= 0.0) return ENGINE_THROUGH(vec3(0.0));
         vec2 at = vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5), low = vec2(0.0), high = vec2(1.0);
         if (engine_sun_colour.w > 1.5) { low = vec2(step % 2, step / 2) * 0.5; high = low + 0.5; at = low + at * 0.5; }
         float deep = length(vec3(engine_sun_views[step][0].z, engine_sun_views[step][1].z, engine_sun_views[step][2].z));
@@ -256,12 +283,12 @@ vec3 engine_sun_through() {
         for (int i = 0; i < 8; i++) {
             float angle = float(i) * 2.39996323;
             vec2 one = at + vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / 8.0) * reach * engine_shadow_pixel;
-            float first = texelFetch(engine_shadow_map, ivec2(clamp(one, low + engine_shadow_pixel, high - engine_shadow_pixel) * vec2(size)), 0).r;
+            float first = texelFetch(engine_shadow_map, ivec2(ENGINE_STEPS_AT(clamp(one, low + engine_shadow_pixel, high - engine_shadow_pixel)) * vec2(size)), 0).r;
             sum += engine_left_after((first - clip.z) / deep);
         }
-        return sum / 8.0;
+        return ENGINE_THROUGH(sum / 8.0);
     }
-    return vec3(0.0);
+    return ENGINE_THROUGH(vec3(0.0));
 }
 
 // The same for a lamp with a shadow picture.
@@ -299,6 +326,98 @@ vec3 engine_lamp_through(int first, vec3 lamp, float away, bool all_ways) {
 }
 #endif
 
+#ifdef PAGES
+// One level of the pages, and which one it was. `edge`: how much of a coarser level belongs to it.
+float engine_page_light(int level, vec3 world, vec3 facing, out float edge, out int used) {
+    edge = 0.0;
+    EnginePage page = engine_page(level, engine_page_place(world).xy);
+    used = page.level;
+    if (page.level < 0) return 1.0;
+    edge = page.edge;
+    vec3 at = engine_page_place(world + facing * max(page.metres * 2.0, 0.004));
+    if (at.z >= 1.0 || at.z <= 0.0) return 1.0;
+    vec2 pixel = engine_page_floats(5).xy, middle = engine_page_at(page, at.xy);
+    if (!engine_soft_shadow) return engine_compared(engine_shadow_map, middle, at.z);
+    vec2 reach = pixel * 0.8;
+    float light = engine_compared(engine_shadow_map, middle, at.z) * 2.0;
+    light += engine_compared(engine_shadow_map, middle + reach * vec2(1.0, 0.3), at.z);
+    light += engine_compared(engine_shadow_map, middle + reach * vec2(-0.3, 1.0), at.z);
+    light += engine_compared(engine_shadow_map, middle + reach * vec2(-1.0, -0.3), at.z);
+    light += engine_compared(engine_shadow_map, middle + reach * vec2(0.3, -1.0), at.z);
+    return light / 6.0;
+}
+
+// The same for a sun with a width, as `engine_wide_sun_step` does it. A wide rim takes coarser pages.
+float engine_wide_pages(int level, vec3 world, vec3 facing) {
+    vec4 ways = engine_page_floats(4);
+    int coarsest = int(engine_page_row(0).x) - 1;
+    float pixel = ways.x * exp2(float(level));
+    vec3 at = engine_page_place(world + facing * max(pixel * 2.0, 0.004));
+    if (at.z >= 1.0 || at.z <= 0.0) return 1.0;
+    vec4 up = engine_page_floats(3);
+    float deep = length(up.xyz);
+    vec3 upright = vec3(dot(engine_page_floats(1).xyz, facing), dot(engine_page_floats(2).xyz, facing), dot(up.xyz, facing) / deep);
+    vec2 lean = clamp(-upright.xy / max(upright.z, 0.05), vec2(-8.0), vec2(8.0)) * deep;
+    float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    vec2 size = vec2(textureSize(engine_shadow_map, 0));
+    int seek = max(level, int(engine_page_row(0).w));
+    float distances = 0.0, found = 0.0;
+    for (int i = 0; i < WIDE_SEEKS; i++) {
+        float angle = float(i) * 2.39996323 + turn;
+        vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(WIDE_SEEKS)) * engine_sun_wide * WIDE_FAR;
+        EnginePage page = engine_page(seek, at.xy + off);
+        if (page.level < 0) continue;
+        float before = texelFetch(engine_shadow_map, ivec2(engine_page_at(page, at.xy + off) * size), 0).r - at.z - dot(off, lean);
+        if (before > deep * (page.metres * 2.0 + length(off) * 0.1)) { distances += before; found += 1.0; }
+    }
+    float edge;
+    int used;
+    if (found < 0.5) return engine_page_light(level, world, facing, edge, used);
+    float reach = max(engine_sun_wide * distances / (found * deep), pixel * 0.8);
+    int look = clamp(int(log2(reach / (6.0 * ways.x))), level, coarsest);
+    at = engine_page_place(world + facing * max(ways.x * exp2(float(look)) * 2.0, 0.004));
+    float light = 0.0;
+    for (int i = 0; i < WIDE_LOOKS; i++) {
+        float angle = float(i) * 2.39996323 + turn;
+        vec2 off = vec2(cos(angle), sin(angle)) * sqrt((float(i) + 0.5) / float(WIDE_LOOKS)) * reach;
+        EnginePage page = engine_page(look, at.xy + off);
+        light += page.level < 0 ? 1.0 : engine_compared(engine_shadow_map, engine_page_at(page, at.xy + off), at.z + dot(off, lean));
+    }
+    return light / float(WIDE_LOOKS);
+}
+
+float engine_paged_sunlight(vec3 place, vec3 normal) {
+    vec3 world = (INV_VIEW_MATRIX * vec4(place, 1.0)).xyz, facing = mat3(INV_VIEW_MATRIX) * normal;
+    float end = clamp((engine_page_floats(4).z - length(place)) * 10.0 / engine_page_floats(4).z, 0.0, 1.0);
+    if (end <= 0.0) return 1.0;
+    float fine = engine_page_level(place.z), edge, last;
+    int level = int(fine), used, other;
+    // The end of a level goes over into the next one, so that no line is seen.
+    float over = smoothstep(0.6, 1.0, fract(fine));
+    float light = engine_page_light(level, world, facing, edge, used);
+    if (used < 0) return 1.0;
+    if (engine_sun_wide > 0.0) light = engine_wide_pages(used, world, facing);
+    over = max(used > level ? 0.0 : over, edge);
+    if (over > 0.0) {
+        float coarse = engine_page_light(used + 1, world, facing, last, other);
+        if (other >= 0) {
+            if (engine_sun_wide > 0.0) coarse = engine_wide_pages(other, world, facing);
+            light = mix(light, coarse, over);
+        }
+    }
+    return mix(1.0, light, end);
+}
+
+float engine_stepped_sunlight(vec3 place, vec3 normal);
+
+float engine_sunlight(vec3 place, vec3 normal) {
+    if (engine_half.z == 0u || engine_sun_way.w < 0.5) return engine_stepped_sunlight(place, normal);
+    float light = engine_paged_sunlight(place, normal);
+    return engine_sun_colour.w > 0.5 && light > 0.0 ? min(light, engine_stepped_sunlight(place, normal)) : light;
+}
+#define engine_sunlight engine_stepped_sunlight
+#endif
+
 // 1 in the sun, 0 where something stands before it.
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
@@ -321,6 +440,9 @@ float engine_sunlight(vec3 place, vec3 normal) {
     }
     return light;
 }
+#ifdef PAGES
+#undef engine_sunlight
+#endif
 
 vec3 engine_tinted(vec3 colour, vec3 place) {
     if (engine_tint_middle.w < 0.5) return colour;

@@ -94,6 +94,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_shade_right;
     vec4 engine_shade_ahead;
     // How many rows of copies lie before those of the last picture. The second one holds a number with a point: how many metres away rays find everything, or 0 without an end.
+    // Then where the pages of the shadow of the sun stand in `engine_crowd`, 0 without them, and the part of the shadow picture that its steps have.
     uvec4 engine_half;
     // How wet all things are, how much rain falls, and where the middle of the scene lies in a square of 256 metres.
     vec4 engine_rain;
@@ -110,9 +111,10 @@ layout(set = 0, binding = 4) uniform texture2D engine_tint;
 layout(set = 0, binding = 5) uniform sampler engine_tint_sampler;
 layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
 layout(set = 0, binding = 7) uniform texture2D engine_around;
-#ifdef MANY_LAMPS
+#if defined(MANY_LAMPS) || defined(PAGES)
 // How many of the first lamps shine everywhere, the first row of the cells and the first one of their names; how deep the first layer of cells is, and how many there are for each step of the logarithm.
 // Then 256 lobes of `lobes.blood`. Then the lamps, as in `engine_lamps`, and those with a surface: middle and 3 for a panel or 4 for a tube, the way to it or along it and half its size across, light and reach, half its height, shadow as before, how it is turned. `crowd.blood` writes all of it.
+// Behind it stand the pages of the shadow of the sun, see `pages.blood`.
 layout(std430, set = 0, binding = 10) readonly buffer EngineCrowd { uvec4 engine_crowd[]; };
 #endif
 #ifdef AIR

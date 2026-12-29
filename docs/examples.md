@@ -70,7 +70,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[caption](https://anything-that-has-blood.github.io/bloodbit/caption/)**: words without a box that stay readable over white snow, with a line round each letter ([code](../examples/caption/caption.blood))
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))
 - **[chrome](https://anything-that-has-blood.github.io/bloodbit/chrome/)**: metal, smooth and rough, that shows the room around it ([code](../examples/chrome/chrome.blood))
-- **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once, and at night 1,700 lamps of streets and cars ([code](../examples/city/city.blood))
+- **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once, in steps or in pages (key 1), and at night 1,700 lamps of streets and cars ([code](../examples/city/city.blood))
 - **[dunes](https://anything-that-has-blood.github.io/bloodbit/dunes/)**: sand with ripples and a wet rim, from one function of the game over a large land ([code](../examples/dunes/dunes.blood))
 - **[neon](https://anything-that-has-blood.github.io/bloodbit/neon/)**: a shop window, the tubes of a sign and a screen light a wet street from their whole surface ([code](../examples/neon/neon.blood))
 - **[wax](https://anything-that-has-blood.github.io/bloodbit/wax/)**: light goes through candles, a paper lantern, leaves and ears ([code](../examples/wax/wax.blood))

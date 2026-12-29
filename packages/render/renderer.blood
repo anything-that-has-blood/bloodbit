@@ -25,6 +25,7 @@ struct Program {
     hybrid: bool = false
     airy: bool = false
     crowded: bool = false
+    paged: bool = false
     sifted: Sifted
     /// How the solid picture and the shadow are drawn; the records of the corners are missing.
     solid: gpu.PipelineShape
@@ -77,6 +78,8 @@ struct Program {
     pub sieve: bool = true
     /// The card leaves out copies that stand behind something.
     pub hide: bool = true
+    /// So many pages of 256 x 256 pixels has the shadow of a sun with `pages`; 0 is none, and then its steps have the shadow.
+    pub pages: u32 = 256
 }
 
 /// How a frame is seen: by the camera, or by the sun for the shadows.
@@ -91,7 +94,8 @@ const MOST_SCALE: f32 = 2.0
 /// The quality without what has no effect together.
 fn Quality.settled(asked: Quality, mut device: gpu.Device) -> Quality needs { gpu.Nri } {
     // The card of the iPhone simulator takes no draws from a buffer.
-    let quality = Quality { sieve: asked.sieve && !device.name.contains("simulator"), ..asked }
+    // A page in a browser hears nothing of what the card found.
+    let quality = Quality { sieve: asked.sieve && !device.name.contains("simulator"), pages: if std.os.target() is .Wasm || device.name.contains("simulator") { 0 } else { asked.pages }, ..asked }
     let growth: stage.Growth = if quality.growth == .Learned && !device.learns() { .Gathered } else { quality.growth }
     let scale = if growth == .Learned && quality.scale < 0.5 { if quality.scale > THIRD { 0.5 } else { THIRD } } else { std.f32.min(quality.scale, if growth.gathers() { 1.0 } else { MOST_SCALE }) }
     if growth.gathers() { Quality { samples: 1, smooth: false, quick: false, growth, scale, ..quality } } else { Quality { samples: device.samples(quality.samples), scale, ..quality } }
@@ -147,6 +151,7 @@ pub struct Renderer {
     lamp_rays: bool = false
     /// The looks take the lamps from the cells of the picture. It stays so once a stage had `many_lamps`.
     crowded: bool = false
+    paged: bool = false
     /// The width of the picture of the window as a part of its height.
     aspect: f32 = 1.0
     in_studio: bool = false
@@ -159,6 +164,8 @@ pub struct Renderer {
     search: gpu.Picture
     pictures_drawn: u64 = 0
     cut_limits: CutLimits = CutLimits {}
+    pages: Option<Pages> = Option.None
+    wiper: Option<gpu.Pipeline> = Option.None
     /// Where the places of the last picture count from, and whether this one counts from elsewhere.
     middle: geo.Place = geo.Place.ZERO
     elsewhere: bool = false
@@ -224,7 +231,7 @@ fn whole_pipeline(mut device: gpu.Device, layout: gpu.GroupLayout, texts: Texts,
 
 /// What every look can read, for one eye.
 fn seen_by(numbers: gpu.Buffer, shadow: gpu.Picture, compare: gpu.Sampler, globals: gpu.Buffer, tint: gpu.Picture, smooth: gpu.Sampler, lamps: gpu.Picture, around: gpu.Picture, rows: Rows, air: gpu.Picture, crowd: Option<gpu.Buffer> = Option.None) -> Vec<gpu.Bound> {
-    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth), .View(lamps.view), .View(around.view), .Rows(rows.buffer, rows.bytes()), .View(air.view), if crowd is .Some(buffer) { .Rows(buffer, CROWD_BYTES) } else { .Rows(rows.buffer, rows.bytes()) }]
+    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth), .View(lamps.view), .View(around.view), .Rows(rows.buffer, rows.bytes()), .View(air.view), if crowd is .Some(buffer) { .Rows(buffer, CROWD_BYTES + PAGES_BYTES) } else { .Rows(rows.buffer, rows.bytes()) }]
 }
 
 fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -280,11 +287,7 @@ pub fn Renderer.take_quality(mut me: Renderer, asked: Quality) needs { gpu.Nativ
             me.skins[i] = .None
         } }
     }
-    if old.shadow_size != quality.shadow_size {
-        me.device.free_picture(me.shadow)
-        me.shadow = shadow_map(mut me.device, quality.shadow_size)?
-        me.bindings += 1
-    }
+    if old.shadow_size != quality.shadow_size || old.pages != quality.pages { me.paged = me.paged && quality.has_pages(); me.make_sun_map()? }
     if old.lamp_size != quality.lamp_size { me.drop_lamp_map() }
     me.drop_views()
 }
@@ -447,7 +450,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         let moving = me.seat.view is .Some(view) && view.plan.has(.Motion) && !look.canvas && look.blend == .Solid
         let sampled = moving && me.seat.view is .Some(view) && view.plan.has(.Albedo)
         let hybrid = sampled && me.seat.view is .Some(view) && view.wish.hybrid
-        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled || old.hybrid != hybrid || old.airy != me.airy || old.crowded != me.crowded) {
+        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled || old.hybrid != hybrid || old.airy != me.airy || old.crowded != me.crowded || old.paged != me.paged) {
             me.drop_program(index)
             for k in 0..std.num.min(i, me.skins.len()) { if scene.materials[k].look == material.look { me.drop_skin(k) } }
         }
@@ -551,6 +554,7 @@ pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
     for shape in std.mem.take(mut me.shapes) { if shape is .Some(shape) { me.device.free_buffer(shape.corners); me.device.free_buffer(shape.indices) } }
     me.held.clear()
     me.rows.shelf = Shelf.new(me.rows.half)
+    if std.mem.take(mut me.pages) is .Some(pages) { let pages = move pages; pages.start_again(); me.pages = .Some(move pages) }
     for skin in std.mem.take(mut me.skins) { if skin is .Some(skin) { me.device.free_group(skin.group); me.device.free_buffer(skin.numbers) } }
     for group in me.printer.groups.values_view() { me.device.free_group(group) }
     me.printer.groups = std.Map.new()
@@ -675,7 +679,7 @@ fn Renderer.sync_tint(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, 
             me.seat.suns[i].group = me.device.group(me.frame_layout, me.lit_by_nothing(me.seat.suns[i].numbers))?
         }
     }
-    if me.crowded && me.seat.crowd is .None { me.make_crowd()? }
+    if (me.crowded || me.paged) && me.seat.crowd is .None { me.make_crowd()? }
     if now == me.seat.tint && me.seat.bound == me.bindings { return }
     me.seat.tint = now
     me.seat.bound = me.bindings
@@ -716,7 +720,8 @@ fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.
         for number in [if around.at is .Some(_) { around.energy } else { 1.0 }, around.share, if scene.effects.fog is .Some(fog) { fog.sky } else { 0.0 }, 0.0] { numbers.push(number) }
         for number in me.air_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
         for number in me.shade_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
-        for number in [me.rows.half.to_u32(), std.f32.to_bits(if eyes == .Camera { me.seat.ray_reach() } else { 0.0 }), 0, 0] { numbers.push(std.f32.from_bits(number)) }
+        let size = me.quality.shadow_size
+        for number in [me.rows.half.to_u32(), std.f32.to_bits(if eyes == .Camera { me.seat.ray_reach() } else { 0.0 }), if me.pages_ready() && me.seat.key == 0 { PAGES_FROM.to_u32() } else { 0 }, std.f32.to_bits(size.to_f32() / (size + (if me.paged { page_places(me.quality).1 * PAGE } else { 0 })).to_f32())] { numbers.push(std.f32.from_bits(number)) }
         for number in [scene.effects.wet, scene.effects.drops, scene.effects.wet_at.x, scene.effects.wet_at.y] { numbers.push(number) }
         me.push_dome(scene, mut numbers)
         push_facets(mut numbers)
@@ -735,10 +740,11 @@ fn fog_numbers(scene: stage.Stage) -> Vec<f32> {
 fn yes(value: bool) -> f32 { std.f32.from_bits(if value { 1 } else { 0 }) }
 
 /// Writes the numbers of a frame, and gives how the camera sees the world.
-fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height: u32) -> geo.Matrix needs { gpu.Native, std.Unsafe } {
+/// `alone`: the pages have all shadows of the sun, so there are no steps.
+fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height: u32, alone: bool = false) -> geo.Matrix needs { gpu.Native, std.Unsafe } {
     let aspect = width.to_f32() / height.to_f32()
     let place = scene.camera.place
-    me.seat.sun_steps = if scene.sun.shadow { sun_steps(scene, aspect, me.quality.shadow_size) } else { [] }
+    me.seat.sun_steps = if scene.sun.shadow && !alone { sun_steps(scene, aspect, me.quality.shadow_size) } else { [] }
     let suns = me.seat.sun_steps.clone()
     let still = scene.camera.projection(aspect)
     me.seat.shift = if !scene.clear && me.quality.growth.gathers() && scene.effects.view == .Picture { shift_of(me.pictures_drawn, me.quality.scale) } else { geo.Vec2 {} }
@@ -839,7 +845,7 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
         let thing = scene.things[i]
         if !thing.shown || thing.instances.len() == 0 || !for_shadow && !thing.seen { continue }
         if for_shadow && !(thing.shadow && scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()].shadow) { continue }
-        if (scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()].blend != .Solid) != blended { continue }
+        if (scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()].blend != .Solid) != blended || !me.casts_in(i, sight.casts) { continue }
         if me.held[i] is .Some(held) { if sight.catches(held.room) { order.push(i.to_u32()) } }
     }
     let eye = scene.camera.place.origin
@@ -944,6 +950,7 @@ fn Renderer.render_all(mut me: Renderer, mut scene: stage.Stage, across: u32, do
     let moving = if me.seat.view is .Some(view) { view.plan.has(.Motion) } else { false }
     me.motion_painted = moving
     me.crowded = me.crowded || scene.many_lamps
+    me.want_pages(scene)?
     me.aspect = across.to_f32() / std.num.max(down, 1).to_f32()
     me.airy = scene.atmosphere is .Some(_) || me.airy && me.in_studio
     me.albedo_painted = me.seat.view is .Some(view) && view.plan.has(.Albedo)
@@ -1047,7 +1054,8 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
         return shown
     }
     me.sync_forms(scene)?
-    let looks = me.write_frame(scene, width, height)
+    let alone = !scene.covered && me.sync_pages(scene, 1 + std.num.min(std.num.max(scene.sun.steps, 1), 4).to_u64() + me.lamps.views.len(), !wish.hybrid)?
+    let looks = me.write_frame(scene, width, height, alone)
     let seen = Sight { sides: sides_of(looks) }
     let view = std.mem.take(mut me.seat.view) ?? fail gpu.Error { message: "no view" }
     let shown = view.picture(.Shown)
@@ -1064,16 +1072,17 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
         let detail = if scene.camera.perspective { from_eye } else { Detail { metres } }
         me.seat.sights = [seen]
         let casters = me.casters(scene, seen)
-        for step in me.seat.sun_steps { me.seat.sights.push(Sight { step: if me.seat.sun_steps.len() > 1 { .Some(sides_of(step.projection.mul(step.view))) } else { .None }, pixel: step.metres, ..casters }) }
+        for step in me.seat.sun_steps { me.seat.sights.push(Sight { step: if me.seat.sun_steps.len() > 1 { .Some(sides_of(step.projection.mul(step.view))) } else { .None }, pixel: step.metres, casts: if me.pages_ready() && me.seat.key == 0 { .Moving } else { .All }, ..casters }) }
         let lamps_shine = me.lamps_painted != me.pictures_drawn
         if lamps_shine { for one in me.lamps.views { me.seat.sights.push(Sight { sides: sides_of(one.projection.mul(one.view)) }) } }
+        if me.seat.key == 0 { me.push_page_sights(casters) }
         me.sift(scene, me.seat.sights, detail, if me.quality.hide { .Some(Hidden { seen: turned_over(looks), width, height }) } else { .None })?
         for i in 0..view.plan.parts.len() {
             me.mark(view.plan.parts[i].name)
             match view.plan.parts[i].work {
-                .SunShadow => me.draw_sun_shadow(scene, detail),
+                .SunShadow => me.draw_sun_shadow(scene, detail)?,
                 .LampShadows => if lamps_shine { me.draw_lamp_shadows(scene, detail); me.lamps_painted = me.pictures_drawn },
-                .Solid => { me.paint_around(scene, view)?; me.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)? }
+                .Solid => { me.paint_around(scene, view)?; me.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)?; me.mark_pages(view, scene)? }
                 .Blended => me.draw_blended(view, scene, seen, detail),
                 .Learn => me.learn(view),
                 .Clouds => me.paint_clouds(scene, view, i)?,
@@ -1093,16 +1102,35 @@ fn Renderer.learn(me: Renderer, view: View) needs { gpu.Native, std.Unsafe } {
     me.device.grow(grower, gpu.Grown { light, depth: view.picture(.Depth).view, motion: view.picture(.FlatMotion).view, to: view.picture(.Gathered).view, shift: (me.seat.shift.x, me.seat.shift.y), fresh: !view.gathered })
 }
 
-fn Renderer.draw_sun_shadow(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } {
-    let pass = me.device.pass([], .Some(gpu.DepthPaint { view: me.shadow.view, clear: true }))
+fn Renderer.draw_sun_shadow(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let steps = me.seat.sun_steps.len()
+    let painted = if me.pages is .Some(pages) && me.seat.key == 0 { pages.paints.len() } else { 0 }
+    if me.paged && steps + painted == 0 { return }
+    let wipe: Option<gpu.Pipeline> = if me.paged { .Some(me.wipe()?) } else { .None }
+    let pass = me.device.pass([], .Some(gpu.DepthPaint { view: me.shadow.view, clear: !me.paged }))
+    if wipe is .Some(wipe) && steps > 0 {
+        pass.part(0, 0, me.quality.shadow_size, me.quality.shadow_size)
+        pass.group(0, me.seat.suns[0].group)
+        pass.pipeline(wipe)
+        pass.draw(3, 1, 0)
+    }
     let side = me.quality.shadow_size / 2
     for i in 0..steps {
         if steps > 1 { pass.part(i.to_u32() % 2 * side, i.to_u32() / 2 * side, side, side) }
         pass.group(0, me.seat.suns[i].group)
         me.draw(mut pass, scene, me.seat.sights[i + 1], detail, false, true, .Some(i + 1))
     }
+    if wipe is .Some(wipe) && painted > 0 { me.draw_pages(mut pass, scene, wipe) }
     pass.end()
+}
+
+/// Makes a part of a shadow picture empty.
+fn Renderer.wipe(mut me: Renderer) -> gpu.Pipeline needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.wiper is .Some(made) { return made }
+    let vertex = me.device.shader(gpu.Source { stage: .Vertex, name: "whole", code: me.texts.file("whole") })?
+    let made = me.device.pipeline(gpu.PipelineShape { layout: me.device.layout([me.frame_layout.slots()])?, vertex, depth: .WriteAlways })?
+    me.wiper = .Some(made)
+    made
 }
 
 /// `again`: a list of the sieve with things that go over what is there.

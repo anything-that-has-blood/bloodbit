@@ -69,6 +69,13 @@ vec3 engine_spots_in_air(vec3 world) {
     }
     return sum;
 }
+// The pages of `pages_seen.glsl` stand here.
+#ifdef PAGES
+#define ENGINE_STEPS_AT(at) vec2((at).x, (at).y * uintBitsToFloat(engine_half.w))
+#define engine_sun_in_air engine_stepped_in_air
+#else
+#define ENGINE_STEPS_AT(at) (at)
+#endif
 // 1 where the sun shines on the air at a place of the world, 0 in a shadow.
 float engine_sun_in_air(vec3 world) {
     if (engine_sun_way.w < 0.5) return 1.0;
@@ -78,10 +85,17 @@ float engine_sun_in_air(vec3 world) {
         if (clip.z >= 1.0 || clip.z <= 0.0) return 1.0;
         vec2 at = vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
         if (engine_sun_colour.w > 1.5) at = (vec2(step % 2, step / 2) + at) * 0.5;
-        return engine_compared(engine_shadow_map, at, clip.z);
+        return engine_compared(engine_shadow_map, ENGINE_STEPS_AT(at), clip.z);
     }
     return 1.0;
 }
+#ifdef PAGES
+#undef engine_sun_in_air
+float engine_sun_in_air(vec3 world) {
+    float light = engine_stepped_in_air(world);
+    return engine_half.z > 0u && engine_sun_way.w > 0.5 ? min(light, engine_paged_in_air(world)) : light;
+}
+#endif
 #endif
 
 #ifdef MOVED_LIGHT

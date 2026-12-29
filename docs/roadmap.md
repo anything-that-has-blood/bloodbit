@@ -308,9 +308,9 @@ that here.
 1. What stands behind something is not drawn: done, see [drawing.md](drawing.md).
 2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs.
 3. **Pictures and shadows without a limit** ([#40](https://github.com/anything-that-has-blood/bloodbit/issues/40)) (virtual textures, virtual shadow maps).
-   - Gives: only the parts of a texture that the picture shows lie on the card, and one very large shadow picture is painted only where somebody sees it.
-   - First: 1. Loading while the game runs is there. Shadows as fine as the triangles of 2 need it.
-   - Small step: the sun shadow of `city` in pages, beside the four steps of today.
+   - Shadows of the sun are there: `pages: true` of `scene.sun`, see [pages.md](pages.md). Still open: their time on a true card, a sun that moves in each picture, things that bend in the wind, a second camera, and browsers.
+   - Next, textures: only the parts of a texture that the picture shows lie on the card.
+   - First: 1. Loading while the game runs is there.
 
 ### Light as in nature
 
