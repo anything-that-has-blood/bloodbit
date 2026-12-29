@@ -56,6 +56,8 @@ function Install-All {
         Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "1c80c4dfb0140b60b75ca2821d3651321e045806b4325b7913be9db40be9d156" "$tools\install-blood.ps1"
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$tools\install-blood.ps1" -Version $bloodVersion; Stop-OnFailure "installing Blood"
         Set-Tools
+    } elseif (-not (blood toolchain list | Select-String -SimpleMatch $bloodVersion)) {
+        blood toolchain install $bloodVersion; Stop-OnFailure "installing Blood $bloodVersion"
     }
     blood pkg fetch; Stop-OnFailure "fetching the packages of Blood"
     if ($Name -eq "blood") { return }
