@@ -50,7 +50,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Art from tools**: bones for a mesh, clips from another skeleton, from poses in words or from a sentence ([rigging.md](rigging.md)); models from pictures ([meshes.md](meshes.md)), sprites, sounds and songs from words ([sprites.md](sprites.md)); search and download with licences ([assets.md](assets.md)).
 - **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); 256 colours ([retro.md](retro.md)).
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
-- **Wheels and sticks**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player ([devices.md](devices.md)).
+- **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt ([devices.md](devices.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, a screen reader in the browser ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)).
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
@@ -212,7 +212,7 @@ Optional packages and a tool. They wait until a game needs them:
 
 Core:
 
-- **Devices** ([#59](https://github.com/anything-that-has-blood/bloodbit/issues/59)): the gyro, the touchpad and the light of a gamepad, pen, microphone, video. Phones tell their [tilt and turns](platforms.md#tilt) already.
+- **Devices** ([#59](https://github.com/anything-that-has-blood/bloodbit/issues/59)): microphone and video. A person must still try a true gyroscope and a true pen ([devices.md](devices.md)).
 
 Optional packages:
 
@@ -234,6 +234,7 @@ Optional packages:
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Individual strands stay in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
 - **Steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
+- **Aiming with the gyroscope** (`app.tilts`) needs a switch in the settings of Tarn first: a phone would look round with each movement of the hand.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.
 - **A flashlight bounce** could light a mining lamp when Tarn has a directional torch. Its current torch shines in all directions.

@@ -15,6 +15,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
   The settings have a page where the player says which axis or button does what, and how it feels. A game with its own languages needs the words `gear.title` and those that `tools/bit GAME check` names. `app.settings` gives a column round the lines of the settings now.
 - `app.grip("steer", push: -0.3, spring: 0.2, damper: 0.1)` pushes a wheel or a stick with motors, and the player sets how strong. **[kart](../examples/kart/kart.blood)** shows it, and [devices.md](devices.md) has all about wheels and sticks.
   The ready SDL has the part for motors now: run `sh tools/setup.sh` once in the engine to get it. Without it a game works, but nothing pushes.
+- `app.tilts()` turns the gyroscope of a gamepad on too: `input.swung` and `bloodbit.Walk` aim with it. `input.pad_finger()` is the touchpad and `app.pad_light(colour)` the light. A game with `Walk` that calls `app.tilts()` for a phone must not add `input.swung` to it a second time.
+- `input.pen()` and `input.pen_strokes()`: a pen with its pressure and its tilt, also in a page. **[brush](../examples/brush/brush.blood)** draws ink with it.
 
 ### What your game must do
 

@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB, SPIN, RUB, PEN };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -469,10 +469,109 @@ static bool happened_on_gear(const SDL_Event* event, Happening* made) {
     }
 }
 
+// How far a gamepad turned since the last turn of the game, in radians, to the right and up. No hand is still, so a very slow movement counts less.
+static bool spin_wanted;
+static float spun[SEATS][2];
+static uint64_t spun_at[SEATS];
+static const float STILL_HAND = 0.06f;
+
+static void spin_pads(bool yes) {
+    spin_wanted = yes;
+    memset(spun, 0, sizeof(spun)), memset(spun_at, 0, sizeof(spun_at));
+    for (int i = 0; i < SEATS; i++) if (seats[i]) SDL_SetGamepadSensorEnabled(seats[i], SDL_SENSOR_GYRO, yes);
+}
+
+static void spin_event(SDL_GamepadSensorEvent event) {
+    const int seat = seat_of(event.which);
+    if (seat < 0 || event.sensor != SDL_SENSOR_GYRO) return;
+    const uint64_t since = event.sensor_timestamp - spun_at[seat];
+    const float seconds = spun_at[seat] && event.sensor_timestamp > spun_at[seat] ? SDL_min((float)since / 1e9f, 0.05f) : 0;
+    const float speed = SDL_sqrtf(event.data[0] * event.data[0] + event.data[1] * event.data[1]);
+    const float much = seconds * SDL_min(speed / STILL_HAND, 1.0f);
+    spun_at[seat] = event.sensor_timestamp;
+    spun[seat][0] -= event.data[1] * much;
+    spun[seat][1] += event.data[0] * much;
+}
+
+static int32_t next_spin(Happening* to) {
+    for (int i = 0; spin_wanted && i < SEATS; i++) {
+        if (!spun[i][0] && !spun[i][1]) continue;
+        *to = (Happening){.kind = SPIN, .key = i, .x = spun[i][0], .y = spun[i][1]};
+        spun[i][0] = spun[i][1] = 0;
+        return 1;
+    }
+    return 0;
+}
+
 static int take_seat(SDL_JoystickID which) {
     if (seat_of(which) >= 0 || (gear_wanted && is_gear(which))) return -1;
-    for (int i = 0; i < SEATS; i++) if (!seats[i]) return (seats[i] = SDL_OpenGamepad(which)) ? i : -1;
+    for (int i = 0; i < SEATS; i++) {
+        if (seats[i]) continue;
+        seats[i] = SDL_OpenGamepad(which);
+        if (seats[i] && spin_wanted) SDL_SetGamepadSensorEnabled(seats[i], SDL_SENSOR_GYRO, true);
+        return seats[i] ? i : -1;
+    }
     return -1;
+}
+
+void window_light(uint32_t seat, uint32_t colour) {
+    if (seat < SEATS && seats[seat]) SDL_SetGamepadLED(seats[seat], colour >> 16 & 255, colour >> 8 & 255, colour & 255);
+}
+
+// A pen tells its place, its pressure and its tilt one after the other. They are one thing when the next place comes, or at the end of the turn.
+enum { PEN_DOWN = 1, PEN_ERASES = 2, PEN_PRESSES = 4, PEN_HERE = 8 };
+static struct {
+    uint32_t state;
+    float x, y, pressure, across, down;
+    bool stale;
+} pen;
+
+static bool next_pen(Happening* to) {
+    if (!pen.stale) return false;
+    pen.stale = false;
+    const bool down = pen.state & PEN_DOWN;
+    const float density = window ? SDL_GetWindowPixelDensity(window) : 1;
+    *to = (Happening){.kind = PEN, .button = pen.state, .clicks = (uint32_t)(down ? pen.pressure * 65535 + 0.5f : 0), .x = pen.x * density, .y = pen.y * density, .across = pen.across, .down = pen.down};
+    return true;
+}
+
+static uint32_t state_of(SDL_PenInputFlags flags) {
+    return PEN_HERE | (flags & SDL_PEN_INPUT_DOWN ? PEN_DOWN : 0) | (flags & SDL_PEN_INPUT_ERASER_TIP ? PEN_ERASES : 0) | (flags & SDL_PEN_INPUT_BUTTON_1 ? PEN_PRESSES : 0);
+}
+
+static bool pen_event(const SDL_Event* event, Happening* before) {
+    bool said = false;
+    switch (event->type) {
+        case SDL_EVENT_PEN_AXIS:
+            if (event->paxis.axis == SDL_PEN_AXIS_PRESSURE) pen.pressure = event->paxis.value;
+            else if (event->paxis.axis == SDL_PEN_AXIS_XTILT) pen.across = event->paxis.value;
+            else if (event->paxis.axis == SDL_PEN_AXIS_YTILT) pen.down = event->paxis.value;
+            else return false;
+            pen.state = state_of(event->paxis.pen_state);
+            break;
+        case SDL_EVENT_PEN_MOTION:
+            said = next_pen(before);
+            pen.state = state_of(event->pmotion.pen_state), pen.x = event->pmotion.x, pen.y = event->pmotion.y;
+            break;
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_UP:
+            said = next_pen(before);
+            pen.state = state_of(event->ptouch.pen_state), pen.x = event->ptouch.x, pen.y = event->ptouch.y;
+            break;
+        case SDL_EVENT_PEN_BUTTON_DOWN:
+        case SDL_EVENT_PEN_BUTTON_UP:
+            said = next_pen(before);
+            pen.state = state_of(event->pbutton.pen_state);
+            break;
+        case SDL_EVENT_PEN_PROXIMITY_OUT:
+            said = next_pen(before);
+            pen.state = 0;
+            break;
+        default:
+            return false;
+    }
+    pen.stale = true;
+    return said;
 }
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -524,6 +623,7 @@ static int32_t next_sense(Happening* to) {
 }
 
 uint32_t window_sense(uint32_t yes) {
+    spin_pads(yes);
     const SDL_SensorType kinds[] = {SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO};
     for (int i = 0; i < 2; i++) {
         SDL_CloseSensor(senses[i]);
@@ -540,7 +640,7 @@ uint32_t window_sense(uint32_t yes) {
 }
 #else
 uint32_t window_sense(uint32_t yes) {
-    (void)yes;
+    spin_pads(yes);
     return 0;
 }
 #endif
@@ -558,6 +658,16 @@ static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP:
             made->kind = PAD, made->button = event->gbutton.button, made->pressed = event->gbutton.down, seat = seat_of(event->gbutton.which);
+            break;
+        case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+            spin_event(event->gsensor);
+            return 0;
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+            if (event->gtouchpad.touchpad > 0) return 0;
+            made->kind = RUB, made->button = (uint32_t)event->gtouchpad.finger, made->pressed = event->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP;
+            made->x = event->gtouchpad.x, made->y = event->gtouchpad.y, seat = seat_of(event->gtouchpad.which);
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
             made->kind = STICK, made->button = event->gaxis.axis, seat = seat_of(event->gaxis.which);
@@ -763,9 +873,9 @@ int32_t window_next(Happening* to) {
         }
         SDL_Event event;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-        if (!SDL_PollEvent(&event)) return next_axis(to) || next_sense(to);
+        if (!SDL_PollEvent(&event)) return next_axis(to) || next_spin(to) || next_pen(to) || next_sense(to);
 #else
-        if (!SDL_PollEvent(&event)) return next_axis(to);
+        if (!SDL_PollEvent(&event)) return next_axis(to) || next_spin(to) || next_pen(to);
 #endif
         Happening made;
         memset(&made, 0, sizeof(made));
@@ -774,6 +884,10 @@ int32_t window_next(Happening* to) {
         made.ctrl = (held & SDL_KMOD_CTRL) != 0;
         made.shift = (held & SDL_KMOD_SHIFT) != 0;
         made.buttons = buttons_of(SDL_GetMouseState(&made.x, &made.y));
+        if (event.type >= SDL_EVENT_PEN_PROXIMITY_IN && event.type <= SDL_EVENT_PEN_AXIS) {
+            if (pen_event(&event, to)) return 1;
+            continue;
+        }
         switch (event.type) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
             case SDL_EVENT_SENSOR_UPDATE:

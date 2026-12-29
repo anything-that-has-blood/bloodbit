@@ -1,0 +1,103 @@
+/// Ink on paper. A pen draws: more pressure gives a wider line with more ink, a pen that leans gives a broad one, and its other end takes the ink away. The mouse draws too: a slow movement presses more. So does a finger on the touchpad of a gamepad, and its light has the colour of the ink. Space takes a new sheet.
+/// Shows: A pen with pressure and tilt, and the touchpad and the light of a gamepad. `input.pen_strokes()` has all places of the last turn and not only one, so a quick line stays round.
+namespace brush
+
+const WIDE: u32 = 960
+const HIGH: u32 = 540
+const PAPER: u32 = 0xf4eddc
+const INKS: [u32; 4] = [0x1b2036, 0xb3261e, 0x1f6f54, 0xd08700]
+/// Half of the width of a line in pixels: without pressure, with all of it, and how much more it gets when the pen lies flat.
+const THIN: f32 = 0.6
+const FULL: f32 = 9.0
+const FLAT: f32 = 14.0
+
+struct Brush {
+    picture: pixel.Screen
+    /// Where the last dab was, while the pen or the mouse is down.
+    last: Option<Dab> = Option.None
+    ink: u64 = 0
+}
+
+@derive(Copy) struct Dab { at: geo.Vec2, half: f32, ink: f32, erases: bool = false }
+
+/// A point of the window as a place on the paper.
+fn on_paper(at: geo.Vec2, window: geo.Vec2) -> geo.Vec2 {
+    let paper = geo.vec2(WIDE.to_f32(), HIGH.to_f32())
+    let by = std.f32.max(std.f32.min(window.x / paper.x, window.y / paper.y), 0.001)
+    at.sub(window.sub(paper.scale(by)).scale(0.5)).scale(1.0 / by)
+}
+
+fn of_pen(tip: bloodbit.PenTip, window: geo.Vec2) -> Dab {
+    let lean = std.f32.min(tip.lean.length(), 1.0)
+    let broad = std.f32.max(lean - 0.45, 0.0) * FLAT
+    Dab { at: on_paper(tip.at, window), half: THIN + FULL * tip.pressure * tip.pressure + broad, ink: std.f32.min(0.5 + 0.6 * tip.pressure, 1.0) * (1.0 - lean * 0.5), erases: tip.erases }
+}
+
+/// The mouse has no pressure, so a slow one presses and a quick one lifts the brush.
+fn of_mouse(at: geo.Vec2, last: Option<Dab>, window: geo.Vec2) -> Dab {
+    let place = on_paper(at, window)
+    let before = last ?? return Dab { at: place, half: THIN, ink: 0.5 }
+    let wish = THIN + FULL * 0.7 / (1.0 + before.at.distance_to(place) * 0.12)
+    Dab { at: place, half: before.half + (wish - before.half) * 0.25, ink: 0.8 }
+}
+
+/// The touchpad of a gamepad is the whole paper. A quick finger draws a thin line, as the mouse does.
+fn of_finger(at: geo.Vec2, last: Option<Dab>) -> Dab {
+    let place = geo.vec2(at.x * WIDE.to_f32(), at.y * HIGH.to_f32())
+    of_mouse(place, last, geo.vec2(WIDE.to_f32(), HIGH.to_f32()))
+}
+
+/// One soft round spot of ink.
+fn Brush.dab(mut me: Brush, one: Dab, alpha: f32) {
+    let far = one.half + 1.0
+    let (left, top) = (std.f32.floor(one.at.x - far).to_i32(), std.f32.floor(one.at.y - far).to_i32())
+    let (right, low) = (std.f32.ceil(one.at.x + far).to_i32(), std.f32.ceil(one.at.y + far).to_i32())
+    for y in top..low + 1 {
+        for x in left..right + 1 {
+            let at = geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let part = geo.clamp(one.half + 0.5 - at.distance_to(one.at), 0.0, 1.0) * alpha
+            if part > 0.004 { me.picture.dot(at, if one.erases { PAPER } else { INKS[me.ink] }, part) }
+        }
+    }
+}
+
+/// Dabs from the last place to this one, so near that they are a line. Where they lie on each other they give together the ink of the line, so a light line stays light.
+fn Brush.draw(mut me: Brush, to: Dab) {
+    let from_ = me.last ?? to
+    let step = std.f32.max(std.f32.min(from_.half, to.half) * 0.2, 0.5)
+    let count = std.num.max(std.f32.ceil(from_.at.distance_to(to.at) / step).to_u64(), 1)
+    for i in 1..count + 1 {
+        let part = i.to_f32() / count.to_f32()
+        let half = from_.half + (to.half - from_.half) * part
+        let ink = from_.ink + (to.ink - from_.ink) * part
+        me.dab(Dab { at: from_.at.lerp(to.at, part), half, ink, erases: to.erases }, 1.0 - std.f32.pow(1.0 - ink, std.f32.min(step / half, 1.0)))
+    }
+    me.last = .Some(to)
+}
+
+impl bloodbit.Game for Brush {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Brush" } }
+
+    fn start(mut app: bloodbit.App) -> Brush {
+        app.action("sheet", "New sheet", keys: [.Space], pad: [.North])
+        app.action("ink", "Next ink", keys: [.C], pad: [.West])
+        app.pad_light(INKS[0])
+        let me = Brush { picture: pixel.screen(mut app, WIDE, HIGH) }
+        me.picture.whole = false
+        me.picture.clear(PAPER)
+        me
+    }
+
+    fn turn(mut me: Brush, mut app: bloodbit.App) {
+        if app.input.did("sheet") { me.picture.clear(PAPER) }
+        if app.input.did("ink") { me.ink = (me.ink + 1) % INKS.len(); app.pad_light(INKS[me.ink]) }
+        let window = app.size()
+        if app.input.pen() is .Some(tip) {
+            for one in app.input.pen_strokes() { me.draw(of_pen(one, window)) }
+            if tip.pressure == 0.0 { me.last = .None }
+        } else if app.input.button(.Left) { me.draw(of_mouse(app.input.mouse, me.last, window)) } else if app.input.pad_finger() is .Some(at) { me.draw(of_finger(at, me.last)) } else { me.last = .None }
+        me.picture.show(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Brush>() } }

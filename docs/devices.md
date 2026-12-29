@@ -1,6 +1,6 @@
-# Wheels, sticks and other devices
+# Wheels, sticks, pens and other devices
 
-For games that are played with more than keys, a mouse and a gamepad.
+For games that are played with more than keys, a mouse and the sticks of a gamepad.
 
 ## Wheels, pedals, flight sticks and throttles
 
@@ -56,3 +56,40 @@ the whole lever (0.3 of a wheel with 900 degrees are 270 degrees) and the direct
 - Browsers tell axes and buttons but give no force. They do not tell the kind of a thing, so its name decides, and they tell nothing before the first button or movement. Phones keep the gamepad and the fingers.
 - Most wheels have a switch for PC mode. Some need the driver of their maker, on Linux for example `hid-logitech-hidpp`.
 - All of these things belong to the first player, also when there are two wheels.
+
+## The gyroscope, the touchpad and the light of a gamepad
+
+```blood
+app.tilts()                                                    // in `start`: gamepads and phones tell how they turn
+app.pad_light(0xff3030)                                        // a colour, for example of the health or of the player
+
+me.turn -= app.input.swung.x                                   // the seat 0 or the phone, in radians to the right
+me.lift += app.input.swung.y                                   // and up
+if app.input.pad_finger() is .Some(at) { }                     // 0 to 1 to the right and down; `pad_finger(1)` is the second one
+let moved = app.input.pad_rubbed()                             // how far the first finger moved in this frame
+```
+
+- `bloodbit.Walk` aims with it after `app.tilts()`, without another line: [`breach`](../examples/breach/breach.blood). The stick turns far, and the hands do the fine part.
+- One turn of the gamepad is one turn of the eyes, and a hand that only trembles moves nothing. A game with a rifle can count it less: `swung.scale(0.5)` for your own camera.
+- `input.spun(seat)`, `pad_finger(0, seat)`, `pad_rubbed(seat)` and `pad_light(colour, seat)` are for the other players.
+- DualShock 4, DualSense, the Pro Controller of the Switch and the Steam Deck have a gyroscope. The pads for Xbox have none, so the stick stays the other way.
+- Browsers tell nothing of the three. An agent: `tools/bit breach spin 0.5 0.1 for 1 look`; a test: `trial.spin(0.5, 0.1, 1.0)`.
+
+## A pen that knows how hard it presses
+
+![Ink on paper: a bamboo, a circle that gets thinner, hills and a red seal](pictures/brush.png)
+
+```blood
+for tip in app.input.pen_strokes() {                           // all places since the last frame, the oldest first
+    me.line_to(tip.at, 1.0 + 8.0 * tip.pressure, tip.erases)
+}
+if app.input.pen() is .None { }                                // no pen is near: take the mouse
+```
+
+- `PenTip` has the place in points of the window as `input.mouse`, the pressure from 0 to 1, how far the pen leans (`lean`, in radians to the right and down), and whether the player turned it round (`erases`) or presses its button (`presses`).
+- A pen tells more places than there are frames. Draw all of `pen_strokes()`, and a quick line stays round.
+- The menus and `input.mouse` know the pen as a mouse, so nothing else changes.
+- Pages have it too. [`brush`](../examples/brush/brush.blood) draws with a pen, the mouse and the touchpad of a gamepad.
+- An agent: `tools/bit brush pen 300 200 700 400 hard 0.9 for 1 look`, and in a page `tools/bit browser brush drag 300 200 700 400 hard 0.9 look`.
+
+No person has tried a true gyroscope, touchpad or pen yet: the tests use the virtual ones of SDL and of Chrome.

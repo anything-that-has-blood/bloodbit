@@ -62,6 +62,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[bells](https://anything-that-has-blood.github.io/bloodbit/bells/)**: sound that comes from a place, with an echo ([code](../examples/bells/bells.blood))
 - **[bore](https://anything-that-has-blood.github.io/bloodbit/bore/)** Trace a cut through a block, a union of balls and a rounded intersection beside a triangle mesh. ([code](../examples/bore/bore.blood))
 - **[bounce](https://anything-that-has-blood.github.io/bloodbit/bounce/)**: move past a thin divider between red and blue walls. Compare diffuse ray reuse, path tracing and screen-space light ([code](../examples/bounce/bounce.blood)).
+- **[brush](https://anything-that-has-blood.github.io/bloodbit/brush/)**: ink on paper with a pen that has pressure and tilt, a mouse or the touchpad of a gamepad ([code](../examples/brush/brush.blood))
 - **[chick](https://anything-that-has-blood.github.io/bloodbit/chick/)**: a figure drawn by the program, that eats seeds ([code](../examples/chick/chick.blood))
 - **[chrome](https://anything-that-has-blood.github.io/bloodbit/chrome/)**: metal, smooth and rough, that shows the room around it ([code](../examples/chrome/chrome.blood))
 - **[city](https://anything-that-has-blood.github.io/bloodbit/city/)**: sun shadows that are sharp near and far at once ([code](../examples/city/city.blood))

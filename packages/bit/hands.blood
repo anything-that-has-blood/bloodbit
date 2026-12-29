@@ -8,7 +8,8 @@ enum Deed {
     Keys { names: Vec<str>, down: bool, up: bool, turns: u64 }
     Mouse(f64, f64)
     Click { x: f64, y: f64, right: bool }
-    Drag { x: f64, y: f64, to_x: f64, to_y: f64, right: bool }
+    /// `hard` is how hard a pen presses. 0 is the mouse.
+    Drag { x: f64, y: f64, to_x: f64, to_y: f64, right: bool, hard: f64 }
     Wheel(f64)
     Type(Vec<str>)
     Message(str)
@@ -19,7 +20,7 @@ enum Deed {
     Look(str)
 }
 
-const HANDS_STEPS: str = "wait 2 | turns 5 | again | hold Up+Right 1.5 | press Space | down W | up W | mouse X Y | click X Y [right] | drag X Y X2 Y2 [right] | wheel 3 | type words | message words | pad South [for 1] | stick left X Y [for 1] | trigger right 1 [for 1] | gear 'NAME OF A WHEEL' [AXES] | axis 0 0.5 [for 1] | resize WIDTH HEIGHT [phone] | look [as NAME]"
+const HANDS_STEPS: str = "wait 2 | turns 5 | again | hold Up+Right 1.5 | press Space | down W | up W | mouse X Y | click X Y [right] | drag X Y X2 Y2 [right] [hard 0.8, a pen that presses] | wheel 3 | type words | message words | pad South [for 1] | stick left X Y [for 1] | trigger right 1 [for 1] | gear 'NAME OF A WHEEL' [AXES] | axis 0 0.5 [for 1] | resize WIDTH HEIGHT [phone] | look [as NAME]"
 const DEEDS: [str; 20] = ["gear", "axis", "wait", "turns", "again", "hold", "press", "down", "up", "mouse", "click", "drag", "wheel", "type", "message", "pad", "stick", "trigger", "resize", "look"]
 
 /// The code and the key of the events of a browser.
@@ -87,7 +88,7 @@ fn deeds_in(words: [str]) -> Vec<Deed> fails { Trouble } {
             }
             "mouse" => { let (x, y) = me.place()?; .Mouse(x, y) }
             "click" => { let (x, y) = me.place()?; .Click { x, y, right: me.takes("right") } }
-            "drag" => { let (x, y) = me.place()?; let (to_x, to_y) = me.place()?; .Drag { x, y, to_x, to_y, right: me.takes("right") } }
+            "drag" => { let (x, y) = me.place()?; let (to_x, to_y) = me.place()?; .Drag { x, y, to_x, to_y, right: me.takes("right"), hard: if me.takes("hard") { me.number("how hard the pen presses, from 0 to 1")? } else { 0.0 } } }
             "wheel" => .Wheel(me.number("steps, more than 0 goes nearer")?),
             "type" => .Type(me.rest()),
             "message" => .Message(std.text.join(me.rest(), " ")),
@@ -137,7 +138,7 @@ fn Script.right(mut me: Script) -> bool fails { Trouble } { match lower(me.word(
 const FALSE_PAD: str = "globalThis.falsePad ??= (() => { const pad = { mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; navigator.getGamepads = () => [pad]; return pad; })();"
 
 /// The hand on the page: where the mouse is, and which keys that change others are held.
-struct Hand { x: f64 = 0.0, y: f64 = 0.0, held: u32 = 0, pictures: u64 = 0 }
+struct Hand { x: f64 = 0.0, y: f64 = 0.0, held: u32 = 0, pictures: u64 = 0, hard: f64 = 0.0 }
 
 fn Talk.turns(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } { std.num.parse_u64(me.value(socket, "globalThis.turns ?? 0")?) ?? 0 }
 
@@ -169,7 +170,8 @@ fn Talk.mouse(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut 
     hand.y = y
     let (left, top) = pair_of(me.value(socket, "(({ left, top }) => `$${left},$${top}`)(document.querySelector('canvas').getBoundingClientRect())")?)?
     let wheel = if kind == "mouseWheel" { ",\"deltaX\":0,\"deltaY\":$button" } else { ",\"button\":\"$button\",\"clickCount\":${if kind == "mouseMoved" { 0u32 } else { 1 }}" }
-    let _ = me.ask(socket, "Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${left + x},\"y\":${top + y},\"buttons\":$held,\"modifiers\":${hand.held}$wheel}")?
+    let pen = if hand.hard > 0.0 { ",\"pointerType\":\"pen\",\"force\":${if held == 0 { 0.0 } else { hand.hard }}" } else { "" }
+    let _ = me.ask(socket, "Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${left + x},\"y\":${top + y},\"buttons\":$held,\"modifiers\":${hand.held}$wheel$pen}")?
 }
 
 /// The page gets the size of its game, so that all of it can be seen and touched.
@@ -218,7 +220,8 @@ fn Talk.do_one(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut
             me.mouse(socket, stop, mut hand, "mouseReleased", x, y, button, 0)?
             me.wait_turns(socket, stop, 1)?
         }
-        .Drag { x, y, to_x, to_y, right } => {
+        .Drag { x, y, to_x, to_y, right, hard } => {
+            hand.hard = hard
             let (button, held) = if right { ("right", 2u32) } else { ("left", 1u32) }
             me.mouse(socket, stop, mut hand, "mouseMoved", x, y, "none", 0)?
             me.wait_turns(socket, stop, 1)?
@@ -226,6 +229,7 @@ fn Talk.do_one(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut
             for i in 1u64..9 { let part = i.to_f64() / 8.0; me.wait_turns(socket, stop, 1)?; me.mouse(socket, stop, mut hand, "mouseMoved", x + (to_x - x) * part, y + (to_y - y) * part, button, held)? }
             me.wait_turns(socket, stop, 1)?
             me.mouse(socket, stop, mut hand, "mouseReleased", to_x, to_y, button, 0)?
+            hand.hard = 0.0
             me.wait_turns(socket, stop, 1)?
         }
         .Wheel(steps) => {

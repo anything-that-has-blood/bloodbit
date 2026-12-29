@@ -42,6 +42,11 @@ const SWING = 13;
 const GEAR = 14;
 const AXIS = 15;
 const KNOB = 16;
+const PEN = 19;
+/// The state of a pen, as in `packages/window/sdl.c`: it touches, it erases, its button is down, it is here.
+const PEN_STATES = [[1, 1], [32, 2], [2, 4]];
+const PEN_HERE = 8;
+const FULL_PRESSURE = 65535;
 /// A browser does not say what a thing is. Only its name tells it, as the numbers of `window.GearKind`.
 const GEAR_KINDS = [[/wheel|racing|driving/i, 1], [/throttle|quadrant/i, 3], [/stick|flight|hotas|yoke/i, 2]];
 const MOST_GEAR_AXES = 16;
@@ -426,6 +431,21 @@ export function windowCalls({ memory, canvas }) {
         const [one, other] = [...fingers.values()];
         return Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
     };
+    let penNear = false;
+    const onPen = (event) => {
+        if (event.pointerType !== "pen") {
+            if (penNear && event.pointerType === "mouse") waiting.push({ kind: PEN, ...place(event), button: 0, clicks: 0, across: 0, down: 0 });
+            penNear &&= event.pointerType !== "mouse";
+            return;
+        }
+        penNear = event.type !== "pointerleave";
+        const state = event.type === "pointerleave" ? 0 : PEN_STATES.reduce((all, [button, bit]) => all | (event.buttons & button ? bit : 0), PEN_HERE);
+        const all = event.type === "pointermove" ? event.getCoalescedEvents?.() ?? [] : [];
+        for (const one of all.length ? all : [event]) {
+            const down = event.buttons & (1 | 32);
+            waiting.push({ kind: PEN, ...place(one), button: state | Number(down > 0), clicks: down ? Math.round(one.pressure * FULL_PRESSURE) : 0, across: one.tiltX, down: one.tiltY });
+        }
+    };
     const onFinger = (event) => {
         const before = fingers.get(event.pointerId);
         const down = event.type === "pointerdown";
@@ -450,6 +470,7 @@ export function windowCalls({ memory, canvas }) {
         }
     };
 
+    for (const kind of ["pointerdown", "pointermove", "pointerup", "pointerleave"]) canvas.addEventListener(kind, onPen);
     for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) canvas.addEventListener(kind, onFinger, { passive: false });
     for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, startSound, { capture: true });
     // Safari sends a mouse after each finger, which would be a second tap.
@@ -530,6 +551,7 @@ export function windowCalls({ memory, canvas }) {
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),
         window_force() {},
+        window_light() {},
         // A browser tells no heat, and it chooses the pace itself.
         window_heat: () => 0,
         window_pace() {},
