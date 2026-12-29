@@ -198,6 +198,7 @@ const PHONE_FRAMES: i32 = 60
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os } {
     let app = App { place: place.clone(), reports: Reports { wished: wish.reports != "" }, menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
     if place.on_a_phone() { app.menu.ui.screen.most_frames = PHONE_FRAMES }
+    app.files.shelf = Shelf.open(place)
     app
 }
 
@@ -225,14 +226,16 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     if problems.may { problems.begin_with(app.tape_start(wish, seed), 0) }
     let shape = app.shape_line()
     let game = begin_game<G>(mut app, wish)
+    let watches = std.sys.Env.var("BLOODBIT_MEASURE") is .Some(_)
     machine.start_clock()
     app.tell_all()
-    Play { app: move app, machine: move machine, game: move game, shape, problems: move problems, session: session != "", tape: if session == "" { tape } else { session }, shop, told }
+    Play { app: move app, machine: move machine, game: move game, shape, problems: move problems, session: session != "", tape: if session == "" { tape } else { session }, shop, told, laps: Laps { on: watches, watches } }
 }
 
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui, play.still > STILL)
+    if play.laps.watches { play.laps.watch(play.machine.took, play.machine.held_up.to_f64() / 1000000.0) }
     let more = play.machine.messages(lines)
     if play.told > 0 { for event in play.app.chance_keys(play.app.menu.ui.screen.frames) { more.push(event.clone()) } }
     if play.app.ear.open { if play.app.listen_to(play.machine.heard()) is .Some(event) { more.push(event) } }
@@ -250,6 +253,7 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     play.machine.end_work()
     if !painted { return play.app.menu.ui.closing is .None }
     play.keep_shots()?
+    play.laps.end("pictures for files")
     play.machine.tidy(mut play.app.menu.ui)
     if play.problems.may { play.watch_problems()? }
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
@@ -341,11 +345,13 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.menu.read_pictures(play.app.place)
     play.app.paint_words()
     play.app.read_sounds()
+    if play.machine.mixed || play.listens { play.app.pour(lines, play.machine.hidden || play.machine.alone, !play.machine.mixed) }
     play.app.sounds.listen(play.app.scene, seconds.to_f32())
     let notes = play.app.sounds.notes(play.app.scene, play.app.menu.ui.screen.frames)
     let orders = play.app.sounds.orders(play.app.scene)
     if play.listens { play.ordered = orders.clone() }
-    if play.machine.sing(lines, seconds, move orders, notes) is .Some(ended) { play.app.sounds.end(ended) } else { play.app.sounds.advance(seconds) }
+    play.app.sounds.want(play.machine.sing(lines, seconds, move orders, notes))
+    play.app.sounds.advance(seconds)
     play.begun = move notes
     play.laps.end("files and sounds")
     if std.mem.take(mut play.app.pause.renewed) {
@@ -389,13 +395,14 @@ fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.
 }
 
 /// All shaders that the game needs, without a window and without a graphics card: those of the renderer, of `Standard`, and of the scene that `start` made.
-fn shaders<G: Game>(place: Place, web: bool = false) -> Vec<gpu.Source> needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+fn shaders<G: Game>(place: Place, web: bool, mut begun_with: Vec<str>) -> Vec<gpu.Source> needs { engine.Os, std.sys.Env } fails { gpu.Error } {
     let wish = G.window()
     let app = new_app(wish, place)
     app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
     app.menu.ui.resized()
     app.menu.ui.screen.hidden = true
     let _ = begin_game<G>(mut app, wish)
+    begun_with = app.files.begun_with.clone()
     app.scene.window_aspect = app.aspect()
     app.scene.set_stage_wide(mut app.shown, mut app.menu.ui.stage)
     for text in ready_texts() { let _ = app.menu.ui.stage.look(text) }
@@ -408,16 +415,18 @@ fn shaders<G: Game>(place: Place, web: bool = false) -> Vec<gpu.Source> needs { 
 
 fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env, std.tasks.Tasks } fails { gpu.Error } {
     let place = Place.find(G.window().title)
-    let sources = shaders<G>(place)?
+    let sources = shaders<G>(place, false, mut [])?
     gpu.compile_all(sources, place.cache, folder)?
     std.sys.Stdio.eprintln("${sources.len()} shaders are in $folder")
 }
 
-/// Compiles all shaders of a game for browsers into a folder: `tools/bit web` writes a small program with this. Gives the answer for `main`.
+/// Compiles all shaders of a game for browsers into a folder, and writes there which files `start` reads: `tools/bit web` writes a small program with this. Gives the answer for `main`.
 pub fn web_shaders<G: Game>(folder: str) -> u8 needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
     try {
-        let sources = shaders<G>(Place.find(G.window().title), true)?
+        let begun_with: Vec<str> = []
+        let sources = shaders<G>(Place.find(G.window().title), true, mut begun_with)?
         gpu.compile_all(sources, ".cache/wgsl", folder, true)?
+        put_file("$folder/begun_with", std.bytes.of_str(std.text.join(begun_with, "\n")))
         std.sys.Stdio.eprintln("${sources.len()} shaders")
         0
     } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }

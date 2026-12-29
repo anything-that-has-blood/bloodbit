@@ -1,0 +1,172 @@
+/// Makes the things beside the way of `convoy`: towers with pictures, giants with long clips, and songs. Each comes from its number, and no two are equal.
+/// `blood run convoy_make.main --release -- small` writes the few files of the example, `-- 10 dist/convoy-large` writes 10 GB into packed files.
+namespace convoy_make
+
+const FOLDER: str = "examples/convoy"
+const RATE: u32 = 44100
+const TOGETHER: u64 = 16
+
+/// How large each thing is.
+@derive(Copy) struct Size { round: u32, tall: u32, side: u32, limbs: u32, seconds: f32, song: f32, rate: u32 }
+
+const SMALL: Size = Size { round: 24, tall: 18, side: 64, limbs: 17, seconds: 4.0, song: 3.0, rate: 11025 }
+const LARGE: Size = Size { round: 144, tall: 120, side: 1024, limbs: 48, seconds: 90.0, song: 50.0, rate: 44100 }
+
+fn colour_of(mut chance: geo.Chance, light: f32) -> geo.Colour { geo.hsv(chance.single(), 0.25 + chance.single() * 0.4, light) }
+
+/// A tower: a line that turns round, with ribs and rings.
+fn tower(number: u32, size: Size) -> assets.Model {
+    let chance = geo.Chance.new(number.to_i32() + 1)
+    let mesh = stage.Mesh {}
+    let (high, wide) = (9.0 + chance.single() * 16.0, 2.2 + chance.single() * 2.4)
+    let (ribs, rings) = (4.0 + std.f32.floor(chance.single() * 9.0), 2.0 + std.f32.floor(chance.single() * 6.0))
+    let (deep, thin, bulge) = (chance.single() * 0.16, 0.25 + chance.single() * 0.6, chance.single() * 0.35)
+    for i in 0..=size.tall { for k in 0..=size.round {
+        let (up, turn) = (i.to_f32() / size.tall.to_f32(), k.to_f32() / size.round.to_f32() * std.f32.TAU)
+        let rim = wide * (1.0 - up * (1.0 - thin)) * (1.0 + bulge * std.f32.sin(up * rings * std.f32.PI)) * (1.0 + deep * std.f32.cos(turn * ribs)) * if i == size.tall { 0.0 } else { 1.0 }
+        let normal = geo.vec3(std.f32.sin(turn), 0.15, std.f32.cos(turn)).normalized()
+        let _ = mesh.corner(stage.Corner { place: geo.vec3(std.f32.sin(turn) * rim, up * high, std.f32.cos(turn) * rim), normal, uv: geo.vec2(k.to_f32() / size.round.to_f32() * 3.0, up * 6.0) })
+    } }
+    for i in 0..size.tall { for k in 0..size.round {
+        let a = i * (size.round + 1) + k
+        let b = a + size.round + 1
+        mesh.triangle(a, b + 1, a + 1)
+        mesh.triangle(a, b, b + 1)
+    } }
+    if size.tall > 60 { for (edge, triangles) in stage.levels_of(mesh, 25.0) { mesh.level(edge, triangles) } }
+    let foot = stage.box(geo.vec3(wide * 2.6, 0.7, wide * 2.6))
+    assets.Model {
+        sheets: [wall(number, 0, size.side, colour_of(mut chance, 0.85)), wall(number, 1, size.side / 2, colour_of(mut chance, 0.5))]
+        surfaces: [assets.Surface { name: "wall", picture: .Some(0), roughness: 0.8 }, assets.Surface { name: "foot", picture: .Some(1), roughness: 0.95 }]
+        bodies: [assets.Body { name: "tower", mesh, surface: 0 }, assets.Body { name: "foot", mesh: move foot, surface: 1 }]
+        limbs: [assets.Limb { name: "tower", bodies: [0, 1] }]
+    }
+}
+
+/// Bricks with a grain that no program can make smaller, as four times four pixels of BC3.
+fn wall(number: u32, which: u32, side: u32, colour: geo.Colour) -> assets.Sheet {
+    let copies: Vec<Vec<u8>> = []
+    let grain = (number * 2 + which + 1).to_u64() * 2654435761
+    let side_now = side
+    while true {
+        let across = side_now / 4
+        let bytes: Vec<u8> = Vec.with_capacity((across * across * 16).to_u64())
+        for y in 0..across { for x in 0..across {
+            let (u, v) = (x * 64 / across, y * 64 / across)
+            let row = v / 8
+            let joint = v % 8 == 0 || (u + row % 2 * 8) % 16 == 0
+            let shade = if joint { 0.45 } else { 0.8 + ((row * 31 + (u + row % 2 * 8) / 16 * 17 + number) % 8).to_f32() * 0.03 }
+            for number in [255u8, 255, 0, 0, 0, 0, 0, 0] { bytes.push(number) }
+            bytes.push_u16_le(short_colour(colour, shade))
+            bytes.push_u16_le(short_colour(colour, shade * 0.86))
+            grain = (grain ^ grain >> 29).wrapping_mul(0x2545f491).wrapping_add(11)
+            bytes.push_u32_le((grain >> 8 & 0xffffffff).to_u32())
+        } }
+        copies.push(move bytes)
+        if side_now == 4 { break }
+        side_now = side_now / 2
+    }
+    assets.Sheet { name: "wall$which", width: side, height: side, packed: true, copies: move copies }
+}
+
+fn short_colour(colour: geo.Colour, light: f32) -> u16 {
+    (part_of(colour.r * light, 31.0) << 11 | part_of(colour.g * light, 63.0) << 5 | part_of(colour.b * light, 31.0)).to_u16()
+}
+
+fn part_of(one: f32, most: f32) -> u32 { (std.f32.min(one, 1.0) * most).to_u32() }
+
+/// A giant from boxes whose limbs swing for a long time and never repeat.
+fn giant(number: u32, size: Size) -> assets.Model {
+    let chance = geo.Chance.new(number.to_i32() + 7001)
+    let colour = colour_of(mut chance, 0.8)
+    let model = assets.Model { surfaces: [assets.Surface { name: "skin", colour, roughness: 0.7 }], limbs: [assets.Limb { name: "root" }] }
+    let clip = assets.Clip { name: "sway", length: size.seconds }
+    for i in 1..size.limbs {
+        let (chain, step) = ((i - 1) % 4, (i - 1) / 4)
+        let long = 4.4 / (size.limbs.to_f32() / 4.0)
+        let side = if chain % 2 == 0 { 1.0 } else { -1.0 }
+        let first = if chain < 2 { geo.vec3(side * 0.7, 4.6, 0.0) } else { geo.vec3(side * 1.1, 7.6, 0.0) }
+        let down = if chain < 2 { geo.vec3(0.0, -long, 0.0) } else { geo.vec3(side * long * 0.7, -long * 0.7, 0.0) }
+        model.bodies.push(assets.Body { name: "part$i", mesh: stage.box(geo.vec3(0.7, long * 1.05, 0.7)), surface: 0 })
+        model.limbs.push(assets.Limb { name: "part$i", parent: .Some(if step == 0 { 0 } else { i - 4 }), at: if step == 0 { first } else { down }, bodies: [i - 1] })
+        let track = assets.Track { limb: i, path: .Turn }
+        let (fast, much, start) = (0.7 + chance.single(), 0.05 + chance.single() * 0.25 / (step + 1).to_f32(), chance.single() * 6.0)
+        for k in 0..=(size.seconds * 30.0).to_u32() {
+            let time = k.to_f32() / 30.0
+            let angle = (std.f32.sin(time * fast + start) + std.f32.sin(time * fast * 0.37)) * much
+            track.times.push(time)
+            for one in [std.f32.sin(angle * 0.5), 0.0f32, 0.0, std.f32.cos(angle * 0.5)] { track.values.push(one) }
+        }
+        clip.tracks.push(move track)
+    }
+    model.bodies.push(assets.Body { name: "chest", mesh: stage.box(geo.vec3(2.4, 3.4, 1.3)), surface: 0 })
+    model.bodies.push(assets.Body { name: "head", mesh: stage.box(geo.vec3(1.1, 1.2, 1.1)), surface: 0 })
+    model.limbs.push(assets.Limb { name: "chest", parent: .Some(0), at: geo.vec3(0.0, 6.2, 0.0), bodies: [size.limbs - 1] })
+    model.limbs.push(assets.Limb { name: "head", parent: .Some(0), at: geo.vec3(0.0, 8.7, 0.0), bodies: [size.limbs] })
+    model.clips = [move clip]
+    model
+}
+
+/// A slow tune of three voices.
+fn song(number: u32, size: Size) -> Vec<u8> {
+    let chance = geo.Chance.new(number.to_i32() + 90001)
+    let base = 110.0 * std.f32.pow(2.0, std.f32.floor(chance.single() * 12.0) / 12.0)
+    let steps: Vec<f32> = []
+    for _ in 0..64u32 { steps.push(base * std.f32.pow(2.0, [0.0f32, 3.0, 5.0, 7.0, 10.0, 12.0][(chance.single() * 5.99).to_u64()] / 12.0)) }
+    let made: Vec<f32> = []
+    for i in 0..(size.song * size.rate.to_f32()).to_u64() {
+        let time = i.to_f32() / size.rate.to_f32()
+        let sum: f32 = 0.0
+        for voice in 0..3u64 {
+            let beat = time * (voice + 1).to_f32() * 0.75
+            let at = beat - std.f32.floor(beat)
+            sum += std.f32.sin(time * std.f32.TAU * steps[((beat).to_u64() + voice * 21) % 64]) * std.f32.min(at * 20.0, 1.0) * (1.0 - at) * 0.22
+        }
+        made.push(sum)
+    }
+    sound.wave_file(made, size.rate, 1)
+}
+
+fn write_small() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..8u32 { std.sys.Fs.write("$FOLDER/t$i.model", tower(i, SMALL).write())? }
+    for i in 0..2u32 { std.sys.Fs.write("$FOLDER/g$i.model", giant(i, SMALL).write())?; std.sys.Fs.write("$FOLDER/s$i.wav", song(i, SMALL))? }
+    std.sys.write_text("$FOLDER/list.txt", "8 2 2\n")?
+}
+
+/// Of ten things of 4 MB nine are towers. The others are giants and songs.
+fn write_large(gigabytes: f64, to: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { bundle.Trouble, std.sys.IoError } {
+    let begun = std.sys.Clock.now()
+    let made = bundle.Bundle.open(to)?
+    let goal = (gigabytes * 1000000000.0).to_u64()
+    let count: u32 = 0
+    let bytes: u64 = 0
+    while bytes < goal {
+        let numbers: Vec<u32> = [(count + i.to_u32()) for i in 0..TOGETHER]
+        let towers = std.tasks.par_map(numbers, { number => tower(number, LARGE).write() })
+        for i in 0..towers.len() { bytes += towers[i].len(); let _ = made.add("$FOLDER/t${numbers[i]}.model", towers[i].clone())? }
+        let few: Vec<u32> = [(count / 8 + i.to_u32()) for i in 0..TOGETHER / 8]
+        let giants = std.tasks.par_map(few, { number => (giant(number, LARGE).write(), song(number, LARGE)) })
+        for i in 0..giants.len() { bytes += giants[i].0.len() + giants[i].1.len(); let _ = made.add("$FOLDER/g${few[i]}.model", giants[i].0.clone())?; let _ = made.add("$FOLDER/s${few[i]}.wav", giants[i].1.clone())? }
+        count += TOGETHER.to_u32()
+        if count % 256 == 0 { std.sys.Stdio.eprintln("$count towers, ${bytes / 1000000} MB, ${(std.sys.Clock.now() - begun) / 1000000000} s") }
+    }
+    let _ = made.add("$FOLDER/list.txt", std.bytes.of_str("$count ${count / 8} ${count / 8}\n"))?
+    let told = made.close()?
+    std.sys.Stdio.eprintln("$to: ${told.files} files, ${told.bytes / 1000000} MB, ${told.packed / 1000000} MB in packs, ${told.fresh} of ${told.parts} parts are new, ${(std.sys.Clock.now() - begun) / 1000000000} s")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    provide { std.tasks.PoolTasks } {
+        try {
+            if words.len() == 1 && words[0] == "small" { write_small()?; return 0 }
+            let gigabytes = if words.len() == 2 { std.num.parse_f64(words[0]) ?? 0.0 } else { 0.0 }
+            if gigabytes <= 0.0 { std.sys.Stdio.eprintln("blood run convoy_make.main --release -- small | GIGABYTES FOLDER"); return 1 }
+            write_large(gigabytes, words[1])?
+            0
+        } catch {
+            bundle.Trouble { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${std.sys.IoError { path, kind }}"); 1 }
+        }
+    }
+}

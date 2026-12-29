@@ -34,7 +34,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ### New for games
 
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
-- **Sounds that go**: `app.free_sound(sound)` gives the memory of a sound back.
+- **Sounds that go**: `app.free_sound(sound)` gives the memory of a sound back. Files with more than 512 KB, such as music, are read in parts while they play and no longer lie in memory.
+- **More content than memory**: `tools/bit pack` puts models, clips and sounds into packed files that are read in parts, `app.limit(memory, card)` holds a limit, `app.prepare` says what is needed soon, `app.clips` and `tools/bit apart` have clips in files of their own, `report` tells what has the memory. See [packs.md](packs.md).
 - **Light**: `scene.indirect`, `scene.hybrid`, `scene.diffuse_rays`, `scene.irradiance_cache`, `scene.probes`, the package `lightmap`, a bounce of a flashlight, area lights, caustics, path traced fog, analytic solids, `scene.multiple_scattering`, lens glare, `Fog.beams`, fur. [api.md](api.md) has each one with its example.
 - **Rays** are cheap where few of many things change: one that moves between 50,000 takes 0.01 ms in place of 110 ms without ray queries, for example in a browser.
 - **Many things**: `bloodbit.pile` shows stamps that stay, as many as memory holds. Stamps that come and go tell their way (`went`) for smooth edges with `.Gathered`. `scene.give_node(node, numbers)` gives four numbers to one node, and shaders take arrays (`uniform vec4 places[8];`).

@@ -2,6 +2,7 @@ import { gpuCalls, openCard } from "./gpu.js";
 import { Memory, struct } from "./memory.js";
 import { keepFile, keptFiles } from "./keep.js";
 import { messageCalls } from "./messages.js";
+import { partLength, takePart } from "./parts.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
@@ -63,6 +64,7 @@ function pageCalls(memory, files, given) {
     const variables = new URLSearchParams({ ...given, ...Object.fromEntries(new URLSearchParams(location.search)) });
     const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
     const file = (path, length) => files.get(name(path, length));
+    const isPart = (path, length) => name(path, length).includes("#");
     return {
         page_now: () => performance.now(),
         page_wall: () => Date.now(),
@@ -70,8 +72,11 @@ function pageCalls(memory, files, given) {
             const words = memory.text(text, length).trimEnd();
             (FAULT.test(words) ? console.error : console.log)(words);
         },
-        page_length: (path, length) => file(path, length)?.length ?? -1,
-        page_read(path, length, to) { memory.bytes(to, file(path, length).length).set(file(path, length)); },
+        page_length: (path, length) => (isPart(path, length) ? partLength(name(path, length)) : file(path, length)?.length ?? -1),
+        page_read(path, length, to) {
+            const bytes = isPart(path, length) ? takePart(name(path, length)) : file(path, length);
+            memory.bytes(to, bytes.length).set(bytes);
+        },
         page_write(path, length, from, size) {
             const bytes = memory.bytes(from, size).slice();
             files.set(name(path, length), bytes);

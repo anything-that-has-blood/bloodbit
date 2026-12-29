@@ -25,9 +25,10 @@ namespace bloodbit
     pub fast: bool = false
 }
 
-struct Clip { path: str = "", bytes: Vec<u8> = [], seconds: f64 = 0.0, ready: bool = false, sent: [bool; 2] = [false, false], said: str = "" }
+/// `size` is that of a file that comes in parts, and 0 for the others. `away`: the length is known, and the bytes come from the errand `comes`; `lost` when they cannot be read.
+struct Clip { path: str = "", bytes: Vec<u8> = [], size: u64 = 0, away: bool = false, comes: u64 = 0, lost: bool = false, used: u64 = 0, seconds: f64 = 0.0, ready: bool = false, sent: [bool; 2] = [false, false], said: str = "" }
 
-struct Sung { number: u64, sound: Sound, how: Playback, at: f64 = 0.0, started: bool = false, paused: bool = false, told: bool = false, over: bool = false, captioned: bool = false, level: sound.Level = sound.Level {}, cue: Option<Cue> = Option.None, way: Way = Way {} }
+struct Sung { number: u64, sound: Sound, how: Playback, at: f64 = 0.0, begun: bool = false, started: bool = false, paused: bool = false, told: bool = false, over: bool = false, captioned: bool = false, level: sound.Level = sound.Level {}, cue: Option<Cue> = Option.None, way: Way = Way {} }
 
 pub struct Sounds {
     /// The node where the player listens. Without one it is the camera.
@@ -39,6 +40,7 @@ pub struct Sounds {
     groups: Vec<sound.Bus> = [sound.Bus {}]
     settled: bool = false
     voices: Vec<Sung> = []
+    pours: Vec<Pour> = []
     last: u64 = 0
     live: Vec<f32> = []
     owed: f64 = 0.0
@@ -144,17 +146,21 @@ fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
         if one.how.from != Node.NONE && !scene.alive(one.how.from) { me.voices[i].over = true }
         if me.voices[i].over { if one.started { orders.push(.Stop(one.number)) }; continue }
         let index = one.sound.index.to_u64()
-        if !me.clips[index].ready || one.cue is .Some(cue) && !one.started && !me.all_ready(cue.kin) { continue }
+        if !me.clips[index].ready || one.cue is .Some(cue) && !one.begun && !me.all_ready(cue.kin) { continue }
+        me.voices[i].begun = true
+        if !one.started && (!me.poured(one) || one.cue is .Some(cue) && !me.all_poured(cue.kin)) { continue }
+        for flow in me.flows(one.number) { orders.push(flow.clone()) }
         let level = me.level(scene, one.how, one.way)
         if !one.started {
             let way: u64 = if one.how.repeat { 1 } else { 0 }
             let clip = index * 2 + way
-            if !me.clips[index].sent[way] {
+            if me.clips[index].size == 0 && !me.clips[index].sent[way] {
                 me.clips[index].sent[way] = true
                 orders.push(.Load { clip, bytes: me.clips[index].bytes.clone(), loops: one.how.repeat })
             }
-            let start = sound.Order.Start { voice: one.number, clip, seconds: 0.0, level }
-            if one.cue is .Some(cue) { together.push(if cue.lead > 0 { .StartWith { voice: one.number, clip, level, lead: cue.lead, every: cue.every } } else { start }) } else { orders.push(start) }
+            let late = one.at > LATE_SOUND
+            let start = sound.Order.Start { voice: one.number, clip, seconds: if !late { 0.0 } else if one.how.repeat { one.at % std.f64.max(me.clips[index].seconds, 0.01) } else { one.at }, level }
+            if one.cue is .Some(cue) { together.push(if cue.lead > 0 && !late { .StartWith { voice: one.number, clip, level, lead: cue.lead, every: cue.every } } else { start }) } else { orders.push(start) }
             me.voices[i].started = true
         } else if level != one.level { orders.push(.Level { voice: one.number, level }) }
         me.voices[i].level = level
@@ -166,17 +172,15 @@ fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
     orders
 }
 
-/// The mixer says that these voices ended.
-fn Sounds.end(mut me: Sounds, ended: Vec<u64>) { me.voices.retain { voice => !ended.contains(voice.number) } }
-
-/// Without a mixer a clock ends the voices.
+/// The clock of the game ends the voices and not the mixer, so that the same tape gives the same game on each computer.
 fn Sounds.advance(mut me: Sounds, seconds: f64) {
+    let ended: Vec<u64> = []
     for i in 0..me.voices.len() {
-        if !me.voices[i].started || me.voices[i].paused || me.still && me.voices[i].how.from != Node.NONE { continue }
+        if !me.voices[i].begun || me.voices[i].paused || me.still && me.voices[i].how.from != Node.NONE { continue }
         me.voices[i].at += seconds * me.voices[i].how.pitch.to_f64()
-        if !me.voices[i].how.repeat && me.voices[i].at >= me.clips[me.voices[i].sound.index.to_u64()].seconds { me.voices[i].over = true }
+        if !me.voices[i].how.repeat && me.voices[i].at >= me.clips[me.voices[i].sound.index.to_u64()].seconds { ended.push(me.voices[i].number) }
     }
-    me.voices.retain { voice => !voice.over }
+    me.voices.retain { voice => !ended.contains(voice.number) }
 }
 
 /// A line for each voice that begins now: the frame, the sound, the volume, the pitch and the place.
@@ -184,7 +188,7 @@ fn Sounds.notes(me: Sounds, scene: Scene, frame: u64) -> Vec<str> {
     let notes: Vec<str> = []
     for one in me.voices {
         let clip = me.clips[one.sound.index.to_u64()]
-        if one.started || one.over || !clip.ready { continue }
+        if one.begun || one.over || !clip.ready { continue }
         let at = if scene.alive(one.how.from) { let place = scene.world_position(one.how.from); " at ${place.x} ${place.y} ${place.z}" } else { "" }
         notes.push("$frame ${if clip.path == "" { "sound ${one.sound.index}" } else { clip.path.clone() }} volume ${one.how.volume} pitch ${one.how.pitch}$at")
     }
@@ -202,12 +206,33 @@ pub fn App.free_sound(mut app: App, what: Sound) { app.sounds.free(what) }
 /// Plays a sound: `app.play(hit, bloodbit.Playback { from: ball })`.
 pub fn App.play(mut app: App, what: Sound, how: Playback = Playback {}) -> Voice { app.sounds.play(what, how) }
 
+/// Finds out how long a sound is without its whole file. False for a small file, and for one that does not say it.
+fn App.measure_sound(mut app: App, at: u64) -> bool needs { std.sys.Fs } {
+    let path = app.sounds.clips[at].path.clone()
+    if app.files.shelf.packed(path) is .Some(packed) {
+        if packed.seconds <= 0.0 { return false }
+        app.sounds.clips[at].seconds = packed.seconds
+        if packed.size > LONG_SOUND { app.sounds.clips[at].size = packed.size } else { app.sounds.clips[at].away = true }
+        return true
+    }
+    let file = app.place.file(path)
+    let size = (std.sys.Fs.stat(file) ?? return false).len
+    if size <= LONG_SOUND { return false }
+    let first = host.part_of(file, 0, SOUND_ENDS) ?? return false
+    let last = host.part_of(file, size - SOUND_ENDS, SOUND_ENDS) ?? return false
+    let .Some(seconds) = sound.seconds_from(first, last, size) else { return false }
+    app.sounds.clips[at].seconds = seconds
+    app.sounds.clips[at].size = size
+    true
+}
+
 fn App.read_sounds(mut app: App) needs { std.sys.Fs, std.sys.Stdio } {
     for i in 0..app.sounds.clips.len() {
         if app.sounds.clips[i].ready { continue }
         app.sounds.clips[i].ready = true
         let path = app.sounds.clips[i].path.clone()
-        let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln(app.place.missing(path, "Ogg Vorbis or WAV")); continue }
+        if app.measure_sound(i) { continue }
+        let bytes = app.files.shelf.part(app.place.file(path), path, 0, 0).read() ?? { std.sys.Stdio.eprintln(app.place.missing(path, "Ogg Vorbis or WAV")); continue }
         try {
             app.sounds.clips[i].seconds = sound.seconds_of(bytes)?
             app.sounds.clips[i].bytes = move bytes

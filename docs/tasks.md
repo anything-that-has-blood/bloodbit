@@ -103,6 +103,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A large land** (terrain, heightmap, hills, mountains, landscape, uneven ground from noise, valley): the package `land`, see [land.md](land.md), [alps](../examples/alps/alps.blood), a small one [valley.blood of adventure](../recipes/adventure/valley.blood)
 - **A forest or a city with many things** (trees, grass, instancing, culling, performance, open world): the same shape in a loop, see [drawing.md](drawing.md), [forest](../examples/forest/forest.blood), [city](../examples/city/city.blood), 100,000 nodes that rest [dominoes](../examples/dominoes/dominoes.blood), meshes with millions of triangles [rocks](../examples/rocks/rocks.blood)
 - **Load while the game runs** (loading screen, streaming, progress bar): `app.loading`, `app.ready`, `app.grow`, [arrive](../examples/arrive/arrive.blood)
+- **More content than memory** (packed files, streaming, memory limit, budget, evict, asset bundle, huge world, patch size): `app.limit`, `app.prepare`, `app.clips`, `tools/bit bundle`, see [packs.md](packs.md), [convoy](../examples/convoy/convoy.blood)
 - **Water** (sea, lake, shore, foam, waves): a shader that reads the depth, [shore](../examples/shore/shore.blood); water that flows in 2D [underbough](../examples/underbough/underbough.blood)
 
 ## On the window

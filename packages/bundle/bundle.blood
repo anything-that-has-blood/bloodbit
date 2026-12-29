@@ -1,0 +1,198 @@
+/// Makes and changes the packed files of a game. A pack never changes: new parts go into new packs, and old packs that are mostly unused go.
+namespace bundle
+
+pub struct Trouble { pub message: str }
+
+/// What was done. `parts` are all, `fresh` those that were not there before, `written` how many bytes went to the disk.
+@derive(Copy, std.Show) pub struct Told { pub files: u64 = 0, pub bytes: u64 = 0, pub parts: u64 = 0, pub fresh: u64 = 0, pub packed: u64 = 0, pub written: u64 = 0, pub removed: u64 = 0 }
+
+/// The kinds of files that the engine reads through the table. Letters, tables and pictures for menus stay files of their own.
+pub const KINDS: [str; 6] = [".model", ".clips", ".picture", ".material", ".ogg", ".wav"]
+
+/// So many bytes wait before all threads make them small.
+const TOGETHER: u64 = 33554432
+const ENDS: u64 = 65536
+
+/// A part that waits: its place in the table, and its bytes.
+struct Waiting { place: u64, bytes: Vec<u8> }
+
+pub struct Bundle {
+    folder: str
+    /// Takes only what comes in parts: a page of the web cannot wait for the other files.
+    pub parts_only: bool = false
+    old: assets.Table = assets.Table {}
+    /// The parts that are there, by their checksums.
+    known: std.Map<u64, assets.Part> = std.Map.new()
+    /// The first place of each new part, and the places that have the same bytes.
+    fresh: std.Map<u64, u64> = std.Map.new()
+    equal: Vec<(u64, u64)> = []
+    table: assets.Table = assets.Table {}
+    waiting: Vec<Waiting> = []
+    held: u64 = 0
+    pack: std.bytes.Bytes = std.bytes.Bytes.new()
+    told: Told = Told {}
+}
+
+/// Goes on with the packs of a folder, or begins there.
+pub fn Bundle.open(folder: str) -> Bundle needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let made = Bundle { folder: folder.clone() }
+    if (try std.sys.Fs.read("$folder/${assets.TABLE}")) is .Ok(bytes) { made.old = assets.Table.read(bytes) ?? assets.Table {} }
+    for pack in made.old.packs { made.table.packs.push(assets.Pack { name: pack.name.clone(), size: pack.size }) }
+    for part in made.old.parts { if (std.sys.Fs.stat("$folder/${made.old.packs[part.pack.to_u64()].name}") ?? continue).len == made.old.packs[part.pack.to_u64()].size { made.known.insert(part.sum, part) } }
+    made
+}
+
+/// Adds one file with the name that the game gives it. False when it stays a file of its own.
+pub fn Bundle.add(mut me: Bundle, name: str, move bytes: Vec<u8>) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    if me.table.find(name) is .Some(_) { fail Trouble { message: "$name is there two times" } }
+    let file = assets.Packed { name: name.clone(), size: 0, first: me.table.parts.len() }
+    if name.ends_with(".model") || name.ends_with(".clips") || name.ends_with(".material") { bytes = me.split(mut file, move bytes)? }
+    if name.ends_with(".ogg") || name.ends_with(".wav") { file.seconds = sound.seconds_from(bytes[0..std.num.min(ENDS, bytes.len())], bytes[bytes.len() - std.num.min(ENDS, bytes.len())..], bytes.len()) ?? sound.seconds_of(bytes) ?? 0.0 }
+    if me.parts_only && file.head.is_empty() && file.seconds <= 0.0 { return false }
+    file.size = bytes.len()
+    me.told.files += 1
+    me.told.bytes += file.size
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + assets.PART_BYTES, bytes.len())
+        me.take(bytes[at..end].to_vec())
+        at = end
+        file.count += 1
+    }
+    me.table.keep(move file)
+    if me.held >= TOGETHER { me.press_waiting()? }
+    true
+}
+
+/// A model becomes a head and parts. One that must come whole says which shared pictures it needs.
+fn Bundle.split(mut me: Bundle, mut file: assets.Packed, move bytes: Vec<u8>) -> Vec<u8> fails { Trouble } {
+    if bytes.len() >= assets.HEAD_START { if assets.head_size(bytes[0..assets.HEAD_START]) is .Some(size) { file.head = bytes[0..std.num.min(size, bytes.len())].to_vec(); return bytes } }
+    let model = try { assets.Model.read(bytes.clone())? } catch { assets.Broken { what } => fail Trouble { message: "${file.name}: $what" } }
+    if file.name.ends_with(".model") {
+        if model.cut() is .Some(made) {
+            file.head = made[0..assets.head_size(made[0..assets.HEAD_START]) ?? 0].to_vec()
+            return made
+        }
+    }
+    let folder = file.name[0..file.name.rfind("/") ?? 0].clone()
+    for sheet in model.sheets { if sheet.shared != "" { file.links.push("$folder/shared/${sheet.shared}.picture") } }
+    bytes
+}
+
+fn Bundle.take(mut me: Bundle, move bytes: Vec<u8>) {
+    let sum = std.hash.xxh64(bytes, 0)
+    me.told.parts += 1
+    if me.known.lookup(sum) is .Some(part) { if part.full.to_u64() == bytes.len() { me.table.parts.push(part); return } }
+    let full = bytes.len()
+    let place = me.table.parts.len()
+    let twin = me.fresh.lookup(sum)
+    me.table.parts.push(assets.Part { pack: 0, at: 0, size: 0, full: full.to_u32(), packed: false, sum })
+    if twin is .Some(first) { if me.table.parts[first].full.to_u64() == full { me.equal.push((place, first)); return } }
+    let _ = me.fresh.put(sum, place)
+    me.held += full
+    me.waiting.push(Waiting { place, bytes })
+}
+
+/// Makes the waiting parts small on all threads, and puts them into packs in their order.
+fn Bundle.press_waiting(mut me: Bundle) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let waiting = std.mem.take(mut me.waiting)
+    me.held = 0
+    let made = std.tasks.par_map_dynamic(waiting, 4) { one => assets.press(one.bytes) }
+    for i in 0..made.len() {
+        let one = made[i]
+        me.told.fresh += 1
+        me.place(waiting[i].place, one.bytes, one.packed)?
+    }
+}
+
+fn Bundle.place(mut me: Bundle, at: u64, bytes: Vec<u8>, packed: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if me.pack.len() > 0 && me.pack.len() + bytes.len() > assets.PACK_BYTES { me.close_pack()? }
+    let part = me.table.parts[at]
+    me.table.parts[at] = assets.Part { pack: me.table.packs.len().to_u32(), at: me.pack.len(), size: bytes.len().to_u32(), full: part.full, packed, sum: part.sum }
+    me.pack.push_bytes(bytes)
+}
+
+fn pack_name(bytes: [u8]) -> str {
+    let name = ""
+    for i in 0..8u64 { std.enc.push_hex_in(mut name, [(std.hash.xxh64(bytes, 0) >> (56 - i * 8) & 255).to_u8()], 1, .Lower) }
+    name.push(".parts")
+    name
+}
+
+/// The name of a pack comes from its bytes, so a server and a store never mix two of them.
+fn Bundle.close_pack(mut me: Bundle) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if me.pack.len() == 0 { return }
+    let bytes = std.mem.replace(mut me.pack, std.bytes.Bytes.new()).into_vec()
+    let name = pack_name(bytes)
+    me.told.written += bytes.len()
+    me.table.packs.push(assets.Pack { name: name.clone(), size: bytes.len() })
+    std.sys.Fs.write("${me.folder}/$name", bytes)?
+}
+
+/// Writes what is left and the table, and removes the packs that nobody needs. The old table stays until the new one is whole.
+pub fn Bundle.close(move bundle: Bundle) -> Told needs { std.sys.Fs, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let me = bundle
+    me.press_waiting()?
+    for (place, first) in std.mem.take(mut me.equal) { me.table.parts[place] = me.table.parts[first] }
+    me.move_from_thin()?
+    me.close_pack()?
+    let before = [pack.name.clone() for pack in me.old.packs]
+    me.drop_unused()
+    let table = me.table.write()
+    me.told.written += table.len()
+    let path = "${me.folder}/${assets.TABLE}"
+    std.sys.Fs.write("$path.new", table)?
+    std.sys.Fs.rename("$path.new", path)?
+    for name in before { if !me.table.packs.any({ (pack: assets.Pack) -> bool => pack.name == name }) { me.told.removed += 1; let _ = std.sys.Fs.remove("${me.folder}/$name") ?? () } }
+    for pack in me.table.packs { me.told.packed += pack.size }
+    me.told
+}
+
+/// The used parts of old packs with less than half in use go into a new one.
+fn Bundle.move_from_thin(mut me: Bundle) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let count = me.old.packs.len()
+    let used: Vec<u64> = Vec.filled(count, 0u64)
+    let seen: std.Set<(u32, u64)> = std.Set.new()
+    for part in me.table.parts { if part.pack.to_u64() < count && !seen.contains((part.pack, part.at)) { let _ = seen.insert((part.pack, part.at)); used[part.pack.to_u64()] += part.size.to_u64() } }
+    for pack in 0..count {
+        if used[pack] == 0 || used[pack] * 2 >= me.old.packs[pack].size { continue }
+        let bytes = std.sys.Fs.read("${me.folder}/${me.old.packs[pack].name}")?
+        let moved: std.Map<u64, assets.Part> = std.Map.new()
+        for i in 0..me.table.parts.len() {
+            let part = me.table.parts[i]
+            if part.pack.to_u64() != pack { continue }
+            if moved.lookup(part.at) is .Some(there) { me.table.parts[i] = there; continue }
+            me.place(i, bytes[part.at..part.at + part.size.to_u64()].to_vec(), part.packed)?
+            moved.insert(part.at, me.table.parts[i])
+        }
+    }
+}
+
+fn Bundle.drop_unused(mut me: Bundle) {
+    let used: Vec<bool> = Vec.filled(me.table.packs.len(), false)
+    for part in me.table.parts { used[part.pack.to_u64()] = true }
+    let numbers: Vec<u32> = []
+    let left: Vec<assets.Pack> = []
+    for i in 0..used.len() {
+        numbers.push(left.len().to_u32())
+        if used[i] { left.push(assets.Pack { name: me.table.packs[i].name.clone(), size: me.table.packs[i].size }) }
+    }
+    me.table.packs = move left
+    for part in mut me.table.parts { part.pack = numbers[part.pack.to_u64()] }
+}
+
+/// All files of a folder that the engine reads through the table, sorted, with all folders below it.
+pub fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    let left: Vec<str> = [folder.clone()]
+    while (try left.pop()) is .Ok(at) {
+        for one in std.sys.Fs.list(at)? {
+            if one.name.starts_with(".") { continue }
+            let path = "$at/${one.name}"
+            if std.sys.Fs.stat(path)?.kind == .Dir { left.push(path) } else if KINDS.any({ (kind: str) -> bool => path.ends_with(kind) }) { found.push(path) }
+        }
+    }
+    found.sort()
+    found
+}

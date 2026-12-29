@@ -1,0 +1,182 @@
+/// Models and clips that come in parts. The scene knows their heads at once, so the rules of a game never wait for them; the corners, the pictures and
+/// the turns of the limbs come when a node needs them.
+namespace bloodbit
+
+/// How a kit gets its parts. `yes`: it has a head. `here`: its corners and pictures are there. `comes` is the number of the arrival that brings them.
+struct Parted {
+    yes: bool = false
+    path: str = ""
+    start: u64 = 0
+    bodies: assets.Span = assets.Span {}
+    spans: Vec<assets.Span> = []
+    /// The pictures without their copies, and how many of the largest copies of each are left out now.
+    sheets: Vec<assets.Sheet> = []
+    less: u32 = 0
+    here: bool = false
+    comes: u64 = 0
+    /// Its files cannot be read, so the simple form stays.
+    lost: bool = false
+    /// Since which turn a node waits for it, and whether the simple form stands there.
+    since: u64 = 0
+    simple: bool = false
+}
+
+/// Where the tracks of a clip of a kit come from, and which pieces of it are there. `ties` says for each limb of the file which limb of the kit it is.
+struct Reel { path: str = "", start: u64 = 0, ties: Vec<Option<u32>> = [], held: Vec<Held> = [], used: u64 = 0, kept: bool = false }
+
+/// One piece of a clip: `comes` while somebody reads it.
+struct Held { piece: u64, comes: u64 = 0, used: u64 = 0, tracks: Vec<assets.Track> = [] }
+
+/// What the game asked to have ready before a node shows it: until when, and in how many seconds it is needed.
+@derive(Copy) struct Wish { until: f32, by: f32 }
+
+/// A model that is late for so many turns gets its simple form.
+const LATE_TURNS: u64 = 30
+/// So near to the end of a piece the next one is asked for, in seconds of the clip.
+const PIECE_AHEAD: f32 = 4.0
+/// A node so many metres away is needed one second later.
+const METRES_A_SECOND: f32 = 20.0
+/// Pieces of a long clip that nobody played for so many turns go.
+const PIECE_TURNS: u64 = 300
+
+const PLAIN_PIXEL: [u8; 4] = [255, 255, 255, 255]
+
+/// Keeps a model of which only the head is there.
+fn Scene.keep_outline(mut me: Scene, path: str, move outline: assets.Outline) -> Model {
+    let parted = Parted { yes: true, path: path.clone(), start: outline.start, bodies: outline.bodies, spans: outline.sheets.clone() }
+    for i in 0..outline.model.sheets.len() {
+        let sheet = outline.model.sheets[i].clone()
+        let pixel = if outline.tones[i].len() == 4 { outline.tones[i].clone() } else { outline.pixel_for(i.to_u32()).to_vec() }
+        parted.sheets.push(sheet.clone())
+        outline.model.sheets[i] = assets.Sheet { name: "", width: 1, height: 1, packed: false, copies: [move pixel], shared: sheet.shared.clone() }
+    }
+    let made = me.keep_model_as(std.mem.replace(mut outline.model, assets.Model {}), path.clone(), true)
+    let kit = made.index.to_u64()
+    me.kits[kit].parted = move parted
+    let limbs = me.kits[kit].model.limbs.len()
+    for clip in me.kits[kit].model.clips { me.kits[kit].reels.push(Reel { path: path.clone(), start: outline.start, ties: [.Some(i.to_u32()) for i in 0..limbs], kept: clip.length <= assets.LONG_CLIP }) }
+    made
+}
+
+/// Adds the clips of a set to a model. The limbs find each other by their names.
+fn Scene.add_clips(mut me: Scene, model: Model, path: str, outline: assets.Outline) {
+    if !me.kit_places.has(model.index, model.age) { return }
+    let kit = model.index.to_u64()
+    for reel in me.kits[kit].reels { if reel.path == path { return } }
+    while me.kits[kit].reels.len() < me.kits[kit].model.clips.len() { me.kits[kit].reels.push(Reel {}) }
+    let ties: Vec<Option<u32>> = []
+    for limb in outline.model.limbs {
+        let tie: Option<u32> = .None
+        for i in 0..me.kits[kit].model.limbs.len() { if tie is .None && me.kits[kit].model.limbs[i].name == limb.name { tie = .Some(i.to_u32()) } }
+        ties.push(tie)
+    }
+    for clip in outline.model.clips {
+        let own = clip.clone()
+        if clip.facts is .Some(facts) { own.facts = .Some(assets.Facts { mover: if facts.mover is .Some(limb) { ties[limb.to_u64()] } else { .None }, ..facts.clone() }) }
+        me.kits[kit].model.clips.push(move own)
+        me.kits[kit].reels.push(Reel { path: path.clone(), start: outline.start, ties: ties.clone(), kept: clip.length <= assets.LONG_CLIP })
+    }
+    me.kits[kit].moments = .None
+}
+
+/// Takes the clips of a set away. Their places in the list stay, without a name, because figures count them.
+fn Scene.drop_clips_of(mut me: Scene, model: Model, path: str) {
+    if !me.kit_places.has(model.index, model.age) { return }
+    let kit = model.index.to_u64()
+    for i in 0..me.kits[kit].reels.len() {
+        if me.kits[kit].reels[i].path != path { continue }
+        me.kits[kit].model.clips[i] = assets.Clip {}
+        me.kits[kit].reels[i] = Reel {}
+        let _ = me.kits[kit].falls.remove(i)
+        let _ = me.kits[kit].movers.remove(i)
+        for puppet in mut me.puppets { if puppet.model == model { puppet.players.retain({ (one: Player) -> bool => one.clip != i }) } }
+    }
+    me.kits[kit].moments = .None
+}
+
+fn Reel.holds(me: Reel, piece: u64) -> bool { for one in me.held { if one.piece == piece { return true } }; false }
+
+/// The tracks of the pieces that follow each other round `piece` are the clip for now.
+fn Scene.join_reel(mut me: Scene, kit: u64, clip: u64, piece: u64) {
+    let pieces: Vec<Vec<assets.Track>> = []
+    let first = piece
+    while first > 0 && me.kits[kit].reels[clip].has_tracks(first - 1) { first -= 1 }
+    let at = first
+    while me.kits[kit].reels[clip].has_tracks(at) {
+        for one in me.kits[kit].reels[clip].held { if one.piece == at { pieces.push(one.tracks.clone()) } }
+        at += 1
+    }
+    me.kits[kit].model.clips[clip].tracks = assets.join_tracks(pieces)
+}
+
+fn Reel.has_tracks(me: Reel, piece: u64) -> bool { for one in me.held { if one.piece == piece && one.comes == 0 { return true } }; false }
+
+/// The tracks that came, with the limbs of this model.
+fn Scene.take_tracks(mut me: Scene, kit: u64, clip: u64, piece: u64, tracks: Vec<assets.Track>) {
+    if clip >= me.kits[kit].reels.len() { return }
+    let own: Vec<assets.Track> = []
+    for track in tracks {
+        if track.limb.to_u64() >= me.kits[kit].reels[clip].ties.len() { continue }
+        if me.kits[kit].reels[clip].ties[track.limb.to_u64()] is .Some(limb) { own.push(assets.Track { limb, ..track.clone() }) }
+    }
+    for one in mut me.kits[kit].reels[clip].held { if one.piece == piece { one.tracks = move own; one.comes = 0; break } }
+    me.join_reel(kit, clip, piece)
+    me.kits[kit].moments = .None
+}
+
+/// Boxes with the room and the colour of the bodies. A body that bones move has none, because no bone would move the box.
+fn Scene.show_simple(mut me: Scene, kit: u64) {
+    me.kits[kit].parted.simple = true
+    let boned: Vec<u32> = []
+    for limb in me.kits[kit].model.limbs { if limb.skeleton is .Some(_) { boned.append_copy(limb.bodies) } }
+    for i in 0..me.kits[kit].geometries.len() {
+        if boned.contains(i.to_u32()) { continue }
+        let geometry = me.kits[kit].geometries[i]
+        let room = me.geometries[geometry.index.to_u64()].room()
+        let shape = stage.Mesh {}
+        shape.join(stage.box(geo.vec3(std.f32.max(room.size.x, 0.01), std.f32.max(room.size.y, 0.01), std.f32.max(room.size.z, 0.01))), geo.Transform { origin: room.at.add(room.size.scale(0.5)) })
+        shape.low = room.at
+        shape.high = room.at.add(room.size)
+        me.reshape(geometry, move shape)
+    }
+}
+
+/// Two geometries get each the shape of the other.
+fn Scene.trade_geometries(mut me: Scene, a: Geometry, b: Geometry, mut shown: Shown) {
+    if !me.geometry_places.has(a.index, a.age) || !me.geometry_places.has(b.index, b.age) { return }
+    let (i, k) = (a.index.to_u64(), b.index.to_u64())
+    let kept = std.mem.replace(mut me.geometries[i], stage.Mesh {})
+    me.geometries[i] = std.mem.replace(mut me.geometries[k], move kept)
+    for one in [a, b] { me.unsort(one.index); me.traded.push(one.index) }
+    let both = i < shown.meshes.len() && k < shown.meshes.len() && shown.meshes[i].1 == a.age && shown.meshes[k].1 == b.age
+    if both {
+        let made = shown.meshes[i].0
+        shown.meshes[i].0 = shown.meshes[k].0
+        shown.meshes[k].0 = made
+    } else { for (at, age) in [(i, a.age), (k, b.age)] { if at < shown.meshes.len() && shown.meshes[at].1 == age { shown.meshes[at].1 += 2 } } }
+}
+
+/// The corners and pictures go; the head stays, and with it all that the rules know.
+fn Scene.empty_kit(mut me: Scene, kit: u64, mut shown: Shown) {
+    if !me.kits[kit].parted.here { return }
+    me.kits[kit].parted.here = false
+    me.kits[kit].parted.simple = false
+    for geometry in me.kits[kit].geometries.clone() {
+        let old = me.geometries[geometry.index.to_u64()].room()
+        me.reshape(geometry, stage.Mesh { low: old.at, high: old.at.add(old.size) })
+    }
+    for i in 0..me.kits[kit].textures.len() { if !me.shares_picture(kit, i) { me.empty_texture(kit, i, mut shown) } }
+}
+
+/// Whether another model that is there has the same picture.
+fn Scene.shares_picture(me: Scene, kit: u64, sheet: u64) -> bool {
+    if me.kits[kit].parted.sheets[sheet].shared == "" { return false }
+    for i in 0..me.kits.len() { if i != kit && (me.kits[i].parted.here || !me.kits[i].parted.yes) && me.kits[i].textures.contains(me.kits[kit].textures[sheet]) { return true } }
+    false
+}
+
+fn Scene.empty_texture(mut me: Scene, kit: u64, sheet: u64, mut shown: Shown) {
+    let small = me.texture(Pixels { width: 1, height: 1, bytes: PLAIN_PIXEL.to_vec(), source: "${me.kits[kit].parted.path}#$sheet", waits: true })
+    me.trade_textures(me.kits[kit].textures[sheet], small, mut shown)
+    me.free_texture(small)
+}

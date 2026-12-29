@@ -5,6 +5,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 | What | How |
 | --- | --- |
 | A finished game | `tools/bit pack coins`, on Windows `tools\bloodbit.ps1 bit pack coins`, for browsers `tools/bit web coins` |
+| Many gigabytes, small updates | `pack` puts models, clips and sounds into packed files, and a small change writes a small new one: [packs.md](packs.md) |
 | Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
 | Things for money, on phones | `app.offers("offers")`, `app.buy("golden_hat")`, `app.owns("golden_hat")` |
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |

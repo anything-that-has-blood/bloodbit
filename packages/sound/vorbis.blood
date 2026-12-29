@@ -31,6 +31,12 @@ pub struct Vorbis {
     /// Moments that the decoder gives until the end of each packet, the three heads not counted, and how many of them come before the sound.
     ends: Vec<u64> = []
     skipped: u64 = 0
+    /// The packets before the first one with sound, and the moments before it, for a file that comes in parts.
+    heads: u64 = HEADS
+    base: u64 = 0
+    sum: u64 = 0
+    before: u64 = 0
+    known: bool = false
 }
 
 const HEADS: u64 = 3
@@ -47,8 +53,11 @@ fn Ogg.head(ogg: Ogg, number: u64, kind: u8) -> Bits fails { Error } {
     bits
 }
 
-pub fn Vorbis.open(move bytes: Vec<u8>) -> Vorbis fails { Error } {
-    let file = Vorbis { ogg: Ogg.open(move bytes)? }
+pub fn Vorbis.open(move bytes: Vec<u8>) -> Vorbis fails { Error } { Vorbis.of(Ogg.open(move bytes)?, true)? }
+
+/// `whole`: no more bytes come.
+fn Vorbis.of(move ogg: Ogg, whole: bool) -> Vorbis fails { Error } {
+    let file = Vorbis { ogg: move ogg }
     let first = file.ogg.head(0, 1)?
     let version = first.take(32)
     file.channels = first.take(8).to_u64()
@@ -62,7 +71,7 @@ pub fn Vorbis.open(move bytes: Vec<u8>) -> Vorbis fails { Error } {
     file.loudness = loudness_steps()
     let third = file.ogg.head(2, 5)?
     file.read_setup(mut third)?
-    file.measure()?
+    file.measure(whole)?
     move file
 }
 
@@ -122,28 +131,46 @@ fn Vorbis.mode_of(file: Vorbis, first: u8) -> Option<Mode> {
 fn Vorbis.waves(file: Vorbis, long: bool) -> view Waves { if long { file.large } else { file.small } }
 
 /// Finds out how much sound there is up to each packet. The place that the file gives for a packet says what to leave out at both ends.
-fn Vorbis.measure(mut file: Vorbis) fails { Error } {
-    let sum: u64 = 0
-    let before: u64 = 0
-    let known = false
+fn Vorbis.measure(mut file: Vorbis, whole: bool) fails { Error } {
     let last = file.ogg.packets.len()
-    for i in HEADS..last {
+    file.length = 0
+    for i in file.heads + file.ends.len()..last {
         let packet = file.ogg.packets[i]
         let piece = file.ogg.pieces[packet.first]
         if piece.size > 0 && file.mode_of(file.ogg.bytes[piece.at]) is .Some(mode) {
             let half = file.waves(mode.long).half
-            if before > 0 { sum += before / 2 + half / 2 }
-            before = half
+            if file.before > 0 { file.sum += file.before / 2 + half / 2 }
+            file.before = half
         }
-        file.ends.push(sum)
+        file.ends.push(file.sum)
         if packet.granule < 0 { continue }
         let place = packet.granule.to_u64()
-        if !known && sum > place && i + 1 < last { file.skipped = sum - place }
-        known = true
-        if i + 1 == last { file.length = std.num.min(place, sum - file.skipped) }
+        let ends = whole && i + 1 == last
+        if !file.known && file.sum > place && !ends { file.skipped = file.sum - place }
+        file.known = true
+        if ends { file.length = std.num.min(place, file.sum - file.skipped) }
     }
-    if file.length == 0 { file.length = sum - file.skipped }
-    if file.ends.len() == 0 { fail Error { message: "the Vorbis file has no sound" } }
+    if !whole { file.length = std.u64.MAX; return }
+    if file.length == 0 { file.length = file.sum - file.skipped }
+    if file.ends.len() == 0 && file.heads > 0 { fail Error { message: "the Vorbis file has no sound" } }
+}
+
+/// Goes on with a file that comes in parts.
+fn Vorbis.go_on(mut file: Vorbis, bytes: [u8], whole: bool) fails { Error } {
+    file.ogg.bytes.append_copy(bytes.to_vec())
+    file.ogg.go_on(whole)?
+    file.measure(whole)?
+}
+
+/// Lets go of all that the only reader has behind it.
+fn Vorbis.shed(mut file: Vorbis, mut reading: Reading) {
+    let gone = std.num.min(reading.packet, file.ends.len())
+    if gone == 0 { return }
+    file.base = file.ends[gone - 1]
+    file.ends = file.ends[gone..].to_vec()
+    file.ogg.shed(file.heads + gone)
+    file.heads = 0
+    reading.packet -= gone
 }
 
 /// One listener in a file: where it is, and the end of the last block, which runs into the next one.
@@ -187,7 +214,7 @@ pub fn Vorbis.read(file: Vorbis, mut reading: Reading, mut into: Vec<f32>) -> bo
     while reading.at < file.length && reading.packet < file.ends.len() {
         let packet = reading.packet
         reading.packet += 1
-        let start = if packet == 0 { 0 } else { file.ends[packet - 1] }
+        let start = if packet == 0 { file.base } else { file.ends[packet - 1] }
         let .Some(half) = file.decode(packet, mut reading) else { continue }
         let first = reading.at + file.skipped - start
         let last = std.num.min(file.ends[packet], file.length + file.skipped) - start
@@ -236,7 +263,7 @@ fn Vorbis.keep_tail(file: Vorbis, half: u64, mut reading: Reading) {
 
 /// Decodes a packet into the spectra and turns these into waves; gives half the length of its block.
 fn Vorbis.decode(file: Vorbis, packet: u64, mut reading: Reading) -> Option<u64> {
-    file.ogg.gather(packet + HEADS, mut reading.bits.bytes)
+    file.ogg.gather(packet + file.heads, mut reading.bits.bytes)
     if reading.bits.bytes.len() == 0 { return .None }
     let .Some(mode) = file.mode_of(reading.bits.bytes[0]) else { return .None }
     reading.bits.start(1 + width_of((file.modes.len() - 1).to_u32()) + (if mode.long { 2 } else { 0 }))

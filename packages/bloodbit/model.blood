@@ -28,7 +28,7 @@ pub struct Act {
     pub adds: bool = false
 }
 
-struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], moments: Option<Strides> = Option.None, falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), bound: std.Map<u64, Node> = std.Map.new(), features: Features = Features {} }
+struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], moments: Option<Strides> = Option.None, falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), bound: std.Map<u64, Node> = std.Map.new(), features: Features = Features {}, used: u64 = 0, weight: Weight = Weight {}, parted: Parted = Parted {}, reels: Vec<Reel> = [] }
 
 /// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
 @derive(papers.Kept) struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None, adds: bool = false, full: f32 = 0.0 }
@@ -45,10 +45,13 @@ fn Player.soft(me: Player) -> f32 { if me.full <= 0.0 || me.share >= me.full { m
 /// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
 @derive(Copy, std.Show, papers.Kept) struct Strings { puppet: u32, skeleton: u32, mask: Option<u32> = Option.None }
 
-pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model {
+pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model { me.keep_model_as(move model, "a model", false) }
+
+/// `waits`: the pictures are one pixel that stands in for them.
+fn Scene.keep_model_as(mut me: Scene, move model: assets.Model, source: str, waits: bool) -> Model {
     let kit = Kit {}
     for i in 0..model.sheets.len() {
-        kit.textures.push(me.texture_of(mut model.sheets[i]))
+        kit.textures.push(me.texture_of(mut model.sheets[i], if waits { "$source#$i" } else { source.clone() }, waits))
     }
     for surface in model.surfaces {
         kit.materials.push(me.material(standard_of(surface, kit.textures)))
@@ -71,10 +74,10 @@ pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model {
 }
 
 /// The texture of a picture from a file. One that many files share is there only one time.
-fn Scene.texture_of(mut me: Scene, mut sheet: assets.Sheet, move source: str = "a model") -> Texture {
-    if sheet.shared != "" { if me.shared_textures.lookup(sheet.shared) is .Some(texture) { if me.texture_places.has(texture.index, texture.age) { return texture } } }
+fn Scene.texture_of(mut me: Scene, mut sheet: assets.Sheet, move source: str = "a model", waits: bool = false) -> Texture {
+    if sheet.shared != "" { if me.shared_textures.lookup(sheet.shared) is .Some(texture) { if me.texture_places.has(texture.index, texture.age) && (waits || !me.textures[texture.index.to_u64()].waits || sheet.copies.is_empty()) { return texture } } }
     let copies = std.mem.take(mut sheet.copies)
-    let texture = me.texture(if copies.is_empty() { no_picture() } else { Pixels { width: sheet.width, height: sheet.height, copies: move copies, packed: sheet.packed, source } })
+    let texture = me.texture(if copies.is_empty() { no_picture() } else { Pixels { width: sheet.width, height: sheet.height, copies: move copies, packed: sheet.packed, source, waits } })
     if sheet.shared != "" { me.shared_textures.insert(sheet.shared.clone(), texture) }
     texture
 }
@@ -219,7 +222,7 @@ pub fn Scene.trouble(mut me: Scene, words: str) { if !me.told.contains(words) { 
 
 /// Plays a clip over and over and fades out the one before it. The same clip once more goes on without a jump.
 pub fn Scene.play(mut me: Scene, node: Node, clip: str, act: Act = Act {}) {
-    if me.waiting(node) { me.asked.push((node, clip.clone(), act.clone())); return }
+    if me.waiting(node) || me.expects.contains(node) { me.asked.push((node, clip.clone(), act.clone())); return }
     let puppet = me.figure(node, "play") ?? return
     let number = me.clip_of(puppet, clip) ?? return
     let part: Option<u32> = .None
@@ -381,8 +384,10 @@ fn Scene.posed(me: Scene, puppet: u64) -> Posed {
     for limb in kit.model.limbs { rest.push(limb.stand()) }
     let stands = rest.clone()
     let whole: f32 = 0.0
+    let late = false
     for player in me.puppets[puppet].players {
         if player.part is .Some(_) || player.adds || player.share <= 0.0 { continue }
+        if kit.model.clips[player.clip].comes() { late = true; continue }
         let own = rest.clone()
         kit.model.clips[player.clip].pose(player.time, mut own)
         if player.mover is .Some(limb) { kit.model.hold_back(limb, kit.model.travel(player.clip, limb, player.time), mut own) }
@@ -391,7 +396,7 @@ fn Scene.posed(me: Scene, puppet: u64) -> Posed {
         assets.mix_stands(mut stands, own, share / whole)
     }
     let played = kit.faces_of(me.puppets[puppet].players, whole)
-    if whole > 0.0 && whole < 1.0 {
+    if whole > 0.0 && whole < 1.0 && !late {
         let mixed = rest.clone()
         assets.mix_stands(mut mixed, stands, whole)
         stands = move mixed
@@ -516,7 +521,7 @@ pub fn Scene.room(me: Scene, node: Node) -> geo.Aabb {
         if me.entries[one.index.to_u64()].what is .Mesh { geometry, .. } {
             if !me.geometry_places.has(geometry.index, geometry.age) { continue }
             let mesh = me.geometries[geometry.index.to_u64()]
-            if mesh.empty() { continue }
+            if mesh.empty() && mesh.low.x > mesh.high.x { continue }
             let own = mesh.room().moved(me.shape_place(one))
             sum = .Some(if sum is .Some(old) { old.merge(own) } else { own })
         }

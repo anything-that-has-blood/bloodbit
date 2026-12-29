@@ -106,8 +106,41 @@ fn type_of(path: str) -> str {
     "application/octet-stream"
 }
 
+/// The bytes that a request wants of a file, such as `range: bytes=100-199`: the first one, and how many.
+fn asked_range(request: str) -> Option<(u64, u64)> {
+    for line in request.lines() {
+        if !line.lower().starts_with("range:") { continue }
+        let numbers = line[6..].trim().replace("bytes=", "").split("-")
+        if numbers.len() != 2 { return .None }
+        let (first, last) = (std.num.parse_u64(numbers[0]) ?? return .None, std.num.parse_u64(numbers[1]) ?? return .None)
+        return if last < first { .None } else { .Some((first, last - first + 1)) }
+    }
+    .None
+}
+
+fn part_of_file(path: str, at: u64, size: u64) -> Option<(Vec<u8>, u64)> needs { std.sys.Fs } {
+    try {
+        let whole = std.sys.Fs.stat(path)?.len
+        if at >= whole { return .None }
+        let file = std.sys.Fs.open(path, .Read)?
+        let into = std.bytes.Bytes.new()
+        let count = std.num.min(size, whole - at)
+        while into.len() < count { if (std.sys.Fs.read_at(file, at + into.len(), count - into.len(), mut into) ?? 0) == 0 { break } }
+        std.sys.Fs.close(move file)?
+        .Some((into.into_vec(), whole))
+    } catch { _ => .None }
+}
+
 fn answer_to(folder: str, request: str) -> Vec<u8> needs { std.sys.Fs } {
     let path = asked_file(first_line(request))
+    let range = asked_range(request)
+    if path is .Some(file) && range is .Some((at, size)) {
+        if part_of_file("$folder/$file", at, size) is .Some((bytes, whole)) {
+            let out = std.bytes.of_str("HTTP/1.1 206 Partial Content\r\ncontent-type: ${type_of(file)}\r\ncontent-range: bytes $at-${at + bytes.len() - 1}/$whole\r\ncache-control: no-store\r\ncontent-length: ${bytes.len()}\r\nconnection: close\r\n\r\n")
+            out.append_move(move bytes)
+            return out
+        }
+    }
     let body: Option<Vec<u8>> = if path is .Some(file) { try { .Some(std.sys.Fs.read("$folder/$file")?) } catch { _ => .None } } else { .None }
     let status = if path is .Some(file) { if body is .Some(_) { "200 OK" } else if file == "favicon.ico" { "204 No Content" } else { "404 Not Found" } } else { "403 Forbidden" }
     let kind = if body is .Some(_) { "content-type: ${type_of(path ?? "")}\r\n" } else { "" }

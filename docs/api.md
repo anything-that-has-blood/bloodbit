@@ -21,6 +21,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `app.font("pacifico")` gives all words on the window the letters of a TTF file. A name without an ending is a file in `assets` that [`tools/bit add`](assets.md) made.
 - Files and large shapes while the game runs: the same calls in `turn` read on other threads, get the shaders ready there, and give the card at most 4 MB in each frame, so the game goes on. `app.loading()` has `left` and `share` for a bar, and `app.ready(node)` tells when a model is seen.
   `app.grow(7, material)` does it for a mesh from code: another thread calls `fn grow(number: u64) -> stage.Mesh` of the game. `examples/arrive` has 1.28 million triangles coming beside a walking knight. A browser has no other threads here: it reads and builds in the frame, and only the way to the card goes in parts.
+- More content than memory: `app.limit(400, 700)`, `app.prepare("castle", 5.0)`, `app.clips(hero, "fight")`, `app.drop_clips`, `app.weight()`, `app.holdings()`, and packed files: [packs.md](packs.md), `examples/convoy`.
 - Long work of the game: `app.beside(move value)` gives it to another thread, `app.back(away)` takes it back; with `now: true` the picture waits and `Game.worked` has the results, `after: [other.number]` waits for another job, `Job.more` cuts a long one into parts ([jobs](jobs.md)).
 - Weapons, levels and prices as text: `let weapons: bloodbit.Book<Weapon> = app.content("weapons")` reads `assets/weapons.toml` into structs with `@derive(bloodbit.Content)`, mistakes come
   with file and line in `app.faults`, and `app.renew("weapons", mut me.weapons)` takes new values while the game runs: [content files](content.md).
@@ -290,7 +291,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 
 - `let hit = app.sound("hit.ogg")` in `start`, `app.play(hit)` later. `Playback` has volume, pitch, a place or a node, repeats.
 - `app.play` gives a `Voice`: `app.sounds.stop(voice)`, `app.sounds.pause(voice, true)`, `app.sounds.playing(voice)`, `app.sounds.change(voice, how)`.
-- `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code. `app.free_sound(sound)` gives the memory of one back, such as a line that nobody says again; the voices that play it end.
+- `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code. `app.free_sound(sound)` gives the memory of one back, such as a line that nobody says again; the voices that play it end. A long file is read in parts while it plays.
 - `let steps = app.sounds.steps(.Stone)` in `start` (also `.Grass`, `.Wood`) are the steps of a person, without a file: `if app.scene.stepped(hero) { me.steps.play(mut app, from: hero) }`.
 - Music in layers that follows the game on the bar (`app.music`, `app.layer`, `app.beat`), one of several sounds (`bloodbit.variants`), walls (`app.muffle`), echo (`app.sounds.zone`), quiet music while somebody speaks (`app.sounds.hush`): [sound.md](sound.md), `examples/hark`.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.

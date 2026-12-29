@@ -1,0 +1,59 @@
+/// Where the bytes of a file come from: a file of its own, or parts of the packed files.
+namespace host
+
+/// Why bytes are not there. An empty text says that the file cannot be opened.
+pub struct Lost { pub what: str = "" }
+
+/// Some bytes, or with the size 0 all bytes from `at` on. With a `haul` they lie in the packs of the folder.
+pub struct Supply { pub path: str, pub at: u64 = 0, pub size: u64 = 0, pub folder: str = "", pub haul: Option<assets.Haul> = Option.None }
+
+pub fn Supply.read(me: Supply) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
+    let .Some(haul) = me.haul else {
+        if me.at == 0 && me.size == 0 { return std.sys.Fs.read(me.path) ?? fail Lost {} }
+        return part_of(me.path, me.at, if me.size == 0 { std.u64.MAX } else { me.size }) ?? fail Lost {}
+    }
+    let all: Vec<u8> = Vec.with_capacity(haul.size)
+    let skip = haul.from_
+    for cut in haul.cuts {
+        let bytes = cut_of(me.folder, cut)?
+        let end = std.num.min(bytes.len(), skip + haul.size - all.len())
+        if all.is_empty() && skip == 0 && end == bytes.len() { all = move bytes } else { all.append_copy(bytes[skip..end].to_vec()) }
+        skip = 0
+    }
+    all
+}
+
+/// False while a page of the web still waits for the bytes: it has one thread, so nothing else may wait there. Everywhere else the reading itself waits.
+pub fn Supply.here(me: Supply) -> bool needs { std.sys.Fs } {
+    if !(std.os.target() is .Wasm) { return true }
+    let .Some(haul) = me.haul else { return true }
+    let all = true
+    for cut in haul.cuts { if !(std.sys.Fs.exists(far_name(me.folder, cut)) ?? true) { all = false } }
+    all
+}
+
+/// What a page of the web calls some bytes of a file on its server.
+fn far_name(folder: str, cut: assets.Cut) -> str { "$folder/${cut.pack}#${cut.part.at}+${cut.part.size}" }
+
+/// One part of a pack, unpacked and with the right checksum.
+fn cut_of(folder: str, cut: assets.Cut) -> Vec<u8> needs { std.sys.Fs } fails { Lost } {
+    let path = "$folder/${cut.pack}"
+    let bytes = if std.os.target() is .Wasm { std.sys.Fs.read(far_name(folder, cut)) ?? fail Lost {} } else { part_of(path, cut.part.at, cut.part.size.to_u64()) ?? fail Lost {} }
+    if bytes.len() != cut.part.size.to_u64() { fail Lost { what: "$path ends too early" } }
+    try { cut.part.open(move bytes)? } catch { assets.Broken { what } => fail Lost { what: "$path: $what" } }
+}
+
+/// Some bytes of a file, fewer when it ends before. A page of the web has its files in memory already, and opens none.
+pub fn part_of(path: str, at: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read) ?? {
+        let all = std.sys.Fs.read(path)?
+        let from_ = std.num.min(at, all.len())
+        return all[from_..from_ + std.num.min(size, all.len() - from_)].to_vec()
+    }
+    let left = (std.sys.Fs.size(file) ?? 0).saturating_sub(at)
+    let count = std.num.min(size, left)
+    let into = std.bytes.Bytes.with_capacity(count)
+    while into.len() < count { if (std.sys.Fs.read_at(file, at + into.len(), count - into.len(), mut into) ?? 0) == 0 { break } }
+    std.sys.Fs.close(move file)?
+    into.into_vec()
+}

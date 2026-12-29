@@ -1,0 +1,117 @@
+/// Long sounds, such as music, are read from the disk while they play.
+namespace bloodbit
+
+/// Files with more bytes than this come in parts.
+const LONG_SOUND: u64 = 524288
+const SECONDS_IN_PART: f64 = 4.0
+/// The first and the last bytes of a file say how long it is.
+const SOUND_ENDS: u64 = 65536
+/// A voice whose file came later than this is heard from where it would be by now.
+const LATE_SOUND: f64 = 0.25
+/// A sound that nobody plays yet is read after all that somebody needs before so many seconds.
+const SOUND_SOON: f64 = 60.0
+
+/// The file of one voice, on its way to the mixer.
+struct Pour { voice: u64, path: str, size: u64, part: u64, loops: bool, at: u64 = 0, wanted: bool = true, number: u64 = 0, came: Vec<sound.Order> = [], opened: bool = false }
+
+/// So many bytes last some seconds, whatever the kind of the file.
+fn part_of_sound(size: u64, seconds: f64) -> u64 { std.num.clamp((size.to_f64() / std.f64.max(seconds, 0.1) * SECONDS_IN_PART).to_u64(), SOUND_ENDS, 4 * LONG_SOUND) }
+
+fn Pour.take(mut me: Pour, move bytes: Vec<u8>) {
+    me.number = 0
+    let end = me.at + bytes.len()
+    let last = end >= me.size || bytes.is_empty()
+    me.at = if last { 0 } else { end }
+    me.came.push(.Flow { voice: me.voice, bytes: move bytes, first: !me.opened, last, loops: me.loops })
+    me.opened = true
+}
+
+/// Whether a voice with a long file has its first part.
+fn Sounds.poured(me: Sounds, one: Sung) -> bool {
+    if me.clips[one.sound.index.to_u64()].size == 0 { return !me.clips[one.sound.index.to_u64()].away }
+    for pour in me.pours { if pour.voice == one.number { return pour.opened } }
+    false
+}
+
+/// What the files of a voice have for the mixer.
+fn Sounds.flows(mut me: Sounds, voice: u64) -> Vec<sound.Order> {
+    for i in 0..me.pours.len() { if me.pours[i].voice == voice { return std.mem.take(mut me.pours[i].came) } }
+    []
+}
+
+fn Sounds.want(mut me: Sounds, voices: Vec<u64>) { for i in 0..me.pours.len() { if voices.contains(me.pours[i].voice) { me.pours[i].wanted = true } } }
+
+/// Reads the next parts that the mixer wants. `whole`: nobody mixes while the game runs, but somebody writes down what the mixer is told.
+fn App.pour(mut app: App, lines: host.Lines, now: bool, whole: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    app.bring_sounds(lines, now)
+    for one in app.sounds.voices {
+        let clip = app.sounds.clips[one.sound.index.to_u64()]
+        if clip.size == 0 || one.over || app.sounds.pours.any({ (pour: Pour) -> bool => pour.voice == one.number }) { continue }
+        app.sounds.pours.push(Pour { voice: one.number, path: clip.path.clone(), size: clip.size, part: if whole { clip.size } else { part_of_sound(clip.size, clip.seconds) }, loops: one.how.repeat })
+    }
+    app.sounds.pours.retain { pour => app.sounds.voices.any({ (one: Sung) -> bool => one.number == pour.voice && !one.over }) }
+    for i in 0..app.sounds.pours.len() {
+        let pour = app.sounds.pours[i]
+        if !pour.wanted || pour.number != 0 { continue }
+        let errand = host.Errand { kind: .Bytes, supply: app.files.shelf.part(app.place.file(pour.path), pour.path, pour.at, std.num.min(pour.part, pour.size - pour.at)) }
+        if now && !errand.here() { continue }
+        app.sounds.pours[i].wanted = false
+        if now {
+            let parcel = errand.done { _ => stage.Mesh {} }
+            app.sounds.pours[i].take(std.mem.take(mut parcel.bytes))
+        } else { app.sounds.pours[i].number = lines.send(move errand) }
+    }
+}
+
+/// Reads short sounds whose length is known already. Those that somebody plays come first.
+fn App.bring_sounds(mut app: App, lines: host.Lines, now: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    for one in app.sounds.voices { app.sounds.clips[one.sound.index.to_u64()].used = app.files.turn }
+    for i in 0..app.sounds.clips.len() {
+        let clip = app.sounds.clips[i]
+        if !clip.away || clip.lost { continue }
+        let played = clip.used == app.files.turn && app.sounds.voices.len() > 0
+        if clip.comes != 0 { if played { lines.hurry(clip.comes, 0.0) }; continue }
+        if !played && clip.used != 0 { continue }
+        let errand = host.Errand { kind: .Bytes, supply: app.files.shelf.part(app.place.file(clip.path), clip.path, 0, 0), soon: if played { 0.0 } else { SOUND_SOON } }
+        if now && !errand.here() { continue }
+        if now {
+            let parcel = errand.done { _ => stage.Mesh {} }
+            app.complain(parcel, .Bytes, app.sounds.clips[i].path)
+            app.sounds.clips[i].take(std.mem.take(mut parcel.bytes))
+        } else { app.sounds.clips[i].comes = lines.send(move errand) }
+    }
+}
+
+fn Clip.take(mut me: Clip, move bytes: Vec<u8>) {
+    me.comes = 0
+    me.lost = bytes.is_empty()
+    me.away = me.lost
+    me.bytes = move bytes
+}
+
+/// The memory of all sounds that are here whole.
+fn Sounds.weight(me: Sounds) -> u64 { let sum: u64 = 0; for clip in me.clips { sum += clip.bytes.len() }; sum }
+
+/// The file of the sound that nobody played for the longest time, if that was before a turn.
+fn Sounds.oldest(me: Sounds, before: u64) -> Option<u64> {
+    let oldest: Option<u64> = .None
+    let used = before
+    for i in 0..me.clips.len() { if me.clips[i].path != "" && me.clips[i].bytes.len() > 0 && me.clips[i].used < used { used = me.clips[i].used; oldest = .Some(i) } }
+    oldest
+}
+
+/// The bytes go, and come again when somebody plays the sound.
+fn Sounds.send_away(mut me: Sounds, at: u64) {
+    for way in 0..2u64 { if me.clips[at].sent[way] { me.freed.push(at * 2 + way) } }
+    me.clips[at].sent = [false, false]
+    me.clips[at].bytes = []
+    me.clips[at].away = true
+    me.clips[at].used = std.num.max(me.clips[at].used, 1)
+}
+
+/// True when the parcel was a part of a sound.
+fn Sounds.take_part(mut me: Sounds, mut parcel: host.Parcel) -> bool {
+    for clip in mut me.clips { if clip.comes == parcel.number && parcel.number != 0 { clip.take(std.mem.take(mut parcel.bytes)); return true } }
+    for i in 0..me.pours.len() { if me.pours[i].number == parcel.number { me.pours[i].take(std.mem.take(mut parcel.bytes)); return true } }
+    false
+}

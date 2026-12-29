@@ -1,0 +1,81 @@
+/// `tools/bit bundle` and `tools/bit apart`: many files in a few packed ones, and clips in a file of their own.
+namespace bit
+
+const BUNDLE: str = "tools/bit bundle [FOLDER...] [to FOLDER]"
+const APART: str = "tools/bit apart MODEL [CLIP...] [to NAME]"
+
+fn told_bundle(told: bundle.Told) -> str {
+    "${told.files} files with ${megabytes(told.bytes)} are ${megabytes(told.packed)} in packs; ${told.fresh} of ${told.parts} parts are new, ${megabytes(told.written)} written${if told.removed > 0 { ", ${told.removed} old packs removed" } else { "" }}"
+}
+
+fn megabytes(bytes: u64) -> str { "${bytes / 1048576}.${bytes % 1048576 * 10 / 1048576} MB" }
+
+/// Puts the files of these folders into packs, and gives the paths of those that it took. `root` stands before each folder and is no part of the names.
+fn bundle_folders(root: str, folders: [str], to: str, parts_only: bool = false, loose: [str] = []) -> (bundle.Told, Vec<str>) needs { std.sys.Fs, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let made = bundle.Bundle.open(to)?
+    made.parts_only = parts_only
+    let front = if root == "" { "" } else { "$root/" }
+    let taken: Vec<str> = []
+    try {
+        for folder in folders { for path in bundle.files_in("$front$folder")? { if !loose.any({ (one: str) -> bool => one == path[front.len()..] }) && made.add(path[front.len()..].clone(), std.sys.Fs.read(path)?)? { taken.push(path.clone()) } } }
+        (made.close()?, taken)
+    } catch { bundle.Trouble { message } => fail Trouble { message }, _ => ? }
+}
+
+/// The last two words can be `to` and a name.
+fn with_goal(words: [str], goal: str) -> (Vec<str>, str) {
+    if words.len() >= 2 && words[words.len() - 2] == "to" { (words[0..words.len() - 2].to_vec(), words[words.len() - 1].clone()) } else { (words.to_vec(), goal.clone()) }
+}
+
+fn bundle_command(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let (folders, to) = with_goal(words, "dist/packs")
+    if folders.is_empty() { folders.push("assets") }
+    for folder in folders { if !is_folder(folder) { fail Trouble { message: "no folder $folder: $BUNDLE" } } }
+    let (told, _) = bundle_folders("", folders, to)?
+    say("$to: ${told_bundle(told)}\nTry it: BLOODBIT_BUNDLE=$to tools/bit GAME look")
+    0
+}
+
+/// The packs of a finished game stay in dist/NAME-packs, so that the next one changes only what is new.
+fn bundle_finished(name: str, data: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Trouble, std.sys.IoError } { bundle_into(name, data, "dist/$name-packs", false, [])? }
+
+/// A page with less than this loads all at once.
+const MUCH_FOR_A_PAGE: u64 = 50000000
+
+/// A large game for browsers loads its models, clips and sounds in parts while it runs. A page cannot wait in `start`, so the files that this reads stay `loose`.
+fn bundle_page(name: str, data: str, loose: [str]) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let size: u64 = 0
+    for folder in game_folders(name, data) { for path in bundle.files_in("$data/$folder")? { size += std.sys.Fs.stat(path)?.len } }
+    if size >= MUCH_FOR_A_PAGE { bundle_into(name, data, "dist/$name-web-packs", true, loose)? }
+}
+
+fn game_folders(name: str, data: str) -> Vec<str> needs { std.sys.Fs } { [folder.clone() for folder in ["assets", "examples/$name", "recipes/$name"] if is_folder("$data/$folder")] }
+
+fn bundle_into(name: str, data: str, packs: str, parts_only: bool, loose: [str]) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let folders = game_folders(name, data)
+    let any = false
+    for folder in folders { if bundle.files_in("$data/$folder")?.len() > 0 { any = true } }
+    if !any { return }
+    let (told, taken) = bundle_folders(data, folders, packs, parts_only, loose)?
+    copy_all(packs, "$data/packs")?
+    for path in taken { std.sys.Fs.remove(path)? }
+    say(told_bundle(told))
+}
+
+fn apart(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let (names, to) = with_goal(words, "")
+    if names.is_empty() { fail Trouble { message: APART } }
+    let path = if names[0].ends_with(".model") { names[0].clone() } else { "assets/${names[0]}.model" }
+    let goal = if to == "" { "${path[0..path.len() - 6]}.clips" } else if to.ends_with(".clips") { to } else { "${path[0..(path.rfind("/") ?? 0)]}/$to.clips" }
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "no model $path" }
+    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => fail Trouble { message: "$path: $what" } }
+    let only = names[1..].to_vec()
+    for name in only { if !model.clips.any({ (clip: assets.Clip) -> bool => clip.name == name }) { fail Trouble { message: "$path has no clip $name; it has: ${std.text.join([clip.name.clone() for clip in model.clips], ", ")}" } } }
+    if model.clips.is_empty() { fail Trouble { message: "$path has no clips" } }
+    let set = model.take_clips(only)
+    let count = set.clips.len()
+    std.sys.Fs.write(goal, set.cut() ?? fail Trouble { message: "$path: its clips cannot be apart" })?
+    std.sys.Fs.write(path, model.write())?
+    say("$goal has $count clips, and $path has ${model.clips.len()}. In the game: app.clips(node, \"${goal[(goal.rfind("/") ?? 0) + 1..goal.len() - 6]}\")")
+    0
+}

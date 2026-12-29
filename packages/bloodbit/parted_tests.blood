@@ -1,0 +1,199 @@
+/// Models and clips that come in parts, from true files, and packed files that the game reads.
+namespace bloodbit
+
+const PARTED: str = ".cache/test/parted"
+const KNIGHT: str = "examples/arrive/knight.model"
+
+/// The knight as a file of its own with a head, some copies of it, and a set with its clips.
+fn write_parted() -> assets.Model needs { std.sys.Fs } fails { std.sys.IoError, assets.Broken } {
+    std.sys.Fs.make_dir_all(PARTED)?
+    let model = assets.Model.read(std.sys.Fs.read(KNIGHT)?)?
+    let bytes = model.cut() ?? []
+    for i in 0..6u32 { std.sys.Fs.write("$PARTED/$i.model", bytes.clone())? }
+    let bare = model.clone()
+    std.sys.Fs.write("$PARTED/moves.clips", bare.take_clips([]).cut() ?? [])?
+    std.sys.Fs.write("$PARTED/bare.model", bare.cut() ?? [])?
+    model
+}
+
+/// One turn: what the threads did is there when `reads`, and the card has it one turn later.
+fn App.part_turn(mut app: App, lines: host.Lines, reads: bool) needs { engine.Os } {
+    app.read_beside<Hill>(lines, false, false)
+    app.scene.advance(1.0 / 60.0)
+    app.scene.set_stage(mut app.shown, mut app.menu.ui.stage)
+    app.menu.ui.stage.coming.clear()
+    if reads { work(lines) }
+}
+
+fn App.corners(app: App, kit: u64, body: u64) -> u32 { app.scene.geometries[app.scene.kits[kit].geometries[body].index.to_u64()].full() }
+
+fn App.kit_of(app: App, node: Node) -> u64 { if app.scene.puppet_of(node) is .Some(puppet) { app.scene.puppets[puppet].model.index.to_u64() } else { 9999 } }
+
+test "a model in parts has its limbs and clips at once, and is the whole model when all is there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let model = write_parted()?
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.part_turn(lines, false)
+        let node = app.model("$PARTED/0.model")
+        let whole = app.scene.model(app.scene.keep_model(model.clone()))
+        app.part_turn(lines, false)
+        assert !app.ready(node) && app.loading().left == 1
+        assert app.scene.clips(node) == app.scene.clips(whole) && app.scene.bones(node).len() == app.scene.bones(whole).len()
+        assert app.scene.room(node).size.sub(app.scene.room(whole).size).length() < 0.001
+        for one in [node, whole] { app.scene.play(one, "Walking_A") }
+        for _ in 0..4u32 { app.part_turn(lines, true) }
+        assert app.ready(node) && app.loading().left == 0
+        let (kit, other) = (app.kit_of(node), app.kit_of(whole))
+        for i in 0..app.scene.kits[kit].geometries.len() {
+            assert app.corners(kit, i) == app.corners(other, i) && app.corners(kit, i) > 0
+            let at = app.scene.kits[kit].geometries[i].index.to_u64()
+            let (own, given) = (app.scene.geometries[at].room(), app.menu.ui.stage.meshes[app.shown.meshes[at].0.to_u64()].room())
+            assert given.size == own.size && own.size.length() > 0.0
+        }
+        for i in 0..app.scene.kits[kit].textures.len() { assert app.scene.textures[app.scene.kits[kit].textures[i].index.to_u64()].width == model.sheets[i].width }
+        for _ in 0..30u32 { app.part_turn(lines, true) }
+        let (bones, others) = (app.scene.bones(node), app.scene.bones(whole))
+        for i in 0..bones.len() { assert app.scene.entries[bones[i].index.to_u64()].at.sub(app.scene.entries[others[i].index.to_u64()].at).length() < 0.0001 }
+        host.Lines.release(move lines)
+    }
+}
+
+/// A figure walks by its clip, another one comes later. What the rules see, as a number for each turn.
+fn play_late(late: u64) -> Vec<u64> needs { std.sys.Host, std.tasks.Tasks } {
+    let lines = host.Lines.new()
+    let app = new_app(Window {}, Place {})
+    app.part_turn(lines, false)
+    let first = app.model("$PARTED/0.model")
+    app.scene.play(first, "Walking_A")
+    let said: Vec<u64> = []
+    for turn in 0..200u64 {
+        if turn == 20 { let more = app.model("$PARTED/1.model", at: .{ x: 3.0 }); app.scene.play(more, "Running_A", Act { once: true, then: "Idle" }) }
+        if turn == 90 { app.scene.play(first, "Idle") }
+        app.part_turn(lines, turn >= late)
+        said.push(app.scene.state() ^ app.scene.playing(first).len() << 8 ^ app.scene.entries.len() << 16)
+    }
+    host.Lines.release(move lines)
+    said
+}
+
+test "the rules see the same game when the parts of the models are late or never come" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let _ = write_parted()?
+        let first = play_late(0)
+        assert first == play_late(45)
+        assert first == play_late(1000)
+    }
+}
+
+test "a limit lets the model go that nobody showed for the longest time, and it comes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let _ = write_parted()?
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.part_turn(lines, false)
+        let first = app.model("$PARTED/0.model")
+        for _ in 0..4u32 { app.part_turn(lines, true) }
+        let one = app.weight()
+        assert one.card > 100000 && one.memory > 100000
+        app.files.limit = Limit { memory: 0, card: one.card * 5 / 2 }
+        app.scene.remove(first)
+        for i in 1..6u32 {
+            let node = app.model("$PARTED/$i.model")
+            for _ in 0..8u32 { app.part_turn(lines, true); assert app.weight().card <= app.files.limit.card }
+            assert app.ready(node)
+            app.scene.remove(node)
+        }
+        assert !app.files.known.contains("$PARTED/0.model") && app.files.known.contains("$PARTED/5.model")
+        let again = app.model("$PARTED/0.model")
+        for _ in 0..8u32 { app.part_turn(lines, true) }
+        assert app.ready(again) && app.weight().card <= app.files.limit.card
+        host.Lines.release(move lines)
+    }
+}
+
+test "when all is in use, pictures get smaller before something is missing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let model = write_parted()?
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.part_turn(lines, false)
+        let nodes: Vec<Node> = [app.model("$PARTED/0.model")]
+        for _ in 0..4u32 { app.part_turn(lines, true) }
+        let corners = app.scene.corner_bytes(app.kit_of(nodes[0]))
+        app.files.limit = Limit { memory: 0, card: corners * 6 + corners / 5 }
+        for i in 1..6u32 { nodes.push(app.model("$PARTED/$i.model", at: .{ x: i.to_f32() * 4.0 })) }
+        for _ in 0..200u32 { app.part_turn(lines, true); assert app.weight().card <= app.files.limit.card }
+        for node in nodes { assert app.ready(node) }
+        let small: u64 = 0
+        for kit in app.scene.kits { if app.scene.textures[kit.textures[0].index.to_u64()].width < model.sheets[0].width { small += 1 } }
+        assert small > 0
+        host.Lines.release(move lines)
+    }
+}
+
+test "a set of clips comes for a model without any, plays, and goes again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let model = write_parted()?
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.part_turn(lines, false)
+        let node = app.model("$PARTED/bare.model")
+        let whole = app.scene.model(app.scene.keep_model(model.clone()))
+        app.clips(node, "$PARTED/moves.clips")
+        app.part_turn(lines, true)
+        for one in [node, whole] { app.scene.play(one, "Walking_A") }
+        for _ in 0..20u32 { app.part_turn(lines, true) }
+        assert app.scene.playing(node) == "Walking_A" && app.scene.clips(node) == app.scene.clips(whole)
+        let (bones, others) = (app.scene.bones(node), app.scene.bones(whole))
+        for i in 0..bones.len() { assert app.scene.entries[bones[i].index.to_u64()].at.sub(app.scene.entries[others[i].index.to_u64()].at).length() < 0.0001 }
+        let clips = app.scene.kits[app.kit_of(node)].weight.clips
+        app.drop_clips(node, "$PARTED/moves.clips")
+        for _ in 0..3u32 { app.part_turn(lines, true) }
+        assert clips > 1000 && app.scene.kits[app.kit_of(node)].weight.clips == 0 && app.scene.playing(node) == ""
+        host.Lines.release(move lines)
+    }
+}
+
+test "a broken model in parts keeps its simple form, and nothing waits for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let _ = write_parted()?
+        let bytes = std.sys.Fs.read("$PARTED/0.model")?
+        bytes.truncate(bytes.len() / 2)
+        let start = assets.head_size(bytes[0..assets.HEAD_START]) ?? 0
+        for i in start..bytes.len() { if i % 7 == 0 { bytes[i] = 255 } }
+        std.sys.Fs.write("$PARTED/broken.model", bytes)?
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.part_turn(lines, false)
+        let node = app.model("$PARTED/broken.model")
+        for _ in 0..60u32 { app.part_turn(lines, true) }
+        assert app.loading().left == 0 && app.scene.alive(node)
+        host.Lines.release(move lines)
+    }
+}
+
+test "a game reads models and sounds from packed files, and a broken pack is only told" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let model = write_parted()?
+        let folder = "$PARTED/packs"
+        if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+        let made = bundle.Bundle.open(folder)?
+        let _ = made.add("assets/hero.model", std.sys.Fs.read(KNIGHT)?)?
+        let _ = made.add("assets/hit.wav", sound.wave_file(Vec.filled(4000, 0.5f32), 44100, 1))?
+        let _ = made.close()?
+        for broken in [false, true] {
+            if broken { for one in std.sys.Fs.list(folder)? { if one.name.ends_with(".parts") { let bytes = std.sys.Fs.read("$folder/${one.name}")?; for i in 0..bytes.len() { if i % 10 == 7 { bytes[i] ^= 255 } }; std.sys.Fs.write("$folder/${one.name}", bytes)? } } }
+            let lines = host.Lines.new()
+            let app = new_app(Window {}, Place { variables: [("BLOODBIT_BUNDLE", folder.clone())] })
+            app.part_turn(lines, false)
+            let node = app.model("hero")
+            let hit = app.play(app.sound("assets/hit.wav"))
+            app.read_sounds()
+            for turn in 0..40u32 { app.part_turn(lines, turn > 2); app.pour(lines, false, false); let _ = app.sounds.orders(app.scene); assert app.sounds.playing(hit) == (turn < 6); app.sounds.advance(1.0 / 60.0) }
+            assert app.loading().left == 0 && app.ready(node) != broken
+            assert app.scene.clips(node).len() == model.clips.len() && app.sounds.clips[0].lost == broken
+            host.Lines.release(move lines)
+        }
+    }
+}

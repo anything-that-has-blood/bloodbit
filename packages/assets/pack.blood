@@ -1,0 +1,138 @@
+/// Many files in a few large ones: each file is cut into parts, each part is made small and has a checksum, and a table says what is where.
+/// A pack never changes. When the game changes, only new parts go into a new pack, and the table names both.
+namespace assets
+
+/// So many bytes of a file are read at a time, before they are made small.
+pub const PART_BYTES: u64 = 262144
+/// A pack that grows larger than this is closed, and the next one begins.
+pub const PACK_BYTES: u64 = 67108864
+pub const TABLE: str = "table"
+
+const TABLE_SIGN: str = "bloodpak"
+const TABLE_VERSION: u32 = 1
+/// What the names, the heads and the parts of a table can have at most, so that a broken one cannot ask for all memory.
+const MOST_TABLE: u64 = 1073741824
+const MOST_FILES: u64 = 16777216
+
+/// `packed`: made small with zstd. `sum` is that of the bytes after they were unpacked.
+@derive(Copy, Eq) pub struct Part { pub pack: u32, pub at: u64, pub size: u32, pub full: u32, pub packed: bool, pub sum: u64 }
+
+/// One file of the game. `head` is what the game must know at once, and `seconds` how long a sound is.
+pub struct Packed { pub name: str, pub size: u64, pub first: u64 = 0, pub count: u64 = 0, pub seconds: f64 = 0.0, pub head: Vec<u8> = [], pub links: Vec<str> = [] }
+
+pub struct Pack { pub name: str, pub size: u64 }
+
+pub struct Table { pub packs: Vec<Pack> = [], pub parts: Vec<Part> = [], pub files: Vec<Packed> = [], places: std.Map<str, u64> = std.Map.new() }
+
+pub fn Table.find(table: Table, name: str) -> Option<u64> { table.places.lookup(name) }
+
+pub fn Table.keep(mut table: Table, move file: Packed) { table.places.insert(file.name.clone(), table.files.len()); table.files.push(move file) }
+
+pub fn Pen.long(mut pen: Pen, number: u64) { pen.bytes.push_u64_le(number) }
+
+pub fn Scan.long(mut scan: Scan) -> u64 fails { Broken } { let low = scan.whole()?.to_u64(); low | scan.whole()?.to_u64() << 32 }
+
+pub fn Table.write(table: Table) -> Vec<u8> {
+    let pen = Pen {}
+    pen.whole(table.packs.len().to_u32())
+    for pack in table.packs { pen.text(pack.name); pen.long(pack.size) }
+    pen.whole(table.parts.len().to_u32())
+    for part in table.parts { pen.whole(part.pack); pen.long(part.at); pen.whole(part.size); pen.whole(part.full); pen.yes(part.packed); pen.long(part.sum) }
+    pen.whole(table.files.len().to_u32())
+    for file in table.files {
+        pen.text(file.name)
+        pen.long(file.size)
+        pen.long(file.first)
+        pen.whole(file.count.to_u32())
+        pen.long(file.seconds.to_bits())
+        pen.block(file.head)
+        pen.whole(file.links.len().to_u32())
+        for link in file.links { pen.text(link) }
+    }
+    let body = pen.bytes.into_vec()
+    let outside = Pen {}
+    outside.bytes.push_str(TABLE_SIGN)
+    outside.whole(TABLE_VERSION)
+    outside.long(body.len())
+    outside.long(std.hash.xxh64(body, 0))
+    outside.block(std.compress.zstd.compress(body))
+    outside.bytes.into_vec()
+}
+
+/// Reads what `write` made. Each number that names a part is checked, so a broken table fails here and nowhere else.
+pub fn Table.read(move bytes: Vec<u8>) -> Table fails { Broken } {
+    let outside = Scan { bytes }
+    outside.sign(TABLE_SIGN, TABLE_VERSION)?
+    let size = outside.long()?
+    let sum = outside.long()?
+    if size > MOST_TABLE { fail Broken { what: "the table is too large" } }
+    let body = std.compress.zstd.decompress(outside.block()?, size) ?? fail Broken { what: "the table cannot be unpacked" }
+    if body.len() != size || std.hash.xxh64(body, 0) != sum { fail Broken { what: "the table has another checksum" } }
+    let scan = Scan { bytes: move body }
+    let table = Table {}
+    for _ in 0..scan.count(12)? {
+        let pack = Pack { name: scan.text()?, size: scan.long()? }
+        if !good_name(pack.name) { fail Broken { what: "the name of a pack is wrong" } }
+        table.packs.push(move pack)
+    }
+    for _ in 0..scan.count(32)? {
+        let part = Part { pack: scan.link_to(table.packs.len())?, at: scan.long()?, size: scan.whole()?, full: scan.whole()?, packed: scan.yes()?, sum: scan.long()? }
+        let room = table.packs[part.pack.to_u64()].size
+        if part.at > room || part.size.to_u64() > room - part.at || part.full.to_u64() > PART_BYTES || part.full == 0 || !part.packed && part.size != part.full { fail Broken { what: "a part is not in its pack" } }
+        table.parts.push(part)
+    }
+    for _ in 0..scan.count(40)? {
+        let file = Packed { name: scan.text()?, size: scan.long()?, first: scan.long()?, count: scan.whole()?.to_u64(), seconds: f64.from_bits(scan.long()?), head: scan.block()? }
+        for _ in 0..scan.count(4)? { file.links.push(scan.text()?) }
+        if file.first > table.parts.len() || file.count > table.parts.len() - file.first || file.seconds.is_nan() { fail Broken { what: "a file has parts that are not there" } }
+        if file.count != (file.size + PART_BYTES - 1) / PART_BYTES { fail Broken { what: "a file has too few parts" } }
+        for i in 0..file.count {
+            let full = std.num.min(PART_BYTES, file.size - i * PART_BYTES)
+            if table.parts[file.first + i].full.to_u64() != full { fail Broken { what: "a part has a wrong size" } }
+        }
+        table.keep(move file)
+    }
+    table
+}
+
+/// Letters, digits and a point, so that a name in a table cannot lead to another folder.
+fn good_name(name: str) -> bool {
+    if name.len == 0 || name.len > 64 { return false }
+    for i in 0..name.len { let c = name.byte(i); if !(c >= 48 && c <= 57 || c >= 97 && c <= 122 || c == 46 && i > 0) { return false } }
+    true
+}
+
+/// Parts to read, in the order of the bytes, and which bytes of them somebody wants.
+pub struct Haul { pub cuts: Vec<Cut> = [], pub from_: u64 = 0, pub size: u64 = 0 }
+
+/// One part with the name of its pack, for a thread that has no table.
+pub struct Cut { pub pack: str, pub part: Part }
+
+/// The parts for `size` bytes of a file from `at`. A file that is shorter gives what it has.
+pub fn Table.haul(table: Table, file: u64, at: u64, size: u64) -> Haul {
+    let one = table.files[file]
+    let from_ = std.num.min(at, one.size)
+    let haul = Haul { from_: from_ % PART_BYTES, size: std.num.min(size, one.size - from_) }
+    if haul.size == 0 { return haul }
+    for i in from_ / PART_BYTES..=(from_ + haul.size - 1) / PART_BYTES {
+        let part = table.parts[one.first + i]
+        haul.cuts.push(Cut { pack: table.packs[part.pack.to_u64()].name.clone(), part })
+    }
+    haul
+}
+
+/// The bytes of a part from those that the pack has. They are never wrong: a broken part fails.
+pub fn Part.open(part: Part, move bytes: Vec<u8>) -> Vec<u8> fails { Broken } {
+    let full = if part.packed { std.compress.zstd.decompress(bytes, part.full.to_u64()) ?? fail Broken { what: "a part of a pack cannot be unpacked" } } else { move bytes }
+    if full.len() != part.full.to_u64() || std.hash.xxh64(full, 0) != part.sum { fail Broken { what: "a part of a pack has another checksum" } }
+    full
+}
+
+/// A part as it goes into a pack: small when that saves something.
+pub struct Pressed { pub bytes: Vec<u8>, pub full: u32, pub packed: bool, pub sum: u64 }
+
+pub fn press(bytes: [u8]) -> Pressed {
+    let small = std.compress.zstd.compress(bytes)
+    let packed = small.len() + small.len() / 16 < bytes.len()
+    Pressed { bytes: if packed { move small } else { bytes.to_vec() }, full: bytes.len().to_u32(), packed, sum: std.hash.xxh64(bytes, 0) }
+}

@@ -1,0 +1,113 @@
+namespace sound
+
+/// Some seconds of two tones that change, so that no part of the file is like another one.
+fn long_sound(seconds: u64, rate: u32 = 22050) -> Vec<f32> {
+    let made: Vec<f32> = []
+    for i in 0..seconds * rate.to_u64() {
+        let time = i.to_f32() / rate.to_f32()
+        made.push(std.f32.sin(time * (900.0 + time * 40.0)) * 0.4)
+        made.push(std.f32.sin(time * (1700.0 - time * 30.0)) * 0.3)
+    }
+    made
+}
+
+fn Vorbis.room(file: Vorbis) -> u64 { file.ogg.bytes.len() + file.ogg.pieces.len() * 16 + file.ogg.packets.len() * 24 + file.ends.len() * 8 }
+
+fn Stream.room(me: Stream) -> u64 {
+    let sum = me.file.room() + me.rest.len()
+    for part in me.parts { sum += part.bytes.len() }
+    sum
+}
+
+fn Clip.room(clip: Clip) -> u64 { clip.bytes.len() + clip.numbers.len() * 4 + (if clip.file is .Some(file) { file.room() } else { 0 }) }
+
+/// The bytes that all sounds have in memory, as files and as numbers.
+fn Mixer.room(mixer: Mixer) -> u64 {
+    let sum: u64 = 0
+    for clip in mixer.clips { sum += clip.room() }
+    for voice in mixer.voices { sum += voice.stream.room() + voice.read.len() * 4 }
+    sum
+}
+
+/// Mixes a voice whose parts come as it wants them, `late` steps after its call, and tells how much of the file the mixer had at most.
+fn flowing(file: [u8], part: u64, steps: u64, loops: bool, late: u64 = 0) -> (Vec<f32>, u64, bool) fails { std.NotFound } {
+    let mixer = Mixer.new(22050)
+    let at = std.num.min(part, file.len())
+    mixer.obey(.Flow { voice: 1, bytes: file[0..at].to_vec(), first: true, last: at == file.len(), loops })
+    mixer.obey(.Start { voice: 1, clip: 0, seconds: 0.0, level: level(0, 0.5) })
+    let mixed: Vec<f32> = []
+    let most: u64 = 0
+    let due: Vec<u64> = []
+    for step in 0..steps {
+        mixed.append_copy(mixer.some(STEP))
+        for _ in std.mem.take(mut mixer.wants) { due.push(step + late) }
+        while due.len() > 0 && due[0] <= step {
+            let _ = due.remove(0)?
+            if at == file.len() { at = 0 }
+            let end = std.num.min(at + part, file.len())
+            mixer.obey(.Flow { voice: 1, bytes: file[at..end].to_vec(), first: false, last: end == file.len(), loops })
+            at = end
+        }
+        most = std.num.max(most, mixer.room())
+    }
+    (mixed, most, mixer.ended == [1])
+}
+
+fn whole(file: [u8], steps: u64, loops: bool) -> (Vec<f32>, bool) {
+    let mixer = Mixer.new(22050)
+    mixer.obey(.Load { clip: 0, bytes: file.to_vec(), loops })
+    mixer.obey(.Start { voice: 1, clip: 0, seconds: 0.0, level: level(0, 0.5) })
+    (mixer.some(STEP * steps), mixer.ended == [1])
+}
+
+test "a sound that comes in parts is the same as the whole one, once and round and round, as Ogg and as WAV" {
+    let sound = long_sound(6)
+    for file in [vorbis_file(sound, 22050, 2, 3.0)?, wave_file(sound, 22050, 2)] {
+        for part in [file.len(), file.len() / 3, 9001] {
+            for loops in [false, true] {
+                let (all, ends) = whole(file, 600, loops)
+                let (parts, most, over) = flowing(file, part, 600, loops)?
+                assert ends != loops && over == ends
+                assert all.len() == parts.len()
+                for i in 0..all.len() { assert std.f32.abs(all[i] - parts[i]) < 0.00001 }
+                if part == 9001 { assert most < 120000 && most > 0 }
+            }
+        }
+    }
+}
+
+test "a part that is late makes a pause, and then the sound is where it would be without it" {
+    let file = vorbis_file(long_sound(8), 22050, 2, 3.0)?
+    let (all, _) = whole(file, 400, false)
+    let (late, _, over) = flowing(file, file.len() / 8, 400, false, 45)?
+    assert over
+    let (quiet, same, begins) = (0u64, 0u64, 0u64)
+    for step in 0..340u64 {
+        let from = step * STEP * 2
+        if loudest(late[from..from + STEP * 2]) == 0.0 { quiet += 1 }
+        let off: f32 = 0.0
+        for i in from..from + STEP * 2 { off = std.f32.max(off, std.f32.abs(all[i] - late[i])) }
+        if off < 0.05 { same += 1 }
+    }
+    assert quiet > 5 && quiet < 60
+    assert same > 200
+}
+
+test "a file that is broken or cut in the middle ends its voice and nothing else" {
+    let file = vorbis_file(long_sound(4), 22050, 2, 3.0)?
+    let chance = geo.Chance.new(5)
+    for round in 0..60u64 {
+        let _ = flowing(chance.broken(file), 7000, 260, round % 2 == 0)?
+    }
+    let (mixed, _, over) = flowing([1u8, 2, 3, 4], 2, 10, false)?
+    assert loudest(mixed) == 0.0 && over
+}
+
+test "how long a sound is comes from its first and its last bytes" {
+    let sound = long_sound(6)
+    for file in [vorbis_file(sound, 22050, 2, 3.0)?, wave_file(sound, 22050, 2)] {
+        let .Some(seconds) = seconds_from(file[0..300], file[file.len() - 20000..], file.len()) else { assert false; return }
+        assert std.f64.abs(seconds - seconds_of(file)?) < 0.0001
+    }
+    assert seconds_from([1u8, 2, 3], [], 3) is .None
+}

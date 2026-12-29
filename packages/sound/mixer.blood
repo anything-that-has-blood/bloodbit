@@ -14,6 +14,8 @@ pub enum Order {
     Buses(Vec<Bus>)
     /// The next numbers of a sound that the game makes while it plays, one for both loudspeakers.
     Live(Vec<f32>)
+    /// The next bytes of the file of a voice that reads while it plays. The first ones come before its `Start`, whose clip needs no `Load`.
+    Flow { voice: u64, bytes: Vec<u8>, first: bool, last: bool, loops: bool }
     Start { voice: u64, clip: u64, seconds: f64, level: Level }
     /// Begins when another voice comes to the next moment that `every` seconds divide, counted from its own begin. Two pieces of music meet so on a beat.
     StartWith { voice: u64, clip: u64, level: Level, lead: u64, every: f64 }
@@ -34,11 +36,15 @@ pub struct Mixer {
     pub rate: u32 = 44100
     /// The voices that came to the end of their sound, for the game to take.
     pub ended: Vec<u64> = []
+    /// The voices that want their next `Flow`.
+    pub wants: Vec<u64> = []
     /// Leaves the numbers beyond -1 and 1 as they are, for those who measure them. Loudspeakers cannot play them.
     pub measures: bool = false
     clips: Vec<Clip> = []
     voices: Vec<Voice> = []
     waiting: Vec<Waiting> = []
+    /// What came for voices that did not begin.
+    streams: Vec<(u64, Stream)> = []
     lines: Vec<Line> = []
     work: Vec<f32> = []
     /// What is mixed but not taken yet begins here.
@@ -75,6 +81,7 @@ pub fn Mixer.obey(mut mixer: Mixer, move order: Order) {
         .Free(clip) => { if clip < mixer.clips.len() { mixer.clips[clip].gone = true } }
         .Buses(buses) => { mixer.set_buses(move buses) }
         .Live(numbers) => { mixer.live.append_copy(numbers) }
+        .Flow { voice, bytes, first, last, loops } => { mixer.pour_in(voice, Part { bytes: move bytes, last }, first, loops) }
         .Start { voice, clip, seconds, level } => { mixer.start(voice, clip, seconds, level) }
         .StartWith { voice, clip, level, lead, every } => { mixer.waiting.push(Waiting { number: voice, clip, level, lead, every: std.f64.round(every * mixer.rate.to_f64()).to_u64() }) }
         .Together(orders) => { for one in move orders { mixer.obey(move one) } }
@@ -91,6 +98,7 @@ pub fn Mixer.obey(mut mixer: Mixer, move order: Order) {
             if mixer.find(voice) is .Some(at) { mixer.voices[at].state = .Stopping }
             let count = mixer.waiting.len()
             mixer.waiting.retain { one => one.number != voice }
+            mixer.streams.retain { one => one.0 != voice }
             if mixer.waiting.len() < count { mixer.ended.push(voice) }
         }
     }
@@ -123,8 +131,32 @@ fn Mixer.set_buses(mut mixer: Mixer, move buses: Vec<Bus>) {
     }
 }
 
+fn Mixer.pour_in(mut mixer: Mixer, voice: u64, move part: Part, first: bool, loops: bool) {
+    if mixer.find(voice) is .Some(at) { mixer.voices[at].stream.give(move part); return }
+    if first { mixer.streams.push((voice, Stream { parts: [move part], loops })); return }
+    for one in mut mixer.streams { if one.0 == voice { one.1.give(move part); return } }
+}
+
+/// Begins a voice with a file of its own. Its clip only says how the numbers lie.
+fn Mixer.start_stream(mut mixer: Mixer, number: u64, clip: u64, seconds: f64, level: Level, move stream: Stream) {
+    while mixer.clips.len() <= clip { mixer.clips.push(Clip {}) }
+    stream.from_ = seconds
+    let voice = Voice { number, clip, level, streams: true, stream: move stream }
+    voice.starved = voice.supply(mut mixer.clips[clip], mixer.rate.to_f32()) != .Good
+    if voice.stream.over && voice.stream.channels == 0 { mixer.ended.push(number); return }
+    voice.begin()
+    if !voice.starved { let _ = voice.take(mut mixer.clips[clip]) }
+    mixer.voices.push(move voice)
+}
+
 /// A clip that cannot be read ends at once.
 fn Mixer.start(mut mixer: Mixer, number: u64, clip: u64, seconds: f64, level: Level) {
+    for i in 0..mixer.streams.len() {
+        if mixer.streams[i].0 != number { continue }
+        let (_, stream) = mixer.streams.remove(i) ?? return
+        mixer.start_stream(number, clip, seconds, level, move stream)
+        return
+    }
     if clip >= mixer.clips.len() || !mixer.clips[clip].open() { mixer.ended.push(number); return }
     let voice = Voice { number, clip, level }
     voice.start(mut mixer.clips[clip], seconds)
@@ -182,6 +214,13 @@ fn Mixer.hear(mut mixer: Mixer, at: u64, mut work: [f32]) {
     let rate = mixer.rate.to_f32()
     let clip = mixer.voices[at].clip
     mixer.clips[clip].heard = mixer.steps
+    let supply = mixer.voices[at].supply(mut mixer.clips[clip], rate)
+    if mixer.voices[at].streams && mixer.voices[at].stream.wants() { mixer.wants.push(mixer.voices[at].number) }
+    if supply == .None || mixer.clips[clip].channels == 0 {
+        mixer.voices[at].since += STEP - std.mem.replace(mut mixer.voices[at].wait, 0)
+        if mixer.voices[at].state == .Stopping { mixer.voices[at].state = .Ended } else if mixer.voices[at].state == .Pausing { mixer.voices[at].state = .Paused }
+        return
+    }
     for i in 0..AHEAD * 2 { work[i] = mixer.voices[at].ahead[i] }
     let wait = std.mem.replace(mut mixer.voices[at].wait, 0)
     for i in 0..wait * 2 { work[AHEAD * 2 + i] = 0.0 }
@@ -198,7 +237,7 @@ fn Mixer.hear(mut mixer: Mixer, at: u64, mut work: [f32]) {
     let state = mixer.voices[at].state
     let old = mixer.voices[at].before
     let new = mixer.voices[at].level
-    if state == .Pausing || state == .Stopping { new.heard.left = 0.0; new.heard.right = 0.0 }
+    if state == .Pausing || state == .Stopping || supply == .Last { new.heard.left = 0.0; new.heard.right = 0.0 }
     if new.bus >= 0 {
         let to = mixer.line_for(new.bus)
         mixer.voices[at].pour(work, if old.bus == new.bus { old.heard } else { new.heard }, new.heard, rate, mut mixer.lines[to].sound)

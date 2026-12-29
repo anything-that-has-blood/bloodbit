@@ -5,14 +5,19 @@ namespace host
 pub struct Lines {
     mixers: std.sync.Channel<sound.Mixer>
     orders: std.sync.Channel<sound.Order>
-    ended: std.sync.Channel<u64>
+    /// The voices that want the next part of their file.
+    wants: std.sync.Channel<u64>
     /// How long the mixer worked, in nanoseconds.
     mixed: std.sync.Atomic<u64>
     jobs: std.sync.Channel<stage.LevelJob>
     levels: std.sync.Channel<stage.LevelsDone>
-    errands: std.sync.Channel<Errand>
+    /// What the reading threads still have to read, and one ring for each of it.
+    errands: std.sync.Mutex<Vec<Errand>>
+    rings: std.sync.Channel<u64>
     parcels: std.sync.Channel<Parcel>
     sent: std.sync.Atomic<u64>
+    /// The bytes of parts that came since the allocator last gave memory back.
+    passed: std.sync.Atomic<u64>
     warm_jobs: std.sync.Channel<render.WarmJob>
     warmed: std.sync.Channel<render.Warmed>
     /// Work that a picture waits for, and work that has time.
@@ -70,7 +75,7 @@ pub fn Lines.finished_work(lines: Lines) -> Option<Work> { if lines.worked.try_r
 pub fn Lines.awaited_work(lines: Lines) -> Option<Work> { try { .Some(lines.worked.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 pub fn Lines.new() -> Lines {
-    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), urgent: std.sync.Channel.new<Work>(0), patient: std.sync.Channel.new<Work>(0), bells: std.sync.Channel.new<u64>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), wants: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Mutex.new<Vec<Errand>>([]), rings: std.sync.Channel.new<u64>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), passed: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), urgent: std.sync.Channel.new<Work>(0), patient: std.sync.Channel.new<Work>(0), bells: std.sync.Channel.new<u64>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
 }
 
 /// The mixer that `speak` takes.
@@ -79,7 +84,7 @@ pub fn Lines.give(lines: Lines, move mixer: sound.Mixer) { let _ = lines.mixers.
 /// The work of the thread of the sound, until `hang_up`. It gives the mixer back.
 pub fn Lines.speak(lines: Lines) -> sound.Mixer needs { window.Sdl, std.sys.Clock } {
     let mixer = try { lines.mixers.recv()? } catch { std.sync.ChannelClosed { .. } => return window.new_mixer() }
-    window.play_orders(mut mixer, lines.orders, lines.ended, lines.mixed)
+    window.play_orders(mut mixer, lines.orders, lines.wants, lines.mixed)
     mixer
 }
 
@@ -89,14 +94,43 @@ pub fn Lines.shape(lines: Lines) needs { std.tasks.Tasks } { stage.work_on_level
 /// The work of a thread that reads files, until `hang_up`.
 pub fn Lines.fetch(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs } {
     while true {
-        let errand = try { lines.errands.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        if lines.errands.is_closed() { return }
-        let _ = lines.parcels.try_send(errand.done(grow))
+        let _ = try { lines.rings.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.rings.is_closed() { return }
+        let .Some(errand) = lines.next_errand() else { continue }
+        let parcel = errand.done(grow)
+        let bytes = parcel.weight()
+        let _ = lines.parcels.try_send(move parcel)
+        if bytes > 0 && lines.passed.fetch_add(bytes, .Relaxed) + bytes >= MANY_PARTS { lines.passed.store(0, .Relaxed); let _ = std.mem.trim_heap() }
+    }
+}
+
+/// Where so many bytes of parts came, about as many went. The allocator keeps those until somebody asks, and here no frame waits for it.
+const MANY_PARTS: u64 = 100000000
+
+/// What somebody needs first.
+fn Lines.next_errand(lines: Lines) -> Option<Errand> {
+    lines.errands.with { mut row =>
+        if row.is_empty() { return Option<Errand>.None }
+        let best: u64 = 0
+        for i in 1..row.len() { if row[i].soon < row[best].soon || row[i].soon == row[best].soon && row[i].number < row[best].number { best = i } }
+        try { Option<Errand>.Some(row.swap_remove(best)?) } catch { std.NotFound {} => Option<Errand>.None }
+    }
+}
+
+/// Somebody needs it earlier or later than before.
+pub fn Lines.hurry(lines: Lines, number: u64, soon: f64) { lines.errands.with { mut row => for one in mut row { if one.number == number { one.soon = soon } } } }
+
+/// Nobody needs it any more. False when a thread has it already.
+pub fn Lines.recall(lines: Lines, number: u64) -> bool {
+    lines.errands.with { mut row =>
+        let count = row.len()
+        row.retain({ (one: Errand) -> bool => one.number != number })
+        row.len() < count
     }
 }
 
 /// Reads what waits now, without a thread.
-pub fn Lines.fetch_waiting(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs } { while lines.errands.try_recv() is .Ok(errand) { let _ = lines.parcels.try_send(errand.done(grow)) } }
+pub fn Lines.fetch_waiting(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs } { while lines.next_errand() is .Some(errand) { let _ = lines.parcels.try_send(errand.done(grow)) } }
 
 /// The work of the thread that gets shaders ready, until `hang_up`.
 pub fn Lines.warm(lines: Lines) needs { gpu.Making, std.Unsafe } {
@@ -111,7 +145,8 @@ pub fn Lines.warm(lines: Lines) needs { gpu.Making, std.Unsafe } {
 pub fn Lines.send(lines: Lines, move errand: Errand) -> u64 {
     errand.number = lines.sent.fetch_add(1, .Relaxed) + 1
     let number = errand.number
-    let _ = lines.errands.try_send(move errand)
+    lines.errands.with { mut row => row.push(move errand) }
+    let _ = lines.rings.try_send(number)
     number
 }
 
@@ -121,19 +156,20 @@ pub fn Lines.parcel(lines: Lines) -> Option<Parcel> { if lines.parcels.try_recv(
 pub fn Lines.hang_up(lines: Lines) {
     lines.orders.close()
     lines.jobs.close()
-    lines.errands.close()
+    lines.rings.close()
     lines.warm_jobs.close()
     lines.bells.close()
 }
 
 pub fn Lines.release(move lines: Lines) {
-    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed, urgent, patient, bells, worked, heard } = move lines
+    let Lines { mixers, orders, wants, mixed, jobs, levels, errands, rings, parcels, sent, passed, warm_jobs, warmed, urgent, patient, bells, worked, heard } = move lines
     std.sync.Channel.release(move mixers)
     std.sync.Channel.release(move orders)
-    std.sync.Channel.release(move ended)
+    std.sync.Channel.release(move wants)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move levels)
-    std.sync.Channel.release(move errands)
+    let _ = std.sync.Mutex.into_inner(move errands)
+    std.sync.Channel.release(move rings)
     std.sync.Channel.release(move parcels)
     std.sync.Channel.release(move warm_jobs)
     std.sync.Channel.release(move warmed)

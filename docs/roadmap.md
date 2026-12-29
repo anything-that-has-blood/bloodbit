@@ -22,7 +22,7 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
-2. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
+2. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), and work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)).
 3. Phones, as far as they need no true phone: the simulator tries the keyboard ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)), a report after a crash ([#95](https://github.com/anything-that-has-blood/bloodbit/issues/95)) and `pocket` ([#97](https://github.com/anything-that-has-blood/bloodbit/issues/97)).
 4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
@@ -42,6 +42,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **The picture**: tone mapping, exposure, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
 - **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
 - **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
+- **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
 - **Bodies**: casts, weight, joints with motors, a walker for steps and slopes, in 3D ([bump.md](bump.md)) and in 2D with water and belts ([pixel.md](pixel.md)); ways and crowds ([ways.md](ways.md)).
 - **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
@@ -65,7 +66,7 @@ What works is in the table above. Open:
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.
-- **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
+- **More in `report` and `profile`**: what each function allocates, a log with a filter.
 - **`tools/bit` and the fields of a game**: `set` changes nodes but no field of the game, and `click` finds a button by its words but no field by its hint.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
@@ -173,7 +174,6 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses and bones are there, see [jobs.md](jobs.md). Left: the places of all limbs in the world on all threads (now a third of the frame of a crowd), and the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
-- **More content than memory** ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)): packed files, clips and sounds in parts, and a limit for memory that holds.
 - **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
 - **Ways over a large land** ([#80](https://github.com/anything-that-has-blood/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.

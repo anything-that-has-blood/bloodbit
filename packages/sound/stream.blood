@@ -1,0 +1,181 @@
+/// A sound that is read while it plays: its file comes in parts, and what was heard goes away.
+namespace sound
+
+/// The next bytes of a file. After the `last` part comes the first one again, when the sound repeats.
+struct Part { bytes: Vec<u8> = [], last: bool = false }
+
+@derive(Copy, Eq) enum Flows { More, Waits, Over }
+/// What the file turned out to be, once enough of it is there.
+@derive(Copy, Eq) enum Form { Unknown, Ogg, Wave }
+
+struct Stream {
+    parts: Vec<Part> = []
+    loops: bool = false
+    /// Somebody was told that the next part is wanted.
+    asked: bool = false
+    form: Form = Form.Unknown
+    file: Vorbis = Vorbis {}
+    reading: Reading = Reading {}
+    wave: WaveHead = WaveHead {}
+    /// Bytes that are not used yet, and whether they go to the end of the file.
+    rest: Vec<u8> = []
+    used: u64 = 0
+    whole: bool = false
+    channels: u64 = 0
+    rate: u32 = 0
+    /// Where it begins, in seconds, and how many moments nobody hears, because they are over.
+    from_: f64 = 0.0
+    skips: u64 = 0
+    over: bool = false
+}
+
+/// So many parts wait, beside the one that plays.
+const PARTS_AHEAD: u64 = 2
+const WAVE_FRAMES: u64 = 2048
+
+fn Stream.opened(mut me: Stream, channels: u64, rate: u32) {
+    me.channels = channels
+    me.rate = rate
+    me.skips += (std.mem.replace(mut me.from_, 0.0) * rate.to_f64()).to_u64()
+}
+
+fn Stream.give(mut me: Stream, move part: Part) { me.parts.push(move part); me.asked = false }
+
+/// Whether it wants the next part now. It says so only once.
+fn Stream.wants(mut me: Stream) -> bool {
+    if me.asked || me.over || me.parts.len() >= PARTS_AHEAD { return false }
+    if !me.loops && (if me.parts.len() > 0 { me.parts[me.parts.len() - 1].last } else { me.whole }) { return false }
+    me.asked = true
+    true
+}
+
+/// Takes the next part of the same file. False when it is not there yet.
+fn Stream.take_part(mut me: Stream) -> bool fails { Error } {
+    if me.parts.is_empty() { return false }
+    let part = me.parts.remove(0) ?? Part {}
+    me.whole = part.last
+    if me.form == .Ogg {
+        me.file.shed(mut me.reading)
+        me.file.go_on(part.bytes, part.last)?
+        return true
+    }
+    me.rest = me.rest[me.used..].to_vec()
+    me.used = 0
+    me.rest.append_copy(part.bytes)
+    if me.form == .Wave { return true }
+    if is_wave(me.rest) {
+        let head = try { WaveHead.read(me.rest)? } catch { Error { message } => { if !me.whole { return true }; fail Error { message } } }
+        if !head.known() { fail Error { message: "this kind of WAV cannot be read" } }
+        head.size = little(me.rest, head.from_ - 4, 4)
+        me.used = head.from_
+        me.opened(head.channels, head.rate)
+        me.wave = head
+        me.form = .Wave
+        return true
+    }
+    let ogg = Ogg { bytes: std.mem.take(mut me.rest) }
+    ogg.go_on(me.whole)?
+    if ogg.packets.len() <= HEADS && !me.whole { me.rest = move ogg.bytes; return true }
+    me.file = Vorbis.of(move ogg, me.whole)?
+    me.opened(me.file.channels, me.file.rate)
+    me.reading = me.file.read_from(0)
+    me.form = .Ogg
+    true
+}
+
+/// Adds the next numbers to `into`.
+fn Stream.read(mut me: Stream, mut into: Vec<f32>) -> Flows {
+    try { me.read_on(mut into)? } catch { Error { .. } => { me.over = true; Flows.Over } }
+}
+
+fn Stream.read_on(mut me: Stream, mut into: Vec<f32>) -> Flows fails { Error } {
+    while !me.over {
+        let from_ = into.len()
+        let got = match me.form { .Wave => me.read_wave(mut into), .Ogg => me.file.read(mut me.reading, mut into), .Unknown => false }
+        if got {
+            if me.skips == 0 { return .More }
+            let gone = std.num.min(me.skips, (into.len() - from_) / me.channels)
+            let kept = into[from_ + gone * me.channels..].to_vec()
+            into.truncate(from_)
+            into.append_copy(kept)
+            me.skips -= gone
+            if into.len() > from_ { return .More }
+            continue
+        }
+        if me.whole {
+            if !me.loops || me.channels == 0 { me.over = true; break }
+            if me.parts.is_empty() { return .Waits }
+            me.form = .Unknown
+            me.rest = []
+            me.used = 0
+        }
+        if !me.take_part()? { return .Waits }
+    }
+    .Over
+}
+
+fn Stream.read_wave(mut me: Stream, mut into: Vec<f32>) -> bool {
+    let head = me.wave
+    let width = head.bits / 8
+    let frames = std.num.min(WAVE_FRAMES, std.num.min(head.size, me.rest.len() - me.used) / (width * head.channels))
+    for i in 0..frames * head.channels { into.push(head.number(little(me.rest, me.used + i * width, width))) }
+    let size = frames * width * head.channels
+    me.used += size
+    me.wave.size -= size
+    frames > 0
+}
+
+/// How long the sound of a file is, from its first and its last bytes. None when the first ones do not say it.
+pub fn seconds_from(first: [u8], last: [u8], size: u64) -> Option<f64> {
+    if is_wave(first) {
+        let head = try { WaveHead.read(first)? } catch { Error { .. } => return .None }
+        if !head.known() { return .None }
+        let long = std.num.min(little(first, head.from_ - 4, 4), size - head.from_)
+        return .Some((long / (head.bits / 8 * head.channels)).to_f64() / head.rate.to_f64())
+    }
+    if first.len() < PAGE_HEAD * 2 + 16 || little(first, 0, 4) != OGG_PAGE || first[PAGE_HEAD + 1] != 1 { return .None }
+    let rate = little(first, PAGE_HEAD + 13, 4)
+    if rate == 0 || last.len() < PAGE_HEAD { return .None }
+    for back in 0..=last.len() - PAGE_HEAD {
+        let at = last.len() - PAGE_HEAD - back
+        if little(last, at, 4) != OGG_PAGE { continue }
+        let place = little(last, at + 6, 8).to_i64()
+        if place > 0 { return .Some(place.to_f64() / rate.to_f64()) }
+    }
+    .None
+}
+
+/// Reads until the voice has `count` moments, or all that are left. False when the next part is late.
+fn Voice.has(mut voice: Voice, count: u64) -> bool {
+    if !voice.streams { return true }
+    while voice.stream.channels == 0 || voice.read.len() / voice.stream.channels - voice.read_at < count {
+        let channels = voice.stream.channels
+        if channels > 0 && voice.read_at > 0 { voice.read = voice.read[voice.read_at * channels..].to_vec(); voice.read_at = 0 }
+        match voice.stream.read(mut voice.read) { .More => {}, .Over => return true, .Waits => return false }
+    }
+    true
+}
+
+/// A late voice comes back where it would be by now.
+fn Voice.lose(mut voice: Voice, seconds: f64) {
+    if voice.stream.channels == 0 { voice.stream.from_ += seconds; return }
+    let count = (seconds * voice.stream.rate.to_f64()).to_u64()
+    let here = std.num.min(count, voice.read.len() / voice.stream.channels - voice.read_at)
+    voice.read_at += here
+    voice.stream.skips += count - here
+}
+
+/// How a voice with a stream goes through the next step: as usual, once more but softer until nothing is heard, or not at all.
+@derive(Copy, Eq) enum Supply { Good, Last, None }
+
+fn Voice.supply(mut voice: Voice, mut clip: Clip, rate: f32) -> Supply {
+    if !voice.streams { return .Good }
+    if voice.stream.channels == 0 { let _ = voice.has(1) }
+    if voice.stream.channels > 0 { clip.channels = voice.stream.channels; clip.rate = voice.stream.rate }
+    let speed = clip.rate.to_f64() * voice.level.pitch.to_f64() / rate.to_f64()
+    let good = voice.has((speed * STEP.to_f64()).to_u64() * 2 + PART * 3)
+    if good { voice.starved = false; return .Good }
+    if !voice.starved { voice.starved = true; return .Last }
+    voice.lose(STEP.to_f64() * voice.level.pitch.to_f64() / rate.to_f64())
+    .None
+}

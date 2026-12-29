@@ -1,0 +1,108 @@
+namespace assets
+
+/// A figure of 1.8 metres that walks for so many seconds, one step in each half second, and a picture with all its copies.
+fn a_walker(seconds: f32) -> Model {
+    let model = a_model()
+    let copies: Vec<Vec<u8>> = []
+    let side: u64 = 64
+    while side >= 4 { copies.push(Vec.filled(side * side * 4, side.to_u8())); side = side / 2 }
+    model.sheets = [Sheet { name: "coat", width: 64, height: 64, packed: false, copies: move copies }]
+    model.limbs = [Limb { name: "root", bodies: [0], skeleton: .Some(0) }, Limb { name: "hips", parent: .Some(0), at: geo.vec3(0.0, 1.0, 0.0) }, Limb { name: "foot.l", parent: .Some(1), at: geo.vec3(0.1, -1.0, 0.0) }, Limb { name: "foot.r", parent: .Some(1), at: geo.vec3(-0.1, -1.0, 0.0) }, Limb { name: "head", parent: .Some(1), at: geo.vec3(0.0, 0.8, 0.0) }]
+    let hips = Track { limb: 1, path: .Place }
+    let turn = Track { limb: 4, path: .Turn }
+    let feet = [Track { limb: 2, path: .Place }, Track { limb: 3, path: .Place }]
+    for k in 0..=(seconds * 30.0).to_u64() {
+        let time = k.to_f32() / 30.0
+        hips.add_place(time, geo.vec3(std.f32.sin(time * 0.7) * 0.6, 1.0, time * 1.2))
+        let angle = std.f32.sin(time * 3.0) * 0.5
+        turn.times.push(time)
+        for number in [0.0f32, std.f32.sin(angle), 0.0, std.f32.cos(angle)] { turn.values.push(number) }
+        for side in 0..2u64 { feet[side].add_place(time, geo.vec3(0.1 - side.to_f32() * 0.2, -1.0 + std.f32.max(std.f32.sin((time * 2.0 + side.to_f32()) * std.f32.PI), 0.0) * 0.2, 0.0)) }
+    }
+    model.clips = [Clip { name: "walk", length: seconds, tracks: [hips, turn] }]
+    for track in feet { model.clips[0].tracks.push(track.clone()) }
+    model
+}
+
+fn Outline.whole(outline: Outline, bytes: [u8], less: u32) -> Model fails { Broken } {
+    let model = outline.model.clone()
+    let start = head_size(bytes[0..HEAD_START]) ?? fail Broken { what: "no head" }
+    let data = bytes[start..]
+    for i in 0..model.sheets.len() { let span = model.sheets[i].span_of(outline.sheets[i], less); model.sheets[i].pour(data[span.at..span.at + span.size], less)? }
+    let meshes = read_meshes(data[outline.bodies.at..outline.bodies.at + outline.bodies.size].to_vec(), model.bodies.len())?
+    for i in 0..meshes.len() { let room = (model.bodies[i].mesh.low, model.bodies[i].mesh.high); model.bodies[i].mesh = meshes[i].clone(); model.bodies[i].mesh.low = room.0; model.bodies[i].mesh.high = room.1 }
+    for i in 0..model.clips.len() {
+        let pieces: Vec<Vec<Track>> = []
+        if outline.model.clips[i].facts is .Some(facts) { for piece in facts.pieces { pieces.push(read_tracks(data[piece.span.at..piece.span.at + piece.span.size].to_vec(), model.limbs.len())?) } }
+        model.clips[i].tracks = join_tracks(pieces)
+        model.clips[i].facts = .None
+    }
+    model
+}
+
+fn read_outline(bytes: [u8]) -> Outline fails { Broken } {
+    let start = head_size(bytes[0..std.num.min(HEAD_START, bytes.len())]) ?? fail Broken { what: "no head" }
+    if start > bytes.len() { fail Broken { what: "it ends too early" } }
+    Outline.read(bytes[0..start].to_vec(), bytes.len() - start)?
+}
+
+test "a model that was cut is whole again when all its parts are there" {
+    for seconds in [2.0f32, 40.0] {
+        let model = a_walker(seconds)
+        let bytes = model.cut() ?? []
+        let outline = read_outline(bytes)?
+        let whole = outline.whole(bytes, 0)?
+        assert whole.sheets[0].copies == model.sheets[0].copies
+        for i in 0..model.clips[0].tracks.len() { assert whole.clips[0].tracks[i].times == model.clips[0].tracks[i].times; assert whole.clips[0].tracks[i].values == model.clips[0].tracks[i].values; assert whole.clips[0].tracks[i].path == model.clips[0].tracks[i].path }
+        assert whole.write() == model.write()
+        let small = outline.whole(bytes, 2)?
+        assert small.sheets[0].width == 16 && small.sheets[0].copies == model.sheets[0].copies[2..].to_vec()
+        assert outline.whole(bytes, 9)?.sheets[0].width == 16
+        if outline.model.clips[0].facts is .Some(facts) { assert facts.pieces.len() == (if seconds > LONG_CLIP { 5 } else { 1 }) } else { assert false }
+    }
+}
+
+test "the head alone gives the same answers to the rules as the whole clip" {
+    let quick = a_walker(4.0)
+    let falls = read_outline(quick.cut() ?? [])?.model.footfalls(0)
+    assert falls == quick.footfalls(0) && falls.len() > 4
+    let model = a_walker(24.0)
+    let bytes = model.cut() ?? []
+    let head = read_outline(bytes)?.model
+    assert head.clips[0].tracks.is_empty() && head.clips[0].length == 24.0
+    assert head.mover(0) == .Some(1) && model.mover(0) == .Some(1)
+    assert head.footfalls(0) == model.footfalls(0)
+    assert head.foot_way(0) == model.foot_way(0)
+    for k in 0..240u32 { let time = k.to_f32() * 0.1; assert head.travel(0, 1, time).sub(model.travel(0, 1, time)).length() < 0.005 }
+    if head.clips[0].facts is .Some(facts) { assert facts.way.times.len() < 120 }
+}
+
+test "one piece gives the same pose as the whole clip in each of its moments" {
+    let model = a_walker(40.0)
+    let bytes = model.cut() ?? []
+    let outline = read_outline(bytes)?
+    let start = head_size(bytes[0..HEAD_START]) ?? 0
+    let .Some(facts) = outline.model.clips[0].facts else { assert false; return }
+    let piece = facts.pieces[2]
+    let one = Clip { length: 40.0, tracks: read_tracks(bytes[start + piece.span.at..start + piece.span.at + piece.span.size].to_vec(), 5)? }
+    for k in 0..=80u32 {
+        let (a, b) = (model.rests(), model.rests())
+        let time = piece.from_ + k.to_f32() * 0.1
+        one.pose(time, mut a)
+        model.clips[0].pose(time, mut b)
+        for i in 0..a.len() { assert a[i].at.sub(b[i].at).length() < 0.00001 && std.f32.abs(a[i].turn.y - b[i].turn.y) < 0.00001 }
+    }
+    assert piece.span.size * 4 < facts.pieces[0].span.size * 5 && one.tracks[0].times.len() < 250
+}
+
+test "a broken or cut outline fails and does nothing else" {
+    let bytes = a_walker(20.0).cut() ?? []
+    let start = head_size(bytes[0..HEAD_START]) ?? 0
+    for length in 0..start { assert (try read_outline(bytes[0..length])) is .Err(_) }
+    let chance = geo.Chance.new(11)
+    for _ in 0..300u32 {
+        let broken = chance.broken(bytes)
+        if (try read_outline(broken)) is .Ok(outline) { let _ = try outline.whole(broken, 1) }
+    }
+    assert a_face().cut() is .None && head_size(a_model().write()[0..HEAD_START]) is .None
+}

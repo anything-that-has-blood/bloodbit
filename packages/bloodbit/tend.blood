@@ -1,0 +1,429 @@
+/// Which parts of the models are asked for, in which order, and what goes when a limit is reached.
+namespace bloodbit
+
+/// How much the models and clips from files may have, in bytes: 0 is no limit.
+@derive(Copy) struct Limit { memory: u64 = 0, card: u64 = 0 }
+
+/// Bytes in main memory (the clips are apart when it is one model), and on the card.
+@derive(Copy, std.Show) pub struct Weight { pub memory: u64 = 0, pub clips: u64 = 0, pub card: u64 = 0 }
+
+/// Who shows a kit now: how many nodes, and how far the nearest one is from the camera.
+@derive(Copy) struct Users { count: u32 = 0, away: f32 = std.f32.INFINITY }
+
+/// Unused things stay for so many turns, so that a node that comes back at once finds them.
+const REST_TURNS: u64 = 2
+/// Pictures grow again when so much of the limit is free.
+const GROWS_BELOW: f64 = 0.6
+const GROWS_TO: f64 = 0.8
+
+/// The most that models, their pictures and their clips from files may have, in megabytes: of main memory, and of the card. What nobody showed for the longest time goes first,
+/// then pictures get smaller, and only then a far model keeps its simple form. A model that goes comes back by itself when a node shows it again.
+pub fn App.limit(mut app: App, memory: u32, card: u32) { app.files.limit = Limit { memory: memory.to_u64() * 1048576, card: card.to_u64() * 1048576 } }
+
+/// Says that a model will be needed in so many seconds, so that it is read before the node is there, and after all that is needed earlier. Say it again to change the time.
+pub fn App.prepare(mut app: App, name: str, seconds: f32) { app.files.wishes.insert(asset(name, "model"), Wish { until: app.time + seconds * 2.0 + 5.0, by: app.time + seconds }) }
+
+/// Gives the model of a node more clips: `app.clips(hero, "fight")` reads `assets/fight.clips`, which `tools/bit apart` made. The names can be played at once, by all nodes with this model;
+/// long clips are read in pieces while they play.
+pub fn App.clips(mut app: App, node: Node, name: str) {
+    app.files.sets.push((node, asset(name, "clips"), true))
+    let _ = app.scene.expects.insert(node)
+}
+
+/// Takes the clips of a set away again, with their memory. A figure that plays one of them stops it.
+pub fn App.drop_clips(mut app: App, node: Node, name: str) { app.files.sets.push((node, asset(name, "clips"), false)) }
+
+/// Keeps the head of a model that comes in parts. False for one that comes whole.
+fn App.know_head(mut app: App, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(outline) = app.head_of(path) else { return false }
+    app.files.known.insert(path.clone(), app.scene.keep_outline(path, move outline))
+    true
+}
+
+fn App.add_sets(mut app: App) needs { std.sys.Fs, std.sys.Stdio } {
+    let later: Vec<(Node, str, bool)> = []
+    for (node, path, more) in std.mem.take(mut app.files.sets) {
+        if app.scene.waiting(node) { later.push((node, path.clone(), more)); continue }
+        let _ = app.scene.expects.remove(node)
+        let puppet = app.scene.puppet_of(node) ?? continue
+        let model = app.scene.puppets[puppet].model
+        if !more { app.scene.drop_clips_of(model, path); app.scene.weigh_clips(model.index.to_u64()); continue }
+        if app.scene.kits[model.index.to_u64()].reels.any({ (one: Reel) -> bool => one.path == path }) { continue }
+        if app.head_of(path) is .Some(outline) { app.scene.add_clips(model, path, outline) } else { std.sys.Stdio.eprintln(app.place.missing(app.place.file(path), "a set of clips that `tools/bit apart` made")) }
+    }
+    app.files.sets = move later
+}
+
+fn Scene.users(me: Scene) -> Vec<Users> {
+    let users: Vec<Users> = Vec.filled(me.kits.len(), Users {})
+    let eye = if me.alive(me.eye) { me.world_position(me.eye) } else { geo.Vec3.ZERO }
+    for i in 0..me.puppets.len() {
+        let node = me.puppets[i].node
+        if !(me.puppet_of(node) == .Some(i)) { continue }
+        let kit = me.puppets[i].model.index.to_u64()
+        users[kit] = Users { count: users[kit].count + 1, away: std.f32.min(users[kit].away, me.world_position(node).sub(eye).length()) }
+    }
+    users
+}
+
+fn App.supply(app: App, path: str, start: u64, span: assets.Span) -> host.Supply { app.files.shelf.part(app.place.file(path), path, start + span.at, span.size) }
+
+/// What is asked for in this turn. `slow`: threads read it, so it can be late.
+fn App.want_parts(mut app: App, slow: bool) -> Vec<(Arrival, host.Errand)> needs { std.sys.Fs, std.sys.Stdio } {
+    app.files.turn += 1
+    let turn = app.files.turn
+    app.begin_wishes()
+    if !app.scene.kits.any({ (kit: Kit) -> bool => kit.parted.yes || !kit.reels.is_empty() }) && app.files.limit.memory == 0 && app.files.limit.card == 0 { return [] }
+    let users = app.scene.users()
+    app.files.users = users.clone()
+    let asked: Vec<(Arrival, host.Errand)> = []
+    app.want_pieces(turn, mut asked)
+    let row: Vec<(f32, u64)> = []
+    for i in 0..users.len() {
+        let soon = app.soon_of(i, users[i]) ?? continue
+        app.scene.kits[i].used = turn
+        if app.scene.kits[i].parted.waits() || app.scene.kits[i].parted.comes != 0 && !app.scene.kits[i].parted.here { row.push((soon, i)) }
+        if !app.scene.kits[i].parted.waits() { app.want_clips(i, soon, mut asked) }
+    }
+    row.sort_by({ (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    for (soon, kit) in row {
+        if app.scene.kits[kit].parted.since == 0 { app.scene.kits[kit].parted.since = turn }
+        if slow && !app.scene.kits[kit].parted.simple && turn - app.scene.kits[kit].parted.since > LATE_TURNS && users[kit].count > 0 { app.scene.show_simple(kit) }
+        if app.scene.kits[kit].parted.comes == 0 { app.want_kit(kit, soon, mut asked) }
+    }
+    app.keep_limits(users, mut asked)
+    asked
+}
+
+/// In how many seconds somebody needs the kit. None when nobody does.
+fn App.soon_of(app: App, kit: u64, users: Users) -> Option<f32> {
+    if users.count > 0 { return .Some(users.away / METRES_A_SECOND) }
+    if !app.scene.kits[kit].parted.yes || app.files.wishes.is_empty() { return .None }
+    let wish = app.files.wishes.lookup(app.scene.kits[kit].parted.path) ?? return .None
+    .Some(std.f32.max(wish.by - app.time, 0.0))
+}
+
+/// Models that a game prepares and that the scene does not know yet.
+fn App.begin_wishes(mut app: App) needs { std.sys.Fs, std.sys.Stdio } {
+    if app.files.wishes.is_empty() { return }
+    for (path, wish) in app.files.wishes.entries() {
+        if wish.until < app.time { let _ = app.files.wishes.remove(path); continue }
+        if app.files.known.contains(path) || app.know_head(path) { continue }
+        if !app.files.arrivals.any({ (one: Arrival) -> bool => one.path == path }) { app.files.models.push((Node.NONE, path.clone())) }
+        let _ = app.files.wishes.remove(path)
+    }
+}
+
+/// The corners and the pictures of a kit.
+fn App.want_kit(mut app: App, kit: u64, soon: f32, mut asked: Vec<(Arrival, host.Errand)>) {
+    let parted = app.scene.kits[kit].parted.clone()
+    let less = std.num.max(parted.less, app.files.less)
+    if !app.make_room(app.scene.cost(kit, less), mut asked) { return }
+    let one = app.part_arrival(kit, less)
+    let errand = host.Errand { kind: .Parts, soon: soon.to_f64() }
+    if parted.bodies.size > 0 { errand.wants.push((.Meshes(app.scene.kits[kit].geometries.len()), app.supply(parted.path, parted.start, parted.bodies))) }
+    for i in 0..parted.sheets.len() { app.want_sheet(kit, i, less, mut errand, false) }
+    app.add_clips(kit, one.order, mut errand)
+    app.scene.kits[kit].parted.comes = one.order
+    asked.push((move one, move errand))
+}
+
+fn App.part_arrival(mut app: App, kit: u64, less: u32) -> Arrival {
+    app.files.orders += 1
+    Arrival { kind: .Parts, path: app.scene.kits[kit].parted.path.clone(), model: .Some(Model { index: kit.to_u32(), age: app.scene.kit_places.ages[kit] }), less, order: app.files.orders }
+}
+
+/// `again`: the picture is there, and comes once more in another size.
+fn App.want_sheet(app: App, kit: u64, at: u64, less: u32, mut errand: host.Errand, again: bool) {
+    let parted = app.scene.kits[kit].parted
+    let sheet = parted.sheets[at].clone()
+    let texture = app.scene.kits[kit].textures[at]
+    if !again && !app.scene.textures[texture.index.to_u64()].waits { return }
+    if sheet.shared == "" {
+        errand.wants.push((.Sheet { at, sheet: sheet.clone(), less }, app.supply(parted.path, parted.start, sheet.span_of(parted.spans[at], less))))
+        return
+    }
+    let folder = folder_of(parted.path)
+    let file = "$folder/shared/${sheet.shared}.picture"
+    errand.wants.push((.Shared { at, sheet: sheet.clone(), less }, app.files.shelf.part(app.place.file(file), file, 0, 0)))
+}
+
+/// Whether its corners and pictures must still be asked for.
+fn Parted.waits(me: Parted) -> bool { me.yes && !me.here && !me.lost && me.comes == 0 }
+
+/// The short clips of a kit that are not there, all at once.
+fn App.add_clips(mut app: App, kit: u64, order: u64, mut errand: host.Errand) {
+    for clip in 0..app.scene.kits[kit].reels.len() { if app.scene.kits[kit].reels[clip].kept && !app.scene.kits[kit].reels[clip].holds(0) { app.want_piece(kit, clip, 0, order, mut errand) } }
+}
+
+fn App.want_clips(mut app: App, kit: u64, soon: f32, mut asked: Vec<(Arrival, host.Errand)>) {
+    let errand = host.Errand { kind: .Parts, soon: soon.to_f64() }
+    app.add_clips(kit, app.files.orders + 1, mut errand)
+    if errand.wants.is_empty() { return }
+    let one = app.part_arrival(kit, 0)
+    asked.push((move one, move errand))
+}
+
+fn App.want_piece(mut app: App, kit: u64, clip: u64, piece: u64, order: u64, mut errand: host.Errand) {
+    let reel = app.scene.kits[kit].reels[clip]
+    let (path, start, limbs) = (reel.path.clone(), reel.start, reel.ties.len())
+    let span = if app.scene.kits[kit].model.clips[clip].facts is .Some(facts) { facts.pieces[piece].span } else { return }
+    errand.wants.push((.Tracks { clip, piece, limbs }, app.supply(path, start, span)))
+    app.scene.kits[kit].reels[clip].held.push(Held { piece, comes: order, used: app.files.turn })
+}
+
+/// The pieces of long clips that figures play now or in some seconds; those that nobody played for some time go.
+fn App.want_pieces(mut app: App, turn: u64, mut asked: Vec<(Arrival, host.Errand)>) {
+    let needed: Vec<(u64, u64, u64, bool)> = []
+    for i in 0..app.scene.puppets.len() {
+        if !(app.scene.puppet_of(app.scene.puppets[i].node) == .Some(i)) { continue }
+        let kit = app.scene.puppets[i].model.index.to_u64()
+        for player in app.scene.puppets[i].players {
+            if player.clip >= app.scene.kits[kit].reels.len() || app.scene.kits[kit].reels[player.clip].path == "" { continue }
+            needed.push((kit, player.clip, 0, true))
+            if app.scene.kits[kit].reels[player.clip].kept { continue }
+            let .Some(facts) = app.scene.kits[kit].model.clips[player.clip].facts else { continue }
+            let at = facts.piece_at(player.time)
+            needed.push((kit, player.clip, at, false))
+            let ahead = player.time + if player.speed < 0.0 { -PIECE_AHEAD } else { PIECE_AHEAD }
+            let next = if ahead < 0.0 { facts.pieces.len() - 1 } else if ahead <= facts.pieces[facts.pieces.len() - 1].to { facts.piece_at(ahead) } else if player.once { at } else { 0 }
+            if next != at { needed.push((kit, player.clip, next, false)) }
+        }
+    }
+    for (kit, clip, piece, whole) in needed {
+        app.scene.kits[kit].reels[clip].used = turn
+        if whole { continue }
+        let there = false
+        for one in mut app.scene.kits[kit].reels[clip].held { if one.piece == piece { one.used = turn; there = true } }
+        if there { continue }
+        let errand = host.Errand { kind: .Parts }
+        app.want_piece(kit, clip, piece, app.files.orders + 1, mut errand)
+        let one = app.part_arrival(kit, 0)
+        one.quiet = true
+        asked.push((move one, move errand))
+    }
+    if turn % 30 == 0 { app.scene.drop_old_pieces(turn) }
+}
+
+fn Scene.drop_old_pieces(mut me: Scene, turn: u64) {
+    for kit in 0..me.kits.len() { for clip in 0..me.kits[kit].reels.len() {
+        if me.kits[kit].reels[clip].kept || me.kits[kit].reels[clip].held.is_empty() { continue }
+        let count = me.kits[kit].reels[clip].held.len()
+        let last: (u64, u64) = (0, 0)
+        for one in me.kits[kit].reels[clip].held { if one.comes == 0 && one.used >= last.0 { last = (one.used, one.piece) } }
+        me.kits[kit].reels[clip].held.retain({ (one: Held) -> bool => one.comes != 0 || one.used + PIECE_TURNS > turn })
+        if me.kits[kit].reels[clip].held.len() < count { me.join_reel(kit, clip, last.1); me.weigh_clips(kit) }
+    } }
+}
+
+/// Takes what came. The tracks are there at once; corners and pictures wait until the card has them.
+fn App.unpack_parts(mut app: App, mut one: Arrival, mut parcel: host.Parcel) {
+    let .Some(model) = one.model else { return }
+    if !app.scene.kit_places.has(model.index, model.age) { return }
+    let kit = model.index.to_u64()
+    for (clip, piece, tracks) in parcel.tracks { app.scene.take_tracks(kit, clip, piece, tracks) }
+    if parcel.tracks.len() > 0 { app.scene.weigh_clips(kit) }
+    for (at, sheet) in std.mem.take(mut parcel.sheets) {
+        one.sheets.push(at)
+        one.textures.push(app.scene.texture(Pixels { width: sheet.width, height: sheet.height, copies: sheet.copies.clone(), packed: sheet.packed, source: "${one.path}#$at" }))
+    }
+    if parcel.meshes.len() == app.scene.kits[kit].geometries.len() { for i in 0..parcel.meshes.len() {
+        let mesh = std.mem.replace(mut parcel.meshes[i], stage.Mesh {})
+        let room = app.scene.geometries[app.scene.kits[kit].geometries[i].index.to_u64()].room()
+        mesh.low = room.at
+        mesh.high = room.at.add(room.size)
+        for spare in mut parcel.spares[i] { spare.low = mesh.low; spare.high = mesh.high }
+        one.geometries.push(app.scene.geometry(move mesh))
+    } }
+    if one.geometries.len() > 0 {
+        one.skins = app.scene.kits[kit].materials.clone()
+        for skin in app.scene.kits[kit].skinned { if skin is .Some(material) { one.skins.push(material) } }
+    }
+}
+
+/// The card has all of it, so the nodes get it. What stood there goes.
+fn App.finish_parts(mut app: App, one: Arrival) {
+    let model = one.model ?? return
+    let there = app.scene.kit_places.has(model.index, model.age)
+    let kit = model.index.to_u64()
+    if there {
+        for i in 0..one.textures.len() { app.scene.trade_textures(app.scene.kits[kit].textures[one.sheets[i]], one.textures[i], mut app.shown) }
+        for i in 0..one.geometries.len() { app.scene.trade_geometries(app.scene.kits[kit].geometries[i], one.geometries[i], mut app.shown) }
+        if app.scene.kits[kit].parted.comes == one.order {
+            app.scene.kits[kit].parted.comes = 0
+            app.scene.kits[kit].parted.since = 0
+            if !app.scene.kits[kit].parted.here {
+                app.scene.kits[kit].parted.here = one.geometries.len() == app.scene.kits[kit].geometries.len()
+                app.scene.kits[kit].parted.lost = !app.scene.kits[kit].parted.here
+            }
+            app.scene.kits[kit].parted.less = one.less
+            app.scene.weigh_kit(kit)
+        }
+    }
+    for texture in one.textures { app.scene.free_texture(texture) }
+    for geometry in one.geometries { app.scene.free_geometry(geometry) }
+}
+
+/// The threads read first what is needed first, and nothing that nobody needs any more.
+fn App.order_parts(mut app: App, lines: host.Lines) {
+    let gone: Vec<u64> = []
+    for i in 0..app.files.arrivals.len() {
+        let one = app.files.arrivals[i].clone()
+        if !(one.kind is .Parts) || one.open || one.number == 0 && one.errand is .None { continue }
+        let .Some(model) = one.model else { continue }
+        let kit = model.index.to_u64()
+        let there = app.scene.kit_places.has(model.index, model.age)
+        let soon: Option<f32> = if there { app.soon_of(kit, if kit < app.files.users.len() { app.files.users[kit] } else { Users {} }) } else { .None }
+        if soon is .Some(seconds) {
+            let first = if one.quiet { 0.0 } else { seconds.to_f64() }
+            if std.mem.replace(mut app.files.arrivals[i].errand, .None) is .Some(errand) { app.files.arrivals[i].errand = .Some(host.Errand { soon: first, ..errand }) } else { lines.hurry(one.number, first) }
+            continue
+        }
+        if one.errand is .None && !lines.recall(one.number) { continue }
+        gone.push(one.order)
+        if there { app.scene.not_coming(kit, one.order) }
+    }
+    if gone.len() > 0 { app.files.arrivals.retain({ (one: Arrival) -> bool => !(one.kind is .Parts) || !gone.contains(one.order) }) }
+}
+
+/// Somebody called the arrival back before it was read.
+fn Scene.not_coming(mut me: Scene, kit: u64, order: u64) {
+    if me.kits[kit].parted.comes == order { me.kits[kit].parted.comes = 0; me.kits[kit].parted.since = 0 }
+    for reel in mut me.kits[kit].reels { reel.held.retain({ (one: Held) -> bool => one.comes != order }) }
+}
+
+fn mesh_bytes(mesh: stage.Mesh) -> u64 { (mesh.numbers.len() + mesh.indices.len()) * 4 }
+
+/// In main memory the scene and the stage each have the triangles.
+fn mesh_room(mesh: stage.Mesh) -> u64 { mesh_bytes(mesh) + mesh.indices.len() * 4 }
+
+/// What the corners and pictures of a kit will need with so many copies left out.
+fn Scene.cost(me: Scene, kit: u64, less: u32) -> Weight {
+    let parted = me.kits[kit].parted
+    let made = Weight { memory: parted.bodies.size, card: parted.bodies.size }
+    for i in 0..parted.sheets.len() { if me.textures[me.kits[kit].textures[i].index.to_u64()].waits { made.card += parted.sheets[i].span_of(assets.Span { size: parted.sheets[i].room() }, less).size } }
+    made
+}
+
+/// What the corners and triangles of a kit have on the card.
+fn Scene.corner_bytes(me: Scene, kit: u64) -> u64 { let sum: u64 = 0; for one in me.kits[kit].geometries { sum += mesh_bytes(me.geometries[one.index.to_u64()]) }; sum }
+
+fn Scene.weigh_kit(mut me: Scene, kit: u64) {
+    let sum = Weight { clips: me.kits[kit].weight.clips }
+    for one in me.kits[kit].geometries { sum.memory += mesh_room(me.geometries[one.index.to_u64()]) }
+    sum.card = me.corner_bytes(kit)
+    for i in 0..me.kits[kit].textures.len() {
+        let texture = me.kits[kit].textures[i]
+        let first = true
+        for k in 0..kit { if me.kits[k].textures.contains(texture) && (me.kits[k].parted.here || !me.kits[k].parted.yes) { first = false; break } }
+        if first && me.texture_places.has(texture.index, texture.age) { sum.card += picture_bytes(me.textures[texture.index.to_u64()]) }
+    }
+    me.kits[kit].weight = sum
+}
+
+fn picture_bytes(pixels: Pixels) -> u64 { assets.Sheet { name: "", width: pixels.width, height: pixels.height, packed: pixels.packed, copies: [] }.room() * if pixels.wide { 2 } else { 1 } }
+
+fn Scene.weigh_clips(mut me: Scene, kit: u64) {
+    let sum: u64 = 0
+    for clip in me.kits[kit].model.clips { sum += track_bytes(clip.tracks) }
+    for reel in me.kits[kit].reels { for one in reel.held { sum += track_bytes(one.tracks) } }
+    me.kits[kit].weight.clips = sum
+}
+
+/// What all models, clips and sounds have now, with what is on its way: the numbers that `app.limit` compares.
+pub fn App.weight(app: App) -> Weight {
+    let sum = Weight { memory: app.sounds.weight() }
+    for i in 0..app.scene.kits.len() {
+        let kit = app.scene.kits[i]
+        sum.memory += kit.weight.memory + kit.weight.clips
+        sum.card += kit.weight.card
+        if kit.parted.yes && kit.parted.comes != 0 && !kit.parted.here { let cost = app.scene.cost(i, std.num.max(kit.parted.less, app.files.less)); sum.memory += cost.memory; sum.card += cost.card }
+    }
+    sum
+}
+
+fn Limit.holds(limit: Limit, now: Weight, more: Weight) -> bool { (limit.memory == 0 || now.memory + more.memory <= limit.memory) && (limit.card == 0 || now.card + more.card <= limit.card) }
+
+/// Lets the oldest things go until there is room for more. False when all that is left is in use; then pictures begin to get smaller.
+fn App.make_room(mut app: App, more: Weight, mut asked: Vec<(Arrival, host.Errand)>) -> bool {
+    if app.files.limit.memory == 0 && app.files.limit.card == 0 { return true }
+    while !app.files.limit.holds(app.weight(), more) {
+        if app.let_oldest_go() { continue }
+        app.make_smaller(mut asked)
+        return false
+    }
+    true
+}
+
+/// The model that nobody showed for the longest time loses its corners, its pictures and its clips. False when there is none.
+fn App.let_oldest_go(mut app: App) -> bool {
+    let oldest: Option<u64> = .None
+    let used = app.files.turn.saturating_sub(REST_TURNS)
+    for i in 0..app.scene.kits.len() {
+        let kit = app.scene.kits[i]
+        if kit.used >= used || kit.parted.comes != 0 || kit.weight.memory + kit.weight.clips + kit.weight.card == 0 { continue }
+        if !kit.parted.yes && !app.files.known.values().contains(Model { index: i.to_u32(), age: app.scene.kit_places.ages[i] }) { continue }
+        used = kit.used
+        oldest = .Some(i)
+    }
+    if app.sounds.oldest(if oldest is .Some(_) { used } else { app.files.turn.saturating_sub(REST_TURNS) }) is .Some(at) { app.sounds.send_away(at); return true }
+    let kit = oldest ?? return false
+    let own = app.scene.kits[kit].parted.path.clone()
+    if !app.scene.kits[kit].parted.yes || !app.scene.kits[kit].reels.any({ (reel: Reel) -> bool => reel.path != own }) {
+        let model = Model { index: kit.to_u32(), age: app.scene.kit_places.ages[kit] }
+        for (path, known) in app.files.known.entries() { if known == model { let _ = app.files.known.remove(path); break } }
+        app.scene.free_model(model)
+        return true
+    }
+    app.scene.empty_kit(kit, mut app.shown)
+    for clip in 0..app.scene.kits[kit].reels.len() {
+        app.scene.kits[kit].reels[clip].held.retain({ (one: Held) -> bool => one.comes != 0 })
+        if app.scene.kits[kit].reels[clip].path != "" { app.scene.kits[kit].model.clips[clip].tracks = [] }
+    }
+    app.scene.kits[kit].weight = Weight {}
+    app.scene.weigh_clips(kit)
+    true
+}
+
+/// The largest pictures of the far models come once more in half the size.
+fn App.make_smaller(mut app: App, mut asked: Vec<(Arrival, host.Errand)>) {
+    if app.scene.kits.any({ (kit: Kit) -> bool => kit.parted.here && kit.parted.comes != 0 }) { return }
+    let best: Option<u64> = .None
+    let most: f32 = 0.0
+    for i in 0..app.scene.kits.len() {
+        let kit = app.scene.kits[i]
+        if !kit.parted.here || kit.parted.comes != 0 || kit.parted.less >= kit.parted.most_less() { continue }
+        let away = if i < app.files.users.len() { std.f32.min(app.files.users[i].away, 1000.0) } else { 1000.0 }
+        let much = kit.weight.card.saturating_sub(app.scene.corner_bytes(i)).to_f32() * (away + 5.0)
+        if much > most { most = much; best = .Some(i) }
+    }
+    if best is .Some(kit) { app.want_again(kit, app.scene.kits[kit].parted.less + 1, mut asked) } else {
+        if app.files.less < 3 { app.files.less += 1 } else { app.scene.trouble("the limit of `app.limit` is too small for what is shown at once: some models keep their simple form") }
+    }
+}
+
+fn Parted.most_less(me: Parted) -> u32 { let most: u32 = 0; for sheet in me.sheets { most = std.num.max(most, sheet.most_less()) }; most }
+
+/// The pictures of a kit in another size.
+fn App.want_again(mut app: App, kit: u64, less: u32, mut asked: Vec<(Arrival, host.Errand)>) {
+    let one = app.part_arrival(kit, less)
+    one.quiet = true
+    let errand = host.Errand { kind: .Parts, soon: 1.0 }
+    for i in 0..app.scene.kits[kit].parted.sheets.len() { if !app.scene.shares_picture(kit, i) { app.want_sheet(kit, i, less, mut errand, true) } }
+    app.scene.kits[kit].parted.comes = one.order
+    asked.push((move one, move errand))
+}
+
+/// Keeps the memory under the limit, also when it was made smaller, and gives a near model its large pictures back when there is room.
+fn App.keep_limits(mut app: App, users: Vec<Users>, mut asked: Vec<(Arrival, host.Errand)>) {
+    let limit = app.files.limit
+    if limit.memory == 0 && limit.card == 0 { return }
+    if !limit.holds(app.weight(), Weight {}) { let _ = app.make_room(Weight {}, mut asked); return }
+    if limit.card == 0 || app.weight().card.to_f64() > limit.card.to_f64() * GROWS_BELOW || app.files.arrivals.len() > 0 || asked.len() > 0 { return }
+    if app.files.less > 0 { app.files.less -= 1 }
+    let nearest: Option<u64> = .None
+    let away = std.f32.INFINITY
+    for i in 0..users.len() { if users[i].count > 0 && app.scene.kits[i].parted.here && app.scene.kits[i].parted.less > 0 && users[i].away < away { away = users[i].away; nearest = .Some(i) } }
+    let kit = nearest ?? return
+    if (app.weight().card + app.scene.kits[kit].weight.card * 3).to_f64() < limit.card.to_f64() * GROWS_TO { app.want_again(kit, app.scene.kits[kit].parted.less - 1, mut asked) }
+}

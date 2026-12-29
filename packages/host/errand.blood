@@ -1,16 +1,20 @@
 /// Files that somebody reads and unpacks, on another thread or at once.
 namespace host
 
-/// What a file is for the game. `Shape` is no file: the game itself makes it from a number.
-@derive(Copy, Eq) pub enum Kind { Model, Picture, Bytes, Shape }
+/// What a file is for the game. `Shape` is no file: the game itself makes it from a number. `Parts` are some parts of a model that has a head.
+@derive(Copy, Eq) pub enum Kind { Model, Picture, Bytes, Shape, Parts }
+
+/// One part of a model: all its meshes, a picture without its `less` largest copies (`Shared`: from its own file), or the tracks of a piece of a clip.
+pub enum Want { Meshes(u64), Sheet { at: u64, sheet: assets.Sheet, less: u32 }, Shared { at: u64, sheet: assets.Sheet, less: u32 }, Tracks { clip: u64, piece: u64, limbs: u64 } }
 
 /// What to read. `known` names the shared pictures that the game has already.
-pub struct Errand { pub kind: Kind, pub path: str = "", pub known: Vec<str> = [], pub grown: u64 = 0, number: u64 = 0 }
+/// `shares` says where these are when they are packed. `soon` is in how many seconds somebody needs it: what is needed first is read first. `less` leaves the largest copies of all pictures out.
+pub struct Errand { pub kind: Kind, pub supply: Supply = Supply { path: "" }, pub known: Vec<str> = [], pub shares: Vec<(str, Supply)> = [], pub wants: Vec<(Want, Supply)> = [], pub less: u32 = 0, pub soon: f64 = 0.0, pub grown: u64 = 0, number: u64 = 0 }
 
 /// Why something is not whole: the file, and what is wrong with it. An empty text says that it cannot be opened.
 pub struct Fault { pub path: str, pub what: str = "" }
 
-pub struct Parcel { pub number: u64, pub model: Option<assets.Model> = Option.None, pub picture: Option<assets.Sheet> = Option.None, pub wide: bool = false, pub bytes: Vec<u8> = [], pub shape: Option<stage.Mesh> = Option.None, pub spares: Vec<Vec<stage.Mesh>> = [], pub faults: Vec<Fault> = [] }
+pub struct Parcel { pub number: u64, pub model: Option<assets.Model> = Option.None, pub picture: Option<assets.Sheet> = Option.None, pub wide: bool = false, pub bytes: Vec<u8> = [], pub shape: Option<stage.Mesh> = Option.None, pub spares: Vec<Vec<stage.Mesh>> = [], pub meshes: Vec<stage.Mesh> = [], pub sheets: Vec<(u64, assets.Sheet)> = [], pub tracks: Vec<(u64, u64, Vec<assets.Track>)> = [], pub faults: Vec<Fault> = [] }
 
 /// Does it. `grow` makes the shape for a number.
 pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { std.sys.Fs } {
@@ -22,41 +26,79 @@ pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { 
         parcel.shape = .Some(move shape)
         return parcel
     }
-    let bytes = std.sys.Fs.read(errand.path) ?? { parcel.faults.push(Fault { path: errand.path.clone() }); return parcel }
+    if errand.kind == .Parts { for want in errand.wants { parcel.open_part(want) }; return parcel }
+    let bytes = try { errand.supply.read()? } catch { Lost { what } => { parcel.fault(errand.supply.path, what); return parcel } }
     match errand.kind {
         .Model => parcel.open_model(errand, move bytes),
-        .Picture => parcel.open_picture(errand.path, move bytes),
+        .Picture => parcel.open_picture(errand, move bytes),
         _ => { parcel.bytes = move bytes }
     }
     parcel
 }
 
+/// Whether all bytes are there, or the thread that does it can wait for them.
+pub fn Errand.here(errand: Errand) -> bool needs { std.sys.Fs } {
+    let all = errand.supply.here()
+    for want in errand.wants { if !want.1.here() { all = false } }
+    all
+}
+
 /// Copies of a large mesh for the card and for the levels, so that the game itself has none to make.
 fn spares_of(mesh: stage.Mesh) -> Vec<stage.Mesh> { if mesh.full() < stage.MANY_INDICES { [] } else if mesh.wants_levels() { [mesh.clone(), mesh.clone()] } else { [mesh.clone()] } }
 
+/// The bytes of the corners and pictures of parts.
+fn Parcel.weight(parcel: Parcel) -> u64 {
+    let sum: u64 = 0
+    for mesh in parcel.meshes { sum += (mesh.numbers.len() + mesh.indices.len()) * 4 }
+    for (_, sheet) in parcel.sheets { sum += sheet.room() }
+    sum
+}
+
 fn Parcel.fault(mut parcel: Parcel, path: str, what: str) { parcel.faults.push(Fault { path: path.clone(), what: what.clone() }) }
 
+/// A part that cannot be read is left out, and what stands in for it stays.
+fn Parcel.open_part(mut parcel: Parcel, want: (Want, Supply)) needs { std.sys.Fs } {
+    let from_ = want.1
+    let bytes = try { from_.read()? } catch { Lost { what } => { parcel.fault(from_.path, what); return } }
+    try {
+        match want.0 {
+            .Meshes(count) => for mesh in assets.read_meshes(move bytes, count)? { let mesh = mesh.clone(); mesh.squeeze(); parcel.spares.push(spares_of(mesh)); parcel.meshes.push(move mesh) },
+            .Sheet { at, sheet, less } => { let made = sheet.clone(); made.pour(bytes, less)?; parcel.sheets.push((at, move made)) }
+            .Shared { at, sheet, less } => {
+                let made = sheet.clone()
+                if made.fill(assets.Model.read(move bytes)?) { made.shrink(less); parcel.sheets.push((at, move made)) } else { parcel.fault(from_.path, "it has another picture than the model needs; add the model again") }
+            }
+            .Tracks { clip, piece, limbs } => parcel.tracks.push((clip, piece, assets.read_tracks(move bytes, limbs)?)),
+        }
+    } catch { assets.Broken { what } => parcel.fault(from_.path, what) }
+}
+
 fn Parcel.open_model(mut parcel: Parcel, errand: Errand, move bytes: Vec<u8>) needs { std.sys.Fs } {
-    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { parcel.fault(errand.path, what); return } }
-    let folder = try { errand.path[0..errand.path.rfind("/")? + 1].clone() } catch { std.NotFound { .. } => "" }
+    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { parcel.fault(errand.supply.path, what); return } }
+    let folder = try { errand.supply.path[0..errand.supply.path.rfind("/")? + 1].clone() } catch { std.NotFound { .. } => "" }
     for i in 0..model.sheets.len() {
         if model.sheets[i].shared == "" || errand.known.contains(model.sheets[i].shared) { continue }
         let file = "${folder}shared/${model.sheets[i].shared}.picture"
-        let shared = std.sys.Fs.read(file) ?? { parcel.fault(file, ""); continue }
+        let from_ = Supply { path: file.clone() }
+        for (name, one) in errand.shares { if name == model.sheets[i].shared { from_ = one.clone() } }
+        let shared = try { from_.read()? } catch { Lost { what } => { parcel.fault(file, what); continue } }
         let picture = try { assets.Model.read(move shared)? } catch { assets.Broken { what } => { parcel.fault(file, what); continue } }
-        if !model.sheets[i].fill(move picture) { parcel.fault(file, "it has another picture than ${errand.path} needs; add the model again") }
+        if !model.sheets[i].fill(move picture) { parcel.fault(file, "it has another picture than ${errand.supply.path} needs; add the model again") }
     }
+    if errand.less > 0 { for i in 0..model.sheets.len() { model.sheets[i].shrink(errand.less) } }
     for i in 0..model.bodies.len() {
         if model.bodies[i].moves.names.is_empty() { model.bodies[i].mesh.squeeze(); parcel.spares.push(spares_of(model.bodies[i].mesh)) } else { parcel.spares.push([]) }
     }
     parcel.model = .Some(move model)
 }
 
-fn Parcel.open_picture(mut parcel: Parcel, path: str, move bytes: Vec<u8>) needs { std.sys.Fs } {
+fn Parcel.open_picture(mut parcel: Parcel, errand: Errand, move bytes: Vec<u8>) needs { std.sys.Fs } {
+    let path = errand.supply.path
     if path.ends_with(".picture") {
         let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { parcel.fault(path, what); return } }
         if model.sheets.len() == 0 { parcel.fault(path, "it has no picture"); return }
         parcel.picture = .Some(std.mem.replace(mut model.sheets[0], assets.Sheet { name: "", width: 0, height: 0, packed: false, copies: [] }))
+        if errand.less > 0 { if std.mem.take(mut parcel.picture) is .Some(sheet) { sheet.shrink(errand.less); parcel.picture = .Some(move sheet) } }
         return
     }
     if path.ends_with(".hdr") {

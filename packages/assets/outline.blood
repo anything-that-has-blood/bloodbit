@@ -1,0 +1,309 @@
+/// A model or a set of clips that comes in parts. Its head says all that the rules of a game can ask: the limbs, the clips with their lengths, their way over
+/// the ground and their steps. The corners, the pictures and the turns of the limbs come later, and go away again when somebody else needs the memory.
+namespace assets
+
+const OUTLINE_SIGN: str = "bloodcut"
+const OUTLINE_VERSION: u32 = 1
+/// A clip that is longer than this comes in pieces.
+pub const LONG_CLIP: f32 = 16.0
+pub const PIECE_SECONDS: f32 = 8.0
+/// The way of a clip has so many places in a second, and may be wrong by so many metres.
+const WAY_RATE: f32 = 10.0
+const WAY_ERROR: f32 = 0.002
+const PLAIN_PIXEL: [u8; 4] = [255, 255, 255, 255]
+const FLAT_PIXEL: [u8; 4] = [128, 128, 255, 255]
+const DULL_PIXEL: [u8; 4] = [255, 255, 0, 255]
+
+/// Some bytes of the file, counted from the end of the head.
+@derive(Copy, Eq) pub struct Span { pub at: u64 = 0, pub size: u64 = 0 }
+
+/// The turns of the limbs from one moment to another one.
+@derive(Copy) pub struct Piece { pub from_: f32 = 0.0, pub to: f32 = 0.0, pub span: Span = Span {} }
+
+/// What the rules can ask of a clip whose tracks are not there.
+pub struct Facts { pub mover: Option<u32> = Option.None, pub way: Track = Track { limb: 0, path: .Place }, pub falls: Vec<f32> = [], pub pace: geo.Vec3 = geo.Vec3.ZERO, pub pieces: Vec<Piece> = [] }
+
+/// `model` has empty meshes with their room, pictures without copies, and clips without tracks. `sheets` says where the copies of each picture are, the smallest first,
+/// and `tones` has the one pixel of the smallest copy, or nothing for a shared picture. `start` is the size of the head.
+pub struct Outline { pub start: u64 = 0, pub model: Model = Model {}, pub bodies: Span = Span {}, pub sheets: Vec<Span> = [], pub tones: Vec<Vec<u8>> = [] }
+
+pub fn Facts.travel(facts: Facts, time: f32) -> geo.Vec3 {
+    if facts.way.times.is_empty() { return geo.Vec3.ZERO }
+    let (key, part) = facts.way.key(time)
+    if part > 0.0 { facts.way.vec3(key).lerp(facts.way.vec3(key + 1), part) } else { facts.way.vec3(key) }
+}
+
+/// The pixel that changes nothing, by what the picture is for.
+pub fn Outline.pixel_for(outline: Outline, sheet: u32) -> [u8; 4] {
+    for one in outline.model.surfaces {
+        if one.normal == .Some(sheet) { return FLAT_PIXEL }
+        if one.orm == .Some(sheet) { return DULL_PIXEL }
+    }
+    PLAIN_PIXEL
+}
+
+/// Which piece has the moment.
+pub fn Facts.piece_at(facts: Facts, time: f32) -> u64 { for i in 0..facts.pieces.len() { if time <= facts.pieces[i].to { return i } }; facts.pieces.len() - 1 }
+
+/// Whether the limbs of this clip are not there yet, or not any more.
+pub fn Clip.comes(clip: Clip) -> bool { clip.facts is .Some(_) && clip.tracks.is_empty() }
+
+/// Which bytes of a picture have its copies from `less` on: 0 is all of it, 1 leaves the largest out.
+pub fn Sheet.span_of(sheet: Sheet, whole: Span, less: u32) -> Span {
+    let sum = whole.size
+    let (wide, high) = (sheet.width.to_u64(), sheet.height.to_u64())
+    for _ in 0..std.num.min(less, sheet.most_less()) { sum -= copy_size(sheet.packed, wide, high); wide = std.num.max(wide / 2, 1); high = std.num.max(high / 2, 1) }
+    Span { at: whole.at, size: sum }
+}
+
+/// So many of the largest copies can be left out: 16 pixels stay, and sides that the card can have.
+pub fn Sheet.most_less(sheet: Sheet) -> u32 {
+    let less: u32 = 0
+    let (wide, high) = (sheet.width, sheet.height)
+    while std.num.min(wide, high) >= 32 && (!sheet.packed || (wide / 2) % 4 == 0 && (high / 2) % 4 == 0) { wide = wide / 2; high = high / 2; less += 1 }
+    less
+}
+
+fn copy_size(packed: bool, wide: u64, high: u64) -> u64 { if packed { (wide + 3) / 4 * ((high + 3) / 4) * 16 } else { wide * high * 4 } }
+
+/// Takes the copies out of the bytes of `span_of`, and makes the picture so much smaller.
+pub fn Sheet.pour(mut sheet: Sheet, bytes: [u8], less: u32) fails { Broken } {
+    let less = std.num.min(less, sheet.most_less())
+    sheet.width = std.num.max(sheet.width >> less, 1)
+    sheet.height = std.num.max(sheet.height >> less, 1)
+    let (wide, high) = (sheet.width.to_u64(), sheet.height.to_u64())
+    let end = bytes.len()
+    sheet.copies = []
+    for _ in 0..stage.copies(sheet.width, sheet.height, true) {
+        let size = copy_size(sheet.packed, wide, high)
+        if size > end { fail Broken { what: "a picture has too few copies" } }
+        sheet.copies.push(bytes[end - size..end].to_vec())
+        end -= size
+        wide = std.num.max(wide / 2, 1)
+        high = std.num.max(high / 2, 1)
+    }
+    if end != 0 { fail Broken { what: "a picture has too many copies" } }
+}
+
+/// Leaves the largest copies of a whole picture out.
+pub fn Sheet.shrink(mut sheet: Sheet, less: u32) {
+    let less = std.num.min(less, sheet.most_less())
+    if less == 0 || sheet.copies.len() <= less.to_u64() { return }
+    sheet.width = sheet.width >> less
+    sheet.height = sheet.height >> less
+    sheet.copies = sheet.copies[less.to_u64()..].to_vec()
+}
+
+/// The file in this form. None for a model with shapes of a face, which comes whole.
+pub fn Model.cut(model: Model) -> Option<Vec<u8>> {
+    if model.has_shapes() { return .None }
+    let data = std.bytes.Bytes.new()
+    let head = Pen {}
+    head.whole(model.sheets.len().to_u32())
+    for sheet in model.sheets {
+        head.text(sheet.name)
+        head.whole(sheet.width)
+        head.whole(sheet.height)
+        head.yes(sheet.packed)
+        head.text(sheet.shared)
+        head.block(sheet.tone())
+        if sheet.shared != "" { continue }
+        head.long(data.len())
+        for i in 1..=sheet.copies.len() { data.push_bytes(sheet.copies[sheet.copies.len() - i]) }
+    }
+    model.write_surfaces(mut head)
+    head.whole(model.bodies.len().to_u32())
+    let bodies = Pen {}
+    for body in model.bodies {
+        head.text(body.name)
+        head.whole(body.surface)
+        head.vec3(body.mesh.low)
+        head.vec3(body.mesh.high)
+        write_mesh(body.mesh, mut bodies)
+    }
+    let packed = bodies.bytes.into_vec()
+    head.long(data.len())
+    head.long(packed.len())
+    data.push_bytes(packed)
+    model.write_limbs(mut head)
+    model.write_gear(mut head)
+    head.whole(model.clips.len().to_u32())
+    for i in 0..model.clips.len() { model.cut_clip(i, mut head, mut data) }
+    let made = Pen {}
+    made.bytes.push_str(OUTLINE_SIGN)
+    made.whole(OUTLINE_VERSION)
+    made.block(head.bytes.into_vec())
+    made.bytes.push_bytes(data.into_vec())
+    .Some(made.bytes.into_vec())
+}
+
+fn has_name(names: [str], name: str) -> bool { for one in names { if one == name { return true } }; false }
+
+/// Takes clips out, those with these names or all of them: a model with the same limbs and nothing to see, whose clips fit the first one.
+pub fn Model.take_clips(mut model: Model, only: [str]) -> Model {
+    let set = Model {}
+    for limb in model.limbs { set.limbs.push(Limb { bodies: [], skeleton: .None, ..limb.clone() }) }
+    let left: Vec<Clip> = []
+    for clip in std.mem.take(mut model.clips) { if only.is_empty() || has_name(only, clip.name) { set.clips.push(clip.clone()) } else { left.push(clip.clone()) } }
+    model.clips = move left
+    set
+}
+
+fn Sheet.tone(sheet: Sheet) -> Vec<u8> {
+    if sheet.copies.is_empty() { return [] }
+    let last = sheet.copies[sheet.copies.len() - 1]
+    if sheet.packed { stage.unpacked(last, 1, 1)[0..4].to_vec() } else { last[0..4].to_vec() }
+}
+
+fn Model.cut_clip(model: Model, at: u64, mut head: Pen, mut data: std.bytes.Bytes) {
+    let clip = model.clips[at]
+    let mover = model.mover(at)
+    head.text(clip.name)
+    head.number(clip.length)
+    push_link(mut head, mover)
+    let way = if mover is .Some(limb) { model.way_of(at, limb) } else { Track { limb: 0, path: .Place } }
+    head.numbers(way.times)
+    head.numbers(way.values)
+    head.numbers(model.footfalls(at))
+    head.vec3(model.foot_way(at))
+    let count = if clip.length <= LONG_CLIP { 1u32 } else { std.f32.ceil(clip.length / PIECE_SECONDS).to_u32() }
+    head.whole(count)
+    for i in 0..count {
+        let from_ = if i == 0 { 0.0 } else { i.to_f32() * PIECE_SECONDS }
+        let to = if i + 1 == count { clip.length } else { (i + 1).to_f32() * PIECE_SECONDS }
+        let pen = Pen {}
+        clip.part_between(from_, to, count == 1).write_tracks(mut pen)
+        let bytes = pen.bytes.into_vec()
+        head.number(from_)
+        head.number(to)
+        head.long(data.len())
+        head.long(bytes.len())
+        data.push_bytes(bytes)
+    }
+}
+
+/// The keys from the last one before `from_` to the first one after `to`, so that each moment between them is as in the whole clip.
+fn Clip.part_between(clip: Clip, from_: f32, to: f32, whole: bool) -> Clip {
+    if whole { return clip.clone() }
+    let part = Clip { name: clip.name.clone(), length: clip.length }
+    for track in clip.tracks {
+        let last = track.times.len() - 1
+        let (first, _) = track.key(from_)
+        let (end, _) = track.key(to)
+        let end = std.num.min(end + 1, last)
+        let width = track.path.width()
+        part.tracks.push(Track { limb: track.limb, path: track.path, steps: track.steps, times: track.times[first..end + 1].to_vec(), values: track.values[first * width..(end + 1) * width].to_vec() })
+    }
+    part
+}
+
+/// Puts the keys of pieces that follow each other together again.
+pub fn join_tracks(pieces: Vec<Vec<Track>>) -> Vec<Track> {
+    if pieces.is_empty() { return [] }
+    let made = pieces[0].clone()
+    for i in 1..pieces.len() {
+        for k in 0..std.num.min(made.len(), pieces[i].len()) {
+            let more = pieces[i][k]
+            if more.limb != made[k].limb || more.path != made[k].path { continue }
+            let end = made[k].times[made[k].times.len() - 1]
+            let first: u64 = 0
+            while first < more.times.len() && more.times[first] <= end { first += 1 }
+            made[k].times.append_copy(more.times[first..].to_vec())
+            made[k].values.append_copy(more.values[first * more.path.width()..].to_vec())
+        }
+    }
+    made
+}
+
+/// The way of the figure in few places: those between two others that a straight line gives as well are left out.
+fn Model.way_of(model: Model, clip: u64, limb: u32) -> Track {
+    let length = model.clips[clip].length
+    let count = std.num.max(std.f32.ceil(length * WAY_RATE).to_u64(), 16)
+    let places: Vec<geo.Vec3> = []
+    let start = model.posed(clip, 0.0)[limb.to_u64()].origin
+    for k in 0..=count { places.push(model.posed(clip, length * k.to_f32() / count.to_f32())[limb.to_u64()].origin.sub(start).with_y(0.0)) }
+    let way = Track { limb, path: .Place }
+    let last: u64 = 0
+    way.add_place(0.0, places[0])
+    while last < count {
+        let next = last + 1
+        while next < count && straight(places[last..next + 2]) { next += 1 }
+        way.add_place(length * next.to_f32() / count.to_f32(), places[next])
+        last = next
+    }
+    way
+}
+
+fn Track.add_place(mut track: Track, time: f32, at: geo.Vec3) { track.times.push(time); for number in [at.x, at.y, at.z] { track.values.push(number) } }
+
+fn straight(places: [geo.Vec3]) -> bool {
+    let end = places.len() - 1
+    if end > 64 { return false }
+    for i in 1..end { if places[i].sub(places[0].lerp(places[end], i.to_f32() / end.to_f32())).length() > WAY_ERROR { return false } }
+    true
+}
+
+/// How many bytes at the begin of a file have its head: none when it is another kind of file.
+pub fn head_size(first: [u8]) -> Option<u64> {
+    let scan = Scan { bytes: first.to_vec() }
+    let size = try { scan.sign(OUTLINE_SIGN, OUTLINE_VERSION)?; scan.whole()? } catch { Broken { .. } => return .None }
+    .Some(scan.at + size.to_u64())
+}
+
+/// So many bytes are enough for `head_size`.
+pub const HEAD_START: u64 = 16
+
+/// Reads the head of a file that has `size` bytes behind it. Each number is checked, so a broken file fails here and nowhere else.
+pub fn Outline.read(move bytes: Vec<u8>, size: u64) -> Outline fails { Broken } {
+    let made = Outline { start: bytes.len() }
+    let scan = Scan { bytes }
+    scan.sign(OUTLINE_SIGN, OUTLINE_VERSION)?
+    if scan.count(1)? != scan.bytes.len() - scan.at { fail Broken { what: "its head has a wrong size" } }
+    for _ in 0..scan.count(20)? {
+        let sheet = Sheet { name: scan.text()?, width: scan.whole()?, height: scan.whole()?, packed: scan.yes()?, copies: [], shared: scan.text()? }
+        sheet.check()?
+        let tone = scan.block()?
+        if tone.len() != 0 && tone.len() != 4 { fail Broken { what: "a picture has no colour" } }
+        made.tones.push(move tone)
+        if sheet.shared != "" && !named_well(sheet.shared) { fail Broken { what: "the name of a shared picture is wrong" } }
+        made.sheets.push(if sheet.shared != "" { Span {} } else { Span { at: scan.long()?, size: sheet.room() }.within(size)? })
+        made.model.sheets.push(move sheet)
+    }
+    for _ in 0..scan.count(80)? { made.model.surfaces.push(scan.surface(made.model.sheets.len())?) }
+    for _ in 0..scan.count(32)? {
+        let name = scan.text()?
+        let surface = scan.link_to(made.model.surfaces.len())?
+        made.model.bodies.push(Body { name, surface, mesh: stage.Mesh { low: scan.vec3()?, high: scan.vec3()? } })
+    }
+    made.bodies = Span { at: scan.long()?, size: scan.long()? }.within(size)?
+    scan.limbs(mut made.model)?
+    for _ in 0..scan.count(16)? { made.model.gear.push(scan.gear(made.model.limbs.len())?) }
+    for _ in 0..scan.count(48)? { made.model.clips.push(scan.clip_head(made.model.limbs.len(), size)?) }
+    made
+}
+
+fn Span.within(span: Span, size: u64) -> Span fails { Broken } {
+    if span.at > size || span.size > size - span.at { fail Broken { what: "it names bytes that are not there" } }
+    span
+}
+
+fn Scan.clip_head(mut scan: Scan, limbs: u64, size: u64) -> Clip fails { Broken } {
+    let clip = Clip { name: scan.text()?, length: scan.number()? }
+    let facts = Facts { mover: scan.link(limbs)?, way: Track { limb: 0, path: .Place, times: scan.numbers()?, values: scan.numbers()? }, falls: scan.numbers()?, pace: scan.vec3()? }
+    if facts.mover is .Some(_) && !facts.way.fits() { fail Broken { what: "a clip has a way that does not fit" } }
+    for _ in 0..scan.count(24)? { facts.pieces.push(Piece { from_: scan.number()?, to: scan.number()?, span: Span { at: scan.long()?, size: scan.long()? }.within(size)? }) }
+    if facts.pieces.is_empty() { fail Broken { what: "a clip has no pieces" } }
+    clip.facts = .Some(move facts)
+    clip
+}
+
+/// The meshes from the bytes of `Outline.bodies`, in their order.
+pub fn read_meshes(move bytes: Vec<u8>, count: u64) -> Vec<stage.Mesh> fails { Broken } {
+    let scan = Scan { bytes }
+    let made: Vec<stage.Mesh> = []
+    for _ in 0..count { let mesh = stage.Mesh {}; scan.mesh(mut mesh)?; made.push(move mesh) }
+    made
+}
+
+/// The tracks of one piece of a clip. `limbs` is how many the model has.
+pub fn read_tracks(move bytes: Vec<u8>, limbs: u64) -> Vec<Track> fails { Broken } { let scan = Scan { bytes }; scan.tracks(limbs)? }
