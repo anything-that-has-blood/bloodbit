@@ -16,7 +16,8 @@ camera: loses walker.at for 1.05 s, out of the picture or behind something; 100 
 ```
 
 - Begin where the player plays: close a start menu first (`press Enter feel`), and stand on flat ground with room on all sides.
-- It finds the player by itself: the place in the fields of the game that goes on as long as a way is down. In 2D the numbers have the unit of the game.
+- It finds the player by itself: the place in the fields of the game that goes on as long as a way is down, with the camera, and that swings less than what it carries. In 2D the numbers have the unit of the game.
+  The first line names it (`move walker.at`). When that is another thing, name the player: `feel hero`.
 - A game with very many values, such as a map or a picture in its fields, is measured too: then only the nodes that a field names are followed (`figure`), and no plain places. `impl std.Show` for the type with
   the largest list makes the values few, and all is followed again. [`checks/census`](../checks/census/census.blood) has 17 million.
 - "A press before the ground" is a jump that the player asks for a little too early. "After an edge" is one that comes a little too late.

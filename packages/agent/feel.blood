@@ -44,8 +44,30 @@ fn first_step(still: Track, pressed: Track) -> Option<u64> {
     .None
 }
 
-/// The thing that the player moves: it goes on as long as the key is down, and it begins first. A place of the physics (`walker.at`) comes before a node that hangs on it.
-fn mover_of(still: Trace, pressed: Trace) -> Option<str> {
+/// How far two places are from going side by side, up to a turn: 0 when the way between them stays the same.
+fn apart(a: [geo.Vec3], b: [geo.Vec3], held: u64) -> f64 {
+    let most = 0.0
+    for i in 1..std.num.min(held + 1, std.num.min(a.len, b.len)) { most = std.f64.max(most, a[i].sub(a[0]).distance_to(b[i].sub(b[0])).to_f64()) }
+    most
+}
+
+/// How much a place shakes on its way. A hand swings, and the body that carries it does not.
+fn shaking(places: [geo.Vec3], held: u64) -> f64 {
+    let sum = 0.0
+    for i in 2..std.num.min(held + 1, places.len) { sum += places[i].sub(places[i - 1]).distance_to(places[i - 1].sub(places[i - 2])).to_f64() }
+    sum
+}
+
+/// The camera stays so near to the side of the thing that it follows, and a hand to its body.
+const BESIDE: f64 = 1.5
+
+/// The thing that the player moves: it goes on as long as the key is down, the camera goes with it, and it begins first. A place of the physics (`walker.at`) comes before a node that hangs on it, and a body before what it carries.
+/// `hero` is the name that the caller gives to it.
+fn mover_of(still: Trace, pressed: Trace, hero: str = "") -> Option<str> {
+    if hero != "" {
+        let one = pressed.track(hero) ?? return .None
+        return if first_step(still.track(hero) ?? return .None, one) is .Some(_) { .Some(hero.clone()) } else { .None }
+    }
     let found: Vec<(str, u64, f64)> = []
     for one in pressed.tracks {
         let old = still.track(one.name) ?? continue
@@ -57,6 +79,14 @@ fn mover_of(still: Trace, pressed: Trace) -> Option<str> {
         if whole < 0.05 || mean_of(steps[held - 10..held]) < mean_of(steps[0..held]) * 0.3 && one.at[held].distance_to(one.at[held / 2]).to_f64() < whole * 0.05 { continue }
         found.push((one.name.clone(), first, whole))
     }
+    let eye: Vec<geo.Vec3> = []
+    if pressed.eyes.len() > 0 { let base = pressed.eyes[0].place.origin.even(); for one in pressed.eyes { eye.push(one.place.origin.sub(base)) } }
+    let with_eye: Vec<(str, u64, f64)> = []
+    for one in found {
+        let track = pressed.track(one.0) ?? continue
+        if !track.flat && one.2 > BESIDE && apart(track.at, eye, HELD) < BESIDE { with_eye.push(one.clone()) }
+    }
+    if with_eye.len() > 0 { found = move with_eye }
     let best: Option<(str, u64, f64)> = .None
     for one in found {
         let Some(old) = best else { best = .Some(one.clone()); continue }
@@ -64,7 +94,17 @@ fn mover_of(still: Trace, pressed: Trace) -> Option<str> {
         let better = if one.1 + 1 < old.1 { true } else if one.1 > old.1 + 1 { false } else if near { one.0.ends_with(".at") && !old.0.ends_with(".at") } else { one.2 > old.2 }
         if better { best = .Some(one.clone()) }
     }
-    if best is .Some(one) { .Some(one.0.clone()) } else { .None }
+    let Some(first) = best else { return .None }
+    let leader = pressed.track(first.0) ?? return .None
+    if first.0.ends_with(".at") { return .Some(first.0.clone()) }
+    let (calmest, least) = (first.0.clone(), shaking(leader.at, HELD))
+    for one in found {
+        let track = pressed.track(one.0) ?? continue
+        if track.flat != leader.flat || apart(track.at, leader.at, HELD) > if track.flat { first.2 * 0.25 } else { BESIDE } { continue }
+        let shakes = shaking(track.at, HELD)
+        if shakes < least * 0.7 { calmest = one.0.clone(); least = shakes }
+    }
+    .Some(calmest)
 }
 
 /// Whether the numbers of a track are the speed of another one.
@@ -127,7 +167,8 @@ struct Mover { name: str, flat: bool, node: bool, key: str, pace: Pace }
 
 fn way_hands(key: str, turns: u64) -> Vec<(u64, str)> fails { Trouble } { let number = key_number(key)?; [(0, "press $number"), (turns, "release $number")] }
 
-fn Run.feel<G: bloodbit.Game + std.Storable>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+/// `hero` is the path of the node or the place that the player moves. Without one the numbers find it.
+fn Run.feel<G: bloodbit.Game + std.Storable>(mut me: Run<G>, hero: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
     let began = std.sys.Clock.now()
     let home = me.stand()
     if me.turn() < LOADED { me.turns(LOADED - me.turn(), lines, watch)? }
@@ -143,7 +184,12 @@ fn Run.feel<G: bloodbit.Game + std.Storable>(mut me: Run<G>, lines: host.Lines, 
     let still = me.trace(stand, [], HELD + AFTER, ANSWERS, lines, watch)?
     let one_try = std.sys.Clock.now() - before
     let without_pictures = one_try - std.num.min(still.painting, one_try)
-    let mover: Option<Mover> = me.feel_ways(stand, still, lines, watch)?
+    if hero != "" && still.track(hero) is .None {
+        let known: Vec<str> = [one.name.clone() for one in still.tracks]
+        me.go_back(home, lines, watch)?
+        fail Trouble { message: "`feel` follows a node or a place in the fields of the game, and there is no `$hero`; there are: ${std.text.join(known, " ")}" }
+    }
+    let mover: Option<Mover> = me.feel_ways(stand, still, hero, lines, watch)?
     let names: Vec<str> = []
     for (name, means) in me.play.app.input.means.entries() { if means.keys.len() + means.mouse.len() + means.pad.len() > 0 { names.push(name.clone()) } }
     if mover is .None && names.len() == 0 { me.go_back(home, lines, watch)?; me.say("nothing here answers to the hands: the game has no `app.action`, and `input.way` moves nothing"); return }
@@ -164,14 +210,14 @@ fn has_a_key(app: bloodbit.App, key: str) -> bool {
     false
 }
 
-fn Run.feel_ways<G: bloodbit.Game + std.Storable>(mut me: Run<G>, stand: Stand, still: Trace, lines: host.Lines, watch: Watch) -> Option<Mover> needs { Machine } fails { gpu.Error, Trouble } {
+fn Run.feel_ways<G: bloodbit.Game + std.Storable>(mut me: Run<G>, stand: Stand, still: Trace, hero: str, lines: host.Lines, watch: Watch) -> Option<Mover> needs { Machine } fails { gpu.Error, Trouble } {
     let best: Option<Mover> = .None
     let shown: Option<u64> = .None
     let moving: Vec<str> = []
     for (key, _) in WAYS {
         if has_a_key(me.play.app, key) { continue }
         let pressed = me.trace(stand, way_hands(key, HELD)?, HELD + AFTER, ANSWERS, lines, watch)?
-        let name = mover_of(still, pressed) ?? continue
+        let name = mover_of(still, pressed, hero) ?? continue
         moving.push(key.clone())
         let track = pressed.track(name) ?? continue
         let pace = pace_of(along(track, key), track.flat, HELD)

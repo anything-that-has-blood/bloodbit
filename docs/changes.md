@@ -24,6 +24,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **A new game starts with one command**: `sh run.sh` or `make` gets the engine, Blood and the libraries when they are missing, and `make check` runs the tests and the linter. An older game can take `setup.sh`, `run.sh` and `Makefile` from `template`.
 - **`tools/bit` says why a hidden game gives no answer**: the signal that ended it with the free memory, or what it waits for and who else uses the card. `tools/bit GAME soft look` draws with the processor when the card or its driver does not answer ([games.md](games.md#the-loop)).
 - **`tools/bit add` is fast after a change of the engine**: it keeps the program that paints the small picture, builds it again only when the form of the files changed, and says what it builds.
+- `tools/bit GAME feel` follows the hero and not the weapon in the hand, and `feel hero` names the thing to follow ([judge.md](judge.md#feel-controls-jumps-camera)).
+- **The sandbox on a phone**: in a narrow window its panels are folded behind one button, so that the case is seen ([sandbox.md](sandbox.md#in-the-window)).
 - **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
 - **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
   A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
