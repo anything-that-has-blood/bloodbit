@@ -77,6 +77,18 @@ if net.on_road(at.sub(town)) { 0 } else { 1 }                                   
 ```
 
 In a turn, somebody whose `trails.link(0, who)` is a crossing waits as long as `may_walk` is false, and then `trails.step` goes over it.
+`traffic.may_walk(net, crossing)` asks for more: also that no car is so near that it cannot stop with ease.
+
+### What stands on the road
+
+The game says before each step who or what is there beside the cars. Cars wait for people and go round a wreck on the other lane when that is free. After some seconds those who come the other way let them through, and who cannot come past turns back:
+
+```blood
+me.traffic.things = [roads.Thing { at: walker, speed }]                                            // `asks: true` for somebody who still waits at the kerb
+me.traffic.things.push(roads.Thing { at: wreck, ahead, long: 4.4, wide: 1.8, stays: true, tag })
+```
+
+`traffic.take(net, number)` takes a car off the road when the game moves it in another way, for example as a body, and `traffic.join(net, car, at, ahead)` puts it back on the lane where it stands. `hold(number, seconds)` lets one wait, `turn_back(net, number)` turns it round.
 
 ## Trains
 
@@ -100,7 +112,8 @@ tools/bit flyover "orders run 6000 every 2000"   # cars, trips and the longest w
 
 ## Limits
 
-- Cars do not see people. Where a small road meets a wide one, the first car that waits can stand on the crossing.
+- Somebody who runs onto the road right before a car is not seen in time. Cars go round a thing only where the road has one lane in each direction; on a wide road they change the lane if the next one is free, or turn back.
+- In a town that is almost full, a wreck on a road can stop the cars of some streets until it is away.
 - No roundabouts, slip roads, bus lanes or crossings of road and rail at one height. Two roads that meet at less than about 30 degrees are refused.
 - Cars drive on the right.
 - A net lies in the x-z plane with heights. A way cannot stand upright or cross itself.

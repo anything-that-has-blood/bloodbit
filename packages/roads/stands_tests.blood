@@ -1,0 +1,109 @@
+namespace roads
+
+test "the angle between two directions is the true one" {
+    for i in 0..=62u32 { let turn = i.to_f32() * 0.05; assert std.f32.abs(bend(geo.vec3(2.0, 0.0, 0.0), geo.vec3(geo.cos(turn), 0.0, geo.sin(turn))) - turn) < 0.0005 }
+    assert bend(geo.Vec3.RIGHT, geo.Vec3.RIGHT.neg()) > 3.1415
+}
+
+/// One street with a car on it that drives to the right, on the side with the larger z.
+fn street() -> (Net, Traffic, u32) {
+    let net = net_of()
+    let _ = net.lay(0, [on(-200.0, 0.0), on(200.0, 0.0)], plain)
+    let traffic = Traffic {}
+    let number = traffic.send(net, net.goal(on(-150.0, 0.0)) ?? Goal {}, net.goal(on(170.0, 0.0)) ?? Goal {}) ?? 0
+    (net, traffic, number)
+}
+
+fn front(net: Net, traffic: Traffic, number: u32) -> f32 { if traffic.find(number) is .Some(i) { traffic.place(net, traffic.cars[i]).0.x } else { 999.0 } }
+
+test "a car stops before somebody on the road, and goes on when they are gone" {
+    let (net, traffic, number) = street()
+    for _ in 0..200u32 { traffic.things = [Thing { at: on(0.0, 1.6) }]; traffic.step(net, 0.1) }
+    assert front(net, traffic, number) < -1.5 && front(net, traffic, number) > -5.0
+    assert traffic.why(net, number).contains("on the road")
+    traffic.things = [Thing { at: on(0.0, 6.0) }]
+    for _ in 0..60u32 { traffic.step(net, 0.1) }
+    assert front(net, traffic, number) > 20.0
+}
+
+test "a car goes round a wreck when the other lane is free, and waits for who comes there" {
+    let (net, traffic, number) = street()
+    let wreck = Thing { at: on(0.0, 1.8), ahead: geo.Vec3.RIGHT, long: 4.2, wide: 1.8, stays: true }
+    let other = traffic.send(net, net.goal(on(190.0, 0.0)) ?? Goal {}, net.goal(on(-170.0, 0.0)) ?? Goal {}) ?? 0
+    let (most, least) = (0.0f32, 99.0f32)
+    for _ in 0..500u32 {
+        traffic.things = [wreck]
+        traffic.step(net, 0.1)
+        if traffic.find(number) is .Some(i) {
+            let (at, ahead) = traffic.place(net, traffic.cars[i])
+            most = std.f32.max(most, std.f32.abs(ahead.z))
+            for k in 0..=4u32 { let part = at.sub(ahead.scale(k.to_f32() * 1.1)); least = std.f32.min(least, geo.vec3(std.f32.max(std.f32.abs(part.x) - 2.1, 0.0), 0.0, std.f32.max(std.f32.abs(part.z - 1.8) - 0.9, 0.0)).length()) }
+        }
+        if traffic.find(other) is .Some(k) { if traffic.find(number) is .Some(i) { assert traffic.place(net, traffic.cars[i]).0.distance_to(traffic.place(net, traffic.cars[k]).0) > 2.0 } }
+    }
+    assert most > 0.2 && least > 0.9
+    assert most > 0.2 && least > 1.4
+}
+
+test "who cannot come past turns round" {
+    let (net, traffic, number) = street()
+    let across = Thing { at: on(0.0, 0.0), ahead: geo.Vec3.BACK, long: 7.4, wide: 2.0, stays: true }
+    let turned = false
+    for _ in 0..600u32 { traffic.things = [across]; traffic.step(net, 0.1); if traffic.find(number) is .Some(i) { if traffic.cars[i].veer > 0.0 { turned = true } } }
+    assert turned && (front(net, traffic, number) < -3.0 || front(net, traffic, number) == 999.0)
+}
+
+test "a car that a game took comes back on its lane with its number, and not on top of another" {
+    let (net, traffic, number) = street()
+    for _ in 0..60u32 { traffic.step(net, 0.1) }
+    let at = front(net, traffic, number)
+    let car = traffic.take(net, number) ?? { assert false; Car {} }
+    assert traffic.cars.is_empty() && car.number == number
+    assert !traffic.join(net, car, on(at, 1.9), geo.Vec3.BACK) && !traffic.join(net, car, on(at, 9.0), geo.Vec3.RIGHT)
+    assert traffic.join(net, car, on(at, 1.9), geo.Vec3.RIGHT)
+    assert std.f32.abs(front(net, traffic, number) - at) < 0.1 && traffic.cars[0].speed == car.speed
+    assert !traffic.join(net, Car { number: 99, ..car }, on(at + 3.0, 1.9), geo.Vec3.RIGHT)
+    assert traffic.join(net, Car { number: 98, ..car }, on(at + 30.0, -1.9), geo.Vec3.RIGHT.neg())
+}
+
+test "where a small road meets a wide one nobody waits on the crossing" {
+    let net = net_of()
+    let _ = net.lay(0, [on(-100.0, 0.0), on(100.0, 0.0)], plain)
+    let _ = net.lay(1, [on(10.0, -90.0), on(10.0, 90.0)], plain)
+    let node = net.node_at(on(10.0, 0.0)) ?? 0
+    for one in net.crossings(node) {
+        let edge = if net.end_of(one.way * 2) == node { one.way * 2 } else { one.way * 2 + 1 }
+        let (at, ahead) = net.lane_at(edge, 0, net.ends(edge))
+        assert one.from_.sub(at).dot(ahead) > 0.9
+    }
+}
+
+test "110 cars, people who cross and a wreck: nobody is run over and nobody waits for ever" {
+    let (net, _) = town()
+    let traffic = Traffic {}
+    let chance = geo.Chance.new(8)
+    let crossings: Vec<Crossing> = []
+    for node in 0..net.nodes.len() { crossings.append_move(net.crossings(node.to_u32())) }
+    let (walks, crossed) = (Vec.filled(crossings.len(), 0.0f32), 0u32)
+    let wreck = { let (at, ahead) = net.lane_at((net.goal(on(-50.0, 0.0)) ?? Goal {}).way * 2, 0, 30.0); Thing { at, ahead, long: 4.4, wide: 1.8, stays: true } }
+    let (longest, touches, hurt, arrived) = (0.0f32, 0u32, 0u32, 0u64)
+    for number in 0..6000u32 {
+        while traffic.cars.len() < 110 { if traffic.send(net, some_goal(net, mut chance), some_goal(net, mut chance)) is .None { break } }
+        for k in 0..crossings.len() {
+            let one = crossings[k]
+            if walks[k] > 0.0 || traffic.may_walk(net, one) { walks[k] += 0.28 / one.from_.distance_to(one.to) }
+            if walks[k] >= 1.0 { walks[k] = 0.0; crossed += 1; crossings[k] = Crossing { from_: one.to, to: one.from_, ..one } }
+        }
+        let people = [Thing { at: crossings[k].from_.lerp(crossings[k].to, walks[k]), asks: walks[k] <= 0.0, speed: crossings[k].to.sub(crossings[k].from_).normalized().scale(1.4), tag: k.to_u32() } for k in 0..crossings.len()]
+        traffic.things = people.clone()
+        traffic.things.push(wreck)
+        traffic.step(net, 0.2)
+        arrived += traffic.take_arrived().len()
+        for car in traffic.cars { longest = std.f32.max(longest, car.waits) }
+        if number % 20 == 0 {
+            if crash(net, traffic) != "" { touches += 1 }
+            for (at, ahead) in traffic.places(net) { for one in people { if one.at.distance_to(at.sub(ahead.scale(1.0))) < 1.0 { hurt += 1 } } }
+        }
+    }
+    assert hurt == 0 && touches == 0 && longest < 120.0 && crossed > 4000 && arrived > 800
+}
