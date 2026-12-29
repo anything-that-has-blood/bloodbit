@@ -26,6 +26,9 @@ for wanted in "Coins|AXButton|Paused, Go on|true" "Coins|AXButton|Settings|true"
         [ "$heard" != "$wanted" ] || break
         sleep 0.05
     done
-    [ "$heard" = "$wanted" ] || { echo "A screen reader hears \"$heard\" in place of \"$wanted\"." >&2; cat "$folder/error" "$folder/game" >&2; exit 1; }
+    [ "$heard" = "$wanted" ] || { echo "A screen reader hears \"$heard\" in place of \"$wanted\"." >&2; cat "$folder/error" "$folder/game" >&2
+        osascript -e "tell application \"System Events\" to get entire contents of window 1 of (first process whose unix id is $game)" >&2 || true
+        exit 1
+    }
     echo "$heard"
 done
