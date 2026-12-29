@@ -90,6 +90,8 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
 - What must always hold is said once in `fn promises` of the game ("the ball stays between the walls"). `tools/bit` stops in the turn that breaks it and names the values
   ([docs/api.md](api.md#tests-of-the-rules)). A finished game contains nothing of it.
 - **A call takes longer than 120 s**, such as `check` on a computer without a graphics card: `tools/bit GAME within 900 check` waits 900 s, and all limits inside the game grow with it. When the time is over, the answer says where it was: "It was at step 2, `check`, part `jumps` in turn 60". `tools/bit GAME check jumps` tries one part alone. A page has the same as `tools/bit browser FOLDER --within 900`.
+- **A call gets no answer**: the text says why. `SIGTERM ended the game` or `SIGKILL` is another program or a full memory, and no line of the game; `The driver of the card does not answer` names who else is on the card.
+  `tools/bit GAME soft look` goes on without the card: the driver lavapipe draws with the processor (Linux: the package `mesa-vulkan-drivers`). `soft` is the first word of each such call, and a call without it uses the card again.
 - `tools/bit GAME bots 1000` plays a thousand sessions by chance on all threads, and tells crashes, turns that never end, broken promises and, when `promises` names a goal, whether and how
   fast the game was won. Each finding is a tape for `load`. Run it after a change of the rules.
 - **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
