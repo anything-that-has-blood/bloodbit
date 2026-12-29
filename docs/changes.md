@@ -109,6 +109,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
   A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
 - **Settings from a server on phones**: `tally` and `app.send_letter` get a text there too. `app.collects([.ProductInteraction])` says what a game tells its server: `pack` gives an Android app the right to use the network, and writes the paper for Apple. `tally` says it by itself.
+- **Models in fine detail from a sentence**: the new line `sculpt` in `tools/models/models.sh` makes a dragon with single scales or an inn with single roof tiles, in about half an hour on a card with 8 GB, and games that are sold can use them ([sculpt.md](sculpt.md)).
+  `straight` turns a creature to the front, and `rig` names the bones of four legs with toes, wings and a long tail. Skin that followed a bone far away follows its neighbours now.
+- `scene.prowl` takes a foot whose toes have bones as one foot.
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **An empty check box** has a line round it, so that a player sees it on a dark menu too.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.

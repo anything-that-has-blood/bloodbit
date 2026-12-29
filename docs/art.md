@@ -31,6 +31,7 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | Backgrounds, tiles, icons, letters | [Sprites from words](sprites.md) | [Found art](assets.md#where-assets-come-from) |
 | A crate, a door, a machine, a house | [Code with `build`](building.md#worn-edges), see [code before Blender](#code-before-blender) | [Blender from a picture](blender.md), [found art](assets.md) |
 | A creature, a person, a rock, food, a statue | [A mesh from a picture](meshes.md) | [Found art](assets.md) with clips |
+| The same, seen from near: a dragon with each scale, a house with each roof tile | [A model in fine detail](sculpt.md) | [Found art](assets.md) |
 | Walls, ground, a sky with true light | [Found art](assets.md): scanned materials are hard to beat | |
 | Movements for a figure | [A sentence](rigging.md#a-movement-from-a-sentence) for a person or an animal, made on your card, or [clips from another figure](assets.md#clips-for-another-skeleton) | [Poses in words](poses.md) for gestures and animals, [motion capture](rigging.md#movement) |
 | Bones, and hands with fingers | [Bones for a mesh](rigging.md) | |

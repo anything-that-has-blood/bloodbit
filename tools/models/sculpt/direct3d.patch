@@ -1,0 +1,269 @@
+diff --git a/comfy/ldm/direct3d_v3/model.py b/comfy/ldm/direct3d_v3/model.py
+index 702e864a..ea03ff66 100644
+--- a/comfy/ldm/direct3d_v3/model.py
++++ b/comfy/ldm/direct3d_v3/model.py
+@@ -72,17 +72,28 @@ class SplitWindowAttention(nn.Module):
+         self.k_norm = operations.RMSNorm(head_dim, eps=1e-6, device=device, dtype=dtype)
+         self.out_proj = operations.Linear(dim, dim, device=device, dtype=dtype)
+ 
+-    def forward(self, x, freqs_cis, partitions, transformer_options={}):
+-        q, k, v = (proj(x).unflatten(-1, (self.num_heads, -1)) for proj in (self.to_q, self.to_k, self.to_v))
+-        # RoPE goes before the QK norm
+-        q, k = apply_rope(q, k, freqs_cis)
+-        q, k = self.q_norm(q), self.k_norm(k)
+-        out = torch.empty_like(v)
++    def forward(self, x, freqs_cis, partitions, transformer_options={}, prepare=None):
++        """Each window gets its own queries, keys and values, so that the card never holds those of all tokens. `prepare` is
++        what happens to the tokens before."""
++        out = torch.empty_like(x)
++        by_head = out.unflatten(-1, (self.num_heads, -1))
+         half = self.num_heads // 2
+-        for heads, partition in zip((slice(0, half), slice(half, None)), partitions):
+-            window_attention(q[:, :, heads], k[:, :, heads], v[:, :, heads], partition, out[:, :, heads],
+-                             transformer_options=transformer_options, preferred_attention=self.comfy_attention)
+-        return self.out_proj(out.flatten(2))
++        for heads, (order, lengths) in zip((slice(0, half), slice(half, None)), partitions):
++            start = 0
++            for length in lengths:
++                w = order[start:start + length]
++                start += length
++                h = x[:, w] if prepare is None else prepare(x[:, w])
++                q, k, v = (proj(h).unflatten(-1, (self.num_heads, -1))[:, :, heads] for proj in (self.to_q, self.to_k, self.to_v))
++                # RoPE goes before the QK norm
++                q, k = apply_rope(q, k, freqs_cis[:, w])
++                q, k, v = (AttentionTensorContainer(t.transpose(1, 2)) for t in (self.q_norm(q), self.k_norm(k), v))
++                by_head[:, w, heads] = optimized_attention(q, k, v, half, skip_reshape=True, skip_output_reshape=True, transformer_options=transformer_options,
++                                                           preferred_attention=self.comfy_attention).transpose(1, 2)
++        for start in range(0, x.shape[1], MLP_CHUNK):
++            part = slice(start, start + MLP_CHUNK)
++            out[:, part] = self.out_proj(out[:, part])
++        return out
+ 
+ 
+ class CrossAttention(nn.Module):
+@@ -98,10 +109,12 @@ class CrossAttention(nn.Module):
+         self.k_norm = operations.RMSNorm(head_dim, eps=1e-6, device=device, dtype=dtype)
+         self.out_proj = operations.Linear(dim, dim, device=device, dtype=dtype)
+ 
+-    def forward(self, x, context, transformer_options={}):
++    def seen(self, context):
++        return self.k_norm(self.to_k(context).unflatten(-1, (self.num_heads, -1))).flatten(2), self.to_v(context)
++
++    def forward(self, x, seen, transformer_options={}):
+         q = self.q_norm(self.to_q(x).unflatten(-1, (self.num_heads, -1))).flatten(2)
+-        k = self.k_norm(self.to_k(context).unflatten(-1, (self.num_heads, -1))).flatten(2)
+-        q, k, v = AttentionTensorContainer(q), AttentionTensorContainer(k), AttentionTensorContainer(self.to_v(context))
++        q, k, v = AttentionTensorContainer(q), AttentionTensorContainer(seen[0]), AttentionTensorContainer(seen[1])
+         out = optimized_attention(q, k, v, self.num_heads, transformer_options=transformer_options, preferred_attention=self.comfy_attention)
+         return self.out_proj(out)
+ 
+@@ -123,15 +136,21 @@ class Direct3DV3Block(nn.Module):
+     def forward(self, x, t_emb, context, freqs_cis, partitions, skip=None, transformer_options={}):
+         # x is updated in place: under the memory compiler no allocation may outlive the block
+         if skip is not None:
+-            x.copy_(self.skip_norm(self.skip_linear(torch.cat([skip, x], dim=-1))))
++            for start in range(0, x.shape[1], MLP_CHUNK):
++                part = slice(start, start + MLP_CHUNK)
++                x[:, part] = self.skip_norm(self.skip_linear(torch.cat([skip[:, part].to(x.device), x[:, part]], dim=-1)))
+         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaLN_modulation(t_emb).chunk(6, dim=-1)
+         scale_msa, shift_msa = fold_norm(self.norm1, x, scale_msa, shift_msa)
+         scale_mlp, shift_mlp = fold_norm(self.norm3, x, scale_mlp, shift_mlp)
+-        x.addcmul_(self.attn1(comfy.quant_ops.ck.adaln(x, scale_msa, shift_msa, self.norm1.eps), freqs_cis, partitions, transformer_options), gate_msa)
++        x.addcmul_(self.attn1(x, freqs_cis, partitions, transformer_options, prepare=lambda h: comfy.quant_ops.ck.adaln(h, scale_msa, shift_msa, self.norm1.eps)), gate_msa)
+         if context is None:
+             x.add_(self.attn2.out_proj(x.new_zeros(x.shape[-1])))
+         else:
+-            x.add_(self.attn2(self.norm2(x), context, transformer_options))
++            seen = self.attn2.seen(context)
++            for start in range(0, x.shape[1], MLP_CHUNK):
++                h = x[:, start:start + MLP_CHUNK]
++                h.add_(self.attn2(self.norm2(h), seen, transformer_options))
++            del seen
+         for start in range(0, x.shape[1], MLP_CHUNK):
+             h = x[:, start:start + MLP_CHUNK]
+             h.addcmul_(self.mlp(comfy.quant_ops.ck.adaln(h, scale_mlp, shift_mlp, self.norm3.eps)), gate_mlp)
+@@ -171,14 +190,15 @@ class PixelAttentionBlock(nn.Module):
+         compact = y.new_empty(y.shape)
+         for part in chunks:
+             shift, scale = self.modulation(y[:, part], *before)
+-            compact[:, part] = self.compact_proj(torch.addcmul(shift, self.norm1(x[:, part]), 1 + scale).flatten(2))
++            compact[:, part] = self.compact_proj(torch.addcmul(shift, self.norm1(x[:, part].to(y.device)), 1 + scale).flatten(2))
+         attended = self.attn1(compact, freqs_cis, partitions, transformer_options)
+         del compact
+         for part in chunks:
+             gate, shift, scale, mlp_gate = self.modulation(y[:, part], *after)
+-            h = x[:, part]
++            h = x[:, part].to(y.device)
+             h.addcmul_(self.compact_unproj(attended[:, part]).unflatten(-1, (self.patch_voxels, self.channels)), gate)
+             h.addcmul_(self.mlp(torch.addcmul(shift, self.norm2(h), 1 + scale)), mlp_gate)
++            x[:, part] = h
+         return x
+ 
+ 
+@@ -227,7 +247,7 @@ class Direct3DV3(nn.Module):
+         h = self.x_embedder(x)
+         # the blocks after the middle one take the outputs of the ones before it in reverse (with an even depth block 0's is unused)
+         mid = len(self.blocks) // 2
+-        skips = h.new_empty((len(self.blocks) - 1 - mid, *h.shape))  # outside the compiler graph, they span blocks
++        skips = self.waiting(h, len(self.blocks) - 1 - mid)  # outside the compiler graph, they span blocks
+         decoder = self.decoder
+         chunks = [slice(i, i + DECODER_CHUNK) for i in range(0, x.shape[1], DECODER_CHUNK)]
+         comfy.model_prefetch.malloc_graph_begin(x.device)
+@@ -238,7 +258,7 @@ class Direct3DV3(nn.Module):
+                 # the head's state spans its scopes: allocated outside the graph, in the skips' place
+                 with comfy.model_prefetch.pause_malloc_graph():
+                     del skips
+-                    voxels = h.new_empty((*x.shape[:2], x.shape[2] // decoder.input_proj.in_features, decoder.input_proj.out_features))
++                    voxels = self.waiting_voxels(h, (*x.shape[:2], x.shape[2] // decoder.input_proj.in_features, decoder.input_proj.out_features))
+                     out = torch.empty_like(x)
+             prefetch_queue = comfy.model_prefetch.make_prefetch_queue(modules, x.device, transformer_options)
+             for i, module in enumerate(modules, start=first):
+@@ -250,7 +270,7 @@ class Direct3DV3(nn.Module):
+                     module(voxels, h, freqs_cis, partitions, transformer_options)
+                 elif scope == "head_out":
+                     for part in chunks:
+-                        out[:, part] = module(voxels[:, part]).flatten(2)
++                        out[:, part] = module(voxels[:, part].to(x.device)).flatten(2)
+                 else:
+                     h = module(h, t_emb, context, freqs_cis, partitions, skip=skips[i - mid - 1] if i > mid else None,
+                                transformer_options=transformer_options)
+@@ -261,6 +281,18 @@ class Direct3DV3(nn.Module):
+         del voxels
+         return out.clamp_(-1.0, 1.0)
+ 
++    def waiting(self, h, count):
++        """The outputs that wait for the second half of the blocks stay in the main memory: 30 KB for each token that the card does not hold."""
++        if getattr(self, "kept", None) is None or self.kept.shape != (count, *h.shape) or self.kept.dtype != h.dtype:
++            self.kept = None
++            self.kept = torch.empty((count, *h.shape), dtype=h.dtype, pin_memory=True)
++        return self.kept
++
++    def waiting_voxels(self, h, shape):
++        """The head's features of each voxel, in the place of the outputs that no longer wait."""
++        count = shape[0] * shape[1] * shape[2] * shape[3]
++        return self.kept.view(-1)[:count].view(shape) if self.kept.numel() >= count else torch.empty(shape, dtype=h.dtype, pin_memory=True)
++
+     def turn(self, x, coords, axes, flips, grid):
+         """Patches x [..., N, patch^3 * channels] and coords [N, 3] rotated on the sample grid: new axis i is old axis axes[i],
+         mirrored where flips[i]."""
+@@ -316,8 +348,7 @@ class Direct3DV3(nn.Module):
+                 x0 = self.forward_orig(state, timestep[rows], context[rows] if conditioned else None, coords, direct3d_resolution, transformer_options)
+                 if albedo:
+                     x0 = x0.view(x0.shape[0], -1, x.shape[1])[:, voxels[i]]
+-                # the albedo model's uncond pass barely depends on the orientation, one serves every view
+-                if view_weights is not None and (conditioned or not albedo):
++                if view_weights is not None and conditioned:  # without a picture every side gives nearly the same answer
+                     weights = view_weights[i].unsqueeze(-1)
+                     x0 = x0 * (1 - weights.sum(0))
+                     for v, (axes, flips) in enumerate(direct3d_view_turns):
+diff --git a/comfy_extras/nodes_direct3d_v3.py b/comfy_extras/nodes_direct3d_v3.py
+index cbfb9d4b..9c4d9889 100644
+--- a/comfy_extras/nodes_direct3d_v3.py
++++ b/comfy_extras/nodes_direct3d_v3.py
+@@ -83,6 +83,9 @@ def _prepare_texture_image(image, mask):
+     return F.pad(rgb, (left, TEXTURE_RESOLUTION - width - left, top, TEXTURE_RESOLUTION - height - top))
+ 
+ 
++FACE_CHUNK = 1 << 21
++
++
+ def _triangle_box_overlap(v0, v1, v2):
+     """Separating-axis test of triangles, given relative to a voxel centre, against that unit voxel."""
+     hit = ((torch.minimum(torch.minimum(v0, v1), v2) <= 0.5) & (torch.maximum(torch.maximum(v0, v1), v2) >= -0.5)).all(1)
+@@ -137,15 +140,16 @@ def _touched_voxels(tris, resolution):
+         start = stop
+ 
+ 
+-def _surface_patches(tris, resolution):
++def _surface_patches(vertices, faces, resolution):
+     """Coords [N, 3] of the 8^3 patches holding the voxels touched by the triangles [F, 3, 3], given in voxel units with
+     voxel i spanning [i, i + 1]. Each voxel also claims its +1 neighbours, so the cells it starts have all their corner samples."""
+     grid = resolution // PATCH
+-    occupied = torch.zeros(grid ** 3, dtype=torch.bool, device=tris.device)
+-    for voxel, _ in _touched_voxels(_split_triangles(tris), resolution):
+-        low, high = voxel // PATCH, (voxel + 1).clamp(max=resolution - 1) // PATCH
+-        for x, y, z in itertools.product((low, high), repeat=3):
+-            occupied[(x[:, 0] * grid + y[:, 1]) * grid + z[:, 2]] = True
++    occupied = torch.zeros(grid ** 3, dtype=torch.bool, device=vertices.device)
++    for part in faces.split(FACE_CHUNK):
++        for voxel, _ in _touched_voxels(_split_triangles(vertices[part]), resolution):
++            low, high = voxel // PATCH, (voxel + 1).clamp(max=resolution - 1) // PATCH
++            for x, y, z in itertools.product((low, high), repeat=3):
++                occupied[(x[:, 0] * grid + y[:, 1]) * grid + z[:, 2]] = True
+     return occupied.view(grid, grid, grid).nonzero().int()
+ 
+ 
+@@ -156,7 +160,9 @@ def _fit(vertices, faces, fill):
+     faces = faces[vertices.isfinite().all(1)[faces].all(1)]
+     if faces.shape[0] == 0:
+         return faces, torch.zeros(3, device=vertices.device), None
+-    used = vertices[faces.unique()]
++    used = torch.zeros(vertices.shape[0], dtype=torch.bool, device=vertices.device)
++    used[faces.flatten()] = True
++    used = vertices[used]
+     low, high = used.amin(0), used.amax(0)
+     # halved, the bbox math stays finite for coordinates near the float32 limit
+     center = low / 2 + high / 2
+@@ -170,7 +176,7 @@ def _mesh_patches(vertices, faces, resolution):
+     faces, center, scale = _fit(vertices, faces, 0.95)
+     if scale is None:
+         return torch.zeros((0, 3), dtype=torch.int32, device=vertices.device), center, 1.0
+-    return _surface_patches((((vertices - center) * (scale / 2) + 0.5) * (resolution - 1))[faces], resolution), center, scale
++    return _surface_patches(((vertices - center) * (scale / 2) + 0.5) * (resolution - 1), faces, resolution), center, scale
+ 
+ 
+ def _voxel_slots(voxel):
+@@ -189,9 +195,10 @@ def _texture_voxels(vertices, faces):
+         return empty, empty[:, 0].long(), center, 1.0
+     grid = TEXTURE_RESOLUTION // PATCH
+     occupied = torch.zeros(grid ** 3, PATCH ** 3, dtype=torch.bool, device=vertices.device)
+-    tris = _split_triangles((((vertices - center) * (scale / 2) + 0.5) * TEXTURE_RESOLUTION)[faces])
+-    for voxel, _ in _touched_voxels(tris, TEXTURE_RESOLUTION):
+-        occupied[_voxel_slots(voxel)] = True
++    vertices = ((vertices - center) * (scale / 2) + 0.5) * TEXTURE_RESOLUTION
++    for part in faces.split(FACE_CHUNK):
++        for voxel, _ in _touched_voxels(_split_triangles(vertices[part]), TEXTURE_RESOLUTION):
++            occupied[_voxel_slots(voxel)] = True
+     held = occupied.any(1)
+     return held.view(grid, grid, grid).nonzero().int(), occupied[held].flatten().nonzero().squeeze(1), center, scale
+ 
+@@ -223,6 +230,7 @@ def _mesh_sdf(vertices, faces, coords, resolution):
+     """The model's SDF of the mesh (vertices in sample units) at the samples of each patch, [N, 512]. The sign comes from
+     the angle-weighted pseudonormal of the closest feature, exact for closed meshes and local around holes."""
+     device = vertices.device
++    vertices, faces = vertices.cpu(), faces.cpu()  # the tables of some ten million triangles would fill the card
+     vertices, inverse = vertices.unique(dim=0, return_inverse=True)  # welded, so edges and corners see all their faces
+     faces = inverse[faces]
+     tri = vertices[faces]
+@@ -231,7 +239,10 @@ def _mesh_sdf(vertices, faces, coords, resolution):
+     vertex_normal = torch.zeros_like(vertices).index_add_(0, faces.flatten(), (angle.unsqueeze(2) * normal.unsqueeze(1)).flatten(0, 1))
+     edges = torch.stack([faces, faces.roll(-1, 1)], 2).sort(2).values  # edge k runs from corner k to k + 1
+     keys, edge_index = (edges[..., 0] * vertices.shape[0] + edges[..., 1]).unique(return_inverse=True)
+-    edge_normal = torch.zeros(keys.shape[0], 3, device=device).index_add_(0, edge_index.flatten(), normal.repeat_interleave(3, 0))
++    edge_normal = torch.zeros(keys.shape[0], 3).index_add_(0, edge_index.flatten(), normal.repeat_interleave(3, 0))
++    del vertices, angle, edges, keys, inverse
++    faces, edge_index = faces.int().to(device), edge_index.int().to(device)
++    tri, normal, vertex_normal, edge_normal = tri.to(device), normal.to(device), vertex_normal.to(device), edge_normal.to(device)
+     bvh = _build_triangle_bvh(tri)
+     i = torch.arange(PATCH ** 3, device=device)
+     local = torch.stack([i // PATCH ** 2, i // PATCH % PATCH, i % PATCH], 1)
+@@ -375,8 +386,9 @@ def _encode_views(clip_vision, views, resolutions, prepare=_prepare_image):
+     contexts = {}
+     for resolution in resolutions:
+         stage_pixels = pixels if pixels.shape[-1] == resolution else F.interpolate(pixels, size=(resolution, resolution), mode="bicubic", antialias=True)
+-        cond = torch.cat(clip_vision.model.get_intermediate_sequences((stage_pixels - mean) / std, DINO_LAYERS), dim=-1)
+-        contexts[resolution] = cond.to(comfy.model_management.intermediate_device()).unflatten(0, (len(views), batch)).transpose(0, 1).contiguous()
++        cond = torch.cat([torch.cat(clip_vision.model.get_intermediate_sequences(one, DINO_LAYERS), dim=-1).to(comfy.model_management.intermediate_device())
++                          for one in ((stage_pixels - mean) / std).split(1)])
++        contexts[resolution] = cond.unflatten(0, (len(views), batch)).transpose(0, 1).contiguous()
+     return contexts
+ 
+ 
+@@ -386,6 +398,7 @@ def _stage(images, meshes, resolution):
+     if resolution not in images["contexts"]:
+         raise ValueError(f"Direct3D-V3: the conditioning holds no image features for a {resolution} stage, as its first stage ran at a higher resolution.")
+     device = comfy.model_management.get_torch_device()
++    comfy.model_management.unload_all_models()  # the mesh needs the room of the model that read the pictures
+     contexts = images["contexts"][resolution]
+     coords, frames, sdfs, view_weights = [], [], [], []
+     for vertices, faces in meshes:

@@ -1,0 +1,179 @@
+# A model in fine detail from a sentence
+
+One sentence becomes a model whose scales, roof tiles and window bars are real forms: a dragon, an inn, a statue. All models run on your own computer, and games that are sold can use the result.
+
+![An inn and a dragon, both made from a sentence](pictures/sculpt.jpg)
+
+**Take it for the few things that a player sees near**: the boss, the house in the middle of the village. It needs about half an hour of the graphics card for each. For the rest, [`shape`](meshes.md) makes a simpler model in minutes.
+
+- [The quick way](#the-quick-way)
+- [How it works](#how-it-works), with a picture of each step
+- [The sentence](#the-sentence)
+- [Bones for a creature](#bones-for-a-creature)
+- [When it goes wrong](#when-it-goes-wrong)
+- [What we compared](#what-we-compared)
+- [Licences](#licences)
+
+## The quick way
+
+You need Linux or WSL, an NVIDIA card with 8 GB, 32 GB of main memory, 40 GB of room on the disk, and `git`, `curl`, `unzip` and [uv](https://docs.astral.sh/uv/).
+
+```sh
+sh tools/models/models.sh get sculpt        # once: 35 GB of programs and models, about 40 minutes with 100 Mbit/s
+```
+
+Write a file `words.txt`. Each line is one step: what to do, the name of the result, where it comes from, the size, the words. The words of `draw` are one long line: copy a whole one from [the sentence](#the-sentence) and change it.
+
+```
+draw   | dragon-1 | 1        | 1440x1200   | Photograph of a finely detailed collector statue of one whole dragon ...
+draw   | dragon-2 | 2        | 1440x1200   | Photograph of a finely detailed collector statue of one whole dragon ...
+sculpt | dragon   | dragon-2 | 150000 4096 |
+```
+
+```sh
+sh tools/models/models.sh make words.txt made dragon-1 dragon-2     # the drawings: one or two minutes each
+sh tools/models/models.sh make words.txt made dragon                # the model: about half an hour
+tools/bit add made/dragon.glb --height 5 --texture 2048 --author "Your name" --licence CC0-1.0
+```
+
+**Stop after the drawings and look at them**, or show them to the developer. The third word of `draw` is a number for chance: another number gives another drawing. The model is as good as its drawing, and a new drawing is cheap. Without names at its end, `make` makes all that is not there yet, in one go.
+
+`sculpt` makes `made/dragon.glb`, about 30 MB: 150,000 triangles, colours, a normal map and the shade in its corners, each 4096 pixels wide. `tools/bit add` brings it into the game. With `--texture 2048` it takes 27 MB on the card, and near the camera you still see each scale.
+
+| For | `sculpt ... \| SIZE` | `--texture` |
+| --- | --- | --- |
+| The one thing that fills the picture | `150000 4096` | `4096` |
+| A large creature, a house | `150000 4096` | `2048` |
+| Something that stands in many places | `40000 2048` | `1024` |
+
+The engine makes simpler shapes for the distance by itself.
+
+**You can stop it at any time.** The steps stay in `made/dragon/`, and the same command goes on after the last finished one. To make a step again, delete its file and those after it.
+
+## How it works
+
+![The way from the sentence to the engine](pictures/sculpt_way.png)
+
+One model cannot do all of it: those that know the whole form make it smooth, and those that know small forms need a whole form to begin with. So each does what it can do best, and each looks at a picture that shows its part clearly.
+
+![Each step for the dragon and for the inn](pictures/sculpt_steps.jpg)
+
+| Step | Goes in | Comes out | Made by | Time | Card |
+| --- | --- | --- | --- | --- | --- |
+| 1 Drawing | the sentence | `dragon-2.png` | [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), 4 steps | 1 to 2 min | 4.5 GB |
+| 2 Cut and clay | the drawing | `cut.png`, `clay.png` | [BiRefNet 2](https://huggingface.co/Comfy-Org/BiRefNet-v2), FLUX.2 klein 4B | 1 min | 5.0 GB |
+| 3 Coarse shape | `cut.png` | `3d/coarse.glb`, `angle` | [Pixal3D](https://huggingface.co/TencentARC/Pixal3D) with MoGe 1, 1024 cells | 1 min | 4.1 GB |
+| 4 Other sides | coarse shape, drawing | `left.png`, `back.png`, `right.png`, `top.png` | GameAsset-Tex-4B, FLUX.2 klein 4B | 6 min | 4.5 GB |
+| 5 Fine shape | coarse shape, five clay pictures | `3d/fine.glb` | [Direct3D-V3](https://huggingface.co/wushuang98/Direct3D-V3) 1.1, 512 and then 1024 cells | 9 min | 3.2 GB |
+| 6 Fewer triangles | fine shape | `3d/light.glb` | ComfyUI, [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | 1 to 2 min | 2 to 4 GB |
+| 7 Colours | drawing, fine shape | `3d/painted.glb` | [GameAsset-Tex-4B](https://huggingface.co/GameAsset-dev/GameAsset-Tex-4B), 6 views of 1536, 20 steps | 5 min | 5.3 GB |
+| 8 Small forms | fine shape, painted model | `dragon.glb` | [bake.py](../tools/models/sculpt/bake.py), rays on the processor | 2 min | none |
+
+Together: **about 27 minutes** on an RTX 3070 when nobody else uses it. A large building takes some minutes more. All settings are in the files of [tools/models/sculpt](../tools/models/sculpt), one for each step.
+
+<details>
+<summary>What each step does and why</summary>
+
+1. **The drawing.** A picture model draws the sentence in 1440 x 1440. Everything later comes from here: what it does not show, another model must invent.
+2. **Cut and clay.** One model cuts the thing out. Then the picture model draws the same thing again as grey clay in hard light from the side. A model for shapes cannot tell a dark line of paint from a deep joint. In clay, each scale has a light edge and a dark one. This one step made the largest difference of all.
+3. **The coarse shape.** Pixal3D sees the cut drawing and builds the whole body, also the back that nobody drew. Then the tool turns it by a few degrees until its outline fits the drawing best (`angle`).
+4. **Its other sides in clay.** The coarse shape gets quick colours from the drawing. We look at it from the left, the right, the back and above, and the picture model draws these four views as clay too. Without them the front has scales and the back is smooth.
+5. **The fine shape.** Direct3D-V3 gets the coarse shape and all five clay pictures and cuts the small forms into it, first with 512 cells for the length of the model, then with 1024. This gives some millions of triangles.
+6. **Fewer triangles.** Small holes are closed, then the triangles become as few as you asked for, and the skin is laid out flat for the pictures.
+7. **Colours.** A picture model paints six sides at the same time, so that they fit each other. It sees the drawing, and the shape from each side. It paints colours without light and shadow, because the engine makes those. Where one side shows a colour that the others do not have there, the others win. It also paints too strong, so at the end the tool brings each colour back to the one in the drawing.
+8. **The small forms go into the normal map.** For each point of the light model, the tool looks up how the fine one leans there, and how deep it lies in a corner. So 150,000 triangles look like millions.
+
+</details>
+
+## The sentence
+
+It has five parts: **what kind of picture, what it is, its small forms, how it stands, the ground**.
+
+> Photograph of a finely detailed **collector statue** of one whole dragon that stands on four legs, a creature from a high end fantasy film, sharp focus, extremely detailed sculpture: **hundreds of small overlapping scales with raised edges, a row of bone spikes along the back, wrinkled skin at the joints, veins in the wing skin, worn horns with grooves, broad belly plates, long claws.** Seen from the front left corner, camera at the height of the shoulder. **It walks like a lion: the left front leg forward, the right front leg back, the left back leg back, the right back leg forward, so that all four legs and four feet show.** The body is long and level. One tail, long, straight back and up, ends in a point. Two bat wings raised up and spread to both sides, thick wing bones. A long neck held up, a narrow head with two horns that point back, mouth closed, amber eyes. Dark teal scales, cream belly plates, copper wing skin. **Plain light grey background, flat even light without shadows, whole creature in frame with a margin, nothing else.**
+
+This is the whole sentence of the dragon on this page. Its number for chance is 53, its size 1440x1200.
+
+> Photograph of a finely detailed **architectural miniature** of one whole medieval corner inn with three floors, for a high end fantasy film, sharp focus, extremely detailed: ground floor of **rough grey stone blocks with deep joints**, upper floors of dark oak beams and cream plaster that stand out over the ground floor on carved brackets, a steep roof with **separate worn red clay tiles**, two dormer windows, a tall stone chimney, a round corner tower with a pointed slate roof, **windows with lead bars set deep in thick frames** and open wooden shutters, a heavy arched oak door with iron bands and three stone steps, a small balcony with a carved railing. **Three quarter view from the front left and slightly above, two sides and the roof visible.** Plain light grey background, flat even light without shadows, whole building in frame with a margin, nothing else.
+
+And this is the inn: number 31, size 1440x1440. Give each part of a building its material and its depth.
+
+| Say | Not | Because |
+| --- | --- | --- |
+| "Photograph of a collector statue", "architectural miniature" | "3D game asset", "low poly" | These words give flat, simple forms. A photograph of a statue has true small ones |
+| "small overlapping scales with raised edges" | "detailed skin" | Only a form that has a name and an edge gets drawn, and only what is drawn gets built |
+| "walks like a lion: the left front leg forward, the right front leg back ..." | "standing" | The place of each leg keeps them apart. Legs that touch grow into one |
+| "wings raised up and spread to both sides, thick wing bones" | "wings folded" | Folded wings and the back become one lump, and no bones can open them |
+| "flat even light without shadows" | "dramatic light", "at sunset" | A shadow in the drawing becomes a dark colour on the model |
+| "one whole ...", "in frame with a margin" | a scene with a street or a hill | All that is in the picture becomes part of the model |
+| "mouth closed", "a long tail stretched out behind" | "no tail", "no open mouth" | The model draws each word that it reads |
+
+Loose hair, ropes, flags and thin branches come out badly. Say "thick" where a part is thin.
+
+## Bones for a creature
+
+This needs [Blender](https://www.blender.org) and one more download, `sh tools/models/models.sh get shapes`. Three lines make a creature that walks:
+
+```
+sculpt   | dragon       | dragon-2     | 150000 4096 |
+straight | dragon-front | dragon       |             |
+rig      | dragon-bones | dragon-front | clean       |
+```
+
+`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring in `made/dragon-bones.glb`, and it walks without a clip:
+
+```
+app.scene.move_to(dragon, place)
+app.scene.prowl(dragon, space)
+```
+
+![The dragon walks in the engine](pictures/sculpt_walk.jpg)
+
+Turn a wing after `prowl`, once in each turn: `if app.scene.find(dragon, "wing_upper.l") is .Some(wing) { ... app.scene.set_turn(wing, ...) }`. [More about bones and clips](rigging.md).
+
+## When it goes wrong
+
+Look at the finished model from all sides and as clay. This works with each GLB, on the processor:
+
+```sh
+~/.cache/bloodbit/models/sculpt/venv/bin/python tools/models/sculpt/see.py made/dragon.glb look.jpg "35,125,215,305" 12
+~/.cache/bloodbit/models/sculpt/venv/bin/python tools/models/sculpt/see.py made/dragon.glb clay.jpg clay "35,125,215,305" 12
+```
+
+| What you see | What to do |
+| --- | --- |
+| It stands still at "waiting: 4600 MiB of the card must be free" | Another program uses the card. `nvidia-smi` names it. Close it, or let it wait: it goes on by itself |
+| "the card was full, try 1" | Nothing. It waits and tries again, up to nine times, and keeps the finished steps. To start again by hand, use the same command |
+| The computer gets slow | The fine shape needs up to 16 GB of main memory. Close other large programs |
+| A step fails | `made/NAME.log` has the reason at its end, and `made/NAME/server.log` more of it |
+| The body is wrong: legs too many, a wing that is part of the back | Look at the drawing: it hides or doubles that part. Take another number or change the sentence |
+| Smooth skin where the drawing has scales | Look at `made/NAME/clay.png`. When the scales are missing there too, name them in the sentence, with "raised edges" |
+| The back has things that nobody asked for | Look at `made/NAME/back.png`: the picture model invented them. Say what the back looks like, and begin again |
+| Dark patches in the colours | The drawing has shadows. "Flat even light without shadows" |
+| A small hole or a loose crumb | Thin parts, such as the skin of a wing, can keep a few. Say "thick" in the sentence |
+| Everything is soft in the game | `tools/bit add` makes the pictures 1024 wide when you do not say `--texture 2048` |
+| Straight edges are a little bent | That is its nature. A machine or a modern house is better [from code](art.md#code-before-blender) |
+
+**Parts do not move**: a door from here does not open. Leave it out of the sentence and build it.
+
+## What we compared
+
+COMPARE
+
+## Licences
+
+You may sell a game with these models in it. Nothing of the programs or models goes into the game, only the GLB that they made.
+
+| Part | Licence | What it means |
+| --- | --- | --- |
+| [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B): drawing, clay | Apache 2.0 | Free, also for sale. The larger klein 9B is **not** |
+| [GameAsset-Tex-4B](https://huggingface.co/GameAsset-dev/GameAsset-Tex-4B) with FLUX.2 klein base 4B: colours | Apache 2.0 | Free, also for sale |
+| [Pixal3D](https://huggingface.co/TencentARC/Pixal3D): coarse shape | MIT | Free, also for sale |
+| [Direct3D-V3](https://huggingface.co/wushuang98/Direct3D-V3) 1.1: fine shape | MIT | Free, also for sale |
+| [MoGe](https://huggingface.co/Ruicheng/moge-vitl) 1: angle of the camera | MIT | Free, also for sale. MoGe 2 and 3 are **not**: since December 2026 their licence forbids it |
+| [BiRefNet 2](https://huggingface.co/Comfy-Org/BiRefNet-v2) and DINOv3: cut, and eyes of the others | [DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | Free, also for sale, but not for weapons and the like. It asks for nothing in your game |
+| [SkinTokens](https://github.com/VAST-AI-Research/SkinTokens): bones | MIT | Free, also for sale |
+| [ComfyUI](https://github.com/comfyanonymous/ComfyUI), [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab), Blender | GPL 3.0 | Tools on your computer. Their licence is about the programs, not about what you make with them |
+
+- **The sentence must be yours too.** Do not ask for a figure of a film, a brand or the style of a living artist.
+- **Some shops ask whether a model made your art.** Answer that truthfully.
+- We are no lawyers. Read the licences before a large project.

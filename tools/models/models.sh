@@ -1,6 +1,6 @@
 #!/bin/sh
 # Pictures, videos, 3D models, movements, sounds and songs from words, with models that run on this computer. docs/art.md tells which way is for what.
-#   sh tools/models/models.sh get [pictures|sounds|shapes|moves]  fetches the programs and models once, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
+#   sh tools/models/models.sh get [pictures|sounds|shapes|sculpt|moves]  fetches the programs and models once, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
 #   sh tools/models/models.sh make LIST FOLDER [NAME...] makes what LIST says and FOLDER does not have yet, or only these
 # It is no Blood: it only calls programs of others. They run without a network and see nothing but their own folder when `bwrap` is here.
 set -e
@@ -17,13 +17,17 @@ fetch() { # FILE SUM ADDRESS
     fi
 }
 
-get_pictures() {
+get_drawing() {
     fetch sd.zip 1ad5020b26750e9002e33926f6bcf2f9b94e9c5c3c0e83c04da697ddec0c31e8 https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1307-0a45f1e/sd-master-0a45f1e-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip
     [ -e "$home/sd/sd-cli" ] || { mkdir -p "$home/sd"; unzip -qj "$home/sd.zip" -d "$home/sd"; chmod +x "$home/sd/sd-cli"; }
     # Draws: FLUX.2 klein 4B, Apache 2.0.
     fetch klein.gguf 24a812e8f9b640e21c784164ea48571d8017ca22873696f4badeeabb006d509c $hub/unsloth/FLUX.2-klein-4B-GGUF/resolve/main/flux-2-klein-4b-Q8_0.gguf
     fetch qwen4b.gguf 002b8b61c298976afc2c9c3ca65f9dbb28deba22c4b6381853dfaa92b5690022 $hub/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q6_K.gguf
     fetch vaef2.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 $hub/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors
+}
+
+get_pictures() {
+    get_drawing
     # Changes a pose: Qwen-Image-Edit 2511 with the Lightning LoRA, Apache 2.0.
     fetch qwenedit.gguf 07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8 $hub/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q4_K_M.gguf
     fetch qwenvl.gguf d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503 $hub/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
@@ -69,6 +73,29 @@ get_sounds() {
     fetch songs/vae-BF16.gguf 0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8 $songs/vae-BF16.gguf
 }
 
+get_sculpt() {
+    get_drawing
+    bash "$tools/sculpt/install.sh" "$home/sculpt"
+    # The thing without its ground: BiRefNet 2, DINOv3 License.
+    fetch sculpt/code/models/background_removal/birefnet_v2_dis5k_bf16.safetensors 173c6334faa6e6622a08fbc7ecc69187ccf797323006be9cd51aae31d85a18e1 $hub/Comfy-Org/BiRefNet-v2/resolve/main/background_removal/birefnet_v2_dis5k_bf16.safetensors
+    # The whole form: Pixal3D and MoGe 1, MIT, with DINOv3. MoGe 2 and 3 are not for games that are sold.
+    fetch sculpt/code/models/diffusion_models/pixal3d_int8_convrot.safetensors 4621eac3b715484f79303c7152af641fe0b2b14f4d0e3d394fd6922d00f955ec $hub/Comfy-Org/Pixal3D/resolve/main/diffusion_models/pixal3d_int8_convrot.safetensors
+    fetch sculpt/code/models/vae/trellis_2_shape_vae_bf16.safetensors de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4 $hub/Comfy-Org/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors
+    fetch sculpt/code/models/clip_vision/dino_v3_L_naf_fp32.safetensors 4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f $hub/Comfy-Org/Pixal3D/resolve/main/clip_vision/dino_v3_L_naf_fp32.safetensors
+    fetch sculpt/code/models/geometry_estimation/moge_1_vitl_fp16.safetensors 34cab296d0474b02ab477fcef0cc3deee859f3edd4fd6f947d8ff096760a3d56 $hub/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_1_vitl_fp16.safetensors
+    # The small forms: Direct3D-V3 1.1, MIT, with DINOv3.
+    fetch sculpt/code/models/diffusion_models/direct3d_v3_1.1_512_int8_convrot.safetensors 97cd9133a051fe0b0d1035afac370ffaf572f5ec421a7f4a25c1c2fa2fa86f1f $hub/Comfy-Org/Direct3D-v3/resolve/main/diffusion_models/direct3d_v3_1.1_512_int8_convrot.safetensors
+    fetch sculpt/code/models/diffusion_models/direct3d_v3_1.1_1024_int8_convrot.safetensors 036d920e714c7c55ccaa5a7562db935e2c312ee7f48babaf8f9061a1834a8c67 $hub/Comfy-Org/Direct3D-v3/resolve/main/diffusion_models/direct3d_v3_1.1_1024_int8_convrot.safetensors
+    fetch sculpt/code/models/clip_vision/dino_v3_vit_h_bf16.safetensors a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53 $hub/Comfy-Org/Direct3D-v3/resolve/main/clip_vision/dino_v3_vit_h_bf16.safetensors
+    # The colours: GameAsset-Tex-4B on FLUX.2 klein base 4B, Apache 2.0.
+    fetch sculpt/code/models/diffusion_models/flux-2-klein-base-4b-fp8.safetensors 44bab3a86fe98b85d21dd2a4729ebdc3ae51fb8a39f76e457e18c724219e6840 $hub/black-forest-labs/FLUX.2-klein-base-4b-fp8/resolve/main/flux-2-klein-base-4b-fp8.safetensors
+    fetch sculpt/code/models/loras/gameasset_tex_4b_lora_comfy.safetensors 8c1f6c7017d176176474f680b180451754117dcbaea8964bc1516441357c8772 $hub/GameAsset-dev/GameAsset-Tex-4B/resolve/main/comfyui/gameasset_tex_4b_lora_comfy.safetensors
+    fetch sculpt/code/models/ultratex/empty_pos_4b.pt f3e8d48bd6c6c79b742a5a97c5736f0b6e20ab782d200de7f73cfcef59d40f36 $hub/GameAsset-dev/GameAsset-Tex-4B/resolve/main/comfyui/empty_pos_4b.pt
+    fetch sculpt/code/models/ultratex/gameasset_tex_4b_decoder.pt b9a6e420cad87411d87920d4c6dca223f0ede854124f4d48aabfd0acdf7c43ec $hub/GameAsset-dev/GameAsset-Tex-4B/resolve/main/vae/gameasset_tex_4b_decoder.pt
+    fetch sculpt/code/models/vae/flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 $hub/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors
+    MODELS_HOME="$home/sculpt" "$home/sculpt/venv/bin/python" "$tools/sculpt/texture.py"
+}
+
 alone() { # FOLDER PROGRAM WORDS...: only FOLDER can be written, and there is no network
     where=$1; shift
     # Each of the three programs has its own version of the same libraries.
@@ -99,12 +126,49 @@ shape() {
     learned cut.py "$work/cut" "$folder/$from.png" && learned solid.py "$work/shape" "$work/cut/$from.png" && learned bake.py "$work/glb" "$work/shape/$from.pt" && mv "$work/glb/$from.glb" "$folder/$name.glb" && rm "$work/shape/$from.pt"
 }
 
+# Waits until no other job of these tools has the card and MIB of its memory are free, then runs. A card that became full on the way costs one more try, not the job.
+card() { # MIB PROGRAM WORDS...
+    need=$1; shift; command -v nvidia-smi >/dev/null || { "$@"; return; }
+    mkdir -p "$HOME/.cache/bloodbit"; exec 9> "$HOME/.cache/bloodbit/card.lock"; flock 9; try=0; told=
+    while :; do
+        calm=0; while [ $calm -lt 3 ]; do
+            free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1); if [ "$free" -ge "$need" ]; then calm=$((calm + 1)); else calm=0; flock -u 9; [ -n "$told" ] || echo "waiting: $need MiB of the card must be free, now $free are"; told=1; sleep 5; flock 9; fi; sleep 2
+        done
+        "$@" > "$folder/$name.try" 2>&1; done=$?; cat "$folder/$name.try"; try=$((try + 1))
+        [ $done != 0 ] && [ $try -lt 9 ] || break
+        case $done in 137|143) ;; *) grep -qiE 'out of memory|OutOfMemory|OutOfDeviceMemory|workspace allocation|capacity check|stayed full' "$folder/$name.try" || break ;; esac  # 137 and 143: another program stopped it, to keep the card free
+        echo "the card was full, try $try"; sleep 20
+    done
+    rm -f "$folder/$name.try"; exec 9>&-; return $done
+}
+
+# A 3D model with the detail of its picture. `size` is the count of its triangles, `seed` the side of its pictures. The folder of its name keeps the work of each step, and a step whose work is there is left out.
+sculpt() {
+    [ "$seed" -gt 1 ] || seed=4096; kit=sculpt; work=$folder/$name; mkdir -p "$work/3d"; triangles=$size; side=$seed
+    step white.png 2500 learned cut.py "$work" "$folder/$from.png" && step clay.png 4600 clay white.png clay.png && step 3d/coarse.glb 3600 learned coarse.py "$work" && step angle 0 learned angle.py "$work" && step top-coat.png 3600 learned paint.py "$work" coarse || return 1
+    for one in left back right top; do step $one.png 4600 clay $one-coat.png $one.png || return 1; done
+    step 3d/fine.glb 3000 learned fine.py "$work" && step 3d/light.glb 3300 learned light.py "$work" "$triangles" "$side" && step 3d/painted.glb 3600 learned paint.py "$work" fine "$side" && learned bake.py "$work" "$folder/$name.glb" "$side" && rm -rf "$work/made"
+}
+step() { # FILE MIB PROGRAM WORDS...: 0 is a step that does not need the card
+    [ ! -e "$work/$1" ] || return 0
+    result=$1; memory=$2; shift 2; started=$(date +%s); echo "== $result"
+    if [ "$memory" = 0 ]; then "$@"; else card "$memory" "$@"; fi && [ -e "$work/$result" ] && echo "== $result: $(( $(date +%s) - started )) s"
+}
+clay() { # PICTURE RESULT: the same thing in grey clay, where each small form has its own light and shadow
+    before=$(od -An -tu4 --endian=big -j16 -N8 "$work/$1"); after=$work/$2; rm -f "$work/new.png"; set -- $before "$1"
+    alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --max-vram -1.8 --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler --diffusion-model "$home/klein.gguf" --vae "$home/vaef2.safetensors" --llm "$home/qwen4b.gguf" -W "$1" -H "$2" -r "$work/$3" --seed 1 -p "$(cat "$tools/sculpt/clay.txt")" -o "$work/new.png"; ended=$?
+    [ -e "$work/new.png" ] || return $ended; mv "$work/new.png" "$after"
+}
+
 # A skeleton with fingers for a mesh. `size` is the way of the weights, `words` the triangles of a new skin, or nothing to keep the old one.
 rig() {
     work=$folder/$name; mkdir -p "$work"; rm -f "$work/$name.rig.npz"; cp "$folder/$from.glb" "$work/$name.glb"
     [ -z "$words" ] || BLOODBIT_MODELS="$home" blender -b --factory-startup --python-exit-code 1 -P "$tools/evened.py" -- "$folder/$from.glb" "$work/$name.glb" --triangles $words || return 1
-    learned rig.py "$work" "$work/$name.glb" && blender -b --factory-startup --python-exit-code 1 -P "$tools/skinned.py" -- "$work/$name.glb" "$work/$name.rig.npz" "$folder/$name.glb" --weights "${size:-clean}"
+    card 3500 learned rig.py "$work" "$work/$name.glb" && blender -b --factory-startup --python-exit-code 1 -P "$tools/skinned.py" -- "$work/$name.glb" "$work/$name.rig.npz" "$folder/$name.glb" --weights "${size:-clean}"
 }
+
+# Turns a creature to the front, before its bones are made. `size` is the angle, or nothing when the tool shall find it.
+straight() { blender -b --factory-startup --python-exit-code 1 -P "$tools/straight.py" -- "$folder/$from.glb" "$folder/$name.glb" ${size:+--turn "$size"}; }
 
 # The clip of a person from a sentence, for `tools/bit add NAME.glb --onto hero`. `from` is `round` for what goes on for ever, `once` for what has an end, `size` the seconds. `animal` makes NAME.poses for four legs.
 say() {
@@ -129,7 +193,7 @@ figure() {
 GREEN="Plain flat pure green background, no shadow, no text."
 STILL="Flat plain green background, fixed camera."
 # The program sometimes crashes while it closes, after the picture is saved.
-picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@" || grep -q 'save result image 0 .*(success)' "$folder/$name.log"; }
+picture() { alone "$folder" "$home/sd/sd-cli" --offload-to-cpu --max-vram -1.8 --attn-type flash --cfg-scale 1 --steps 4 --sampling-method euler "$@" || { ended=$?; cat "$folder/$name.log" "$folder/$name.try" 2>/dev/null | grep -q 'save result image 0 .*(success)' || return $ended; }; }
 
 draw() { picture --diffusion-model "$home/klein.gguf" --vae "$home/vaef2.safetensors" --llm "$home/qwen4b.gguf" -W "${size%x*}" -H "${size#*x}" -p "$words" --seed "$from" -o "$name.png"; }
 change() {
@@ -163,20 +227,21 @@ make() { # LIST FOLDER NAME...
         seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
         kind=$(echo $kind); began=$(date +%s)
-        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|rig|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
+        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in
             stand) "$tools/../bit" sprites stand "$folder/$from.png" "$folder/$name.png" "$size" ;;
             move|attack) mkdir -p "$folder/$name"; case $words in *background*) ;; *) words="$words $STILL" ;; esac; $kind > "$folder/$name/log" 2>&1 < /dev/null || { tail -5 "$folder/$name/log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            draw|change|sound|song|shape|rig|say|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, rig, say, figure, sound, song" >&2; exit 1 ;;
+            draw) card 4600 draw > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            change|sound|song|shape|sculpt|straight|rig|say|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, say, figure, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
     done 3< "$list"
 }
 
 case $1 in
-    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; moves) bash "$tools/moves/install.sh" "$home/moves" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes or get moves" >&2; exit 1 ;; esac ;;
+    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; sculpt) get_sculpt ;; moves) bash "$tools/moves/install.sh" "$home/moves" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes, get sculpt or get moves" >&2; exit 1 ;; esac ;;
     make) [ $# -ge 3 ] || { echo "make LIST FOLDER [NAME...]" >&2; exit 1; }; shift; make "$@" ;;
     *) sed -n '2,5s/^# *//p' "$0"; exit 1 ;;
 esac

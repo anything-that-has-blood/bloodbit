@@ -1,6 +1,6 @@
 """Puts the skeleton that shapes/rig.py found into a model: names that `tools/bit add --onto` knows, fingers too, and at most four bones for a corner.
   blender -b --factory-startup --python-exit-code 1 -P tools/models/skinned.py -- mole.glb mole.rig.npz mole-rigged.glb [--weights learned] [--keep-palms]
-`clean` takes the weights of the model that found the skeleton and repairs the places where they fail: fingers that pull each other, and the side of the trunk that goes up with the arm.
+`clean` takes the weights of the model that found the skeleton and repairs the places where they fail: skin that follows a bone far away, fingers that pull each other, and the side of the trunk that goes up with the arm.
 `learned` keeps them as they came. `heat` lets Blender spread them from the bones, through a closed copy of the skin. docs/rigging.md compares them."""
 import argparse, math, os, sys
 import bpy, numpy as np
@@ -24,18 +24,25 @@ def chain(i):
 
 
 def beast(name, root):
-    """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail."""
-    low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; paws = lambda i: [j for j in below[i] if at[chain(j)[-1]][1] < low]
+    """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail, toes and wings."""
+    low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; end = lambda i: at[chain(i)[-1]]; aside = lambda i: np.hypot(*(end(i) - at[i])[[0, 2]]) - (at[i] - end(i))[1]; paws = lambda i: sorted((j for j in below[i] if end(j)[1] < low), key=aside)[:2]
     trunk = next((j for j in below[root] if len(paws(chain(j)[-1])) == 2), None)
     if len(paws(root)) != 2 or trunk is None: return crawler(name, root)
-    name[root] = "hips"; row = chain(trunk); shoulders = row[-1]
+    name[root] = "hips"; row = chain(trunk); shoulders = row[-1]; side = lambda i: "l" if end(i)[0] > at[root][0] else "r"
     for i, word in zip(row, ("spine", "chest") if len(row) < 3 else ("spine", *(f"spine{k}" for k in range(2, len(row))), "chest")): name[i] = word
-    for end, top in (("hind", root), ("front", shoulders)):
+    def ends(i, word):
+        for k, tip in enumerate(sorted(below[i], key=lambda j: -end(j)[2])):
+            for n, j in enumerate(chain(tip)): name[j] = f"{word}{k + 1}_{n + 1}.{side(i)}"
+    for place, top in (("hind", root), ("front", shoulders)):
         for leg in paws(top):
-            side = "l" if at[leg][0] > at[root][0] else "r"
-            for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{end}_{word}.{side}"
+            for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{place}_{word}.{side(leg)}"
+            ends(chain(leg)[-1], f"{place}_toe")
+    rest = [j for j in below[shoulders] if j not in paws(shoulders)]; wings = [j for j in rest if len(rest) > 2 and below[chain(j)[-1]]]
+    for wing in wings:
+        for i, word in zip(chain(wing), ("upper", "lower", "hand") if len(chain(wing)) > 2 else ("upper", "hand")): name[i] = f"wing_{word}.{side(wing)}"
+        ends(chain(wing)[-1], "wing_finger")
     for top, words in ((shoulders, ("neck", "head")), (root, tuple(f"tail{k}" for k in range(1, 20)))):
-        rest = [j for j in below[top] if j not in paws(top) and j != trunk]
+        rest = [j for j in below[top] if j not in paws(top) and j not in wings and j != trunk]
         if rest:
             row = chain(rest[0]); row_words = words if top == root else ("neck", *(f"neck{k}" for k in range(2, len(row))), "head") if len(row) > 1 else ("head",)
             for i, word in zip(row, row_words): name[i] = word
@@ -130,6 +137,21 @@ def along(points, path):
     return where, best
 
 
+def away(points, b):
+    """How far each point is from a bone."""
+    ends = [at[j] for j in below[b]] or [at[b] + (at[b] - at[over[b]]) * .9]; best = np.full(len(points), np.inf)
+    for end in ends: way = end - at[b]; t = np.clip((points - at[b]) @ way / max(way @ way, 1e-12), 0, 1); best = np.minimum(best, np.linalg.norm(points - at[b] - t[:, None] * way, axis=1))
+    return best
+
+
+def near(skin, points, lines):
+    """A corner that follows a bone far away, such as a horn that goes with the tail, takes the bones of the skin round it."""
+    far = np.stack([away(points, b) for b in range(len(at))], 1); least = far.min(1, keepdims=True); skin = np.where(far > np.maximum(least * 3, least + np.ptp(points, axis=0).max() * .1), 0, skin)
+    total = skin.sum(1); lost = total < .5; skin = skin / np.maximum(total, 1e-9)[:, None]; skin[lost] = 0; begin, end = np.r_[lines[:, 0], lines[:, 1]], np.r_[lines[:, 1], lines[:, 0]]; print(f"{lost.sum()} corners followed a bone far away")
+    while (use := ~lost[begin] & lost[end]).any(): add = np.zeros_like(skin); np.add.at(add, end[use], skin[begin[use]]); got = add.sum(1) > 0; skin[got] = add[got] / add[got].sum(1, keepdims=True); lost &= ~got
+    skin[lost, far[lost].argmin(1)] = 1; return skin
+
+
 def clean(points):
     skin = learned(points); number = {name[i]: i for i in name}; trunk = [number[n] for n in ("hips", "spine", "chest", "upper_chest") if n in number]
     for side in ("l", "r"):
@@ -146,7 +168,7 @@ def clean(points):
         ahead = (elbow - top)[:2] / np.linalg.norm((elbow - top)[:2]); fold = ahead + (0, -1); fold /= np.linalg.norm(fold); out = np.array((-fold[1], fold[0])); out *= np.sign(out[0] * ahead[0]); soft = np.linalg.norm(elbow - top) * .35
         body_side = smooth(.5 - (points - top)[:, :2] @ out / soft) * smooth((top[1] - points[:, 1]) / soft)
         moved = skin[:, limb].sum(1) * body_side; skin[:, limb] *= (1 - body_side)[:, None]; heights = np.array([at[i][1] for i in trunk]); share = np.exp(-((points[:, 1:2] - heights - np.ptp(heights) / 8) / (np.ptp(heights) / 4)) ** 2) + 1e-9; skin[:, trunk] += moved[:, None] * share / share.sum(1, keepdims=True)
-    same = np.unique(np.round(points, 5), axis=0, return_inverse=True)[1].ravel(); lines = same[np.array([e.vertices for e in body.data.edges])]; one = np.zeros((same.max() + 1, len(at))); one[same] = skin; count = np.bincount(lines.ravel(), minlength=len(one))[:, None]
+    same = np.unique(np.round(points, 5), axis=0, return_inverse=True)[1].ravel(); lines = same[np.array([e.vertices for e in body.data.edges])]; one = np.zeros((same.max() + 1, len(at))); one[same] = skin; spots = np.zeros((len(one), 3)); spots[same] = points; one = near(one, spots, lines); count = np.bincount(lines.ravel(), minlength=len(one))[:, None]
     for _ in range(3):
         total = np.zeros_like(one); np.add.at(total, lines[:, 0], one[lines[:, 1]]); np.add.at(total, lines[:, 1], one[lines[:, 0]]); one = np.where(count > 0, one * .5 + total / np.maximum(count, 1) * .5, one)
     return one[same]

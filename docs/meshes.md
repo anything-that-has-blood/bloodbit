@@ -2,6 +2,8 @@
 
 For what is hard to build by hand: creatures, people, statues, rocks, food, plants with thick leaves. A model looks at one picture and makes the whole thing in 3D, with its colours. It uses TRELLIS.2, which is free and runs on your own computer. [Other ways to art](art.md).
 
+**Two ways, on the same card**: this page is the quick one, for most things. For the few that a player sees near, [a model in fine detail](sculpt.md) has single scales, roof tiles and window bars, and needs about half an hour.
+
 You need an NVIDIA graphics card with about 8 GB, and some room on the disk. One model takes a few minutes, a complicated one longer. On Windows, WSL is the simplest way.
 
 ## The way
@@ -54,6 +56,7 @@ The mesh follows the picture closely, faults included. A new picture costs secon
 | It is slow, or the memory is full | `512`, and close other programs that use the card |
 | Too heavy for the game | Fewer triangles: the fine detail lies in the pictures. 5,000 to 10,000 are enough for a figure in a crowd |
 | Hard edges are soft, straight things are bent | That is its nature. [Build it](art.md#code-before-blender) |
+| Scales, bricks and tiles are only painted | [`sculpt`](sculpt.md) gives them a form |
 
 **Parts do not move**: the mesh is one piece, so a chest from here cannot open its lid. [hoard](../examples/hoard/hoard.blood) shows the difference beside a chest that was built.
 

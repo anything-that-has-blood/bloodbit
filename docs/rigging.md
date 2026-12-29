@@ -9,6 +9,7 @@ A mesh stands still until it has bones, and until each corner of its skin knows 
 | **A person with hands** | `rig` with `clean` | [A sentence](#a-movement-from-a-sentence), or clips of another figure | [limber](../examples/limber/limber.blood), [mime](../examples/mime/mime.blood) |
 | **A person in the distance**, a statue, a robot | `tools/bit add --rig human`, takes seconds | Clips of another figure | [golem](../examples/golem/golem.blood) |
 | **An animal on four legs** | `tools/bit add --rig animal`, takes seconds | `scene.prowl` walks without clips. [A sentence](#an-animal-from-a-sentence) for sitting, lying and eating | [prowl](../examples/prowl/prowl.blood) |
+| **A dragon, a griffin**: four legs and wings | `straight`, then `rig` with `clean` | `scene.prowl`, and [a few lines for the wings](sculpt.md#bones-for-a-creature) | |
 | **A spider, a crab**, anything on six legs or more | `rig` with `learned` | `scene.prowl` | [prowl](../examples/prowl/prowl.blood) |
 | **A jellyfish, a slime, a ghost**: no legs at all | `rig` with `learned` for its arms, or none | [A few lines of code](#without-legs) | [prowl](../examples/prowl/prowl.blood) |
 | **A coat, a skirt, a robe** | `skirted.py` | `scene.drape` | [keeper](../examples/keeper/keeper.blood) |
@@ -91,7 +92,7 @@ tools/bit add walk.glb --onto mole
 | --- | --- | --- | --- | --- |
 | **By its shape**: `tools/bit add --rig human` | Seconds | Needs no graphics card, no Blender, nothing to install. Also for [animals](assets.md#a-skeleton-for-a-mesh-without-one) | 21 bones, no fingers. The sides of a wide body go up with the arms | 1 |
 | **By a model**, weights as they come | Under a minute | Finds 52 bones, all fingers too, at the right places | The skin tears: fingers pull each other, a fingertip stayed behind, the shirt stands out like a wing | 2 |
-| **By a model, then repaired** | Under a minute | Each finger moves alone, the shirt stays down, no detail is lost. **Our choice for a person with hands** | The repair knows persons only: two arms, two legs | 3 |
+| **By a model, then repaired** | Under a minute | Each finger moves alone, the shirt stays down, no detail is lost. **Our choice for a person with hands** | The repair of fingers and arms knows persons only. For all others it repairs the places that follow a bone far away, such as a horn that goes with the tail | 3 |
 | **Heat from the bones**: Blender spreads the weights | Under a minute | Clean fingers. Works with any skeleton, also one that you made by hand | It knows distance, not clothes: the shirt gets dents under the arms | 4 |
 | **New triangles first**, then as 3 | About a minute more | Even rings round arms and fingers, half the triangles, one closed skin | Thin parts lose detail, and small dark spots can stay where cloth lies on cloth | 5 |
 
