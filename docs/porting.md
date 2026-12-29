@@ -121,8 +121,8 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 
 ### Shaders
 
-The shaders are GLSL. The package [`glsl`](engine.md#the-compiler-of-shaders) makes SPIR-V (`.spv`) from them, with `glslang` for the parts of GLSL that it does not know. For the web `glslang` and `naga` make WGSL. `tools/bit pack` does it for all shaders of a game, so that a finished one starts no program.
-A new form is a new ending in [`shaders.blood`](../packages/gpu/shaders.blood) (`compiled`) and one more step after SPIR-V, on the computer that packs.
+The shaders are GLSL. The package [`glsl`](engine.md#the-compiler-of-shaders) makes SPIR-V (`.spv`) from them, with `glslang` for the parts of GLSL that it does not know. For the web it makes WGSL. `tools/bit pack` does it for all shaders of a game, so that a finished one starts no program.
+A new form is a new ending in [`shaders.blood`](../packages/gpu/shaders.blood) (`compiled`) and one more way out of the tree of `glsl`, or a step after SPIR-V on the computer that packs.
 
 ## sampler: where the time goes
 

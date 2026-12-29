@@ -1,0 +1,167 @@
+/// The functions that GLSL has already, as WGSL.
+namespace glsl
+
+fn Wgsl.offered(mut me: Wgsl, one: Node) -> str fails { Fault } {
+    let offer = OFFERS[one.a].clone()
+    let nodes = [me.shader.links[one.b + i] for i in 0..one.c]
+    match offer.takes {
+        .Picture => return me.picture(offer.name, nodes, one)?
+        .Atomic | .Ray => fail one.lacks("'${offer.name}'")
+        .Wait => return match offer.name { "barrier" => "workgroupBarrier()", "memoryBarrierShared" => "workgroupBarrier()", "memoryBarrierBuffer" => "storageBarrier()", _ => { me.line("storageBarrier();"); "workgroupBarrier()" } }
+        _ => {}
+    }
+    let values = me.values(nodes)?
+    let first = me.shader.type_of(nodes[0])
+    let last = me.shader.type_of(nodes[nodes.len() - 1])
+    let rows: u32 = 1
+    for node in nodes { rows = std.num.max(rows, me.shader.type_of(node).rows) }
+    let kind = me.kind(one.kind, one)?
+    if offer.takes == .Mix && last.base == .Bool { return "select(${values[0]}, ${values[1]}, ${values[2]})" }
+    if offer.takes == .Floats || offer.takes == .Numbers || offer.takes == .Mix {
+        for i in 0..values.len() { if offer.name != "refract" { let text = me.spread(me.shader.kind_of(nodes[i]), rows, values[i], one)?; values[i] = text } }
+    }
+    let all = std.text.join(values, ", ")
+    if offer.takes == .Cast { return if me.shader.kind_of(nodes[0]) == one.kind { values[0].clone() } else { "bitcast<$kind>($all)" } }
+    match offer.name {
+        "mod" => {
+            let name = "engine_mod$rows"
+            me.help(name, "(a: $kind, b: $kind) -> $kind { return a - b * floor(a / b); }")
+            "$name($all)"
+        }
+        "inverse" => me.inverse(first.rows, values[0])
+        "outerProduct" => {
+            let (a, b) = (me.kind(me.shader.kind_of(nodes[0]), one)?, me.kind(me.shader.kind_of(nodes[1]), one)?)
+            let name = "engine_outer${first.rows}${last.rows}"
+            me.help(name, "(a: $a, b: $b) -> $kind { return $kind(${std.text.join([("a * b[$i]") for i in 0..last.rows], ", ")}); }")
+            "$name($all)"
+        }
+        "matrixCompMult" => {
+            let name = "engine_parts${first.columns}${first.rows}"
+            me.help(name, "(a: $kind, b: $kind) -> $kind { return $kind(${std.text.join([("a[$i] * b[$i]") for i in 0..first.columns], ", ")}); }")
+            "$name($all)"
+        }
+        "isnan" | "isinf" => {
+            let shape = if rows == 1 { "u32" } else { "vec${rows}u" }
+            "((bitcast<$shape>($all) & $shape(0x7fffffffu)) ${if offer.name == "isnan" { ">" } else { "==" }} $shape(0x7f800000u))"
+        }
+        "not" => "(!$all)"
+        "dot" => if rows == 1 { "(${values[0]} * ${values[1]})" } else { "dot($all)" }
+        "normalize" => if rows == 1 { "sign($all)" } else { "normalize($all)" }
+        "reflect" | "refract" | "faceforward" => {
+            if first.rows == 1 { fail one.lacks("'${offer.name}' of single numbers") }
+            "${if offer.name == "faceforward" { "faceForward" } else { offer.name.clone() }}($all)"
+        }
+        "atan" => if values.len() == 2 { "atan2($all)" } else { "atan($all)" }
+        "inversesqrt" => "inverseSqrt($all)"
+        "roundEven" => "round($all)"
+        "bitCount" => "$kind(countOneBits($all))"
+        "findLSB" => "$kind(firstTrailingBit($all))"
+        "findMSB" => "$kind(firstLeadingBit($all))"
+        "bitfieldReverse" => "reverseBits($all)"
+        "bitfieldExtract" => "extractBits(${values[0]}, u32(${values[1]}), u32(${values[2]}))"
+        "bitfieldInsert" => "insertBits(${values[0]}, ${values[1]}, u32(${values[2]}), u32(${values[3]}))"
+        "packSnorm4x8" => "pack4x8snorm($all)"
+        "packUnorm4x8" => "pack4x8unorm($all)"
+        "packSnorm2x16" => "pack2x16snorm($all)"
+        "packUnorm2x16" => "pack2x16unorm($all)"
+        "packHalf2x16" => "pack2x16float($all)"
+        "unpackSnorm4x8" => "unpack4x8snorm($all)"
+        "unpackUnorm4x8" => "unpack4x8unorm($all)"
+        "unpackSnorm2x16" => "unpack2x16snorm($all)"
+        "unpackUnorm2x16" => "unpack2x16unorm($all)"
+        "unpackHalf2x16" => "unpack2x16float($all)"
+        _ => if offer.takes == .Slope { "${offer.name.replace("dFd", "dpd")}($all)" } else { "${offer.name}($all)" }
+    }
+}
+
+/// The matrix that undoes another one: its minors, turned over, divided by the determinant.
+fn Wgsl.inverse(mut me: Wgsl, side: u32, value: str) -> str {
+    let kind = "mat${side}x${side}f"
+    let name = "engine_inverse$side"
+    let body = match side {
+        2 => "return mat2x2f(m[1][1], -m[0][1], -m[1][0], m[0][0]) * (1f / determinant(m));"
+        3 => "let a = cross(m[1], m[2]); let b = cross(m[2], m[0]); let c = cross(m[0], m[1]); return transpose(mat3x3f(a, b, c)) * (1f / dot(m[0], a));"
+        _ => {
+            let text = "let a = m[0]; let b = m[1]; let c = m[2]; let d = m[3];\n"
+            text.push("let s = cross(a.xyz, b.xyz); let t = cross(c.xyz, d.xyz); let u = a.xyz * b.w - b.xyz * a.w; let v = c.xyz * d.w - d.xyz * c.w;\n")
+            text.push("let n = 1f / (dot(s, v) + dot(t, u)); let i = s * n; let j = t * n; let k = u * n; let l = v * n;\n")
+            text.push("let e = cross(b.xyz, l) + j * b.w; let f = cross(l, a.xyz) - j * a.w; let g = cross(d.xyz, k) + i * d.w; let h = cross(k, c.xyz) - i * c.w;\n")
+            text.push("return mat4x4f(e.x, f.x, g.x, h.x, e.y, f.y, g.y, h.y, e.z, f.z, g.z, h.z, -dot(b.xyz, j), dot(a.xyz, j), -dot(d.xyz, i), dot(c.xyz, i));")
+            text
+        }
+    }
+    me.help(name, "(m: $kind) -> $kind { $body }")
+    "$name($value)"
+}
+
+/// A read of a picture.
+fn Wgsl.picture(mut me: Wgsl, full: str, nodes: [u32], node: Node) -> str fails { Fault } {
+    let one = me.shader.type_of(nodes[0])
+    let name = full.replace("Proj", "")
+    let shape = one.picture
+    let values = me.values(nodes)?
+    let (picture, how) = (values[0].clone(), "")
+    let root = me.shader.root_of(nodes[0])
+    if one.base == .Pair {
+        let couple = me.shader.nodes[nodes[0]]
+        if couple.op != .Couple { fail node.lacks("a sampler that is a picture too") }
+        picture = me.value(couple.a)?
+        how = me.value(couple.b)?
+        root = me.shader.root_of(couple.a)
+    }
+    let depth = root > 0 && me.is_depth(root - 1)
+    if name == "textureSize" {
+        let level = if values.len() > 1 { ", ${values[1]}" } else { "" }
+        let size = "textureDimensions($picture$level)"
+        if shape.layers { return "vec3i(vec2i($size), i32(textureNumLayers($picture)))" }
+        return if shape.dimensions == 3 { "vec3i($size)" } else if shape.dimensions == 1 { "i32($size)" } else { "vec2i($size)" }
+    }
+    if name == "textureSamples" { return "i32(textureNumSamples($picture))" }
+    if name == "textureQueryLevels" { return "i32(textureNumLevels($picture))" }
+    if name == "textureQueryLod" { fail node.lacks("'$name'") }
+    if full != name {
+        let all = me.keep(values[1])
+        let last = me.shader.type_of(nodes[1]).rows - 1
+        values[1] = "($all.${letters_of(last, if last == 1 { 0 } else if last == 2 { 0x10 } else { 0x210 })} / $all.${letters_of(1, last)})"
+    }
+    let whole_place = if shape.layers || shape.compared { me.keep(values[1]) } else { values[1].clone() }
+    let place = whole_place.clone()
+    if shape.layers {
+        let own = if shape.cube { "xyz" } else { "xy" }
+        let layer = letters_of(1, shape.spread() - 1)
+        place = if name.starts_with("texelFetch") { "$place.$own, $place.$layer" } else { "$place.$own, i32(round($place.$layer))" }
+    } else if shape.compared { place = "$place.${if shape.cube { "xyz" } else { "xy" }}" }
+    if name.starts_with("texelFetch") {
+        if name == "texelFetchOffset" { fail node.lacks("'$name'") }
+        let read = "textureLoad($picture, $place, ${values[2]})"
+        return if depth { "vec4f($read, 0f, 0f, 1f)" } else { read }
+    }
+    let whole = "$picture, $how, $place"
+    if name.starts_with("textureGather") {
+        let moves = name == "textureGatherOffset"
+        if moves && !me.shader.is_number(nodes[2]) { fail node.lacks("'$name' with a step that changes") }
+        let step = if moves { ", ${values[2]}" } else { "" }
+        if shape.compared { return "textureGatherCompare($whole, ${values[2]})" }
+        if depth { return "textureGather($whole$step)" }
+        let part = if nodes.len() > (if moves { 3u64 } else { 2 }) { values[values.len() - 1].clone() } else { "0i" }
+        return "textureGather($part, $whole$step)"
+    }
+    if shape.compared {
+        let against = "$whole_place.${letters_of(1, shape.spread())}"
+        let lowest = name == "textureLod" && me.shader.is_number(nodes[2]) && me.shader.values(nodes[2])[0] == 0.0
+        if !lowest && name != "texture" && name != "textureOffset" || values.len() > 2 && !lowest && name != "textureOffset" { fail node.lacks("'$name' with a depth and smaller copies") }
+        let step = if name == "textureOffset" { ", ${values[2]}" } else { "" }
+        return "textureSampleCompare${if lowest || me.shader.stage != .Fragment { "Level" } else { "" }}($whole, $against$step)"
+    }
+    let explicit = me.shader.stage != .Fragment
+    let read = match name {
+        "texture" => if explicit { "textureSampleLevel($whole, 0f)" } else if values.len() > 2 { "textureSampleBias($whole, ${values[2]})" } else { "textureSample($whole)" }
+        "textureOffset" => if explicit { "textureSampleLevel($whole, 0f, ${values[2]})" } else if values.len() > 3 { "textureSampleBias($whole, ${values[3]}, ${values[2]})" } else { "textureSample($whole, ${values[2]})" }
+        "textureLod" => "textureSampleLevel($whole, ${values[2]})"
+        "textureLodOffset" => "textureSampleLevel($whole, ${values[2]}, ${values[3]})"
+        "textureGrad" => "textureSampleGrad($whole, ${values[2]}, ${values[3]})"
+        _ => "textureSampleGrad($whole, ${values[2]}, ${values[3]}, ${values[4]})"
+    }
+    if depth { fail node.lacks("a picture that is compared here and read there") }
+    read
+}

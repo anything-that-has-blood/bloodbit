@@ -1,0 +1,268 @@
+/// The values of a shader as WGSL.
+namespace glsl
+
+/// The text of a place, with the numbers that are picked out of it. `whole`: yes and no are whole numbers there.
+struct Spot { text: str, kind: u32, whole: bool = false, picks: u32 = 0, count: u32 = 0 }
+
+/// The texts of values that belong together. When a later one needs steps, the earlier ones get their names before.
+fn Wgsl.values(mut me: Wgsl, nodes: [u32]) -> Vec<str> fails { Fault } {
+    let last: u64 = 0
+    for i in 0..nodes.len() { if me.acts[nodes[i]] { last = i } }
+    let made: Vec<str> = []
+    for i in 0..nodes.len() {
+        let base = me.shader.type_of(nodes[i]).base
+        let text = if base == .Pair { "" } else { me.value(nodes[i])? }
+        let still = me.shader.is_number(nodes[i]) || base == .Pair || base == .Texture || base == .Sampler || base == .Compare
+        made.push(if i < last && !still { me.keep(text) } else { text })
+    }
+    made
+}
+
+/// The text of a value. It needs no brackets round it.
+fn Wgsl.value(mut me: Wgsl, number: u32) -> str fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Number => me.constant(one.kind, me.shader.values(number), one)?
+        .Read | .Member | .Index | .Pick => me.spot(number, false)?.loaded()
+        .Negative => { let value = me.value(one.a)?; if is_matrix(one.kind) { "($value * (-1f))" } else if me.shader.types.at(one.kind).base == .Uint { "(0u - $value)" } else { "(-$value)" } }
+        .Not => "(!${me.value(one.a)?})"
+        .Turn => "(~${me.value(one.a)?})"
+        .Convert => { let value = me.value(one.a)?; "${me.kind(one.kind, one)?}($value)" }
+        .Make => me.made(one)?
+        .Both | .Either => me.short(one)?
+        .Choose => me.chosen(one)?
+        .Set | .Change | .StepBefore | .StepAfter => me.written(one, true)?
+        .Call => me.called(one)?
+        .Offer => me.offered(one)?
+        .Then => { me.run(one.a)?; me.value(one.b)? }
+        .Count => "i32(arrayLength(&${me.spot(one.a, false)?.text}))"
+        _ => {
+            let both = me.values([one.a, one.b])?
+            me.sign(one.op, one.kind, me.shader.kind_of(one.a), me.shader.kind_of(one.b), both[0], both[1], one)?
+        }
+    }
+}
+
+fn Spot.name(spot: Spot) -> str { if spot.count == 0 { spot.text.clone() } else { "${spot.text}.${letters_of(spot.count, spot.picks)}" } }
+
+fn Spot.rows(spot: Spot) -> u32 { if spot.count > 0 { spot.count } else { spot.kind - TYPE_BOOL + 1 } }
+
+fn Spot.loaded(spot: Spot) -> str {
+    if !spot.whole { return spot.name() }
+    if spot.rows() == 1 { "(${spot.name()} != 0u)" } else { "(${spot.name()} != vec${spot.rows()}u(0u))" }
+}
+
+/// The place that a node names, or its value. With `twice` the text can stand in several statements.
+fn Wgsl.spot(mut me: Wgsl, number: u32, twice: bool) -> Spot fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Read => return Spot { text: me.variable(one.a, one)?, kind: one.kind }
+        .Member => {
+            let spot = me.spot(one.a, twice)?
+            let name = me.shader.text(me.shader.types.fields(spot.kind)[one.b].name)
+            let root = me.shader.nodes[one.a]
+            let in_block = root.op == .Read && me.shader.variables[root.a].lies != .Free
+            return Spot { text: "${spot.text}.${name}_", kind: one.kind, whole: in_block && me.shader.types.at(one.kind).base == .Bool }
+        }
+        .Index => {
+            let fixed: Option<u32> = if me.shader.is_number(one.b) { .Some(me.shader.values(one.b)[0].to_u32()) } else { .None }
+            let spot = if me.shader.is_number(one.a) { Spot { text: me.lasting(one.a)?, kind: me.shader.kind_of(one.a) } } else { me.spot(one.a, twice || me.acts[one.b])? }
+            if fixed is .Some(at) {
+                if spot.count > 0 { return Spot { picks: pick_at(spot.picks, at), count: 1, ..spot } }
+                if is_vector(spot.kind) { return Spot { picks: at, count: 1, ..spot } }
+                return Spot { text: "${spot.text}[$at]", kind: one.kind }
+            }
+            let index = me.value(one.b)?
+            return Spot { text: "${spot.loaded()}[${if twice { me.keep(index) } else { index }}]", kind: one.kind }
+        }
+        .Pick => {
+            let spot = me.spot(one.a, twice)?
+            let same = one.c == me.shader.types.at(spot.kind).rows
+            for i in 0..one.c { if pick_at(one.b, i) != i { same = false } }
+            return if same { spot } else { Spot { picks: one.b, count: one.c, ..spot } }
+        }
+        _ => {}
+    }
+    Spot { text: me.value(number)?, kind: one.kind }
+}
+
+fn Wgsl.store(mut me: Wgsl, spot: Spot, value: str) {
+    let text = if !spot.whole { value.clone() } else if spot.rows() == 1 { "u32($value)" } else { "vec${spot.rows()}u($value)" }
+    if spot.count < 2 { me.line("${spot.name()} = $text;"); return }
+    let kept = me.keep(text)
+    for i in 0..spot.count { me.line("${spot.text}.${letters_of(1, pick_at(spot.picks, i))} = $kept.${letters_of(1, i)};") }
+}
+
+/// Everything that changes a variable. Gives the value, when somebody `asks` for it.
+fn Wgsl.written(mut me: Wgsl, one: Node, asks: bool) -> str fails { Fault } {
+    let steps = one.op == .StepBefore || one.op == .StepAfter
+    let spot = me.spot(one.a, one.op != .Set || me.acts[one.b])?
+    if steps {
+        let base: Base = if me.shader.types.at(one.kind).base == .Uint { .Uint } else { me.shader.types.at(one.kind).base }
+        let before = if asks { me.keep(spot.loaded()) } else { spot.loaded() }
+        let after = me.sign(one.how, one.kind, one.kind, vector_of(base, 1), before, me.single(base, 1.0, one)?, one)?
+        if asks && one.op == .StepBefore { after = me.keep(after) }
+        me.store(spot, after)
+        return if one.op == .StepBefore { after } else { before }
+    }
+    let value = if one.op == .Set { me.value(one.b)? } else {
+        let before = if me.acts[one.b] { "" } else { spot.loaded() }
+        let right = me.value(one.b)?
+        if before == "" { right = me.keep(right); before = spot.loaded() }
+        me.sign(one.how, one.kind, me.shader.kind_of(one.a), me.shader.kind_of(one.b), before, right, one)?
+    }
+    if asks { value = me.keep(value) }
+    me.store(spot, value)
+    value
+}
+
+fn Wgsl.short(mut me: Wgsl, one: Node) -> str fails { Fault } {
+    let left = me.value(one.a)?
+    if !me.acts[one.b] { return "($left ${if one.op == .Both { "&&" } else { "||" }} ${me.value(one.b)?})" }
+    let name = me.fresh()
+    me.line("var $name = $left;")
+    me.line("if (${if one.op == .Both { name.clone() } else { "!$name" }}) {")
+    let right = me.value(one.b)?
+    me.line("$name = $right;\n}")
+    name
+}
+
+/// `yes ? one : other`. Only one of them runs, when it is more than a variable or a number.
+fn Wgsl.chosen(mut me: Wgsl, one: Node) -> str fails { Fault } {
+    let yes = me.value(one.a)?
+    if me.shader.is_leaf(one.b) && me.shader.is_leaf(one.c) && is_plain(one.kind) && !is_matrix(one.kind) {
+        let first = me.value(one.b)?
+        let second = me.value(one.c)?
+        return "select($second, $first, $yes)"
+    }
+    let name = me.fresh()
+    if one.kind != TYPE_VOID { let kind = me.kind(one.kind, one)?; me.line("var $name: $kind;") }
+    me.line("if ($yes) {")
+    if one.kind == TYPE_VOID { me.run(one.b)? } else { let value = me.value(one.b)?; me.line("$name = $value;") }
+    me.line("} else {")
+    if one.kind == TYPE_VOID { me.run(one.c)? } else { let value = me.value(one.c)?; me.line("$name = $value;") }
+    me.line("}")
+    if one.kind == TYPE_VOID { "" } else { name }
+}
+
+/// One number as many. A vector stays as it is.
+fn Wgsl.spread(mut me: Wgsl, kind: u32, rows: u32, text: str, node: Node) -> str fails { Fault } {
+    let one = me.shader.types.at(kind)
+    if one.rows > 1 || rows == 1 { text.clone() } else { "${me.kind(vector_of(one.base, rows), node)?}($text)" }
+}
+
+fn text_of(op: Op) -> str {
+    match op {
+        .Add => "+", .Subtract => "-", .Multiply => "*", .Divide => "/", .Remain => "%", .Left => "<<", .Right => ">>", .And => "&", .Or => "|", .Differ => "^"
+        .Less => "<", .More => ">", .AtMost => "<=", .AtLeast => ">=", .Same => "==", _ => "!="
+    }
+}
+
+/// Two values with a sign between them.
+fn Wgsl.sign(mut me: Wgsl, op: Op, kind: u32, first: u32, second: u32, a: str, b: str, node: Node) -> str fails { Fault } {
+    if op == .Same || op == .Other { return me.compared(op, kind, first, a, b, node)? }
+    let (one, two) = (me.shader.types.at(first), me.shader.types.at(second))
+    let plain = "($a ${text_of(op)} $b)"
+    if one.columns > 1 || two.columns > 1 {
+        if op == .Multiply || one.columns == two.columns && op != .Divide { return plain }
+        if op == .Divide && two.columns == 1 { return "($a * (1f / $b))" }
+        let whole = me.shader.types.at(kind)
+        let name = "engine_${match op { .Add => "add", .Subtract => "take", _ => "part" }}_${if one.columns > 1 { "m" } else { "s" }}${if two.columns > 1 { "m" } else { "s" }}${whole.columns}${whole.rows}"
+        let columns = [("${if one.columns > 1 { "a[$i]" } else { "a" }} ${text_of(op)} ${if two.columns > 1 { "b[$i]" } else { "b" }}") for i in 0..whole.columns]
+        let (x, y, z) = (me.kind(first, node)?, me.kind(second, node)?, me.kind(kind, node)?)
+        me.help(name, "(a: $x, b: $y) -> $z { return $z(${std.text.join(columns, ", ")}); }")
+        return "$name($a, $b)"
+    }
+    let rows = std.num.max(one.rows, two.rows)
+    match op {
+        .Left | .Right => {
+            let shape = if rows == 1 { "u32" } else { "vec${rows}u" }
+            let turn = if two.rows != rows { "$shape(u32($b))" } else if two.base == .Uint { b.clone() } else { "$shape($b)" }
+            "($a ${text_of(op)} $turn)"
+        }
+        .And | .Or | .Differ => "(${me.spread(first, rows, a, node)?} ${text_of(op)} ${me.spread(second, rows, b, node)?})"
+        .Remain => {
+            if one.base == .Uint { return plain }
+            let shape = me.kind(kind, node)?
+            let name = "engine_remain$rows"
+            me.help(name, "(a: $shape, b: $shape) -> $shape { let r = a % b; return r + select($shape(0), b, (r != $shape(0)) & ((r ^ b) < $shape(0))); }")
+            "$name(${me.spread(first, rows, a, node)?}, ${me.spread(second, rows, b, node)?})"
+        }
+        _ => plain
+    }
+}
+
+/// A function that only the text for browsers has.
+fn Wgsl.help(mut me: Wgsl, name: str, rest: str) { if me.helpers.insert(name.clone()) { me.out.push("fn $name$rest\n") } }
+
+fn Wgsl.compared(mut me: Wgsl, op: Op, kind: u32, first: u32, a: str, b: str, node: Node) -> str fails { Fault } {
+    let one = me.shader.types.at(first)
+    let sign = text_of(op)
+    if is_plain(first) && one.columns == 1 { return if one.rows == 1 || kind != TYPE_BOOL { "($a $sign $b)" } else { "${if op == .Same { "all" } else { "any" }}($a $sign $b)" } }
+    let (x, y) = (me.keep(a), me.keep(b))
+    let parts: Vec<str> = []
+    if one.base == .Struct { for field in me.shader.types.fields(first).to_vec() { let name = me.shader.text(field.name); parts.push(me.compared(op, TYPE_BOOL, field.kind, "$x.${name}_", "$y.${name}_", node)?) } } else {
+        let (part, _) = me.shader.types.part(first, 0)
+        for i in 0..(if one.base == .Array { one.length } else { one.columns }) { parts.push(me.compared(op, TYPE_BOOL, part, "$x[$i]", "$y[$i]", node)?) }
+    }
+    "(${std.text.join(parts, if op == .Same { " && " } else { " || " })})"
+}
+
+/// A value of parts.
+fn Wgsl.made(mut me: Wgsl, one: Node) -> str fails { Fault } {
+    let nodes = [me.shader.links[one.b + i] for i in 0..one.c]
+    let inputs = me.values(nodes)?
+    let name = me.kind(one.kind, one)?
+    if !is_plain(one.kind) || !me.shader.is_mixed(one) { return "$name(${std.text.join(inputs, ", ")})" }
+    let whole = me.shader.types.at(one.kind)
+    let first = me.shader.type_of(nodes[0])
+    let parts: Vec<str> = []
+    if whole.columns > 1 && first.columns > 1 {
+        let from_ = me.keep(inputs[0])
+        for column in 0..whole.columns { for row in 0..whole.rows { parts.push(if column < first.columns && row < first.rows { "$from_[$column][$row]" } else if row == column { "1f" } else { "0f" }) } }
+        return "$name(${std.text.join(parts, ", ")})"
+    }
+    if whole.columns > 1 && one.c == 1 && first.rows == 1 {
+        let from_ = me.keep(inputs[0])
+        for column in 0..whole.columns { for row in 0..whole.rows { parts.push(if row == column { from_.clone() } else { "0f" }) } }
+        return "$name(${std.text.join(parts, ", ")})"
+    }
+    let size = (whole.rows * whole.columns).to_u64()
+    for i in 0..inputs.len() {
+        let kind = me.shader.type_of(nodes[i])
+        if kind.rows == 1 { parts.push(inputs[i].clone()); continue }
+        let from_ = me.keep(inputs[i])
+        for column in 0..kind.columns { for row in 0..kind.rows { if parts.len() < size { parts.push(if kind.columns > 1 { "$from_[$column][$row]" } else { "$from_.${letters_of(1, row)}" }) } } }
+    }
+    "$name(${std.text.join(parts, ", ")})"
+}
+
+/// The call of a function of the shader. What it writes into its inputs goes through variables that belong only to the call.
+fn Wgsl.called(mut me: Wgsl, one: Node) -> str fails { Fault } {
+    let inputs = me.shader.functions[one.a].inputs.clone()
+    let nodes = [me.shader.links[one.b + i] for i in 0..one.c]
+    let last: u64 = 0
+    let writes = false
+    for i in 0..nodes.len() { if me.acts[nodes[i]] { last = i }; if me.shader.variables[inputs[i]].room == .Back { writes = true } }
+    let words: Vec<str> = []
+    let back: Vec<(Spot, str)> = []
+    for i in 0..nodes.len() {
+        let wants = me.shader.variables[inputs[i]]
+        if wants.room != .Back {
+            let text = me.value(nodes[i])?
+            words.push(if i < last && wants.room != .Thing && !me.shader.is_number(nodes[i]) { me.keep(text) } else { text })
+            continue
+        }
+        let spot = me.spot(nodes[i], true)?
+        let name = me.fresh()
+        if wants.first > 0 { let kind = me.kind(wants.kind, one)?; me.line("var $name: $kind;") } else { me.line("var $name = ${spot.loaded()};") }
+        words.push("&$name")
+        back.push((spot, name))
+    }
+    let text = "${me.named(me.shader.functions[one.a].name, one.a)}(${std.text.join(words, ", ")})"
+    if !writes { return text }
+    let given = ""
+    if one.kind == TYPE_VOID { me.line("$text;") } else { given = me.keep(text) }
+    for i in 0..back.len() { me.store(back[i].0, back[i].1) }
+    given
+}

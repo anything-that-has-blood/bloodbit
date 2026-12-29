@@ -16,5 +16,5 @@ while [ -n "$new" ]; do
         done
     done
 done
-state=$(git ls-tree -r HEAD -- $used assets package.lock tools/setup.sh packages/bit/web.blood packages/bit/page.blood packages/bit/naga.blood packages/bit/copy.blood) || exit 1
+state=$(git ls-tree -r HEAD -- $used assets package.lock tools/setup.sh packages/bit/web.blood packages/bit/page.blood packages/bit/linker.blood packages/bit/copy.blood) || exit 1
 echo "$state" | grep -v '_tests\.blood$' | sort | git hash-object --stdin

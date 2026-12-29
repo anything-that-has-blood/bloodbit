@@ -1,0 +1,113 @@
+/// The statements of a shader as WGSL.
+namespace glsl
+
+/// Whether nothing behind this statement runs.
+fn Shader.ends(me: Shader, number: u32) -> bool {
+    let one = me.nodes[number]
+    match one.op {
+        .Return | .Break | .Continue => true
+        .Block => one.c > 0 && me.ends(me.links[one.b + one.c - 1])
+        .If => one.c > 0 && me.ends(one.b) && me.ends(one.c)
+        _ => false
+    }
+}
+
+fn Wgsl.statement(mut me: Wgsl, number: u32) fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Run => me.run(one.a)?
+        .Declare => me.declare(one)?
+        .Block => { for i in 0..one.c { me.statement(me.shader.links[one.b + i])? } }
+        .If => {
+            let yes = me.value(one.a)?
+            me.line("if ($yes) {")
+            me.statement(one.b)?
+            if one.c > 0 { me.line("} else {"); me.statement(one.c)? }
+            me.line("}")
+        }
+        .For => { me.statement(one.a)?; me.loop_(one.b, me.shader.links[one.c + 1], me.shader.links[one.c])? }
+        .While => me.loop_(one.a, one.b, 0)?
+        .Do => {
+            me.line("loop {")
+            me.statement(one.a)?
+            me.line("continuing {")
+            let yes = me.value(one.b)?
+            me.line("break if !($yes);\n}\n}")
+        }
+        .Switch => me.switched(one)?
+        .Break => me.line("break;")
+        .Continue => me.line("continue;")
+        .Return => { if one.a > 0 { let value = me.value(one.a)?; me.line("return $value;") } else { me.line("return;") } }
+        .Discard => me.line("discard;")
+        _ => {}
+    }
+}
+
+fn Wgsl.declare(mut me: Wgsl, one: Node) fails { Fault } {
+    let variable = me.shader.variables[one.a]
+    while me.known.len() <= one.a.to_u64() { me.known.push(false) }
+    let name = me.named(variable.name, one.a)
+    let kind = me.kind(variable.kind, one)?
+    if one.b == 0 { me.line("var $name: $kind;") } else {
+        let value = me.value(one.b)?
+        me.line("${if variable.changed || !is_plain(variable.kind) || is_matrix(variable.kind) { "var" } else { "let" }} $name: $kind = $value;")
+    }
+    me.known[one.a] = true
+}
+
+/// A loop with its condition at the start.
+fn Wgsl.loop_(mut me: Wgsl, yes: u32, body: u32, step: u32) fails { Fault } {
+    me.line("loop {")
+    if yes > 0 { let value = me.value(yes)?; me.line("if (!($value)) { break; }") }
+    me.statement(body)?
+    if step > 0 { me.line("continuing {"); me.statement(step)?; me.line("}") }
+    me.line("}")
+}
+
+/// WGSL has no way from one case into the next one: such a case gets the steps of the next one too.
+fn Wgsl.switched(mut me: Wgsl, one: Node) fails { Fault } {
+    let value = me.value(one.a)?
+    me.line("switch ($value) {")
+    let others = false
+    let at: u32 = 0
+    while at < one.c {
+        let labels: Vec<str> = []
+        while at < one.c {
+            let label = me.shader.nodes[me.shader.links[one.b + at]]
+            if label.op == .Default { others = true; labels.push("default") } else if label.op == .Case { labels.push(me.value(label.a)?) } else { break }
+            at += 1
+        }
+        me.line("case ${std.text.join(labels, ", ")}: {")
+        let inner = at
+        while inner < one.c {
+            let number = me.shader.links[one.b + inner]
+            inner += 1
+            let op = me.shader.nodes[number].op
+            if op == .Case || op == .Default { continue }
+            me.statement(number)?
+            if me.shader.ends(number) { break }
+        }
+        me.line("}")
+        while at < one.c { let op = me.shader.nodes[me.shader.links[one.b + at]].op; if op == .Case || op == .Default { break }; at += 1 }
+    }
+    if !others { me.line("default: {}") }
+    me.line("}")
+}
+
+/// A value for what it does, not for what it is.
+fn Wgsl.run(mut me: Wgsl, number: u32) fails { Fault } {
+    let one = me.shader.nodes[number]
+    match one.op {
+        .Set | .Change | .StepBefore | .StepAfter => { let _ = me.written(one, false)? }
+        .Then => { me.run(one.a)?; me.run(one.b)? }
+        .Call => {
+            let text = me.called(one)?
+            if me.acts[number] && !text.ends_with(")") { return }
+            me.line(if one.kind == TYPE_VOID { "$text;" } else { "_ = $text;" })
+        }
+        _ => {
+            let text = me.value(number)?
+            if one.kind == TYPE_VOID && text != "" { me.line("$text;") } else if text.contains("(") { me.line("_ = $text;") }
+        }
+    }
+}

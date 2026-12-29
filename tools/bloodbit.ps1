@@ -8,7 +8,7 @@
 #   tools\bloodbit.ps1 bit pack cube    makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
 #   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
-#   tools\bloodbit.ps1 bit web cube     makes the page of a game for browsers in dist\cube-web; Rust must be there: winget install Rustlang.Rustup
+#   tools\bloodbit.ps1 bit web cube     makes the page of a game for browsers in dist\cube-web
 #   tools\bloodbit.ps1 bit add fox.glb  brings an asset into the game, `bit search fox` looks for one (see docs/assets.md)
 #   tools\bloodbit.ps1 bit update      in a game: brings its engine to the newest version
 # Install first: git, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:

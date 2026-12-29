@@ -1,0 +1,323 @@
+/// Writes a shader as WGSL, the language that browsers read: https://www.w3.org/TR/WGSL/
+namespace glsl
+
+/// `out` is the finished text, and `code` that of the function that is written now.
+struct Wgsl {
+    shader: Shader
+    out: str = ""
+    code: str = ""
+    next: u32 = 0
+    /// Nodes that need steps before their value: writes, jumps, and values that stand in the text several times.
+    acts: Vec<bool> = []
+    /// Pictures that are only compared with a depth.
+    depths: Vec<bool> = []
+    known: Vec<bool> = []
+    structs: Vec<bool> = []
+    helpers: std.Set<str> = std.Set.new()
+    constants: std.Map<str, str> = std.Map.new()
+    faces: Vec<u32> = []
+}
+
+fn Node.lacks(node: Node, words: str) -> Fault { Fault { file: node.file, line: node.line, words: "$words does not exist in browsers", missing: true } }
+
+fn Wgsl.line(mut me: Wgsl, text: str) { me.code.push(text); me.code.push("\n") }
+
+/// Holds a value under a name of its own.
+fn Wgsl.keep(mut me: Wgsl, text: str) -> str {
+    me.next += 1
+    me.line("let t${me.next} = $text;")
+    "t${me.next}"
+}
+
+fn Wgsl.fresh(mut me: Wgsl) -> str { me.next += 1; "t${me.next}" }
+
+/// A name of the shader with a number, so that it is no word of WGSL and hides no other name.
+fn Wgsl.named(me: Wgsl, word: u32, number: u32) -> str { let text = me.shader.text(word); if text.starts_with("_") { "n${text}_$number" } else { "${text}_$number" } }
+
+fn letters_of(rows: u32, picks: u32) -> str {
+    let made = ""
+    for i in 0..rows { made.push(match pick_at(picks, i) { 0 => "x", 1 => "y", 2 => "z", _ => "w" }) }
+    made
+}
+
+/// The name of a type. In a block yes and no are whole numbers.
+fn Wgsl.kind(mut me: Wgsl, kind: u32, node: Node, in_block: bool = false) -> str fails { Fault } {
+    let one = me.shader.types.at(kind)
+    let single = match one.base { .Bool => "bool", .Int => "i32", .Uint => "u32", _ => "f32" }
+    match one.base {
+        .Struct => {
+            let name = "${me.shader.text(me.shader.types.struct_names[one.of])}_s${one.of}"
+            while me.structs.len() <= one.of.to_u64() { me.structs.push(false) }
+            if me.structs[one.of] { return name }
+            me.structs[one.of] = true
+            let text = "struct $name {\n"
+            for field in me.shader.types.fields(kind).to_vec() { let own = if in_block && me.shader.types.at(field.kind).base == .Bool { vector_of(.Uint, me.shader.types.at(field.kind).rows) } else { field.kind }; text.push("${me.shader.text(field.name)}_: ${me.kind(own, node)?},\n") }
+            me.out.push("$text}\n")
+            name
+        }
+        .Array => if one.length > 0 { "array<${me.kind(one.of, node)?}, ${one.length}>" } else { "array<${me.kind(one.of, node)?}>" }
+        .Texture => me.picture_kind(one.picture, false, node)?
+        .Sampler => "sampler"
+        .Compare => "sampler_comparison"
+        .Pair | .Scene | .Query | .Void => fail node.lacks("'${me.shader.kind_name(kind)}'")
+        _ => {
+            if one.columns > 1 { return "mat${one.columns}x${one.rows}f" }
+            if one.rows == 1 { return single }
+            match one.base { .Bool => "vec${one.rows}<bool>", .Int => "vec${one.rows}i", .Uint => "vec${one.rows}u", _ => "vec${one.rows}f" }
+        }
+    }
+}
+
+fn Wgsl.picture_kind(me: Wgsl, picture: Picture, depth: bool, node: Node) -> str fails { Fault } {
+    let shape = "${if picture.cube { "cube" } else { "${picture.dimensions}d" }}${if picture.layers { "_array" } else { "" }}"
+    if picture.dimensions == 1 && picture.layers || picture.samples && picture.layers { fail node.lacks("a texture '$shape'") }
+    if depth { return "texture_depth_$shape" }
+    let texel = match picture.texel { .Int => "i32", .Uint => "u32", _ => "f32" }
+    if picture.samples { "texture_multisampled_$shape<$texel>" } else { "texture_$shape<$texel>" }
+}
+
+/// A number as WGSL writes it. Those that never end do not exist there.
+fn Wgsl.single(me: Wgsl, base: Base, value: f64, node: Node) -> str fails { Fault } {
+    match base {
+        .Bool => if value != 0.0 { "true" } else { "false" }
+        .Int => if value <= -2147483648.0 { "i32(-2147483648)" } else if value < 0.0 { "(${value.to_i64()}i)" } else { "${value.to_i64()}i" }
+        .Uint => "${value.to_i64()}u"
+        _ => {
+            let small = value.to_f32()
+            if small.is_nan() || std.f32.abs(small) > 3.4028235e38f32 { fail node.lacks("a number without an end or without a value") }
+            if small < 0.0f32 || 1.0f32 / small < 0.0f32 { "(${small}f)" } else { "${small}f" }
+        }
+    }
+}
+
+fn Wgsl.constant(mut me: Wgsl, kind: u32, values: [f64], node: Node) -> str fails { Fault } {
+    let one = me.shader.types.at(kind)
+    if is_single(kind) { return me.single(one.base, values[0], node)? }
+    let name = me.kind(kind, node)?
+    let parts: Vec<str> = []
+    if is_plain(kind) {
+        let same = one.columns == 1
+        for value in values { if value != values[0] || 1.0 / value != 1.0 / values[0] { same = false } }
+        if same { return "$name(${me.single(one.base, values[0], node)?})" }
+        for value in values { parts.push(me.single(one.base, value, node)?) }
+        return "$name(${std.text.join(parts, ", ")})"
+    }
+    let count = if one.base == .Array { one.length } else { me.shader.types.fields(kind).len().to_u32() }
+    let at: u64 = 0
+    for i in 0..count {
+        let part = if one.base == .Struct { me.shader.types.fields(kind)[i].kind } else { one.of }
+        let size = me.shader.types.size(part)
+        parts.push(me.constant(part, values[at..at + size], node)?)
+        at += size
+    }
+    "$name(${std.text.join(parts, ", ")})"
+}
+
+/// A constant with a name, for one that the card indexes.
+fn Wgsl.lasting(mut me: Wgsl, number: u32) -> str fails { Fault } {
+    let node = me.shader.nodes[number]
+    let text = me.constant(node.kind, me.shader.values(number), node)?
+    if me.constants.lookup(text) is .Some(name) { return name.clone() }
+    let name = "c${me.constants.len()}"
+    me.out.push("const $name = $text;\n")
+    me.constants.insert(text, name.clone())
+    name
+}
+
+/// The name of a variable. A global one is written when somebody asks for it first.
+fn Wgsl.variable(mut me: Wgsl, number: u32, node: Node) -> str fails { Fault } {
+    let one = me.shader.variables[number]
+    let name = me.named(one.name, number)
+    while me.known.len() <= number.to_u64() { me.known.push(false) }
+    if one.room == .Back { return "(*$name)" }
+    if me.known[number] || one.room == .Given || one.room == .Fixed { return name }
+    me.known[number] = true
+    let slot = "@group(${one.set}) @binding(${one.binding}) "
+    match one.room {
+        .Local => fail node.lacks("a jump over the variable '${me.shader.text(one.name)}'")
+        .Uniform | .Buffer => {
+            if !me.shader.types.is_even_block(one.kind, one.lies) { fail node.lacks("the way in which '${me.shader.text(one.name)}' lies: with vec4 and mat4 it works,") }
+            let kind = me.kind(one.kind, node, true)?
+            me.out.push("${slot}var<${if one.room == .Uniform { "uniform" } else if one.writes { "storage, read_write" } else { "storage, read" }}> $name: $kind;\n")
+        }
+        .Thing => {
+            let own = me.shader.types.at(one.kind)
+            let kind = if own.base == .Texture { me.picture_kind(own.picture, me.is_depth(number), node)? } else { me.kind(one.kind, node)? }
+            me.out.push("${slot}var $name: $kind;\n")
+        }
+        .Group => { let kind = me.kind(one.kind, node)?; me.out.push("var<workgroup> $name: $kind;\n") }
+        _ => {
+            if one.room != .Whole { me.faces.push(number) }
+            let kind = me.kind(one.kind, node)?
+            let first = if one.first > 0 && me.shader.is_number(one.first) { " = ${me.constant(one.kind, me.shader.values(one.first), node)?}" } else { "" }
+            me.out.push("var<private> $name: $kind$first;\n")
+        }
+    }
+    name
+}
+
+fn Wgsl.is_depth(me: Wgsl, variable: u32) -> bool { variable.to_u64() < me.depths.len() && me.depths[variable] }
+
+/// Whether a value needs steps before it. Its parts have lower numbers, so that the answers for them are there.
+fn Wgsl.needs_steps(me: Wgsl, node: Node) -> bool {
+    match node.op {
+        .Set | .Change | .StepBefore | .StepAfter | .Then => true
+        .Choose => !(me.shader.is_leaf(node.b) && me.shader.is_leaf(node.c) && is_plain(node.kind) && !is_matrix(node.kind)) || me.acts[node.a]
+        .Call | .Make | .Offer => {
+            for i in 0..node.c { if me.acts[me.shader.links[node.b + i]] { return true } }
+            if node.op == .Call { for input in me.shader.functions[node.a].inputs { if me.shader.variables[input].room == .Back { return true } } }
+            if node.op == .Offer && OFFERS[node.a].takes == .Picture { let one = me.shader.type_of(me.shader.links[node.b]); return one.picture.layers || one.picture.compared }
+            node.op == .Make && is_plain(node.kind) && me.shader.is_mixed(node)
+        }
+        .Same | .Other => me.acts[node.a] || me.acts[node.b] || !is_plain(me.shader.kind_of(node.a)) || me.shader.type_of(node.a).columns > 1
+        .Member | .Pick | .Negative | .Not | .Turn | .Convert | .Count => me.acts[node.a]
+        .Nothing | .Number | .Read | .Declare | .Run | .Block | .If | .For | .While | .Do | .Switch | .Case | .Default | .Break | .Continue | .Return | .Discard => false
+        _ => me.acts[node.a] || me.acts[node.b]
+    }
+}
+
+fn Shader.is_leaf(me: Shader, number: u32) -> bool { let op = me.nodes[number].op; op == .Read || op == .Number }
+
+/// Whether a vector or a matrix comes from parts that WGSL does not take as they are.
+fn Shader.is_mixed(me: Shader, node: Node) -> bool {
+    let whole = me.types.at(node.kind)
+    let first = me.type_of(me.links[node.b])
+    if first.columns > 1 { return true }
+    if node.c == 1 { return whole.columns > 1 || first.rows > whole.rows }
+    let (count, columns, singles) = (0u32, whole.columns > 1, whole.columns > 1)
+    for i in 0..node.c {
+        let one = me.type_of(me.links[node.b + i])
+        if one.columns > 1 { return true }
+        if one.rows != whole.rows { columns = false }
+        if one.rows != 1 { singles = false }
+        count += one.rows
+    }
+    if whole.columns > 1 { !columns && !singles || count != whole.rows * whole.columns } else { count != whole.rows }
+}
+
+/// Finds the pictures that are compared, also through the inputs of functions.
+fn Wgsl.find_depths(mut me: Wgsl) {
+    me.depths = Vec.filled(me.shader.variables.len(), false)
+    let more = true
+    while more {
+        more = false
+        for function in me.shader.functions {
+            if !function.reached { continue }
+            for number in function.first..function.body {
+                let node = me.shader.nodes[number]
+                if node.op == .Couple && me.shader.types.at(node.kind).picture.compared {
+                    let root = me.shader.root_of(node.a)
+                    if root > 0 && !me.depths[root - 1] { me.depths[root - 1] = true; more = true }
+                }
+                if node.op != .Call { continue }
+                for i in 0..node.c {
+                    let input = me.shader.functions[node.a].inputs[i]
+                    if me.shader.variables[input].room != .Thing { continue }
+                    let root = me.shader.root_of(me.shader.links[node.b + i])
+                    if root == 0 || me.depths[root - 1] == me.depths[input] { continue }
+                    me.depths[root - 1] = true
+                    me.depths[input] = true
+                    more = true
+                }
+            }
+        }
+    }
+}
+
+/// One function.
+fn Wgsl.function(mut me: Wgsl, number: u32) fails { Fault } {
+    let kind = me.shader.functions[number].kind
+    let body = me.shader.functions[number].body
+    let node = me.shader.nodes[body]
+    me.code = ""
+    let inputs: Vec<str> = []
+    let copies = ""
+    for input in me.shader.functions[number].inputs.clone() {
+        let one = me.shader.variables[input]
+        let name = me.named(one.name, input)
+        let own = me.shader.types.at(one.kind)
+        let text = if own.base == .Texture { me.picture_kind(own.picture, me.is_depth(input), node)? } else { me.kind(one.kind, node)? }
+        if one.room == .Back { inputs.push("$name: ptr<function, $text>"); continue }
+        if !one.changed { inputs.push("$name: $text"); continue }
+        inputs.push("i$name: $text")
+        copies.push("var $name = i$name;\n")
+    }
+    me.statement(body)?
+    let gives = ""
+    if kind != TYPE_VOID {
+        let text = me.kind(kind, node)?
+        gives = " -> $text"
+        if !me.shader.ends(body) { me.line("return $text();") }
+    }
+    me.out.push("fn ${me.named(me.shader.functions[number].name, number)}(${std.text.join(inputs, ", ")})$gives {\n$copies${me.code}}\n")
+}
+
+/// The word before a variable that comes from another stage, or goes to one.
+fn Wgsl.face(me: Wgsl, one: Variable, node: Node) -> str fails { Fault } {
+    if one.builtin > 0 {
+        let name = match one.builtin - 1 {
+            0 | 15 => "position"
+            42 => "vertex_index"
+            43 => "instance_index"
+            17 => "front_facing"
+            18 => "sample_index"
+            22 => "frag_depth"
+            24 => "num_workgroups"
+            26 => "workgroup_id"
+            27 => "local_invocation_id"
+            28 => "global_invocation_id"
+            29 => "local_invocation_index"
+            _ => fail node.lacks("'${me.shader.text(one.name)}'")
+        }
+        return "@builtin($name)"
+    }
+    let between = (me.shader.stage == .Vertex) == (one.room == .Output)
+    let how = if !between { "" } else if one.flat || me.shader.types.at(one.kind).base != .Float { " @interpolate(flat)" } else if one.straight { " @interpolate(linear)" } else { "" }
+    "@location(${one.location})$how"
+}
+
+/// The whole text.
+fn wgsl_of(move shader: Shader) -> str fails { Fault } {
+    let me = Wgsl { shader }
+    for i in 0..me.shader.nodes.len() { let needs = me.needs_steps(me.shader.nodes[i]); me.acts.push(needs) }
+    me.find_depths()
+    let main: u32 = 0
+    for i in 1..me.shader.functions.len().to_u32() {
+        if !me.shader.functions[i].reached { continue }
+        if me.shader.functions[i].name == MAIN { main = i }
+        me.function(i)?
+    }
+    let node = me.shader.nodes[me.shader.functions[main].body]
+    me.code = ""
+    for number in me.shader.globals.clone() {
+        let one = me.shader.variables[number]
+        if one.first == 0 || number.to_u64() >= me.known.len() || !me.known[number] || me.shader.is_number(one.first) { continue }
+        let value = me.value(one.first)?
+        me.line("${me.variable(number, node)?} = $value;")
+    }
+    let before = std.mem.take(mut me.code)
+    let inputs: Vec<str> = []
+    let fields = ""
+    let gives: Vec<str> = []
+    for number in me.faces.clone() {
+        let one = me.shader.variables[number]
+        if one.builtin == 2 { continue }
+        let name = me.variable(number, node)?
+        let kind = me.kind(one.kind, node)?
+        let face = me.face(one, node)?
+        if one.room == .Input {
+            let whole = one.builtin == 43 || one.builtin == 44 || one.builtin == 19
+            inputs.push("$face i$name: ${if whole { "u32" } else { kind }}")
+            me.line(if whole { "$name = i32(i$name);" } else { "$name = i$name;" })
+        } else {
+            fields.push("$face $name: $kind,\n")
+            gives.push(name)
+        }
+    }
+    let stage = match me.shader.stage { .Vertex => "@vertex", .Fragment => "@fragment", .Compute => "@compute @workgroup_size(${me.shader.group[0]}, ${me.shader.group[1]}, ${me.shader.group[2]})" }
+    if gives.len() > 0 { me.out.push("struct Out {\n$fields}\n") }
+    me.out.push("$stage fn main(${std.text.join(inputs, ", ")})${if gives.len() > 0 { " -> Out" } else { "" }} {\n${me.code}$before${me.named(MAIN, main)}();\n")
+    if gives.len() > 0 { me.out.push("return Out(${std.text.join(gives, ", ")});\n") }
+    me.out.push("}\n")
+    std.mem.take(mut me.out)
+}

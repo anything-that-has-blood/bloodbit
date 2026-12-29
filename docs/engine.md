@@ -61,7 +61,7 @@ The lead gives out the work. Each other agent does one **part** of it in a workt
 - `sh tools/hidden.sh sh tools/wine.sh [NAMES]`: plays the Windows program of the CI with Wine and compares its pictures, see [platforms.md](platforms.md#windows-programs-with-wine). Run it after a change that touches Windows.
 - `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
-- `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. Needs `wasm-ld` and Rust. One at a time in a checkout.
+- `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. Needs `wasm-ld`. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. Steps after the folder play it: `click 640 400 wait 3 look as hit`. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
@@ -149,11 +149,14 @@ library, the input so far (`tape`), the last pictures and the `log`.
 
 ## The compiler of shaders
 
-The package `glsl` turns the text of a shader into SPIR-V for Vulkan, in Blood and without another program. `gpu.Source.compile` calls it. It knows the part of GLSL 4.60 that the engine and its games use.
+The package `glsl` turns the text of a shader into SPIR-V for Vulkan and into WGSL for browsers, in Blood and without another program. `gpu.Source.compile` calls it. It knows the part of GLSL 4.60 that the engine and its games use.
 
-- What it does not know (`double`, `modf`, images that a shader writes, blocks between two stages ...) is a mistake with `missing`: "... is not in this compiler". Then `glslang` compiles this one shader, as before.
+- What it does not know (`double`, images that a shader writes, blocks between two stages ...) is a mistake with `missing`: "... is not in this compiler". Then `glslang` compiles this one shader, as before.
 - It writes the same instructions in the same order as `glslang` 16.7.0, so a card gets the same work. **When you change it, keep that.** Constants that it works out can differ in the last bit.
-- The way of a text: `words` and `macros` (tokens, `#if`), `read` and `values` (declarations, statements and values as a tree with types), `fold` (what is known before), and then `spirv*` writes the module.
+- The way of a text: `words` and `macros` (tokens, `#if`), `read` and `values` (declarations, statements and values as a tree with types), `fold` (what is known before), and then `spirv*` writes the module or `wgsl*` the text for browsers.
+- `modf`, `frexp`, `ldexp` and the sums with a carry are GLSL themselves, in `extras.blood`. Only a shader that names one gets them.
+- WGSL lacks parts of GLSL. What it can say in another way becomes a small function `engine_...` in the text or some steps before the line. What browsers do not have (ray queries, `atomic...`, a texture that one shader
+  both compares and samples) is a mistake: "... does not exist in browsers". Keep such parts out with `#ifdef`, as the shaders of the engine do.
 - A new function of GLSL is one line in `OFFERS` (`offers.blood`) with its instruction. `packages/gpu/numbers_tests.blood` then gets a line with the number that it must give: the test runs it on the card, and also with constants, so that `fold` gives the same.
 - Mistakes have the form `ERROR: file:line: words`; `explained` in `render/texts.blood` shows them with the line of their writer. A mistake inside of a block does not hide the next ones, up to eight.
 - `EDITION` in `glsl.blood` goes up when the same text gives other code. It is part of the names of the compiled files, so no cache keeps the old code.

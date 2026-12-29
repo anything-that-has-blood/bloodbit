@@ -11,7 +11,7 @@ sh tools/run.sh cube   # builds an example and opens it
 **On a Mac** you need macOS 15 or newer on Apple silicon. Do this first, then the three lines above:
 
 ```sh
-xcode-select --install     # clang and git of Apple. For web pages also: brew install lld rust node
+xcode-select --install     # clang and git of Apple. For web pages also: brew install lld node
 ```
 
 There the setup also gets MoltenVK, which gives a Mac Vulkan. More in [the page of the platforms](platforms.md).

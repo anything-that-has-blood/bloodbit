@@ -4,7 +4,7 @@
 | --- | --- | --- | --- | --- |
 | Draws with | Vulkan | Vulkan | Vulkan over Metal (MoltenVK) | WebGPU |
 | Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
-| Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on the system where you build it, with `wasm-ld` and Rust |
+| Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on the system where you build it, with `wasm-ld` |
 | New game | `sh tools/new.sh ../my-game` | `tools\bloodbit.ps1 new ..\my-game` | `sh tools/new.sh ../my-game` | the same game |
 | Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `tools/bit web cube`, then `tools/bit browser dist/cube-web --serve` |
 | Finished game | `tools/bit pack cube` | `tools\bloodbit.ps1 bit pack cube` | `tools/bit pack cube` | the folder of `tools/bit web` is the whole site |
@@ -47,7 +47,7 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - The same Blood code runs as WebAssembly. `packages/web/page/gpu.js` gives the `gpu` package WebGPU in place of Vulkan, and
   `window.js` gives the page in place of SDL. The game itself does not change.
 - `wasm-ld` comes with LLVM on Windows, with `apt install lld` on Ubuntu and with `brew install lld` on macOS. On Windows the command is `tools\bloodbit.ps1 bit web cube`.
-- `tools/bit web` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
+- `tools/bit web` turns the shaders into WGSL with the package [`glsl`](engine.md#the-compiler-of-shaders).
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 2.7 to 3 MB for an
   example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.
