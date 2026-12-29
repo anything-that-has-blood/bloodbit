@@ -1,0 +1,132 @@
+/// The kiln with true files in a folder of its own. The commands are small ones of the system.
+namespace kiln
+
+fn yard(name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let root = "${std.sys.temp_dir()}/bloodbit-kiln-$name-${std.sys.Process.pid()}"
+    std.sys.Fs.remove_tree(root) ?? {}
+    std.sys.Fs.make_dir_all("$root/game/art")?
+    for one in ["ash", "oak", "elm"] { std.sys.Fs.write("$root/game/art/$one.src", std.bytes.of_str("a tree: $one"))? }
+    std.sys.Fs.write("$root/game/tone.txt", std.bytes.of_str("warm"))?
+    root
+}
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+/// The words that copy a file on this system.
+fn copier() -> str { if std.os.target() is .Windows { "powershell -NoProfile -Command Copy-Item" } else { "cp" } }
+
+fn trees() -> str { "[make.trees]\neach = \"game/art/*.src\"\nto = [\"game/assets/NAME.out\"]\nrun = \"${copier()} FILE game/assets/NAME.out\"\n" }
+
+fn ways(report: Report) -> str { std.text.join([("${one.name} ${one.way}") for one in report.done], ", ").replace("Way.", "") }
+
+test "only what changed is made again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let root = yard("changed")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        let store = Store.at("$root/store")
+        write("$root/game/kiln.toml", trees())?
+        assert ways(fire(root, "game", store)?) == "trees/ash Made, trees/elm Made, trees/oak Made"
+        assert ways(fire(root, "game", store)?) == "trees/ash Kept, trees/elm Kept, trees/oak Kept"
+        write("$root/game/art/oak.src", "a new oak")?
+        assert ways(fire(root, "game", store, How { dry: true })?) == "trees/ash Kept, trees/elm Kept, trees/oak Waits"
+        assert ways(fire(root, "game", store)?) == "trees/ash Kept, trees/elm Kept, trees/oak Made"
+        assert std.sys.Fs.read_text("$root/game/assets/oak.out")? == "a new oak"
+        write("$root/game/art/oak.src", "a tree: oak")?
+        assert ways(fire(root, "game", store)?) == "trees/ash Kept, trees/elm Kept, trees/oak Stored"
+        assert std.sys.Fs.read_text("$root/game/assets/oak.out")? == "a tree: oak"
+    }
+}
+
+test "another computer takes it from the shared store, or keeps what came with the lock" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (one, two) = (yard("one")?, yard("two")?)
+        defer { std.sys.Fs.remove_tree(one) ?? {} }
+        defer { std.sys.Fs.remove_tree(two) ?? {} }
+        write("$one/game/kiln.toml", trees())?
+        write("$two/game/kiln.toml", trees())?
+        let _ = fire(one, "game", Store.at("$one/store"))?
+        assert ways(fire(two, "game", Store.at("$one/store"))?) == "trees/ash Stored, trees/elm Stored, trees/oak Stored"
+        assert std.sys.Fs.read_text("$one/game/kiln.lock")? == std.sys.Fs.read_text("$two/game/kiln.lock")?
+        assert ways(fire(two, "game", Store.at("$two/empty"))?) == "trees/ash Kept, trees/elm Kept, trees/oak Kept"
+    }
+}
+
+test "a broken file in the store is not taken" {
+    provide { std.sys.Host } {
+        let root = yard("broken")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        let store = Store.at("$root/store")
+        let key = Key.of("oak").text()
+        store.put(key, std.bytes.of_str("leaves"))?
+        assert store.get(key) == .Some(std.bytes.of_str("leaves"))
+        let bytes = std.sys.Fs.read(store.path(key))?
+        bytes[18] = 'x'
+        std.sys.Fs.write(store.path(key), bytes.clone())?
+        assert store.get(key) is .None
+        std.sys.Fs.write(store.path(key), [1, 2])?
+        assert store.get(key) is .None
+    }
+}
+
+test "what somebody changed by hand stays until they say so" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let root = yard("hand")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        let store = Store.at("$root/store")
+        write("$root/game/kiln.toml", trees())?
+        let _ = fire(root, "game", store)?
+        write("$root/game/assets/oak.out", "painted by hand")?
+        assert ways(fire(root, "game", store)?) == "trees/ash Kept, trees/elm Kept, trees/oak Changed"
+        assert std.sys.Fs.read_text("$root/game/assets/oak.out")? == "painted by hand"
+        assert ways(fire(root, "game", store, How { over: true })?) == "trees/ash Kept, trees/elm Kept, trees/oak Stored"
+    }
+}
+
+test "a command that fails leaves the old file, and says why" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let root = yard("fails")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        let store = Store.at("$root/store")
+        write("$root/game/kiln.toml", trees())?
+        let _ = fire(root, "game", store)?
+        write("$root/game/kiln.toml", trees().replace("FILE", "nowhere.src"))?
+        let report = fire(root, "game", store)?
+        assert report.count(.Failed) == 3 && report.done[0].words.contains("nowhere.src")
+        assert std.sys.Fs.read_text("$root/game/assets/oak.out")? == "a tree: oak"
+    }
+}
+
+test "mistakes of the file are told before anything runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let root = yard("wrong")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        write("$root/game/kiln.toml", "[make.one]\nfrom = [\"game/lost.src\"]\nto = [\"game/a.out\"]\nrun = \"cp a b\"\n[make.two]\nto = [\"game/a.out\"]\nrun = \"cp a b\"\n")?
+        let report = fire(root, "game", Store.at("$root/store"))?
+        assert report.done.is_empty()
+        assert report.faults == ["`one`: there is no file `game/lost.src`", "`one` and `two` both make game/a.out"]
+    }
+}
+
+test "the count finds files with the same bytes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let root = yard("twice")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        write("$root/game/art/again.src", "a tree: oak")?
+        let told = told_weights(weigh(root, "game"), ["trees/fir"])
+        assert told.starts_with("4 files, 1 kB") && told.contains("There twice, 1 kB for nothing:\n  game/art/again.src = game/art/oak.src")
+        assert told.contains("no entry of kiln.toml makes it now:\n  trees/fir")
+    }
+}
+
+test "the store forgets the oldest first" {
+    provide { std.sys.Host } {
+        let root = yard("trim")?
+        defer { std.sys.Fs.remove_tree(root) ?? {} }
+        let store = Store.at("$root/store")
+        for i in 0..5u32 { store.put(Key.of("$i").text(), std.bytes.of_str("0123456789012345678901234567890123"))? }
+        assert store.size() == (5, 250)
+        assert store.trim(120) == 3 && store.size() == (2, 100)
+    }
+}
+
+test "quotes keep words together" { assert words_of("cp \"a b\"  'c d' e") == ["cp", "a b", "c d", "e"] }

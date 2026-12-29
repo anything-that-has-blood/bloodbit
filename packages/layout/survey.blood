@@ -72,8 +72,10 @@ pub fn Town.survey_house(me: Town, number: u32) -> Vec<Finding> {
         if behind || !before { continue }
         let at = house.place(geo.vec3(door.at.x, 0.0, door.at.y))
         let names: Vec<str> = []
-        let gap = Plot { at: door.at, half: if door.along_x { geo.vec2(DOOR * 0.5 - 0.05, 0.6) } else { geo.vec2(0.6, DOOR * 0.5 - 0.05) }, front: geo.vec2(0.0, 1.0) }
+        for far in [0.6f32, 1.6] { if names.is_empty() {
+        let gap = Plot { at: door.at, half: if door.along_x { geo.vec2(DOOR * 0.5 - 0.05, far) } else { geo.vec2(far, DOOR * 0.5 - 0.05) }, front: geo.vec2(0.0, 1.0) }
         for one in solids { if one.who != "" && one.is_.size.y > PERSON.step && one.is_.at.y - one.is_.size.y * 0.5 < PERSON.height && !names.contains(one.who) && gap.meets(Plot { at: geo.vec2(one.is_.at.x, one.is_.at.z), half: geo.vec2(one.is_.size.x * 0.5, one.is_.size.z * 0.5), front: geo.vec2(geo.sin(one.turn), geo.cos(one.turn)) }, 0.0) { names.push(one.who.clone()) } }
+        } }
         let what = if door.to == NONE { "nobody gets in: the front door" } else { "nobody gets to `${house.rooms[if reached[door.from_.to_u64()] { door.to.to_u64() } else { door.from_.to_u64() }].name}`: its door" }
         found.push(Finding { house: house.name.clone(), at, words: "$what is ${if names.is_empty() { "not free" } else { "walled up by ${std.text.join(names, ", ")}" }}", from_: at.add(high) })
     }
@@ -92,6 +94,56 @@ pub fn Town.survey(me: Town) -> Vec<Finding> {
     let found: Vec<Finding> = []
     for i in 0..me.houses.len() { for one in me.survey_house(i.to_u32()) { found.push(one.clone()) } }
     found
+}
+
+/// Another number here makes all old answers in the store worthless. Change it with the rules of the walk.
+const WALKED: str = "layout walk 1"
+
+/// All that the walk through one house hangs on.
+fn Town.walk_print(me: Town, number: u32) -> str {
+    let house = me.houses[number.to_u64()]
+    let lines: Vec<str> = ["${house.name} ${house.at} ${house.turn} ${me.street_at(house)}"]
+    for one in house.rooms { lines.push("${one.name} ${one.low} ${one.high}") }
+    for one in house.doors { lines.push("$one") }
+    for one in me.solids_near(number, house.wide + house.deep + FAR_STREET) { lines.push("${one.is_.at} ${one.is_.size} ${one.turn} ${one.who}") }
+    std.text.join(lines, "\n")
+}
+
+/// The same walk on all threads and with a store: only through the streets where something changed. The second number says how many houses it walked through.
+pub fn Town.survey_new(me: Town, store: kiln.Store) -> (Vec<Finding>, u64) needs { std.tasks.Tasks, std.sys.Fs } {
+    let numbers = [i.to_u32() for i in 0..me.houses.len()]
+    let prints = std.tasks.par_map_dynamic(numbers, 16) { number => me.walk_print(number) }
+    let streets: std.Map<u32, Vec<u32>> = std.Map.new()
+    for number in numbers { streets.push_entry(me.houses[number.to_u64()].lane, number) }
+    let order = [lane for lane in streets.keys()]
+    order.sort()
+    let (found, walked): (Vec<Finding>, u64) = ([], 0)
+    for lane in order {
+        let list = streets.lookup(lane) ?? []
+        let key = kiln.Key.of(WALKED)
+        for number in list { key.add(std.bytes.of_str(prints[number.to_u64()])) }
+        if store.get(key.text()) is .Some(bytes) { for one in read_findings(std.text.from_utf8(bytes) ?? "") { found.push(one.clone()) }; continue }
+        let all = std.tasks.par_map_dynamic(list, 4) { number => me.survey_house(number) }
+        let new: Vec<Finding> = []
+        for some in all { for one in some { new.push(one.clone()) } }
+        store.put(key.text(), std.bytes.of_str(write_findings(new))) ?? {}
+        for one in new { found.push(one.clone()) }
+        walked += list.len()
+    }
+    (found, walked)
+}
+
+fn write_findings(all: [Finding]) -> str { std.text.join([("${one.house}\t${one.at.x} ${one.at.y} ${one.at.z}\t${one.from_.x} ${one.from_.y} ${one.from_.z}\t${one.words}") for one in all], "\n") }
+
+fn read_findings(text: str) -> Vec<Finding> {
+    let all: Vec<Finding> = []
+    for line in text.lines() { let parts = line.split("\t"); if parts.len() == 4 { all.push(Finding { house: parts[0].clone(), at: read_place(parts[1]), from_: read_place(parts[2]), words: parts[3].clone() }) } }
+    all
+}
+
+fn read_place(text: str) -> geo.Vec3 {
+    let numbers = [(std.num.parse_f64(one) ?? 0.0).to_f32() for one in text.split(" ")]
+    if numbers.len() == 3 { geo.vec3(numbers[0], numbers[1], numbers[2]) } else { geo.Vec3.ZERO }
 }
 
 /// The findings as lines, each with the step that shows it.

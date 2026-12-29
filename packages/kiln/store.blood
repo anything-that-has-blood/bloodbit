@@ -1,0 +1,76 @@
+/// A folder that keeps what was made, under a number of all that it was made from.
+namespace kiln
+
+/// `kiln.Store.at()`. The folder can lie on a drive that several computers see: each file comes whole or not at all, and says when it is broken.
+pub struct Store { pub folder: str }
+
+/// The store of `BLOODBIT_STORE`, or one in `dist` that only this computer has.
+pub fn Store.at(folder: str = "") -> Store needs { std.sys.Env } { Store { folder: if folder != "" { folder.clone() } else { std.sys.Env.var_non_empty("BLOODBIT_STORE") ?? "dist/store" } } }
+
+/// The number of all that something is made from. Put everything into it that can change the result, also the version of the tool.
+pub struct Key { one: std.hash.Xxh64, two: std.hash.Xxh64 }
+
+pub fn Key.of(what: str) -> Key { let me = Key { one: std.hash.Xxh64.new(1), two: std.hash.Xxh64.new(0x9e3779b97f4a7c15) }; me.add(std.bytes.of_str(what)); me }
+
+pub fn Key.add(mut me: Key, bytes: [u8]) {
+    let size = std.bytes.of_str("${bytes.len()}:")
+    for part in [size, bytes.to_vec()] { me.one.update(part); me.two.update(part) }
+}
+
+pub fn Key.text(me: Key) -> str { "${wide_hex(me.one.finish())}${wide_hex(me.two.finish())}" }
+
+fn wide_hex(number: u64) -> str {
+    let all = ""
+    for i in 0..16u64 { all.push(DIGITS[(number >> (60 - i * 4) & 15)]) }
+    all
+}
+const DIGITS: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+fn Store.path(me: Store, key: str) -> str { "${me.folder}/${key[0..2]}/$key" }
+
+/// What was kept, or `.None`. A file that is cut or changed counts as not there.
+pub fn Store.get(me: Store, key: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(me.path(key)) ?? return .None
+    if bytes.len() < 16 { return .None }
+    let rest = bytes[16..bytes.len()].to_vec()
+    if bytes[0..16].to_vec() != std.bytes.of_str(wide_hex(std.hash.xxh64(rest, 3))) { return .None }
+    .Some(rest)
+}
+
+pub fn Store.put(me: Store, key: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${me.folder}/${key[0..2]}")?
+    let all = std.bytes.of_str(wide_hex(std.hash.xxh64(bytes, 3)))
+    all.push_bytes(bytes)
+    std.sys.Fs.write_atomic(me.path(key), all)?
+}
+
+/// How many files the store has, and how many bytes.
+pub fn Store.size(me: Store) -> (u64, u64) needs { std.sys.Fs } {
+    let (count, bytes) = (0u64, 0u64)
+    for one in me.files() { count += 1; bytes += one.size }
+    (count, bytes)
+}
+
+struct Old { path: str, size: u64, at: i64 }
+
+fn Store.files(me: Store) -> Vec<Old> needs { std.sys.Fs } {
+    let all: Vec<Old> = []
+    for part in std.sys.Fs.list(me.folder) ?? [] {
+        if part.name.len() != 2 { continue }
+        for one in std.sys.Fs.list("${me.folder}/${part.name}") ?? [] {
+            let path = "${me.folder}/${part.name}/${one.name}"
+            let stat = std.sys.Fs.stat(path) ?? continue
+            all.push(Old { path, size: stat.len, at: stat.modified.ns })
+        }
+    }
+    all
+}
+
+/// Takes the oldest files away until the store has at most so many bytes. Says how many went.
+pub fn Store.trim(me: Store, most: u64) -> u64 needs { std.sys.Fs } {
+    let all = me.files()
+    all.sort_by({ (a: Old, b: Old) -> std.Ordering => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } })
+    let (sum, gone) = (me.size().1, 0u64)
+    for one in all { if sum <= most { break }; std.sys.Fs.remove(one.path) ?? continue; sum -= one.size; gone += 1 }
+    gone
+}

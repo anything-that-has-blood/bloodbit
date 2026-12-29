@@ -105,12 +105,19 @@ kind = "well"
     tools/bit layout borough survey mill_7       # only this one
     tools/bit layout borough seed 12 survey      # with another seed
 
+The answers lie in [the store of kiln](kiln.md#the-store): after a change it walks only through the streets where something changed. 6,847 houses took 27 s the first time and 2 s the second time, on four cores of an Intel Xeon Processor @ 2.30GHz.
 It needs no window, and it ends with 1 when something is wrong:
 
     mill_7 at 8.1 -8.4: nobody gets in: the front door is walled up by `bricks` (examples/borough/hands/elm.toml:8)
         see it: camera 8.1 9.0 -5.4 8.1 0 -8.4
 
 `tools/bit borough "layout survey"` asks the open game the same. The second line is a step for it: `tools/bit borough camera 8.1 9.0 -5.4 8.1 0 -8.4 look`.
+
+## A map
+
+`tools/bit layout borough plan town.svg` draws the streets, rooms, things and names, those by hand in yellow. `town.plan()` gives the same text in a game. A house on the map that stands wrong has its name there, so it can go into a file by hand.
+
+![The map of the borough with the names of the houses](../examples/borough/plan.svg)
 
 ## Limits
 
