@@ -1,0 +1,150 @@
+/// The ways in which a block of an EXR file is made small. PIZ has a file of its own, `exr_waves.blood`.
+namespace bring
+
+/// The numbers of one block come into `room.raw`, as `layout` says.
+fn exr_unpack(from_: [u8], packing: u64, channels: [ExrChannel], layout: ExrLayout, mut room: ExrRoom) fails { assets.Broken } {
+    if from_.len() > layout.size { fail wrong(EXR_BROKEN) }
+    room.raw.clear()
+    if from_.len() == layout.size { room.raw.push_bytes(from_); return }
+    match packing {
+        RUNS => { unpack_runs(from_, layout.size, mut room.other)?; unmix(room.other, mut room.raw) }
+        ZIP_ROWS | ZIP_BLOCKS => { inflate_block(from_, layout.size, mut room)?; unmix(room.other, mut room.raw) }
+        ZSTANDARD => { let _ = std.compress.zstd.decompress_into(from_, layout.size, mut room.raw) ?? fail wrong(EXR_BROKEN) }
+        WAVES => {
+            room.raw.resize_u8(layout.size, 0)
+            room.waves.unpack(from_, channels, layout, mut room.raw.slice_mut(0, layout.size))?
+        }
+        SHORT_FLOATS => unpack_short_floats(from_, channels, layout, mut room)?
+        SQUARES | SQUARES_AND_FLAT => {
+            room.raw.resize_u8(layout.size, 0)
+            unpack_squares(from_, channels, layout, mut room.raw.slice_mut(0, layout.size))?
+        }
+        _ => fail wrong(EXR_BROKEN)
+    }
+    if room.raw.len() != layout.size { fail wrong(EXR_BROKEN) }
+}
+
+fn inflate_block(from_: [u8], size: u64, mut room: ExrRoom) fails { assets.Broken } {
+    room.other.clear()
+    let _ = std.compress.deflate.inflate_zlib_with_scratch_into(from_, std.compress.deflate.Options { max_out: size, max_blocks: from_.len(), size_hint: size }, mut room.tables, mut room.other) ?? fail wrong(EXR_BROKEN)
+    if room.other.len() != size { fail wrong(EXR_BROKEN) }
+}
+
+/// A count below zero stands before so many bytes as they are, any other before one that comes once more than it says.
+fn unpack_runs(from_: [u8], size: u64, mut made: Vec<u8>) fails { assets.Broken } {
+    made.clear()
+    let at: u64 = 0
+    while at < from_.len() {
+        let count = from_[at].to_u64()
+        at += 1
+        if count > 127 {
+            if 256 - count > from_.len() - at { fail wrong(EXR_CUT) }
+            made.push_bytes(from_[at..at + 256 - count])
+            at += 256 - count
+        } else {
+            if at >= from_.len() { fail wrong(EXR_CUT) }
+            for _ in 0..count + 1 { made.push(from_[at]) }
+            at += 1
+        }
+        if made.len() > size { fail wrong(EXR_BROKEN) }
+    }
+    if made.len() != size { fail wrong(EXR_BROKEN) }
+}
+
+/// Each byte is how far it is from the one before, and all first halves of the numbers stand before the second ones.
+@overflow(wrap)
+fn unmix(from_: [u8], mut to: Vec<u8>) {
+    to.resize_u8(from_.len(), 0)
+    let middle = (from_.len() + 1) / 2
+    let last: u8 = 128
+    for i in 0..middle { last = last + from_[i] - 128; to[i * 2] = last }
+    for i in middle..from_.len() { last = last + from_[i] - 128; to[(i - middle) * 2 + 1] = last }
+}
+
+/// PXR24: floats lose their last byte, each number is how far it is from the one before, and equal bytes of a row stand together.
+@overflow(wrap)
+fn unpack_short_floats(from_: [u8], channels: [ExrChannel], layout: ExrLayout, mut room: ExrRoom) fails { assets.Broken } {
+    let size: u64 = 0
+    for run in layout.runs { size += run.count * (if channels[run.channel].kind == 2 { 3 } else { channels[run.channel].size() }) }
+    if from_.len() == size { room.other.clear(); room.other.push_bytes(from_) } else { inflate_block(from_, size, mut room)? }
+    room.raw.resize_u8(layout.size, 0)
+    let at: u64 = 0
+    for run in layout.runs {
+        let channel: view ExrChannel = channels[run.channel]
+        let bytes: u64 = if channel.kind == 2 { 3 } else { channel.size() }
+        let now: u32 = 0
+        for i in 0..run.count {
+            let far: u32 = 0
+            for k in 0..bytes { far = far << 8 | room.other[at + k * run.count + i].to_u32() }
+            now += if channel.kind == 2 { far << 8 } else { far }
+            if channel.kind == HALVES { std.bytes.store_u16_le_slice(mut room.raw, run.at + i * 2, (now & 65535).to_u16()) } else { std.bytes.store_u32_le_slice(mut room.raw, run.at + i * 4, now) }
+        }
+        at += bytes * run.count
+    }
+}
+
+@overflow(wrap)
+fn step_on(before: u32, shift: u32, bits: u64) -> u32 { before + ((bits & 63).to_u32() << shift) - (32u32 << shift) & 65535 }
+
+/// B44: sixteen halves in 14 bytes, the first one whole and the others as steps from a neighbour. Three bytes are sixteen equal ones.
+@overflow(wrap)
+fn square_of(from_: [u8], at: u64) -> [u32; 16] {
+    let first = from_[at].to_u32() << 8 | from_[at + 1].to_u32()
+    let made = [first; 16]
+    let shift = from_[at + 2].to_u32() >> 2
+    if shift < 13 {
+        let high = from_[at + 2].to_u64() << 40 | from_[at + 3].to_u64() << 32 | std.bytes.load_u32_be(from_, at + 4).to_u64()
+        let low = std.bytes.load_u32_be(from_, at + 8).to_u64() << 16 | std.bytes.load_u16_be(from_, at + 12).to_u64()
+        for y in 1..4u64 { made[y * 4] = step_on(made[y * 4 - 4], shift, high >> (42 - y * 6).to_u32()) }
+        for i in 0..12u64 {
+            let bits = if i < 4 { high >> (18 - i * 6).to_u32() } else { low >> (66 - i * 6).to_u32() }
+            made[i % 4 * 4 + i / 4 + 1] = step_on(made[i % 4 * 4 + i / 4], shift, bits)
+        }
+    }
+    for i in 0..16u64 { made[i] = if made[i] & 32768 != 0 { made[i] & 32767 } else { made[i] ^ 65535 } }
+    made
+}
+
+/// What a channel for the eye holds is eight times the logarithm of its number.
+fn uncurved(whole: u32) -> u16 {
+    if whole & 0x7c00 == 0x7c00 { return 0 }
+    if whole >= 0x558c && whole < 0x8000 { return 0x7bff }
+    let size = if whole >> 10 & 31 == 0 { (whole & 1023).to_f64() / 16777216.0 } else { std.f32.from_bits(((whole >> 10 & 31) + 112) << 23 | (whole & 1023) << 13).to_f64() }
+    half_below(std.f64.exp((if whole > 32767 { -size } else { size }) / 8.0).to_f32())
+}
+
+/// The next half below a number above zero.
+fn half_below(value: f32) -> u16 {
+    let bits = value.to_bits()
+    let power = (bits >> 23).to_i32() - 112
+    if power > 0 { return (power.to_u32() << 10 | bits >> 13 & 1023).to_u16() }
+    if power < -10 { 0 } else { ((bits & 0x7fffff | 0x800000) >> (14 - power).to_u32()).to_u16() }
+}
+
+fn unpack_squares(from_: [u8], channels: [ExrChannel], layout: ExrLayout, mut raw: [u8]) fails { assets.Broken } {
+    let at: u64 = 0
+    for c in 0..channels.len() {
+        let runs = [run for run in layout.runs if run.channel == c]
+        if channels[c].kind != HALVES {
+            for run in runs {
+                let size = run.count * 4
+                if size > from_.len() - at { fail wrong(EXR_CUT) }
+                let _ = std.slice.copy_bytes(mut raw[run.at..run.at + size], from_[at..at + size])
+                at += size
+            }
+            continue
+        }
+        let count = if runs.len() == 0 { 0 } else { runs[0].count }
+        for y in 0..(runs.len() + 3) / 4 { for x in 0..(count + 3) / 4 {
+            if from_.len() - at < 3 { fail wrong(EXR_CUT) }
+            let size: u64 = if from_[at + 2] >= 52 { 3 } else { 14 }
+            if from_.len() - at < size { fail wrong(EXR_CUT) }
+            let square = square_of(from_, at)
+            at += size
+            for row in y * 4..std.num.min(y * 4 + 4, runs.len()) { for column in x * 4..std.num.min(x * 4 + 4, count) {
+                let one = square[row % 4 * 4 + column % 4]
+                std.bytes.store_u16_le_slice(mut raw, runs[row].at + column * 2, if channels[c].curved { uncurved(one) } else { one.to_u16() })
+            } }
+        } }
+    }
+}

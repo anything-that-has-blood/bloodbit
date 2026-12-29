@@ -1,0 +1,198 @@
+/// PIZ, the packing of EXR that renderers and cameras like most: waves over each channel, and words of Huffman for the rest.
+namespace bring
+
+const WORDS: u64 = 65537
+/// A word up to so many bits is found with one look.
+const LOOK: u32 = 14
+
+/// The numbers of a block, the table of the numbers that it uses, and the words of its text.
+struct Waves { numbers: Vec<u16> = [], used: Vec<u16> = [], lengths: Vec<u8> = [], look: Vec<u32> = [], names: Vec<u32> = [] }
+
+/// Bits with the highest one first.
+struct HighBits { at: u64 = 0, held: u64 = 0, count: u32 = 0 }
+
+@overflow(wrap)
+fn HighBits.fill(mut me: HighBits, bytes: [u8]) { while me.count <= 56 && me.at < bytes.len() { me.held = me.held | bytes[me.at].to_u64() << (56 - me.count); me.at += 1; me.count += 8 } }
+
+fn HighBits.take(mut me: HighBits, bytes: [u8], count: u32) -> u64 fails { assets.Broken } {
+    if me.count < count { me.fill(bytes) }
+    if me.count < count { fail wrong(EXR_CUT) }
+    let made = me.held >> (64 - count)
+    me.held = me.held << count
+    me.count -= count
+    made
+}
+
+/// How long each word from `first` to `last` is: six bits, or a row of words that do not exist. It gives where the text begins.
+fn Waves.read_lengths(mut me: Waves, bytes: [u8], first: u64, last: u64) -> u64 fails { assets.Broken } {
+    me.lengths.clear()
+    me.lengths.resize_u8(WORDS, 0)
+    let bits = HighBits {}
+    let at = first
+    while at <= last {
+        let length = bits.take(bytes, 6)?
+        if length < 59 { me.lengths[at] = length.to_u8(); at += 1; continue }
+        at += if length == 63 { bits.take(bytes, 8)? + 6 } else { length - 57 }
+        if at > last + 1 { fail wrong(EXR_BROKEN) }
+    }
+    bits.at - (bits.count / 8).to_u64()
+}
+
+/// The first word of each length, and how many there are. The longest words have the lowest numbers.
+struct Lengths { first: [u64; 60], count: [u64; 60], from_: [u64; 60], longest: u64 }
+
+fn Waves.sort_words(mut me: Waves, first: u64, last: u64) -> Lengths fails { assets.Broken } {
+    let made = Lengths { first: [0u64; 60], count: [0u64; 60], from_: [0u64; 60], longest: 0 }
+    for i in first..last + 1 { let length = me.lengths[i].to_u64(); if length > 0 { made.count[length] += 1; made.longest = std.num.max(made.longest, length) } }
+    let (word, from_) = (0u64, 0u64)
+    for back in 1..59u64 {
+        let length = 59 - back
+        made.first[length] = word
+        if word + made.count[length] > 1u64 << length.to_u32() { fail wrong(EXR_BROKEN) }
+        word = (word + made.count[length]) >> 1
+    }
+    for length in 1..59u64 { made.from_[length] = from_; from_ += made.count[length] }
+    me.names = Vec.filled(from_, 0u32)
+    me.look = Vec.filled(1u64 << LOOK, 0u32)
+    let next = made.from_
+    for i in first..last + 1 {
+        let length = me.lengths[i].to_u64()
+        if length == 0 { continue }
+        me.names[next[length]] = i.to_u32()
+        let code = made.first[length] + next[length] - made.from_[length]
+        next[length] += 1
+        if length > LOOK.to_u64() { continue }
+        let room = LOOK - length.to_u32()
+        for k in code << room..(code + 1) << room { if me.look[k] != 0 { fail wrong(EXR_BROKEN) }; me.look[k] = (i << 6 | length).to_u32() }
+    }
+    made
+}
+
+/// The text becomes `count` numbers. The last word says that the number before it comes some more times.
+@overflow(wrap)
+fn Waves.read_words(mut me: Waves, bytes: [u8], size: u64, last: u32, words: Lengths, count: u64) fails { assets.Broken } {
+    me.numbers.clear()
+    me.numbers.reserve(count)
+    let bits = HighBits {}
+    let gone: u64 = 0
+    while gone < size {
+        if bits.count < 32 { bits.fill(bytes) }
+        let one = me.look[bits.held >> (64 - LOOK)]
+        let length = (one & 63).to_u64()
+        let name = one >> 6
+        if one == 0 {
+            length = LOOK.to_u64() + 1
+            if bits.count < 58 { bits.fill(bytes) }
+            while true {
+                if length > words.longest { fail wrong(EXR_BROKEN) }
+                let code = bits.held >> (64 - length).to_u32()
+                if code >= words.first[length] && code - words.first[length] < words.count[length] { name = me.names[words.from_[length] + code - words.first[length]]; break }
+                length += 1
+            }
+        }
+        gone += length
+        if gone > size || length > bits.count.to_u64() { fail wrong(EXR_BROKEN) }
+        bits.held = bits.held << length.to_u32()
+        bits.count -= length.to_u32()
+        if name != last {
+            if me.numbers.len() >= count { fail wrong(EXR_BROKEN) }
+            me.numbers.push(name.to_u16())
+            continue
+        }
+        let times = bits.take(bytes, 8)?
+        gone += 8
+        let have = me.numbers.len()
+        if gone > size || have == 0 || times > count - have { fail wrong(EXR_BROKEN) }
+        let same = me.numbers[have - 1]
+        for _ in 0..times { me.numbers.push(same) }
+    }
+    if me.numbers.len() != count { fail wrong(EXR_BROKEN) }
+}
+
+/// Two numbers from their middle and how far they are apart. `small` numbers need no more than 14 bits.
+@overflow(wrap)
+fn two_of(low: u16, high: u16, small: bool) -> (u16, u16) {
+    if small {
+        let far = high.to_i16().to_i32()
+        let first = low.to_i16().to_i32() + (far & 1) + (far >> 1)
+        return (first.to_u16(), (first - far).to_u16())
+    }
+    let second = low.to_u32() - (high.to_u32() >> 1) & 65535
+    ((high.to_u32() + second - 32768 & 65535).to_u16(), second.to_u16())
+}
+
+/// Takes the waves away from a field, whose numbers stand `across` apart in a row and `down` apart in a column.
+@overflow(wrap)
+fn unwave(mut numbers: [u16], width: u64, across: u64, height: u64, down: u64, small: bool) {
+    let most = std.num.min(width, height)
+    let step: u64 = 1
+    while step <= most / 2 { step = step << 1 }
+    let whole = step
+    step = step >> 1
+    while step >= 1 {
+        let (right, below) = (across * step, down * step)
+        for row in 0..height / whole {
+            for column in 0..width / whole {
+                let at = row * whole * down + column * whole * across
+                let (a, c) = two_of(numbers[at], numbers[at + below], small)
+                let (b, d) = two_of(numbers[at + right], numbers[at + below + right], small)
+                let (first, second) = two_of(a, b, small)
+                let (third, fourth) = two_of(c, d, small)
+                numbers[at] = first
+                numbers[at + right] = second
+                numbers[at + below] = third
+                numbers[at + below + right] = fourth
+            }
+            if width & step != 0 {
+                let at = row * whole * down + width / whole * whole * across
+                let (first, second) = two_of(numbers[at], numbers[at + below], small)
+                numbers[at] = first
+                numbers[at + below] = second
+            }
+        }
+        if height & step != 0 {
+            for column in 0..width / whole {
+                let at = height / whole * whole * down + column * whole * across
+                let (first, second) = two_of(numbers[at], numbers[at + right], small)
+                numbers[at] = first
+                numbers[at + right] = second
+            }
+        }
+        whole = step
+        step = step >> 1
+    }
+}
+
+fn Waves.unpack(mut me: Waves, from_: [u8], channels: [ExrChannel], layout: ExrLayout, mut raw: [u8]) fails { assets.Broken } {
+    if from_.len() < 8 { fail wrong(EXR_CUT) }
+    let (first, last) = (std.bytes.load_u16_le(from_, 0).to_u64(), std.bytes.load_u16_le(from_, 2).to_u64())
+    if last > 8191 || first > last && (first != 8191 || last != 0) { fail wrong(EXR_BROKEN) }
+    let size = if first > last { 0 } else { last - first + 1 }
+    let at = 4 + size
+    if from_.len() < at + 24 { fail wrong(EXR_CUT) }
+    me.used.clear()
+    me.used.push(0)
+    for i in 0..size { for bit in 0..8u32 { if from_[4 + i].to_u32() >> bit & 1 == 1 && (first + i) * 8 + bit.to_u64() > 0 { me.used.push(((first + i) * 8 + bit.to_u64()).to_u16()) } } }
+    let most = me.used.len() - 1
+    while me.used.len() < 65536 { me.used.push(0) }
+    let body = from_[at + 4..from_.len()]
+    let long = std.bytes.load_u32_le(from_, at).to_u64()
+    if long > body.len() || long < 20 { fail wrong(EXR_CUT) }
+    let (low, high, bits) = (std.bytes.load_u32_le(body, 0).to_u64(), std.bytes.load_u32_le(body, 4).to_u64(), std.bytes.load_u32_le(body, 12).to_u64())
+    if low > high || high >= WORDS { fail wrong(EXR_BROKEN) }
+    let words = body[20..long]
+    let text = me.read_lengths(words, low, high)?
+    if (bits + 7) / 8 > words.len() - text { fail wrong(EXR_CUT) }
+    let sorted = me.sort_words(low, high)?
+    me.read_words(words[text..text + (bits + 7) / 8], bits, high.to_u32(), sorted, layout.size / 2)?
+    let place: u64 = 0
+    for c in 0..channels.len() {
+        let runs = [run for run in layout.runs if run.channel == c]
+        if runs.len() == 0 || runs[0].count == 0 { continue }
+        let lanes = channels[c].size() / 2
+        let row = runs[0].count * lanes
+        for lane in 0..lanes { unwave(mut me.numbers.slice_mut(place + lane, place + row * runs.len()), runs[0].count, lanes, runs.len(), row, most < 16384) }
+        for run in runs { for i in 0..row { std.bytes.store_u16_le_slice(mut raw, run.at + i * 2, me.used[me.numbers[place + run.row * row + i].to_u64()]) } }
+        place += row * runs.len()
+    }
+}

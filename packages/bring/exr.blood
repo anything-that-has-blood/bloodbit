@@ -1,0 +1,321 @@
+/// Pictures of OpenEXR (`.exr`) without another program: light of any strength, from cameras, films and renderers. After its file layout and TinyEXR.
+namespace bring
+
+const EXR_BROKEN: str = "this EXR file is broken"
+const EXR_CUT: str = "it is cut off"
+/// No packing but Zstandard makes numbers smaller than this, so a short file cannot ask for much memory.
+const EXR_SMALLEST: u64 = 1100
+/// A block may have so many numbers.
+const EXR_MOST_IN_BLOCK: u64 = 268435456
+
+const WHOLE: u64 = 0
+const HALVES: u64 = 1
+
+/// One list of numbers. `kind` is 0 for whole ones, 1 for halves and 2 for floats; `across` and `down` say that only each so manieth pixel has one.
+struct ExrChannel { name: str, kind: u64, curved: bool, across: i64, down: i64 }
+
+fn ExrChannel.size(me: ExrChannel) -> u64 { if me.kind == HALVES { 2 } else { 4 } }
+
+/// The window of the pixels goes from `left`, `top` to `right`, `bottom`, with both ends.
+struct ExrHead {
+    channels: Vec<ExrChannel> = []
+    packing: Option<u64> = .None
+    window: Option<[i64; 4]> = .None
+    tile: Option<[u64; 2]> = .None
+    levels: u64 = 0
+    kind: str = ""
+    count: Option<u64> = .None
+    white: Option<[f32; 8]> = .None
+}
+
+const UNPACKED: u64 = 0
+const RUNS: u64 = 1
+const ZIP_ROWS: u64 = 2
+const ZIP_BLOCKS: u64 = 3
+const WAVES: u64 = 4
+const SHORT_FLOATS: u64 = 5
+const SQUARES: u64 = 6
+const SQUARES_AND_FLAT: u64 = 7
+const ZSTANDARD: u64 = 12
+
+fn has_exr_sign(bytes: [u8]) -> bool { bytes.len() >= 4 && std.bytes.load_u32_le(bytes, 0) == 20000630 }
+
+fn is_exr(bytes: [u8]) -> bool { has_exr_sign(bytes) && !is_wavelet_exr(bytes) }
+
+/// Whether it is packed with HTJ2K, which only `bloodbit-read` knows.
+fn is_wavelet_exr(bytes: [u8]) -> bool {
+    if !has_exr_sign(bytes) { return false }
+    let at: u64 = 8
+    let head = (try { exr_head(bytes, mut at)? } catch { assets.Broken { .. } => .None }) ?? return false
+    head.packing == .Some(10) || head.packing == .Some(11)
+}
+
+/// How many rows a block has, or a fault for what has no reader.
+fn rows_of(packing: u64) -> u64 fails { assets.Broken } {
+    match packing {
+        UNPACKED | RUNS | ZIP_ROWS => 1
+        ZIP_BLOCKS | SHORT_FLOATS => 16
+        WAVES | SQUARES | SQUARES_AND_FLAT | ZSTANDARD => 32
+        8 | 9 => fail wrong("EXR packed with DWA has no reader: save it with ZIP or PIZ")
+        _ => fail wrong(EXR_BROKEN)
+    }
+}
+
+/// How many multiples of `step` lie from `low` to `high`.
+fn multiples(low: i64, high: i64, step: i64) -> u64 { std.num.max(floor_of(high, step) - floor_of(low - 1, step), 0).to_u64() }
+
+fn floor_of(number: i64, step: i64) -> i64 { let whole = number / step; if number % step < 0 { whole - 1 } else { whole } }
+
+fn exr_word(bytes: [u8], at: u64) -> i64 fails { assets.Broken } {
+    if at + 4 > bytes.len() { fail wrong(EXR_CUT) }
+    std.bytes.load_u32_le(bytes, at).to_i32().to_i64()
+}
+
+/// The letters up to the next zero, and then `at` stands behind it.
+fn exr_text(bytes: [u8], mut at: u64) -> str fails { assets.Broken } {
+    let from_ = at
+    while at < bytes.len() && bytes[at] != 0 && at - from_ < 256 { at += 1 }
+    if at >= bytes.len() { fail wrong(EXR_CUT) }
+    if bytes[at] != 0 { fail wrong(EXR_BROKEN) }
+    at += 1
+    std.text.from_utf8(bytes[from_..at - 1].to_vec()) ?? fail wrong(EXR_BROKEN)
+}
+
+fn exr_channels(bytes: [u8]) -> Vec<ExrChannel> fails { assets.Broken } {
+    let made: Vec<ExrChannel> = []
+    let at: u64 = 0
+    while true {
+        let name = exr_text(bytes, mut at)?
+        if name == "" { break }
+        if at + 16 > bytes.len() { fail wrong(EXR_CUT) }
+        let kind = std.bytes.load_u32_le(bytes, at).to_u64()
+        let (across, down) = (exr_word(bytes, at + 8)?, exr_word(bytes, at + 12)?)
+        if kind > 2 || across < 1 || down < 1 || made.len() >= 1024 { fail wrong(EXR_BROKEN) }
+        made.push(ExrChannel { name, kind, curved: bytes[at + 4] != 0, across, down })
+        at += 16
+    }
+    if made.len() == 0 { fail wrong("it has no channels") }
+    made
+}
+
+/// The next head of the file. One without a word ends the list of a file with several parts.
+fn exr_head(bytes: [u8], mut at: u64) -> Option<ExrHead> fails { assets.Broken } {
+    let head = ExrHead {}
+    let words: u64 = 0
+    loop {
+        let name = exr_text(bytes, mut at)?
+        if name == "" { return if words == 0 { .None } else { .Some(head) } }
+        words += 1
+        let _ = exr_text(bytes, mut at)?
+        let size = exr_word(bytes, at)?
+        at += 4
+        if size < 0 || size.to_u64() > bytes.len() - at { fail wrong(EXR_CUT) }
+        let body = bytes[at..at + size.to_u64()]
+        at += body.len()
+        match name {
+            "channels" => head.channels = exr_channels(body)?
+            "compression" => { if body.len() != 1 { fail wrong(EXR_BROKEN) }; head.packing = .Some(body[0].to_u64()) }
+            "dataWindow" => head.window = .Some([exr_word(body, 0)?, exr_word(body, 4)?, exr_word(body, 8)?, exr_word(body, 12)?])
+            "tiles" => {
+                if body.len() != 9 || body[8] & 15 > 2 { fail wrong(EXR_BROKEN) }
+                let (wide, high) = (exr_word(body, 0)?, exr_word(body, 4)?)
+                if wide < 1 || high < 1 { fail wrong(EXR_BROKEN) }
+                head.tile = .Some([wide.to_u64(), high.to_u64()])
+            }
+            "type" => head.kind = std.text.from_utf8(body.to_vec()) ?? fail wrong(EXR_BROKEN)
+            "chromaticities" => {
+                if body.len() != 32 { fail wrong(EXR_BROKEN) }
+                let white = [0.0f32; 8]
+                for i in 0..8u64 { white[i] = std.f32.from_bits(std.bytes.load_u32_le(body, i * 4)) }
+                head.white = .Some(white)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Numbers of one channel that stand together in a block: `count` of them for the row `y`, from the byte `at` on. `row` counts the rows of this channel in the block.
+@derive(Copy) struct ExrRun { channel: u64, row: u64, y: i64, at: u64, count: u64 }
+
+/// How the numbers lie in a block without its packing: row by row, and in each row channel by channel.
+struct ExrLayout { runs: Vec<ExrRun> = [], size: u64 = 0, left: i64 = 0 }
+
+fn ExrLayout.lay(mut me: ExrLayout, channels: [ExrChannel], x: (i64, i64), y: (i64, i64)) {
+    me.runs.clear()
+    me.size = 0
+    me.left = x.0
+    for line in y.0..y.1 + 1 { for c in 0..channels.len() {
+        let channel: view ExrChannel = channels[c]
+        if line % channel.down != 0 { continue }
+        let count = multiples(x.0, x.1, channel.across)
+        me.runs.push(ExrRun { channel: c, row: multiples(y.0, line, channel.down) - 1, y: line, at: me.size, count })
+        me.size += count * channel.size()
+    } }
+}
+
+/// What reads one block after the other keeps its room.
+struct ExrRoom { raw: Vec<u8> = [], other: Vec<u8> = [], tables: std.compress.deflate.InflateScratch, waves: Waves = Waves {} }
+
+/// The three channels that become red, green and blue, or brightness and two colours.
+@derive(Copy) struct ExrWish { from_: [u64; 3], bright: bool }
+
+/// In files with layers a name is `layer.R`.
+fn ExrHead.wish(me: ExrHead) -> ExrWish {
+    let (red, green, blue) = (0u64, 0u64, 0u64)
+    let (y, ry, by, plain) = (-1i64, -1i64, -1i64, false)
+    for i in 0..me.channels.len() {
+        let name = me.channels[i].name.clone()
+        match name { "Y" => y = i.to_i64(), "RY" => ry = i.to_i64(), "BY" => by = i.to_i64(), "R" | "G" | "B" => plain = true, _ => {} }
+        if name == "R" || name.ends_with(".R") { red = i }
+        if name == "G" || name.ends_with(".G") { green = i }
+        if name == "B" || name.ends_with(".B") { blue = i }
+    }
+    if y >= 0 && ry >= 0 && by >= 0 && !plain { return ExrWish { from_: [y.to_u64(), ry.to_u64(), by.to_u64()], bright: true } }
+    ExrWish { from_: [red, green, blue], bright: false }
+}
+
+/// Each half as a number, and with `tame` as light: nothing below zero, and nothing brighter than what a card takes.
+fn all_halves(tame: bool) -> Vec<f32> {
+    let made: Vec<f32> = []
+    made.reserve(65536)
+    for bits in 0u32..65536 {
+        let (power, rest) = (bits >> 10 & 31, bits & 1023)
+        let size = if power == 0 { rest.to_f32() / 16777216.0 } else { std.f32.from_bits((if power == 31 { 255 } else { power + 112 }) << 23 | rest << 13) }
+        let value = if bits > 32767 { -size } else { size }
+        made.push(if tame { tamed(value) } else { value })
+    }
+    made
+}
+
+fn tamed(value: f32) -> f32 { if value > 0.0 { std.f32.min(value, BRIGHTEST) } else { 0.0 } }
+
+/// The picture while its blocks come in. The numbers of a channel that has fewer than pixels stand at the top left.
+struct ExrPicture { width: u64, height: u64, top: i64, left: i64, wish: ExrWish, halves: Vec<f32>, numbers: Vec<f32> }
+
+fn ExrPicture.take(mut me: ExrPicture, channels: [ExrChannel], layout: ExrLayout, raw: [u8]) {
+    for run in layout.runs { for part in 0..3u64 {
+        if me.wish.from_[part] != run.channel { continue }
+        let channel: view ExrChannel = channels[run.channel]
+        let row = multiples(me.top, run.y, channel.down) - 1
+        let to = (row * me.width + multiples(me.left, layout.left - 1, channel.across)) * 3 + part
+        let from_ = raw[run.at..run.at + run.count * channel.size()]
+        match channel.kind {
+            HALVES => for i in 0..run.count { me.numbers[to + i * 3] = me.halves[std.bytes.load_u16_le(from_, i * 2).to_u64()] }
+            WHOLE => for i in 0..run.count { me.numbers[to + i * 3] = me.light(std.bytes.load_u32_le(from_, i * 4).to_f32()) }
+            _ => for i in 0..run.count { me.numbers[to + i * 3] = me.light(std.f32.from_bits(std.bytes.load_u32_le(from_, i * 4))) }
+        }
+    } }
+}
+
+fn ExrPicture.light(me: ExrPicture, value: f32) -> f32 { if me.wish.bright { value } else { tamed(value) } }
+
+/// For each pixel of a side the number of its channel that counts, the next one, and how far it is on the way there.
+fn exr_steps(low: i64, size: u64, step: i64) -> Vec<(u64, u64, f32)> {
+    let count = multiples(low, low + size.to_i64() - 1, step)
+    let first = -floor_of(-low, step) * step
+    [{
+        let far = low + i.to_i64() - first
+        let at = std.num.min(std.num.max(floor_of(far, step), 0).to_u64(), count - 1)
+        (at, std.num.min(at + 1, count - 1), if far < 0 { 0.0f32 } else { (far % step).to_f32() / step.to_f32() })
+    } for i in 0..size]
+}
+
+/// Gives each pixel a number of a channel that has fewer: the nearest one before it, or with `smooth` one between its neighbours.
+fn ExrPicture.spread(mut me: ExrPicture, channel: ExrChannel, part: u64, smooth: bool) fails { assets.Broken } {
+    if channel.across == 1 && channel.down == 1 { return }
+    if multiples(me.left, me.left + me.width.to_i64() - 1, channel.across) == 0 || multiples(me.top, me.top + me.height.to_i64() - 1, channel.down) == 0 { fail wrong("a channel of it has no numbers") }
+    let (across, down) = (exr_steps(me.left, me.width, channel.across), exr_steps(me.top, me.height, channel.down))
+    let few: Vec<f32> = [me.numbers[i * 3 + part] for i in 0..me.width * me.height]
+    for y in 0..me.height {
+        let (y0, y1, fy) = down[y]
+        for x in 0..me.width {
+            let (x0, x1, fx) = across[x]
+            let first = few[y0 * me.width + x0]
+            if !smooth { me.numbers[(y * me.width + x) * 3 + part] = first; continue }
+            let (right, below, last) = (few[y0 * me.width + x1], few[y1 * me.width + x0], few[y1 * me.width + x1])
+            let (high, low) = (first + (right - first) * fx, below + (last - below) * fx)
+            me.numbers[(y * me.width + x) * 3 + part] = high + (low - high) * fy
+        }
+    }
+}
+
+/// How much red, green and blue count for the brightness, from the places of the colours in the file.
+fn brightness_shares(white: Option<[f32; 8]>) -> [f32; 3] {
+    let usual = [0.2126f32, 0.7152, 0.0722]
+    let at = white ?? return usual
+    let (rx, ry, gx, gy, bx, by, wx, wy) = (at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7])
+    let d = rx * (by - gy) + bx * (gy - ry) + gx * (ry - by)
+    if wy == 0.0 || d == 0.0 { return usual }
+    let x = wx / wy
+    let sum = x + (1.0 - wx - wy) / wy
+    let red = (x * (by - gy) - gx * ((by - 1.0) + by * sum) + bx * ((gy - 1.0) + gy * sum)) / d * ry
+    let green = (x * (ry - by) + rx * ((by - 1.0) + by * sum) - bx * ((ry - 1.0) + ry * sum)) / d * gy
+    let blue = (x * (gy - ry) - rx * ((gy - 1.0) + gy * sum) + gx * ((ry - 1.0) + ry * sum)) / d * by
+    let all = red + green + blue
+    if all == 0.0 { [red, green, blue] } else { [red / all, green / all, blue / all] }
+}
+
+/// Brightness and two colours become red, green and blue.
+fn ExrPicture.colour(mut me: ExrPicture, white: Option<[f32; 8]>) fails { assets.Broken } {
+    let shares = brightness_shares(white)
+    if shares[1] == 0.0 { fail wrong(EXR_BROKEN) }
+    for i in 0..me.width * me.height {
+        let bright = me.numbers[i * 3]
+        let (red, blue) = ((me.numbers[i * 3 + 1] + 1.0) * bright, (me.numbers[i * 3 + 2] + 1.0) * bright)
+        me.numbers[i * 3] = tamed(red)
+        me.numbers[i * 3 + 1] = tamed((bright - red * shares[0] - blue * shares[2]) / shares[1])
+        me.numbers[i * 3 + 2] = tamed(blue)
+    }
+}
+
+/// Reads the first part of the file, and of a picture in several sizes the largest.
+fn read_exr(bytes: [u8]) -> Light fails { assets.Broken } {
+    if bytes.len() < 8 { fail wrong(EXR_CUT) }
+    let about = std.bytes.load_u32_le(bytes, 4)
+    if about & 255 > 2 || about & 255 == 0 { fail wrong("this kind of EXR has no reader") }
+    let (tiled, several) = (about & 0x200 != 0, about & 0x1000 != 0)
+    let at: u64 = 8
+    let head = exr_head(bytes, mut at)? ?? fail wrong(EXR_BROKEN)
+    if several { while exr_head(bytes, mut at)? is .Some(_) {} }
+    if about & 0x800 != 0 || head.kind.starts_with("deep") { fail wrong("EXR with several depths in a pixel has no reader") }
+    let packing = head.packing ?? fail wrong(EXR_BROKEN)
+    let window = head.window ?? fail wrong(EXR_BROKEN)
+    let (left, top, right, bottom) = (window[0], window[1], window[2], window[3])
+    if head.channels.len() == 0 { fail wrong(EXR_BROKEN) }
+    if right < left || bottom < top { fail wrong("it has no pixels") }
+    let (width, height) = ((right - left + 1).to_u64(), (bottom - top + 1).to_u64())
+    if width > MOST_SIDE.to_u64() || height > MOST_SIDE.to_u64() || width * height > MOST_PIXELS { fail wrong(TOO_LARGE) }
+    let rows = rows_of(packing)?
+    let tile: Option<[u64; 2]> = if tiled || several && head.kind == "tiledimage" { .Some(head.tile ?? fail wrong(EXR_BROKEN)) } else { .None }
+    let block = tile ?? [width, rows]
+    let (wide, high) = (block[0], block[1])
+    if tile is .Some(_) { for channel in head.channels { if channel.across != 1 || channel.down != 1 { fail wrong(EXR_BROKEN) } } }
+    let (columns, lines) = ((width + wide - 1) / wide, (height + high - 1) / high)
+    if columns * lines > (bytes.len() - at) / 8 { fail wrong(EXR_CUT) }
+    let in_block = std.num.min(wide, width) * std.num.min(high, height) * head.channels.len()
+    if in_block > EXR_MOST_IN_BLOCK { fail wrong(TOO_LARGE) }
+    if packing != ZSTANDARD && std.num.max(in_block, width * height) > bytes.len() * EXR_SMALLEST { fail wrong(EXR_CUT) }
+    let wish = head.wish()
+    let made = ExrPicture { width, height, top, left, wish, halves: all_halves(!wish.bright), numbers: Vec.filled(width * height * 3, 0.0f32) }
+    let room = ExrRoom { tables: std.compress.deflate.InflateScratch.new() }
+    let layout = ExrLayout {}
+    let before = (if several { 4u64 } else { 0 }) + (if tile is .Some(_) { 16 } else { 4 })
+    for line in 0..lines { for column in 0..columns {
+        let place = std.bytes.load_u64_le(bytes, at + (line * columns + column) * 8)
+        if place < at || place > bytes.len() || bytes.len() - place < before + 4 { fail wrong(EXR_CUT) }
+        let (x, y) = (left + (column * wide).to_i64(), top + (line * high).to_i64())
+        if several && exr_word(bytes, place)? != 0 { fail wrong(EXR_BROKEN) }
+        let told = place + (if several { 4 } else { 0 })
+        if tile is .Some(_) { if exr_word(bytes, told)? != column.to_i64() || exr_word(bytes, told + 4)? != line.to_i64() || exr_word(bytes, told + 8)? != 0 || exr_word(bytes, told + 12)? != 0 { fail wrong(EXR_BROKEN) } }
+        else if exr_word(bytes, told)? != y { fail wrong(EXR_BROKEN) }
+        let size = std.bytes.load_u32_le(bytes, place + before).to_u64()
+        let from_ = place + before + 4
+        if size > bytes.len() - from_ { fail wrong(EXR_CUT) }
+        layout.lay(head.channels, (x, std.num.min(x + wide.to_i64() - 1, right)), (y, std.num.min(y + high.to_i64() - 1, bottom)))
+        exr_unpack(bytes[from_..from_ + size], packing, head.channels, layout, mut room)?
+        made.take(head.channels, layout, room.raw)
+    } }
+    for part in 0..3u64 { made.spread(head.channels[wish.from_[part]], part, wish.bright && part > 0)? }
+    if wish.bright { made.colour(head.white)? }
+    Light { width, height, numbers: move made.numbers }
+}

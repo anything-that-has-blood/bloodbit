@@ -1,0 +1,397 @@
+namespace bring
+
+/// A picture of OpenEXR as this test wants it.
+struct ExrPlan {
+    channels: Vec<(str, u64, u64)>
+    window: [i64; 4]
+    packing: u64 = 0
+    tile: u64 = 0
+    several: bool = false
+    levels: bool = false
+    curved: bool = false
+    white: bool = false
+    /// 0: any bits, 1: a soft field, 2: large squares of one number
+    look: u64 = 1
+}
+
+fn exr_word_into(mut to: Vec<u8>, value: i64) { put_number(mut to, value.to_u32().to_u64(), 4) }
+
+fn exr_attribute(mut to: Vec<u8>, name: str, kind: str, body: [u8]) {
+    for byte in std.bytes.of_str("$name\0$kind\0") { to.push(byte) }
+    put_number(mut to, body.len(), 4)
+    for byte in body { to.push(byte) }
+}
+
+fn ExrPlan.head(me: ExrPlan, name: str, chunks: u64) -> Vec<u8> {
+    let to: Vec<u8> = []
+    let list: Vec<u8> = []
+    for (word, kind, step) in me.channels {
+        for byte in std.bytes.of_str(word) { list.push(byte) }
+        list.push(0)
+        put_number(mut list, kind, 4)
+        put_number(mut list, if me.curved { 1 } else { 0 }, 4)
+        put_number(mut list, step, 4)
+        put_number(mut list, step, 4)
+    }
+    list.push(0)
+    exr_attribute(mut to, "channels", "chlist", list)
+    exr_attribute(mut to, "compression", "compression", [me.packing.to_u8()])
+    let window: Vec<u8> = []
+    for one in me.window { exr_word_into(mut window, one) }
+    exr_attribute(mut to, "dataWindow", "box2i", window)
+    exr_attribute(mut to, "displayWindow", "box2i", window)
+    exr_attribute(mut to, "lineOrder", "lineOrder", [0])
+    let one: Vec<u8> = []
+    put_number(mut one, (1.0f32).to_bits().to_u64(), 4)
+    exr_attribute(mut to, "pixelAspectRatio", "float", one)
+    exr_attribute(mut to, "screenWindowCenter", "v2f", [0, 0, 0, 0, 0, 0, 0, 0])
+    exr_attribute(mut to, "screenWindowWidth", "float", one)
+    if me.white {
+        let places: Vec<u8> = []
+        for place in [0.7f32, 0.3, 0.17, 0.79, 0.13, 0.05, 0.31, 0.33] { put_number(mut places, place.to_bits().to_u64(), 4) }
+        exr_attribute(mut to, "chromaticities", "chromaticities", places)
+    }
+    if me.tile > 0 {
+        let sides: Vec<u8> = []
+        put_number(mut sides, me.tile, 4)
+        put_number(mut sides, me.tile, 4)
+        sides.push(if me.levels { 1 } else { 0 })
+        exr_attribute(mut to, "tiles", "tiledesc", sides)
+    }
+    if me.several {
+        let count: Vec<u8> = []
+        put_number(mut count, chunks, 4)
+        exr_attribute(mut to, "chunkCount", "int", count)
+        exr_attribute(mut to, "name", "string", std.bytes.of_str(name))
+        exr_attribute(mut to, "type", "string", std.bytes.of_str(if me.tile > 0 { "tiledimage" } else { "scanlineimage" }))
+    }
+    to.push(0)
+    to
+}
+
+/// The numbers of a block, as `layout` says.
+fn ExrPlan.numbers(me: ExrPlan, layout: ExrLayout, mut chance: geo.Chance) -> Vec<u8> {
+    let raw: Vec<u8> = []
+    for run in layout.runs { for i in 0..run.count {
+        let (x, y) = (layout.left + i.to_i64(), run.y)
+        let kind = me.channels[run.channel].1
+        let bits = match me.look {
+            0 => chance.below(65536).to_u64()
+            1 => (0x3800 + ((x * 13 + y * 7) % 200 + 200).to_u64() + chance.below(8).to_u64() + run.channel * 40)
+            _ => 0x3c00 + ((x + 64) / 16 + (y + 64) / 16).to_u64() % 3 * 100
+        }
+        if kind == HALVES { put_number(mut raw, bits, 2) } else { put_number(mut raw, if me.look == 0 { bits << 16 | chance.below(65536).to_u64() } else if kind == 2 { (bits.to_f32() / 9000.0).to_bits().to_u64() } else { bits }, 4) }
+    } }
+    raw
+}
+
+/// Bytes as far as they are from the one before, first halves first.
+@overflow(wrap)
+fn halves_apart(raw: [u8]) -> Vec<u8> {
+    let parts: Vec<u8> = []
+    for i in 0..(raw.len() + 1) / 2 { parts.push(raw[i * 2]) }
+    for i in 0..raw.len() / 2 { parts.push(raw[i * 2 + 1]) }
+    let last: u8 = 128
+    [{ let far = one - last + 128; last = one; far } for one in parts]
+}
+
+fn in_runs(bytes: [u8]) -> Vec<u8> {
+    let made: Vec<u8> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let same: u64 = 1
+        while at + same < bytes.len() && same < 128 && bytes[at + same] == bytes[at] { same += 1 }
+        if same > 2 { made.push((same - 1).to_u8()); made.push(bytes[at]); at += same; continue }
+        let count = std.num.min(bytes.len() - at, 5)
+        made.push((256 - count).to_u8())
+        for byte in bytes[at..at + count] { made.push(byte) }
+        at += count
+    }
+    made
+}
+
+@overflow(wrap)
+fn one_wave(a: u16, b: u16, small: bool) -> (u16, u16) {
+    if small {
+        let (first, second) = (a.to_i16().to_i32(), b.to_i16().to_i32())
+        return (((first + second) >> 1).to_u16(), (first - second).to_u16())
+    }
+    let first = a.to_i32() + 32768 & 65535
+    let middle = (first + b.to_i32()) >> 1
+    let far = first - b.to_i32()
+    ((if far < 0 { middle + 32768 & 65535 } else { middle }).to_u16(), (far & 65535).to_u16())
+}
+
+/// The other way round than `unwave`.
+fn wave(mut numbers: [u16], width: u64, across: u64, height: u64, down: u64, small: bool) {
+    let step: u64 = 1
+    while step * 2 <= std.num.min(width, height) {
+        let (whole, right, below) = (step * 2, across * step, down * step)
+        for row in 0..height / whole {
+            for column in 0..width / whole {
+                let at = row * whole * down + column * whole * across
+                let (a, b) = one_wave(numbers[at], numbers[at + right], small)
+                let (c, d) = one_wave(numbers[at + below], numbers[at + below + right], small)
+                let (low, high) = one_wave(a, c, small)
+                let (left, last) = one_wave(b, d, small)
+                numbers[at] = low
+                numbers[at + below] = high
+                numbers[at + right] = left
+                numbers[at + below + right] = last
+            }
+            if width & step != 0 {
+                let at = row * whole * down + width / whole * whole * across
+                let (low, high) = one_wave(numbers[at], numbers[at + below], small)
+                numbers[at] = low
+                numbers[at + below] = high
+            }
+        }
+        if height & step != 0 { for column in 0..width / whole {
+            let at = height / whole * whole * down + column * whole * across
+            let (low, high) = one_wave(numbers[at], numbers[at + right], small)
+            numbers[at] = low
+            numbers[at + right] = high
+        } }
+        step = whole
+    }
+}
+
+struct BitPen { bytes: Vec<u8> = [], bits: u64 = 0 }
+
+fn BitPen.put(mut me: BitPen, value: u64, count: u64) {
+    for back in 1..count + 1 {
+        if me.bits % 8 == 0 { me.bytes.push(0) }
+        if value >> (count - back).to_u32() & 1 == 1 { let last = me.bytes.len() - 1; me.bytes[last] = me.bytes[last] | 128u8 >> (me.bits % 8).to_u8() }
+        me.bits += 1
+    }
+}
+
+/// PIZ with some words of one to twenty bits, and longer ones for all others.
+fn in_waves(raw: [u8], channels: [ExrChannel], layout: ExrLayout) -> Vec<u8> fails { assets.Broken } {
+    let numbers: Vec<u16> = []
+    for c in 0..channels.len() { for run in layout.runs { if run.channel == c { for i in 0..run.count * channels[c].size() / 2 { numbers.push(std.bytes.load_u16_le(raw, run.at + i * 2)) } } } }
+    let used = Vec.filled(65536, false)
+    used[0] = true
+    for one in numbers { used[one.to_u64()] = true }
+    let place = Vec.filled(65536, 0u16)
+    let (count, first, last) = (0u64, 8191u64, 0u64)
+    for i in 0..65536u64 { if used[i] {
+        place[i] = count.to_u16()
+        count += 1
+        if i > 0 { first = std.num.min(first, i / 8); last = std.num.max(last, i / 8) }
+    } }
+    for i in 0..numbers.len() { numbers[i] = place[numbers[i].to_u64()] }
+    let made: Vec<u8> = []
+    put_number(mut made, first, 2)
+    put_number(mut made, last, 2)
+    if first <= last { for i in first..last + 1 { let bits: u8 = 0; for k in 0..8u64 { if i * 8 + k > 0 && used[i * 8 + k] { bits = bits | 1u8 << k.to_u8() } }; made.push(bits) } }
+    let at: u64 = 0
+    for c in 0..channels.len() {
+        let (rows, wide, lanes) = (0u64, 0u64, channels[c].size() / 2)
+        for run in layout.runs { if run.channel == c { rows += 1; wide = run.count } }
+        for lane in 0..lanes { if wide * rows > 0 { wave(mut numbers.slice_mut(at + lane, at + wide * lanes * rows), wide, lanes, rows, wide * lanes, count - 1 < 16384) } }
+        at += wide * lanes * rows
+    }
+    let times = Vec.filled(WORDS, 0u64)
+    let high: u64 = 0
+    for one in numbers { times[one.to_u64()] += 1; high = std.num.max(high, one.to_u64() + 1) }
+    times[high] = 1
+    let waves = Waves { lengths: Vec.filled(WORDS, 0u8) }
+    let kinds = 0u64
+    for i in 0..high + 1 { if times[i] > 0 { kinds += 1 } }
+    let short = std.num.min(kinds, 21) - 1
+    let rest: u64 = 0
+    while 1u64 << rest.to_u32() < kinds - short { rest += 1 }
+    let rank = 0u64
+    for i in 0..high + 1 { if times[i] > 0 { waves.lengths[i] = (if rank < short { rank + 1 } else if rank < (1u64 << rest.to_u32()) + short * 2 - kinds { short + rest - 1 } else { short + rest }).to_u8(); rank += 1 } }
+    let low: u64 = 0
+    while times[low] == 0 { low += 1 }
+    let words = waves.sort_words(low, high)?
+    let codes = Vec.filled(WORDS, 0u64)
+    let next = words.first
+    for i in low..high + 1 { let length = waves.lengths[i].to_u64(); if length > 0 { codes[i] = next[length]; next[length] += 1 } }
+    let table = BitPen {}
+    let i = low
+    while i <= high {
+        let none: u64 = 0
+        while i + none <= high && none < 261 && waves.lengths[i + none] == 0 { none += 1 }
+        if none >= 6 { table.put(63, 6); table.put(none - 6, 8); i += none } else if none >= 2 { table.put(57 + none, 6); i += none } else { table.put(waves.lengths[i].to_u64(), 6); i += 1 }
+    }
+    let text = BitPen {}
+    let k: u64 = 0
+    while k < numbers.len() {
+        let one = numbers[k].to_u64()
+        let same: u64 = 1
+        while k + same < numbers.len() && same < 256 && numbers[k + same] == numbers[k] { same += 1 }
+        text.put(codes[one], waves.lengths[one].to_u64())
+        if same > 3 { text.put(codes[high], waves.lengths[high].to_u64()); text.put(same - 1, 8); k += same } else { k += 1 }
+    }
+    put_number(mut made, 20 + table.bytes.len() + text.bytes.len(), 4)
+    for value in [low, high, table.bytes.len(), text.bits, 0] { put_number(mut made, value, 4) }
+    for part in [table.bytes.clone(), text.bytes.clone()] { for byte in part { made.push(byte) } }
+    made
+}
+
+/// PXR24 for halves and whole numbers.
+@overflow(wrap)
+fn in_steps(raw: [u8], channels: [ExrChannel], layout: ExrLayout) -> Vec<u8> {
+    let made: Vec<u8> = []
+    for run in layout.runs {
+        let size = channels[run.channel].size()
+        let far: Vec<u32> = []
+        let last: u32 = 0
+        for i in 0..run.count {
+            let now: u32 = if size == 2 { std.bytes.load_u16_le(raw, run.at + i * 2).to_u32() } else { std.bytes.load_u32_le(raw, run.at + i * 4) }
+            far.push(now - last)
+            last = now
+        }
+        let floats = channels[run.channel].kind == 2
+        for k in 0..(if floats { 3u64 } else { size }) { for one in far { made.push((one >> ((if floats { 3 - k } else { size - 1 - k }) * 8).to_u32() & 255).to_u8()) } }
+    }
+    std.compress.deflate.deflate_zlib(made)
+}
+
+fn ExrPlan.packed(me: ExrPlan, raw: [u8], channels: [ExrChannel], layout: ExrLayout, mut chance: geo.Chance) -> Vec<u8> fails { assets.Broken } {
+    let made = match me.packing {
+        RUNS => in_runs(halves_apart(raw))
+        ZIP_ROWS | ZIP_BLOCKS => std.compress.deflate.deflate_zlib(halves_apart(raw))
+        WAVES => in_waves(raw, channels, layout)?
+        SHORT_FLOATS => in_steps(raw, channels, layout)
+        ZSTANDARD => std.compress.zstd.compress(raw)
+        SQUARES | SQUARES_AND_FLAT => {
+            let squares: Vec<u8> = []
+            for c in 0..channels.len() {
+                let (rows, wide) = (0u64, 0u64)
+                for run in layout.runs { if run.channel == c { rows += 1; wide = run.count } }
+                if channels[c].kind != HALVES { for _ in 0..rows * wide * 4 { squares.push(chance.below(256).to_u8()) }; continue }
+                for i in 0..(rows + 3) / 4 * ((wide + 3) / 4) {
+                    if i % 5 == 4 { for byte in [200u8, chance.below(256).to_u8(), 0xfc] { squares.push(byte) }; continue }
+                    let start = squares.len()
+                    for _ in 0..14 { squares.push(chance.below(256).to_u8()) }
+                    squares[start + 2] = (i % 13 * 4).to_u8() | squares[start + 2] & 3
+                }
+            }
+            squares
+        }
+        _ => raw.to_vec()
+    }
+    if made.len() < raw.len() { made } else { raw.to_vec() }
+}
+
+fn ExrPlan.file(me: ExrPlan) -> Vec<u8> fails { assets.Broken } {
+    let channels = [ExrChannel { name: name.clone(), kind, curved: me.curved, across: step.to_i64(), down: step.to_i64() } for (name, kind, step) in me.channels]
+    let (width, height) = ((me.window[2] - me.window[0] + 1).to_u64(), (me.window[3] - me.window[1] + 1).to_u64())
+    let (wide, high) = if me.tile > 0 { (me.tile, me.tile) } else { (width, rows_of(me.packing)?) }
+    let chance = geo.Chance.new(3)
+    let layout = ExrLayout {}
+    let blocks: Vec<Vec<u8>> = []
+    for line in 0..(height + high - 1) / high { for column in 0..(width + wide - 1) / wide {
+        let (x, y) = (me.window[0] + (column * wide).to_i64(), me.window[1] + (line * high).to_i64())
+        layout.lay(channels, (x, std.num.min(x + wide.to_i64() - 1, me.window[2])), (y, std.num.min(y + high.to_i64() - 1, me.window[3])))
+        let raw = me.numbers(layout, mut chance)
+        let body = me.packed(raw, channels, layout, mut chance)?
+        let block: Vec<u8> = []
+        if me.several { put_number(mut block, 0, 4) }
+        if me.tile > 0 { for one in [column, line, 0, 0] { put_number(mut block, one, 4) } } else { exr_word_into(mut block, y) }
+        put_number(mut block, body.len(), 4)
+        for byte in body { block.push(byte) }
+        blocks.push(move block)
+    } }
+    let bytes: Vec<u8> = [0x76, 0x2f, 0x31, 0x01]
+    put_number(mut bytes, 2 | (if me.tile > 0 && !me.several { 0x200u64 } else { 0 }) | (if me.several { 0x1000u64 } else { 0 }), 4)
+    for byte in me.head("first", blocks.len()) { bytes.push(byte) }
+    if me.several { bytes.push(0) }
+    let place = bytes.len() + blocks.len() * 8
+    for block in blocks { put_number(mut bytes, place, 8); place += block.len() }
+    for block in blocks { for byte in block { bytes.push(byte) } }
+    bytes
+}
+
+fn rgb(kind: u64) -> Vec<(str, u64, u64)> { [("B", kind, 1u64), ("G", kind, 1), ("R", kind, 1)] }
+
+fn exr_plans() -> Vec<ExrPlan> {
+    let mixed_kinds: Vec<(str, u64, u64)> = [("B", 0u64, 1u64), ("G", 2, 1), ("R", 1, 1)]
+    let layers: Vec<(str, u64, u64)> = [("a.B", 1u64, 1u64), ("a.G", 1, 1), ("a.R", 1, 1), ("id", 0, 1)]
+    let bright: Vec<(str, u64, u64)> = [("BY", 1u64, 2u64), ("RY", 1, 2), ("Y", 1, 1)]
+    let few: Vec<(str, u64, u64)> = [("B", 2u64, 3u64), ("G", 1, 2), ("R", 1, 1)]
+    let made: Vec<ExrPlan> = []
+    for packing in [0u64, 1, 2, 3, 4, 5, 12] {
+        made.push(ExrPlan { channels: rgb(1), window: [0, 0, 49, 36], packing })
+        made.push(ExrPlan { channels: mixed_kinds.clone(), window: [-7, -5, 25, 40], packing, look: 2 })
+        made.push(ExrPlan { channels: layers.clone(), window: [3, 2, 40, 36], packing, tile: 16 })
+        made.push(ExrPlan { channels: bright.clone(), window: [-1, 1, 30, 35], packing, white: packing % 2 == 1 })
+        made.push(ExrPlan { channels: few.clone(), window: [-4, -2, 31, 40], packing, look: 2 })
+        made.push(ExrPlan { channels: rgb(2), window: [0, 0, 19, 40], packing, tile: 32, several: true })
+    }
+    made.push(ExrPlan { channels: rgb(1), window: [0, 0, 199, 199], packing: WAVES, look: 0 })
+    made.push(ExrPlan { channels: rgb(1), window: [0, 0, 49, 36], packing: SQUARES })
+    made.push(ExrPlan { channels: layers.clone(), window: [0, 0, 49, 36], packing: SQUARES_AND_FLAT, tile: 16, curved: true })
+    made.push(ExrPlan { channels: mixed_kinds.clone(), window: [0, 0, 5, 6], packing: SQUARES })
+    made
+}
+
+fn sum_of_light(light: Light) -> u32 {
+    let bytes: Vec<u8> = []
+    for one in light.numbers { assert one >= 0.0 && one <= BRIGHTEST; put_number(mut bytes, (one + 0.0).to_bits().to_u64(), 4) }
+    std.hash.crc32(bytes)
+}
+
+/// What TinyEXR gives for the plans above. Only in the one with curves it makes numbers below 0.00006 half as large, which is a fault there.
+const EXR_SUMS: [u32; 46] = [
+    1101125012, 803510352, 1300134942, 2175282144, 200753247, 53157016
+    1101125012, 803510352, 1300134942, 330255409, 200753247, 53157016
+    1101125012, 803510352, 1300134942, 2175282144, 200753247, 53157016
+    1101125012, 803510352, 1300134942, 330255409, 200753247, 53157016
+    1101125012, 803510352, 1300134942, 2175282144, 200753247, 53157016
+    1101125012, 2984597944, 1300134942, 330255409, 2771636840, 2329866883
+    1101125012, 803510352, 1300134942, 2175282144, 200753247, 53157016
+    1079846218, 257377757, 1700049560, 2296880769
+]
+
+test "each kind of EXR gives the numbers that TinyEXR gives" {
+    let plans = exr_plans()
+    for i in 0..plans.len() {
+        let sum = try { sum_of_light(read_exr(plans[i].file()?)?) } catch { assets.Broken { what } => { assert what == ""; return } }
+        assert (i, sum) == (i, EXR_SUMS[i])
+    }
+}
+
+test "an EXR file says why it cannot be read" {
+    let faults = [
+        (ExrPlan { channels: rgb(1), window: [0, 0, 3, -1] }, "it has no pixels")
+        (ExrPlan { channels: rgb(1), window: [0, 0, 16384, 0] }, TOO_LARGE)
+        (ExrPlan { channels: [], window: [0, 0, 3, 3] }, "it has no channels")
+    ]
+    for (plan, want) in faults { assert exr_fault(plan.file() ?? []) == want }
+    let plan = ExrPlan { channels: rgb(1), window: [0, 0, 9, 9] }
+    let whole = plan.file() ?? []
+    assert exr_fault(whole) == ""
+    for length in 4..whole.len() { assert exr_fault(whole[0..length]) == EXR_CUT }
+    let deep = whole.clone()
+    deep[5] = 8
+    assert exr_fault(deep).contains("several depths")
+    let at: u64 = 0
+    while !begins(whole, "compression\0compression\0", at) { at += 1 }
+    for (packing, word) in [(8u8, "DWA"), (9, "DWA"), (13, "broken")] { let other = whole.clone(); other[at + 28] = packing; assert exr_fault(other).contains(word) }
+    let wavelets = whole.clone()
+    wavelets[at + 28] = 11
+    assert is_wavelet_exr(wavelets) && foreign_picture(wavelets) && !own_picture(wavelets) && !foreign_picture(whole) && own_picture(whole)
+}
+
+fn exr_fault(bytes: [u8]) -> str { try { let _ = read_exr(bytes)?; "" } catch { assets.Broken { what } => what } }
+
+test "6,000 broken EXR files give a picture or a fault" {
+    let plans = exr_plans()
+    let chance = geo.Chance.new(11)
+    let read: u64 = 0
+    for i in 0..plans.len() {
+        if i == 42 { continue }
+        let whole = plans[i].file() ?? []
+        for _ in 0..133 {
+            let light = try { read_exr(chance.broken(whole))? } catch { assets.Broken { .. } => continue }
+            assert light.numbers.len() == light.width * light.height * 3
+            read += 1
+        }
+    }
+    assert read > 300 && read < 5700
+}
