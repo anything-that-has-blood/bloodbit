@@ -173,6 +173,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   Both return opaque sRGB bytes with light above white clipped. `app.scene.quad(16.0, 9.0, picture: app.scene.texture(light.pixels()), unlit: true)` shows them.
 - A sun with a width, `scene.sun(at: .., wide: 0.05)`, has shadows that get softer the farther a thing stands from them. It costs about 30 looks into the shadow picture for each pixel; 0 is the quick way with the same thin rim everywhere.
 - `app.keep_picture("album/3.png")` writes the window of this turn into a PNG file, also in a hidden game. A page keeps nothing.
+- `app.count_cost()`, then `app.cost()` in each turn: what the last picture took on the processor and on the card, its draws and its triangles (`Cost`), also in a hidden game.
 - Light: `scene.sun(at: ..)` shines from there to `to`, `scene.lamp(at: .., reach: 8.0)` shines all round, `scene.spot(at: .., to: .., angle: 0.4)` is a cone. There are 24 shadow pictures, and `lamp.views()` tells how many one takes: 6 for a lamp, 1 for a spot. The light of the others goes through walls, and the engine names the first lamp that gets none. Rooms want spots that look down, as in [rooms](../recipes/rooms/house.blood). All take the
   labels of `Light`: `colour`, `energy`, `shadow`, `reach`, `parent`. `scene.set_light` changes it.
 - Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.
