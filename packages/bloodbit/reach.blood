@@ -5,6 +5,8 @@ namespace bloodbit
 const NECK: f32 = 1.3
 /// A foot goes so far up or down for the ground, as a part of the length of its leg.
 const CLIMB: f32 = 0.6
+/// A body turns so far over a foot that stands, in radians, before the foot takes a step.
+const TWISTS: f32 = 0.4
 
 /// What the feet and the head of a character did in the last turn.
 @derive(papers.Kept) struct Footing {
@@ -18,9 +20,10 @@ const CLIMB: f32 = 0.6
     share: f32 = 0.0
     holds: Vec<Hold> = []
     place: geo.Place = geo.Place.ZERO
+    heading: f32 = 0.0
 }
-/// A foot that stands: the limb that touches the ground, how high that is at rest, and the place it keeps. Then its way to where the clip has it: `step` from 0 to 1, and `lead` farther when the body goes on.
-@derive(Copy, papers.Kept) struct Hold { sole: u32, rest: f32, held: bool = false, spot: geo.Place = geo.Place.ZERO, was: geo.Place = geo.Place.ZERO, gap: geo.Vec3 = geo.Vec3.ZERO, lead: geo.Vec3 = geo.Vec3.ZERO, sink: f32 = 0.0, raised: f32 = 0.0, step: f32 = 1.0 }
+/// A foot that stands: the limb that touches the ground, how high that is at rest, and the place it keeps. Then its way to where the clip has it: `step` from 0 to 1, and `lead` farther when the body goes on. `twist` turns it back to the `heading` that the body had when the foot came down.
+@derive(Copy, papers.Kept) struct Hold { sole: u32, rest: f32, held: bool = false, spot: geo.Place = geo.Place.ZERO, was: geo.Place = geo.Place.ZERO, gap: geo.Vec3 = geo.Vec3.ZERO, lead: geo.Vec3 = geo.Vec3.ZERO, sink: f32 = 0.0, raised: f32 = 0.0, step: f32 = 1.0, heading: f32 = 0.0, twist: f32 = 0.0 }
 @derive(Copy, papers.Kept) struct Glance { limb: Node, turn: geo.Quat }
 
 /// The turn that brings one way onto another.
@@ -121,7 +124,8 @@ fn Scene.head_of(me: Scene, puppet: u64, limb: str) -> Option<Node> {
 }
 
 /// How far a foot is from where the clip has it, so that it does not slide: it stands until the clip is too far away, then it takes a small step.
-fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy: bool, flies: bool, carried: geo.Vec3) -> geo.Vec3 {
+/// `busy`: another foot is in the air, so this one waits longer. `alone`: no other foot stands, so this one must.
+fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy: bool, alone: bool, flies: bool, carried: geo.Vec3, heading: f32) -> geo.Vec3 {
     let high = (at.y - floor).to_f32() - me.rest
     let way = at.sub(me.was).with_y(0.0).scale(1.0 / std.f32.max(lap, 0.001))
     let glides = carried.length() > long * 0.15 && way.sub(carried).length() < std.f32.min(long * 0.7, carried.length() * 0.6)
@@ -131,21 +135,26 @@ fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy
     if me.held {
         me.sink = geo.mix(me.sink, high, 1.0 - geo.exp(-lap * 16.0))
         let gap = me.spot.sub(at).with_y(-me.sink)
-        if !flies && high < long * 0.06 && gap.with_y(0.0).length() < long * if busy { 0.45 } else { 0.16 } { return gap }
+        me.twist = geo.angle_between(heading, me.heading)
+        let ahead = gap.dot(carried) > 0.0
+        let far = if busy || ahead { 2.5f32 } else { 1.0 }
+        let reach = if busy || ahead { 0.5f32 } else if glides { 0.1 } else { 0.16 }
+        if !flies && high < long * 0.06 && gap.with_y(0.0).length() < long * reach && std.f32.abs(me.twist) < TWISTS * far { return gap }
         me.held = false
         me.gap = gap
         me.step = 0.0
     }
     if me.step < 1.0 {
-        me.step = std.f32.min(me.step + lap / clamp(long * 0.32 / std.f32.max(carried.length(), 0.01), 0.12, 0.24), 1.0)
+        me.step = std.f32.min(me.step + lap / clamp(long * 0.42 / std.f32.max(carried.length(), 0.01), 0.12, 0.24), 1.0)
         let lift = geo.sin(me.step * PI) * std.f32.min(me.gap.with_y(0.0).length() * 0.5, long * 0.07)
-        if me.step >= 1.0 && glides { me.held = true; me.spot = at.add(me.lead); me.sink = high; me.raised = 0.0 }
+        me.twist = me.twist * (1.0 - me.step)
+        if me.step >= 1.0 && (glides || !flies && high < long * 0.05 && speed < long * 0.8) { me.held = true; me.heading = heading; me.spot = at.add(me.lead); me.sink = high; me.raised = 0.0 }
         return me.gap.scale(1.0 - eased(me.step)).add(me.lead.scale(eased(me.step))).add(.{ y: std.f32.max(lift - high, 0.0) })
     }
     let clear = if !flies && speed > long * 0.8 { long * 0.06 } else { 0.0 }
     me.raised = geo.mix(me.raised, clear, 1.0 - geo.exp(-lap * 16.0))
     let up = if flies { 0.0 } else { std.f32.max(me.raised - high, 0.0) }
-    if !flies && high < long * 0.05 && speed < long * 0.8 { me.held = true; me.spot = at; me.sink = -up; me.raised = 0.0 }
+    if !flies && high < long * 0.05 && (alone || speed < long * 0.8) { me.held = true; me.heading = heading; me.spot = at; me.sink = -up; me.raised = 0.0 }
     geo.vec3(0.0, up, 0.0)
 }
 
@@ -165,9 +174,16 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
     if std.f32.abs(step) < 0.5 && !flies { footing.hang -= step }
     footing.floor = floor
     let far = me.world_position(node).distance_to(footing.place) > 1.0
-    let carried = if far || me.lap <= 0.0 || me.puppets[puppet].paces is .Some(_) { geo.Vec3.ZERO } else { me.world_position(node).sub(footing.place).with_y(0.0).scale(1.0 / me.lap) }
+    let flows = me.puppets[puppet].paces is .Some(_)
+    let rests = far || me.lap <= 0.0 || flows
+    let gone = me.world_position(node).sub(footing.place).with_y(0.0)
+    let own = if me.puppets[puppet].rises is .Some(rises) { 1.0 - eased(rises.left) } else { 1.0 }
+    let feet: Vec<(Node, geo.Place, f32, geo.Quat)> = []
+    let ahead = me.world_turn(node).apply(geo.Vec3.FORWARD)
+    let heading = geo.atan2(-ahead.x, -ahead.z)
+    let back = geo.Quat.turned(geo.Vec3.UP, geo.angle_between(heading, footing.heading))
     footing.place = me.world_position(node)
-    let feet: Vec<(Node, geo.Place, f32)> = []
+    footing.heading = heading
     let lowest: f32 = 0.0
     for i in 0..footing.legs.len() {
         let foot = me.puppets[puppet].limbs[footing.legs[i].to_u64()]
@@ -176,12 +192,16 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         let first = joint.0
         let climb = (me.world_position(first).y - floor).to_f32()
         let hold = footing.holds[i]
-        if far { hold.held = false; hold.step = 1.0 }
-        let busy = false
-        for k in 0..footing.holds.len() { if k != i && footing.holds[k].step < 1.0 { busy = true } }
-        let shift = hold.keeps(me.world_position(me.puppets[puppet].limbs[hold.sole.to_u64()]), floor, climb, me.lap, busy, flies, carried)
+        if far { hold.held = false; hold.step = 1.0; hold.twist = 0.0 }
+        let (busy, alone) = (false, true)
+        for k in 0..footing.holds.len() { if k != i { if footing.holds[k].step < 1.0 || !footing.holds[k].held && !flows { busy = true }; if footing.holds[k].held { alone = false } } }
+        let sole = me.world_position(me.puppets[puppet].limbs[hold.sole.to_u64()])
+        let arm = sole.sub(footing.place).with_y(0.0)
+        let carried = if rests { geo.Vec3.ZERO } else { gone.add(arm.sub(back.apply(arm))).scale(1.0 / me.lap) }
+        let shift = hold.keeps(sole, floor, climb, me.lap, busy, alone && !flows, flies, carried, heading)
         footing.holds[i] = hold
-        let at = me.world_position(foot).add(shift)
+        let twist = geo.Quat.turned(geo.Vec3.UP, hold.twist * own)
+        let at = sole.add(twist.apply(me.world_position(foot).sub(sole))).add(shift)
         let top = at.with_y(floor + (climb * CLIMB).to_f64())
         let hit = space.ray(top, geo.vec3(0.0, -climb * CLIMB * 2.0, 0.0), asked)
         let (ground, slope) = if hit is .Some(hit) { (hit.at.y, hit.normal) } else { (floor, geo.Vec3.UP) }
@@ -192,7 +212,7 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         let leg = (me.world_position(joint.0).distance_to(me.world_position(joint.1)) + me.world_position(joint.1).distance_to(me.world_position(foot))) * 0.995
         let aside = at.sub(me.world_position(joint.0)).with_y(0.0).length()
         if hold.held && aside < leg { lowest = std.f32.min(lowest, (at.y - me.world_position(joint.0).y).to_f32() + lift + std.f32.sqrt(leg * leg - aside * aside)) }
-        feet.push((foot, at.add(.{ y: lift }), (at.y - floor).to_f32()))
+        feet.push((foot, at.add(.{ y: lift }), (at.y - floor).to_f32(), twist))
     }
     footing.hang = mix(footing.hang, lowest, soft)
     let hips = me.puppets[puppet].limbs[footing.hips.to_u64()]
@@ -201,8 +221,8 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         me.move_by(hips, above.basis.inverse().apply(geo.vec3(0.0, footing.hang * footing.share, 0.0)))
     }
     for i in 0..feet.len() {
-        let (foot, place, high) = feet[i]
-        let turn = me.world_turn(foot)
+        let (foot, place, high, twist) = feet[i]
+        let turn = twist.mul(me.world_turn(foot))
         me.bend(foot, place)
         let flat = clamp(1.0 - high / 0.35, 0.0, 1.0) * footing.share
         let onto = geo.Quat.IDENTITY.slerp(from_to(geo.Vec3.UP, footing.slopes[i]), flat)
