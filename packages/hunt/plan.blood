@@ -1,0 +1,334 @@
+/// Who does what: some run after them, others cut off the way, shut roads, wait at the exits, or search the places where they can be now.
+namespace hunt
+
+/// A guard who goes this fast, on foot, on roads or in the air.
+fn Hunt.speed_of(me: Hunt, g: u64) -> Speed {
+    let pace = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].pace
+    if me.laws.moves[me.life.guards[g].kind.to_u64()] == .Road { Speed { foot: 0.0, road: pace } } else { Speed { foot: pace, road: pace } }
+}
+
+/// How fast a guard goes with this task: slowly only on the way back, and in a search that is not new any more.
+fn Hunt.pace(me: Hunt, g: u64) -> f32 {
+    let kind = me.laws.text.kind.all[me.life.guards[g].kind.to_u64()]
+    let (task, case) = (me.life.guards[g].task, me.life.guards[g].case)
+    if task == .Back || task == .Search && case != NONE && me.life.time - me.life.cases[case.to_u64()].trace > 20.0 { kind.walks } else { kind.pace }
+}
+
+fn Hunt.is_road(me: Hunt, g: u64) -> bool { me.laws.moves[me.life.guards[g].kind.to_u64()] == .Road }
+fn Hunt.is_air(me: Hunt, g: u64) -> bool { me.laws.moves[me.life.guards[g].kind.to_u64()] == .Air }
+fn Hunt.place_of(me: Hunt, g: u64) -> geo.Vec3 { me.life.bodies[me.life.guards[g].body.to_u64()].at }
+
+/// The open case that a guard cares for most: the highest level, then the newest trace.
+fn Hunt.cares(me: Hunt, g: u64) -> u32 {
+    let best = NONE
+    for one in me.life.minds[me.life.guards[g].body.to_u64()].knows {
+        let case = me.life.cases[one.case.to_u64()]
+        if case.state != .Open || one.mask == 0 { continue }
+        if best == NONE { best = one.case; continue }
+        let old = me.life.cases[best.to_u64()]
+        if case.level > old.level || case.level == old.level && case.trace > old.trace { best = one.case }
+    }
+    best
+}
+
+/// Some times in a second: which guards take part in which search.
+fn Hunt.muster(mut me: Hunt) {
+    me.life.turn += 1
+    let now = me.life.time
+    for g in 0..me.life.guards.len() {
+        let cares = if me.life.guards[g].gone || me.life.bodies[me.life.guards[g].body.to_u64()].blind { NONE } else { me.cares(g) }
+        me.life.guards[g].cares = cares
+        me.life.guards[g].knows = if cares == NONE { 0 } else { me.useful(cares, me.mask(me.life.guards[g].body.to_u64(), cares)) }
+    }
+    for c in 0..me.life.cases.len() {
+        if me.life.cases[c].state != .Open { continue }
+        let team = [g for g in 0..me.life.guards.len() if me.life.guards[g].cares == c.to_u32()]
+        me.choose_team(c, team)
+        me.call_post(c, team)
+    }
+    for g in 0..me.life.guards.len() {
+        if me.life.guards[g].gone || me.life.guards[g].cares != NONE { continue }
+        if me.life.guards[g].doubts != NONE { me.set_task(g, .Check); me.life.guards[g].goal = me.at(me.life.guards[g].doubts) } else if me.life.guards[g].task != .Back { me.set_task(g, if me.life.guards[g].post == NONE { .None } else { .Back }); me.life.guards[g].goal = me.life.guards[g].home }
+    }
+    me.life.views.retain({ (one: View) -> bool => now - one.used < 1.0 })
+}
+
+/// Gives orders to two groups in each step, so that no step takes long.
+fn Hunt.lead_some(mut me: Hunt) {
+    for _ in 0..std.num.min(me.life.views.len(), 2) {
+        me.life.leads = (me.life.leads + 1) % me.life.views.len().to_u32()
+        let v = me.life.leads.to_u64()
+        let (case, mask) = (me.life.views[v].case, me.life.views[v].mask)
+        if me.life.cases[case.to_u64()].state != .Open || me.life.time - me.life.views[v].led < 0.4 { continue }
+        me.life.views[v].led = me.life.time
+        let team = [g for g in 0..me.life.guards.len() if me.life.guards[g].cares == case && me.life.guards[g].knows == mask && me.life.guards[g].task != .None && me.life.guards[g].task != .Back]
+        if team.len() > 0 { me.lead(case.to_u64(), v, team) }
+    }
+}
+
+fn Hunt.set_task(mut me: Hunt, g: u64, task: Task) { if me.life.guards[g].task != task { me.life.guards[g].task = task; me.life.guards[g].until = 0.0 } }
+
+/// As many of each kind as the level asks for, the nearest first. Who sees them or stands at a road stays.
+fn Hunt.choose_team(mut me: Hunt, c: u64, team: [u64]) {
+    let view = me.newest(c.to_u32())
+    let at = if view == NONE { me.life.cases[c].facts[0].at } else { me.life.views[view.to_u64()].at }
+    for kind in 0..me.laws.text.kind.names.len() {
+        let wanted = me.laws.sends[me.life.cases[c].level.to_u64()][kind].to_u64()
+        let all: Vec<(f32, u64)> = []
+        for g in team {
+            if me.life.guards[g].kind.to_u64() != kind { continue }
+            let guard = me.life.guards[g]
+            let far = me.place_of(g).distance_to(at)
+            if guard.task != .None && guard.task != .Back { far = far * 0.5 - 5.0 }
+            if guard.sees != NONE || guard.task == .Block || guard.task == .Wait { far -= 10000.0 }
+            all.push((far, g))
+        }
+        all.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else if a.1 < b.1 { Ordering.Less } else { Ordering.Greater } }
+        for i in 0..all.len() {
+            let g = all[i].1
+            let task = me.life.guards[g].task
+            if i < wanted || me.life.guards[g].sees != NONE { if task == .None || task == .Back { me.set_task(g, .Search) } } else if task != .None && task != .Back { me.set_task(g, if me.life.guards[g].post == NONE { .None } else { .Back }); me.life.guards[g].goal = me.life.guards[g].home }
+        }
+    }
+}
+
+/// When too few know of it, more come out of a post that somebody can call, one after the other, and never close to the one they look for.
+fn Hunt.call_post(mut me: Hunt, c: u64, team: [u64]) {
+    if me.life.turn % 4 != 0 || team.len() == 0 { return }
+    let view = me.newest(c.to_u32())
+    if view == NONE { return }
+    let at = me.life.views[view.to_u64()].at
+    for kind in 0..me.laws.text.kind.names.len() {
+        let there = [g for g in team if me.life.guards[g].kind.to_u64() == kind].len()
+        if there >= me.laws.sends[me.life.cases[c].level.to_u64()][kind].to_u64() { continue }
+        let best = (NONE, std.f32.INFINITY, 0u64)
+        for p in 0..me.laws.posts.len() {
+            let home = me.laws.text.post.all[p].at
+            if me.laws.posts[p].to_u64() != kind || me.life.left[p] == 0 || home.distance_to(at) < me.laws.text.far { continue }
+            for g in team { if me.hears(home, me.place_of(g), me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].calls) { if home.distance_to(at) < best.1 { best = (p.to_u32(), home.distance_to(at), g) }; break } }
+        }
+        if best.0 != NONE { me.come(best.0, best.2, c.to_u32()); return }
+    }
+}
+
+/// One guard comes out of a post, and knows what the one knows who called.
+fn Hunt.come(mut me: Hunt, post: u32, caller: u64, case: u32) {
+    let p = post.to_u64()
+    me.life.left[p] -= 1
+    let home = me.laws.text.post.all[p].at
+    let kind = me.laws.posts[p]
+    let who = NONE
+    for one in me.life.guards { if one.gone && one.post == post { who = one.who } }
+    if who == NONE { who = FIRST + me.life.came; me.life.came += 1 }
+    me.guard(who, me.laws.text.kind.names[kind.to_u64()], home)
+    me.put(who, home)
+    let g = me.guard_of(who).to_u64()
+    let body = me.life.guards[g].body
+    me.life.bodies[body.to_u64()].blind = false
+    me.life.bodies[body.to_u64()].last = home
+    me.life.guards[g] = Guard { who, kind, body, own: true, post, home, lamp: home, way_to: home }
+    if me.laws.moves[kind.to_u64()] == .Air { let i = me.life.guards[g].body.to_u64(); me.life.bodies[i].at = home.add(geo.vec3(0.0, me.laws.text.kind.all[kind.to_u64()].high, 0.0)); me.life.bodies[i].last = me.life.bodies[i].at }
+    me.learn_all(me.life.guards[g].body.to_u64(), case, me.mask(me.life.guards[caller].body.to_u64(), case), me.life.guards[caller].who)
+    me.set_task(g, .Search)
+    me.life.guards[g].case = case
+    me.life.guards[g].cares = case
+    me.events.push(.Comes(who))
+}
+
+fn Hunt.count(me: Hunt, c: u64, task: Task) -> u32 { let sum: u32 = 0; for one in me.life.guards { if one.case.to_u64() == c && one.task == task && !one.gone { sum += 1 } }; sum }
+
+/// Gives each guard of a group that knows the same a task and a goal.
+fn Hunt.lead(mut me: Hunt, c: u64, v: u64, team: [u64]) {
+    let level = me.laws.text.level.all[me.life.cases[c].level.to_u64()].clone()
+    let now = me.life.time
+    let (at, time, way, inside) = (me.life.views[v].at, me.life.views[v].time, me.life.views[v].way, me.life.views[v].inside)
+    let age = (now - time).to_f32()
+    let fresh = age < 0.9
+    let speed = Speed { foot: me.laws.text.runs, road: if inside { me.laws.text.drives } else { me.laws.text.runs } }
+    let (cuts, blocks, waits) = (me.count(c, .Cut), me.count(c, .Block), me.count(c, .Wait))
+    for g in team { me.life.guards[g].case = c.to_u32() }
+    let asks = blocks < level.blocks || waits < level.waits
+    if (asks || blocks > 0 || waits > 0 || fresh && level.cuts > 0) && age < 90.0 {
+        let field = me.ground.field(me.ground.near(at, 12.0), speed, 150.0, { _, _ => false })
+        me.free_passed(team, field)
+        if asks { me.bar_ways(c, team, field, age, blocks < level.blocks, waits < level.waits) }
+        if fresh && cuts < level.cuts && way.length() > 0.6 { me.cut_off(team, field, at, way) }
+    }
+    let moves: u32 = 0
+    for g in team {
+        let guard = me.life.guards[g]
+        let (task, sees, doubts, until) = (guard.task, guard.sees, guard.doubts, guard.until)
+        if sees != NONE { me.set_task(g, .Chase); me.life.guards[g].goal = at; continue }
+        if task == .Block || task == .Wait { continue }
+        if doubts != NONE && !fresh { me.set_task(g, .Check); me.life.guards[g].goal = me.at(doubts); continue }
+        if fresh { if task != .Cut || until < now { me.set_task(g, .Chase); me.life.guards[g].goal = at }; continue }
+        if task != .Search { me.set_task(g, .Search); me.life.guards[g].goal = at }
+        if moves < 3 && me.wants_goal(g, v) { moves += 1; me.next_goal(g, v, team) }
+    }
+}
+
+/// Whether a guard who searches has seen the place of the goal, or never had one.
+fn Hunt.wants_goal(me: Hunt, g: u64, v: u64) -> bool {
+    let spot = me.ground.near(me.life.guards[g].goal, 12.0)
+    me.life.guards[g].until == 0.0 || !me.life.views[v].spread.is_open(spot) || me.life.guards[g].until < me.life.time
+}
+
+/// The best place to search next: the nearest open one that nobody else goes to, sooner on the side to which the one ran, and later when a guard saw it a short time ago.
+struct Pick { taken: Vec<geo.Vec3>, at: geo.Vec3, ahead: geo.Vec3, first: bool, apart: f32, best: (u32, f32), rest: (u32, f32) }
+
+fn Pick.judge(mut me: Pick, spot: u32, place: geo.Vec3, metres: f32, since: f32) {
+    let worth = metres + 2.0 * since - 10.0 * place.sub(me.at).normalized().dot(me.ahead) + (if me.first { place.distance_to(me.at) } else { 0.0 })
+    let free = true
+    for other in me.taken { if other.distance_to(place) < me.apart { free = false } }
+    if free && worth < me.best.1 { me.best = (spot, worth) } else if worth < me.rest.1 { me.rest = (spot, worth) }
+}
+
+fn Hunt.next_goal(mut me: Hunt, g: u64, v: u64, team: [u64]) {
+    let taken = [me.life.guards[other].goal for other in team if other != g && me.life.guards[other].task == .Search && me.life.guards[other].until > 0.0]
+    let way = me.life.views[v].way
+    let pick = Pick { taken, at: me.life.views[v].at, ahead: if way.length() > 0.5 { way.normalized() } else { geo.Vec3.ZERO }, first: me.life.guards[g].until == 0.0, apart: me.ground.step * 2.5, best: (NONE, std.f32.INFINITY), rest: (NONE, std.f32.INFINITY) }
+    let spread = me.life.views[v].spread
+    if me.is_air(g) {
+        for i in 0..me.ground.spots.len() { if spread.is_open(i.to_u32()) { pick.judge(i.to_u32(), me.ground.spots[i], me.life.guards[g].lamp.distance_to(me.ground.spots[i]), spread.since[i]) } }
+    } else {
+        let (speed, road) = (me.speed_of(g), me.is_road(g))
+        let _ = me.ground.field(me.ground.near(me.place_of(g), 12.0, road), speed, 200.0, { spot, seconds =>
+            let metres = seconds * std.f32.max(speed.road, 0.1)
+            if spread.is_open(spot) && (!road || me.ground.roads[spot.to_u64()]) { pick.judge(spot, me.ground.spots[spot.to_u64()], metres, spread.since[spot.to_u64()]) }
+            metres - 10.0 > pick.best.1
+        })
+    }
+    let spot = if pick.best.0 != NONE { pick.best.0 } else { pick.rest.0 }
+    me.life.guards[g].until = me.life.time + 8.0
+    if spot != NONE { me.life.guards[g].goal = me.ground.spots[spot.to_u64()] }
+}
+
+/// The ways from the last place to each exit, the nearest exit first.
+fn Hunt.ways_out(me: Hunt, field: Field) -> Vec<(f32, Vec<u32>)> {
+    let all: Vec<(f32, Vec<u32>)> = []
+    for exit in me.laws.text.exit.all {
+        let spot = me.ground.near(exit.at, 12.0)
+        if spot != NONE && field.cost[spot.to_u64()] < std.f32.INFINITY { all.push((field.cost[spot.to_u64()], field.way(spot))) }
+    }
+    all.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+    all
+}
+
+fn Hunt.passes(me: Hunt, way: [u32], at: geo.Vec3) -> bool { for spot in way { if me.ground.spots[spot.to_u64()].distance_to(at) < 5.0 { return true } }; false }
+
+/// A road that no way out goes through any more needs nobody.
+fn Hunt.free_passed(mut me: Hunt, team: [u64], field: Field) {
+    let out = me.ways_out(field)
+    for g in team {
+        let task = me.life.guards[g].task
+        if task != .Block && task != .Wait || me.life.guards[g].until > me.life.time { continue }
+        let used = false
+        for one in out { if me.passes(one.1, me.life.guards[g].goal) { used = true } }
+        if !used { me.set_task(g, .Search) } else { me.life.guards[g].until = me.life.time + 4.0 }
+    }
+}
+
+/// Finds a place on a way out that a guard reaches before the one does: a road to shut, or the exit itself.
+priv fn Hunt.bar_ways(mut me: Hunt, c: u64, team: [u64], field: Field, age: f32, blocks: bool, waits: bool) {
+    let held = [one.goal for one in me.life.guards if !one.gone && one.case.to_u64() == c && (one.task == .Block || one.task == .Wait)]
+    let any_road = me.ground.roads.contains(true)
+    for (_, way) in me.ways_out(field) {
+        let barred = false
+        for place in held { if me.passes(way, place) { barred = true } }
+        if barred { continue }
+        let end = me.ground.spots[way[way.len() - 1].to_u64()]
+        let near: Vec<(f32, u64)> = []
+        for g in team { let task = me.life.guards[g].task; let fits = waits || blocks && me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].blocks; if fits && me.life.guards[g].sees == NONE && (task == .Search || task == .Chase || task == .Cut) && !me.is_air(g) { near.push((me.place_of(g).distance_to(end), g)) } }
+        near.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else if a.1 < b.1 { Ordering.Less } else { Ordering.Greater } }
+        for i in 0..std.num.min(near.len(), 1) {
+            let g = near[i].1
+            let shuts = blocks && me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].blocks
+            let mine = me.ground.field(me.ground.near(me.place_of(g), 12.0, me.is_road(g)), me.speed_of(g), 150.0, { _, _ => false })
+            for k in 0..way.len() {
+                let spot = way[k].to_u64()
+                let last = k + 1 == way.len()
+                if !(last && waits || shuts && field.cost[spot] - age > 2.0 && (me.ground.roads[spot] || !any_road)) { continue }
+                if mine.cost[spot] + 1.0 > field.cost[spot] - age { continue }
+                me.set_task(g, if shuts && !(last && waits) { .Block } else { .Wait })
+                me.life.guards[g].goal = me.ground.spots[spot]
+                me.life.guards[g].until = me.life.time + 4.0
+                return
+            }
+        }
+    }
+}
+
+/// One guard who does not see them goes to a place ahead of them, if there is one that this guard reaches first.
+fn Hunt.cut_off(mut me: Hunt, team: [u64], field: Field, at: geo.Vec3, way: geo.Vec3) {
+    let best = (NONE.to_u64(), std.f32.INFINITY)
+    for g in team { let far = me.place_of(g).distance_to(at); if me.life.guards[g].sees == NONE && me.life.guards[g].task == .Chase && !me.is_air(g) && far < best.1 { best = (g, far) } }
+    if best.1 == std.f32.INFINITY { return }
+    let g = best.0
+    let mine = me.ground.field(me.ground.near(me.place_of(g), 12.0, me.is_road(g)), me.speed_of(g), 40.0, { _, _ => false })
+    let spot = (NONE, std.f32.INFINITY)
+    for i in 0..me.ground.spots.len() {
+        let (theirs, ours) = (field.cost[i], mine.cost[i])
+        if theirs < 2.0 || theirs > 25.0 || ours + 0.5 > theirs || theirs >= spot.1 { continue }
+        if me.ground.spots[i].sub(at).normalized().dot(way.normalized()) > 0.6 { spot = (i.to_u32(), theirs) }
+    }
+    if spot.0 == NONE { return }
+    me.set_task(g, .Cut)
+    me.life.guards[g].goal = me.ground.spots[spot.0.to_u64()]
+    me.life.guards[g].until = me.life.time + 3.0
+}
+
+/// Moves a guard of this package.
+fn Hunt.go(mut me: Hunt, g: u64, seconds: f32) {
+    if me.life.guards[g].gone { return }
+    let i = me.life.guards[g].body.to_u64()
+    if !me.life.guards[g].own { me.life.guards[g].lamp = me.life.bodies[i].at; return }
+    let task = me.life.guards[g].task
+    if task == .None { return }
+    let (goal, here, pace) = (me.life.guards[g].goal, me.life.bodies[i].at, me.pace(g))
+    if task == .Back && goal.sub(here).with_y(0.0).length() < (if me.laws.moves[me.life.guards[g].kind.to_u64()] == .Foot { 1.5 } else { 8.0 }) { me.go_in(g); return }
+    if me.is_air(g) {
+        let high = goal.y + me.laws.text.kind.all[me.life.guards[g].kind.to_u64()].high
+        me.life.bodies[i].at = closer(here, goal.with_y(high), pace * seconds, 6.0)
+        me.life.guards[g].lamp = closer(me.life.guards[g].lamp, goal, pace * 1.3 * seconds, 0.0)
+        return
+    }
+    let direct = task == .Chase && me.life.guards[g].sees != NONE && goal.distance_to(here) < 6.0 && !me.is_road(g)
+    if direct { me.life.guards[g].way = []; me.life.guards[g].way_to = here; me.life.bodies[i].at = closer(here, goal, pace * seconds, 1.0); return }
+    if me.life.guards[g].way_to.distance_to(goal) > 1.0 { me.life.guards[g].way = me.way(here, goal, me.speed_of(g)); me.life.guards[g].way_to = goal }
+    let (at, left) = (here, pace * seconds)
+    while left > 0.0 && me.life.guards[g].way.len() > 0 {
+        let corner = me.life.guards[g].way[0]
+        let far = at.distance_to(corner)
+        if far > left { at = at.add(corner.sub(at).scale(left / far)); break }
+        at = corner
+        left -= far
+        let _ = me.life.guards[g].way.remove(0) ?? { break }
+    }
+    me.life.bodies[i].at = at
+}
+
+/// So many metres nearer to a goal, but not nearer than `stay`.
+fn closer(at: geo.Vec3, goal: geo.Vec3, metres: f32, stay: f32) -> geo.Vec3 {
+    let far = at.distance_to(goal)
+    if far <= stay + 0.001 { at } else { at.add(goal.sub(at).scale(std.f32.min(metres, far - stay) / far)) }
+}
+
+/// The corners of a way over the ground.
+fn Hunt.way(me: Hunt, from_: geo.Vec3, to: geo.Vec3, speed: Speed) -> Vec<geo.Vec3> {
+    let road = speed.foot <= 0.0
+    let (start, end) = (me.ground.near(from_, 12.0, road), me.ground.near(to, 12.0, road))
+    let way = [me.ground.spots[spot.to_u64()] for spot in me.ground.field(start, speed, std.f32.INFINITY, { spot, _ => spot == end }).way(end)]
+    if way.len() > 1 && !road { let _ = way.remove(0) ?? geo.Vec3.ZERO }
+    if !road { way.push(to) }
+    way
+}
+
+/// A guard is back in the post.
+fn Hunt.go_in(mut me: Hunt, g: u64) {
+    let i = me.life.guards[g].body.to_u64()
+    me.life.guards[g].gone = true
+    me.life.bodies[i].gone = true
+    me.life.bodies[i].blind = true
+    me.life.left[me.life.guards[g].post.to_u64()] += 1
+    me.events.push(.Goes(me.life.guards[g].who))
+}

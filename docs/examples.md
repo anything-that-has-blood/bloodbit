@@ -132,7 +132,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[swarm](https://anything-that-has-blood.github.io/bloodbit/swarm/)**: 100,000 moving things on all threads ([code](../examples/swarm/swarm.blood))
 - **[tag](https://anything-that-has-blood.github.io/bloodbit/tag/)**: two players in one window, a small map, a portal, a mirror and a film of the yard ([code](../examples/tag/tag.blood))
 - **[tale](https://anything-that-has-blood.github.io/bloodbit/tale/)**: a guard, a smith and a lost ring: talks with choices from a text file ([code](../examples/tale/tale.blood))
-- **[thorp](https://anything-that-has-blood.github.io/bloodbit/thorp/)**: ten people with a day, thirst and a memory; steal a cup, go away for three days, and the guards know it ([code](../examples/thorp/thorp.blood))
+- **[thorp](https://anything-that-has-blood.github.io/bloodbit/thorp/)**: ten people with a day, thirst and a memory; steal a cup, go away for three days, and the guards know it, and another coat behind a house helps ([code](../examples/thorp/thorp.blood))
 - **[tower](https://anything-that-has-blood.github.io/bloodbit/tower/)**: weight, a chain and a motor, saved in the middle of the fall ([code](../examples/tower/tower.blood))
 - **[tram](https://anything-that-has-blood.github.io/bloodbit/tram/)**: passengers of a tram that brakes sway, take a step, grab a pole or fall down ([code](../examples/tram/tram.blood))
 - **[toys](https://anything-that-has-blood.github.io/bloodbit/toys/)**: physics in two dimensions, to pull and blow up ([code](../examples/toys/toys.blood))

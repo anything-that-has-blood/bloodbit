@@ -163,6 +163,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
 `tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
+`hunt` is optional too: guards who look for somebody by what witnesses saw, see [`docs/hunt.md`](hunt.md) and `examples/thorp`. It stands on `folk`, `ways` and `roads`.
 `trails` is optional too: ways through a large land, with tiles from files or other threads, see [`docs/trails.md`](trails.md) and `examples/pilgrim`.
 `quarters` is optional too: a city that loads in parts, see [`docs/quarters.md`](quarters.md) and `examples/suburb`. `layout` gives its towns to it.
 `heavens` is optional too: the sun, the moon and the stars for a date and a place on the Earth, see [`docs/sky.md`](sky.md#sun-moon-and-stars) and `examples/aloft`.

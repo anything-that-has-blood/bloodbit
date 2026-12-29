@@ -33,7 +33,7 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 | **Physics** | [rigid bodies, joints, characters](docs/bump.md), [2D physics](docs/pixel.md), [voxels that break](docs/voxel.md), [destruction and fire](docs/wreck.md), [cars, aeroplanes and boats](docs/rides.md), [fights and climbing](docs/feats.md) |
 | **Multiplayer** | [rollback](docs/peers.md) for 2 to 8 players, [a server that decides](docs/realm.md) for many and for secrets, [rooms with a code, messages and voice](docs/lobby.md) |
 | **Animation** | skeletons, blending, inverse kinematics, [retargeting](docs/assets.md#clips-for-another-skeleton), tweens |
-| **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day](docs/folk.md), [quests and dialogue](docs/story.md), [film scenes as text](docs/cutscene.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
+| **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day](docs/folk.md), [guards who search](docs/hunt.md), [quests and dialogue](docs/story.md), [film scenes as text](docs/cutscene.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
 | **2D** | [pixel art and tile maps](docs/pixel.md), [sprites and parallax](docs/drawn.md), [Tiled and LDtk](docs/building.md#levels-from-tiled-and-ldtk) |
 | **Sound and menus** | [3D sound](docs/sound.md), [menus](docs/menus.md), keys, gamepad and touch, [languages and screen reader](docs/people.md) |
 | **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), [sprites](docs/sprites.md), [models](docs/meshes.md) and [sounds](docs/foley.md) from words or pictures |

@@ -1,0 +1,329 @@
+namespace hunt
+
+const RULES: str = r#"
+[mark.coat]
+words = "a * coat"
+seen = 40
+inside = 8
+keeps = 900
+[mark.face]
+words = "the face of *"
+seen = 9
+front = true
+same = 500
+other = 300
+cover = "mask"
+[mark.car]
+words = "a * car"
+seen = 60
+inside = 60
+same = 10
+[crime.theft]
+points = 1
+[crime.murder]
+points = 5
+seen = 30
+[level.search]
+words = "The watch looks for you"
+from = 1
+sends = [{ kind = "watch", count = 3 }]
+calm = 30
+[level.alarm]
+from = 5
+sends = [{ kind = "watch", count = 6 }, { kind = "car", count = 2 }, { kind = "copter", count = 1 }]
+cuts = 1
+blocks = 2
+waits = 1
+calm = 40
+ends = ["hide", "leave"]
+[kind.watch]
+sees = 30
+calls = 20
+[kind.car]
+moves = "road"
+pace = 16
+walks = 12
+sees = 40
+calls = 100000
+blocks = true
+catches = 0
+[kind.copter]
+moves = "air"
+pace = 22
+walks = 12
+lamp = 12
+high = 30
+sees = 30
+calls = 100000
+catches = 0
+"#
+
+const HERO: u32 = 1
+
+/// A square of 60 m with one long house from z = -20 to 20 at x = 0.
+fn yard() -> bump.Space {
+    let space = bump.Space {}
+    let _ = space.add(.Box(geo.vec3(60.0, 1.0, 60.0)), geo.place(0.0, -0.5, 0.0))
+    let _ = space.add(.Box(geo.vec3(4.0, 3.0, 40.0)), geo.place(0.0, 1.5, 0.0))
+    space
+}
+
+fn hunt_of(text: str = RULES) -> Hunt {
+    let paper = papers.read_paper("watch.toml", std.bytes.of_str(text))
+    let rules = bloodbit.Content.read<Text>(mut paper, 0)
+    assert std.text.join(paper.faults, ";") == ""
+    Hunt.of(move rules)
+}
+
+fn hunt_in(space: bump.Space, text: str = RULES) -> Hunt {
+    let me = hunt_of(text)
+    let room = geo.Room { at: geo.place(-30.0, -0.5, -30.0), size: geo.vec3(60.0, 4.0, 60.0) }
+    me.ground = Ground.of(ways.Map.of(space, room), room)
+    me
+}
+
+fn free(space: bump.Space, a: geo.Vec3, b: geo.Vec3) -> bool { let (from_, to) = (a.add(.{ y: 1.5 }), b.add(.{ y: 1.5 })); space.ray(from_.place(), to.sub(from_)) is .None }
+
+/// Lets time go by. Guards of the game walk straight along the ways of the ground.
+fn play(mut me: Hunt, space: bump.Space, seconds: f32) {
+    for _ in 0..(seconds * 20.0).to_u64() {
+        for who in me.guards() {
+            if who >= FIRST { continue }
+            let (goal, pace) = me.goal(who) ?? { continue }
+            let way = me.way(me.at(who), goal, Speed { foot: 1.0, road: 1.0 })
+            let next = if goal.distance_to(me.at(who)) < 4.0 || way.len() == 0 { goal } else { way[0] }
+            me.put(who, closer(me.at(who), next, pace * 0.05, 0.8))
+        }
+        me.step(0.05, { a, b => free(space, a, b) })
+    }
+}
+
+fn dressed(mut me: Hunt, who: u32, at: geo.Vec3, coat: str, face: str, ahead: geo.Vec3 = geo.Vec3.FORWARD) { me.put(who, at); me.wear(who, "coat", coat); me.wear(who, "face", face); me.look(who, ahead) }
+fn on(x: f32, z: f32) -> geo.Vec3 { geo.vec3(x, 0.0, z) }
+fn has(events: [Event], wanted: Event) -> bool { for one in events { if one == wanted { return true } }; false }
+
+test "a witness knows only what this one could see" {
+    let space = yard()
+    let me = hunt_in(space)
+    dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl", on(1.0, 0.0))
+    me.put(2, on(16.0, 0.0))
+    me.put(3, on(4.0, 0.0))
+    me.put(4, on(20.0, 0.0))
+    me.put(5, on(-6.0, 0.0))
+    let case = me.happens("murder", HERO, on(10.0, 0.0), { a, b => free(space, a, b) })
+    assert me.tell_mind(2).contains("a red coat, the face of Karl, saw it")
+    assert me.tell_mind(3).contains("a red coat, saw it")
+    assert me.tell_mind(4).contains("a red coat, saw it") && !me.tell_mind(4).contains("Karl")
+    assert !me.tell_mind(5).contains("case")
+    assert me.case(case).1 == .Quiet && me.level(HERO) == 0
+    me.guard(6, "watch", on(20.0, 4.0))
+    me.tell(3, 6)
+    assert me.level(HERO) == 2 && me.looks(HERO) == "" 
+    play(mut me, space, 0.5)
+    assert me.looks(HERO).starts_with("a red coat")
+    assert me.tell_mind(6).contains("from person 3")
+}
+
+test "another coat behind the house, and the guards who have the old description run past" {
+    let space = yard()
+    for changes in [false, true] {
+        let me = hunt_in(space)
+        dressed(mut me, HERO, on(8.0, 24.0), "red", "Karl", on(-1.0, 0.0))
+        for i in 0..3u32 { me.guard(10 + i, "watch", on(20.0, 22.0 + i.to_f32() * 2.0)) }
+        for i in 0..3u32 { me.look(10 + i, on(-1.0, 0.0)) }
+        let _ = me.happens("theft", HERO, on(8.0, 24.0), { a, b => free(space, a, b) })
+        me.put(HERO, on(-6.0, 8.0))
+        for i in 0..3u32 { me.life.bodies[me.body(10 + i)].looks = false }
+        if changes { me.wear(HERO, "coat", "blue") }
+        me.look(HERO, on(0.0, -1.0))
+        let nearest = 100.0f32
+        for _ in 0..70 { play(mut me, space, 0.2); for i in 0..3u32 { nearest = std.f32.min(nearest, me.at(10 + i).distance_to(me.at(HERO))) } }
+        let events = me.take_events()
+        assert nearest < 12.0
+        assert has(events, .Caught(10, HERO)) || has(events, .Caught(11, HERO)) || has(events, .Caught(12, HERO)) || changes
+        assert me.is_seen(HERO) != changes
+        if changes { assert me.why(10, HERO).contains("coat red, sees blue") || me.why(10, HERO).contains("does not see") }
+    }
+}
+
+test "a coat that changes before the eyes of a guard helps nobody" {
+    let space = yard()
+    let me = hunt_in(space)
+    dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl", on(-1.0, 0.0))
+    me.guard(10, "watch", on(22.0, 0.0))
+    me.look(10, on(-1.0, 0.0))
+    let _ = me.happens("theft", HERO, on(10.0, 0.0), { a, b => free(space, a, b) })
+    play(mut me, space, 0.6)
+    assert me.is_seen(HERO)
+    me.wear(HERO, "coat", "blue")
+    play(mut me, space, 0.6)
+    assert me.is_seen(HERO) && me.looks(HERO).contains("a blue coat")
+}
+
+test "the search grows round the house and not through it, and a watched gap stops it" {
+    let space = yard()
+    let me = hunt_in(space)
+    let start = on(6.0, 0.0)
+    let spread = Spread.from_(me.ground, start, 0.0, Speed { foot: 4.0, road: 4.0 }, 0.0)
+    spread.grow(me.ground, 4.0)
+    let behind = me.ground.near(on(-6.0, 0.0))
+    assert spread.is_open(me.ground.near(on(18.0, 0.0))) && !spread.is_open(behind)
+    let shut = spread.clone()
+    spread.grow(me.ground, 14.0)
+    assert spread.is_open(behind)
+    let time = 4.0f64
+    while time < 40.0 {
+        time += 0.25
+        shut.grow(me.ground, time)
+        for i in 0..me.ground.spots.len() { if std.f32.abs(me.ground.spots[i].x) < 4.0 { shut.close(me.ground, i.to_u32(), time) } }
+    }
+    assert !shut.is_open(behind) && shut.is_open(me.ground.near(on(18.0, 0.0)))
+}
+
+test "an innocent one in the same coat is asked once, and then left alone" {
+    let space = yard()
+    let me = hunt_in(space)
+    dressed(mut me, HERO, on(10.0, 20.0), "red", "")
+    me.guard(10, "watch", on(22.0, 20.0))
+    me.look(10, on(-1.0, 0.0))
+    let _ = me.happens("theft", HERO, on(10.0, 20.0), { a, b => free(space, a, b) })
+    me.life.bodies[me.body(10)].looks = false
+    dressed(mut me, 5, on(12.0, 14.0), "red", "")
+    me.put(HERO, on(-20.0, -25.0))
+    play(mut me, space, 12.0)
+    let events = me.take_events()
+    assert has(events, .Asked(10, 5)) && !has(events, .Caught(10, 5))
+    assert [one for one in events if one == .Asked(10, 5)].len() == 1
+}
+
+fn crossing() -> roads.Net {
+    let paper = papers.read_paper("ways.toml", std.bytes.of_str("[kind.street]\n"))
+    let net = roads.Net.of(bloodbit.Content.read<roads.Kinds>(mut paper, 0))
+    for (a, b) in [(on(-200.0, 0.0), on(200.0, 0.0)), (on(0.0, -200.0), on(0.0, 200.0))] { assert net.lay(0, [a, b], { _, _ => 0.0 }).why == "" }
+    net
+}
+
+const TOWN: str = "
+[post.station]
+at = [180, 0, 0]
+kind = \"car\"
+count = 2
+[post.field]
+at = [150, 0, 150]
+kind = \"copter\"
+[exit.west]
+at = [-200, 0, 0]
+[exit.north]
+at = [0, 0, -200]
+[exit.south]
+at = [0, 0, 200]
+"
+
+test "guards come from their posts along the roads, shut the ways out before the one is there, and go home" {
+    let me = hunt_of("$RULES$TOWN")
+    me.ground.add_roads(crossing())
+    assert me.faults() == []
+    dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl")
+    me.guard(10, "car", on(60.0, 0.0))
+    me.look(10, on(-1.0, 0.0))
+    me.set_light(1.0)
+    me.put(5, on(18.0, 0.0))
+    let _ = me.happens("murder", HERO, on(10.0, 0.0), { _, _ => true })
+    me.tell(5, 10)
+    assert me.level(HERO) == 2
+    me.put(HERO, on(0.0, 20.0))
+    let empty = bump.Space {}
+    let (came, barred, first) = (Vec.new<u32>(), false, std.f32.INFINITY)
+    for _ in 0..80 {
+        play(mut me, empty, 0.25)
+        for event in me.take_events() { if event is .Comes(who) { came.push(who); first = std.f32.min(first, me.at(who).with_y(0.0).distance_to(me.at(HERO))) } }
+        for who in me.guards() { if me.task(who) == .Block && me.stands(who) { barred = true } }
+    }
+    assert came.len() == 2 && first > 100.0
+    assert barred
+    for who in me.guards() { if me.kind(who) == "car" { let at = me.at(who); assert std.f32.abs(at.x) < 4.0 || std.f32.abs(at.z) < 4.0 } }
+    me.close(HERO)
+    play(mut me, empty, 60.0)
+    assert has(me.take_events(), .Goes(came[0])) && me.guards() == [10u32]
+}
+
+test "a search that finds nothing gets lower and ends, and later only the same look brings it back" {
+    for coat in ["red", "green"] {
+        let space = yard()
+        let me = hunt_in(space)
+        dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl", on(1.0, 0.0))
+        me.guard(10, "watch", on(20.0, 0.0))
+        me.look(10, on(-1.0, 0.0))
+        let _ = me.happens("murder", HERO, on(10.0, 0.0), { a, b => free(space, a, b) })
+        assert me.level(HERO) == 2
+        me.put(HERO, on(500.0, 0.0))
+        play(mut me, space, 45.0)
+        assert me.level(HERO) == 1 && me.calm(HERO) > 0.1
+        play(mut me, space, 32.0)
+        assert me.level(HERO) == 0 && me.case(0).1 == .Cold && me.case(0).2 == .Hidden
+        assert me.goal(10).is_none()
+        me.wear(HERO, "coat", coat)
+        me.life.bodies[me.body(10)].looks = true
+        me.put(10, on(20.0, 0.0))
+        me.look(10, on(-1.0, 0.0))
+        me.put(HERO, on(14.0, 0.0))
+        me.look(HERO, on(-1.0, 0.0))
+        play(mut me, space, 1.0)
+        assert me.level(HERO) == 0
+        me.look(HERO, on(1.0, 0.0))
+        play(mut me, space, 1.0)
+        assert me.level(HERO) == (if coat == "red" { 2 } else { 0 })
+    }
+}
+
+test "every other way to end it: leave, pay, give up" {
+    let space = yard()
+    let begin = "$RULES\n[exit.gate]\nat = [-28, 0, -28]\n"
+    for how in ["leave", "pay", "give up"] {
+        let me = hunt_in(space, begin)
+        dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl")
+        me.guard(10, "watch", on(22.0, 0.0))
+        me.look(10, on(-1.0, 0.0))
+        let _ = me.happens("theft", HERO, on(10.0, 0.0), { a, b => free(space, a, b) })
+        me.life.bodies[me.body(10)].looks = false
+        let wanted: End = match how { "leave" => .Left, "pay" => .Paid, _ => .GaveUp }
+        if how == "leave" { me.put(HERO, on(-27.0, -27.0)); play(mut me, space, 2.0) }
+        if how == "pay" { assert me.pay(HERO) }
+        if how == "give up" { me.give_up(HERO); play(mut me, space, 6.0) }
+        assert me.case(0).2 == wanted && me.level(HERO) == 0
+        let _ = me.happens("murder", HERO, me.at(HERO), { _, _ => true })
+        if how == "pay" { assert me.level(HERO) == 2 && !me.pay(HERO) }
+    }
+}
+
+fn begun() -> Hunt {
+    let me = hunt_in(yard())
+    dressed(mut me, HERO, on(10.0, 0.0), "red", "Karl")
+    for i in 0..4u32 { me.guard(10 + i, "watch", on(20.0 - i.to_f32() * 12.0, 24.0)) }
+    me.look(10, on(0.0, -1.0))
+    let _ = me.happens("murder", HERO, on(10.0, 0.0), { _, _ => true })
+    me.put(HERO, on(-20.0, -20.0))
+    me
+}
+
+test "the same steps give the same search, also when it was saved in the middle" {
+    let space = yard()
+    let (one, two) = (begun(), begun())
+    play(mut one, space, 6.0)
+    play(mut two, space, 6.0)
+    assert papers.text_of(one) == papers.text_of(two)
+    let paper = papers.read_paper("saved", std.bytes.of_str(papers.text_of(two)))
+    let back = papers.Kept.read<Hunt>(mut paper, 0)
+    assert paper.faults == []
+    papers.stay_within<Hunt>(mut back, mut two)
+    play(mut one, space, 8.0)
+    play(mut back, space, 8.0)
+    for i in 0..4u32 { assert one.at(10 + i).distance_to(back.at(10 + i)) < 0.05 && one.task(10 + i) == back.task(10 + i) }
+}
+
+test "mistakes in the text are told with the likely word" {
+    let me = hunt_of(RULES.replace("kind = \"copter\"", "kind = \"coptr\"").replace("[\"hide\", \"leave\"]", "[\"hid\", \"leave\"]").replace("moves = \"air\"", "moves = \"sky\""))
+    me.wear(HERO, "cot", "red")
+    let all = std.text.join(me.laws.faults, "\n")
+    assert all.contains("[level.alarm] sends `coptr`, which is no kind: did you mean `copter`?") && all.contains("ends by `hid`: did you mean `hide`?") && all.contains("moves by `sky`") && all.contains("`cot` is no mark: did you mean `coat`?")
+}

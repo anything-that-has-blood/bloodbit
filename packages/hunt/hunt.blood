@@ -1,0 +1,451 @@
+/// Guards look for somebody. Each person knows only what they saw or were told, and each guard acts by what this one knows.
+namespace hunt
+
+/// The first number of a guard who comes out of a post.
+pub const FIRST: u32 = 3000000000
+
+/// Somebody whom others can see.
+@derive(papers.Kept, Copy) struct Body {
+    who: u32
+    at: geo.Vec3 = geo.Vec3.ZERO
+    last: geo.Vec3 = geo.Vec3.ZERO
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    ahead: geo.Vec3 = geo.Vec3.FORWARD
+    /// The game says where they look; otherwise it is where they go.
+    looks: bool = false
+    inside: bool = false
+    /// Stands with the hands up.
+    yields: bool = false
+    /// Asleep, or not here.
+    blind: bool = false
+    gone: bool = false
+    guard: u32 = NONE
+}
+
+/// One thing that one witness saw at one time. A guard who keeps somebody in sight writes the same one again and again.
+@derive(papers.Kept, std.Show) struct Fact {
+    time: f64
+    /// When somebody began to keep them in sight.
+    first: f64 = 0.0
+    at: geo.Vec3
+    way: geo.Vec3 = geo.Vec3.ZERO
+    /// For each mark the number of its word: `NONE` was not seen, 0 is known not to be there.
+    saw: Vec<u32>
+    by: u32
+    /// The one whom they really saw. Guards do not know it.
+    whom: u32
+    crime: u32 = NONE
+    inside: bool = false
+}
+
+/// What a person knows of a case: one bit for each fact.
+@derive(papers.Kept, Copy) struct Known { case: u32, mask: u64 }
+@derive(papers.Kept, Copy) struct Heard { case: u32, fact: u32, from_: u32, time: f64 }
+@derive(papers.Kept) struct Mind { knows: Vec<Known> = [], heard: Vec<Heard> = [] }
+
+/// `Quiet`: no guard knows of it. `Cold`: they gave up, and remember.
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum State { Quiet, Open, Cold, Closed }
+/// How a search ended.
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum End { Hidden, Left, Paid, GaveUp, Caught, Forgotten }
+
+/// All that somebody did in one look. Guards who see the same person in another coat may think of two.
+@derive(papers.Kept) struct Case {
+    who: u32
+    began: f64
+    facts: Vec<Fact> = []
+    /// The crimes, and whether a guard knows of each.
+    crimes: Vec<(u32, bool)> = []
+    state: State = State.Quiet
+    end: End = End.Hidden
+    level: u32 = NONE
+    fallen: u32 = 0
+    /// When a guard learned something last, and when one saw them last.
+    trace: f64 = 0.0
+    seen: f64 = -1000.0
+    in_sight: bool = false
+    /// People who look like it and were asked already.
+    spared: Vec<(u32, f64)> = []
+}
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Task {
+    None
+    /// Runs after somebody whom a guard sees.
+    Chase
+    /// Goes to a place on the way ahead of them.
+    Cut
+    /// Shuts a road.
+    Block
+    /// Stands at an exit.
+    Wait
+    Search
+    /// Goes nearer to somebody who may be the one.
+    Check
+    /// Goes back to the post.
+    Back
+}
+
+@derive(papers.Kept) struct Guard {
+    who: u32
+    kind: u32
+    body: u32
+    thinks: f32 = 0.0
+    task: Task = Task.None
+    case: u32 = NONE
+    /// The case that this guard cares for most, and which facts of it say something new.
+    cares: u32 = NONE
+    knows: u64 = 0
+    goal: geo.Vec3 = geo.Vec3.ZERO
+    /// Whom this guard has in sight, and for how many seconds near enough to hold them.
+    sees: u32 = NONE
+    holds: f32 = 0.0
+    quiet: f32 = 0.0
+    doubts: u32 = NONE
+    /// For how many seconds, when this guard cannot go nearer: from a car or from the air.
+    stares: f32 = 0.0
+    /// The search for another goal comes not before this time.
+    until: f64 = 0.0
+    /// Moved by this package, and out of which post.
+    own: bool = false
+    post: u32 = NONE
+    home: geo.Vec3 = geo.Vec3.ZERO
+    /// The middle of the light on the ground.
+    lamp: geo.Vec3 = geo.Vec3.ZERO
+    way: Vec<geo.Vec3> = []
+    way_to: geo.Vec3 = geo.Vec3.ZERO
+    /// Where the village lets this guard go, and how fast.
+    led: Option<(geo.Vec3, f32)> = Option.None
+    gone: bool = false
+}
+
+/// What guards with the same knowledge think. `mask` has only the facts that say something new: how the one looks, where they were last, and where they can be now.
+@derive(papers.Kept) struct View {
+    case: u32
+    mask: u64
+    /// The word of each mark and when it was seen.
+    saw: Vec<(u32, f64)> = []
+    time: f64 = 0.0
+    at: geo.Vec3 = geo.Vec3.ZERO
+    way: geo.Vec3 = geo.Vec3.ZERO
+    inside: bool = false
+    /// Empty while a guard has them in sight.
+    spread: Spread = Spread {}
+    used: f64 = 0.0
+    led: f64 = -1.0
+}
+
+/// What the game may want to tell. A case has a number.
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Event {
+    /// The search got a new level: the case, and the number of the level from 0 on.
+    Level(u32, u32)
+    /// A guard sees the one they look for: the guard and the case.
+    Sees(u32, u32)
+    /// No guard sees them any more.
+    Lost(u32)
+    /// A guard comes out of a post, or went back into it.
+    Comes(u32)
+    Goes(u32)
+    /// A guard asked somebody who looked like the one, and it was another person.
+    Asked(u32, u32)
+    /// A guard holds the one: the guard and who it is. The game says what follows, with `close`.
+    Caught(u32, u32)
+    Ended(u32, End)
+}
+
+/// A piece of news of `folk`, and what it is here.
+@derive(papers.Kept, Copy) struct Story { news: u64, case: u32, crime: u32 }
+
+/// All that a saved game keeps.
+@derive(papers.Kept) struct Life {
+    time: f64 = 0.0
+    light: f32 = 1.0
+    /// The words of all marks; the first one says that nothing is there.
+    words: Vec<str> = [""]
+    bodies: Vec<Body> = []
+    /// For each body and each mark the number of a word.
+    wears: Vec<u32> = []
+    minds: Vec<Mind> = []
+    guards: Vec<Guard> = []
+    cases: Vec<Case> = []
+    views: Vec<View> = []
+    /// Who is still inside of each post.
+    left: Vec<u32> = []
+    came: u32 = 0
+    plans: f32 = 0.0
+    turn: u32 = 0
+    /// Which view gets its orders next.
+    leads: u32 = 0
+    /// The news of `folk` that are cases here: the news, the case, the crime.
+    news: Vec<Story> = []
+    /// How many people of `folk` are here, and the hour there.
+    joined: u32 = 0
+    hours: f64 = -1.0
+    names: Vec<(u32, str)> = []
+    marks: Vec<str> = []
+    crimes: Vec<str> = []
+    levels: Vec<str> = []
+    kinds: Vec<str> = []
+}
+
+/// `hunt: hunt.Hunt` in the game, `hunt.Hunt.read(mut app, "watch")` in `start`, `call.part(mut me.hunt, mut app)` in `parts`, and `live` or `step` in each turn.
+pub struct Hunt {
+    life: Life = .{}
+    laws: Laws = .{}
+    /// Where one can go.
+    pub ground: Ground = Ground {}
+    /// Other lights: the place and how far each one reaches.
+    pub lamps: Vec<(geo.Vec3, f32)> = []
+    numbers: std.Map<u32, u32> = std.Map.new()
+    /// The words that hide each mark.
+    covers: Vec<u32> = []
+    /// Which spots one sees from each spot. Filled when somebody asks.
+    sights: std.Map<u32, Vec<u32>> = std.Map.new()
+    events: Vec<Event> = []
+}
+
+pub fn Hunt.read(mut app: bloodbit.App, name: str) -> Hunt { let text: Text = app.content(name); Hunt.of(move text) }
+
+/// The same from a text that is there already.
+pub fn Hunt.of(move text: Text) -> Hunt {
+    let me = Hunt { laws: Laws.of(move text) }
+    me.life.left = [one.count for one in me.laws.text.post.all]
+    me.name_all()
+    me
+}
+
+fn Hunt.name_all(mut me: Hunt) {
+    me.life.marks = me.laws.text.mark.names.clone()
+    me.life.crimes = me.laws.text.crime.names.clone()
+    me.life.levels = me.laws.text.level.names.clone()
+    me.life.kinds = me.laws.text.kind.names.clone()
+    me.covers = [if one.cover == "" { NONE } else { me.word(one.cover) } for one in me.laws.text.mark.all.clone()]
+}
+
+/// The number of a word.
+fn Hunt.word(mut me: Hunt, word: str) -> u32 {
+    let at = index(me.life.words, word)
+    if at != NONE { return at }
+    me.life.words.push(word.clone())
+    me.life.words.len().to_u32() - 1
+}
+
+fn Hunt.marks(me: Hunt) -> u64 { me.laws.text.mark.names.len() }
+
+fn Hunt.body_of(me: Hunt, who: u32) -> u64 { if me.numbers.get_view(who) is .Some(i) { i.to_u64() } else { NONE.to_u64() } }
+
+fn Hunt.body(mut me: Hunt, who: u32) -> u64 {
+    let there = me.body_of(who)
+    if there != NONE.to_u64() { return there }
+    let i = me.life.bodies.len()
+    me.life.bodies.push(Body { who })
+    me.life.minds.push(Mind {})
+    for _ in 0..me.marks() { me.life.wears.push(0) }
+    let _ = me.numbers.insert(who, i.to_u32())
+    i
+}
+
+/// Says where somebody is, in each turn. `inside` a car others see less of them, and they get away faster. For a guard who came out of a post it means that the game moves this guard from now on.
+pub fn Hunt.put(mut me: Hunt, who: u32, at: geo.Vec3, inside: bool = false) {
+    let known = me.body_of(who) != NONE.to_u64()
+    let i = me.body(who)
+    me.life.bodies[i].at = at
+    if !known { me.life.bodies[i].last = at }
+    me.life.bodies[i].inside = inside
+    me.life.bodies[i].gone = false
+    let guard = me.life.bodies[i].guard
+    if guard != NONE { me.life.guards[guard.to_u64()].own = false }
+}
+
+/// Says where somebody looks. Without it they look where they go.
+pub fn Hunt.look(mut me: Hunt, who: u32, ahead: geo.Vec3) { let i = me.body(who); me.life.bodies[i].ahead = ahead.with_y(0.0).normalized(); me.life.bodies[i].looks = true }
+/// Somebody sleeps or is not here: sees nothing, and nobody sees them.
+pub fn Hunt.sleep(mut me: Hunt, who: u32, asleep: bool) { let i = me.body(who); me.life.bodies[i].blind = asleep }
+/// Takes somebody out of the world.
+pub fn Hunt.remove(mut me: Hunt, who: u32) { let i = me.body_of(who); if i != NONE.to_u64() { me.life.bodies[i].gone = true } }
+
+/// What can be seen of somebody: `hunt.wear(who, "coat", "red")`. An empty word takes it away.
+pub fn Hunt.wear(mut me: Hunt, who: u32, mark: str, word: str) {
+    let at = index(me.laws.text.mark.names, mark)
+    if at == NONE { let words = "`$mark` is no mark${meant(mark, me.laws.text.mark.names)}"; if !me.laws.faults.contains(words) { me.laws.faults.push(words) }; return }
+    let i = me.body(who)
+    me.life.wears[i * me.marks() + at.to_u64()] = me.word(word)
+}
+pub fn Hunt.wears(me: Hunt, who: u32, mark: str) -> str {
+    let (i, at) = (me.body_of(who), index(me.laws.text.mark.names, mark))
+    if i == NONE.to_u64() || at == NONE { "" } else { me.life.words[me.life.wears[i * me.marks() + at.to_u64()].to_u64()].clone() }
+}
+
+/// From 0 to 1: how much light there is everywhere. In the dark a guard sees less far, beside the lamps.
+pub fn Hunt.set_light(mut me: Hunt, light: f32) { me.life.light = geo.clamp(light, 0.05, 1.0) }
+
+/// Makes somebody a guard of a kind. The game moves them: `goal` says where to.
+pub fn Hunt.guard(mut me: Hunt, who: u32, kind: str, at: geo.Vec3) {
+    let number = index(me.laws.text.kind.names, kind)
+    if number == NONE { me.laws.faults.push("`$kind` is no kind of guard${meant(kind, me.laws.text.kind.names)}"); return }
+    me.put(who, at)
+    let i = me.body(who)
+    if me.life.bodies[i].guard != NONE { return }
+    me.life.bodies[i].guard = me.life.guards.len().to_u32()
+    me.life.guards.push(Guard { who, kind: number, body: i.to_u32(), home: at, lamp: at, thinks: (me.life.guards.len() % 8).to_f32() * 0.03 })
+}
+
+fn Hunt.guard_of(me: Hunt, who: u32) -> u32 { let i = me.body_of(who); if i == NONE.to_u64() { NONE } else { me.life.bodies[i].guard } }
+/// All guards who are there, also those out of a post.
+pub fn Hunt.guards(me: Hunt) -> Vec<u32> { [one.who for one in me.life.guards if !one.gone] }
+/// The kind of a guard, or nothing for others.
+pub fn Hunt.kind(me: Hunt, who: u32) -> str { let g = me.guard_of(who); if g == NONE { "" } else { me.laws.text.kind.names[me.life.guards[g.to_u64()].kind.to_u64()].clone() } }
+pub fn Hunt.at(me: Hunt, who: u32) -> geo.Vec3 { let i = me.body_of(who); if i == NONE.to_u64() { geo.Vec3.ZERO } else { me.life.bodies[i].at } }
+pub fn Hunt.speed(me: Hunt, who: u32) -> geo.Vec3 { let i = me.body_of(who); if i == NONE.to_u64() { geo.Vec3.ZERO } else { me.life.bodies[i].speed } }
+/// The middle of the light that a guard in the air has on the ground.
+pub fn Hunt.lamp(me: Hunt, who: u32) -> geo.Vec3 { let g = me.guard_of(who); if g == NONE { geo.Vec3.ZERO } else { me.life.guards[g.to_u64()].lamp } }
+pub fn Hunt.task(me: Hunt, who: u32) -> Task { let g = me.guard_of(who); if g == NONE { .None } else { me.life.guards[g.to_u64()].task } }
+/// Where a guard wants to be, and how fast they go there. Nothing for one without a task.
+pub fn Hunt.goal(me: Hunt, who: u32) -> Option<(geo.Vec3, f32)> {
+    let g = me.guard_of(who)
+    if g == NONE || me.life.guards[g.to_u64()].task == .None { return .None }
+    .Some((me.life.guards[g.to_u64()].goal, me.pace(g.to_u64())))
+}
+/// Whether a guard who shuts a road or waits stands at the place.
+pub fn Hunt.stands(me: Hunt, who: u32) -> bool { let g = me.guard_of(who); g != NONE && me.life.guards[g.to_u64()].task != .None && me.life.guards[g.to_u64()].goal.sub(me.at(who)).with_y(0.0).length() < 2.0 }
+
+/// The cases of somebody, the newest last.
+pub fn Hunt.cases_of(me: Hunt, who: u32) -> Vec<u32> { [i.to_u32() for i in 0..me.life.cases.len() if me.life.cases[i].who == who] }
+/// Who did it, and how it stands.
+pub fn Hunt.case(me: Hunt, number: u32) -> (u32, State, End) { let one = me.life.cases[number.to_u64()]; (one.who, one.state, one.end) }
+
+/// The case that counts most for somebody now: an open one of the highest level.
+fn Hunt.worst(me: Hunt, who: u32) -> u32 {
+    let best = NONE
+    for i in 0..me.life.cases.len() {
+        let one = me.life.cases[i]
+        if one.who == who && one.state == .Open && (best == NONE || one.level >= me.life.cases[best.to_u64()].level) { best = i.to_u32() }
+    }
+    best
+}
+/// The number of the level at which they look for somebody, from 1 on. 0: nobody does.
+pub fn Hunt.level(me: Hunt, who: u32) -> u32 { let case = me.worst(who); if case == NONE { 0 } else { me.life.cases[case.to_u64()].level + 1 } }
+/// The words of this level.
+pub fn Hunt.level_words(me: Hunt, who: u32) -> str { let case = me.worst(who); if case == NONE { "" } else { me.laws.text.level.all[me.life.cases[case.to_u64()].level.to_u64()].words.clone() } }
+/// Whether a guard sees them now and knows who it is.
+pub fn Hunt.is_seen(me: Hunt, who: u32) -> bool { for one in me.life.cases { if one.who == who && one.state == .Open && one.in_sight { return true } }; false }
+/// How far they are from getting away, from 0 to 1.
+pub fn Hunt.calm(me: Hunt, who: u32) -> f32 {
+    let case = me.worst(who)
+    if case == NONE { return 0.0 }
+    let one = me.life.cases[case.to_u64()]
+    geo.clamp(((me.life.time - one.trace) / std.f64.max(me.laws.text.level.all[one.level.to_u64()].calm.to_f64(), 0.1)).to_f32(), 0.0, 1.0)
+}
+/// The places where the guards think that somebody can be, for a map.
+pub fn Hunt.places(me: Hunt, who: u32) -> Vec<geo.Vec3> {
+    let view = me.newest(me.worst(who))
+    if view == NONE { return [] }
+    if !me.life.views[view.to_u64()].spread.lives() { return [me.life.views[view.to_u64()].at] }
+    [me.ground.spots[i] for i in 0..me.ground.spots.len() if me.life.views[view.to_u64()].spread.is_open(i.to_u32())]
+}
+
+/// The view that knows most of a case.
+fn Hunt.newest(me: Hunt, case: u32) -> u32 {
+    let best = NONE
+    for i in 0..me.life.views.len() { if me.life.views[i].case == case && (best == NONE || me.life.views[i].time > me.life.views[best.to_u64()].time) { best = i.to_u32() } }
+    best
+}
+
+pub fn Hunt.take_events(mut me: Hunt) -> Vec<Event> { std.mem.take(mut me.events) }
+
+/// A guard learned of a crime, so the level can rise.
+fn Hunt.raise(mut me: Hunt, case: u64) {
+    let sum = 0.0f32
+    for one in me.life.cases[case].crimes { if one.1 && one.0.to_u64() < me.laws.text.crime.all.len() { sum += me.laws.text.crime.all[one.0.to_u64()].points } }
+    let level = NONE
+    for i in 0..me.laws.text.level.all.len() { if me.laws.text.level.all[i].from <= sum { level = i.to_u32() } }
+    if level == NONE { return }
+    level -= std.num.min(level, me.life.cases[case].fallen)
+    if me.life.cases[case].state == .Quiet || me.life.cases[case].state == .Cold { me.life.cases[case].state = .Open }
+    if me.life.cases[case].level != level { me.life.cases[case].level = level; me.events.push(.Level(case.to_u32(), level)) }
+}
+
+fn Hunt.finish(mut me: Hunt, case: u64, end: End) {
+    if me.life.cases[case].state == .Closed { return }
+    let known = me.life.cases[case].state == .Open
+    me.life.cases[case].state = if end == .Hidden || end == .Left { .Cold } else { .Closed }
+    me.life.cases[case].end = end
+    me.life.cases[case].level = NONE
+    me.life.cases[case].in_sight = false
+    me.life.cases[case].trace = me.life.time
+    for guard in mut me.life.guards { if guard.case.to_u64() == case { guard.case = NONE; guard.cares = NONE; guard.sees = NONE; guard.doubts = NONE; guard.task = if guard.post == NONE { .None } else { .Back }; if guard.post != NONE { guard.goal = guard.home } } }
+    if me.life.cases[case].state == .Closed { for mind in mut me.life.minds { mind.knows.retain({ (one: Known) -> bool => one.case.to_u64() != case }) } }
+    me.life.views.retain({ (one: View) -> bool => one.case.to_u64() != case })
+    if known { me.events.push(.Ended(case.to_u32(), end)) }
+}
+
+/// Ends all searches for somebody: they are held, or the game wants it so. Nobody looks for them for these crimes again.
+pub fn Hunt.close(mut me: Hunt, who: u32, end: End = End.Caught) { for case in me.cases_of(who) { me.finish(case.to_u64(), end) } }
+
+/// Pays for all that somebody did. It is false when one of the levels does not allow it.
+pub fn Hunt.pay(mut me: Hunt, who: u32) -> bool {
+    for case in me.cases_of(who) { if me.life.cases[case.to_u64()].state == .Open && !me.laws.ends(me.life.cases[case.to_u64()].level, "pay") { return false } }
+    me.close(who, .Paid)
+    true
+}
+
+/// Somebody stands still with the hands up, until a guard comes, or not any more.
+pub fn Hunt.give_up(mut me: Hunt, who: u32, yields: bool = true) { let i = me.body(who); me.life.bodies[i].yields = yields }
+
+/// One step of the search. `sees` says whether nothing stands between two places at the height of the eyes. The same steps give the same search on each computer.
+pub fn Hunt.step(mut me: Hunt, seconds: f32, sees: |geo.Vec3, geo.Vec3| -> bool) {
+    me.life.time += seconds.to_f64()
+    for g in 0..me.life.guards.len() { me.go(g, seconds) }
+    for one in mut me.life.bodies {
+        let way = one.at.sub(one.last)
+        if seconds > 0.0 { one.speed = one.speed.lerp(way.scale(1.0 / seconds), geo.clamp(seconds * 8.0, 0.0, 1.0)) }
+        if !one.looks && way.with_y(0.0).length() > 0.002 { one.ahead = way.with_y(0.0).normalized() }
+        one.last = one.at
+    }
+    me.look_all(seconds, sees)
+    for i in 0..me.life.cases.len() { me.cool(i) }
+    for view in mut me.life.views {
+        if me.life.time - view.time < 0.6 { if view.spread.lives() { view.spread = Spread {} }; continue }
+        let empty = view.spread.lives() && view.spread.is_empty()
+        if view.spread.lives() && !empty { view.spread.grow(me.ground, me.life.time); continue }
+        // Seen nowhere, and yet not found: they slipped through, so all that they can have reached is open again.
+        let speed = Speed { foot: me.laws.text.runs, road: if view.inside { me.laws.text.drives } else { me.laws.text.runs } }
+        let age = (me.life.time - view.time).to_f32()
+        view.spread = Spread.from_(me.ground, view.at, if empty { me.life.time } else { view.time }, speed, if empty { age } else { 1.5 })
+    }
+    me.life.plans -= seconds
+    if me.life.plans <= 0.0 { me.life.plans = 0.4; me.muster() }
+    me.lead_some()
+}
+
+/// So many seconds go by at once, and nobody looks. The searches get old, and those without a trace end.
+pub fn Hunt.skip(mut me: Hunt, seconds: f64) {
+    me.life.time += seconds
+    for i in 0..me.life.cases.len() { for _ in 0..me.laws.text.level.all.len() { let trace = me.life.cases[i].trace; me.cool(i); if me.life.cases[i].state == .Open { me.life.cases[i].trace = trace } } }
+}
+
+/// The name of somebody, for the words of `tools/bit`.
+pub fn Hunt.name(mut me: Hunt, who: u32, name: str) { me.life.names.retain({ (one: (u32, str)) -> bool => one.0 != who }); me.life.names.push((who, name.clone())) }
+
+/// Time without a trace: the level falls, and then the search is over.
+fn Hunt.cool(mut me: Hunt, i: u64) {
+    let one = me.life.cases[i]
+    let now = me.life.time
+    if one.state == .Cold || one.state == .Quiet {
+        if now - std.f64.max(one.trace, one.began) > me.laws.text.remembers.to_f64() { me.finish(i, .Forgotten); me.life.cases[i].state = .Closed; for mind in mut me.life.minds { mind.knows.retain({ (known: Known) -> bool => known.case.to_u64() != i }) } }
+        return
+    }
+    if one.state != .Open { return }
+    let (in_sight, seen, who, level, trace) = (one.in_sight, one.seen, one.who, one.level, one.trace)
+    if in_sight && now - seen > 1.0 { me.life.cases[i].in_sight = false; me.events.push(.Lost(i.to_u32())) }
+    if !in_sight && me.laws.ends(level, "leave") {
+        let body = me.body_of(who)
+        if body != NONE.to_u64() { for exit in me.laws.text.exit.all { if me.life.bodies[body].at.distance_to(exit.at) < 4.0 { me.finish(i, .Left); return } } }
+    }
+    let calm = me.laws.text.level.all[level.to_u64()].calm.to_f64()
+    if now - trace < calm { return }
+    if level == 0 { if me.laws.ends(0, "hide") { me.finish(i, .Hidden) }; return }
+    if !me.laws.ends(level, "hide") { return }
+    me.life.cases[i].fallen += 1
+    me.life.cases[i].trace = now
+    me.life.cases[i].level -= 1
+    me.events.push(.Level(i.to_u32(), me.life.cases[i].level))
+}
