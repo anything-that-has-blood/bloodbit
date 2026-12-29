@@ -1,6 +1,6 @@
 # Film scenes as text
 
-The optional package `cutscene` plays a scene from a short text: who goes where, says what, and is seen by which camera. The example [farewell](../examples/farewell/farewell.scene) uses it.
+The optional package `cutscene` plays a scene from a short text: who goes where, says what, and is seen by which camera. The example [farewell](../examples/farewell/farewell.cutscene) uses it.
 
 ![Ada comes to the gate to say goodbye to Ben](pictures/farewell.png)
 
@@ -28,7 +28,7 @@ hide Ben
 ## In a game
 
 ```blood
-// start: reads assets/meeting.scene, or a path with an ending
+// start: reads assets/meeting.cutscene, or a path with an ending
 let film = cutscene.open(mut app, "meeting")
 film.person("Ada", ada)
 film.person("Ben", ben, high: 1.75)
@@ -104,9 +104,48 @@ They know people, not numbers. Each follows its people, fits a wide and a narrow
 
 A line with `#` and a space is a remark.
 
+## Talks of a story
+
+A talk that stands in a [story](story.md) already, with its facts and quests, is one line here:
+
+```
+== meeting
+camera talk
+talk gate
+Ben walks to wood
+```
+
+```blood
+film.with_story(mut app, me.talk.story)                             // start: its voices and its words
+me.film.begin_with(mut app, "meeting", mut me.talk.story)          // instead of begin
+```
+
+- `talk gate` says the lines of the scene `gate` that the story would say now. The story goes on at once, so its facts and what it sends count from the start of the film scene, also when it is skipped.
+- A choice of the player cannot be in it: `app.faults` names the line, and the story stays at its choice. End the film scene there, and let the story ask.
+- **`camera talk`** goes to who speaks: twice over the shoulder of the other one, then twice from near, until the next line `camera`. It also works without a story.
+
+## Faces
+
+A model with [shapes for its face](assets.md) uses them by itself:
+
+- **Mood**: `Ada (sad): Oh.` sets the shape with this name, `Sad`, as long as the line lasts. A model without it stays calm.
+- **Lips**: the mouth follows the letters over the length of the voice, not the sound. It looks for shapes such as `jawOpen`, `mouthOpen` or `viseme_aa`; `film.person("Ada", ada, mouth: "Open")` names another one.
+- **Eyes** blink when a shape has `blink` in its name.
+- `film.mouth("Ada")` is the same from 0 to 1, for a figure that the game moves itself.
+
 ## For agents
 
+```sh
+tools/bit farewell again wait 0.5 "cutscene play farewell"      # its cuts with their times and words, and the next line
+tools/bit farewell moments 2.9 6.8 11.6 15.3 20.6               # one sheet with a picture of each cut
+tools/bit farewell "cutscene check"                             # what is wrong in them
+```
+
+- `check` names the line in the text and the second: somebody is hidden or outside of the picture, a wall or another person stands before a face, somebody walks through a wall, and words that nobody can read in their time or that need more than three lines. It knows what has played until then, so play the whole scene.
+- In a test: `film.watches = true`, play the scene to its end, and `assert film.told == []`, as in [the tests of farewell](../examples/farewell/farewell_tests.blood).
 - Mistakes in the text stand in `app.faults` at the start, with the line and the name that was meant: also people, places and lights that the game has not named.
-- `tools/bit GAME "cutscene where"` says which scene plays and how far it is, `"cutscene scenes"` which there are.
+- `"cutscene where"` says which scene plays and how far it is, `"cutscene scenes"` which there are, and `"cutscene cuts"` gives the list again.
+- `tools/bit farewell.cases open` shows a person each camera, the light and the faces alone.
 - A figure without clips glides, so a scene can be made with boxes first.
 - People walk straight from place to place and do not see walls: give them the places round a corner.
+- A file that a level opens in `enter` is there some frames later. `begin` waits for it, `begin_with` does not. A scene with `black` in it belongs into `start`, because its shader must be there from the start.

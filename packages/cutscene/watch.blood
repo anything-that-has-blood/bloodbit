@@ -1,0 +1,111 @@
+/// What an agent asks of a scene: where its cuts are, and what is wrong in them.
+namespace cutscene
+
+/// Nobody reads more letters in a second than this.
+const FASTEST: f32 = 24.0
+const MOST_ROWS: u32 = 3
+/// Somebody who walks looks so many metres ahead for a wall.
+const AHEAD: f32 = 0.6
+
+fn Cutscene.note(mut me: Cutscene, row: u32, what: str, more: str) {
+    let begin = "${me.script.file}:$row: $what"
+    if !me.told.any({ (one: str) -> bool => one.starts_with(begin) }) { me.told.push("$begin$more") }
+}
+
+/// A cut is looked at where it begins and in its middle. At its end somebody may well have gone behind a wall.
+fn Cutscene.watch(mut me: Cutscene, mut app: bloodbit.App, plan: Plan) {
+    for i in 0..plan.cuts.len() {
+        let begin = plan.cuts[i].at + plan.cuts[i].lasts
+        let long = std.f32.max((if i + 1 < plan.cuts.len() { plan.cuts[i + 1].at } else { plan.end }) - begin, 0.0)
+        for part in [0.02f32, 0.5] { let at = begin + long * part; if at > me.was && at <= me.time { me.watch_cut(mut app, plan, plan.cuts[i]) } }
+    }
+    if (me.time * 4.0).to_i64() == (me.was * 4.0).to_i64() { return }
+    for i in 0..plan.tracks.len() {
+        let track = plan.tracks[i]
+        let speed = track.speed(me.time).with_y(0.0)
+        if !track.on || speed.length() < 0.3 || track.shown(me.time) is .Some(false) { continue }
+        let from_ = track.spot(me.time).add(geo.vec3(0.0, track.high * 0.5, 0.0))
+        if me.between(mut app.scene, from_, from_.add(speed.normalized().scale(AHEAD))) is .Some(wall) { let row = track.row(me.time); me.note(row, "${me.people[i].name} walks through ${wall}", ", ${tenths(me.time)} seconds after the start") }
+    }
+}
+
+fn Track.row(me: Track, time: f32) -> u32 { let best: u32 = 0; for trip in me.trips { if trip.at <= time { best = trip.row } }; best }
+
+fn Cutscene.watch_cut(mut me: Cutscene, mut app: bloodbit.App, plan: Plan, cut: Cut) {
+    let aspect = shape_of(app)
+    let eye = plan.framed(cut, me.time, aspect)
+    let when = ", ${tenths(me.time)} seconds after the start"
+    for one in cut.whom {
+        let who = if one is .Person(who) { me.people[who.to_u64()].name.clone() } else { "the place" }
+        if one is .Person(at) { if !app.scene.shown(me.people[at.to_u64()].node) { me.note(cut.row, "`camera ${cut.label}`: $who is hidden", when); continue } }
+        let face = plan.face(one, me.time)
+        let way = eye.turn.inverse().apply(face.sub(eye.place))
+        let high = tangent(eye.angle) * -way.z
+        if way.z >= 0.0 || std.f32.abs(way.y) > high || std.f32.abs(way.x) > high * aspect { me.note(cut.row, "`camera ${cut.label}`: $who is outside of the picture", when); continue }
+        if me.between(mut app.scene, face, eye.place) is .Some(wall) { me.note(cut.row, "`camera ${cut.label}`: $wall stands before $who", when); continue }
+        for i in 0..me.people.len() {
+            if one == .Person(i.to_u32()) || cut.frame == .Over && cut.whom[0] == .Person(i.to_u32()) || !app.scene.shown(me.people[i].node) { continue }
+            if plan.tracks[i].hides(face, eye.place, me.time) { me.note(cut.row, "`camera ${cut.label}`: ${me.people[i].name} stands before $who", when) }
+        }
+    }
+}
+
+/// Whether this figure hides a face from the camera.
+fn Track.hides(me: Track, face: geo.Place, eye: geo.Place, time: f32) -> bool {
+    let own = me.face(time)
+    let way = eye.sub(face)
+    let flat = way.with_y(0.0)
+    let part = geo.clamp(own.sub(face).with_y(0.0).dot(flat) / std.f32.max(flat.dot(flat), 0.0001), 0.0, 1.0)
+    let near = face.add(way.scale(part)).sub(own)
+    part > 0.0 && near.y < me.head * 0.5 && near.y > -me.high && near.with_y(0.0).length() < me.head * 0.45
+}
+
+/// The name of what stands between two places and is no person.
+fn Cutscene.between(me: Cutscene, mut scene: bloodbit.Scene, from_: geo.Place, to: geo.Place) -> Option<str> {
+    let way = to.sub(from_).normalized()
+    let at = from_
+    for _ in 0..24 {
+        let hit = scene.cast(geo.Sight { from_: at, way }) ?? return .None
+        if hit.at.distance_to(from_) > to.distance_to(from_) - 0.03 { return .None }
+        if !me.somebody(scene, hit.node) { return .Some(wall_name(scene, hit)) }
+        at = hit.at.add(way.scale(0.02))
+    }
+    .None
+}
+
+fn wall_name(scene: bloodbit.Scene, hit: bloodbit.Hit) -> str {
+    let at = hit.node
+    while scene.alive(at) { let name = scene.entries[scene.row(at)].own_name(); if name != "" { return "`$name`" }; at = scene.parent(at) }
+    "something at ${tenths(hit.at.x.to_f32())} ${tenths(hit.at.y.to_f32())} ${tenths(hit.at.z.to_f32())}"
+}
+
+fn Cutscene.somebody(me: Cutscene, scene: bloodbit.Scene, node: bloodbit.Node) -> bool {
+    let at = node
+    while scene.alive(at) { if me.people.any({ (one: Person) -> bool => one.node == at }) { return true }; at = scene.parent(at) }
+    false
+}
+
+/// Words that nobody can read in their time, or that fill the window: a line in another language can be much longer.
+fn Cutscene.watch_words(mut me: Cutscene, one: Said, words: str, rows: u32) {
+    let letters = letters_in(words)
+    let long = one.lasts - BREATH
+    if letters / long > FASTEST { me.note(one.row, "`$words` has ${letters.to_u32()} letters for ${tenths(long)} seconds, and nobody reads that fast", "") }
+    if rows > MOST_ROWS { me.note(one.row, "`$words` needs $rows lines: say it in two", "") }
+}
+
+/// The cuts with their times, and the words for `tools/bit` that put one picture of each on a sheet.
+fn Cutscene.sheet(me: Cutscene, app: bloodbit.App) -> str {
+    let plan = if me.plan is .Some(plan) { plan } else { return "no scene plays: `cutscene play NAME` begins one of ${std.text.join(me.script.names(), ", ")}" }
+    let start = app.time - me.time
+    let text = "${plan.name}: ${tenths(plan.end)} seconds, ${plan.cuts.len()} cuts"
+    let times = ""
+    for i in 0..plan.cuts.len() {
+        let cut = plan.cuts[i]
+        let end = if i + 1 < plan.cuts.len() { plan.cuts[i + 1].at } else { plan.end }
+        text.push("\n${tenths(cut.at)}  line ${cut.row}  ${cut.label}")
+        for one in plan.said { if one.at >= cut.at && one.at < end { text.push("\n    ${tenths(one.at)}  ${if one.who == "" { "" } else { "${one.who}: " }}${one.words}") } }
+        times.push(" ${tenths(start + cut.at + cut.lasts + (end - cut.at - cut.lasts) * 0.5)}")
+    }
+    if plan.cuts.len() > 0 { text.push("\none picture of each: moments$times") }
+    text
+}
