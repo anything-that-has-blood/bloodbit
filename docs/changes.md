@@ -316,6 +316,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Tracks that stay**: `land.press(mut scene, from, to, mark)` presses feet, tyres and skis into a land. All of them are still there when the player comes back, and `pressed` gives them for a save ([land.md](land.md#tracks-that-stay), **[sled](../examples/sled/sled.blood)**).
 - **`land.look(mut scene, text)`** gives a ground a look of your own: one function `ground` changes colour, slope and roughness after the paints, and `land.material` takes its numbers. No game must copy the shader of the land any more ([land.md](land.md#a-look-of-your-own), **[dunes](../examples/dunes/dunes.blood)**).
 - `tools/bit` goes on with the tape of a game that has cases in the sandbox, and a tape knows when the window changed its size.
+- A game in a browser can use more than 2 GB of memory: an address above that no longer stops the page.
+- `BLOODBIT_WORDS` gives a game the words for `app.words()`, also behind the address of a page: `?BLOODBIT_WORDS=--seed=4`. A page names each shader that it lacks.
+- `tools/bit` opens a game with types that have `@repr(u8)` before their `@derive`.
 
 ## 0.1.0
 

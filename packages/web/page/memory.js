@@ -17,6 +17,9 @@ const WRITERS = {
     i64: (view, at, value) => view.setBigInt64(at, BigInt(value), true),
 };
 
+/// WebAssembly gives an address above 2 GB as a negative number.
+const address = (at) => at >>> 0;
+
 const roundUp = (value, to) => Math.ceil(value / to) * to;
 
 // The layout that C gives a struct: `{ name: "u32", place: ["f32", 3], inner: aStruct }`.
@@ -52,10 +55,10 @@ export class Memory {
         return this.#view;
     }
 
-    bytes(at, length) { return new Uint8Array(this.#exports.memory.buffer, at, length); }
+    bytes(at, length) { return new Uint8Array(this.#exports.memory.buffer, address(at), length); }
     text(at, length) { return this.#decoder.decode(this.bytes(at, length)); }
 
-    put(at, type, value) { WRITERS[type](this.view, at, value); }
+    put(at, type, value) { WRITERS[type](this.view, address(at), value); }
 
     putText(at, room, text) {
         const bytes = this.#encoder.encode(text).subarray(0, room);
@@ -67,7 +70,7 @@ export class Memory {
         const { view } = this;
         const made = {};
         for (const { name, type, count, one, offset, inner } of layout.parts) {
-            const take = (place) => (inner ? this.read(place, type) : READERS[type](view, place));
+            const take = (place) => (inner ? this.read(place, type) : READERS[type](view, address(place)));
             made[name] = count ? Array.from({ length: count }, (_, i) => take(at + offset + i * one)) : take(at + offset);
         }
         return made;
@@ -80,12 +83,13 @@ export class Memory {
     }
 
     malloc = (size) => {
-        const at = this.#exports.blood_alloc(Number(size), 16) >>> 0;
+        const at = address(this.#exports.blood_alloc(Number(size), 16));
         this.#sizes.set(at, Number(size));
         return at;
     };
 
-    free = (at) => {
+    free = (given) => {
+        const at = address(given);
         this.#exports.blood_free(at, this.#sizes.get(at));
         this.#sizes.delete(at);
     };
