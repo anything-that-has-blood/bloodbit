@@ -72,6 +72,15 @@ field.numbers[place] = worn.heights[place]                            // `worn.b
 From each place the water runs to the lowest neighbour, and the more water comes together, the flatter it cuts its bed. So valleys reach far into the rock, and sharp ridges stay where two of them meet.
 `geo.Wear` holds the steepest slope (`talus`), the rounds and the height that stays (`lower`). The ground round a mountain has the height 0, so add your hills after it. It does this once, before the land is shown.
 
+Where there are no threads, for example in a browser, `geo.Wearing` does the same in steps, so that the game can show how far it is:
+
+```blood
+let wearing = geo.Wearing.new(field.across, field.cell, rock, move first, move hard)
+if !wearing.step() { worn = wearing.worn() }                          // in each turn, as long as it has time; `wearing.part()` is the part that is done
+```
+
+`geo.Wear {}.coarser(2.0)` gives the rules for a grid with places twice as far apart: nearly the same mountains for a quarter of the work.
+
 ## A look of your own
 
 ```blood

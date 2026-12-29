@@ -13,7 +13,14 @@ pub struct Wear {
     pub rounds: u64 = 40
     /// The part of the height that stays at the end.
     pub lower: f32 = 0.84
+    /// How far the shapes flow together at the end: 1 on a grid of a metre, less where the places lie further apart.
+    pub soft: f32 = 1.0
 }
+
+/// The same mountains on a grid whose places lie `times` as far apart: the work of `times * times` fewer places.
+pub fn Wear.coarser(me: Wear, times: f32) -> Wear { Wear { carve: me.carve / times, soft: me.soft / (times * times), ..me } }
+
+fn Wear.softly(me: Wear, times: f32) -> u64 { (times * me.soft + 0.5).to_u64() }
 
 /// The worn heights, and how much of a bed for water each place is, from 0 to 1.
 pub struct Worn { pub heights: Vec<f32>, pub beds: Vec<f32> }
@@ -27,6 +34,55 @@ const LEVELS: f32 = 1024.0
 /// around them has the height 0. `first` has rough heights to begin with, and `hard` how hard the rock is: 1 for the slopes of `rules`.
 /// Each mountain is a task of its own.
 pub fn wear(across: u64, cell: f32, rock: [bool], first: [f32], hard: [f32], rules: Wear = Wear {}) -> Worn needs { std.tasks.Tasks } requires across > 2 && first.len() == rock.len() && hard.len() == rock.len() && rock.len() % across == 0 {
+    let (mountains, numbers) = mountains_of(across, rock)
+    let parts = std.tasks.par_map_dynamic(mountains, 1, |places| wear_one(places, numbers, across, cell, first, hard, rules))
+    let worn = Worn { heights: std.Vec.filled(rock.len(), 0.0f32), beds: std.Vec.filled(rock.len(), 0.0f32) }
+    for i in 0..mountains.len() { worn.take(mountains[i], parts[i]) }
+    worn
+}
+
+/// The same work as `wear`, one step after the other, for a place without threads: call `step` until `worn` has the mountains.
+pub struct Wearing { across: u64, cell: f32, first: Vec<f32>, hard: Vec<f32>, rules: Wear, mountains: Vec<Vec<u32>>, numbers: Vec<u32>, slope: Slope, at: u64 = 0, round: u64 = 0, done: u64 = 0, all: u64, result: Worn }
+
+pub fn Wearing.new(across: u64, cell: f32, rock: [bool], move first: Vec<f32>, move hard: Vec<f32>, rules: Wear = Wear {}) -> Wearing requires across > 2 && first.len() == rock.len() && hard.len() == rock.len() && rock.len() % across == 0 {
+    let (mountains, numbers) = mountains_of(across, rock)
+    let all: u64 = 0
+    for places in mountains { all += places.len() * rules.rounds }
+    let result = Worn { heights: std.Vec.filled(rock.len(), 0.0f32), beds: std.Vec.filled(rock.len(), 0.0f32) }
+    Wearing { across, cell, first, hard, rules, mountains, numbers, slope: Slope {}, all, result }
+}
+
+/// The part of the work that is done, from 0 to 1.
+pub fn Wearing.part(me: Wearing) -> f32 { if me.all == 0 { 1.0 } else { me.done.to_f32() / me.all.to_f32() } }
+
+/// One round of water on one mountain. False when no work is left.
+pub fn Wearing.step(mut me: Wearing) -> bool {
+    if me.at >= me.mountains.len() { return false }
+    if me.round == 0 { me.slope = Slope.new(me.mountains[me.at], me.numbers, me.across, me.cell, me.first, me.hard) }
+    me.round += 1
+    me.slope.run(me.round, me.cell, me.rules)
+    me.done += me.mountains[me.at].len()
+    if me.round == me.rules.rounds {
+        let made = std.mem.replace(mut me.slope, Slope {}).end(me.rules)
+        me.result.take(me.mountains[me.at], made)
+        me.round = 0
+        me.at += 1
+    }
+    me.at < me.mountains.len()
+}
+
+pub fn Wearing.worn(move me: Wearing) -> Worn { me.result }
+
+fn Worn.take(mut me: Worn, places: [u32], made: Worn) {
+    for k in 0..places.len() {
+        let place = places[k].to_u64()
+        me.heights[place] = made.heights[k]
+        me.beds[place] = made.beds[k]
+    }
+}
+
+/// The places of each mountain, the largest mountain first, and for each place its number in its mountain.
+fn mountains_of(across: u64, rock: [bool]) -> (Vec<Vec<u32>>, Vec<u32>) {
     let numbers: Vec<u32> = std.Vec.filled(rock.len(), NOBODY)
     let mountains: Vec<Vec<u32>> = []
     for start in 0..rock.len() {
@@ -46,16 +102,7 @@ pub fn wear(across: u64, cell: f32, rock: [bool], first: [f32], hard: [f32], rul
         mountains.push(places)
     }
     mountains.sort_by(|a, b| b.len().cmp(a.len()))
-    let parts = std.tasks.par_map_dynamic(mountains, 1, |places| wear_one(places, numbers, across, cell, first, hard, rules))
-    let worn = Worn { heights: std.Vec.filled(rock.len(), 0.0f32), beds: std.Vec.filled(rock.len(), 0.0f32) }
-    for i in 0..mountains.len() {
-        for k in 0..mountains[i].len() {
-            let place = mountains[i][k].to_u64()
-            worn.heights[place] = parts[i].heights[k]
-            worn.beds[place] = parts[i].beds[k]
-        }
-    }
-    worn
+    (mountains, numbers)
 }
 
 fn beside_of(place: u64, side: u64, across: u64, count: u64) -> Option<u64> {
@@ -65,8 +112,16 @@ fn beside_of(place: u64, side: u64, across: u64, count: u64) -> Option<u64> {
     if x < 0 || y < 0 || x >= across.to_i64() || y >= (count / across).to_i64() { .None } else { .Some((y * across.to_i64() + x).to_u64()) }
 }
 
-/// The neighbours of each place, eight in a row, as numbers in this mountain.
 fn wear_one(places: [u32], numbers: [u32], across: u64, cell: f32, first: [f32], hard: [f32], rules: Wear) -> Worn {
+    let slope = Slope.new(places, numbers, across, cell, first, hard)
+    for round in 1..=rules.rounds { slope.run(round, cell, rules) }
+    slope.end(rules)
+}
+
+/// One mountain while the water runs. `beside` has the neighbours of each place, eight in a row, as numbers in this mountain.
+struct Slope { beside: Vec<u32> = [], edges: Vec<(u32, u8)> = [], heights: Vec<f32> = [], firm: Vec<f32> = [], below: Vec<u32> = [], far: Vec<f32> = [], water: Vec<f32> = [], order: Vec<u32> = [], seen: Vec<u8> = [], queue: Levels = Levels {} }
+
+fn Slope.new(places: [u32], numbers: [u32], across: u64, cell: f32, first: [f32], hard: [f32]) -> Slope {
     let count = places.len()
     let beside: Vec<u32> = std.Vec.filled(count * 8, NOBODY)
     let edges: Vec<(u32, u8)> = []
@@ -78,51 +133,64 @@ fn wear_one(places: [u32], numbers: [u32], across: u64, cell: f32, first: [f32],
         }
         if edge is .Some(side) { edges.push((i.to_u32(), side)) }
     }
-    let heights: Vec<f32> = [first[place.to_u64()] for place in places]
-    let firm: Vec<f32> = [hard[place.to_u64()] for place in places]
-    let below: Vec<u32> = std.Vec.filled(count, NOBODY)
-    let far: Vec<f32> = std.Vec.filled(count, cell)
-    let water: Vec<f32> = std.Vec.filled(count, 1.0f32)
-    let order: Vec<u32> = std.Vec.filled(count, 0u32)
-    let seen: Vec<u8> = std.Vec.filled(count, 0u8)
-    let queue = Levels { next: std.Vec.filled(count, NOBODY) }
-    for round in 1..=rules.rounds {
-        let mark = (round % 255 + 1).to_u8()
-        for (place, side) in edges {
-            seen[place.to_u64()] = mark
-            below[place.to_u64()] = NOBODY
-            far[place.to_u64()] = AROUND[side.to_u64()].2 * cell
-            queue.put(place, heights[place.to_u64()])
-        }
-        let done: u64 = 0
-        while queue.lowest() is .Some(place) {
-            order[done] = place
-            done += 1
-            for side in 0..8 {
-                let next = beside[place.to_u64() * 8 + side]
-                if next == NOBODY || seen[next.to_u64()] == mark { continue }
-                seen[next.to_u64()] = mark
-                below[next.to_u64()] = place
-                far[next.to_u64()] = AROUND[side].2 * cell
-                queue.put(next, heights[next.to_u64()])
-            }
-        }
-        for i in 0..count { water[i] = 1.0 }
-        for back in 0..done {
-            let place = order[done - 1 - back].to_u64()
-            if below[place] != NOBODY { water[below[place].to_u64()] += water[place] }
-        }
-        let part: f32 = if round < rules.rounds { 0.55 } else { 1.0 }
-        for i in 0..done {
-            let place = order[i].to_u64()
-            let steep = std.f32.min(rules.talus, rules.carve * (if rules.gather == 0.5 { 1.0 / std.f32.sqrt(water[place]) } else { pow(water[place], -rules.gather) })) * firm[place]
-            let floor = if below[place] == NOBODY { 0.0f32 } else { heights[below[place].to_u64()] }
-            heights[place] += (floor + far[place] * steep - heights[place]) * part
+    Slope {
+        beside, edges,
+        heights: [first[place.to_u64()] for place in places],
+        firm: [hard[place.to_u64()] for place in places],
+        below: std.Vec.filled(count, NOBODY),
+        far: std.Vec.filled(count, cell),
+        water: std.Vec.filled(count, 1.0f32),
+        order: std.Vec.filled(count, 0u32),
+        seen: std.Vec.filled(count, 0u8),
+        queue: Levels { next: std.Vec.filled(count, NOBODY) },
+    }
+}
+
+fn Slope.run(mut me: Slope, round: u64, cell: f32, rules: Wear) {
+    wear_round(me.beside, me.edges, me.firm, mut me.heights, mut me.below, mut me.far, mut me.water, mut me.order, mut me.seen, mut me.queue, round, cell, rules)
+}
+
+fn wear_round(beside: [u32], edges: [(u32, u8)], firm: [f32], mut heights: Vec<f32>, mut below: Vec<u32>, mut far: Vec<f32>, mut water: Vec<f32>, mut order: Vec<u32>, mut seen: Vec<u8>, mut queue: Levels, round: u64, cell: f32, rules: Wear) {
+    let mark = (round % 255 + 1).to_u8()
+    for (place, side) in edges {
+        seen[place.to_u64()] = mark
+        below[place.to_u64()] = NOBODY
+        far[place.to_u64()] = AROUND[side.to_u64()].2 * cell
+        queue.put(place, heights[place.to_u64()])
+    }
+    let done: u64 = 0
+    while queue.lowest() is .Some(place) {
+        order[done] = place
+        done += 1
+        for side in 0..8 {
+            let next = beside[place.to_u64() * 8 + side]
+            if next == NOBODY || seen[next.to_u64()] == mark { continue }
+            seen[next.to_u64()] = mark
+            below[next.to_u64()] = place
+            far[next.to_u64()] = AROUND[side].2 * cell
+            queue.put(next, heights[next.to_u64()])
         }
     }
-    soften(beside, mut heights, 3)
+    for i in 0..water.len() { water[i] = 1.0 }
+    for back in 0..done {
+        let place = order[done - 1 - back].to_u64()
+        if below[place] != NOBODY { water[below[place].to_u64()] += water[place] }
+    }
+    let part: f32 = if round < rules.rounds { 0.55 } else { 1.0 }
+    for i in 0..done {
+        let place = order[i].to_u64()
+        let steep = std.f32.min(rules.talus, rules.carve * (if rules.gather == 0.5 { 1.0 / std.f32.sqrt(water[place]) } else { pow(water[place], -rules.gather) })) * firm[place]
+        let floor = if below[place] == NOBODY { 0.0f32 } else { heights[below[place].to_u64()] }
+        heights[place] += (floor + far[place] * steep - heights[place]) * part
+    }
+}
+
+fn Slope.end(move me: Slope, rules: Wear) -> Worn {
+    let Slope { beside, heights, .. } = me
+    let count = heights.len()
+    soften(beside, mut heights, rules.softly(3.0))
     let around = heights.clone()
-    soften(beside, mut around, 14)
+    soften(beside, mut around, rules.softly(14.0))
     let beds: Vec<f32> = std.Vec.filled(count, 0.0f32)
     for i in 0..count {
         let hollow = around[i] - heights[i]
@@ -130,8 +198,8 @@ fn wear_one(places: [u32], numbers: [u32], across: u64, cell: f32, first: [f32],
         beds[i] = part * part * (3.0 - 2.0 * part)
         heights[i] = (heights[i] + std.f32.max(0.0, hollow) * 0.5) * rules.lower
     }
-    soften(beside, mut heights, 1)
-    soften(beside, mut beds, 2)
+    soften(beside, mut heights, rules.softly(1.0))
+    soften(beside, mut beds, rules.softly(2.0))
     Worn { heights, beds }
 }
 
@@ -153,7 +221,7 @@ fn soften(beside: [u32], mut field: Vec<f32>, times: u64) {
 
 /// Places by their level, the lowest first, and of one level those that came first: a row of chains, one for each step of height.
 /// A place never goes in below the last one that came out.
-struct Levels { firsts: Vec<u32> = [], lasts: Vec<u32> = [], next: Vec<u32>, at: u64 = 0 }
+struct Levels { firsts: Vec<u32> = [], lasts: Vec<u32> = [], next: Vec<u32> = [], at: u64 = 0 }
 
 fn Levels.put(mut me: Levels, place: u32, height: f32) {
     let level = std.num.max((std.f32.max(height, 0.0) * LEVELS).to_u64(), me.at)
