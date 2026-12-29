@@ -1,0 +1,221 @@
+/// A way to race on: the line that a good driver takes on it, how fast each place of it lets a ride go, and drivers of the computer that follow it and pass each other.
+namespace rides
+
+/// Metres between two places of the line.
+const PIECE: f32 = 4.0
+
+/// One place of the fast line: metres to the right of the middle, and one through the radius of its bend, more than 0 to the right.
+@derive(Copy, std.Show, papers.Kept) pub struct Bend { pub side: f32 = 0.0, pub tight: f32 = 0.0 }
+
+/// `rides.course(curve, 5.0)` for a road that is 10 metres wide.
+@derive(papers.Kept) pub struct Course {
+    @papers.Kept(how: "stays") pub way: build.Curve = build.Curve {}
+    pub half: f32 = 5.0
+    /// The place in the world that the curve counts from.
+    pub middle: geo.Place = geo.Place.ZERO
+    @papers.Kept(how: "stays") pub line: Vec<Bend> = []
+}
+
+/// Where a ride is on a course: metres from the start, metres to the right of the middle.
+@derive(Copy, std.Show, papers.Kept) pub struct Place { pub along: f32 = 0.0, pub side: f32 = 0.0 }
+
+fn flat_place(spot: build.Spot, side: f32) -> geo.Vec3 { spot.beside(side).with_y(0.0) }
+
+/// The line bends as little as the road allows, as a steel band between two walls: wide into a bend, near its inside, and wide out of it. `room` is what stays free at each side.
+pub fn course(move way: build.Curve, half: f32, room: f32 = 1.3) -> Course {
+    let count = std.num.max((way.length() / PIECE).to_u64(), 4)
+    let step = way.length() / count.to_f32()
+    let spots = [way.at(i.to_f32() * step) for i in 0..count]
+    let free = std.f32.max(half - room, 0.0)
+    let line: Vec<Bend> = Vec.filled(count, Bend {})
+    let round = way.bend.closed
+    for reach in [8u64, 4, 2, 1] {
+        if reach * 4 > count { continue }
+        for _ in 0..160 {
+            for i in 0..count {
+                if !round && (i < reach * 2 || i + reach * 2 >= count) { continue }
+                let (a, b, c, d) = ((i + count - reach * 2) % count, (i + count - reach) % count, (i + reach) % count, (i + reach * 2) % count)
+                let near = flat_place(spots[b], line[b].side).add(flat_place(spots[c], line[c].side)).scale(4.0)
+                let wanted = near.sub(flat_place(spots[a], line[a].side)).sub(flat_place(spots[d], line[d].side)).over(6.0)
+                let side = wanted.sub(spots[i].at.with_y(0.0)).dot(spots[i].side())
+                line[i].side = geo.clamp(geo.mix(line[i].side, side, 0.6), -free, free)
+            }
+        }
+    }
+    for i in 0..count {
+        if !round && (i < 2 || i + 2 >= count) { continue }
+        let (before, next) = ((i + count - 2) % count, (i + 2) % count)
+        let (a, b, c) = (flat_place(spots[before], line[before].side), flat_place(spots[i], line[i].side), flat_place(spots[next], line[next].side))
+        let (one, two) = (b.sub(a), c.sub(b))
+        line[i].tight = -2.0 * one.cross(two).y / std.f32.max(one.length() * two.length() * c.distance_to(a), 0.001)
+    }
+    Course { way: move way, half, line: move line }
+}
+
+fn Course.step_long(me: Course) -> f32 { me.way.length() / std.f32.max(me.line.len().to_f32(), 1.0) }
+
+/// The line at so many metres.
+pub fn Course.bend(me: Course, along: f32) -> Bend {
+    if me.line.is_empty() { return Bend {} }
+    let far = if me.way.bend.closed { geo.wrap(along, me.way.length()) } else { geo.clamp(along, 0.0, me.way.length() - 0.01) } / me.step_long()
+    let at = std.num.min(far.to_u64(), me.line.len() - 1)
+    let next = if me.way.bend.closed { (at + 1) % me.line.len() } else { std.num.min(at + 1, me.line.len() - 1) }
+    let part = far - at.to_f32()
+    Bend { side: geo.mix(me.line[at].side, me.line[next].side, part), tight: geo.mix(me.line[at].tight, me.line[next].tight, part) }
+}
+
+/// A place on the fast line, or beside it.
+pub fn Course.on(me: Course, along: f32, side: f32) -> geo.Place { me.middle.add(me.way.at(along).beside(side)) }
+
+/// Where something is. `near` is where it was before: then only the places round it are asked, which is much faster and cannot jump to another part of the way that comes near.
+pub fn Course.place(me: Course, place: geo.Place, near: Option<f32> = Option.None) -> Place {
+    let at = place.sub(me.middle)
+    if near is .Some(old) {
+        let along = old
+        for _ in 0..4 {
+            let spot = me.way.at(along)
+            let by = at.sub(spot.at).dot(spot.ahead)
+            along += by
+            if std.f32.abs(by) < 0.02 { break }
+        }
+        let spot = me.way.at(along)
+        if at.distance_to(spot.at) < me.half * 4.0 + 20.0 { return Place { along: spot.along, side: at.sub(spot.at).dot(spot.side()) } }
+    }
+    let spot = me.way.near(at)
+    Place { along: spot.along, side: at.sub(spot.at).dot(spot.side()) }
+}
+
+/// Metres from one place to another one ahead of it, or below 0 when it is behind.
+pub fn Course.gap(me: Course, from_: f32, to: f32) -> f32 {
+    if !me.way.bend.closed { return to - from_ }
+    let long = me.way.length()
+    let gap = geo.wrap(to - from_, long)
+    if gap > long * 0.5 { gap - long } else { gap }
+}
+
+/// The fastest that a ride may be at this place so that it can still take all bends that come: `holds` is what its tyres hold to the side, `brakes` how it gets slower, in metres a second for each second.
+pub fn Course.speed(me: Course, along: f32, holds: f32, brakes: f32, speed: f32) -> f32 {
+    let best: f32 = 1000.0
+    let far: f32 = 0.0
+    let reach = speed * speed / (2.0 * std.f32.max(brakes, 0.1)) + 12.0
+    while far < reach {
+        let bend = std.f32.abs(me.bend(along + far).tight)
+        if bend > 0.0005 { best = std.f32.min(best, std.f32.sqrt(holds / bend + 2.0 * brakes * std.f32.max(far - 2.0, 0.0))) }
+        far += PIECE
+    }
+    best
+}
+
+/// A driver of the computer. `skill` is the part of what the tyres hold that it dares to use: 0.7 is careful, 0.95 is hard to beat.
+@derive(Copy, std.Show, papers.Kept) pub struct Driver {
+    pub ride: u64
+    pub skill: f32 = 0.85
+    /// It does not go faster than this, in metres a second.
+    pub top: f32 = 1000.0
+    pub place: Place = Place {}
+    known: bool = false
+    /// Whole rounds so far.
+    pub rounds: i32 = 0
+    /// How far beside the line it drives now to pass somebody.
+    pub beside: f32 = 0.0
+    /// The number of the ride that it passes.
+    pub passes: Option<u64> = Option.None
+    stuck: f32 = 0.0
+    back: f32 = 0.0
+}
+
+/// The drivers look at the road and at all rides, and say what their rides shall do in this step. Call it before `Rides.step`.
+pub fn Rides.drive(mut me: Rides, space: bump.Space, course: Course, mut drivers: Vec<Driver>, seconds: f32) {
+    let others: Vec<(u64, Place, f32, geo.Vec3)> = []
+    for driver in mut drivers {
+        if driver.ride >= me.all.len() || me.all[driver.ride].gone { continue }
+        let old = driver.place.along
+        driver.place = course.place(me.at(space, driver.ride), if driver.known { .Some(old) } else { .None })
+        if driver.known && course.way.bend.closed { let long = course.way.length(); if old > long * 0.75 && driver.place.along < long * 0.25 { driver.rounds += 1 } else if old < long * 0.25 && driver.place.along > long * 0.75 { driver.rounds -= 1 } }
+        driver.known = true
+    }
+    for i in 0..me.all.len() {
+        if me.all[i].gone { continue }
+        let place: Option<Place> = Option.None
+        for driver in drivers { if driver.ride == i { place = .Some(driver.place) } }
+        others.push((i, place ?? course.place(me.at(space, i)), me.all[i].speed, me.garage.ride.all[me.all[i].kind.to_u64()].size))
+    }
+    for driver in mut drivers {
+        if driver.ride >= me.all.len() || me.all[driver.ride].gone { continue }
+        let wish = me.think(space, course, mut driver, others, seconds)
+        me.all[driver.ride].wish = wish
+    }
+}
+
+fn Rides.think(me: Rides, space: bump.Space, course: Course, mut driver: Driver, others: Vec<(u64, Place, f32, geo.Vec3)>, seconds: f32) -> Wish {
+    let ride = driver.ride
+    let kind = me.garage.ride.all[me.all[ride].kind.to_u64()]
+    let speed = me.all[ride].speed
+    let here = driver.place
+    let bend = course.bend(here.along)
+    let wide = kind.size.x
+    let free = course.half - wide * 0.5 - 0.3
+    let limit: f32 = 1000.0
+    let goal: f32 = 0.0
+    driver.passes = .None
+    let nearest = 10.0 + std.f32.max(speed, 0.0) * 1.3
+    for (number, place, fast, size) in others {
+        if number == ride { continue }
+        let gap = course.gap(here.along, place.along)
+        let long = (kind.size.z + size.z) * 0.5
+        if gap < -long || gap > nearest + long || std.f32.abs(place.side) > course.half + 3.0 { continue }
+        let room = (wide + size.x) * 0.5 + 0.8
+        let mine = bend.side + driver.beside
+        if gap > long && speed <= fast + 0.3 && gap > long + 4.0 { continue }
+        if gap > long - 0.5 { nearest = gap }
+        let (left, right) = (place.side - room, place.side + room)
+        let can_left = left > -free
+        let can_right = right < free
+        let to_left = can_left && (!can_right || std.f32.abs(left - here.side) < std.f32.abs(right - here.side))
+        if std.f32.abs(mine - place.side) < room || std.f32.abs(here.side - place.side) < room {
+            if can_left || can_right { goal = if to_left { left } else { right } - bend.side; driver.passes = .Some(number) }
+            if std.f32.abs(here.side - place.side) < room - 0.5 && gap > 0.0 { limit = std.f32.min(limit, std.f32.max(fast, 0.0) + std.f32.max(gap - long - 1.5, 0.0) * 0.9) }
+        } else { goal = driver.beside }
+    }
+    driver.beside = geo.move_toward(driver.beside, goal, seconds * 4.5 / (1.0 + std.f32.abs(bend.tight) * 120.0))
+    let side = geo.clamp(bend.side + driver.beside, -free, free)
+    let look = 5.0 + std.f32.max(speed, 0.0) * 0.42
+    let next = course.bend(here.along + look)
+    let to = course.on(here.along + look, geo.clamp(next.side + driver.beside, -free, free))
+    let turn = space.turn(me.all[ride].body)
+    let (ahead, right) = (turn.apply(geo.Vec3.FORWARD), turn.apply(geo.Vec3.RIGHT))
+    let way = to.sub(space.at(me.all[ride].body))
+    let (forth, across) = (way.dot(ahead), way.dot(right))
+    let far = std.f32.max(way.length_squared(), 1.0)
+    let bends = 2.0 * across / far
+    let grip = kind.grip * me.all[ride].under(me.garage.ground.all)
+    let most = me.most_steer(ride)
+    let steer = if forth < 0.0 { geo.sign(across) } else { geo.clamp(angle_of(bends * kind.long()) / most, -1.0, 1.0) }
+    let holds = grip * GRAVITY * driver.skill * driver.skill
+    let brakes = std.f32.min(kind.brake, grip) * GRAVITY * driver.skill * 0.8
+    limit = std.f32.min(std.f32.min(limit, driver.top), course.speed(here.along, holds, brakes, std.f32.max(speed, 0.0)))
+    if forth > 0.0 && std.f32.abs(bends) > 0.0005 { limit = std.f32.min(limit, std.f32.sqrt(holds * 1.1 / std.f32.abs(bends))) }
+    if std.f32.abs(here.side) > course.half + 1.0 { limit = std.f32.min(limit, 14.0) }
+    if std.f32.abs(side - here.side) > course.half { limit = std.f32.min(limit, 12.0) }
+    if driver.back > 0.0 {
+        driver.back -= seconds
+        return Wish { brake: 1.0, steer: -steer }
+    }
+    driver.stuck = if std.f32.abs(speed) < 1.0 && me.all[ride].wish.gas > 0.0 { driver.stuck + seconds } else { 0.0 }
+    if driver.stuck > 1.5 { driver.stuck = 0.0; driver.back = 1.6 }
+    let more = limit - speed
+    Wish { gas: geo.clamp(more * 0.6, 0.0, 1.0), brake: if more < -0.6 && speed > 1.0 { geo.clamp(-more * 0.35, 0.0, 1.0) } else { 0.0 }, steer }
+}
+
+/// The angle that the whole steering gives now.
+fn Rides.most_steer(me: Rides, ride: u64) -> f32 { me.all[ride].most_angle(me.garage.ride.all[me.all[ride].kind.to_u64()], me.garage.ground.all) }
+
+/// How much a player who follows the line must brake or can give gas here: 1 is full gas, -1 is brake as hard as you can. For the colour of the line.
+pub fn Rides.advice(me: Rides, ride: u64, course: Course, along: f32, ahead: f32) -> f32 {
+    let kind = me.garage.ride.all[me.all[ride].kind.to_u64()]
+    let grip = kind.grip * me.all[ride].under(me.garage.ground.all)
+    let speed = std.f32.max(me.all[ride].speed, 0.0)
+    let brakes = std.f32.min(kind.brake, grip) * GRAVITY * 0.75
+    let limit = course.speed(along + ahead, grip * GRAVITY * 0.85, brakes, speed)
+    geo.clamp((limit - speed) / 5.0, -1.0, 1.0)
+}

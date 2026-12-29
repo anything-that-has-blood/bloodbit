@@ -52,6 +52,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); 256 colours ([retro.md](retro.md)).
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
+- **Vehicles**: cars, lorries with trailers, bikes, tanks, aeroplanes, helicopters and boats from the numbers of a text file, with drivers of the computer ([rides.md](rides.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, a screen reader in the browser ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)).
@@ -164,7 +165,7 @@ For large role-playing games, colonies, cities and factories. **Optional package
 
 - **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows with their times, hit zones, combos, dodge, lock on, weapons that shoot; climb, hang on a ledge, swim, take cover.
 - **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): a short text that says who, where, when and which camera, with a way to skip it.
-- **Vehicles** ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)): wheels with springs and grip, motors and gears as numbers, simple aeroplanes and boats, drivers of the computer.
+- **Vehicles** ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)): cars and drivers of the computer work ([rides.md](rides.md)). Open: an example with all kinds.
 - **Armies** ([#73](https://github.com/anything-that-has-blood/bloodbit/issues/73)): selection, orders, formations, and fog over land that nobody sees.
 
 ## An open world the size of a large city
@@ -232,7 +233,7 @@ Optional packages:
 - **Area emitters** soften shadows indoors. Tarn uses raster lighting and has no ceiling panels.
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Individual strands stay in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
-- **Steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
+- **Vehicles** (`rides`), **steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
 - **Aiming with the gyroscope** (`app.tilts`) needs a switch in the settings of Tarn first: a phone would look round with each movement of the hand.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.

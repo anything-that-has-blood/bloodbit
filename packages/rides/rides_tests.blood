@@ -1,0 +1,301 @@
+/// Rides on a flat ground, without a picture.
+namespace rides
+
+const TICK: f32 = 0.0166667
+
+fn garage() -> Garage needs { std.sys.Fs } {
+    let paper = papers.read_paper("rides.toml", std.bytes.of_str(std.sys.Fs.read_text("examples/rally/rides.toml") ?? ""))
+    let made = bloodbit.Content.read<Garage>(mut paper, 0)
+    assert std.text.join(paper.faults, "; ") == ""
+    made
+}
+
+struct Yard { rides: Rides, space: bump.Space }
+
+/// A flat place with one ground, and a ride that stands on it.
+fn yard(kind: str) -> Yard needs { std.sys.Fs } {
+    let me = Yard { rides: Rides.of(garage()), space: bump.Space {} }
+    let _ = me.space.add(.Box { size: geo.vec3(16000.0, 2.0, 16000.0) }, geo.place(0.0, -1.0, 0.0), grip: 0.8)
+    if kind != "" { let _ = me.rides.add(mut me.space, kind, geo.Place.ZERO) }
+    me
+}
+
+fn Yard.go(mut me: Yard, seconds: f32, ground: str = "road") {
+    let number = me.rides.ground(ground)
+    for _ in 0..(seconds * 60.0).to_i32() { me.rides.step(mut me.space, TICK, { _ => number }); me.space.step(TICK) }
+}
+
+fn Yard.at(me: Yard, ride: u64 = 0) -> geo.Vec3 { me.rides.at(me.space, ride).vec3() }
+fn Yard.up(me: Yard, ride: u64 = 0) -> f32 { me.rides.turn(me.space, ride).apply(geo.Vec3.UP).y }
+
+/// Drives until it is this fast, or for `most` seconds, and says how long that took.
+fn Yard.until(mut me: Yard, speed: f32, most: f32) -> f32 {
+    let time: f32 = 0.0
+    while me.rides.all[0].speed < speed && time < most { me.go(0.05); time += 0.05 }
+    time
+}
+
+/// Metres until it stands.
+fn Yard.stops(mut me: Yard) -> f32 {
+    let from_ = me.at()
+    let time: f32 = 0.0
+    me.rides.all[0].wish = Wish { brake: 1.0 }
+    while me.rides.all[0].speed > 0.3 && time < 20.0 { me.go(0.0167); time += 0.0167 }
+    me.at().distance_to(from_)
+}
+
+test "each ready kind rests on its wheels and sleeps" {
+    provide { std.sys.Host } {
+        for kind in garage().ride.names {
+            if kind == "boat" || kind == "trailer" { continue }
+            let me = yard(kind)
+            me.go(6.0)
+            assert std.f32.abs(me.at().y) < 0.08
+            assert me.at().with_y(0.0).length() < 0.05
+            assert me.up() > 0.92
+            assert me.space.asleep(me.rides.all[0].body)
+        }
+    }
+}
+
+test "each kind gets as fast and stops as short as such a thing does" {
+    provide { std.sys.Host } {
+        for (kind, speed, soonest, latest, top, shortest, longest) in [("hatch", 27.78f32, 8.0f32, 12.0f32, 45.0f32, 34.0f32, 45.0f32), ("lorry", 22.2, 10.0, 20.0, 30.0, 28.0, 42.0), ("racer", 27.78, 2.0, 3.2, 70.0, 16.0, 26.0)] {
+            let me = yard(kind)
+            me.go(1.0)
+            me.rides.all[0].wish.gas = 1.0
+            let time = me.until(speed, 40.0)
+            let far = me.stops()
+            assert time > soonest && time < latest
+            assert far > shortest && far < longest
+            assert std.f32.abs(me.at().x) < 0.5
+            me.rides.all[0].wish = Wish { gas: 1.0 }
+            me.go(45.0)
+            assert me.rides.all[0].speed > top && me.rides.all[0].speed < top * 1.25
+        }
+    }
+}
+
+test "a bike and a kart stop straight, and the bike stays up" {
+    provide { std.sys.Host } {
+        for (kind, speed) in [("bike", 27.78f32), ("kart", 20.0)] {
+            let me = yard(kind)
+            me.go(1.0)
+            me.rides.all[0].wish.gas = 1.0
+            let time = me.until(speed, 20.0)
+            let far = me.stops()
+            assert far > 12.0 && far < 50.0
+            assert std.f32.abs(me.at().x) < 0.5
+            assert me.up() > 0.97
+            assert me.rides.ahead(me.space, 0).z < -0.95
+        }
+    }
+}
+
+/// Full steering at 54 kilometres an hour for two seconds: how hard it goes round, as a part of its weight.
+fn bent(kind: str, ground: str, helps: Helps = Helps {}) -> (f32, Yard) needs { std.sys.Fs } {
+    let me = yard(kind)
+    me.go(1.0)
+    me.rides.all[0].helps = helps
+    me.rides.all[0].wish.gas = 1.0
+    let _ = me.until(15.0, 30.0)
+    me.rides.all[0].wish = Wish { gas: 0.4, steer: 1.0 }
+    me.go(1.5, ground)
+    let round: f32 = 0.0
+    for _ in 0..30 { me.go(0.0167, ground); round += me.rides.all[0].aside / 30.0 }
+    (round, move me)
+}
+
+test "the ground says how hard a bend can be" {
+    provide { std.sys.Host } {
+        let (road, on_road) = bent("hatch", "road")
+        let (grass, _) = bent("hatch", "grass")
+        let (ice, _) = bent("hatch", "ice")
+        assert road > 0.75 && road < 1.1
+        assert grass > 0.4 && grass < road * 0.75
+        assert ice > 0.04 && ice < 0.2
+        assert on_road.at().x > 5.0
+        assert on_road.up() > 0.97
+        let (racer, _) = bent("racer", "road")
+        assert racer > 1.4
+        let (_, bike) = bent("bike", "road")
+        assert bike.up() > 0.5 && bike.up() < 0.9
+        assert !bike.rides.all[0].down
+    }
+}
+
+test "without the helps the wheels spin, lock and slide" {
+    provide { std.sys.Host } {
+        let me = yard("racer")
+        me.go(1.0)
+        me.rides.all[0].wish.gas = 1.0
+        me.go(1.0)
+        let held = me.rides.all[0].wheels[2].along
+        me = yard("racer")
+        me.rides.all[0].helps = Helps { gears: true, ..Helps.NONE }
+        me.go(1.0)
+        me.rides.all[0].wish.gas = 1.0
+        me.go(1.0)
+        assert me.rides.all[0].wheels[2].along > held + 3.0
+        assert me.rides.all[0].wheels[2].asks > 1.0
+        let _ = me.until(25.0, 20.0)
+        me.rides.all[0].wish = Wish { brake: 1.0 }
+        me.go(0.3)
+        assert std.f32.abs(me.rides.all[0].wheels[0].spin) < 5.0
+    }
+}
+
+test "the hand brake turns the tail out" {
+    provide { std.sys.Host } {
+        let me = yard("hatch")
+        me.go(1.0)
+        me.rides.all[0].wish.gas = 1.0
+        let _ = me.until(16.0, 20.0)
+        me.rides.all[0].wish = Wish { steer: 1.0, hand: 1.0 }
+        me.go(1.0)
+        let (ahead, way) = (me.rides.ahead(me.space, 0), me.space.speed(me.rides.all[0].body).normalized())
+        assert ahead.dot(way) < 0.93
+        assert me.rides.all[0].wheels[2].across > 2.0
+    }
+}
+
+test "the gears are for the player when the help is off" {
+    provide { std.sys.Host } {
+        let me = yard("hatch")
+        me.rides.all[0].helps.gears = false
+        me.go(1.0)
+        me.rides.all[0].wish.gas = 1.0
+        me.go(12.0)
+        assert me.rides.all[0].gear == 1
+        let first = me.rides.all[0].speed
+        me.rides.all[0].wish.gear = 1
+        me.go(6.0)
+        assert me.rides.all[0].gear == 2
+        assert me.rides.all[0].speed > first + 5.0
+    }
+}
+
+test "with the brake a ride that stands goes back, and with gas ahead again" {
+    provide { std.sys.Host } {
+        for kind in ["hatch", "lorry", "kart", "tank"] {
+            let me = yard(kind)
+            me.go(1.0)
+            me.rides.all[0].wish.brake = 1.0
+            me.go(3.0)
+            assert me.rides.all[0].speed < -1.5
+            me.rides.all[0].wish = Wish { gas: 1.0 }
+            me.go(6.0)
+            assert me.rides.all[0].speed > 1.5
+        }
+    }
+}
+
+test "a tank turns where it stands" {
+    provide { std.sys.Host } {
+        let me = yard("tank")
+        me.go(1.0)
+        me.rides.all[0].wish.steer = 1.0
+        me.go(1.0)
+        let ahead = me.rides.ahead(me.space, 0)
+        assert ahead.x > 0.3
+        assert me.at().length() < 1.0
+    }
+}
+
+test "a car parks on a slope and does not creep" {
+    provide { std.sys.Host } {
+        let me = Yard { rides: Rides.of(garage()), space: bump.Space {} }
+        let turn = geo.Quat.turned(geo.Vec3.RIGHT, 0.2)
+        let _ = me.space.add(.Box { size: geo.vec3(100.0, 2.0, 100.0) }, turn.apply(geo.vec3(0.0, -1.0, 0.0)).place(), turn: turn)
+        let _ = me.rides.add(mut me.space, "hatch", geo.Place.ZERO, turn)
+        me.rides.all[0].wish.hand = 1.0
+        me.go(2.0)
+        let there = me.at()
+        me.go(10.0)
+        assert me.at().distance_to(there) < 0.05
+    }
+}
+
+test "a car that flies comes down on its wheels, and one on its roof stands up" {
+    provide { std.sys.Host } {
+        let me = yard("hatch")
+        let body = me.rides.all[0].body
+        me.space.put(body, geo.place(0.0, 9.0, 0.0), geo.Quat.turned(geo.Vec3.BACK, 1.1))
+        me.go(4.0)
+        assert me.up() > 0.98
+        me.space.put(body, geo.place(0.0, 1.6, 0.0), geo.Quat.turned(geo.Vec3.BACK, geo.PI))
+        me.go(6.0)
+        assert me.up() > 0.98
+        me.rides.all[0].helps = Helps.NONE
+        me.space.put(body, geo.place(0.0, 1.6, 0.0), geo.Quat.turned(geo.Vec3.BACK, geo.PI))
+        me.go(6.0)
+        assert me.up() < 0.0
+        me.rides.right(mut me.space, 0, geo.Place.ZERO, geo.Vec3.RIGHT)
+        me.go(2.0)
+        assert me.up() > 0.98
+        assert me.rides.ahead(me.space, 0).x > 0.98
+    }
+}
+
+test "a lorry that goes too fast into a bend turns over, and says why" {
+    provide { std.sys.Host } {
+        let me = yard("lorry")
+        me.rides.garage.ride.all[me.rides.all[0].kind.to_u64()].grip = 2.2
+        me.rides.all[0].helps = Helps { gears: true, ..Helps.NONE }
+        me.rides.all[0].wish.gas = 1.0
+        let _ = me.until(18.0, 40.0)
+        me.rides.all[0].wish = Wish { gas: 0.5, steer: 0.5 }
+        me.go(5.0)
+        assert me.up() < 0.4
+        let why = me.rides.all[0].upset ?? Upset {}
+        assert std.f32.abs(why.aside) > why.limit * 0.6
+        assert why.hit == 0.0
+    }
+}
+
+test "a trailer follows, and does not fold on a straight road" {
+    provide { std.sys.Host } {
+        for (kind, trailer) in [("hatch", "trailer"), ("lorry", "wagon")] {
+            let me = yard(kind)
+            let other = me.rides.add(mut me.space, trailer, geo.place(0.0, 0.0, 20.0))
+            let _ = me.rides.hang(mut me.space, 0, other)
+            me.go(3.0)
+            assert me.up(other) > 0.985
+            me.rides.all[0].wish.gas = 1.0
+            me.go(15.0)
+            assert me.rides.ahead(me.space, 0).dot(me.rides.ahead(me.space, other)) > 0.99
+            assert me.at(other).distance_to(me.at()) < 12.0
+            assert me.rides.all[0].speed > 12.0
+            me.rides.all[0].wish = Wish { gas: 0.2, steer: 0.4 }
+            me.go(3.0)
+            assert me.up(other) > 0.9
+            assert me.rides.ahead(me.space, 0).dot(me.rides.ahead(me.space, other)) > 0.3
+        }
+    }
+}
+
+fn Yard.swerve(mut me: Yard, from_: i32, to: i32) {
+    for turn in from_..to {
+        me.rides.all[0].wish = Wish { gas: 1.0, steer: geo.sin(turn.to_f32() * 0.7), hand: if turn % 9 == 4 { 1.0 } else { 0.0 } }
+        me.go(0.25, if turn % 5 == 0 { "grass" } else { "road" })
+    }
+}
+
+test "the same input gives the same state, and a saved drive goes on in the same way" {
+    provide { std.sys.Host } {
+        let (one, other) = (yard("hatch"), yard("hatch"))
+        one.swerve(0, 20)
+        other.swerve(0, 20)
+        let (rides, space) = (papers.text_of(one.rides), papers.text_of(one.space))
+        assert papers.text_of(other.rides) == rides
+        assert papers.text_of(other.space) == space
+        let (first, second) = (papers.read_paper("rides", std.bytes.of_str(rides)), papers.read_paper("space", std.bytes.of_str(space)))
+        let same = Yard { rides: papers.Kept.read<Rides>(mut first, 0), space: papers.Kept.read<bump.Space>(mut second, 0) }
+        assert first.faults == []
+        same.rides.garage = garage()
+        one.swerve(20, 40)
+        same.swerve(20, 40)
+        assert papers.text_of(same.rides) == papers.text_of(one.rides)
+        assert papers.text_of(same.space) == papers.text_of(one.space)
+    }
+}

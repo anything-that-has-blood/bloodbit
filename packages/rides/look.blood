@@ -1,0 +1,300 @@
+/// The picture and the sound of the rides: bodies, wheels, dust, marks of tyres, and the line to drive on.
+namespace rides
+
+/// Without a wheel that slides so fast, in metres a second, there is no mark, no smoke and no squeal.
+const SLIDES: f32 = 1.6
+const STEP: f32 = 0.0166667
+
+/// One kind, built once for all rides of it.
+struct Stock { pieces: Vec<Made> = [], wheels: Vec<bloodbit.Geometry> = [], motor: Option<bloodbit.Sound> = Option.None }
+struct Made { name: str, stuff: Stuff, geometry: bloodbit.Geometry, hinge: geo.Vec3, axis: geo.Vec3 }
+
+/// The nodes of one ride. `spots` lie on the ground under its wheels, and the marks follow them.
+struct Seen {
+    body: bloodbit.Node
+    pieces: Vec<bloodbit.Node> = []
+    wheels: Vec<bloodbit.Node> = []
+    spots: Vec<bloodbit.Node> = []
+    trails: Vec<(bloodbit.Node, bool)> = []
+    motor: Option<bloodbit.Voice> = Option.None
+    tyres: Option<bloodbit.Voice> = Option.None
+    brakes: bool = false
+    blades: f32 = 0.0
+    dust: f32 = 0.0
+}
+
+struct Skins { paint: bloodbit.Material, trim: bloodbit.Material, glass: bloodbit.Material, lamp: bloodbit.Material, lit: bloodbit.Material, tail: bloodbit.Material, brake: bloodbit.Material, plate: bloodbit.Stamp, arrow: bloodbit.Stamp, squeal: bloodbit.Sound, smoke: bloodbit.Node }
+
+/// `sight: rides.Sight` in the game, and in each turn `me.sight.show(mut app, me.rides, me.space, me.beat.between())`.
+pub struct Sight {
+    pub dust: bool = true
+    pub marks: bool = true
+    pub sounds: bool = true
+    pub lamps: bool = false
+    /// Farther from the camera a ride throws no dust and leaves no marks.
+    pub near: f32 = 120.0
+    stock: Vec<Option<Stock>> = []
+    seen: Vec<Option<Seen>> = []
+    skins: Option<Skins> = Option.None
+    clouds: Vec<Option<bloodbit.Node>> = []
+    sheet: bloodbit.Sheet = bloodbit.Sheet {}
+    time: f32 = 0.0
+}
+
+/// The node of a ride, for a camera, a lamp or a sound of the game. None before the first `show`.
+pub fn Sight.node(me: Sight, ride: u64) -> Option<bloodbit.Node> { if ride < me.seen.len() && me.seen[ride] is .Some(one) { .Some(one.body) } else { .None } }
+
+/// The node of a piece of it: `body`, `bonnet`, `door left`, `turret`, `blades`.
+pub fn Sight.piece(me: Sight, rides: Rides, ride: u64, name: str) -> Option<bloodbit.Node> {
+    let one = me.seen[ride]?
+    let stock = me.stock[rides.all[ride].kind.to_u64()]?
+    for i in 0..stock.pieces.len() { if stock.pieces[i].name == name { return .Some(one.pieces[i]) } }
+    .None
+}
+
+fn skins_of(mut app: bloodbit.App) -> Skins {
+    let arrow = stage.Mesh {}
+    for side in [-1.0f32, 1.0] { let (tip, out, back, in_) = (geo.vec3(0.0, 0.0, -0.45), geo.vec3(side * 0.55, 0.0, 0.15), geo.vec3(side * 0.55, 0.0, 0.5), geo.vec3(0.0, 0.0, -0.1)); if side > 0.0 { arrow.quad(tip, out, back, in_) } else { arrow.quad(tip, in_, back, out) } }
+    Skins {
+        paint: app.scene.material(roughness: 0.45, metalness: 0.1, coat: 1.0)
+        trim: app.scene.material(roughness: 0.7)
+        glass: app.scene.material(colour: 0x10161c, alpha: 0.72, roughness: 0.06, clear: true)
+        lamp: app.scene.material(colour: 0xe4e8ea, roughness: 0.12, coat: 1.0)
+        lit: app.scene.material(colour: 0xfff3d6, emission: 0xfff0cc, emission_energy: 3.0)
+        tail: app.scene.material(colour: 0x8a1712, roughness: 0.2, coat: 1.0)
+        brake: app.scene.material(colour: 0xff3a28, emission: 0xff2a18, emission_energy: 2.5)
+        plate: app.scene.stamp(stage.box(geo.vec3(1.0, 0.05, 0.13)), colour: 0x3c4037, roughness: 0.8)
+        arrow: app.scene.stamp(move arrow, unlit: true, both_sides: true, alpha: 0.75)
+        squeal: app.sounds.make(squeal())
+        smoke: app.scene.particles(rate: 0.0, life: 1.3, speed: 0.9, differ: 0.5, angle: 1.2, pull: geo.vec3(0.0, 0.5, 0.0), drag: 1.2, size: 0.45, size_end: 2.2, colour: 0xe4e6e8, colour_end: 0xf2f3f4, alpha: 0.34, near: 1.5)
+    }
+}
+
+fn Skins.of(me: Skins, stuff: Stuff, lit: bool) -> bloodbit.Material { match stuff { .Paint => me.paint, .Trim => me.trim, .Glass => me.glass, .Lamp => if lit { me.lit } else { me.lamp }, .Tail => me.tail } }
+
+fn stock_of(mut app: bloodbit.App, kind: Kind, sounds: bool) -> Stock {
+    let stock = Stock {}
+    if kind.look.model == "" {
+        for piece in kind.body() {
+            let mesh = stage.Mesh {}
+            mesh.join(piece.mesh, geo.Transform { origin: piece.hinge.neg() })
+            stock.pieces.push(Made { name: piece.name.clone(), stuff: piece.stuff, geometry: app.scene.geometry(move mesh), hinge: piece.hinge, axis: piece.axis })
+        }
+    }
+    for axle in kind.axle { stock.wheels.push(app.scene.geometry(wheel_mesh(axle, kind.look.style))) }
+    if sounds { stock.motor = .Some(app.sounds.make(motor_loop(kind))) }
+    stock
+}
+
+/// Shows all rides. `part` is how far the picture is between the last two steps.
+pub fn Sight.show(mut me: Sight, mut app: bloodbit.App, rides: Rides, space: bump.Space, part: f32 = 1.0) {
+    if me.skins is .None { me.skins = .Some(skins_of(mut app)) }
+    let skins = me.skins ?? return
+    let steps = rides.time - me.time
+    me.time = rides.time
+    let eye = app.scene.world_position(app.scene.eye)
+    while me.stock.len() < rides.garage.ride.all.len() { me.stock.push(.None) }
+    while me.seen.len() < rides.all.len() { me.seen.push(.None) }
+    for i in 0..rides.all.len() {
+        let ride = rides.all[i]
+        if ride.gone { if me.seen[i] is .Some(old) { old.leave(mut app); me.seen[i] = .None }; continue }
+        let at = ride.kind.to_u64()
+        if at >= rides.garage.ride.all.len() { continue }
+        let kind = rides.garage.ride.all[at]
+        if me.stock[at] is .None { me.stock[at] = .Some(stock_of(mut app, kind, me.sounds)) }
+        let stock = std.mem.replace(mut me.stock[at], .None) ?? continue
+        let seen = std.mem.replace(mut me.seen[i], .None) ?? me.build(mut app, kind, stock, skins)
+        let (place, turn) = rides.between(space, i, part)
+        app.scene.move_to(seen.body, place)
+        app.scene.set_turn(seen.body, turn)
+        let away = place.distance_to(eye)
+        seen.roll(mut app.scene, ride, kind, part)
+        seen.turn_blades(mut app.scene, ride, stock, app.seconds)
+        if kind.form == .Tank { belts(mut me.sheet, skins.plate, ride, kind, place, turn) }
+        let brakes = ride.wish.brake > 0.05 && ride.gear >= 0 || ride.gear < 0 && ride.wish.gas > 0.05
+        if brakes != seen.brakes { seen.brakes = brakes; for k in 0..stock.pieces.len() { if stock.pieces[k].stuff == .Tail { app.scene.set_material(seen.pieces[k], if brakes { skins.brake } else { skins.tail }) } } }
+        if steps > 0.0 { me.trace(mut app, mut seen, rides, i, away, skins) }
+        if me.sounds { seen.sing(mut app, ride, kind, stock, skins, away) }
+        me.stock[at] = .Some(move stock)
+        me.seen[i] = .Some(move seen)
+    }
+    app.lay(mut me.sheet)
+}
+
+fn Sight.build(me: Sight, mut app: bloodbit.App, kind: Kind, stock: Stock, skins: Skins) -> Seen {
+    let body = app.scene.group()
+    let seen = Seen { body }
+    if kind.look.model != "" { let _ = app.model(kind.look.model, parent: body) }
+    for piece in stock.pieces { seen.pieces.push(app.scene.mesh(piece.geometry, at: piece.hinge.place(), parent: body, material: skins.of(piece.stuff, me.lamps), colour: if piece.stuff == .Paint { kind.look.colour } else { bloodbit.WHITE }, shadow: piece.stuff != .Glass)) }
+    for i in 0..kind.axle.len() {
+        for _ in 0..if kind.axle[i].wide > 0.0 { 2u32 } else { 1 } {
+            seen.wheels.push(app.scene.mesh(stock.wheels[i], parent: body, material: skins.trim))
+            seen.spots.push(app.scene.group())
+        }
+    }
+    seen
+}
+
+fn Seen.leave(me: Seen, mut app: bloodbit.App) {
+    app.scene.remove(me.body)
+    for spot in me.spots { app.scene.remove(spot) }
+    for voice in [me.motor, me.tyres] { if voice is .Some(one) { app.sounds.stop(one) } }
+}
+
+/// The wheels go up and down on their springs, steer and roll.
+fn Seen.roll(me: Seen, mut scene: bloodbit.Scene, ride: Ride, kind: Kind, part: f32) {
+    let rests = kind.rests()
+    for i in 0..ride.wheels.len() {
+        let wheel = ride.wheels[i]
+        let (axle, rest) = (kind.axle[wheel.axle.to_u64()], rests[wheel.axle.to_u64()])
+        let turned = wheel.turned - wheel.spin * STEP * (1.0 - part)
+        let left = wheel.side < 0.0
+        let turn = geo.Quat.turned(geo.Vec3.UP, -wheel.steer).mul(geo.Quat.turned(geo.Vec3.RIGHT, -turned))
+        scene.move_to(me.wheels[i], geo.vec3(wheel.side * axle.wide * 0.5, axle.radius + geo.clamp(wheel.press - rest.sinks, -rest.sinks, kind.travel), -axle.at).place())
+        scene.set_turn(me.wheels[i], if left { turn.mul(geo.Quat.turned(geo.Vec3.UP, geo.PI)) } else { turn })
+    }
+}
+
+fn Seen.turn_blades(mut me: Seen, mut scene: bloodbit.Scene, ride: Ride, stock: Stock, seconds: f32) {
+    let fast = if ride.wheels.len() == 3 { 6.0 + 26.0 * ride.wish.gas + std.f32.min(std.f32.abs(ride.speed), 20.0) * 0.5 } else { ride.turns * 34.0 }
+    me.blades = geo.wrap(me.blades + fast * seconds, geo.TAU)
+    for i in 0..stock.pieces.len() { let piece = stock.pieces[i]; if piece.name == "blades" || piece.name == "blades rear" { scene.set_turn(me.pieces[i], geo.Quat.turned(piece.axis, me.blades)) } }
+}
+
+/// The plates of a track go round its wheels: along the ground, round the last wheel, and back above.
+fn belts(mut sheet: bloodbit.Sheet, plate: bloodbit.Stamp, ride: Ride, kind: Kind, place: geo.Place, turn: geo.Quat) {
+    let first = kind.axle[0]
+    let last = kind.axle[kind.axle.len() - 1]
+    let long = first.at - last.at
+    let radius = first.radius + 0.03
+    let round = geo.PI * radius
+    let whole = 2.0 * (long + round)
+    let count = std.f32.round(whole / 0.16).to_u32()
+    for side in [-1.0f32, 1.0] {
+        let turned: f32 = 0.0
+        for wheel in ride.wheels { if wheel.side == side { turned = wheel.turned } }
+        for i in 0..count {
+            let along = geo.wrap(i.to_f32() * whole / count.to_f32() + geo.wrap(turned * first.radius, whole / count.to_f32()), whole)
+            let (z, y, lean): (f32, f32, f32) = if along < long { (-first.at + along, 0.0f32, 0.0f32) } else if along < long + round { let angle = (along - long) / radius; (-last.at + geo.sin(angle) * radius, radius - geo.cos(angle) * radius, -angle) } else if along < 2.0 * long + round { (-last.at - (along - long - round), 2.0 * radius, 0.0) } else { let angle = (along - 2.0 * long - round) / radius; (-first.at - geo.sin(angle) * radius, radius + geo.cos(angle) * radius, -angle) }
+            sheet.put(plate, at: place.add(turn.apply(geo.vec3(side * first.wide * 0.5, y + 0.0, z))), turn: turn.mul(geo.Quat.turned(geo.Vec3.RIGHT, lean)), size: geo.vec3(first.broad * 1.12, 1.0, 1.0))
+        }
+    }
+}
+
+/// Marks, dust and smoke of all wheels of one ride.
+fn Sight.trace(mut me: Sight, mut app: bloodbit.App, mut seen: Seen, rides: Rides, number: u64, away: f32, skins: Skins) {
+    let ride = rides.all[number]
+    let kind = rides.garage.ride.all[ride.kind.to_u64()]
+    let near = away < me.near
+    let flies: f32 = 0.0
+    for i in 0..ride.wheels.len() {
+        let wheel = ride.wheels[i]
+        let axle = kind.axle[wheel.axle.to_u64()]
+        let ground = if wheel.ground.to_u64() < rides.garage.ground.all.len() { rides.garage.ground.all[wheel.ground.to_u64()] } else { Ground {} }
+        let slides = std.f32.max(wheel.along, wheel.across)
+        let soft = ground.dust > 0.0
+        let marks = me.marks && near && wheel.on && ground.marks && (slides > SLIDES && wheel.asks > 0.9 || soft && std.f32.abs(ride.speed) > 1.0) && kind.form != .Copter
+        if marks || i < seen.trails.len() {
+            let ahead = ride.faced.apply(geo.vec3(geo.sin(wheel.steer), 0.0, -geo.cos(wheel.steer)))
+            app.scene.move_to(seen.spots[i], wheel.at.add(wheel.normal.scale(0.025)))
+            app.scene.set_turn(seen.spots[i], geo.Quat.looking(along_ground(ahead, wheel.normal), wheel.normal))
+            while seen.trails.len() <= i { let spot = seen.spots[seen.trails.len()]; seen.trails.push((app.scene.trail(spot, mark(axle.broad, false, soft)), false)) }
+            if seen.trails[i].1 != marks { seen.trails[i].1 = marks; app.scene.set_trail(seen.trails[i].0, mark(axle.broad, marks, soft)) }
+        }
+        if me.dust && near && wheel.on {
+            let much = if soft { ground.dust * geo.clamp((std.f32.abs(ride.speed) + slides * 2.0 - 3.0) / 14.0, 0.0, 1.6) } else { geo.clamp((slides - SLIDES * 1.5) / 7.0, 0.0, 1.0) }
+            flies += much * 0.45
+            if much > 0.02 && geo.chance_at((rides.time * 60.0).to_i32(), i.to_i32(), number.to_i32(), 11) < much * 0.5 {
+                let cloud = if soft { me.cloud(mut app, wheel.ground.to_u64(), ground) } else { skins.smoke }
+                app.scene.move_to(cloud, wheel.at.add(geo.vec3(0.0, 0.12, 0.0)))
+                app.scene.burst(cloud, 1)
+            }
+        }
+    }
+    seen.dust = flies
+}
+
+fn mark(broad: f32, draws: bool, soft: bool) -> bloodbit.Trail { bloodbit.Trail { at: geo.vec3(-broad * 0.45, 0.0, 0.0), tip: geo.vec3(broad * 0.45, 0.0, 0.0), life: 14.0, colour: if soft { 0x4a3a28 } else { 0x121214 }, colour_end: if soft { 0x4a3a28 } else { 0x121214 }, alpha: if soft { 0.3 } else { 0.55 }, alpha_end: 0.0, narrows: 1.0, draws } }
+
+/// The dust of one kind of ground, for all wheels.
+fn Sight.cloud(mut me: Sight, mut app: bloodbit.App, number: u64, ground: Ground) -> bloodbit.Node {
+    while me.clouds.len() <= number { me.clouds.push(.None) }
+    if me.clouds[number] is .Some(node) { return node }
+    let node = app.scene.particles(rate: 0.0, life: 1.5, speed: 1.3, differ: 0.5, angle: 1.0, pull: geo.vec3(0.0, -0.4, 0.0), drag: 1.4, size: 0.4, size_end: 2.4, colour: ground.colour, colour_end: ground.colour, alpha: 0.4, near: 1.5)
+    me.clouds[number] = .Some(node)
+    node
+}
+
+/// The motor sings as fast as it turns, and tyres that slide squeal.
+fn Seen.sing(mut me: Seen, mut app: bloodbit.App, ride: Ride, kind: Kind, stock: Stock, skins: Skins, away: f32) {
+    let sound = stock.motor ?? return
+    let far = away > 140.0
+    let (pitch, volume) = kind.voice(ride)
+    let how = bloodbit.Playback { volume: if far { 0.0 } else { volume }, pitch, repeat: true, from: me.body, near: 5.0, reach: 130.0, fast: true }
+    if me.motor is .Some(voice) { app.sounds.change(voice, how) } else if !far && volume > 0.0 { me.motor = .Some(app.sounds.play(sound, how)) }
+    let slides: f32 = 0.0
+    for wheel in ride.wheels { if wheel.on && wheel.asks > 0.9 { slides = std.f32.max(slides, std.f32.max(wheel.along, wheel.across)) } }
+    let loud = if me.dust > 0.0 && ride.wheels.len() > 0 { geo.clamp((slides - SLIDES) * 0.08, 0.0, 0.4) } else { 0.0 }
+    let squeals = bloodbit.Playback { volume: if far { 0.0 } else { loud }, pitch: 0.85 + geo.clamp(slides * 0.02, 0.0, 0.35), repeat: true, from: me.body, near: 5.0, reach: 90.0 }
+    if me.tyres is .Some(voice) { app.sounds.change(voice, squeals) } else if loud > 0.0 { me.tyres = .Some(app.sounds.play(skins.squeal, squeals)) }
+}
+
+/// How high and how loud the motor of a ride is now.
+fn Kind.voice(me: Kind, ride: Ride) -> (f32, f32) {
+    if me.motor is .Some(motor) { return (geo.clamp(ride.turns / 3000.0, 0.15, 5.0), 0.16 + 0.3 * std.f32.max(ride.wish.gas, if ride.gear < 0 { ride.wish.brake } else { 0.0 })) }
+    match me.form {
+        .Plane => (0.5 + 0.6 * ride.wish.gas, 0.2 + 0.35 * ride.wish.gas)
+        .Copter => (0.35 + ride.turns * 0.35, ride.turns * 0.45)
+        .Boat => (0.4 + 0.9 * ride.turns, 0.12 + 0.3 * ride.turns)
+        _ => (1.0, 0.0)
+    }
+}
+
+/// One second of a motor that turns 3000 times in a minute. Each stroke is a little different, as in a real one.
+fn motor_loop(kind: Kind) -> Vec<f32> {
+    let strokes: f32 = match kind.look.style { .Lorry => 150.0, .Tank => 200.0, .Bike => 100.0, .Kart => 50.0, .Racer => 150.0, .Copter => 40.0, .Plane => 80.0, _ => 100.0 }
+    let rough: f32 = match kind.look.style { .Lorry => 0.5, .Tank => 0.6, .Copter => 0.7, .Racer => 0.12, .Bike => 0.2, _ => 0.3 }
+    let out: Vec<f32> = Vec.with_capacity(44100)
+    let hiss: f32 = 0.0
+    for i in 0..44100u32 {
+        let time = i.to_f32() / 44100.0
+        let stroke = time * strokes
+        let number = std.f32.floor(stroke)
+        let part = stroke - number
+        let each = 1.0 - rough * 0.5 * geo.chance_at((number % 4.0).to_i32(), 0, 0, 3)
+        let wave: f32 = 0.0
+        for tone in 1..9 { let n = tone.to_f32(); wave += std.f32.sin((part * n + n * n * 0.07) * geo.TAU) / (n * (0.7 + rough)) }
+        hiss = geo.mix(hiss, geo.chance_at(i.to_i32(), 5, 0, 9) * 2.0 - 1.0, 0.25)
+        out.push(geo.clamp((wave * 0.3 + hiss * rough * 0.5 * (1.0 - part)) * each, -1.0, 1.0))
+    }
+    out
+}
+
+/// Tyres that slide: some tones close together that never fit.
+fn squeal() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(44100)
+    let hiss: f32 = 0.0
+    for i in 0..44100u32 {
+        let time = i.to_f32() / 44100.0 * geo.TAU
+        hiss = geo.mix(hiss, geo.chance_at(i.to_i32(), 1, 0, 4) * 2.0 - 1.0, 0.4)
+        let shakes = 1.0 + 0.25 * std.f32.sin(time * 23.0) + 0.15 * std.f32.sin(time * 37.0)
+        out.push((std.f32.sin(time * 910.0) * 0.3 + std.f32.sin(time * 1123.0) * 0.22 + std.f32.sin(time * 1391.0) * 0.14 + hiss * 0.35) * shakes * 0.6)
+    }
+    out
+}
+
+/// The line to drive on, for `far` metres before a ride: green is gas, yellow is wait, red is brake. Call it before `show`. `lift` is how far above the way the arrows lie.
+pub fn Sight.line(mut me: Sight, rides: Rides, course: Course, ride: u64, along: f32, far: f32 = 90.0, lift: f32 = 0.06) {
+    let skins = me.skins ?? return
+    let step: f32 = 4.0
+    let first = (std.f32.floor(along / step) + 2.0) * step
+    let ahead = first
+    while ahead < along + far {
+        let bend = course.bend(ahead)
+        let spot = course.way.at(if course.way.bend.closed { geo.wrap(ahead, course.way.length()) } else { ahead })
+        let advice = rides.advice(ride, course, along, ahead - along)
+        let colour = if advice > 0.0 { geo.hex(0xf5d23c).lerp(geo.hex(0x35d06a), advice) } else { geo.hex(0xf5d23c).lerp(geo.hex(0xf03a2a), -advice) }
+        me.sheet.put(skins.arrow, at: course.middle.add(spot.beside(bend.side, lift)), turn: spot.turn(), colour: colour.number())
+        ahead += step
+    }
+}

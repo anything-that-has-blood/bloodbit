@@ -1,0 +1,153 @@
+/// A race on a round track in the hills, against a driver of the computer. The arrows or W, A, S, D drive, Space is the hand brake, and so do a gamepad, a steering wheel or the fingers on a phone. Escape has a switch for each help.
+/// Shows: Cars with springs, tyres and gears. The package `rides` drives them from the numbers of a text file, the ground says how the tyres hold, and a driver of the computer finds its own fast line.
+namespace rally
+
+const RIDES: str = "examples/rally/rides.toml"
+const WAIT: f32 = 3.0
+
+struct Rally {
+    space: bump.Space
+    rides: rides.Rides
+    sight: rides.Sight = rides.Sight {}
+    course: rides.Course
+    drivers: Vec<rides.Driver> = []
+    hills: land.Land
+    trees: bloodbit.Pile
+    view: bloodbit.Follow = bloodbit.Follow { distance: 6.6, lift: 0.24, behind: 4.0, soft: 0.05, above: geo.Vec3 { x: 0.0, y: 1.3, z: 0.0 } }
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    me: u64 = 0
+    /// The seat of the player tells where it is on the way, as a driver of the computer that does not drive.
+    place: rides.Place = rides.Place {}
+    rounds: i32 = -1
+    waits: f32 = WAIT
+    lap: f32 = 0.0
+    best: f32 = 0.0
+    grounds: (u32, u32, u32)
+    speed: bloodbit.Control
+    words: bloodbit.Control
+}
+
+/// Puts a ride on the way, before the line.
+fn Rally.stand(mut me: Rally, ride: u64, along: f32, side: f32) {
+    let spot = me.course.way.at(geo.wrap(along, me.course.way.length()))
+    me.rides.right(mut me.space, ride, me.hills.field.on(spot.beside(side).place()).add(geo.vec3(0.0, 0.1, 0.0)), spot.ahead)
+}
+
+fn ground_at(course: rides.Course, grounds: (u32, u32, u32), at: geo.Place) -> u32 {
+    let side = std.f32.abs(course.place(at).side)
+    if side < course.half { grounds.0 } else if side < course.half + 2.0 { grounds.1 } else { grounds.2 }
+}
+
+fn advance(mut cars: rides.Rides, mut space: bump.Space, course: rides.Course, grounds: (u32, u32, u32), seconds: f32) {
+    cars.step(mut space, seconds, { at => ground_at(course, grounds, at) })
+    space.step(seconds)
+}
+
+/// One step of the rules.
+fn Rally.step(mut me: Rally, seconds: f32) {
+    if me.waits > 0.0 { me.waits -= seconds } else { me.rides.drive(me.space, me.course, mut me.drivers, seconds) }
+    advance(mut me.rides, mut me.space, me.course, me.grounds, seconds)
+    let before = me.place.along
+    me.place = me.course.place(me.rides.at(me.space, me.me), .Some(before))
+    let long = me.course.way.length()
+    if me.rounds >= 0 { me.lap += seconds }
+    if before > long * 0.75 && me.place.along < long * 0.25 {
+        me.rounds += 1
+        if me.rounds > 0 { me.best = if me.best == 0.0 { me.lap } else { std.f32.min(me.best, me.lap) }; me.lap = 0.0 }
+    } else if before < long * 0.25 && me.place.along > long * 0.75 { me.rounds -= 1 }
+}
+
+/// Metres before the driver of the computer.
+fn Rally.lead(me: Rally) -> f32 {
+    let long = me.course.way.length()
+    let other = me.drivers[0]
+    (me.rounds - other.rounds + 1).to_f32() * long + me.place.along - other.place.along
+}
+
+/// What the tyres do to the hands: a pull to the middle in a bend, lighter when they slide, and a shake on rough ground.
+fn Rally.feel(me: Rally, time: f32) -> bloodbit.Grip {
+    let ride = me.rides.all[me.me]
+    let quick = std.f32.min(std.f32.abs(ride.speed) / 8.0, 1.0)
+    let asks = std.f32.min(ride.wheels[0].asks, 1.6)
+    let rough = if ride.wheels[0].ground == me.grounds.0 { 0.0 } else { std.f32.sin(time * 70.0) * 0.12 }
+    bloodbit.Grip { push: -ride.aside * 0.6 * std.f32.max(1.3 - asks * 0.5, 0.3) * quick + rough * quick, spring: 0.1 + 0.2 * quick, damper: 0.12 }
+}
+
+impl bloodbit.Game for Rally {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Rally" } }
+
+    fn start(mut app: bloodbit.App) -> Rally {
+        for (name, words) in [("steer", "Steer"), ("gas", "Gas"), ("brake", "Brake"), ("handbrake", "Hand brake")] { app.lever(name, words) }
+        app.action("back", "Back on the road", keys: [.R], pad: [.North])
+        app.option("soft", "Help: softer steering when it is fast")
+        app.option("grip", "Help: no wheel spins or slides")
+        app.option("lands", "Help: lands on its wheels")
+        app.option("line", "Help: the line to drive on")
+        app.pause_menu()
+        app.scene.camera(angle: 58.0, near: 0.2, far: 1500.0)
+        app.scene.sun(at: .{ x: -5.0, y: 6.0, z: 3.5 }, colour: 0xffedd2, energy: 2.7, reach: 220.0)
+        app.scene.sky = .Some(.{ top: 0x4378bd, horizon: 0xd2dfe8, energy: 0.75 })
+        app.scene.fog = .Some(.{ colour: 0xc2d2de, density: 0.0011, glow: 0.35 })
+        let way = road()
+        let made = country(way)
+        let beside = made.beside.clone()
+        let space = bump.Space {}
+        let hills = lay_land(mut app.scene, mut space, move made)
+        lay_road(mut app.scene, hills.field, way)
+        build_gate(mut app.scene, mut space, hills.field, way)
+        let trees = plant(mut app.scene, mut space, hills.field, beside)
+        let cars = rides.Rides.of(app.content(RIDES))
+        let grounds = (cars.ground("road"), cars.ground("dirt"), cars.ground("grass"))
+        let panel = app.menu.panel(.BottomRight)
+        let speed = app.menu.label(panel, "")
+        app.menu.letters(speed, 30)
+        let me = Rally { space: move space, rides: move cars, course: rides.course(move way, HALF), hills: move hills, trees: move trees, grounds, speed, words: app.menu.label(app.menu.panel(.TopLeft), "") }
+        me.me = me.rides.add(mut me.space, "hatch", geo.Place.ZERO)
+        let other = me.rides.add(mut me.space, "coupe", geo.Place.ZERO)
+        let long = me.course.way.length()
+        me.stand(me.me, -8.0, 2.0)
+        me.stand(other, -4.0, -2.0)
+        me.place = rides.Place { along: long - 8.0, side: 2.0 }
+        me.drivers.push(rides.Driver { ride: other, skill: 0.84 })
+        me.sight.show(mut app, me.rides, me.space)
+        let map = app.map(app.menu.panel(.TopRight), me.sight.node(me.me) ?? app.scene.eye, 170.0, .{ metres: 420.0, turns: true })
+        app.map_ground(map, [bloodbit.Stroke.line(one.at.x, one.at.z, one.at.x + one.ahead.x * 8.5, one.at.z + one.ahead.z * 8.5, HALF * 2.0, 0x8a94a0) for one in me.course.way.spread(8.0)])
+        if me.sight.node(other) is .Some(node) { app.map_mark(map, node, 0xf2b632, 5.0, true) }
+        me
+    }
+
+    fn parts(mut me: Rally, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.hills, mut app); call.part(mut me.rides, mut app) }
+
+    fn turn(mut me: Rally, mut app: bloodbit.App) {
+        if app.renew(RIDES, mut me.rides.garage) { me.sight = rides.Sight {} }
+        me.rides.all[me.me].helps = rides.Helps { soft: app.chosen("soft"), grip: app.chosen("grip"), lands: app.chosen("lands") }
+        me.rides.all[me.me].wish = if me.waits > 0.0 { rides.Wish {} } else { rides.wish_of(app) }
+        if app.input.did("back") { let (along, side) = (me.place.along, geo.clamp(me.place.side, -3.0, 3.0)); me.stand(me.me, along, side) }
+        for _ in 0..me.beat.steps(app.seconds) { me.step(me.beat.each) }
+        let force = me.feel(app.time)
+        app.grip("steer", push: force.push, spring: force.spring, damper: force.damper)
+        let part = me.beat.between()
+        if app.chosen("line") { me.sight.line(me.rides, me.course, me.me, me.place.along, 90.0, 0.16) }
+        me.sight.show(mut app, me.rides, me.space, part)
+        let (at, turn) = me.rides.between(me.space, me.me, part)
+        let ahead = turn.apply(geo.Vec3.FORWARD)
+        me.view.heading = .Some(std.f32.atan2(-ahead.x, -ahead.z))
+        me.view.distance = 6.4 + std.f32.abs(me.rides.all[me.me].speed) * 0.03
+        me.view.update(mut app, at)
+        me.view.avoid(mut app, me.space, layers: 2)
+        app.pile(mut me.trees)
+        me.tell(mut app)
+    }
+}
+
+fn Rally.tell(mut me: Rally, mut app: bloodbit.App) {
+    let ride = me.rides.all[me.me]
+    let gear = if ride.gear < 0 { "R" } else { "${ride.gear}" }
+    app.menu.say(me.speed, "${std.f32.round(std.f32.abs(ride.speed) * 3.6).to_i32()} km/h   $gear")
+    let lead = me.lead()
+    let state = if me.waits > 0.0 { "${std.f32.ceil(me.waits).to_i32()}" } else if lead >= 0.0 { "First, ${lead.to_i32()} m before the other" } else { "Second, ${(-lead).to_i32()} m behind" }
+    let best = if me.best > 0.0 { "   best ${std.text.fmt_f32_fixed(me.best, 1)} s" } else { "" }
+    app.menu.say(me.words, "$state\nRound ${std.num.max(me.rounds, 0) + 1}   ${std.text.fmt_f32_fixed(me.lap, 1)} s$best")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Rally>() } }

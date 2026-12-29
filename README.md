@@ -30,7 +30,7 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 | **Picture** | Vulkan and WebGPU, PBR materials, [your own shaders](https://anything-that-has-blood.github.io/bloodbit/shore/), [bloom and fog](https://anything-that-has-blood.github.io/bloodbit/mist/), [depth of field](https://anything-that-has-blood.github.io/bloodbit/studio/), [upscaling](docs/drawing.md#fewer-pixels) |
 | **Large scenes** | [GPU-driven drawing](docs/drawing.md), levels of detail, [meshes with millions of triangles](https://anything-that-has-blood.github.io/bloodbit/rocks/), [terrain](docs/land.md) |
 | **ECS and threads** | [entities in tight arrays](docs/ecs.md), [a job system](docs/jobs.md) |
-| **Physics** | [rigid bodies, joints, characters](docs/bump.md), [2D physics](docs/pixel.md), [voxels that break](docs/voxel.md), [destruction and fire](docs/wreck.md) |
+| **Physics** | [rigid bodies, joints, characters](docs/bump.md), [2D physics](docs/pixel.md), [voxels that break](docs/voxel.md), [destruction and fire](docs/wreck.md), [cars, aeroplanes and boats](docs/rides.md) |
 | **Multiplayer** | [rollback](docs/peers.md) for 2 to 8 players |
 | **Animation** | skeletons, blending, inverse kinematics, [retargeting](docs/assets.md#clips-for-another-skeleton), tweens |
 | **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day](docs/folk.md), [quests and dialogue](docs/story.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |

@@ -1,0 +1,90 @@
+/// What carries a ride without wheels: wings, blades and water.
+namespace rides
+
+/// An aeroplane that is easy to fly: the nose goes where the stick says, the wings pull the way after it, and below `stall` they hold no more.
+/// With `Helps.lands` the stick says how far it leans and how steep it rises, never so steep that it falls. Without it the stick says how fast it turns.
+fn Go.fly(me: Go, ride: Ride, kind: Kind, wings: Wings, mut space: bump.Space, count: u64) {
+    let speed = space.speed(ride.body)
+    let (up, right, ahead) = (me.up(), me.right(), me.ahead())
+    let fast = speed.dot(ahead)
+    let weight = kind.weight
+    let thrust = weight * wings.push * geo.clamp(ride.wish.gas, 0.0, 1.0) * std.f32.max(1.0 - 0.3 * fast / wings.top, 0.0)
+    let forward = std.f32.max(fast, 0.0)
+    let press = forward * forward / (wings.stall * wings.stall)
+    let slope = -speed.dot(up) / std.f32.max(forward, 3.0)
+    let lifts = if slope < 0.27 { std.f32.max((slope + 0.05) / 0.32, -0.6) } else { std.f32.max(1.0 - (slope - 0.27) * 3.0, 0.4) }
+    let lift = geo.clamp(weight * GRAVITY * press * lifts, -weight * GRAVITY * 3.0, weight * GRAVITY * 5.0)
+    let drag = weight * wings.push * 0.7 * (forward / wings.top) * (forward / wings.top) + std.f32.abs(lift) * std.f32.abs(slope) * 0.25
+    let sideways = -speed.dot(right) * weight * std.f32.min(forward / wings.stall, 2.0) * 1.2
+    let brake = if count > 0 { 0.0f32 } else { ride.wish.brake * weight * 3.0 * std.f32.min(press, 1.0) }
+    space.push(ride.body, ahead.scale(thrust - drag - brake).add(up.scale(lift)).add(right.scale(sideways)).scale(me.seconds), me.middle)
+    let holds = std.f32.min(press, 1.0)
+    let spin = space.spin(ride.body)
+    let (roll, pitch, yaw) = (ride.wish.roll, ride.wish.pitch, ride.wish.yaw)
+    let bank = right.y
+    let easy = ride.helps.lands && count == 0
+    let wanted_roll = if easy { geo.clamp((roll * 0.85 + bank) * 2.5, -wings.roll, wings.roll) } else { roll * wings.roll }
+    let trim = geo.clamp(0.32 / std.f32.max(press, 0.1) - 0.05, -0.03, 0.2)
+    let climbs = if pitch == 0.0 { geo.clamp(-speed.y * 0.03, -0.2, 0.2) * geo.clamp((press - 1.3) * 3.0, 0.0, 1.0) } else { pitch * 0.6 * geo.clamp((press - 1.1) * 2.0, 0.0, 1.0) }
+    let wanted_pitch = if easy { geo.clamp((trim + climbs + geo.clamp((press - 1.3) * 0.6, -0.35, 0.0) - ahead.y) * 2.0, -wings.pitch, wings.pitch) + std.f32.abs(bank) * 0.25 } else { pitch * wings.pitch } - geo.clamp(slope - trim, -0.3, 0.4) * 1.5
+    let wanted_yaw = yaw * wings.yaw + if count == 0 { GRAVITY * -bank / std.f32.max(forward, wings.stall) + speed.dot(right) / std.f32.max(forward, 5.0) * 1.5 } else { 0.0 }
+    let by = ahead.scale((wanted_roll - spin.dot(ahead)) * 5.0).add(right.scale((wanted_pitch - spin.dot(right)) * 5.0)).add(up.scale((-wanted_yaw - spin.dot(up)) * 4.0))
+    turn_faster(mut space, ride.body, by.scale(holds * me.seconds))
+}
+
+/// A helicopter: gas is up and the brake is down, and with neither it stays at its height. It leans and flies where the stick goes.
+fn Go.hover(me: Go, mut ride: Ride, kind: Kind, rotor: Rotor, mut space: bump.Space, count: u64) {
+    let flies = count == 0 || ride.wish.gas > 0.05
+    ride.turns = geo.move_toward(ride.turns, if flies { 1.0 } else { 0.25 }, me.seconds / rotor.start)
+    if ride.turns < 0.7 { return }
+    let holds = (ride.turns - 0.7) / 0.3
+    let (up, right, ahead) = (me.up(), me.right(), me.ahead())
+    let speed = space.speed(ride.body)
+    if flies {
+        let climb = (ride.wish.gas - ride.wish.brake) * rotor.climb
+        let force = GRAVITY + geo.clamp((climb - speed.y) * 1.6, -7.0, 8.0)
+        space.push(ride.body, up.scale(kind.weight * geo.clamp(force / std.f32.max(up.y, 0.4), 0.0, GRAVITY * 2.2) * holds * me.seconds), me.middle)
+        let drag = GRAVITY * tan(geo.radians(rotor.lean)) / rotor.top
+        space.push(ride.body, geo.vec3(speed.x, 0.0, speed.z).scale(-kind.weight * drag * holds * me.seconds), me.middle)
+    }
+    let spin = space.spin(ride.body)
+    let lean = tan(geo.radians(rotor.lean))
+    let level = geo.vec3(ahead.x, 0.0, ahead.z).normalized()
+    let beside = geo.vec3(-level.z, 0.0, level.x)
+    let wanted = geo.Vec3.UP.add(level.scale(-ride.wish.pitch * lean)).add(beside.scale(ride.wish.roll * lean)).normalized()
+    let wrong = up.cross(wanted)
+    let flat = spin.sub(up.scale(spin.dot(up)))
+    let turns = -(ride.wish.yaw + if ride.wish.yaw == 0.0 { ride.wish.steer } else { 0.0 }) * rotor.yaw
+    if count == 0 { turn_faster(mut space, ride.body, wrong.scale(14.0).sub(flat.scale(5.0)).add(up.scale((turns - spin.dot(up)) * 3.0)).scale(holds * me.seconds)) }
+}
+
+/// The hull swims on eight places of its bottom, so it stands up by itself and follows the waves that the game gives.
+fn Go.float(me: Go, mut ride: Ride, kind: Kind, hull: Hull, mut space: bump.Space) {
+    let level = me.water ?? return
+    let wet: f32 = 0.0
+    let share = kind.weight / 8.0
+    for x in [-0.5f32, 0.5] {
+        for z in [-0.45f32, -0.15, 0.15, 0.45] {
+            let at = me.world(geo.vec3(x * kind.size.x, kind.low, z * kind.size.z))
+            let deep = (level - at.y).to_f32()
+            if deep <= 0.0 { continue }
+            wet += 0.125
+            let push = GRAVITY * std.f32.min(deep / hull.deep, 3.0) - space.speed_at(ride.body, at).y * 2.6
+            space.push(ride.body, geo.vec3(0.0, std.f32.max(push, 0.0) * share * me.seconds, 0.0), at)
+        }
+    }
+    let goal = if wet > 0.0 { ride.wish.gas - ride.wish.brake * 0.5 } else { 0.0 }
+    ride.turns = geo.move_toward(ride.turns, std.f32.abs(goal), me.seconds)
+    if wet == 0.0 { return }
+    let speed = space.speed(ride.body)
+    let ahead = geo.vec3(me.ahead().x, 0.0, me.ahead().z).normalized()
+    let right = geo.vec3(-ahead.z, 0.0, ahead.x)
+    let fast = speed.dot(ahead)
+    let resist = hull.push * (0.12 * fast + 0.88 * fast * std.f32.abs(fast) / hull.top) / hull.top
+    let force = ahead.scale((goal * hull.push - resist) * kind.weight).add(right.scale(-speed.dot(right) * hull.keel * kind.weight))
+    space.push(ride.body, force.scale(wet * me.seconds), me.middle.add(geo.vec3(0.0, -kind.middle * 0.3, 0.0)))
+    let spin = space.spin(ride.body)
+    let turn = -ride.steer * geo.clamp(fast * 0.22 + goal * 0.35, -0.9, 0.9)
+    let lean = me.ahead().scale(ride.steer * geo.clamp(fast / hull.top, 0.0, 1.0) * 14.0)
+    turn_faster(mut space, ride.body, geo.Vec3.UP.scale((turn - spin.y) * 2.2).add(lean).sub(spin.sub(geo.Vec3.UP.scale(spin.y)).scale(0.8)).scale(wet * me.seconds))
+}
