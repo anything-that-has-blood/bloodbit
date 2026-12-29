@@ -5,6 +5,15 @@ const SWORD: u64 = fray.SWORD
 const SHIELD: u64 = fray.SHIELD_TAG
 const WORLD: u64 = fray.NOBODY
 
+/// How hard the body behind a blade pushes, in newton seconds for each point of life that the hit takes.
+const BEHIND: f32 = 3.0
+/// The life that a sharp hit takes grows with the energy of the blade: this much for each (metre a second) squared.
+const HARM: f32 = 0.16
+/// The padded coat and the helmet stop a slower blade, in metres a second.
+const PADS: f32 = 5.0
+/// The edge cuts when it goes at least so straight ahead: 1 is straight, 0 is the flat of the blade.
+const KEEN: f32 = 0.55
+
 pub struct Duel {
     pub space: bump.Space = bump.Space {}
     pub fighters: Vec<Fighter>
@@ -13,6 +22,9 @@ pub struct Duel {
     numb: [f32; 2] = [0.0, 0.0]
     /// So long two weapons that lean on each other make no new sound.
     calm: f32 = 0.0
+    /// How fast the grip and the tip of each blade went before the last step: a contact changes that.
+    grips: [geo.Vec3; 2] = [geo.Vec3.ZERO; 2]
+    tips: [geo.Vec3; 2] = [geo.Vec3.ZERO; 2]
 }
 
 pub fn Duel.new(gap: f32 = 3.6) -> Duel {
@@ -37,6 +49,7 @@ pub fn Duel.step(mut me: Duel, wishes: [Wish; 2]) {
         me.fighters[i].drive(mut me.space, wishes[i], me.space.at(foe.limbs[fray.CHEST]), me.space.at(foe.sword))
         for k in 0..2 { if me.fighters[i].feet[k].gone >= 1.0 && (if k == 0 { right } else { left }) < 1.0 { me.events.push(fray.Event { deed: .Step, side: i.to_u32(), limb: if k == 0 { fray.FOOT_R } else { fray.FOOT_L }, at: me.fighters[i].feet[k].at, way: me.space.turn(me.fighters[i].limbs[fray.HIPS]).apply(geo.Vec3.FORWARD), hard: 0.2 }) } }
     }
+    for i in 0..2 { let one = me.fighters[i]; me.grips[i] = me.space.speed_at(one.sword, me.space.at(one.sword)); me.tips[i] = me.space.speed_at(one.sword, one.tip(me.space)) }
     me.space.step(STEP)
     for i in 0..2 {
         me.fighters[i].at = me.space.at(me.fighters[i].limbs[fray.HIPS])
@@ -84,19 +97,39 @@ fn Duel.judge(mut me: Duel, knock: bump.Knock) {
         return
     }
     let turn = me.space.turn(me.fighters[from_].sword)
-    let edge = std.f32.abs(normal.dot(turn.apply(geo.Vec3.UP)))
-    let point = std.f32.abs(normal.dot(turn.apply(geo.Vec3.FORWARD)))
+    let way = me.blade_way(from_, knock.at)
+    let edge = std.f32.abs(way.dot(turn.apply(geo.Vec3.UP)))
+    let point = std.f32.abs(way.dot(turn.apply(geo.Vec3.FORWARD)))
     let sharp = std.f32.max(edge, point)
-    let much = std.f32.max(0.0, knock.speed - 2.5) * (if sharp > 0.7 { 2.2 * sharp } else { 0.55 }) * worth(part)
+    let much = std.f32.max(0.0, knock.speed * knock.speed - PADS * PADS) * HARM * (if sharp > KEEN { sharp } else { 0.25 }) * worth(part)
     if much < 1.0 { return }
     me.numb[to] = 0.16
+    me.shove(to, part, knock.at, me.space.speed_at(me.fighters[from_].sword, knock.at), much)
     me.fighters[to].hurt[part] += much
-    me.fighters[to].steady = std.f32.max(0.0, me.fighters[to].steady - much * 0.014 - knock.hard * 0.02)
-    if sharp > 0.7 { me.fighters[to].bleeds = std.f32.min(4.0, me.fighters[to].bleeds + much * 0.012) }
-    let cuts = edge > 0.7 && knock.speed > 8.0 && me.fighters[to].hurt[part] > tough(part)
+    me.fighters[to].steady = std.f32.max(0.0, me.fighters[to].steady - std.f32.min(much, 26.0) * 0.014 - knock.hard * 0.016)
+    if sharp > KEEN { me.fighters[to].bleeds = std.f32.min(4.0, me.fighters[to].bleeds + much * 0.012) }
+    let cuts = edge > KEEN && knock.speed > 8.0 && me.fighters[to].hurt[part] > tough(part)
     let at_joint = if cuts { me.sever(to, part, knock.at) } else { part }
-    me.events.push(fray.Event { deed: if cuts { .Sever } else if sharp > 0.7 { .Cut } else { .Blow }, side: to.to_u32(), limb: at_joint, at: knock.at, way: me.space.speed_at(me.fighters[from_].sword, knock.at).add(normal.scale(1.5)), hard })
+    me.events.push(fray.Event { deed: if cuts { .Sever } else if sharp > KEEN { .Cut } else { .Blow }, side: to.to_u32(), limb: at_joint, at: knock.at, way: me.space.speed_at(me.fighters[from_].sword, knock.at).add(normal.scale(1.5)), hard })
     me.harm(to, much)
+}
+
+/// Which way the blade goes at this place of it, one metre long.
+fn Duel.blade_way(me: Duel, side: u64, at: geo.Place) -> geo.Vec3 {
+    let one = me.fighters[side]
+    let grip = me.space.at(one.sword)
+    let tip = one.tip(me.space)
+    me.grips[side].lerp(me.tips[side], geo.clamp(at.distance_to(grip) / tip.distance_to(grip), 0.0, 1.0)).normalized()
+}
+
+/// The weight of the one who strikes goes with the blade: the limb gives way, and the trunk is pushed along.
+fn Duel.shove(mut me: Duel, side: u64, part: u64, at: geo.Place, way: geo.Vec3, much: f32) {
+    let push = way.with_y(way.y * 0.3).normalized().scale(std.f32.min(much, 24.0) * BEHIND)
+    let one = me.fighters[side]
+    me.space.push(one.limbs[part], push.scale(std.f32.min(0.5, 4.0 * me.space.weight(one.limbs[part]) / std.f32.max(push.length(), 0.001))), at)
+    me.space.push(one.limbs[fray.CHEST], push.scale(0.5), me.space.at(one.limbs[fray.CHEST]))
+    me.fighters[side].limp[part] = 0.3
+    if part == fray.HEAD || part == fray.CHEST { me.fighters[side].limp[fray.HEAD] = 0.35; me.fighters[side].limp[fray.CHEST] = 0.12 }
 }
 
 fn worth(limb: u64) -> f32 {
@@ -129,6 +162,8 @@ fn Duel.sever(mut me: Duel, side: u64, part: u64, at: geo.Place) -> u64 {
     me.fighters[side].lost[off] = true
     for i in off + 1..fray.LIMBS { if me.fighters[side].lost[limbs[i].over] && limbs[i].over != 0 { me.fighters[side].lost[i] = true; me.space.hold(me.fighters[side].links[i], high: 0.6, haste: 2.0, force: 2.0) } }
     me.fighters[side].bleeds = 3.0
+    if off >= fray.THIGH_R { me.fighters[side].steady = 0.0 }
+    me.space.push(me.fighters[side].limbs[off], me.space.at(me.fighters[side].limbs[off]).sub(me.middle(1 - side)).with_y(0.0).normalized().scale(me.space.weight(me.fighters[side].limbs[off]) * 2.5), me.space.at(me.fighters[side].limbs[off]).add(geo.vec3(0.0, 0.15, 0.0)))
     if off == fray.HEAD { me.harm(side, 200.0) }
     off
 }

@@ -9,16 +9,18 @@ namespace steel
 /// The clip of a deal and its times in seconds. Between `from_` and `to` a strike cuts, a parry turns a blade away, and a dodge cannot be hit. From `free` on the next deal can begin.
 pub struct Move { pub clip: str, pub start: f32 = 0.0, pub from_: f32 = 9.0, pub to: f32 = 0.0, pub free: f32, pub fade: f32 = 0.1, pub speed: f32 = 1.0, pub breath: f32 = 0.0, pub harm: f32 = 0.0, pub shock: f32 = 0.0 }
 
-pub const LIGHT_BREATH: f32 = 18.0
-pub const HEAVY_BREATH: f32 = 32.0
+pub const LIGHT_BREATH: f32 = 22.0
+pub const HEAVY_BREATH: f32 = 42.0
+/// How long after a stagger begins the next light strike cannot stagger.
+const FIRM: f32 = 1.7
 
 pub fn move_of(deal: Deal) -> Move {
     match deal {
-        .Light => Move { clip: "Light", from_: 0.3, to: 0.52, free: 0.72, breath: LIGHT_BREATH, harm: 14.0, shock: 20.0 }
-        .Second => Move { clip: "Second", from_: 0.26, to: 0.48, free: 0.72, breath: LIGHT_BREATH, harm: 14.0, shock: 20.0 }
-        .Heavy => Move { clip: "Heavy", from_: 0.56, to: 0.8, free: 1.15, breath: HEAVY_BREATH, harm: 30.0, shock: 48.0 }
+        .Light => Move { clip: "Light", from_: 0.3, to: 0.52, free: 0.72, breath: LIGHT_BREATH, harm: 14.0, shock: 15.0 }
+        .Second => Move { clip: "Second", from_: 0.26, to: 0.48, free: 0.72, breath: LIGHT_BREATH, harm: 14.0, shock: 15.0 }
+        .Heavy => Move { clip: "Heavy", from_: 0.56, to: 0.8, free: 1.25, breath: HEAVY_BREATH, harm: 26.0, shock: 42.0 }
         .Parry => Move { clip: "Parry", from_: 0.04, to: 0.26, free: 0.55, fade: 0.05, breath: 10.0 }
-        .Dodge => Move { clip: "Dodge", from_: 0.03, to: 0.34, free: 0.5, fade: 0.05, breath: 22.0 }
+        .Dodge => Move { clip: "Dodge", from_: 0.05, to: 0.42, free: 0.66, fade: 0.06, breath: 22.0 }
         .Guarded => Move { clip: "Guarded", free: 0.26, fade: 0.04 }
         .Recoil => Move { clip: "Recoil", free: 0.5, fade: 0.08 }
         .Stagger => Move { clip: "Stagger", free: 0.62, fade: 0.06 }
@@ -49,9 +51,13 @@ pub struct Knight {
     /// This strike hit already.
     spent: bool = false
     rest: f32 = 0.0
+    /// So long a light strike does not stagger it again: who was hit can answer.
+    firm: f32 = 0.0
     /// How many deals began, so that the picture sees each new one.
     begun: u32 = 0
     slide: geo.Vec3 = geo.Vec3.ZERO
+    /// Where a dodge rolls to, in radians from the way it looks.
+    pub rolls: f32 = 0.0
 }
 
 pub fn Knight.alive(me: Knight) -> bool { me.life > 0.0 }
@@ -60,6 +66,10 @@ pub fn Knight.strikes(me: Knight) -> bool { me.deal == .Light || me.deal == .Sec
 pub fn Knight.sharp(me: Knight) -> bool { let one = move_of(me.deal); me.strikes() && me.time >= one.from_ && me.time <= one.to && !me.spent }
 /// A strike began and did not hit yet, so the other one can answer.
 pub fn Knight.threatens(me: Knight) -> bool { me.strikes() && me.time <= move_of(me.deal).to && !me.spent }
+/// Its own strike is on the way, so a light one does not stop it any more.
+fn Knight.comes(me: Knight) -> bool { me.strikes() && me.time > (if me.deal == .Heavy { 0.35 } else { 0.12 }) && me.time <= move_of(me.deal).to }
+/// Its blade is on the way too, so two strikes can meet.
+pub fn Knight.crosses(me: Knight) -> bool { let one = move_of(me.deal); me.strikes() && me.time > one.from_ - 0.12 && me.time < one.to }
 fn Knight.within(me: Knight, deal: Deal) -> bool { let one = move_of(deal); me.deal == deal && me.time >= one.from_ && me.time <= one.to }
 pub fn Knight.parries(me: Knight) -> bool { me.within(.Parry) }
 pub fn Knight.slips(me: Knight) -> bool { me.within(.Dodge) }
@@ -69,12 +79,16 @@ fn Knight.begin(mut me: Knight, deal: Deal) {
     me.deal = deal
     me.time = move_of(deal).start
     me.breath = std.f32.max(0.0, me.breath - move_of(deal).breath)
-    if move_of(deal).breath > 0.0 { me.rest = 0.55 }
+    if move_of(deal).breath > 0.0 { me.rest = 0.7 }
     me.spent = false
     me.begun += 1
     me.asked = .None
     me.stop = 0.0
+    if deal == .Stagger { me.firm = FIRM }
 }
+
+/// A strike needs all the breath that it costs. To save itself a fighter always has enough.
+fn Knight.can(me: Knight, deal: Deal) -> bool { me.breath >= (if deal == .Light || deal == .Heavy { move_of(deal).breath } else { 1.0 }) }
 
 /// The rules of one turn, before the figure moves.
 fn Knight.decide(mut me: Knight, wish: Wish, foe: Knight, seconds: f32) {
@@ -87,13 +101,14 @@ fn Knight.decide(mut me: Knight, wish: Wish, foe: Knight, seconds: f32) {
     let pressed: Option<Deal> = if wish.dodge { .Some(.Dodge) } else if wish.parry { .Some(.Parry) } else if wish.heavy { .Some(.Heavy) } else if wish.light { .Some(.Light) } else { .None }
     if pressed is .Some(deal) { me.asked = .Some(deal); me.asked_for = 0.35 }
     me.asked_for -= seconds
+    me.firm -= seconds
     if me.asked_for <= 0.0 { me.asked = .None }
     let free = me.time >= now.free
-    if free && me.asked is .Some(deal) && me.breath > 1.0 { me.begin(if deal == .Light && me.deal == .Light { .Second } else { deal }) }
+    if free && me.asked is .Some(deal) && me.can(deal) { me.begin(if deal == .Light && me.deal == .Light { .Second } else { deal }) }
     else if free && me.deal != .Ready && me.deal != .Won { me.begin(if foe.alive() { .Ready } else { .Won }) }
     me.blocks = wish.block && (me.deal == .Ready || me.deal == .Guarded) && me.breath > 0.0
     me.rest -= seconds
-    if me.rest <= 0.0 && me.deal != .Dodge { me.breath = std.f32.min(100.0, me.breath + seconds * (if me.blocks { 13.0 } else { 34.0 })) }
+    if me.rest <= 0.0 && me.deal != .Dodge { me.breath = std.f32.min(100.0, me.breath + seconds * (if me.blocks { 10.0 } else { 30.0 })) }
     let to = foe.at.sub(me.at)
     let gap = geo.angle_between(me.yaw, std.f32.atan2(-to.x, -to.z))
     let quick = if me.deal == .Ready { 7.0f32 } else if me.strikes() && me.time < now.from_ { 3.2 } else { 0.0 }
@@ -103,7 +118,10 @@ fn Knight.decide(mut me: Knight, wish: Wish, foe: Knight, seconds: f32) {
     let goal = if me.deal == .Ready { turn.apply(geo.vec3(walk.x * 1.5, 0.0, -walk.y * (if walk.y > 0.0 { 1.9 } else { 1.45 }))).scale(if me.blocks { 0.55 } else { 1.0 }) } else { geo.Vec3.ZERO }
     let change = goal.sub(me.speed)
     me.speed = me.speed.add(change.scale(std.f32.min(1.0, seconds * 14.0 / std.f32.max(change.length(), 0.0001))))
-    if me.deal == .Dodge && me.begun != before { me.slide = turn.apply(if walk == geo.Vec2.ZERO { geo.vec3(0.0, 0.0, 1.0) } else { geo.vec3(walk.x, 0.0, -walk.y).normalized() }).scale(5.2) }
+    if me.deal == .Dodge && me.begun != before {
+        me.rolls = if walk == geo.Vec2.ZERO { geo.PI } else { std.f32.atan2(-walk.x, walk.y) }
+        me.slide = geo.Quat.turned(geo.Vec3.UP, me.yaw + me.rolls).apply(geo.Vec3.FORWARD).scale(5.4)
+    }
     if me.strikes() && me.begun != before { me.slide = turn.apply(geo.vec3(0.0, 0.0, -geo.clamp((to.length() - 1.15) * 4.2, 0.0, 2.6))) }
-    me.slide = me.slide.scale(std.f32.exp(-seconds * (if me.deal == .Dodge { 4.6 } else { 5.5 })))
+    me.slide = me.slide.scale(std.f32.exp(-seconds * (if me.deal == .Dodge { if me.time < 0.45 { 1.6 } else { 9.0 } } else { 5.5 })))
 }

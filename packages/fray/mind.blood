@@ -1,11 +1,11 @@
 /// The opponent. It sees what a player sees, a little late, and answers with what a player can do.
 namespace fray
 
-/// What it does now. In `Show` the weapon goes back, so that the other one sees the attack before it comes.
-@derive(Copy, Eq, std.Show) pub enum Plan { Near, Round, Away, Show, Strike, Shield, Dodge, Rest }
+/// What it does now. In `Show` the weapon goes back, so that the other one sees the attack before it comes. In `Push` it goes ahead behind its shield.
+@derive(Copy, Eq, std.Show) pub enum Plan { Near, Round, Away, Show, Strike, Shield, Dodge, Rest, Push }
 
-/// `gap` is in metres from middle to middle, `reach` how far a strike goes. `threat`: a strike of the other one comes. `ready`: it can act at all.
-@derive(Copy) pub struct Seen { pub gap: f32, pub reach: f32, pub threat: bool = false, pub ready: bool = true, pub tired: bool = false, pub open: bool = true }
+/// `gap` is in metres from middle to middle, `reach` how far a strike goes. `threat`: a strike of the other one comes, and `heavy`: it is a hard one. `ready`: it can act at all. `guards`: the other one hides behind its shield. `spent`: it has no breath for a strike. `near`: closer than this share of the reach is too close, and `pushes`: a shield can push the other one back there.
+@derive(Copy) pub struct Seen { pub gap: f32, pub reach: f32, pub threat: bool = false, pub heavy: bool = false, pub ready: bool = true, pub tired: bool = false, pub open: bool = true, pub guards: bool = false, pub spent: bool = false, pub near: f32 = 0.55, pub pushes: bool = false }
 
 /// `skill` from 0 to 1: how often it answers an attack at all, and how fast.
 pub struct Mind {
@@ -21,7 +21,17 @@ pub struct Mind {
     side: f32 = 1.0
     alarm: f32 = -1.0
     warned: bool = false
+    /// How long the other one strikes without a pause.
+    storm: f32 = 0.0
     opened: bool = true
+    dazed: bool = false
+    /// Rises with each hit that it takes and falls with time: then it defends itself better.
+    wary: f32 = 0.0
+    /// Rises when the same kind of strike comes again: who does the same all the time meets a parry.
+    knows: f32 = 0.0
+    heavy: bool = false
+    /// This shield turns the strike away in place of taking it.
+    pub parries: bool = false
     more: i32 = 0
     chance: geo.Chance
 }
@@ -30,6 +40,7 @@ pub fn Mind.new(seed: i32, skill: f32 = 0.55) -> Mind { Mind { skill, chance: ge
 
 fn Mind.take(mut me: Mind, plan: Plan, least: f32, most: f32) {
     me.plan = plan
+    if plan == .Shield { me.parries = me.chance.single() < 0.1 + me.knows * 0.7 }
     me.whole = geo.mix(least, most, me.chance.single())
     me.left = me.whole
     me.part = 0.0
@@ -38,38 +49,56 @@ fn Mind.take(mut me: Mind, plan: Plan, least: f32, most: f32) {
 /// `strokes` is how many kinds of strikes the game has. `show` and `strike` are how long both take there, in seconds.
 pub fn Mind.think(mut me: Mind, seen: Seen, seconds: f32, strokes: u32, show: f32, strike: f32) -> Plan {
     me.left -= seconds
+    me.wary = std.f32.max(0.0, me.wary - seconds * 0.03)
+    me.knows = std.f32.max(0.0, me.knows - seconds * 0.03)
     me.part = geo.clamp(1.0 - me.left / std.f32.max(me.whole, 0.001), 0.0, 1.0)
-    if !seen.ready { me.more = 0; me.take(.Rest, 0.15, 0.4); return me.plan }
-    if seen.threat && !me.warned { me.alarm = if me.chance.single() < me.skill { geo.mix(0.3, 0.12, me.skill) + me.chance.single() * 0.12 } else { 99.0 } }
+    if !seen.ready { me.more = 0; if !me.dazed { me.wary = std.f32.min(1.0, me.wary + 0.25) }; me.dazed = true; me.take(.Rest, 0.15, 0.4); return me.plan }
+    if me.dazed { me.dazed = false; me.recover(seen, strokes, show) }
+    me.storm = if seen.threat { me.storm + seconds } else { 0.0 }
+    if me.storm > 0.8 { me.storm = 0.0; me.warned = false }
+    if seen.threat && !me.warned { me.alarm = if me.chance.single() < me.sense() { geo.mix(0.3, 0.12, me.skill) + me.chance.single() * 0.12 + (if seen.heavy { 0.22 } else { 0.0 }) } else { 99.0 } }
+    if seen.threat && !me.warned { me.knows = if seen.heavy == me.heavy { std.f32.min(1.0, me.knows + 0.2) } else { 0.0 }; me.heavy = seen.heavy }
     me.warned = seen.threat
     if me.alarm > 0.0 && me.alarm < 50.0 {
         me.alarm -= seconds
-        if me.alarm <= 0.0 && me.plan != .Strike { if me.chance.single() < 0.2 { me.take(.Dodge, 0.3, 0.5) } else { me.take(.Shield, 0.45, 0.9) } }
+        if me.alarm <= 0.0 && me.plan != .Strike { if me.chance.single() < (if seen.heavy { 0.6 - me.knows * 0.4 } else { 0.2 }) { me.take(.Dodge, 0.3, 0.5) } else { me.take(.Shield, 0.45, 0.9) } }
     }
-    let chance_comes = seen.open && !me.opened
-    me.opened = seen.open
-    if chance_comes && me.plan != .Strike && seen.gap < seen.reach + 0.35 && me.chance.single() < me.skill { me.begin(strokes, show * 0.6); return me.plan }
+    let open = seen.open || seen.spent && !seen.threat
+    let chance_comes = open && !me.opened
+    me.opened = open
+    if chance_comes && me.plan != .Strike && seen.gap < seen.reach + 0.6 && me.chance.single() < me.sense() { me.begin(seen, strokes, show * 0.6); me.hard = false; return me.plan }
     if me.left > 0.0 { return me.plan }
     if me.plan == .Show { me.take(.Strike, strike, strike); return me.plan }
     if me.plan == .Strike {
-        if me.more > 0 && seen.gap < seen.reach + 0.5 { me.more -= 1; me.begin(strokes, show * 0.6) } else { me.take(.Rest, 0.25, 0.7) }
+        if me.more > 0 && seen.gap < seen.reach + 0.5 { me.more -= 1; me.begin(seen, strokes, show * 0.6) } else { me.take(.Rest, 0.25, 0.7) }
         return me.plan
     }
+    if seen.threat && me.plan == .Shield && me.chance.single() < me.sense() { me.take(.Shield, 0.25, 0.5); return me.plan }
+    if seen.heavy && seen.threat { me.take(.Away, 0.1, 0.2); return me.plan }
     let roll = me.chance.single()
     me.side = if me.chance.single() < 0.5 { -1.0 } else { 1.0 }
     if seen.gap > seen.reach + 0.35 { if roll < 0.82 { me.take(.Near, 0.2, 0.45) } else { me.take(.Round, 0.4, 0.9) } }
-    else if seen.gap < seen.reach * 0.55 { if roll < 0.6 { me.take(.Away, 0.3, 0.6) } else { me.begin(strokes, show) } }
+    else if seen.gap < seen.reach * seen.near { if seen.pushes && roll < 0.45 { me.take(.Push, 0.35, 0.6) } else if roll < 0.6 { me.take(.Away, 0.3, 0.6) } else { me.begin(seen, strokes, show) } }
     else if seen.tired { me.take(if roll < 0.5 { .Away } else { .Shield }, 0.5, 0.9) }
-    else if roll < (if seen.open { 0.68 } else { 0.45 }) { me.more = if me.chance.single() < 0.4 { 1 } else { 0 }; me.begin(strokes, show) }
+    else if roll < (if seen.open || seen.spent { 0.72 } else { 0.45 }) { me.more = if me.chance.single() < 0.4 { 1 } else { 0 }; me.begin(seen, strokes, show) }
     else if roll < 0.86 { me.take(.Round, 0.35, 0.9) }
     else if roll < 0.94 { me.take(.Shield, 0.4, 0.8) }
     else { me.take(.Away, 0.25, 0.5) }
     me.plan
 }
 
-fn Mind.begin(mut me: Mind, strokes: u32, show: f32) {
+fn Mind.sense(me: Mind) -> f32 { me.skill + (1.0 - me.skill) * me.wary * 0.8 }
+
+/// It can act again after a hit, and the other one is still near.
+fn Mind.recover(mut me: Mind, seen: Seen, strokes: u32, show: f32) {
+    if seen.gap > seen.reach + 0.5 || me.chance.single() > me.sense() { return }
+    let roll = me.chance.single()
+    if roll < 0.55 { me.take(.Shield, 0.5, 0.9) } else if roll < 0.75 { me.take(.Dodge, 0.3, 0.5) } else { me.begin(seen, strokes, show * 0.6); me.hard = false }
+}
+
+fn Mind.begin(mut me: Mind, seen: Seen, strokes: u32, show: f32) {
     me.stroke = me.chance.below(strokes.to_i32()).to_u32()
-    me.hard = me.chance.single() < 0.3
+    me.hard = me.chance.single() < (if seen.guards { 0.7 } else { 0.3 })
     me.take(.Show, show * 0.9, show * 1.25)
 }
 
@@ -82,7 +111,8 @@ pub fn Mind.walk(me: Mind, seen: Seen) -> geo.Vec2 {
         .Show => geo.vec2(0.0, geo.clamp((seen.gap - seen.reach * 0.85) * 2.0, -0.4, 0.8)),
         .Strike => geo.vec2(0.0, if seen.gap > seen.reach * 0.7 { 0.8 } else { 0.0 }),
         .Shield => geo.vec2(0.0, if seen.gap < seen.reach * 0.7 { -0.5 } else { 0.0 }),
-        .Dodge => geo.vec2(me.side * 0.6, -1.0),
+        .Dodge => geo.vec2(me.side, -0.5),
+        .Push => geo.vec2(0.0, 1.0),
         .Rest => geo.vec2(0.0, if seen.gap < seen.reach * 0.8 { -0.45 } else { 0.0 }),
     }
 }
