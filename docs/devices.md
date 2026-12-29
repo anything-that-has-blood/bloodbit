@@ -70,6 +70,7 @@ let moved = app.input.pad_rubbed()                             // how far the fi
 ```
 
 - `bloodbit.Walk` aims with it after `app.tilts()`, without another line: [`breach`](../examples/breach/breach.blood). The stick turns far, and the hands do the fine part.
+- Give the player a switch, because a phone looks round with each movement of the hand: `app.option("aims", "Turn the phone to look", false)` keeps it, and `app.tilts(on)` does it, as in the bag of [`tarn`](../examples/tarn/tarn.blood). While it is off, no turn reaches the game.
 - One turn of the gamepad is one turn of the eyes, and a hand that only trembles moves nothing. A game with a rifle can count it less: `swung.scale(0.5)` for your own camera.
 - `input.spun(seat)`, `pad_finger(0, seat)`, `pad_rubbed(seat)` and `pad_light(colour, seat)` are for the other players.
 - DualShock 4, DualSense, the Pro Controller of the Switch and the Steam Deck have a gyroscope. The pads for Xbox have none, so the stick stays the other way.

@@ -234,7 +234,6 @@ Optional packages:
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
 - **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Individual strands stay in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
 - **Vehicles** (`rides`), **steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
-- **Aiming with the gyroscope** (`app.tilts`) needs a switch in the settings of Tarn first: a phone would look round with each movement of the hand.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
 - **Local mist** can fill a cavern when its bounds are known. The outdoor fog must still cover the whole island.
 - **A flashlight bounce** could light a mining lamp when Tarn has a directional torch. Its current torch shines in all directions.
