@@ -54,8 +54,8 @@ The limbs find each other by their names, so one set serves each model with the 
 
 The numbers are those of the content. The program itself, the driver of the card and the pictures that a frame needs come on top: about 200 MB of main memory of its own, some hundred MB that the driver maps, and 300 to 400 MB of the card at 1280x720.
 
-**Measured** with the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs) and `app.limit(300, 500)`, on an RTX 3070, six rides at 80 metres a second past all of it: 924 to 965 MB in main memory, 515 to 556 MB of it own memory of the program. The engine had 559 to 571 MB on the card from the 30th second to the 120th, and the driver counted 794 MB. That was one ride, and it ended there.
-The computer was busy with 30 to 60 other programs, so the times of the frames say little: the slowest one of a second was 27 to 34 ms in the middle. **Not proven yet: that no frame takes more than 33 ms.** That needs these rides on a quiet computer, and a whole ride must show the memory of the card too.
+**Measured** on 29 December 2026 with the 10 GB of `convoy` (2,224 towers, 278 giants, 278 songs; 3.3 GB in packs) and `app.limit(300, 500)`, on an RTX 3070, three whole rides at 80 metres a second past all of it. The card stays level to the end: 560 to 566 MB in the engine after the start, 693 MB counted by the driver. Main memory: 960 to 985 MB, for some seconds at the start up to 1,060 MB.
+**Not proven yet: that no frame takes more than 33 ms.** The rides had 60 frames a second in the middle, but other programs wanted all threads and the card, and 16 to 79 of about 180 seconds had a slower frame. Most of them waited for those programs. That needs these rides on a quiet computer.
 
 ```sh
 blood run convoy_make.main --release -- 10 dist/convoy-large     # 3 minutes; delete the folder afterwards
@@ -140,6 +140,7 @@ late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/co
 | | What came out |
 | --- | --- |
 | Main memory, five rides | 914 to 991 MB, 571 to 607 MB of it own memory of the program |
+| Three whole rides with the limit of the card repaired (830057e) | 1,036 to 1,070 MB in main memory at most; on the card up to 562 MB in the engine and 696 MB counted by the driver, level to the end |
 | The store after them | 876 to 933 MB |
 | Turns with boxes near the cart, a ride of 40 s at 80 metres a second | 0, two times (about 30 programs wanted the 16 threads) |
 | The same in the whole ride of 3 minutes | 1,082 and 1,672 of 10,700 with 30 to 75 such programs, and more than half with more than 90 |
