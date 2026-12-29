@@ -125,10 +125,12 @@ and it works on all four systems. In this order, because the first ones cost lit
    glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too.
    FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. The rare kinds of WAV (ADPCM, RIFX) and AIFF have too,
    so `bloodbit-read` knows no sounds and fonts any more. Rare and difficult
-   ones (FBX, Draco, meshopt, KTX2 of Basis) stay in `bloodbit-read`, which only they need. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
+   ones (FBX, Draco, KTX2 of Basis) stay in `bloodbit-read`, which only they need. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
    DDS and ZIP files have, so a folder of pictures needs no other program: 452 DDS files of each kind and many sizes give exactly the same pixels, or the same fault. KTX2 without Basis has too. The C++ readers of both stay for textures in FBX files and in packed models.
    EXR has: 2,700 files of each packing, kind of number and many sizes, and 81 pictures of the OpenEXR project give exactly the same numbers as before, and faster (4096x2048 in 0.1 to 1.6 seconds
    in place of 0.8 to 1.9 on a Xeon with 2.3 GHz). Only files packed with HTJ2K go to `bloodbit-read`: that is a whole JPEG 2000 reader (about 5,000 lines) for a packing that OpenEXR has since 2025 and hardly a file uses. DWA has no reader, as before.
+   meshopt has: 1,680 packed buffers of all kinds give the same bytes; only directions of 8 bits differ by one step now and then, because the old reader took a rough root of the processor. Three samples of Khronos and four packed ones
+   come in faster (0.04 to 0.8 seconds in place of 0.06 to 0.9), files with `KHR_meshopt_compression` and its colours, which had no reader, come in too.
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.

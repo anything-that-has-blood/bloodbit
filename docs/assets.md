@@ -184,7 +184,7 @@ tools/bit add knight.glb --onto golem --clips Idle,Walking,Running
 ## Files are not trusted
 
 The formats that most people use are read in Blood: glTF, GLB and VRM, OBJ, STL and PLY, PNG, JPEG, WebP, BMP, TGA, HDR, EXR, DDS and KTX2 pictures, ZIP files, TTF and OTF fonts, and sounds in Ogg Vorbis, FLAC, MP3, WAV and AIFF.
-`bloodbit-read` (C++) reads all others, KTX2 of Basis, EXR packed with HTJ2K, and glTF packed with Draco, meshopt or KTX2. It is a program of its own, so a broken file cannot harm the command or a game.
+`bloodbit-read` (C++) reads all others, KTX2 of Basis, EXR packed with HTJ2K, and glTF packed with Draco or KTX2. It is a program of its own, so a broken file cannot harm the command or a game.
 Both have limits for the size of a file (1 GB), corners (20 million),
 pictures (512, up to 16384 pixels a side) and nodes (100,000), and `bloodbit-read` for memory and time too. Neither opens a file outside the folder of the model, a ZIP cannot write outside its
 folder (at most 20,000 files, 1 GB for one and 4 GB for all), and nothing in a file is ever started. Blender opens files with scripts switched off.
