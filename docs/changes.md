@@ -66,7 +66,6 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - On a page `Fs` can throw files away and name them anew, a folder is there when a file is in it, `stat` tells when a file was written, and `Clock` knows the time zone of the player. Browsers get pictures with one number of 16 bits (`Half1`) and with four of them (`Whole16`).
 - A shader for a browser gives each value that its corners name, also one that nobody writes: Chrome refused such a pair of shaders.
 - **Mountains that water wore, also without threads**: `geo.Wearing` does the work of `geo.wear` in steps, so that a page can show how far it is, and `Wear.coarser` has the rules for a grid of fewer places ([land.md](land.md#mountains-that-water-wore)).
-  The settings of each game with `app.pause_menu()` have "Screen ratio" now, so that the player chooses one: automatic, 16:9, 16:10, 21:9, 32:9 or 4:3. Words in another language: `ratio` and `automatic` in `[de.settings]`.
 - **A part of a pack comes from the server only once**, also when several models need it in the same moment, and nothing between two parts comes along. `convoy` brings 238 KB in place of 371 KB ([packs.md](packs.md#from-a-server)).
 - **A whole city builder as an example**: **[balsa](../examples/balsa/balsa.blood)** is a town of card on a table with zones, power, water, land to shape, services, taxes, loans, traffic and wares. Each building says why it grows or stands empty.
 - `Sight.anchor` of the package `spread` moves the legend of a map to another edge.
