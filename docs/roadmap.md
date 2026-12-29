@@ -180,7 +180,7 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 Core:
 
 - **Work of a game on all threads** ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)): jobs, their order, parts, poses, bones and the places of all nodes in the world are there, see [jobs.md](jobs.md). Left: the step of `bump` ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)).
-- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Left: far figures without bones, hair, and bodies that keep their balance.
+- **Many people near and far** ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)): 500 people who all look different share one model ([crowds.md](crowds.md)), only bones that changed go to the card, small ones move less often, and the card picks those that a picture needs. Hair of strands swings and shines ([hair.md](hair.md)). Left: far figures without bones, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/anything-that-has-blood/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
 - **Ways over a large land** ([#80](https://github.com/anything-that-has-blood/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
 - **Light for a whole city** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
@@ -243,7 +243,7 @@ Optional packages:
 - **Analytic solids** give exact curved edges on small assemblies. Tarn already cuts its terrain into editable triangle meshes.
 - **Area emitters** soften shadows indoors. Tarn uses raster lighting and has no ceiling panels.
 - **Traced fog** adds shadow rays to the full path tracer. Tarn uses raster lighting and moving terrain.
-- **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Individual strands stay in [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82).
+- **Shell fur** needs a close view of an animal to justify the extra layers in Tarn. Hair of strands ([hair.md](hair.md)) needs a head.
 - **Fights** (`feats`) need somebody to fight. Its walker could hang on the ledges of the caves, but Tarn shows no figure, only what its eyes see.
 - **Vehicles** (`rides`), **steering wheels and force** (`app.lever`, `app.grip`) need something to drive. Tarn has nobody who drives or flies.
 - **Hemisphere SSAO** should be compared with the existing corner shading on blocks before adding a second layer of darkening.
