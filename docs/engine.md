@@ -206,6 +206,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
 | `BLOODBIT_PORTRAIT=1` | begins with the size of a phone held upright: 390 x 844 |
+| `BLOODBIT_LAID=1280` | lays the menus out as in a window that is 1280 wide, and draws them smaller in a smaller one: a preview looks like the game |
 | `BLOODBIT_SPARING=1` | draws only the last frames and those that a hand wants: much faster without a graphics card |
 | `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](../packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
