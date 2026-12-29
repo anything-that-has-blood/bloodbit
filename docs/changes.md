@@ -293,6 +293,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`scene.stain(hero, at, 0.1)`** puts blood, mud or paint on a figure or a thing, and it moves with the skin. Call `scene.stainable(hero)` in `start`.
 - **`scene.jolt` and `scene.give_way`**: a limb gives way to a blow over any clip and springs back.
 - **`scene.soften(hero, 0.1)`**: the pose that a figure shows now goes softly into its clips, whoever made it.
+- **`scene.plant` takes steps** for a figure that a game pushes along while it stands in a clip, as a fighter in guard: a foot that stayed behind goes up and stands again ahead. Before, both feet slid.
+- `geo.angle_between(from, to)` gives no whole turn any more when `to` lies a hair before `from`. A figure that looked at a place could shake by some degrees.
 - **Poses in words** know where a held thing points (`hand.r holds 0 0 1`) and where the back of a hand or a shield looks (`hand.l shows 0 0 1`), and a clip can begin `over` one that the same file made before. See [poses.md](poses.md).
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
 - **Sounds that go**: `app.free_sound(sound)` gives the memory of a sound back. Files with more than 512 KB, such as music, are read in parts while they play and no longer lie in memory.

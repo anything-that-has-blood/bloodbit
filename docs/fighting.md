@@ -23,8 +23,8 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 
 | | steel | sinew |
 | --- | --- | --- |
-| Lines for the way of moving | STEEL_LINES of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | SINEW_LINES of Blood |
-| Lines that both share, in `fray` | FRAY_LINES | the same |
+| Lines for the way of moving | 510 lines of Blood, and 100 lines of [poses in words](../examples/steel/make/steel.poses) | 530 lines of Blood |
+| Lines that both share, in `fray` | 990 | the same |
 | The rules and bodies of one turn | STEEL_MS | SINEW_MS |
 | Two bots of equal skill | STEEL_FIGHT | SINEW_FIGHT |
 | What took the most time | poses in which the sword and the shield point the right way; the moment in which a stopped clip goes on | to stand: balance, steps, and getting up |
@@ -61,8 +61,19 @@ The most valuable first. "Built" names the commit, the others have an issue.
 | 13 | A person on muscles keeps the balance, takes steps, gets up | a call, as `scene.plant` for clips | 150 lines in the game, and a hidden hand | I_BALANCE |
 | 14 | A knee that bends to one side only, an arm that does not turn round itself | limits for each way | `high` is one limit for all ways, so a limp knee also bends forward | I_LIMITS |
 | 15 | One arm hangs down limp while the legs play a clip | a doll for a part of a figure | `scene.fall` takes the whole figure | I_PART |
-| 16 | A walk in a guard, to each side, with a sword and a shield | clips that go with it | `scene.plant` moves the feet, and the hips stay stiff | I_GUARD |
+| 16 | A figure that a game pushes along while its clip stands in guard, 1.6 m/s to the side | it steps | the feet slid a third to a half of the way | Built: `scene.plant` takes steps, 14 % is left C_STEP. The hips stay stiff: clips for a walk in guard are open, I_GUARD |
 | 17 | Two examples with the same figures | one copy | a page takes only the files of its own folder: 31 MB two times | I_SHARE |
 | 18 | `tools/bit add` after a change of any package | adds the file | builds its painter again first, 8 min 46 s on a busy computer | I_ADD |
+
+Small faults of the engine on the way, all repaired:
+
+- `geo.angle_between(0.226, 0.2259999)` gave -6.28 in place of -0.0000001, so a fighter who looked at the other shook by 7 degrees and his foot by 19 mm in each turn. C_STEP
+- `scene.plant` on a figure whose pose stands still lifted a foot up to the hip, because it took its own result as the clip. The game asks for no `plant` while a blow holds the figure.
+- A limb that came off needed a new shader in the middle of the fight. `scene.severable` names it at the start. C_SEVER
+- The shield that a player sees stood up to 11 cm before the shield of the physics, and no picture of `tools/bit` showed that. The shape of the physics now follows the look.
+- `tools/bit feel` does not see what lies in a fixed array such as `[Fighter; 2]`; a `Vec<Fighter>` it sees.
+- One process that the graphics driver cannot end stops each game on the computer, and `tools/bit` then says only "No answer in 120 s". I_DRIVER
+
+[feats](feats.md) is a third way, for many enemies: moves as a table, zones and blades by measure, without a blade that stops.
 
 What held without a change: `scene.plant` keeps the feet still while the body leans into a strike, `scene.fall` gives a fall that looks right, `bloodbit.trial` plays a whole duel as a test, and `bloodbit.Steady` keeps small steps the same on each computer.

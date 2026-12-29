@@ -232,7 +232,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.keep_model` and `scene.model`.
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
   that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
-  `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes and holds a foot that stands, also while clips change and when the hero stops, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
+  `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes and holds a foot that stands, also while clips change and when the hero stops, and lets a figure step that glides along in a clip that stands (a guard), `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
 - Animals without clips: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`, lets two, four, six and more legs walk, trot and gallop by how far the node went (`Prowl`: `legs`, `high`, `lively`, `low`, `ground`, and `share`, which goes to 0 while a clip has the legs).
   `scene.trod(fox)` is true when a foot comes down.
 - Clothes: `scene.wear(hero, app.model("mage"), parts: ["Hat"], hides: ["Hair", "upperarm.l"])` puts parts of another model on a figure whose limbs have the same names. `hides` takes away what lies
