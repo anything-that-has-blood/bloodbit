@@ -3,28 +3,34 @@ namespace gate
 
 /// The files of a page that `tools/bit web` made. `/` leads to `/?server`: this tells the page that a server is here.
 /// A game with accounts or a list of rooms puts its own `bl.Web` in this place.
-pub layer Pages(folder: str): bl.Web needs { std.sys.Fs, bl.Log } {
-    fn respond(req: bl.Req) -> bl.Resp {
-        bl.access_log(req) { req =>
-            let answer = if req.method != "GET" && req.method != "HEAD" { bl.Fail.NotFound.to_resp() }
-                else if req.path == "/healthz" { bl.Health {}.healthz() }
-                else if folder == "" { bl.Resp.text(404, "This server has no page. The game connects to /play.") }
-                else if req.path == "/" && !req.raw_query.split("&").any({ part => part == "server" }) { bl.Resp.empty(302).with_header("location", if req.raw_query == "" { "/?server" } else { "/?server&${req.raw_query}" }) }
-                else if req.path == "/favicon.ico" { bl.Resp.empty(204) }
-                else { bl.recover(try bl.serve_file(folder, req.path[1..req.path.len()], req)) }
-            answer.with_default_header("x-content-type-options", "nosniff").with_default_header("referrer-policy", "no-referrer")
-        }
+pub layer Pages(folder: str): bl.Web needs { std.sys.Fs, bl.Log } { fn respond(req: bl.Req) -> bl.Resp { page(req, folder, "server") } }
+
+/// The same for a server with rooms: `/` leads to `/?rooms`.
+pub layer RoomPages(folder: str): bl.Web needs { std.sys.Fs, bl.Log } { fn respond(req: bl.Req) -> bl.Resp { page(req, folder, "rooms") } }
+
+fn page(req: bl.Req, folder: str, sign: str) -> bl.Resp needs { std.sys.Fs, bl.Log } {
+    bl.access_log(req) { req =>
+        let answer = if req.method != "GET" && req.method != "HEAD" { bl.Fail.NotFound.to_resp() }
+            else if req.path == "/healthz" { bl.Health {}.healthz() }
+            else if folder == "" { bl.Resp.text(404, "This server has no page. The game connects to /play.") }
+            else if req.path == "/" && !req.raw_query.split("&").any({ part => part == sign }) { bl.Resp.empty(302).with_header("location", if req.raw_query == "" { "/?$sign" } else { "/?$sign&${req.raw_query}" }) }
+            else if req.path == "/favicon.ico" { bl.Resp.empty(204) }
+            else { bl.recover(try bl.serve_file(folder, req.path[1..req.path.len()], req)) }
+        answer.with_default_header("x-content-type-options", "nosniff").with_default_header("referrer-policy", "no-referrer")
     }
 }
 
 /// A socket on its way from the thread of HTTP to the one of the world, with what it already said.
-struct Arrived { socket: i32, said: std.bytes.Bytes }
+struct Arrived { socket: i32, said: std.bytes.Bytes, conn: u64 = 0 }
+
+/// The address that a proxy saw at a connection, which comes before the socket.
+struct Announced { conn: u64, from_: str }
 
 /// `origins` are other sites whose pages may connect.
-layer Door(arrived: view std.sync.Channel<Arrived>, origins: Vec<str>): http.Exchange needs { http.App, std.sys.Net } {
+layer Door(arrived: view std.sync.Channel<Arrived>, announced: view std.sync.Channel<Announced>, origins: Vec<str>): http.Exchange needs { http.App, std.sys.Net } {
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
 
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if req.path() != std.bytes.of_str("/play") { return .Reply(http.App.handle(mut req)) }
         if req.method() != .Get || !(req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") || req.header("sec-websocket-version") != .Some("13") { return .Reply(http.Response.text(400, "Here is a WebSocket.")) }
         let accept = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
@@ -36,12 +42,13 @@ layer Door(arrived: view std.sync.Channel<Arrived>, origins: Vec<str>): http.Exc
         head.headers.set("Upgrade", "websocket") ?? return .Abort
         head.headers.set("Connection", "Upgrade") ?? return .Abort
         head.headers.set("Sec-WebSocket-Accept", accept) ?? return .Abort
+        if req.header("x-forwarded-for") is .Some(line) { let _ = announced.try_send(Announced { conn: meta.conn_id.raw(), from_: seen_by_proxy(line) }) }
         .Upgrade { head }
     }
 
-    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+    fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
         let (_, socket, said) = http.DetachedConn.into_raw(move detached)
-        if arrived.send(Arrived { socket, said }) is .Err(_) { http.SocketTransport.close(http.SocketTransport { listener: -1 }, socket) }
+        if arrived.send(Arrived { socket, said, conn: meta.conn_id.raw() }) is .Err(_) { http.SocketTransport.close(http.SocketTransport { listener: -1 }, socket) }
         .None
     }
 }

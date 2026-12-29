@@ -51,6 +51,7 @@ app.scene.give(hills.material, "water", [1.5])          // numbers and pictures 
 | `normal` | the way up of the ground, in the world. Tilt it and call `normalize` |
 | `rough` | from 0 (wet) to 1 (dry) |
 
+It works for `land.Land`; the tiles of `land.Tiles` have their own look with rain and snow.
 The text can have more functions and uniforms. Call `look` once in `start`, because a web page has only the shaders that are known then, and switch parts with a uniform. The example
 [`dunes`](../examples/dunes/dunes.blood) makes ripples and a wet rim with it.
 
@@ -66,6 +67,6 @@ The text can have more functions and uniforms. Call `look` once in `start`, beca
 ## What it cannot do
 
 - No caves and no overhangs: one height for each place. Put a mesh there, or use [`voxel`](voxel.md).
-- All of the map is in memory. A world without an end is on the [roadmap](roadmap.md).
+- All of the map is in memory. For a larger land, or one without an end, take `land.Tiles`: [land that loads in parts](worlds.md#land-that-loads-in-parts).
 - Of a material only the colours and the normals count, with one roughness for each paint.
 - It makes no rivers, no wear by rain, and no grass; it has the heights for them.

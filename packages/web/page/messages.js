@@ -20,6 +20,8 @@ addEventListener("message", ({ source, origin, data }) => {
     if (framed && source === parent && origin === friend && data?.bloodbit !== undefined) door.send(data.bloodbit);
 });
 
+if (document.querySelector('meta[name="bloodbit-lobby"]')) import("./lobby.js").then(({ open }) => open(door));
+
 export const messageCalls = (memory) => ({
     page_heard(to, room) {
         if (!bytes.length && waiting.length) {

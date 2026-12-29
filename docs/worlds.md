@@ -1,5 +1,10 @@
 # Large worlds
 
+[Exact places](#places) are for every game. [Land that loads in parts](#land-that-loads-in-parts) is the optional package `land`.
+[Packed files with a limit](packs.md) are for models, and [a world that remembers](records.md) is for things that change.
+
+## Places
+
 A place in the world is a `geo.Place`: three `f64`. It is less than a millionth of a millimetre wrong at 6,400 km from the middle, so a game can have a whole planet.
 All that is relative stays `f32`: the way between two places, a size, a speed, the place of a node below another one.
 
@@ -24,3 +29,46 @@ A pattern that repeats after 1, 2, 4 ... 1024 m does not jump when the point mov
 `app.scene.keeps_middle = true` leaves the point in the middle of the world. Use it when the shaders draw other patterns by the place, and the world is not wider than some kilometres.
 
 In the frame in which the point moves, things have no way of their own for `.Gathered` edges.
+
+## Land that loads in parts
+
+`land.Tiles` is a land of any size. Other threads make square tiles of it while the player walks, and each new one takes the place of one that is far behind, so the memory stays the same.
+[`examples/fells`](../examples/fells/fells.blood) is an island of 8 x 8 km with woods, grass, wind, rain and snow.
+
+```blood
+struct Hills {}                                                                    // rules of the game, a package, or files
+impl land.Ground for Hills {
+    fn height(me: Hills, x: f64, z: f64) -> f32 { ... }                            // metres; it must depend on nothing but the place
+    fn cover(me: Hills, site: land.Site) -> [f32; 4] { [1.0, 0.0, 0.0, 0.0] }      // how much of each paint
+    fn plants(me: Hills, form: land.Form, tile: land.Tile) -> Vec<land.Plant> { [] }
+}
+
+fn job(box: u64) { let _ = land.work_on<Hills>(box) }                              // the work for other threads
+fn parts(mut me: Fells, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tiles, mut app) }
+
+let tiles = land.Tiles.new(mut app, Hills {}, land.Form { low: -60.0, high: 700.0 }, [grass, rock], [fir, tuft], start)     // in `start`
+if !me.tiles.carry(mut app, mut me.space, [me.walker.at]) { return }               // in `turn`: ground for the bodies round these places
+me.tiles.height(at); me.tiles.weather = land.Weather { wind: .{ x: 6.0 }, wet: 1.0, snow: 0.0 }
+```
+
+- **`land.Form`**: `cell` is the metres between two heights near the player, `levels` how often this doubles, `low` and `high` hold all ground. With 1 m and 6 levels the player sees 5 km; hide the rim with fog.
+  Each level costs 7 MB on the card. `form.nearer()` has one level less: use it in a browser or on a phone. Without `first` and `last` the land has no end.
+- **Tiles from the disk**: `land.Sheets { folder: "assets/fells", level: 3 }` is a ready `Ground`. It reads one file of 38 KB for each tile. `land.cut(form, 3, folder, ground)` makes these files once from rules or from a map of another program.
+  With level 3 the files have a height each 8 m. A `Ground` of the game can ask it in its own `height` and add small bumps, as `fells` does.
+- **Tiles from a package**: any type with `land.Ground` serves for the picture and for the bodies at once. `files` names what must be read first. The type goes to another thread as a clone, so keep it small.
+- **Bodies**: `carry` keeps the ground round each place that you name, also far from the camera, and takes it away behind them. It is false while a file for the ground below is not read: move nothing until then.
+- **Plants**: `land.Flora { geometry, level, sway }` is a kind, and `plants` says where they stand. Trees belong to level 2 or 3, because a level is seen only as far as its squares reach. Grass belongs to level 0 with a `reach` of its own. They bend in the wind, get wet and carry snow, as the ground does.
+  Rain and snow that fall are [particles](drawing.md) round the camera.
+- **Houses and people**: `tiles.arrived(1)` and `tiles.left(1)` name the tiles of a level that came and went in this turn. [`records`](records.md) keeps what the player changed there.
+- `tools/bit fells "tiles size"` tells how many tiles, plants and bodies are there, and `"tiles height 2000 4096"` how high the ground is.
+
+**How it works.** Each level has 5 x 5 tiles of 128 x 128 squares round the player, in one picture on the card. Near the player lies level 0, and each next one is twice as wide.
+Before a level ends, its corners, slopes and paints change softly to those of the next one, so there is no gap and no jump. A tile that comes late makes only the reach of its level shorter for a moment.
+The picture waits for tiles only at the start and after a jump to a far place.
+
+At most one tile goes to the card in a frame, and the other threads make the numbers of its plants too, so the player does not feel it.
+
+Measured with `fells` on a busy computer (1280x720, RTX 3070, 4 km in 200 seconds, down to the snow): 59 frames a second in the middle of all seconds. The slowest frame of a second is 23 ms in the middle, and below 47 ms in 95 of 100 seconds.
+In the woods at the end, with 275,000 plants, a frame takes the processor 3.9 ms and the card 2.1 ms. The card holds 224 MB at the start and 301 MB from the first thick wood to the end; the game itself never holds more than 290 MB.
+
+**What it cannot do**: dig (`form` is only in [`land.Land`](land.md)), caves, a round planet ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)), and saves: a loaded game makes the tiles again in `start`.

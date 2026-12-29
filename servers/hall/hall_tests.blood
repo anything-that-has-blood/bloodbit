@@ -1,0 +1,126 @@
+/// The whole way over sockets of this computer: a server with rooms, and programs with a match each. Nobody tried them on Windows yet.
+namespace hall
+
+/// A small game: each player has a number that their hand moves.
+@derive(std.Show) struct Sums { all: Vec<i64> }
+
+impl peers.Rules for Sums {
+    fn step(mut me: Sums, hands: [peers.Hand]) { for i in 0..2u64 { me.all[i] += hands[i].x.to_i64() } }
+    fn think(_me: Sums, _seat: u64) -> peers.Hand { peers.Hand {} }
+}
+
+struct Player { wire: http.WsConn, lobby: lobby.Lobby, match_: peers.Match<Sums>, heard: Vec<str> = [], closed: bool = false }
+
+/// A port that was free a moment ago.
+fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.local_port(listener)?
+}
+
+fn say(mut player: Player, line: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { player.wire.send_text(line, std.sys.Clock.now() + 1_000_000_000) ?? () }
+
+/// One player more, when the server answers within three seconds.
+fn enter(mut players: Vec<Player>, port: u16) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    for _ in 0..300 {
+        match (try http.WsConn.connect("ws://127.0.0.1:$port/play", [], .None, http.WsDialConfig { allow_insecure: true, allow_private_ips: true })) {
+            .Ok(wire) => {
+                players.push(Player { wire, lobby: lobby.open("sums-1"), match_: peers.begin(Sums { all: [0, 0] }) })
+                say(mut players[players.len() - 1], "lobby hello the-key-of-player-${100 + players.len()}")
+                return
+            }
+            .Err(_) => std.tasks.sleep(std.time.millis(10)) ?? ()
+        }
+    }
+}
+
+fn leave(move players: Vec<Player>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for player in move players { let Player { wire, .. } = move player; http.WsConn.abort(move wire) }
+}
+
+/// Plays so many turns in the pace of the clock. Each player presses something else.
+fn play(mut players: Vec<Player>, turns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let wait = 1_000_000 / std.num.max(players.len(), 1)
+    for turn in 0..turns {
+        let due = std.sys.Clock.now() + 1_000_000_000 / 60
+        for i in 0..players.len() {
+            while (try players[i].wire.next_event(std.sys.Clock.now() + wait)) is .Ok(event) {
+                match event {
+                    .Some(.Message(.Text(line))) => { players[i].lobby.hear(line); players[i].match_.hear(line); players[i].heard.push(line) }
+                    .None => { players[i].closed = true; break }
+                    _ => {}
+                }
+            }
+            if !(players[i].wire.phase() is .Open) { players[i].closed = true }
+            players[i].match_.step(peers.aimed(geo.vec2(if i == 0 { 0.5 } else { -0.25 }, 0.0)))
+            if players[i].closed { continue }
+            for line in players[i].lobby.tell() { say(mut players[i], line) }
+            if turn % 2 == 0 && !players[i].match_.alone { say(mut players[i], players[i].match_.tell()) }
+        }
+        let now = std.sys.Clock.now()
+        if now < due { std.tasks.sleep(std.time.nanos(due - now)) ?? () }
+    }
+}
+
+bundle Outside = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Signals.Test, std.sys.MemFs, std.tasks.PoolTasks, http.LiteralLookup, std.sys.TlsRoots.Empty, bl.Log.Off }
+
+test "two players over sockets meet by a code and play one match through the server" {
+    if std.os.target() is .Windows { return }
+    provide { Outside, gate.Addresses.Fixed("127.0.0.1"), gate.RoomPages("") } {
+        let port = free_port()?
+        scope {
+            let client = fork { meet(port) }
+            let served: Option<()> = try gate.serve_rooms(lobby.Rules {}, gate.Plan { port })
+            assert std.tasks.Task.join_ok(move client) == "good"
+            assert served.is_some()
+        }
+    }
+}
+
+fn meet(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals.TestControl, http.HostLookup, std.tasks.Tasks } {
+    let players = Vec.new_linear<Player>()
+    for _ in 0..2 { enter(mut players, port) }
+    if players.len() == 2 {
+        players[0].lobby.make()
+        play(mut players, 30)
+        let code = players[0].lobby.code.clone()
+        players[1].lobby.join(code)
+        play(mut players, 180)
+    }
+    let said = if players.len() != 2 { "not all came in" }
+        else if players[1].lobby.code == "" || players[1].match_.alone || players[0].match_.alone { "they did not meet: ${players[1].heard}" }
+        else if players[0].match_.apart is .Some(_) || players[1].match_.apart is .Some(_) { "the matches differ" }
+        else if players[0].match_.now.all[1] >= 0 || players[1].match_.now.all[0] <= 0 { "nobody heard the other: ${players[0].match_.now}" }
+        else { "good" }
+    leave(move players)
+    std.sys.Signals.Test.inject(std.sys.Signal.Term)
+    said
+}
+
+test "one address gets only so many connections, and who floods has to go while the others play on" {
+    if std.os.target() is .Windows { return }
+    provide { Outside, gate.Addresses.Fixed("127.0.0.1"), gate.RoomPages("") } {
+        let port = free_port()?
+        scope {
+            let client = fork { crowd(port) }
+            let served: Option<()> = try gate.serve_rooms(lobby.Rules {}, gate.Plan { port, from_one: 4 })
+            assert std.tasks.Task.join_ok(move client) == "good"
+            assert served.is_some()
+        }
+    }
+}
+
+fn crowd(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Signals.TestControl, http.HostLookup, std.tasks.Tasks } {
+    let players = Vec.new_linear<Player>()
+    for _ in 0..5 { enter(mut players, port); play(mut players, 5) }
+    play(mut players, 20)
+    let one_too_many = players.len() == 5 && players[4].closed && !players[0].closed && !players[3].closed
+    let heavy = "peers 0 ${std.text.repeat("1", 4000)}"
+    for _ in 0..900 { if !players[3].closed { for _ in 0..3 { say(mut players[3], heavy) } }; play(mut players, 1) }
+    players[0].lobby.make()
+    play(mut players, 60)
+    let said = if !one_too_many { "the fifth connection stayed" } else if !players[3].closed { "the flood stayed" } else if players[0].closed || players[0].lobby.code == "" { "the others had to go too" } else { "good" }
+    leave(move players)
+    std.sys.Signals.Test.inject(std.sys.Signal.Term)
+    said
+}

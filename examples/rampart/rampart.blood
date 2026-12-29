@@ -1,0 +1,174 @@
+/// Two armies of 200 and a wall between them with one gate. A click takes one of the blue ones, a second click all of its kind, a drag all in a frame, and C all. The right button sends them, and a drag with it says where they look.
+/// R chooses between move, attack, guard and patrol, F the formation, X stops. Shift puts an order behind the others. Ctrl and a number make a group, the number alone takes it. W, A, S, D move the camera, Q and E turn it.
+/// With a gamepad the right stick points, A takes and B sends. A finger taps and draws the frame. The land that nobody sees lies in the fog.
+/// Shows: Armies and fog. Formations go through a narrow gate and come together again, and each side sees only what no hill and no wall hides from it.
+namespace rampart
+
+struct Figure { coat: bloodbit.Stamp, steel: bloodbit.Stamp }
+
+@derive(Copy) struct Arrow { from_: geo.Place, to: geo.Place, since: f32 }
+@derive(Copy) struct Lies { who: army.Fallen, since: f32 }
+
+/// The seconds that an arrow flies, and that a fallen one lies on the ground.
+const FLIES: f32 = 0.45
+const STAYS: f32 = 9.0
+
+struct Rampart {
+    war: orders.Simulation<army.Army, army.Command, army.Shown>
+    marks: plans.Marks = plans.Marks {}
+    choice: army.Choice = army.Choice {}
+    words: bloodbit.Control
+    hills: land.Land
+    fog: army.Fog
+    figures: Vec<Figure>
+    shaft: bloodbit.Stamp
+    arrows: Vec<Arrow> = []
+    lying: Vec<Lies> = []
+    /// The step whose blows are on their way.
+    known: u64 = 0
+    sheet: bloodbit.Sheet = .{}
+    eye: bloodbit.Survey = bloodbit.Survey { target: geo.Place { x: 0.0, y: 0.0, z: 22.0 }, distance: 88.0, nearest: 14.0, farthest: 170.0, low: 0.55, high: 1.0, reach: geo.Vec2 { x: HALF, y: HALF }, pull: .Never, stick: false, right: false }
+}
+
+const COATS: [u32; 2] = [0x3a6fc4, 0xb8402e]
+const DULL: [u32; 2] = [0x2c4a78, 0x74332a]
+const BOW: u32 = 1
+
+fn figures(mut scene: bloodbit.Scene) -> Vec<Figure> {
+    let up = geo.Quat.IDENTITY
+    let coat = stage.Mesh {}
+    coat.join(bloodbit.box(0.5, 0.7, 0.3), geo.placed(geo.vec3(0.0, 1.05, 0.0), up, geo.Vec3.ONE))
+    coat.join(bloodbit.box(0.18, 0.7, 0.2), geo.placed(geo.vec3(-0.14, 0.35, 0.0), up, geo.Vec3.ONE))
+    coat.join(bloodbit.box(0.18, 0.7, 0.2), geo.placed(geo.vec3(0.14, 0.35, 0.0), up, geo.Vec3.ONE))
+    let sword = stage.Mesh {}
+    sword.join(bloodbit.box(0.28, 0.32, 0.28), geo.placed(geo.vec3(0.0, 1.6, 0.0), up, geo.Vec3.ONE))
+    sword.join(bloodbit.box(0.5, 0.75, 0.08), geo.placed(geo.vec3(-0.3, 1.05, -0.25), up, geo.Vec3.ONE))
+    sword.join(bloodbit.box(0.06, 2.3, 0.06), geo.placed(geo.vec3(0.36, 1.3, -0.15), up, geo.Vec3.ONE))
+    let bow = stage.Mesh {}
+    bow.join(bloodbit.cone(0.22, 0.45), geo.placed(geo.vec3(0.0, 1.65, 0.0), up, geo.Vec3.ONE))
+    bow.join(bloodbit.box(0.05, 1.3, 0.1), geo.placed(geo.vec3(-0.35, 1.1, -0.2), up, geo.Vec3.ONE))
+    let coats = scene.stamp(move coat, roughness: 0.9)
+    [Figure { coat: coats, steel: scene.stamp(move sword, roughness: 0.45, metalness: 0.5) }, Figure { coat: coats, steel: scene.stamp(move bow, roughness: 0.8) }]
+}
+
+fn new_hills(mut scene: bloodbit.Scene) -> land.Land {
+    let hills = land.Land.new(mut scene, land.Field.new(WIDE.to_u64() + 1, WIDE.to_u64() + 1, 1.0, height), [land.Paint { colour: 0x7a9a54 }, land.Paint { colour: 0xb39b78 }, land.Paint { colour: 0x8b8478 }, land.Paint { colour: 0x94a660 }])
+    hills.cover(mut scene, { spot =>
+        let path = geo.smooth_step(7.0, 3.0, std.f32.abs(spot.x + geo.Noise { seed: 6, wide: 30.0 }.flat(spot.x, spot.z) * 2.0))
+        let rock = geo.smooth_step(0.5, 0.75, spot.slope) * (1.0 - path)
+        let dry = geo.Noise { seed: 2, wide: 26.0, layers: 3 }.flat(spot.x, spot.z) * (1.0 - path) * (1.0 - rock)
+        [(1.0 - path) * (1.0 - rock) - dry, path, rock, dry]
+    })
+    hills
+}
+
+/// The wall with its teeth, and two towers at the gate.
+fn build_wall(mut scene: bloodbit.Scene) {
+    let stone = 0xa89f90
+    for side in [-1.0f32, 1.0] {
+        scene.box(HALF - GATE, HIGH + 2.0, THICK * 2.0, at: geo.vec3(side * (HALF + GATE) * 0.5, HIGH * 0.5 - 1.0, 0.0).place(), colour: stone)
+        scene.box(4.4, HIGH + 5.0, 4.8, at: geo.vec3(side * (GATE + 2.2), HIGH * 0.5 + 0.5, 0.0).place(), colour: 0x988f80)
+        for i in 0..24 { scene.box(1.4, 1.0, 0.5, at: geo.vec3(side * (GATE + 6.0 + i.to_f32() * 3.0), HIGH + 0.5, THICK - 0.25).place(), colour: stone) }
+    }
+}
+
+impl bloodbit.Game for Rampart {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Rampart", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Rampart {
+        app.hints(true, way: "Move the camera")
+        app.scene.camera(angle: 42.0, near: 0.5, far: 1200.0)
+        app.scene.sun(at: .{ x: 50.0, y: 70.0, z: 40.0 }, colour: 0xfff0d8, energy: 1.25, reach: 260.0)
+        app.scene.sky = .None
+        app.scene.background = 0x0b1016
+        app.scene.ambient = 0x93a0b4
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        build_wall(mut app.scene)
+        let war = two_sides()
+        let panel = app.menu.panel(.TopLeft)
+        let me = Rampart {
+            words: app.menu.label(panel, " ")
+            hills: new_hills(mut app.scene)
+            fog: army.Fog.new(mut app, war.field.ground)
+            figures: figures(mut app.scene)
+            shaft: bloodbit.Stamp { shadow: false, ..app.scene.stamp(bloodbit.box(0.05, 0.05, 0.9), roughness: 0.9) }
+            war: orders.Simulation.new<army.Army, army.Command, army.Shown>(move war, EACH)
+        }
+        me.choice.open(mut app)
+        me
+    }
+
+    fn job(box: u64) { let _ = orders.job<army.Army, army.Command, army.Shown>(box) }
+    fn parts(mut me: Rampart, mut app: bloodbit.App, mut call: bloodbit.Call) {
+        call.part(mut me.war, mut app)
+        call.part(mut me.hills, mut app)
+        call.part(mut me.marks, mut app)
+    }
+
+    fn turn(mut me: Rampart, mut app: bloodbit.App) {
+        me.eye.update(mut app, { at => height(at.x.to_f32(), at.z.to_f32()).to_f64() })
+        me.draw(mut app)
+    }
+}
+
+fn Rampart.draw(mut me: Rampart, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let choice = std.mem.replace(mut me.choice, army.Choice {})
+    let marks = std.mem.replace(mut me.marks, plans.Marks {})
+    let sight: Vec<u8> = []
+    let figures = me.figures
+    let sent: Option<army.Command> = .None
+    let (blows, fallen): (Vec<army.Blow>, Vec<army.Fallen>) = ([], [])
+    me.war.see { _, new, part =>
+        sight = new.sight.clone()
+        blows = new.blows.clone()
+        fallen = new.fallen.clone()
+        sent = choice.turn(app, new, height)
+        choice.mark(app, mut marks, new, height)
+        for unit in new.units {
+            let at = unit.at.add(unit.went.scale(part - 1.0))
+            let ground = at.with_y(height(at.x.to_f32(), at.z.to_f32()).to_f64())
+            let turn = geo.Quat.looking(geo.vec3(unit.looks.x, 0.0, unit.looks.y), geo.Vec3.UP)
+            sheet.put(figures[unit.kind.to_u64()].coat, at: ground, turn: turn, colour: COATS[unit.side.to_u64()])
+            sheet.put(figures[unit.kind.to_u64()].steel, at: ground, turn: turn, colour: if unit.kind == 0 { 0xc8ccd4 } else { 0x8a6238 })
+        }
+    }
+    if me.known != me.war.steps() {
+        me.known = me.war.steps()
+        for blow in blows { if blow.kind == BOW { me.arrows.push(Arrow { from_: blow.from_, to: blow.to, since: app.time }) } }
+        for who in fallen { me.lying.push(Lies { who, since: app.time }) }
+    }
+    me.lay_arrows(mut sheet, app.time)
+    me.lay_fallen(mut sheet, app.time)
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    me.choice = move choice
+    me.marks = move marks
+    if sent is .Some(command) { me.war.give(command) }
+    app.menu.say(me.words, if me.choice.picked.is_empty() { "Nobody is chosen" } else { "${me.choice.picked.len()} chosen, ${me.choice.shape.word()}. Next order: ${me.choice.deed.word()}" })
+    if sight.len() > 0 { me.fog.show(mut app, sight) }
+}
+
+fn Rampart.lay_arrows(mut me: Rampart, mut sheet: bloodbit.Sheet, now: f32) {
+    me.arrows = [one for one in me.arrows if now - one.since < FLIES]
+    for one in me.arrows {
+        let part = (now - one.since) / FLIES
+        let way = one.to.sub(one.from_)
+        let high = way.length() * 0.12
+        let up = geo.vec3(0.0, 1.3 + 4.0 * high * part * (1.0 - part), 0.0)
+        sheet.put(me.shaft, at: one.from_.lerp(one.to, part).add(up), turn: geo.Quat.looking(way.add(geo.vec3(0.0, 4.0 * high * (1.0 - 2.0 * part), 0.0)), geo.Vec3.UP), colour: 0xf0e6c8)
+    }
+}
+
+/// They lie on their backs, and sink into the ground at the end.
+fn Rampart.lay_fallen(mut me: Rampart, mut sheet: bloodbit.Sheet, now: f32) {
+    me.lying = [one for one in me.lying if now - one.since < STAYS]
+    for one in me.lying {
+        let age = now - one.since
+        let turn = geo.Quat.turned(geo.Vec3.UP, one.who.id.index.to_f32() * 2.4).mul(geo.Quat.turned(geo.Vec3.RIGHT, std.f32.min(age * 4.0, 1.0) * geo.PI * 0.5))
+        let ground = on(one.who.at.x.to_f32(), one.who.at.z.to_f32())
+        sheet.put(me.figures[one.who.kind.to_u64()].coat, at: ground.add(geo.vec3(0.0, 0.18 - std.f32.max(age - STAYS + 1.5, 0.0) * 0.4, 0.0)), turn: turn, colour: DULL[one.who.side.to_u64()])
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Rampart>() } }

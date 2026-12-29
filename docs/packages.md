@@ -30,7 +30,7 @@ A package gives a struct with the trait `bloodbit.Part`. Only `about` must be th
 | What | How |
 | --- | --- |
 | Its name, the engine and the systems that it fits | `about`: `About { name: "ink", fits: "0.1", systems: ["linux", "web"] }`. When it does not fit, `app.faults` says so in clear words |
-| Work in a turn | `start`, `before` and `after` the turn of the game, and `step` in even steps of `About.each` seconds. A pause stops all of them |
+| Work in a turn | `start`, `before` and `after` the turn of the game, `worked` when the jobs that the picture waits for are done ([jobs.md](jobs.md)), and `step` in even steps of `About.each` seconds. A pause stops all of them |
 | What it keeps | the fields of the struct, with `@derive(papers.Kept)`. When their meaning changes, `About.form` gets another number, and `renew` gets the old one after an old game was loaded |
 | Rules that must hold | `promises`, as in a game: `tools/bit` and `blood test` stop when one breaks |
 | Words for an agent | `answer`: `tools/bit alps "land height 12 40"`, `tools/bit tale "talk quests"`. `About.asks` lists the words |
@@ -59,6 +59,7 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 - A shader with a mistake changes nothing in the picture; `tools/bit` tells the line.
 
 `packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). `packages/wreck` lets houses fall down and burn, see [wreck.md](wreck.md). `packages/rides` moves cars, aeroplanes and boats, see [rides.md](rides.md). `packages/cutscene` plays film scenes from a text, see [cutscene.md](cutscene.md). `packages/feats` has fights and ways over walls, see [feats.md](feats.md). `packages/layout` makes a world from rules, see [layout.md](layout.md). `packages/kiln` makes only the assets that changed, see [kiln.md](kiln.md). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
+`packages/army` commands many units, see [army.md](army.md). `packages/lobby` brings players together by a code, see [lobby.md](lobby.md).
 
 ## Known packages
 

@@ -47,11 +47,13 @@ void vertex() {
 }
 "
 
-const MIDDLE: str = "void fragment() {
+const SEEN: str = "void fragment() {
     vec2 at = slope_at(spot.xz).xy;
     vec2 flat_lean = texture(slopes, at).rg * 2.0 - 1.0;
-    vec3 normal = vec3(flat_lean.x, sqrt(max(1.0 - dot(flat_lean, flat_lean), 0.0001)), flat_lean.y);
     vec4 much = texture(covers, at);
+"
+
+const MIDDLE: str = "    vec3 normal = vec3(flat_lean.x, sqrt(max(1.0 - dot(flat_lean, flat_lean), 0.0001)), flat_lean.y);
     vec3 sides = pow(abs(normal), vec3(6.0));
     sides /= sides.x + sides.y + sides.z;
     vec2 top = spot.xz;
@@ -63,6 +65,73 @@ const MIDDLE: str = "void fragment() {
     vec3 lean = vec3(0.0);
     float rough = 0.0;
     float whole = 0.0001;
+"
+
+/// The start of the look of tiles. All tiles lie in one picture: level below level, 5 x 5 tiles of each. A tile of 131 x 131 heights has its place there from its own numbers,
+/// so a new tile takes the place of one that is five tiles away.
+const TILES_START: str = "shader_type spatial;
+render_mode world_vertex_coords, stands_still;
+uniform sampler2D heights : filter_nearest, repeat_disable;
+uniform sampler2D slopes : filter_linear, repeat_disable;
+uniform sampler2D covers : filter_linear, repeat_disable;
+uniform sampler2D fars : filter_linear, repeat_disable;
+uniform vec4 size;
+uniform vec2 depth;
+uniform vec4 eye;
+uniform vec3 middle;
+uniform vec2 turn;
+uniform vec4 near_reach;
+uniform vec4 far_reach;
+uniform vec4 last_reach;
+uniform vec2 weather;
+varying vec3 spot;
+varying vec2 texel;
+varying float share;
+float height_at(vec2 at) {
+    vec3 parts = texelFetch(heights, ivec2(at + 0.5), 0).rgb;
+    return depth.x + dot(parts, vec3(255.0 * 65536.0, 255.0 * 256.0, 255.0)) / 16777215.0 * depth.y;
+}
+float reach_of(float level) {
+    vec4 some = level < 3.5 ? near_reach : (level < 7.5 ? far_reach : last_reach);
+    float one = mod(level, 4.0);
+    return one < 0.5 ? some.x : (one < 1.5 ? some.y : (one < 2.5 ? some.z : some.w));
+}
+void vertex() {
+    float wide = MODEL_MATRIX[0].x;
+    float level = floor(log2(wide / (32.0 * size.z)) + 0.5);
+    float step = exp2(level);
+    vec2 first = floor((MODEL_MATRIX[3].xz - middle.xz - wide * 0.5) / size.z + 0.5);
+    vec2 whole = floor((first + turn) / step + 0.5);
+    vec2 tile = floor(whole / 128.0);
+    vec2 corner = mod(tile, 5.0) * 131.0 + 1.0 + whole - tile * 128.0;
+    corner.y += level * 655.0;
+    vec2 one = CUSTOM0.xy;
+    vec2 other = one - mod(one, 2.0);
+    vec2 way = (first + one * step) * size.z - eye.xz;
+    share = clamp(sqrt(dot(way, way) + eye.y * eye.y) / reach_of(level) * 5.0 - 4.0, 0.0, 1.0);
+    vec2 inner = mix(one, other, share);
+    texel = corner + inner;
+    vec2 place = (first + inner * step) * size.z;
+    spot = vec3(place.x, mix(height_at(corner + one), height_at(corner + other), share), place.y);
+    VERTEX = spot + middle;
+    vec4 lean = textureLod(slopes, (texel + 0.5) / size.xy, 0.0) * 2.0 - 1.0;
+    vec2 way_up = mix(lean.rg, lean.ba, share);
+    NORMAL = vec3(way_up.x, sqrt(max(1.0 - dot(way_up, way_up), 0.0001)), way_up.y);
+}
+"
+
+const TILES_SEEN: str = "void fragment() {
+    vec2 at = (texel + 0.5) / size.xy;
+    vec4 leans = texture(slopes, at) * 2.0 - 1.0;
+    vec2 flat_lean = mix(leans.rg, leans.ba, share);
+    vec4 much = mix(texture(covers, at), texture(fars, at), share);
+"
+
+const TILES_END: str = "    float white = weather.y * smoothstep(0.62, 0.9, normal.y + (rough / whole - 0.9) * 0.3);
+    ALBEDO = mix(colour / whole * (1.0 - 0.45 * weather.x), vec3(0.82, 0.86, 0.92), white);
+    ROUGHNESS = mix(rough / whole * (1.0 - 0.5 * weather.x), 0.8, white);
+    NORMAL = normalize(mat3(VIEW_MATRIX) * (normal + lean / whole * (1.0 - 0.8 * white)));
+}
 "
 
 const END: str = "    ALBEDO = colour / whole;
@@ -82,20 +151,21 @@ const OWN_END: str = "    colour /= whole;
 }
 "
 
-/// One paint from one side. Far away its picture gets larger, so that nobody sees it again and again.
-fn side(i: u64, weight: str, plane: str, tilt: str, pictured: bool, bent: bool) -> str {
+/// One paint from one side. Far away its picture gets larger, so that nobody sees it again and again. `phase` is where the picture begins, near and far.
+fn side(i: u64, weight: str, plane: str, tilt: str, pictured: bool, bent: bool, phase: (str, str)) -> str {
     let text = "        if (sides.$weight > 0.02) {\n"
-    if pictured { text = "$text            if (away < 1.0) one += textureGrad(picture$i, $plane / metres$i, ${plane}_x / metres$i, ${plane}_y / metres$i).rgb * (sides.$weight * (1.0 - away));
-            if (away > 0.0) one += textureGrad(picture$i, $plane / metres$i * 0.13, ${plane}_x / metres$i * 0.13, ${plane}_y / metres$i * 0.13).rgb * (sides.$weight * away);\n" }
-    if bent { text = "$text            bump = textureGrad(normal$i, $plane / metres$i, ${plane}_x / metres$i, ${plane}_y / metres$i);
+    if pictured { text = "$text            if (away < 1.0) one += textureGrad(picture$i, $plane / metres$i${phase.0}, ${plane}_x / metres$i, ${plane}_y / metres$i).rgb * (sides.$weight * (1.0 - away));
+            if (away > 0.0) one += textureGrad(picture$i, $plane / metres$i * 0.13${phase.1}, ${plane}_x / metres$i * 0.13, ${plane}_y / metres$i * 0.13).rgb * (sides.$weight * away);\n" }
+    if bent { text = "$text            bump = textureGrad(normal$i, $plane / metres$i${phase.0}, ${plane}_x / metres$i, ${plane}_y / metres$i);
             tilt = (vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0) * (sides.$weight * bend$i);
             turn += $tilt;\n" }
     "$text        }\n"
 }
 
-fn paint_text(i: u64, pictured: bool, bent: bool) -> str {
+fn paint_text(i: u64, pictured: bool, bent: bool, phased: bool) -> str {
     let part = ["r", "g", "b", "a"][i]
-    let sides = if pictured || bent { "${side(i, "y", "top", "vec3(tilt.x, 0.0, -tilt.y)", pictured, bent)}${side(i, "x", "left", "vec3(0.0, tilt.y, tilt.x)", pictured, bent)}${side(i, "z", "front", "vec3(tilt, 0.0)", pictured, bent)}" } else { "" }
+    let phases = if phased { [(" + phase$i.xy", " + phase$i.zw"), (" + vec2(phase$i.y, 0.0)", " + vec2(phase$i.w, 0.0)"), (" + vec2(phase$i.x, 0.0)", " + vec2(phase$i.z, 0.0)")] } else { [("", ""), ("", ""), ("", "")] }
+    let sides = if pictured || bent { "${side(i, "y", "top", "vec3(tilt.x, 0.0, -tilt.y)", pictured, bent, phases[0])}${side(i, "x", "left", "vec3(0.0, tilt.y, tilt.x)", pictured, bent, phases[1])}${side(i, "z", "front", "vec3(tilt, 0.0)", pictured, bent, phases[2])}" } else { "" }
     "    if (much.$part > 0.004) {
         vec3 one = vec3(${if pictured { "0.0" } else { "1.0" }}), turn = vec3(0.0);
         vec4 bump;
@@ -112,6 +182,11 @@ $sides        float force = much.$part * (0.15 + dot(one, vec3(0.6)));
 
 /// `own` is a text of the game with a function `ground`, or empty.
 fn land_text(paints: [Paint], own: str = "") -> str {
+    if own == "" { ground_text(paints, START, SEEN, END, false) } else { ground_text(paints, START, "$own\n$SEEN", OWN_END, false) }
+}
+fn tiles_text(paints: [Paint]) -> str { ground_text(paints, TILES_START, TILES_SEEN, TILES_END, true) }
+
+fn ground_text(paints: [Paint], start: str, seen: str, end: str, phased: bool) -> str {
     let names = ""
     let body = ""
     for i in 0..paints.len() {
@@ -119,9 +194,33 @@ fn land_text(paints: [Paint], own: str = "") -> str {
         let pictured = paint.picture != bloodbit.Texture.NONE || paint.material.is_some()
         let bent = paint.normal != bloodbit.Texture.NONE || paint.material.is_some()
         names = "${names}uniform vec4 paint$i : source_color;\nuniform float metres$i;\nuniform float rough$i;\nuniform float bend$i;\n"
+        if phased && (pictured || bent) { names = "${names}uniform vec4 phase$i;\n" }
         if pictured { names = "${names}uniform sampler2D picture$i : source_color, filter_linear_mipmap_anisotropic;\n" }
         if bent { names = "${names}uniform sampler2D normal$i : filter_linear_mipmap_anisotropic;\n" }
-        body = "$body${paint_text(i, pictured, bent)}"
+        body = "$body${paint_text(i, pictured, bent, phased)}"
     }
-    if own == "" { "$START$names$MIDDLE$body$END" } else { "$START$names$own\n$MIDDLE$body$OWN_END" }
+    "$start$names$seen$MIDDLE$body$end"
+}
+
+fn colour_paints(mut scene: bloodbit.Scene, material: bloodbit.Material, paints: [Paint]) {
+    for i in 0..paints.len() {
+        let paint = paints[i]
+        let colour = geo.hex(paint.colour)
+        scene.give(material, "paint$i", [colour.r, colour.g, colour.b, 1.0])
+        scene.give(material, "metres$i", [paint.metres])
+        scene.give(material, "rough$i", [paint.roughness])
+        scene.give(material, "bend$i", [paint.normal_depth])
+    }
+}
+
+/// Gives the look the pictures of its paints. Those of a material come when its file is read.
+fn wear(mut scene: bloodbit.Scene, look: bloodbit.Material, paints: [Paint], mut pictures: [bloodbit.Texture; 8]) {
+    for i in 0..paints.len() {
+        let paint = paints[i]
+        let picture = if paint.material is .Some(material) { scene.picture_of(material, "picture") } else { paint.picture }
+        let normal = if paint.material is .Some(material) { scene.picture_of(material, "bumps") } else { paint.normal }
+        if picture != pictures[i * 2] { pictures[i * 2] = picture; scene.give_texture(look, "picture$i", picture) }
+        if normal != pictures[i * 2 + 1] { pictures[i * 2 + 1] = normal; scene.give_texture(look, "normal$i", normal) }
+        if paint.material.is_some() { scene.give(look, "bend$i", [if normal == bloodbit.Texture.NONE { 0.0 } else { paint.normal_depth }]) }
+    }
 }

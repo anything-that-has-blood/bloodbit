@@ -49,11 +49,11 @@ sh tools/build.sh cove_server && tools/bit web cove
 dist/cove_server                                  # then open http://127.0.0.1:8080 in two windows
 ```
 
-[`examples/cove/server`](../examples/cove/server/server.blood) is all of it:
+[`examples/cove/server`](../examples/cove/server/server.blood) is all of it, without its rooms:
 
 ```blood
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, gate.WrongWorld, gate.WrongPlan } {
-    provide { std.tasks.PoolTasks, bl.Log.Stderr } {
+    provide { std.tasks.PoolTasks, bl.Log.Stderr, gate.Machine } {
         provide { gate.Pages("dist/cove-web") } { gate.serve(cove.Cove {}, gate.plan(gate.Plan { keeps: "dist/cove.world", computers: 4 })?)? }
     }
 }
@@ -62,8 +62,11 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, gate.WrongWorld, g
 - **It needs no window, no graphics card and no SDL**, only the C library of the system: one file to copy.
 - `keeps` is the file of the world. The server saves it every `each` seconds and at the end (Ctrl+C or SIGTERM), and goes on with it at the next start. A crash loses at most 30 seconds.
   **A file that it cannot read stops the start**, so a wrong version never writes over a world. Give new fields of the world a first value, as for [saves](saving.md).
-- `GATE_ADDRESS`, `GATE_PORT`, `GATE_KEEPS`, `GATE_MOST` and `GATE_ORIGINS` in the environment change the plan. Without `GATE_ADDRESS=0.0.0.0` only this computer reaches the server.
+- `GATE_ADDRESS`, `GATE_PORT`, `GATE_KEEPS`, `GATE_MOST`, `GATE_FROM_ONE`, `GATE_PROXY` and `GATE_ORIGINS` in the environment change the plan. Without `GATE_ADDRESS=0.0.0.0` only this computer reaches the server.
 - **For players outside put a proxy with a certificate in front**, such as Caddy: `play.example.org { reverse_proxy 127.0.0.1:8080 }`. The server speaks plain HTTP, and without TLS everybody on the way can read the key of a player.
+  Set `GATE_PROXY=1` then: all players come from the address of the proxy, and it says in `X-Forwarded-For` who they are. Without a proxy leave it out, because each player could write there what they like.
+- One address may hold 32 connections (`GATE_FROM_ONE`), open one more each second after the first 40, and send 512 KB a second; one connection may send 64 KB. What is more waits, and who goes on for ten seconds has to go.
+- `gate.serve_worlds` has a world for each room, and players find it by a code: see [lobby.md](lobby.md#the-server).
 - The file of the world has the keys of all players. Start the server as a user of its own, with `umask 077`.
 - `/healthz` answers while the server lives. The log has each page that somebody asked for, and never a key.
 
@@ -140,7 +143,7 @@ that loses some, so WebTransport can take its place later without a change of a 
 - Tried on one computer with Linux: two and 40 players over sockets in `blood test`, pages in a hidden Chrome, two programs with the bridge, and lines that come late, twice, mixed or not at all without a network between.
   Nobody tried it between two computers, on Windows, or behind a proxy.
 - One thread plays the world, and one answers HTTP. A world that needs more must be cut into several servers, each with its file.
-- A message from one address is as good as from another: nothing limits how many connections one computer opens, except the places of the server. The proxy can.
+- The limits for one address count what is a WebSocket already. How fast somebody asks for pages only the proxy can limit. On Windows the server does not learn the address without a proxy.
 - Who changes their program can still see what `see` gives, and can let a program press the keys.
 - The bridge works where a shell has pipes: Linux and macOS. Phones have no way for a program yet. The page has a stick and a button for fingers, but nobody tried it on a true phone.
-- Accounts, a list of rooms and chat are not here ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)). The key is enough to know a player again.
+- There are no accounts: the key is enough to know a player again. [A lobby](lobby.md) has the rooms.

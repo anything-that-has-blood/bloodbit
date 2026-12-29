@@ -1,0 +1,189 @@
+/// A land without an end as plain data: rules or files say how high each place is, and the other threads make tiles of it.
+namespace land
+
+/// So many squares of heights lie along one side of a tile.
+const TILE: u64 = 128
+/// Heights beyond the rim of a tile, so that slopes are the same on both sides of it.
+const RIM: u64 = 4
+/// Heights along a side of a tile with all of its rim, and with the one that the card gets.
+const WIDE: u64 = 137
+const SLOT: u64 = 131
+/// The rows of a tile that one part of the work makes.
+const ROWS: u64 = 16
+
+/// One square part of a large land. A tile of level 0 has the finest heights, and each level is twice as wide as the one before. Tile (0, 0) begins at the middle of the world.
+@derive(Copy, Eq, Hash, std.Show) pub struct Tile { pub level: u32, pub x: i64, pub z: i64 }
+
+/// What all tiles of a land have in common.
+@derive(Copy, std.Show) pub struct Form {
+    /// Metres between two heights of level 0.
+    pub cell: f32 = 1.0
+    /// With 6 levels and 1 metre between heights the player sees 5 km. One level more doubles that and costs 7 MB on the card.
+    pub levels: u32 = 6
+    /// No ground is below or above this.
+    pub low: f32 = -200.0
+    pub high: f32 = 800.0
+    /// The first tile of the highest level, and the one after the last, on both sides. Without them the land has no end.
+    pub first: Option<(i64, i64)> = Option.None
+    pub last: Option<(i64, i64)> = Option.None
+}
+
+/// One place of a large land. `slope` is 0 on flat ground, 1 at 45 degrees, and more where it is steeper.
+@derive(Copy, std.Show) pub struct Site { pub x: f64, pub z: f64, pub height: f32, pub slope: f32 }
+
+/// A tree, a stone or a tuft of grass on a tile. `kind` is its number in the plants of `Tiles.new`.
+@derive(Copy, std.Show) pub struct Plant { pub kind: u32, pub at: geo.Place, pub turn: geo.Quat = geo.Quat.IDENTITY, pub size: geo.Vec3 = geo.Vec3.ONE, pub colour: u32 = 0xffffff }
+
+/// Who says what a large land looks like: rules of the game, a package, or `Sheets` with files. Each tile is made by a clone on another thread, so keep it small.
+pub trait Ground {
+    /// The files that a tile needs. They are read first, and `read` gets their bytes in the same order. A file that is not there is empty.
+    fn files(me: Self, form: Form, tile: Tile) -> Vec<str> { [] }
+    fn read(mut me: Self, form: Form, tile: Tile, move files: Vec<Vec<u8>>) {}
+    /// The height of the ground in metres. It must depend on nothing but the place, or the tiles do not fit together.
+    fn height(me: Self, x: f64, z: f64) -> f32
+    /// How much of each paint lies there, from 0 to 1.
+    fn cover(me: Self, site: Site) -> [f32; 4] { [1.0, 0.0, 0.0, 0.0] }
+    /// What grows on a tile. Things that are seen from far away belong to a higher level: give nothing for the others.
+    fn plants(me: Self, form: Form, tile: Tile) -> Vec<Plant> { [] }
+}
+
+/// The same land with one level less, for a browser or a phone: the player sees half as far, and the card needs 7 MB less.
+pub fn Form.nearer(form: Form) -> Form requires form.levels > 1 {
+    Form { cell: form.cell, levels: form.levels - 1, low: form.low, high: form.high, first: twice(form.first), last: twice(form.last) }
+}
+fn twice(at: Option<(i64, i64)>) -> Option<(i64, i64)> { let one = at?; .Some((one.0 * 2, one.1 * 2)) }
+
+/// Metres between two heights of a tile, and along its side.
+pub fn Form.step(form: Form, level: u32) -> f64 { form.cell.to_f64() * (1u64 << level.to_u64()).to_f64() }
+pub fn Form.wide(form: Form, level: u32) -> f64 { form.step(level) * TILE.to_f64() }
+
+/// The tile of a level in which a place is.
+pub fn Form.tile(form: Form, level: u32, x: f64, z: f64) -> Tile {
+    let wide = form.wide(level)
+    Tile { level, x: std.f64.floor(x / wide).to_i64(), z: std.f64.floor(z / wide).to_i64() }
+}
+
+/// The corner of a tile with the lowest x and z, at height 0.
+pub fn Form.corner(form: Form, tile: Tile) -> geo.Place { geo.place(tile.x.to_f64() * form.wide(tile.level), 0.0, tile.z.to_f64() * form.wide(tile.level)) }
+
+/// The tile of another, higher level in which a tile lies.
+pub fn Tile.above(tile: Tile, level: u32) -> Tile requires level >= tile.level {
+    let count = 1i64 << (level - tile.level).to_i64()
+    Tile { level, x: std.i64.div_floor(tile.x, count), z: std.i64.div_floor(tile.z, count) }
+}
+
+/// Whether a tile is inside of the land.
+pub fn Form.has(form: Form, tile: Tile) -> bool {
+    let top = tile.above(form.levels - 1)
+    if form.first is .Some(first) { if top.x < first.0 || top.z < first.1 { return false } }
+    if form.last is .Some(last) { if top.x >= last.0 || top.z >= last.1 { return false } }
+    true
+}
+
+/// What the other thread made of a tile.
+struct Made {
+    /// Heights row by row, with all of the rim until the work is over.
+    numbers: Vec<f32> = []
+    heights: Vec<u8> = []
+    slopes: Vec<u8> = []
+    covers: Vec<u8> = []
+    /// The paints as the next level has them, so that the change to it is not seen.
+    fars: Vec<u8> = []
+    /// The lowest and the highest ground in each of the 4 x 4 squares that are drawn.
+    ends: Vec<(f32, f32)> = []
+    /// The plants of each kind, as the card gets them.
+    piles: Vec<bloodbit.Pile> = []
+}
+
+/// The work for one tile. `bare`: only the heights, for a body that nobody sees near.
+pub struct Shaping<G> { ground: G, form: Form, tile: Tile, files: Vec<Vec<u8>> = [], stamps: Vec<bloodbit.Stamp> = [], bare: bool = false, row: u64 = 0, made: Made = Made {}, evens: Vec<([f32; 2], [f32; 4])> = [] }
+
+/// Lets a tile in a box be made, when it is one of this ground. A game writes `fn job(box: u64) { let _ = land.work_on<Hills>(box) }`.
+pub fn work_on<G: Ground + std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Shaping<G>>(box) }
+
+impl<G: Ground> bloodbit.Job for Shaping<G> {
+    fn work(mut me: Shaping<G>) {
+        if me.row == 0 { Ground.read<G>(mut me.ground, me.form, me.tile, std.mem.take(mut me.files)) }
+        for _ in 0..ROWS { if !me.over() { me.make_row(); me.row += 1 } }
+        if me.over() && me.made.numbers.len() == WIDE * WIDE { me.made.numbers = inner(me.made.numbers) }
+    }
+    fn more(me: Shaping<G>) -> bool { !me.over() }
+}
+
+fn Shaping.over<G>(me: Shaping<G>) -> bool { me.row == (if me.bare { WIDE } else { WIDE + EVENS + SLOT + 1 }) }
+
+/// Places of the next level in a tile, along a side.
+const EVENS: u64 = 67
+
+fn Shaping.make_row<G: Ground>(mut me: Shaping<G>) {
+    if me.row < WIDE {
+        let z = me.place(me.tile.z, me.row)
+        for i in 0..WIDE { me.made.numbers.push(geo.clamp(Ground.height<G>(me.ground, me.place(me.tile.x, i), z), me.form.low, me.form.high)) }
+        return
+    }
+    if me.row < WIDE + EVENS {
+        let row = (me.row - WIDE) * 2 + 2
+        for i in 0..EVENS { me.evens.push(me.site(i * 2 + 2, row, 2)) }
+        return
+    }
+    if me.row < WIDE + EVENS + SLOT { me.write(me.row - WIDE - EVENS); return }
+    for z in 0..4u64 { for x in 0..4u64 { me.made.ends.push(ends_in(me.made.numbers, x * SIDE + RIM, z * SIDE + RIM)) } }
+    for stamp in me.stamps { me.made.piles.push(bloodbit.pile(stamp)) }
+    for one in Ground.plants<G>(me.ground, me.form, me.tile) {
+        if one.kind.to_u64() < me.stamps.len() { me.made.piles[one.kind.to_u64()].put(at: one.at, turn: one.turn, size: one.size, colour: one.colour) }
+    }
+}
+
+/// Metres from the middle of the world of a column or a row, the first one that of the rim. It is the same number in each tile and on each level.
+fn place_in(form: Form, tile: Tile, along: i64, one: u64) -> f64 { ((along * TILE.to_i64() + one.to_i64() - RIM.to_i64()) * (1i64 << tile.level.to_i64())).to_f64() * form.cell.to_f64() }
+fn Shaping.place<G>(me: Shaping<G>, along: i64, one: u64) -> f64 { place_in(me.form, me.tile, along, one) }
+
+/// The lean of the ground and its paints, from heights that are `far` columns and rows away.
+fn Shaping.site<G: Ground>(me: Shaping<G>, column: u64, row: u64, far: u64) -> ([f32; 2], [f32; 4]) {
+    let at = row * WIDE + column
+    let twice = 2.0 * me.form.step(me.tile.level).to_f32() * far.to_f32()
+    let x = (me.made.numbers[at - far] - me.made.numbers[at + far]) / twice
+    let z = (me.made.numbers[at - far * WIDE] - me.made.numbers[at + far * WIDE]) / twice
+    let slope = std.f32.sqrt(x * x + z * z)
+    let long = std.f32.sqrt(slope * slope + 1.0)
+    ([x / long, z / long], Ground.cover<G>(me.ground, Site { x: me.place(me.tile.x, column), z: me.place(me.tile.z, row), height: me.made.numbers[at], slope }))
+}
+
+/// One row of the four pictures. Between two places of the next level lies the mean of them, as the card shows it there.
+fn Shaping.write<G: Ground>(mut me: Shaping<G>, row: u64) {
+    let long = me.form.high - me.form.low
+    for column in 0..SLOT {
+        let whole = (((me.made.numbers[(row + 3) * WIDE + column + 3] - me.form.low) / long).to_f64() * 16777215.0 + 0.5).to_u32()
+        for byte in [(whole >> 16).to_u8(), (whole >> 8 & 255).to_u8(), (whole & 255).to_u8(), 0] { me.made.heights.push(byte) }
+        let (lean, much) = me.site(column + 3, row + 3, 1)
+        let (left, back) = ((column + 1) / 2, (row + 1) / 2)
+        let (right, front) = ((column + 2) / 2, (row + 2) / 2)
+        let four = [me.evens[back * EVENS + left], me.evens[back * EVENS + right], me.evens[front * EVENS + left], me.evens[front * EVENS + right]]
+        for k in 0..2u64 { me.made.slopes.push(byte_of(lean[k] * 0.5 + 0.5)) }
+        for k in 0..2u64 { me.made.slopes.push(byte_of((four[0].0[k] + four[1].0[k] + four[2].0[k] + four[3].0[k]) * 0.125 + 0.5)) }
+        for k in 0..PAINTS { me.made.covers.push(byte_of(much[k])); me.made.fars.push(byte_of((four[0].1[k] + four[1].1[k] + four[2].1[k] + four[3].1[k]) * 0.25)) }
+    }
+}
+
+fn ends_in(numbers: [f32], left: u64, back: u64) -> (f32, f32) {
+    let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for z in back..back + SIDE + 1 { for x in left..left + SIDE + 1 { low = std.f32.min(low, numbers[z * WIDE + x]); high = std.f32.max(high, numbers[z * WIDE + x]) } }
+    (low, high)
+}
+
+/// The heights without their rim, as a body needs them.
+fn inner(numbers: [f32]) -> Vec<f32> {
+    let some: Vec<f32> = Vec.with_capacity((TILE + 1) * (TILE + 1))
+    for z in 0..TILE + 1 { for x in 0..TILE + 1 { some.push(numbers[(z + RIM) * WIDE + x + RIM]) } }
+    some
+}
+
+/// The height between the heights of a tile, exactly as a body meets it. `x` and `z` count in its cells.
+fn height_in(numbers: [f32], x: f64, z: f64) -> f32 {
+    let (column, u) = square(x.to_f32(), TILE + 1)
+    let (row, v) = square(z.to_f32(), TILE + 1)
+    let first = row * (TILE + 1) + column
+    let near = numbers[first]
+    let far = numbers[first + TILE + 2]
+    if u > v { let side = numbers[first + 1]; near + (side - near) * u + (far - side) * v } else { let side = numbers[first + TILE + 1]; near + (side - near) * v + (far - side) * u }
+}
