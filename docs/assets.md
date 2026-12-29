@@ -24,6 +24,7 @@ tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that yo
 
 Beside each file lies one with `.txt` at the end: title, author, licence, address, what was changed, what it is (`--about`) and how it came to life (`--made`). `tools/bit describe PATH` writes the last two for a file that is there already, see [the way of an asset](sandbox.md#the-way-of-an-asset). `assets/CREDITS.txt` holds all of them, and
 `tools/bit pack` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
+The small picture that `add` shows comes from a program that it builds once. After a change of the engine it goes on with that one and says so; `--no-look` leaves the picture out.
 
 ## In a game
 

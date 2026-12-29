@@ -1,0 +1,378 @@
+/// What is on a road and is no car of the traffic: people, wrecks, boxes. Cars stop before it, go round it, or turn back.
+namespace roads
+
+/// Metres that a car leaves before something that stands, so that it can still go round it.
+const OFF_IT: f32 = 4.5
+/// Metres in which a car comes over to the other lane.
+const SWINGS: f32 = 6.0
+const PASSES: f32 = 6.0
+/// Seconds in which a car turns round, and those that it waits before a road that is shut by something.
+const TURNS: f32 = 3.5
+const PATIENCE: f32 = 24.0
+const COURTESY: f32 = 7.0
+/// Seconds that cars look ahead for people.
+const SOON: f32 = 2.5
+/// Half of a car, and some room beside it.
+const BESIDE: f32 = 1.05
+
+/// `traffic.things = [...]`, new in each step: who or what stands or goes there.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Thing {
+    /// Its middle on the ground, and how it lies: `long` metres along `ahead`, `wide` metres across.
+    pub at: geo.Vec3
+    pub ahead: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+    pub long: f32 = 0.7
+    pub wide: f32 = 0.7
+    pub speed: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// It asks to cross: only a car that can stop with ease does.
+    pub asks: bool = false
+    /// Cars go round it when it stands: a wreck, and not somebody who walks.
+    pub stays: bool = false
+    /// For the game: whose number it is. `traffic.why` tells it.
+    pub tag: u32 = 0
+}
+
+/// With the ground that somebody walks over in the next seconds.
+fn Thing.soon(me: Thing) -> Thing {
+    let pace = me.speed.length()
+    if me.stays || me.asks || pace < 0.2 { return me }
+    Thing { at: me.at.add(me.speed.scale(SOON * 0.5)), ahead: me.speed.scale(1.0 / pace), long: pace * SOON + me.long, wide: me.wide, ..me }
+}
+
+/// A piece of a lane that is not free, in metres along its edge.
+@derive(Copy) struct Block { from_: f32, to: f32, speed: f32, asks: bool, stays: bool, thing: u32 }
+
+/// Puts all things on the lanes and the junctions where they are.
+fn Traffic.place_things(mut me: Traffic, net: Net) {
+    while me.blocks.len() < me.rows.len() { me.blocks.push([]) }
+    while me.on_nodes.len() < net.nodes.len() { me.on_nodes.push([]) }
+    for row in me.blocked { me.blocks[row].clear() }
+    for node in me.blocked_nodes { me.on_nodes[node].clear() }
+    me.blocked = []
+    me.blocked_nodes = []
+    for i in 0..me.things.len() {
+        let thing = me.things[i].soon()
+        for way in net.about(thing.at) {
+            if net.kinds.all[net.law(way)].net != "road" { continue }
+            let one = net.ways[way.to_u64()]
+            let (along, far) = one.near(thing.at)
+            let reach = (thing.long + thing.wide) * 0.5
+            if far > net.half(way) + reach { continue }
+            let (place, line) = one.at(along)
+            if std.f32.abs(place.y - thing.at.y) > 2.0 { continue }
+            let way_on = flat(line).normalized()
+            let right = geo.vec3(-way_on.z, 0.0, way_on.x)
+            let aside = thing.at.sub(place).dot(right)
+            let (lies, across) = (std.f32.abs(thing.ahead.dot(way_on)), std.f32.abs(thing.ahead.dot(right)))
+            along += thing.at.sub(place).dot(way_on)
+            let (half, wide) = (lies * thing.long * 0.5 + across * thing.wide * 0.5, across * thing.long * 0.5 + lies * thing.wide * 0.5)
+            for back in [false, true] {
+                let edge = edge_of(way, back)
+                let (at, beside, speed) = if back { (one.length - along, -aside, -thing.speed.dot(way_on)) } else { (along, aside, thing.speed.dot(way_on)) }
+                let end = net.end_of(edge)
+                if at > net.ends(edge) - half { let list = me.on_nodes[end.to_u64()]; if !list.contains(i.to_u32()) { me.on_nodes[end.to_u64()].push(i.to_u32()); me.blocked_nodes.push(end.to_u64()) } }
+                // On a junction the line over it says who is in the way.
+                if at + half < (if net.is_free(net.start_of(edge)) { 0.0 } else { net.begins(edge) }) || at - half > (if net.is_free(end) { one.length } else { net.ends(edge) }) { continue }
+                for lane in 0..net.lanes(edge) {
+                    if std.f32.abs(beside - net.beside(edge, lane)) > wide + BESIDE { continue }
+                    let row = me.row(edge, lane)
+                    me.blocks[row].push(Block { from_: at - half, to: at + half, speed, asks: thing.asks, stays: thing.stays, thing: i.to_u32() })
+                    me.blocked.push(row)
+                }
+            }
+        }
+    }
+    // Who goes round something takes a piece of the lane of the others.
+    for i in 0..me.cars.len() {
+        let car = me.cars[i]
+        if car.round <= 0.0 && car.veer <= 0.0 { continue }
+        if car.veer > 0.0 { me.keep(net, car.edge ^ 1, car.along - car.long - 1.0, car.along + 1.0); continue }
+        for piece in me.pieces(net, car, car.round) { me.keep(net, piece.edge, std.f32.max(piece.base - car.long, 0.0), std.f32.min(piece.base + car.round, net.long(piece.edge))) }
+    }
+}
+
+/// Takes a piece of the lane beside an edge, from and to in metres along that edge.
+fn Traffic.keep(mut me: Traffic, net: Net, edge: u32, from_: f32, to: f32, asks: bool = false) {
+    if to <= from_ { return }
+    let row = me.row(edge ^ 1, 0)
+    me.blocks[row].push(Block { from_: net.long(edge) - to, to: net.long(edge) - from_, speed: 0.0, asks, stays: false, thing: NONE })
+    me.blocked.push(row)
+}
+
+/// The lanes that a car uses for the next metres without a junction where it has to ask. `along` of a place on them is `base` more than its distance from the car.
+@derive(Copy) struct Reach { edge: u32, lane: u32, base: f32 }
+
+fn Traffic.pieces(mut me: Traffic, net: Net, car: Car, far: f32) -> Vec<Reach> {
+    let all: Vec<Reach> = []
+    let (edge, lane, base) = (car.edge, car.lane, car.along)
+    if car.into != NONE {
+        let link = me.link(net, (car.edge, car.lane), (car.into, car.into_lane))
+        edge = car.into
+        lane = car.into_lane
+        base = net.begins(edge) - (me.links[link.to_u64()].length - car.gone)
+    }
+    all.push(Reach { edge, lane, base })
+    for _ in 0..8u32 {
+        if net.ends(edge) - base > far || !net.is_free(net.end_of(edge)) || way_of(edge) == car.goal.way { break }
+        let next = me.next_of(net, car, edge)
+        if next == NONE { break }
+        let to = net.lanes_to(edge, next, lane).1
+        let link = me.link(net, (edge, lane), (next, to))
+        base = net.begins(next) - (net.ends(edge) - base + me.links[link.to_u64()].length)
+        edge = next
+        lane = to
+        all.push(Reach { edge, lane, base })
+    }
+    all
+}
+
+/// The first block of a lane that is still before a place.
+fn Traffic.block_after(me: Traffic, row: u64, along: f32) -> Option<Block> {
+    let best: Option<Block> = .None
+    if row >= me.blocks.len() { return best }
+    for one in me.blocks[row] {
+        if one.to <= along { continue }
+        if best is .Some(old) { if old.from_ <= one.from_ { continue } }
+        best = .Some(one)
+    }
+    best
+}
+
+/// Whether nothing but cars is on a piece of a lane, or only the thing with the tag `but`.
+fn Traffic.is_empty_at(me: Traffic, row: u64, from_: f32, to: f32, but: u32 = 0) -> bool {
+    if row < me.blocks.len() { for one in me.blocks[row] { if one.to > from_ && one.from_ < to && (but == 0 || one.thing == NONE || one.thing.to_u64() >= me.things.len() || me.things[one.thing.to_u64()].tag != but) { return false } } }
+    true
+}
+
+/// How far along a line over a junction the first thing is that lies on it.
+fn Traffic.thing_on(me: Traffic, link: u32, after: f32, but_asks: bool = false) -> Option<(f32, u32)> {
+    let one = me.links[link.to_u64()]
+    if one.node.to_u64() >= me.on_nodes.len() { return .None }
+    let best: Option<(f32, u32)> = .None
+    for number in me.on_nodes[one.node.to_u64()] {
+        let thing = me.things[number.to_u64()].soon()
+        if but_asks && thing.asks { continue }
+        let reach = std.f32.min(thing.long, thing.wide) * 0.5 + BESIDE
+        let half = (std.f32.max(thing.long, thing.wide) - std.f32.min(thing.long, thing.wide)) * 0.5
+        for i in 0..one.line.len() {
+            let along = one.length * i.to_f32() / (one.line.len() - 1).to_f32()
+            if along <= after { continue }
+            let off = flat(one.line[i].sub(thing.at))
+            let lies = geo.clamp(off.dot(thing.ahead), -half, half)
+            if off.sub(thing.ahead.scale(lies)).length() > reach { continue }
+            if best is .Some(old) { if old.0 <= along { break } }
+            best = .Some((along, number))
+            break
+        }
+    }
+    best
+}
+
+/// How the things before a car change its speed, or a large number when nothing is there.
+fn Traffic.push_things(mut me: Traffic, net: Net, i: u64) -> f32 {
+    let car = me.cars[i]
+    if car.veer > 0.0 { return -9.0 }
+    let least: f32 = 99.0
+    if car.holds > 0.0 { least = if car.speed > 0.0 { -BRAKE * 1.7 } else { 0.0 } }
+    if car.round > 0.0 { least = std.f32.min(least, wish_push(car, PASSES)) }
+    if me.blocked.is_empty() && me.blocked_nodes.is_empty() { return least }
+    let far = car.speed * car.speed / (2.0 * BRAKE) + 14.0 + car.speed
+    if car.round > 0.0 {
+        for piece in me.pieces(net, car, car.round) {
+            let long = net.long(piece.edge)
+            for one in me.blocks[me.row(piece.edge ^ 1, 0)] { let from_ = long - one.to - piece.base; if one.thing != NONE && long - one.from_ > piece.base && from_ < car.round - SWINGS { least = std.f32.min(least, before_block(car, from_, Block { speed: -one.speed, ..one })) } }
+            for one in me.blocks[me.row(piece.edge, piece.lane)] { if one.to - piece.base > car.round { least = std.f32.min(least, before_block(car, one.from_ - piece.base, one)) } }
+        }
+        return least
+    }
+    let (edge, lane, room) = (car.edge, car.lane, 0.0f32)
+    if car.into == NONE {
+        if me.block_after(me.row(edge, lane), car.along - 0.3) is .Some(one) { return std.f32.min(least, before_block(car, one.from_ - car.along, one)) }
+        room = net.ends(edge) - car.along
+    }
+    for turn in 0..4u32 {
+        if room > far { return least }
+        let on = turn == 0 && car.into != NONE
+        let next = if on { car.into } else { me.next_of(net, car, edge) }
+        if next == NONE || !on && !(turn == 0 && car.may) && !net.is_free(net.end_of(edge)) { return least }
+        let to = if turn == 0 && (on || car.may) { std.num.min(car.into_lane, net.lanes(next) - 1) } else { net.lanes_to(edge, next, lane).1 }
+        let link = me.link(net, (edge, lane), (next, to))
+        let gone = if on { car.gone } else { 0.0 }
+        if !net.is_free(net.end_of(edge)) { if me.thing_on(link, gone) is .Some(found) {
+            let thing = me.things[found.1.to_u64()]
+            return std.f32.min(least, before_block(car, room + found.0 - gone - 0.6, Block { from_: 0.0, to: 0.0, speed: 0.0, asks: thing.asks, stays: false, thing: found.1 }))
+        } }
+        room += me.links[link.to_u64()].length - gone
+        if me.block_after(me.row(next, to), net.begins(next) - 0.3) is .Some(one) { return std.f32.min(least, before_block(car, room + one.from_ - net.begins(next), one)) }
+        room += net.ends(next) - net.begins(next)
+        edge = next
+        lane = to
+    }
+    least
+}
+
+fn before_block(car: Car, room: f32, one: Block) -> f32 {
+    if one.asks && (room < 2.0 || car.speed * car.speed > 2.0 * BRAKE * 1.3 * (room - 1.5)) { return 99.0 }
+    let speed = std.f32.max(one.speed, 0.0)
+    push_of(car.speed, 14.0, if one.stays { room - (OFF_IT - GAP) } else { room }, speed)
+}
+
+/// Who stands before something that stays looks for a way: beside it, or back.
+fn Traffic.go_round_things(mut me: Traffic, net: Net) {
+    for i in 0..me.cars.len() {
+        let car = me.cars[i]
+        if car.round > 0.0 || car.veer > 0.0 || car.holds > 0.0 || car.waits < 1.5 || car.into != NONE || car.may { continue }
+        let row = me.rows[me.row(car.edge, car.lane)]
+        let before: Option<Block> = .None
+        for piece in me.pieces(net, car, 9.0) {
+            if me.block_after(me.row(piece.edge, piece.lane), std.f32.max(piece.base, 0.0) - 0.3) is .Some(one) { before = .Some(Block { from_: one.from_ - piece.base, to: one.to - piece.base, ..one }); break }
+        }
+        let one = before ?? { continue }
+        if !one.stays || one.speed > 0.3 { continue }
+        if one.from_ < OFF_IT + 3.0 {
+            if me.way_round(net, car, one) is .Some(way) {
+                if way.1 { me.cars[i].round = way.0; me.cars[i].began = 0.0; me.cars[i].waits = 0.0; me.place_things(net); continue }
+                // After a while those who come the other way let it through.
+                if car.waits > COURTESY { for piece in me.pieces(net, car, way.0) { me.keep(net, piece.edge, std.f32.max(piece.base, 0.0), std.f32.min(piece.base + way.0 + 2.0, net.long(piece.edge)), true) } }
+            }
+        }
+        if car.waits > PATIENCE + (car.number % 5).to_f32() * 2.0 && row.len() > 0 { let _ = me.turn_back(net, car.number) }
+    }
+}
+
+/// How far a car has to go to come past something on the other lane, and whether that is free for long enough now.
+fn Traffic.way_round(mut me: Traffic, net: Net, car: Car, first: Block) -> Option<(f32, bool)> {
+    let pieces = me.pieces(net, car, first.to + 60.0)
+    let end = first.to
+    for _ in 0..4u32 { for piece in pieces { for one in me.blocks[me.row(piece.edge, piece.lane)] { let from_ = one.from_ - piece.base; if from_ > first.from_ && from_ < end + 9.0 { end = std.f32.max(end, one.to - piece.base) } } } }
+    end += car.long + SWINGS
+    let free = true
+    let last = pieces[pieces.len() - 1]
+    if end > net.ends(last.edge) - last.base - 1.0 { return .None }
+    let node = net.end_of(last.edge)
+    for k in me.inside[node.to_u64()] { if me.cars[k.to_u64()].into == last.edge ^ 1 && net.ends(last.edge) - last.base < end + 15.0 { free = false } }
+    for piece in pieces {
+        let long = net.long(piece.edge)
+        let starts = -piece.base
+        if starts > end + 60.0 { break }
+        if starts < end + 1.0 && (net.lanes(piece.edge) != 1 || net.lanes(piece.edge ^ 1) != 1) { return .None }
+        for k in me.rows[me.row(piece.edge, piece.lane)] { let other = me.cars[k.to_u64()]; let front = other.along - piece.base; if front > first.from_ && front - other.long < end + GAP { free = false } }
+        for one in me.blocks[me.row(piece.edge ^ 1, 0)] { if long - one.from_ - piece.base > -1.0 && long - one.to - piece.base < end + 1.0 { if one.stays { return .None }; free = false } }
+        for k in me.rows[me.row(piece.edge ^ 1, 0)] {
+            let other = me.cars[k.to_u64()]
+            let front = long - other.along - piece.base
+            if front + other.long > -1.0 && front < end + other.speed * other.speed / (2.0 * BRAKE) + other.speed * 1.5 + 3.0 { free = false }
+        }
+    }
+    .Some((end, free))
+}
+
+/// How far a car is beside its lane while it goes round something, and how that changes for each metre.
+fn Net.swing(me: Net, car: Car) -> (f32, f32) {
+    let other = -(me.beside(car.edge, car.lane) + me.beside(car.edge ^ 1, 0))
+    let (out, back) = (geo.clamp(car.began / SWINGS, 0.0, 1.0), geo.clamp(car.round / SWINGS, 0.0, 1.0))
+    let part = std.f32.min(out, back)
+    let slope = 6.0 * part * (1.0 - part) / SWINGS * (if out < back { 1.0 } else { -1.0 })
+    (other * part * part * (3.0 - 2.0 * part), other * slope)
+}
+
+/// A car turns round where it stands, when the lane of the others is free. False when it cannot.
+pub fn Traffic.turn_back(mut me: Traffic, net: Net, number: u32) -> bool {
+    let i = me.find(number) ?? return false
+    let car = me.cars[i]
+    let (edge, middle) = (car.edge ^ 1, car.along - car.long * 0.5)
+    if car.into != NONE || car.may || car.round > 0.0 || car.veer > 0.0 || car.speed > 1.0 || net.lanes(edge) == 0 { return false }
+    let straight = net.long(edge) - car.along + car.long
+    let along = std.f32.max(std.f32.min(straight, net.ends(edge) - 1.0), net.begins(edge) + car.long + 0.5)
+    if std.f32.abs(along - straight) > 6.0 || along > net.ends(edge) - 0.5 || net.ways[way_of(edge).to_u64()].span.shut { return false }
+    let row = me.row(edge, 0)
+    if !me.is_empty_at(row, along - car.long - 2.0, along + 3.0) { return false }
+    for k in me.rows[row] { let other = me.cars[k.to_u64()]; if other.along - other.long < along + 3.0 && other.along + other.speed * TURNS + 2.0 > along - car.long { return false } }
+    me.cars[i] = Car { edge, lane: 0, into_lane: car.lane, began: middle, along, speed: 0.0, veer: 1.0, waits: 0.0, side: 0.0, avoids: NONE, ..car }
+    me.sort_rows(net)
+    true
+}
+
+/// Where a car is while it turns round: half of a circle to the left.
+fn Net.veering(me: Net, car: Car) -> (geo.Vec3, geo.Vec3) {
+    let (new, ahead) = me.lane_at(car.edge, car.lane, car.along - car.long * 0.5)
+    let (old, _) = me.lane_at(car.edge ^ 1, car.into_lane, car.began)
+    let part = car.veer * car.veer * (3.0 - 2.0 * car.veer)
+    let (sin, cos) = (geo.sin(part * geo.PI), geo.cos(part * geo.PI))
+    let way = flat(ahead).normalized()
+    let right = geo.vec3(-way.z, 0.0, way.x)
+    let looks = way.scale(cos).add(right.scale(sin))
+    (new.lerp(old, part).add(way.scale(-sin * 1.2)).add(looks.scale(car.long * 0.5)), looks)
+}
+
+/// A car stands still for some seconds: its driver looks at something, or somebody gets in.
+pub fn Traffic.hold(mut me: Traffic, number: u32, seconds: f32) { if me.find(number) is .Some(i) { me.cars[i].holds = seconds } }
+
+/// Takes a car off the road, for a game that moves it now in another way. `join` puts it back.
+pub fn Traffic.take(mut me: Traffic, net: Net, number: u32) -> Option<Car> {
+    let i = me.find(number) ?? return .None
+    me.fit(net)
+    let car = me.cars.remove(i) ?? return .None
+    me.sort_rows(net)
+    .Some(car)
+}
+
+/// Puts a car on the lane beside which it stands, with its front at `at` and its number, speed and goal as they are. False when it looks another way, no lane is near, or somebody is in the way.
+pub fn Traffic.join(mut me: Traffic, net: Net, car: Car, at: geo.Vec3, ahead: geo.Vec3, aside: f32 = 0.6) -> bool {
+    me.fit(net)
+    if !net.has(car.goal.way) || me.find(car.number).is_some() { return false }
+    let (way, along) = net.near(at, 8.0, "road") ?? return false
+    let (place, line) = net.ways[way.to_u64()].at(along)
+    let on = flat(line).normalized()
+    let back = on.dot(ahead) < 0.0
+    let edge = edge_of(way, back)
+    if std.f32.abs(on.dot(flat(ahead).normalized())) < 0.93 || net.lanes(edge) == 0 || net.ways[way.to_u64()].span.shut { return false }
+    let beside = flat(at.sub(place)).dot(geo.vec3(-on.z, 0.0, on.x)) * (if back { -1.0 } else { 1.0 })
+    let lane: u32 = 0
+    for k in 1..net.lanes(edge) { if std.f32.abs(net.beside(edge, k) - beside) < std.f32.abs(net.beside(edge, lane) - beside) { lane = k } }
+    let side = beside - net.beside(edge, lane)
+    let here = if back { net.long(edge) - along } else { along }
+    if std.f32.abs(side) > aside || here < net.begins(edge) + (if net.is_free(net.start_of(edge)) { 0.1 } else { car.long }) || here > net.ends(edge) - 0.5 { return false }
+    let way_on = flat(ahead).normalized()
+    for other in me.cars {
+        let (front, looks) = me.place(net, other)
+        let off = at.sub(front)
+        if off.length() > 90.0 || std.f32.abs(off.y) > 2.0 { continue }
+        let (before, across) = (off.dot(looks), std.f32.abs(off.cross(looks).y))
+        if off.sub(way_on.scale(car.long * 0.5)).add(looks.scale(other.long * 0.5)).length() < (car.long + other.long) * 0.5 + 0.4 && across < 2.2 { return false }
+        if looks.dot(way_on) > 0.7 && across < 2.2 && before > 0.0 && before - car.long < std.f32.max(other.speed * other.speed - car.speed * car.speed, 0.0) / (2.0 * BRAKE) + 1.0 { return false }
+    }
+    let row = me.row(edge, lane)
+    if !me.is_empty_at(row, here - car.long, here + 2.0, car.tag) { return false }
+    me.last = std.num.max(me.last, car.number)
+    me.cars.push(Car { edge, lane, along: here, side, into: NONE, into_lane: 0, gone: 0.0, may: false, waits: 0.0, avoids: NONE, round: 0.0, veer: 0.0, ..car })
+    me.sort_rows(net)
+    true
+}
+
+/// Whether somebody who starts now comes over a road in peace: the cars have red, and who comes stands already or can stop with ease.
+pub fn Traffic.may_walk(me: Traffic, net: Net, crossing: Crossing) -> bool {
+    if !net.may_walk(crossing, me.time) { return false }
+    let one = net.ways[crossing.way.to_u64()]
+    let middle = crossing.from_.lerp(crossing.to, 0.5)
+    let to_end = one.span.to == crossing.node && one.span.from_ != crossing.node || one.at(one.length).0.distance_to(middle) < one.at(0.0).0.distance_to(middle)
+    let in_ = edge_of(crossing.way, !to_end)
+    for car in me.cars {
+        if car.may && car.into == NONE && net.end_of(car.edge) == crossing.node { if way_of(me.next_of(net, car, car.edge)) == crossing.way { return false } }
+        if way_of(car.edge) != crossing.way && (car.into == NONE || way_of(car.into) != crossing.way) { continue }
+        if car.edge == in_ && car.into == NONE {
+            if car.speed > 0.5 && net.ends(in_) - car.along < car.speed * car.speed / (2.0 * BRAKE) + car.speed + 3.0 || car.may { return false }
+        } else if car.into != NONE || car.edge == in_ ^ 1 && car.along - car.long < net.begins(car.edge) + 3.0 { return false }
+    }
+    true
+}
+
+/// The lane for a car at this place that looks this way: where it is `on` metres farther, and its direction there. None when no road is near.
+pub fn Net.lane_by(me: Net, at: geo.Vec3, ahead: geo.Vec3, on: f32) -> Option<(geo.Vec3, geo.Vec3)> {
+    let (way, along) = me.near(at, 8.0, "road") ?? return .None
+    let line = me.ways[way.to_u64()].at(along).1
+    let edge = edge_of(way, line.dot(ahead) < 0.0)
+    if me.lanes(edge) == 0 { edge = edge ^ 1 }
+    let place = (if is_back(edge) { me.long(edge) - along } else { along }) + on
+    let (there, looks) = me.lane_at(edge, 0, std.f32.min(place, me.long(edge)))
+    .Some((there.add(looks.scale(std.f32.max(place - me.long(edge), 0.0))), looks))
+}

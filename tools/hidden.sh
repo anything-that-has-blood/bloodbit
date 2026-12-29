@@ -1,8 +1,11 @@
 #!/bin/sh
-# Runs a command with a Wayland display that nobody sees: `sh tools/hidden.sh dist/cube`. Needs `weston`, or its path in WESTON.
+# Runs a command with a Wayland display that nobody sees: `sh tools/hidden.sh dist/cube`. Needs `weston`, or its path in WESTON. Without it `xvfb-run` gives a display of X11.
 . "$(dirname "$0")/env.sh"
 weston="${WESTON:-weston}"
-command -v "$weston" >/dev/null || { echo "Install weston first, or give its path in WESTON." >&2; exit 1; }
+if ! command -v "$weston" > /dev/null && command -v xvfb-run > /dev/null; then
+    exec env -u WAYLAND_DISPLAY SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 1920x1080x24" "$@"
+fi
+command -v "$weston" >/dev/null || { echo "Install weston or xvfb first, or give its path in WESTON." >&2; exit 1; }
 folder="$(mktemp -d)"
 export XDG_RUNTIME_DIR="$folder"
 printf '[core]\nidle-time=0\n[shell]\npanel-position=none\nlocking=false\n' > "$folder/weston.ini"

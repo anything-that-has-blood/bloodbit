@@ -45,6 +45,11 @@ Models of one maker often have the same limbs, such as those of [KayKit](assets.
 - A figure that stands still, or that `scene.show` hides, costs nothing until it moves again.
 - Limbs that carry nothing to see are not looked at for a picture.
 
+## What the card leaves out
+
+Figures with the same body are one draw. For the picture and for each shadow the card picks those that it needs, and how fine each one is ([drawing.md](drawing.md#now-the-card-picks-the-copies)).
+500 people of `square` are 2.9 million triangles that way, not 6.1 million. A mesh needs 1,000 triangles or more to get coarser forms.
+
 ## Far figures
 
 From 65 figures with clips on, small ones take a new pose less often. Their place is new in each picture, and head, hat and sword ride along; only the limbs wait.

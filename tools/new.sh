@@ -41,4 +41,4 @@ case "$(uname)" in MINGW* | MSYS*) ;; *) sh bloodbit/tools/setup.sh blood ;; esa
 . bloodbit/tools/env.sh
 blood pkg lock
 git add -A
-echo "Next: cd $to && sh bloodbit/tools/setup.sh && sh run.sh. Agents begin in $to/AGENTS.md."
+echo "Next: cd $to && sh run.sh. Agents begin in $to/AGENTS.md."

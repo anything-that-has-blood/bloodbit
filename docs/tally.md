@@ -99,6 +99,7 @@ tools/bit tally hub/tally.txt
 - **A server that is slow, gone or hostile changes nothing.** One wrong value, a text of more than 64 KB, one that was cut, or an address that leads elsewhere: the game keeps the values that it has.
 - They are values, never code. A name that is not in `settings` is not taken.
 - The next start begins with the values of the game again, until the server answers.
+- On a phone the system asks the server, and it works as elsewhere. `tools/bit pack` gives an app with a `server` the right to use the network, and tells Apple what `tally` collects.
 - [The tape](games.md#the-loop) has the answers of the server, so a report or a problem plays again without it.
 
 ## Experiments
@@ -124,5 +125,4 @@ experiment cheap_hat
 
 ## What is missing
 
-- A phone sends letters, but `packages/window` gives it no way to get a text, so it plays with its own settings. On Android the app has the right to use the network only with `reports` in `Window`.
 - Purchases in the stores of phones are in [shipping.md](shipping.md). Those of Steam are open.

@@ -1,0 +1,171 @@
+/// The ways of a large land as a part of a game: tiles come and go with those who walk, a change makes only its own tiles again, and many go far at once.
+namespace trails
+
+/// So many tiles of a kind are with the other threads at once, and so many come into the map in one turn.
+const MOST_ASKED: u64 = 3
+const MOST_COME: u64 = 1
+/// Tiles stay until they are so many times farther than `Kind.reach`.
+const KEPT: f32 = 1.5
+
+@derive(Copy) struct Asked<F> { tile: ways.Tile, away: Option<bloodbit.Away<Shaping<F>>> = Option.None }
+
+/// The walkers of one kind. `atlas` has the exact ways near them and the coarse ones everywhere, `all` has those who go far.
+pub struct Walkers<F> {
+    pub kind: Kind
+    pub atlas: ways.Atlas
+    pub all: ways.Travellers = ways.Travellers {}
+    places: Vec<geo.Place> = []
+    asked: Vec<Asked<F>> = []
+    /// Tiles that must be made again, and those that differ from their file for ever.
+    old: Vec<ways.Tile> = []
+    changed: std.Set<ways.Tile> = std.Set.new()
+    crowded: bool = false
+    spoiled: str = ""
+}
+
+/// `walkers` stand in the order in which `new` got their kinds.
+pub struct Trails<F> {
+    pub floor: F
+    /// So many plates and gates all walkers together may look at in one turn, about 1,000 in a millisecond.
+    pub limit: i32 = 2000
+    pub walkers: Vec<Walkers<F>>
+    folder: str
+    begun: bool = false
+}
+
+/// `trails.Trails.new(mut app, Land {}, [trails.Kind { name: "people" }], "examples/pilgrim/tiles")`. Call it in `Game.start`, and give it to `Game.parts`. Without a folder all tiles are made while the game runs.
+pub fn Trails.new<F: Floor>(mut app: bloodbit.App, move floor: F, kinds: [Kind], folder: str = "", near: geo.Place = geo.Place.ZERO) -> Trails<F> {
+    let walkers: Vec<Walkers<F>> = []
+    for kind in kinds {
+        let one = Walkers<F> { kind: kind.clone(), atlas: ways.Atlas.new(kind.form, kind.most, near) }
+        if folder != "" { if app.bytes(chart_file(folder, kind)) is .Some(bytes) {
+            try { one.atlas.chart = ways.Chart.read(bytes, kind.form)? } catch { ways.Broken { what } => one.spoiled = "${chart_file(folder, kind)}: $what" }
+        } }
+        walkers.push(move one)
+    }
+    Trails { floor: move floor, walkers: move walkers, folder: folder.clone() }
+}
+
+/// Keeps the tiles round these places in memory, and lets the others go. Call it in each turn with all walkers of this kind that somebody can see or touch.
+pub fn Trails.carry<F>(mut me: Trails<F>, kind: u64, places: [geo.Place]) { me.walkers[kind].places = places.to_vec() }
+
+/// Something changed in this room: a wall fell, a car parks, the ground is higher. Give `floor` its new form before. Only the tiles that touch the room are made again, and until then the old ones hold.
+pub fn Trails.changed<F>(mut me: Trails<F>, room: geo.Room) {
+    for one in mut me.walkers { one.age(room) }
+}
+
+/// The tiles that see this room are old now. Those that nobody made yet need nothing.
+fn Walkers.age<F>(mut me: Walkers<F>, room: geo.Room) {
+    let form = me.kind.form
+    let more = (form.room(ways.Tile { x: 0, z: 0 }).size.x - form.wide) * 0.5
+    let (first, last) = (form.tile(room.at.back(geo.vec3(more, 0.0, more))), form.tile(room.at.add(room.size).add(geo.vec3(more, 0.0, more))))
+    for z in first.z..last.z + 1 { for x in first.x..last.x + 1 {
+        let tile = ways.Tile { x, z }
+        if me.atlas.chart.whole && !me.atlas.chart.knows(tile) { continue }
+        let _ = me.changed.insert(tile)
+        let made = me.atlas.chart.knows(tile) || me.asked.any({ asked => asked.tile == tile })
+        if made && !me.old.contains(tile) { me.old.push(tile) }
+    } }
+}
+
+/// Shuts all links with this name for all kinds, or opens them again.
+pub fn Trails.shut<F>(mut me: Trails<F>, name: str, shut: bool = true) { for one in mut me.walkers { one.atlas.shut(name, shut) } }
+
+/// Somebody goes to a place. `who` is a number of the game. `can` says which links they use.
+pub fn Trails.send<F>(mut me: Trails<F>, kind: u64, who: u64, from_: geo.Place, to: geo.Place, can: u32 = 0) { me.walkers[kind].send(who, from_, to, can) }
+
+fn Walkers.think<F>(mut me: Walkers<F>, most: i32) -> i32 { me.all.work(me.atlas, most) }
+fn Walkers.send<F>(mut me: Walkers<F>, who: u64, from_: geo.Place, to: geo.Place, can: u32) { me.all.send(who, me.atlas, from_, to, can) }
+
+/// The direction to go now, one metre long. Zero while somebody thinks, waits or is there.
+pub fn Trails.way<F>(mut me: Trails<F>, kind: u64, who: u64, at: geo.Place, close: f32 = 0.15) -> geo.Vec3 { me.walkers[kind].all.way(who, at, close) }
+
+/// Goes so many metres without a body, and gives back the new place. Where no tile is in memory somebody goes straight from gate to gate, which nobody sees.
+pub fn Trails.step<F>(mut me: Trails<F>, kind: u64, who: u64, at: geo.Place, long: f32) -> geo.Place { me.walkers[kind].step(who, at, long) }
+fn Walkers.step<F>(mut me: Walkers<F>, who: u64, at: geo.Place, long: f32) -> geo.Place { me.all.step(who, me.atlas, at, long) }
+
+/// How it goes with somebody, and the link on which they are now.
+pub fn Trails.state<F>(me: Trails<F>, kind: u64, who: u64) -> Option<ways.Going> { me.walkers[kind].all.state(who) }
+pub fn Trails.link<F>(me: Trails<F>, kind: u64, who: u64) -> Option<ways.Link> { me.walkers[kind].all.link(who) }
+
+/// Whether the tile of this place is in memory.
+pub fn Trails.there<F>(me: Trails<F>, kind: u64, at: geo.Place) -> bool { me.walkers[kind].atlas.has(me.walkers[kind].kind.form.tile(at)) }
+
+fn Walkers.far<F>(me: Walkers<F>, tile: ways.Tile) -> f32 { let least = std.f32.INFINITY; for at in me.places { least = std.f32.min(least, me.kind.form.far(tile, at)) }; least }
+
+/// Takes tiles back from the other threads. The coarse map learns from each one, and the exact map gets those that are still near.
+fn Walkers.take<F: Floor + std.Portable + std.Storable>(mut me: Walkers<F>, mut app: bloodbit.App, folder: str) {
+    let taken: u64 = 0
+    let left: Vec<Asked<F>> = []
+    for one in move std.mem.take(mut me.asked) {
+        let away = one.away ?? continue
+        if taken >= MOST_COME { left.push(move one); continue }
+        let (shaped, _) = app.back(away) ?? { left.push(move one); continue }
+        let Shaping { sheet, spoiled, .. } = move shaped
+        if spoiled != "" { me.spoiled = "${tile_file(folder, me.kind, one.tile)}: $spoiled"; let _ = me.changed.insert(one.tile) }
+        let made = move sheet ?? continue
+        taken += 1
+        if me.atlas.has(one.tile) || me.far(one.tile) < me.kind.reach * KEPT { if !me.atlas.put(move made) { me.crowded = true } } else { let _ = me.atlas.chart.learn(made.outline) }
+    }
+    me.asked = move left
+}
+
+fn Walkers.ask<F: Floor + std.Clone + std.Portable + std.Storable>(mut me: Walkers<F>, mut app: bloodbit.App, floor: F, kind: u64, folder: str, tile: ways.Tile, now: bool) {
+    if me.asked.any({ one => one.tile == tile }) { return }
+    let file: Vec<u8> = []
+    if folder != "" && !me.changed.contains(tile) && me.atlas.chart.knows(tile) {
+        file = app.bytes(tile_file(folder, me.kind, tile)) ?? return
+        if file.is_empty() { me.spoiled = "${tile_file(folder, me.kind, tile)}: it is not there"; let _ = me.changed.insert(tile) }
+    }
+    me.asked.push(Asked { tile, away: .Some(app.beside(Shaping { floor: floor.clone(), kind, form: me.kind.form, tile, file }, now: now, name: "ways for ${me.kind.name}")) })
+}
+
+/// Lets far tiles go and asks for near ones: first those that somebody walks on and that changed, then those that are missing, then the rest that changed.
+fn Walkers.look_ahead<F: Floor + std.Clone + std.Portable + std.Storable>(mut me: Walkers<F>, mut app: bloodbit.App, floor: F, kind: u64, folder: str, now: bool) {
+    me.atlas.leave(me.places, me.kind.reach * KEPT)
+    let wanted: Vec<ways.Tile> = [tile for tile in me.old if me.atlas.has(tile)]
+    let missing = me.atlas.wanted(me.places, me.kind.reach)
+    let free = me.kind.most.to_u64() - me.atlas.count()
+    me.crowded = missing.len() > free
+    for i in 0..std.num.min(missing.len(), free) { if !me.atlas.chart.whole || me.atlas.chart.knows(missing[i]) { wanted.push(missing[i]) } }
+    for tile in me.old { if !wanted.contains(tile) { wanted.push(tile) } }
+    for tile in wanted {
+        if me.asked.len() >= MOST_ASKED { break }
+        if me.asked.any({ one => one.tile == tile }) { continue }
+        me.old.retain({ (one: ways.Tile) -> bool => one != tile })
+        me.ask(mut app, floor, kind, folder, tile, now)
+    }
+}
+
+impl<F: Floor + std.Clone + std.Portable + std.Storable> bloodbit.Part for Trails<F> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "trails", fits: "0.1", asks: "size, why X Z to X Z, cut_off X Z" } }
+
+    fn before(mut me: Trails<F>, mut app: bloodbit.App) {
+        let left = me.limit
+        for one in mut me.walkers {
+            one.take(mut app, me.folder)
+            left -= one.think(std.num.max(left, 1))
+        }
+    }
+
+    fn after(mut me: Trails<F>, mut app: bloodbit.App) {
+        for i in 0..me.walkers.len() { me.walkers[i].look_ahead(mut app, me.floor, i, me.folder, !me.begun) }
+        me.begun = true
+    }
+
+    fn faults(me: Trails<F>, app: bloodbit.App) -> Vec<str> {
+        let found: Vec<str> = []
+        for one in me.walkers {
+            let person = one.kind.form.person
+            let least = person.radius * 2.0 + person.cell - person.step
+            if person.height < least { found.push("the ${one.kind.name} are lower than they are wide, so they find no way close to walls: give them a height of $least m") }
+            if one.crowded { found.push("more tiles are near the ${one.kind.name} than fit into memory: give `Kind.most` more than ${one.kind.most}, or `carry` fewer places") }
+            if one.spoiled != "" { found.push("${one.spoiled}. Make the files again: `tools/bit trails GAME`") }
+            let lost = one.atlas.map.lost_links()
+            if !lost.is_empty() && one.atlas.count() == one.kind.most.to_u64() { found.push("links of the ${one.kind.name} without a floor at an end: ${std.text.join(lost, ", ")}") }
+        }
+        found
+    }
+
+    fn answer(mut me: Trails<F>, mut app: bloodbit.App, words: [str]) -> Option<str> { me.told(words) }
+}

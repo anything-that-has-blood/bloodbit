@@ -129,7 +129,7 @@ Most of it is `see` and the difference, 20 times a second for each player. It gr
 
 A **WebSocket** carries them.
 
-| | Page | Blood 0.0.25 | |
+| | Page | Blood 0.0.26 | |
 | --- | --- | --- | --- |
 | WebSocket | every browser | in the package `http`, both sides | goes through each proxy, one connection for each player |
 | WebRTC | every browser | nothing: ICE, DTLS and SCTP would have to be written | for players without a server between them |

@@ -2,11 +2,11 @@
 namespace bloodbit
 
 /// How the network plays, for agents: `tools/bit GAME net slow look`. It holds back all that the game asks for while it runs, also without a server, and always in the same way.
-/// `Broken` loses one answer of three, and with `Gone` nothing comes.
-@derive(Copy, Eq, std.Show) pub enum Net { Good, Slow, Broken, Gone }
+/// `Broken` loses one answer of three, and with `Gone` nothing comes. `Paid` is a good one that costs the player money, as many phones have outside.
+@derive(Copy, Eq, std.Show) pub enum Net { Good, Slow, Broken, Gone, Paid }
 
-/// `good`, `slow`, `broken` or `gone`.
-pub fn Net.named(word: str) -> Option<Net> { match word { "good" => .Some(.Good), "slow" => .Some(.Slow), "broken" => .Some(.Broken), "gone" => .Some(.Gone), _ => .None } }
+/// `good`, `slow`, `broken`, `gone` or `paid`.
+pub fn Net.named(word: str) -> Option<Net> { match word { "good" => .Some(.Good), "slow" => .Some(.Slow), "broken" => .Some(.Broken), "gone" => .Some(.Gone), "paid" => .Some(.Paid), _ => .None } }
 
 const SLOW_TURNS: i32 = 90
 const BROKEN_TURNS: u64 = 12
@@ -14,6 +14,8 @@ const BROKEN_TURNS: u64 = 12
 const LOST_TURNS: u64 = 120
 /// So many nanoseconds all together.
 const PATIENT: u64 = 20000000000
+/// The same on a phone: iOS ends an app that says nothing for longer when the player leaves it.
+const PHONE_PATIENT: u64 = 8000000000
 const NEVER: u64 = std.u64.MAX
 /// So many pieces of regions are on their way at the same time, and each has about so many bytes.
 const PIECES_AT_ONCE: u64 = 4
@@ -21,6 +23,10 @@ const PIECE_BYTES: u64 = 2097152
 /// Nothing that the game needs waits for a region.
 const REGION_SOON: f64 = 1000000.0
 const REGIONS: str = "regions"
+/// Stands behind the files of a region in this list when the player agreed. No file has this name.
+const ANYWAY: str = "//anyway"
+/// After so long a region looks again whether the network costs nothing.
+const PAY_WAIT: u64 = 10000000000
 const MANY_LATE: u64 = 64
 
 /// A model that stood as boxes, because its parts came so many seconds later than somebody needed them.
@@ -29,11 +35,14 @@ pub struct Late { pub path: str, pub seconds: f32 }
 /// Bytes of packed files by where they were: in packs beside the game, in the store on the disk, on the server. `again`: how many requests were lost and asked again.
 pub struct Traffic { pub disk: u64 = 0, pub store: u64 = 0, pub server: u64 = 0, pub again: u64 = 0, pub late: Vec<Late> = [] }
 
-/// Files that stay in the store under a name.
-struct Region { name: str, files: Vec<str>, left: Vec<host.Supply> = [], going: Vec<(u64, u64)> = [], size: u64 = 0, done: u64 = 0, cut: bool = false }
+/// A piece of a region on its way, with the number of its request.
+struct Underway { number: u64, piece: host.Supply }
+
+/// Files that stay in the store under a name. `anyway`: the player agreed to a network that costs money. `waits`: there is only such a network, so the next piece is asked for at the time `again`.
+struct Region { name: str, files: Vec<str>, left: Vec<host.Supply> = [], going: Vec<Underway> = [], size: u64 = 0, done: u64 = 0, cut: bool = false, anyway: bool = false, waits: bool = false, again: u64 = 0 }
 
 /// `patience` is for a thread that must wait, before the game begins and for hidden pictures.
-struct Network { net: Net = Net.Good, patience: u64 = PATIENT, luck: geo.Chance = geo.Chance.new(7), traffic: Traffic = Traffic {}, regions: Vec<Region> = [], changed: bool = true, begun: bool = false }
+struct Network { net: Net = Net.Good, patience: u64 = PATIENT, luck: geo.Chance = geo.Chance.new(7), traffic: Traffic = Traffic {}, regions: Vec<Region> = [], changed: bool = true, begun: bool = false, said: str = "" }
 
 /// What came from where until now, and what came too late.
 pub fn App.traffic(app: App) -> Traffic { app.files.network.traffic.clone() }
@@ -50,7 +59,7 @@ pub fn App.play_network(mut app: App, net: Net) {
 fn App.due(mut app: App) -> u64 {
     let now = app.files.turn
     match app.files.network.net {
-        .Good => now,
+        .Good | .Paid => now,
         .Gone => NEVER,
         .Slow => now + (SLOW_TURNS / 2 + app.files.network.luck.below(SLOW_TURNS)).to_u64(),
         .Broken => {
@@ -64,6 +73,7 @@ fn App.due(mut app: App) -> u64 {
 
 /// Keeps a region of the game on the disk, for a journey without a network: `app.download("coast", ["models/coast/", "castle"])`. A name is a model, a file, or a folder with a slash at its end.
 /// It comes after all that the game needs now, and stays until `forget_download`, also when the game starts again. Where no server is, all is there already.
+/// On a phone it comes only over a network that costs the player nothing, until `download_anyway`.
 pub fn App.download(mut app: App, name: str, files: [str]) {
     let area = Region { name: name.clone(), files: files.to_vec() }
     for i in 0..app.files.network.regions.len() {
@@ -75,6 +85,14 @@ pub fn App.download(mut app: App, name: str, files: [str]) {
     }
     app.files.network.regions.push(move area)
     app.files.network.changed = true
+}
+
+/// The region stands still, because the network of the phone costs the player money. Tell them how much is missing and ask: `if app.download_waits("coast") { ... }`.
+pub fn App.download_waits(app: App, name: str) -> bool { app.files.network.regions.any({ (one: Region) -> bool => one.name == name && one.waits }) }
+
+/// The player agreed that this region comes over a network that costs money. It counts until `forget_download`.
+pub fn App.download_anyway(mut app: App, name: str) {
+    for one in mut app.files.network.regions { if one.name == name && !one.anyway { one.anyway = true; one.waits = false; one.again = 0; app.files.network.changed = true } }
 }
 
 /// How much of a region is there, from 0 to 1. A region that nobody asked for has 0.
@@ -93,7 +111,7 @@ pub fn App.forget_download(mut app: App, name: str) {
 }
 
 /// Gets the server, the store and the regions going, and asks again for what was lost.
-fn App.tend_network(mut app: App, lines: host.Lines, alone: bool) needs { std.sys.Fs, std.sys.Clock } {
+fn App.tend_network(mut app: App, lines: host.Lines, alone: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     if app.files.shelf.source.address != "" {
         if !app.files.network.begun { app.files.network.begun = true; lines.begin_far(app.files.shelf.source.clone(), app.files.shelf.room) }
         lines.wake()
@@ -102,19 +120,37 @@ fn App.tend_network(mut app: App, lines: host.Lines, alone: bool) needs { std.sy
         app.files.network.changed = false
         app.cut_regions(lines)
     }
+    if app.place.on_a_phone() { app.tell_way() }
     let going: u64 = 0
     for one in app.files.network.regions { going += one.going.len() }
     for i in 0..app.files.network.regions.len() {
+        if app.files.network.net is .Paid && !app.files.network.regions[i].anyway { app.files.network.regions[i].waits = app.files.network.regions[i].left.len() > 0; continue }
+        if app.files.network.regions[i].waits {
+            let (now, again) = (std.sys.Clock.now(), app.files.network.regions[i].again)
+            app.files.network.regions[i].again = if again == 0 { now + PAY_WAIT } else if now < again { again } else { 0 }
+            if app.files.network.regions[i].again > 0 { continue }
+        }
         while going < PIECES_AT_ONCE && app.files.network.regions[i].left.len() > 0 {
             let piece = app.files.network.regions[i].left[app.files.network.regions[i].left.len() - 1].clone()
             if alone && !piece.kept() { return }
             app.files.network.regions[i].left.truncate(app.files.network.regions[i].left.len() - 1)
             if alone { app.files.network.regions[i].done += piece.weight(); continue }
-            let size = piece.weight()
-            app.files.network.regions[i].going.push((lines.send(host.Errand { kind: .Pull, supply: move piece, soon: REGION_SOON }), size))
+            let number = lines.send(host.Errand { kind: .Pull, supply: piece.clone(), soon: REGION_SOON })
+            app.files.network.regions[i].going.push(Underway { number, piece: move piece })
             going += 1
         }
     }
+}
+
+/// Nobody asks a phone for a report, so its log says what is new: `BLOODBIT_MEASURE=1`.
+fn App.tell_way(mut app: App) needs { std.sys.Stdio } {
+    if app.files.turn % 10 != 0 || app.files.shelf.table is .None || app.place.variable("BLOODBIT_MEASURE") == "" { return }
+    let all = app.files.network.traffic.clone()
+    let said = "network: ${all.server / 1024} KB from the server, ${all.store / 1024} KB from the store, ${all.disk / 1024} KB from the app, ${app.loading().left} still to come"
+    for one in app.files.network.regions { said.push(", ${one.name} ${if one.waits { "waits for a network that costs nothing" } else { "has ${(app.downloaded(one.name) * 100.0).to_u32()} %" }}") }
+    if said == app.files.network.said { return }
+    std.sys.Stdio.eprintln(said)
+    app.files.network.said = move said
 }
 
 /// Which parts the regions need, in pieces. The store keeps them.
@@ -124,7 +160,8 @@ fn App.cut_regions(mut app: App, lines: host.Lines) needs { std.sys.Fs } {
     let far = source.address != "" || std.os.target() is .Wasm
     for i in 0..app.files.network.regions.len() {
         let known: std.Set<u64> = std.Set.new()
-        let area = Region { name: app.files.network.regions[i].name.clone(), files: app.files.network.regions[i].files.clone(), cut: true }
+        let area = Region { name: app.files.network.regions[i].name.clone(), files: app.files.network.regions[i].files.clone(), cut: true, anyway: app.files.network.regions[i].anyway }
+        let source = host.Source { free: !area.anyway, ..source.clone() }
         for path in if far { app.files.shelf.files_for(area.files) } else { [] } {
             let piece = host.Supply { path: path.clone(), source: source.clone(), haul: .Some(assets.Haul {}) }
             for cut in app.files.shelf.cuts_of(path) {
@@ -141,7 +178,7 @@ fn App.cut_regions(mut app: App, lines: host.Lines) needs { std.sys.Fs } {
     }
     if source.address == "" { return }
     lines.pin(kept)
-    let text = std.text.join(["${one.name}\t${std.text.join(one.files, "\t")}" for one in app.files.network.regions], "\n")
+    let text = std.text.join(["${one.name}\t${std.text.join(one.files, "\t")}${if one.anyway { "\t$ANYWAY" } else { "" }}" for one in app.files.network.regions], "\n")
     std.sys.Fs.write_atomic("${source.store}/$REGIONS", std.bytes.of_str(text)) ?? {}
 }
 
@@ -151,7 +188,7 @@ fn App.begin_network(mut app: App) needs { std.sys.Fs } {
     if app.files.shelf.source.address == "" { return }
     for line in (std.sys.Fs.read_text("${app.files.shelf.source.store}/$REGIONS") ?? "").lines() {
         let words = line.split("\t")
-        if words.len() > 1 { app.files.network.regions.push(Region { name: words[0].clone(), files: [word.clone() for word in words[1..]] }) }
+        if words.len() > 1 { app.files.network.regions.push(Region { name: words[0].clone(), files: [word.clone() for word in words[1..] if word != ANYWAY], anyway: words.contains(ANYWAY) }) }
     }
 }
 
@@ -178,10 +215,10 @@ fn App.note_way(mut app: App, parcel: host.Parcel) -> bool {
     app.files.network.traffic.again += parcel.tries.to_u64()
     for i in 0..app.files.network.regions.len() {
         for k in 0..app.files.network.regions[i].going.len() {
-            let (number, size) = app.files.network.regions[i].going[k]
-            if number != parcel.number { continue }
-            app.files.network.regions[i].done += size
-            app.files.network.regions[i].going.retain { one => one.0 != number }
+            if app.files.network.regions[i].going[k].number != parcel.number { continue }
+            let gone = app.files.network.regions[i].going.remove(k) ?? return true
+            app.files.network.regions[i].waits = parcel.pays
+            if parcel.pays { app.files.network.regions[i].left.push(gone.piece.clone()) } else { app.files.network.regions[i].done += gone.piece.weight() }
             return true
         }
     }

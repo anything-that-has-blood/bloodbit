@@ -1,10 +1,19 @@
 // The way from the game to `Asks.java`, and to `Shop.java` in place of the library of Steam in shop.c: only Java reaches these parts of Android.
+#include "door.h"
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
 #include <jni.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/utsname.h>
+
+// This program is for ARM, also where an emulator of x86 plays it. `tools/mobile/pack.sh` brings Blood here.
+int phone_uname(struct utsname* name) {
+    const int failed = uname(name);
+    if (!failed) strcpy(name->machine, "aarch64");
+    return failed;
+}
 
 static jbyteArray bytes_of(JNIEnv* env, const void* bytes, uint64_t length) {
     jbyteArray made = (*env)->NewByteArray(env, (jsize)length);
@@ -43,6 +52,24 @@ uint32_t phone_ask(uint32_t what, const char* name, const char* title, const cha
     const uint32_t done = ask && (*env)->CallStaticBooleanMethod(env, asks, ask, (jint)what, word_of(env, name), word_of(env, title), word_of(env, words), (jdouble)seconds);
     leave(env);
     return done;
+}
+
+void phone_fetch(const Fetch *wish) {
+    JNIEnv* env = enter();
+    if (!env) return;
+    jclass asks = find(env, "org.bloodbit.Asks");
+    jmethodID fetch = asks ? (*env)->GetStaticMethodID(env, asks, "fetch", "([B[B[BJJJIZZ)V") : NULL;
+    if (fetch) (*env)->CallStaticVoidMethod(env, asks, fetch, word_of(env, wish->address), word_of(env, wish->to), word_of(env, wish->answer), (jlong)wish->at, (jlong)wish->size, (jlong)wish->most, (jint)wish->silence, (jboolean)wish->moves, (jboolean)wish->free);
+    leave(env);
+}
+
+void phone_stop(const char *to) {
+    JNIEnv* env = enter();
+    if (!env) return;
+    jclass asks = find(env, "org.bloodbit.Asks");
+    jmethodID stop = asks ? (*env)->GetStaticMethodID(env, asks, "stop", "([B)V") : NULL;
+    if (stop) (*env)->CallStaticVoidMethod(env, asks, stop, word_of(env, to));
+    leave(env);
 }
 
 // Android 11 is the first with these two, and the app starts on Android 9 too.

@@ -1,9 +1,25 @@
 # My game
 
+**Play:** `sh run.sh --release`, or `make`. The first time it also gets the engine and Blood, so it takes longer. It needs `git`, `curl`, `clang` and a graphics card with Vulkan (a Mac: [this first](bloodbit/docs/start.md)).
+
+**On Windows**, in PowerShell ([what to install first](bloodbit/docs/platforms.md)):
+
+```powershell
+git submodule update --init --depth 1 bloodbit
+bloodbit\tools\bloodbit.ps1 setup
+bloodbit\tools\bloodbit.ps1 run game -Release
+```
+
+## How to play
+
+Write here what the player does, and with which keys.
+
+## Work on it
+
 | | Linux, macOS | Windows |
 | --- | --- | --- |
-| Once | `sh bloodbit/tools/setup.sh` | `bloodbit\tools\bloodbit.ps1 setup` |
-| Play | `sh run.sh` | `bloodbit\tools\bloodbit.ps1 run game` |
+| Build fast and play | `sh run.sh`, or `make dev` | `bloodbit\tools\bloodbit.ps1 run game` |
+| Tests and the linter | `make check` | |
 | Find the part for a task | `bloodbit/tools/bit how WORDS` | `bloodbit\tools\bloodbit.ps1 bit how WORDS` |
 | Read one function, with its callers | `bloodbit/tools/bit code NAME` | `bloodbit\tools\bloodbit.ps1 bit code NAME` |
 | Look for faults | `bloodbit/tools/bit game check` | `bloodbit\tools\bloodbit.ps1 bit game check` |

@@ -5,6 +5,8 @@ namespace bloodbit
 pub trait Game {
     fn start(mut app: App) -> Self
     fn turn(mut me: Self, mut app: App) {}
+    /// After `turn`, for games with hundreds of bodies with weight: `step(mut me.space, app.seconds)` is `me.space.step(app.seconds)` on all threads, with the same numbers. Few bodies stay on one thread.
+    fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ()) {}
     fn window() -> Window { Window {} }
     /// The optional packages of the game, each a field with the trait `Part`, always in the same order: `call.part(mut me.talk, mut app)`. See `docs/packages.md`.
     fn parts(mut me: Self, mut app: App, mut call: Call) {}
@@ -239,14 +241,14 @@ fn new_app(wish: Window, place: Place) -> App needs { engine.Os } { app_on(wish,
 /// A game that starts again keeps its shelf, so that it does not ask a server for the table again.
 fn app_on(wish: Window, place: Place, move shelf: Shelf) -> App needs { engine.Os } {
     let app = App { place: place.clone(), reports: Reports { wished: wish.reports != "" }, menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
-    if place.on_a_phone() { app.menu.ui.screen.most_frames = PHONE_FRAMES }
+    if place.on_a_phone() { app.menu.ui.screen.most_frames = PHONE_FRAMES; app.files.network.patience = PHONE_PATIENT }
     app.files.shelf = move shelf
     app.begin_network()
     app
 }
 
-fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
-    let wish = G.window()
+fn open<G: Game + std.Storable>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let wish = Game.window<G>()
     let place = Place.find(wish.title)
     let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
     place.languages = machine.languages()
@@ -278,7 +280,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
 }
 
 /// One turn and its picture. False when it was the last one.
-fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+fn Play.frame<G: Game + std.Storable>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui, play.still > STILL)
     if play.laps.watches { play.laps.watch(play.machine.took, play.machine.held_up.to_f64() / 1000000.0) }
     let more = play.app.mail.keep_private(play.machine.messages(lines))
@@ -331,16 +333,18 @@ fn Play.write_down<G>(mut play: Play<G>, events: [window.Event], seconds: f64) n
     host.put_down(play.tape, lines)
 }
 
-fn shape_all<G: Game>(game: G, count: u64) -> Vec<stage.Mesh> needs { std.tasks.Tasks } {
-    std.tasks.for_n_bounded(count, std.tasks.Tasks.width()) { i => G.shape(game, i) }
+fn shape_all<G: Game + std.Storable>(game: G, count: u64) -> Vec<stage.Mesh> needs { std.tasks.Tasks } {
+    std.tasks.for_n_bounded(count, std.tasks.Tasks.width()) { i => Game.shape<G>(game, i) }
 }
 
 /// What happens in one turn, without its picture.
-pub fn Play.turn<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
-    play.turn_with(events, seconds, lines) { mut game, mut app => G.turn(mut game, mut app) }?
+pub fn Play.turn<G: Game + std.Storable>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    play.turn_with(events, seconds, lines) { mut game, mut app => Game.turn<G>(mut game, mut app) }?
 }
 
-fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+fn step_bodies<G: Game + std.Storable>(mut game: G, mut app: App) needs { std.tasks.Tasks } { Game.bodies<G>(mut game, mut app) { mut space, seconds => space.step_wide(seconds) } }
+
+fn Play.turn_with<G: Game + std.Storable>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.laps.begin()
     play.app.input.next_frame()
     for event in events { let used = if play.app.passes_menus(event) { false } else { play.machine.take_event(event, mut play.app.menu.ui)? }; play.app.feel(event, used) }
@@ -371,14 +375,14 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.laps.end("movements")
     if !play.machine.alone { play.app.finish_next<G>(lines) }
     play.laps.end("jobs of the last turn")
-    if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app); play.app.mail.clear() }
+    if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); step_bodies(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app); play.app.mail.clear() }
     play.laps.end("game")
-    let shapes = G.shapes(play.game)
-    if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
+    let shapes = Game.shapes<G>(play.game)
+    if shapes > 0 { let made = shape_all(play.game, shapes); Game.shaped<G>(mut play.game, mut play.app, move made) }
     play.laps.end("shapes")
     play.app.beside.tells = play.laps.on
     if play.machine.alone { play.app.work_alone<G>(play.machine.hidden) } else { play.app.work_beside<G>(lines, play.machine.hidden) }
-    if !stands { G.worked(mut play.game, mut play.app); call_parts<G>(.Worked, mut play.game, mut play.app) }
+    if !stands { Game.worked<G>(mut play.game, mut play.app); call_parts<G>(.Worked, mut play.game, mut play.app) }
     play.laps.end("jobs")
     change_level<G>(mut play.game, mut play.app)
     play.app.menus_last(seconds.to_f32())
@@ -416,7 +420,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
         let turns = play.app.menu.ui.screen.frames
         let saves = std.mem.replace(mut play.app.saves, Saves {})
         let seed = play.machine.seed()
-        let start = if play.problems.may { play.app.tape_with(saves, G.window(), seed) } else { "" }
+        let start = if play.problems.may { play.app.tape_with(saves, Game.window<G>(), seed) } else { "" }
         play.anew(seed.to_u64(), move saves, lines)?
         play.app.menu.ui.screen.frames = turns
         play.problems.begin_with(start, turns)
@@ -446,9 +450,9 @@ fn Play.watch_still<G>(mut play: Play<G>, move paper: stage.Paper, seconds: f64)
     play.paper = move paper
 }
 
-fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+fn run<G: Game + std.Storable>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
     let play = open<G>()?
-    play.machine.open_reader(G.window().title, lines)
+    play.machine.open_reader(Game.window<G>().title, lines)
     while play.frame(lines, turn)? {}
     play.end_shop()
     if play.session { no_file(play.tape) }
@@ -457,14 +461,15 @@ fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.
 }
 
 /// All shaders that the game needs, without a window and without a graphics card: those of the renderer, of `Standard`, and of the scene that `start` made.
-fn shaders<G: Game>(place: Place, web: bool, mut begun_with: Vec<str>) -> Vec<gpu.Source> needs { engine.Os, std.sys.Env } fails { gpu.Error } {
-    let wish = Window { packs: "", ..G.window() }
+fn shaders<G: Game + std.Storable>(place: Place, web: bool, mut begun_with: Vec<str>, mut letters: Letters) -> Vec<gpu.Source> needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+    let wish = Window { packs: "", ..Game.window<G>() }
     let app = new_app(wish, place)
     app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
     app.menu.ui.resized()
     app.menu.ui.screen.hidden = true
     let _ = begin_game<G>(mut app, wish)
     begun_with = app.files.begun_with.clone()
+    letters = Letters { speaks: app.letters.speaks, kinds: app.letters.kinds.clone() }
     app.scene.window_aspect = app.aspect()
     app.scene.set_stage_wide(mut app.shown, mut app.menu.ui.stage)
     for text in ready_texts() { let _ = app.menu.ui.stage.look(text) }
@@ -476,18 +481,21 @@ fn shaders<G: Game>(place: Place, web: bool, mut begun_with: Vec<str>) -> Vec<gp
     render.Texts.read("${place.parts}/render/shaders")?.sources(app.menu.ui.stage.looks, app.menu.ui.stage.globals, web, app.menu.ui.stage.filter_texts, app.scene.air is .Some(_))
 }
 
-fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env, std.tasks.Tasks } fails { gpu.Error } {
-    let place = Place.find(G.window().title)
-    let sources = shaders<G>(place, false, mut [])?
+/// Gives what the packer of an app wants to know of the letters of the game.
+fn compile_shaders<G: Game + std.Storable>(folder: str) -> str needs { engine.Os, std.sys.Env, std.tasks.Tasks } fails { gpu.Error } {
+    let place = Place.find(Game.window<G>().title)
+    let letters = Letters {}
+    let sources = shaders<G>(place, false, mut [], mut letters)?
     gpu.compile_all(sources, place.cache, folder)?
     std.sys.Stdio.eprintln("${sources.len()} shaders are in $folder")
+    letters.paper()
 }
 
 /// Compiles all shaders of a game for browsers into a folder, and writes there which files `start` reads: `tools/bit web` writes a small program with this. Gives the answer for `main`.
-pub fn web_shaders<G: Game>(folder: str) -> u8 needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
+pub fn web_shaders<G: Game + std.Storable>(folder: str) -> u8 needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
     try {
         let begun_with: Vec<str> = []
-        let sources = shaders<G>(Place.find(G.window().title), true, mut begun_with)?
+        let sources = shaders<G>(Place.find(Game.window<G>().title), true, mut begun_with, mut Letters {})?
         gpu.compile_all(sources, ".cache/wgsl", folder, true)?
         put_file("$folder/begun_with", std.bytes.of_str(std.text.join(begun_with, "\n")))
         std.sys.Stdio.eprintln("${sources.len()} shaders")
@@ -500,11 +508,11 @@ pub fn web_shaders<G: Game>(folder: str) -> u8 needs { engine.Os, std.sys.Env, s
 pub bundle Machine = { gpu.Nri, gpu.Maker, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.
-pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } { play_with<G> { mut game, mut app => G.turn(mut game, mut app) } }
+pub fn play<G: Game + std.Storable>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } { play_with<G> { mut game, mut app => Game.turn<G>(mut game, mut app) } }
 
-fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } {
+fn play_with<G: Game + std.Storable>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, std.sys.Net, std.sys.Poll } {
     if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
-        return try { compile_shaders<G>(folder)?; put_file("$folder/version", std.bytes.of_str(G.window().version)); put_file("$folder/window", std.bytes.of_str(G.window().paper())); 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
+        return try { let letters = compile_shaders<G>(folder)?; put_file("$folder/version", std.bytes.of_str(Game.window<G>().version)); put_file("$folder/window", std.bytes.of_str("${Game.window<G>().paper()}$letters")); 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
     let lines = host.Lines.new()
     lines.give(window.new_mixer())
@@ -518,8 +526,8 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         let workers = fork { work_for<G>(lines) }
         let far_readers = fork { lines.fetch_far() }
         let screen_reader = fork { lines.attend() }
-        let reader = fork { lines.fetch { number => G.grow(number) } }
-        let other_reader = fork { lines.fetch { number => G.grow(number) } }
+        let reader = fork { lines.fetch { number => Game.grow<G>(number) } }
+        let other_reader = fork { lines.fetch { number => Game.grow<G>(number) } }
         try { run<G>(lines, turn)? } catch {
             gpu.Error { message } => { std.sys.Stdio.eprintln(message); code = gpu.Error { message }.code() }
             window.Error { message } => { std.sys.Stdio.eprintln(message); code = 1 }
@@ -544,7 +552,7 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
 }
 
 /// Starts a game whose frames somebody else calls for, as a web page does. It uses no threads. Nothing when it cannot start.
-pub fn begin<G: Game>() -> Option<Play<G>> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+pub fn begin<G: Game + std.Storable>() -> Option<Play<G>> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
     try {
         let play = open<G>()?
         play.machine.alone = true
@@ -559,9 +567,9 @@ pub fn begin<G: Game>() -> Option<Play<G>> needs { engine.Os, std.sys.Env, gpu.N
 pub fn Play.hurries<G>(play: Play<G>) -> bool { play.app.hurries }
 
 /// The next frame of such a game. False when it was the last one.
-pub fn Play.step<G: Game>(mut play: Play<G>) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+pub fn Play.step<G: Game + std.Storable>(mut play: Play<G>) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
     let lines = host.Lines.new()
-    let more = try { play.frame(lines) { mut game, mut app => G.turn(mut game, mut app) }? } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); false } }
+    let more = try { play.frame(lines) { mut game, mut app => Game.turn<G>(mut game, mut app) }? } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); false } }
     host.Lines.release(move lines)
     more
 }

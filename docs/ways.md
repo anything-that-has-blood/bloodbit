@@ -31,6 +31,7 @@ crowd.apart(at); crowd.near(at, { who, place => ... })                          
 ## A large land in tiles
 
 A `Map` is made whole. A land of some kilometres is a `ways.Atlas` in place of it: square tiles that are made alone, and only those near the walkers are in memory.
+**In a game take the package [`trails`](trails.md)**: it makes the tiles on other threads or reads them from files. Here is what it stands on.
 
 ```blood
 let form = ways.Form { person: ways.Person { cell: 0.5 }, wide: 256.0, low: -20.0, high: 120.0 }  // wide: 32 squares, or 64, 96 ...
@@ -56,13 +57,14 @@ let path = atlas.map.path(from_, to)                                            
 let journey = atlas.journey(goal)                                                     // one walker who goes far
 let _ = journey.work(atlas, walker.at, 1000)                                          // in each turn: at most so many plates and gates, about 1,000 in a millisecond
 walker.walk(space, journey.way(walker.at).scale(4.0), app.seconds)                    // zero while it thinks or waits
+at = journey.step(atlas, at, 0.02)                                                    // or without a body: also over links, and where no tile is in memory
 journey.state                                                                         // Thinks, Goes, Waits, Arrived or NoWay
 journey.ahead()                                                                       // the gates still ahead, for a line on a map
 
 let all = ways.Travellers {}                                                          // hundreds of them with one limit together
 all.send(who, atlas, from_, goal)
 let _ = all.work(atlas, 2000)
-all.way(who, at)
+all.way(who, at)                                                                      // or all.step(who, atlas, at, 0.02)
 
 atlas.price(from_, goal)                                                              // metres of the long way at once, to choose between goals
 ```
@@ -87,7 +89,7 @@ atlas.shut("lift")                                                              
 if journey.link() is .Some(link) { ... }                                              // the walker stands at one end and wants to `journey.route.path[journey.route.next]`
 ```
 
-How a figure climbs, waits or jumps is up to the game. A link that is cheaper than the straight line between its ends can make a way a little longer than the best one. A flow does not use links: it goes over floors only.
+`journey.step` goes over a link in a straight line. How a figure climbs, waits or jumps is up to the game. A link that is cheaper than the straight line between its ends can make a way a little longer than the best one. A flow does not use links: it goes over floors only.
 Slow floors in tiles: `making.work_with(space, 4) { at => price }`, 1 is good, 4 costs four times as much, 0 is no way.
 
 ### Files

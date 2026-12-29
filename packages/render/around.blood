@@ -13,6 +13,8 @@ struct Around {
     map: gpu.Picture
     eyes: Vec<gpu.Buffer> = []
     numbers: Vec<gpu.Buffer> = []
+    /// What `clouds.glsl` reads for each probe.
+    skies: Vec<gpu.Buffer> = []
 }
 
 const FACE: u32 = 256
@@ -30,6 +32,7 @@ fn Renderer.sync_around(mut me: Renderer, scene: stage.Stage) needs { gpu.Native
         for face in old.faces { me.device.free_picture(face) }
         for eye in old.eyes { me.device.free_buffer(eye) }
         for buffer in old.numbers { me.device.free_buffer(buffer) }
+        for buffer in old.skies { me.device.free_buffer(buffer) }
         me.bindings += 1
     }
     if count == 0 { return }
@@ -44,6 +47,7 @@ fn Renderer.sync_around(mut me: Renderer, scene: stage.Stage) needs { gpu.Native
         around.numbers.push(me.device.buffer(gpu.UNIFORM, 6 * 64)?)
     }
     me.around = .Some(move around)
+    me.air_paints += 1
     me.bindings += 1
 }
 
@@ -100,16 +104,23 @@ fn Renderer.paint_around(mut me: Renderer, scene: stage.Stage, view: View) needs
     let first = if scene.around is .Some(_) { 1u64 } else { 0 }
     let air: Option<AirFacts> = if me.seat.air is .Some(own) { own.facts } else { .None }
     if me.seat.key == 0 && air is .Some(facts) && !(me.air_kept is .Some(old) && old.nearly(facts, 0.3, 0.01)) { me.air_kept = air; me.air_changes += 1 }
+    if me.seat.key == 0 && air is .Some(_) && !me.probes_know(scene) {
+        me.clouds_kept = if scene.clouds is .Some(clouds) { .Some(CloudsSeen { clouds, version: scene.cloud_map.version, at: me.pictures_drawn }) } else { .None }
+        me.air_changes += 1
+    }
     for row in 0..around.known.len() {
         let wanted = if row < first { scene.around ?? stage.Around {} } else { scene.probes[row - first] }
         let shown = me.panorama(wanted)
         let now = (stage.Around { energy: if wanted.at is .Some(_) { 1.0 } else { wanted.energy }, share: 1.0, ..wanted }, if shown is .Some(one) { one.made } else if wanted.at is .Some(_) { me.air_changes } else { 0 }, if shown is .Some(one) { one.version } else { 0 })
+        if !wanted.air && view.wish.traces() { continue }
         if wanted.air && me.seat.air is .Some(own) {
-            if me.air_seen is .Some(old) && own.facts is .Some(facts) && around.known[row] == .Some(now) && (me.seat.key != 0 || old.nearly(facts, 0.05)) { continue }
+            if me.air_seen is .Some(old) && own.facts is .Some(facts) && around.known[row] == .Some(now) && (me.seat.key != 0 || old.nearly(facts, 0.05) && me.clouds_seen(scene)) { continue }
             me.mark("surroundings")
             me.air_seen = own.facts
+            me.air_paints += 1
             me.device.write_floats(around.numbers[row], 0, me.air_numbers(scene, scene.camera.place.origin))
             me.fold("FROM_AIR", [own.sheet], false, .Some(around.numbers[row]), around.sharp)?
+            me.clouds_around(scene, own.sheet, around.sharp)?
             me.fold("SMALLER", [around.sharp], false, .None, around.small)?
             me.fold("SMALLER", [around.small], false, .None, around.tiny)?
             me.fold("FEW", [around.sharp, around.small, around.tiny], false, .None, around.map, row.to_u32(), around.fresh)?
@@ -120,8 +131,10 @@ fn Renderer.paint_around(mut me: Renderer, scene: stage.Stage, view: View) needs
         if around.known[row] == .Some(now) { continue }
         me.mark("surroundings")
         if wanted.at is .Some(at) {
-            me.look_around(scene, view, mut around, at, wanted.backdrop, row)?
+            let depths = me.look_around(scene, view, mut around, at, wanted.backdrop, row)?
             me.fold("FROM_FACES", around.faces, false, .Some(around.numbers[row]), around.sharp)?
+            if scene.clouds is .Some(_) { me.clouds_from(scene, mut around, at, row, depths)? }
+            for depth in depths { me.device.free_picture(depth) }
         } else if shown is .Some(one) {
             me.device.write_floats(around.numbers[row], 0, [wanted.turn, wanted.energy, 0.0, 0.0])
             me.fold("FROM_PANORAMA", [one.picture], true, .Some(around.numbers[row]), around.sharp)?
@@ -135,22 +148,24 @@ fn Renderer.paint_around(mut me: Renderer, scene: stage.Stage, view: View) needs
     me.around = .Some(move around)
 }
 
-/// Draws the scene in six ways.
-fn Renderer.look_around(mut me: Renderer, scene: stage.Stage, view: View, mut around: Around, at: geo.Vec3, backdrop: bool, row: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+/// Draws the scene in six ways. The depths are for the clouds: without them one picture is enough for all.
+fn Renderer.look_around(mut me: Renderer, scene: stage.Stage, view: View, mut around: Around, at: geo.Vec3, backdrop: bool, row: u64) -> Vec<gpu.Picture> needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     while around.faces.len() < 6 { around.faces.push(drawn(mut me.device, FACE, FACE)?) }
     while around.eyes.len() < (row + 1) * 6 { around.eyes.push(me.device.buffer(gpu.UNIFORM, FRAME * 4)?) }
     let samples = view.wish.samples
     let targets: Vec<gpu.Picture> = []
-    for image in [Image.Colour, .Normal, .Motion, .Albedo, .Sunlight, .Glint, .Environment, .Depth] {
+    for image in [Image.Colour, .Normal, .Motion, .Albedo, .Sunlight, .Glint, .Environment] {
         if !view.plan.has(image) { continue }
         targets.push(me.device.picture(gpu.TextureShape { width: FACE, height: FACE, samples, format: image.format(), drawn: true })?)
     }
-    let depth = targets[targets.len() - 1].view
+    let depths: Vec<gpu.Picture> = []
+    for _ in 0..(if scene.clouds is .Some(_) && me.seat.air is .Some(_) { 6u64 } else { 1 }) { depths.push(me.device.picture(gpu.TextureShape { width: FACE, height: FACE, samples, format: .Depth, drawn: true })?) }
     let numbers: Vec<f32> = []
     let sky = scene.background.to_linear()
     let suns = me.seat.sun_steps.clone()
     let before = me.seat.before
     for i in 0..6u64 {
+        let depth = depths[i % depths.len()].view
         let one = seen_from(at, WAYS[i], WIDER, scene.camera.far)
         let round = seen_from(geo.Vec3.ZERO, WAYS[i], WIDER, scene.camera.far)
         push_matrix(mut numbers, round.projection.mul(round.view))
@@ -161,7 +176,7 @@ fn Renderer.look_around(mut me: Renderer, scene: stage.Stage, view: View, mut ar
         let detail = Detail { metres: 2.0 / FACE.to_f32(), eye: .Some(at) }
         let colour = if samples > 1 { targets[0].view } else { around.faces[i].view }
         let paints: Vec<gpu.Paint> = [gpu.Paint { view: colour, clear: .Some([sky.r, sky.g, sky.b, 0.0]) }]
-        for k in 1..targets.len() - 1 { paints.push(gpu.Paint { view: targets[k].view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }) }
+        for k in 1..targets.len() { paints.push(gpu.Paint { view: targets[k].view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }) }
         let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: depth, clear: true }))
         pass.group(0, group)
         me.draw(mut pass, scene, sight, detail, false, false)
@@ -175,4 +190,5 @@ fn Renderer.look_around(mut me: Renderer, scene: stage.Stage, view: View, mut ar
     me.seat.before = before
     me.device.write_floats(around.numbers[row], 0, numbers)
     for target in targets { me.device.free_picture(target) }
+    depths
 }

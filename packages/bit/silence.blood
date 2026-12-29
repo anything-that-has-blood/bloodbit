@@ -1,0 +1,161 @@
+/// Why a hidden game gives no answer: the signal that ended it, or what it waits for, and who else uses the graphics card.
+namespace bit
+
+/// `from_outside`: another program or the system sends it, and no line of the game does.
+struct Signal { number: u64, name: str, about: str, from_outside: bool }
+
+const SIGNALS: [(u64, str, str, bool); 11] = [
+    (1, "SIGHUP", "its session ended", true)
+    (2, "SIGINT", "somebody pressed Ctrl+C", true)
+    (3, "SIGQUIT", "somebody asked it to end", true)
+    (4, "SIGILL", "an instruction that this processor does not know", false)
+    (5, "SIGTRAP", "a trap", false)
+    (6, "SIGABRT", "it gave up by itself", false)
+    (7, "SIGBUS", "memory that is not there", false)
+    (8, "SIGFPE", "a wrong division", false)
+    (9, "SIGKILL", "the system does that when the memory is full, or somebody used `kill -9`", true)
+    (11, "SIGSEGV", "memory that does not belong to it", false)
+    (15, "SIGTERM", "another program asked it to end, such as a guard for the memory", true)
+]
+
+/// The signal in the number that a shell gives for the end of a program: 143 is SIGTERM.
+fn Signal.of_code(code: str) -> Option<Signal> {
+    let number = std.num.parse_u64(code.trim()) ?? return .None
+    if number <= 128 || number > 192 { return .None }
+    for (one, name, about, from_outside) in SIGNALS { if one == number - 128 { return .Some(Signal { number: one, name: name.clone(), about: about.clone(), from_outside }) } }
+    .Some(Signal { number: number - 128, name: "signal ${number - 128}", about: "nothing more is known", from_outside: false })
+}
+
+/// The files through which a program reaches a graphics card.
+const CARD_FILES: [str; 4] = ["/dev/nvidia", "/dev/dri/", "/dev/kfd", "/dev/dxg"]
+/// Parts of the names that the drivers of cards give to their functions.
+const CARD_WAITS: [str; 9] = ["nv", "nvidia", "drm", "dma_fence", "dma_resv", "amdgpu", "i915", "xe_", "nouveau"]
+
+fn is_card_file(path: str) -> bool { CARD_FILES.any({ start => path.starts_with(start) }) }
+fn is_card_wait(place: str) -> bool {
+    let from_: u64 = 0
+    while from_ < place.len() && place.byte(from_) == '_' { from_ += 1 }
+    CARD_WAITS.any({ start => place[from_..place.len()].starts_with(start) })
+}
+
+/// The letter of `/proc/7/stat` for what a process does.
+fn state_in(stat: str) -> str {
+    let rest = stat[std.num.min((stat.rfind(")") ?? stat.len()) + 1, stat.len())..stat.len()].trim()
+    if rest == "" { "" } else { rest[0..1].clone() }
+}
+
+/// What a thread does: its letter, and the function of the system in which it waits.
+@derive(Eq) struct Wait { state: str, place: str = "" }
+
+/// All threads of a process, the first one in front. Without `/proc` only the first one, from `ps`.
+fn waits_of(process: u64) -> Vec<Wait> needs { std.sys.Fs, std.sys.Process } {
+    let found: Vec<Wait> = []
+    for one in std.sys.Fs.list("/proc/$process/task") ?? [] {
+        let folder = "/proc/$process/task/${one.name}"
+        let place = (std.sys.Fs.read_text("$folder/wchan") ?? "").trim().clone()
+        found.push(Wait { state: state_in(std.sys.Fs.read_text("$folder/stat") ?? ""), place: if place == "0" { "" } else { place } })
+    }
+    if found.len() > 0 || std.os.target() is .Windows { return found }
+    let command = std.sys.command("ps")
+    command.args = ["-o", "state=", "-p", "$process"]
+    command.timeout_ns = 5 * A_SECOND
+    let said = try { std.sys.Process.run_status(command)?.stdout.trim().clone() } catch { _ => "" }
+    if said == "" { found } else { [Wait { state: if said.starts_with("U") { "D" } else { said[0..1].clone() } }] }
+}
+
+/// What the threads of a game say about its silence.
+fn silence_of(waits: [Wait]) -> str {
+    for one in waits { if one.state == "D" || is_card_wait(one.place) {
+        let where_ = if one.place == "" { "" } else { " in `${one.place}`" }
+        return if one.place == "" || is_card_wait(one.place) { "The driver of the card does not answer: a thread waits$where_ (state ${one.state}). This is no fault of the game" } else { "A thread waits for the system$where_ (state ${one.state}): for a disk or a driver, and not in the game" }
+    } }
+    if waits.any({ one => one.state == "R" }) { return "It still computes (state R): a long step, or a loop that does not end" }
+    if waits.len() == 0 { return "" }
+    match waits[0].state {
+        "T" => "Somebody suspended it (state T)",
+        "S" => "All its threads sleep (state S${if waits[0].place == "" { "" } else { ", the first one in `${waits[0].place}`" }}): they wait for each other or for another program",
+        _ => "",
+    }
+}
+
+/// The other processes that hold a graphics card open, with their names: `python3 (process 7, state D)`.
+fn card_users(but: u64) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for one in std.sys.Fs.list("/proc") ?? [] {
+        let process = std.num.parse_u64(one.name) ?? continue
+        if process == but { continue }
+        let uses = false
+        for file in std.sys.Fs.list("/proc/$process/fd") ?? [] { if is_card_file(std.sys.Fs.read_link("/proc/$process/fd/${file.name}") ?? "") { uses = true; break } }
+        if !uses { continue }
+        let state = state_in(std.sys.Fs.read_text("/proc/$process/stat") ?? "")
+        found.push("${(std.sys.Fs.read_text("/proc/$process/comm") ?? "a program").trim()} (process $process, state $state${if state == "D" { ": it hangs in a driver, and nothing ends it" } else { "" }})")
+    }
+    found
+}
+
+fn users_told(users: [str]) -> str {
+    let shown = [one.clone() for one in users[0..std.num.min(users.len(), 8)]]
+    if users.len() > 8 { shown.push("${users.len() - 8} more") }
+    if users.len() == 0 { "" } else { " Also on the card: ${std.text.join(shown, ", ")}." }
+}
+
+/// The places where Linux keeps the list of its Vulkan drivers.
+const DRIVER_FOLDERS: [str; 4] = ["/usr/share/vulkan/icd.d", "/usr/local/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/run/opengl-driver/share/vulkan/icd.d"]
+
+/// The file of lavapipe, the driver that draws with the processor: the one that the caller names, or the one of the system.
+fn software_driver() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for name in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"] { if std.sys.Env.var_non_empty(name) is .Some(named) && named.contains("lvp_icd") { return .Some(named) } }
+    for folder in DRIVER_FOLDERS { for one in std.sys.Fs.list(folder) ?? [] { if one.name.starts_with("lvp_icd") && one.name.ends_with(".json") { return .Some("$folder/${one.name}") } } }
+    .None
+}
+
+/// The variables with which Vulkan sees only lavapipe, and never asks the driver of a card. With threads of its own lavapipe can hang at the start.
+fn software_variables() -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+    let driver = software_driver() ?? { fail Trouble { message: "`soft` needs the software driver lavapipe, and there is none here. On Debian and Ubuntu it is in the package `mesa-vulkan-drivers`; on Windows VK_DRIVER_FILES names its `lvp_icd` file; macOS has none" } }
+    ["VK_DRIVER_FILES=$driver", "VK_ICD_FILENAMES=$driver", "LP_NUM_THREADS=${std.sys.Env.var_non_empty("LP_NUM_THREADS") ?? "0"}"]
+}
+
+/// The variables of this process, but for those that `instead` has too.
+fn variables_with(instead: [str]) -> Vec<str> needs { std.sys.Env } {
+    let found: Vec<str> = instead.to_vec()
+    for (name, value) in std.sys.Env.vars() { if !instead.any({ one => one.starts_with("$name=") }) { found.push("$name=$value") } }
+    found
+}
+
+/// The free memory of the cards and of the computer, as far as the system tells it.
+fn memory_told() -> str needs { std.sys.Fs, std.sys.Process } {
+    let parts: Vec<str> = []
+    let command = std.sys.command("nvidia-smi")
+    command.args = ["--query-gpu=memory.free,memory.total", "--format=csv,noheader"]
+    command.timeout_ns = 5 * A_SECOND
+    let (fine, said) = try { let out = std.sys.Process.run_status(command)?; (out.status == .Code { code: 0 }, out.stdout) } catch { _ => (false, "") }
+    if fine { for line in said.lines() { if line.contains(", ") { parts.push("${line.trim().replace(", ", " of ")} of the card") } } }
+    for one in std.sys.Fs.list("/sys/class/drm") ?? [] {
+        let folder = "/sys/class/drm/${one.name}/device"
+        if one.name.contains("-") || !one.name.starts_with("card") { continue }
+        let whole = std.num.parse_u64((std.sys.Fs.read_text("$folder/mem_info_vram_total") ?? "").trim()) ?? continue
+        let used = std.num.parse_u64((std.sys.Fs.read_text("$folder/mem_info_vram_used") ?? "").trim()) ?? continue
+        parts.push("${(whole - std.num.min(used, whole)) / 1048576} MiB of ${whole / 1048576} MiB of the card")
+    }
+    for line in (std.sys.Fs.read_text("/proc/meminfo") ?? "").lines() {
+        if !line.starts_with("MemAvailable:") { continue }
+        for word in line.split(" ") {
+            let free = std.num.parse_u64(word) ?? continue
+            parts.push("${free / 1024} MiB of the computer")
+        }
+    }
+    if parts.len() == 0 { "" } else { " Free memory now: ${std.text.join(parts, ", ")}." }
+}
+
+/// Whether a process that got `kill -9` is gone soon. One that waits in a driver is not.
+fn ends(process: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for _ in 0..50u32 { if !alive(process) { return true }; std.sys.Clock.sleep(std.time.millis(20)) }
+    !alive(process)
+}
+
+/// The signal that ended the game. The shell round it writes the file `end` a moment after the end.
+fn Live.ended_by(me: Live) -> Option<Signal> needs { std.sys.Fs, std.sys.Clock } {
+    if std.os.target() is .Windows { return .None }
+    for _ in 0..100u32 { if me.read("end").trim() != "" { break }; std.sys.Clock.sleep(std.time.millis(5)) }
+    Signal.of_code(me.read("end"))
+}

@@ -22,7 +22,7 @@ Keep [the rules for each change of the engine](engine.md#ready-for-phones-and-co
 | System | It calls | Then |
 | --- | --- | --- |
 | Linux, Windows, macOS | `main` of the program | the game has the loop, and `window_rest` and the picture chain slow it down |
-| Android, iPhone | `main` in [`mobile.c`](../packages/window/mobile.c), called by SDL | it goes to the folder `game` of the app, names the folder for saves in `XDG_DATA_HOME`, sends the output to the log of the system (Android), and calls `bloodbit_game`, the `main` of the game |
+| Android, iPhone | `main` in [`mobile.c`](../packages/window/mobile.c), called by SDL | it goes to the folder `game` of the app, names the folder for saves in `XDG_DATA_HOME`, sends the output to the log of the system (Android), opens [the door](#the-door-to-a-server), and calls `bloodbit_game`, the `main` of the game |
 | Web | `start` once, `step` for each picture ([`web.blood`](../packages/web/web.blood)) | the page has the loop. A system that wants to call the game takes this way |
 | A running game with new code | `play_on` of a library ([`renewal.blood`](../packages/host/renewal.blood)) | only for the work on a game |
 
@@ -90,6 +90,17 @@ What `window_next` tells, with the numbers in `sdl.c`: 1 the end, 2 a key, 3 a b
 | `window_shop_keep`, `window_shop_kept` | A file in the cloud, and back |
 | `window_shop_sell`, `window_shop_price` | Tells what the game sells, and asks for the price in the words of the shop |
 | `window_shop_buy`, `window_shop_restore`, `window_shop_sale`, `window_shop_settle` | Begins a purchase, asks for old ones, tells one that is paid, and closes it when the player has the thing |
+
+### The door to a server
+
+Computers call `curl`. A system without programs brings packed files and texts itself. [`door.c`](../packages/window/door.c) makes a pair of sockets and writes the number of one end into `BLOODBIT_DOOR`; a thread of the game writes [a line](../packages/host/door.blood) into it, and the answer is a file. A port that keeps `door.c` writes two functions, as `android.c` and `apple.m` do. Both come back at once:
+
+| Call | What the port does |
+| --- | --- |
+| `phone_fetch` | Brings some bytes of an address, or all when there are not too many, into the file `to`, which begins with the answer. At the end the file `answer` has three digits, `000` when nothing whole came, or `pay`. The rules against bad servers stand in [`Fetch.java`](../tools/mobile/android/app/Fetch.java) |
+| `phone_stop` | Nobody needs `to` any more: stops, and removes it |
+
+`BLOODBIT_STORE_FOLDER` names the folder for the parts, where the system deletes nothing and no backup looks. Without a door a game plays with the files that it has.
 
 ## gpu: the graphics card
 
@@ -162,7 +173,7 @@ All other packages reach the system only through capabilities (`needs`). This is
 | `std.sys.Clock` | `now` for the turns, `wall` for dates, `sleep` in the thread of the sound and while nobody sees the window | needed |
 | `std.sys.Env` | the variables that begin with `BLOODBIT_`, and `LOCALAPPDATA`, `XDG_DATA_HOME` or `HOME` for the folder of the saves ([`place.blood`](../packages/bloodbit/place.blood)) | no variable is there. A port sets `XDG_DATA_HOME` for the saves and `BLOODBIT_RESOURCES` for the files of the game before it starts the game, as `mobile.c` does |
 | `std.sys.Stdio` | `eprintln` for the log, input and output for messages | nothing is written |
-| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `git` and `curl`: the first one only without a pack, the last only to send a report of a crash or a letter of `app.send_letter`, and to ask a server for a text | reports and letters are not sent, or go through `window_ask` as on phones |
+| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `git` and `curl`: the first one only without a pack, the last only to send a report of a crash or a letter of `app.send_letter`, and to ask a server for a text | reports and letters are not sent, or go through `window_ask` as on phones; texts and packed files come through [the door](#the-door-to-a-server) |
 | `std.tasks` | threads: meshes, sound, files, shaders that are made ready | `PoolTasks` with one thread, as on the web. The frame does the work |
 
 ## In which order

@@ -8,7 +8,7 @@
 # On macOS: brew install cmake ninja
 set -e
 cd "$(dirname "$0")/.."
-BLOOD=0.0.25
+BLOOD=0.0.26
 export PATH="$HOME/.blood/bin:$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 need() {
     missing=""
@@ -20,6 +20,8 @@ mkdir -p .tools
 if ! command -v blood >/dev/null; then
     sh tools/fetch.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3 .tools/install-blood.sh
     sh .tools/install-blood.sh --version $BLOOD
+elif ! blood toolchain list | grep -qwF "$BLOOD"; then
+    blood toolchain install $BLOOD
 fi
 . tools/env.sh
 blood pkg fetch

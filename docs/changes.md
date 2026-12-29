@@ -10,11 +10,30 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **People in other hands**: `hold` and `let_go` of the package `folk` take somebody out of their day, `stay` lets them wait on the way, `lead` sends them to a place, a noise can send them away, and `goes = "stroll"` leads from one place of their own to the next ([folk.md](folk.md#somebody-else-says-where-they-are)).
+- **Cars see what is on the road**: `traffic.things` of the package `roads` says where people, wrecks and boxes are. Cars wait, go round on the other lane, let each other through, or turn back. `traffic.may_walk` says whether somebody can cross in peace,
+  `take` and `join` give a car to the game and back, and `hold` lets one wait ([roads.md](roads.md#what-stands-on-the-road)). Where a small road meets a wide one, cars now stop before the crossing, so the white line there lies a little farther back.
+- **A city that loads in parts**: with the new package `quarters` near houses are houses, and far ones are blocks and districts, each one mesh with one picture. The change is soft, the speed of the player decides what comes first, and there is never a hole.
+  **[suburb](../examples/suburb/suburb.blood)** rides through a thousand houses at 200 km/h, and [quarters.md](quarters.md) has all about it.
+- **Rooms that are there only while somebody can look in**: houses of `quarters` get their rooms with lamps, sounds and ways when the player comes near, doors open by themselves, and from outside each window shows a painted room. In the rules of `layout` a room has a `lamp` and a `sound`.
+- `app.limit` counts what a game keeps too: `app.weighs` puts shapes and pictures under it with a name, and `app.has_room` asks whether more fits. `Part.report` lets a package add lines to `tools/bit GAME report`.
+- `bloodbit.packed(width, height, bytes)` makes a picture of the game a quarter as large on the card, in a job. `town.shell(house)` is a house of `layout` from outside with its door shut.
 - **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` and `Tiles.follow` bring it into the picture, the bodies and the plants, also in a land that loads in parts ([land.md](land.md#ground-that-the-player-changes)).
   `plans.Way.Brush` is the brush at the pointer with a size and a strength, for a mouse, a gamepad and fingers, and the colours of `spread.Sight` follow the ground with `Sight.follow` ([plans.md](plans.md)).
 - **Ways over a large land**: `ways.Atlas` holds only the tiles near the walkers, and they are one map. `ways.Form.begin` makes a tile alone, on another thread ([ways.md](ways.md#a-large-land-in-tiles)).
   A coarse map of all tiles stays: `atlas.journey` goes many kilometres and makes only the next part exact, `ways.Travellers` does it for hundreds with one limit for each turn, and `atlas.why` and `atlas.cut_off` say what nobody reaches.
+  The new package `trails` ([trails.md](trails.md)) does all of it for a game: tiles from files or from other threads for people, dogs and carts, and a wall that falls makes only its own tile again. `tools/bit trails GAME` writes the files. **[pilgrim](../examples/pilgrim/pilgrim.blood)** is a country of 4 km with 300 travellers, carts, a bridge that breaks and a ferry.
 - **Links between floors**: `map.set_links` with doors, ladders, lifts and jumps, each with a price and with what a walker must be able to do. `map.shut` closes one ([ways.md](ways.md#links-doors-ladders-lifts-jumps-crossings)).
+  `net.crossings` of the package `roads` has places where people cross a road, and `net.may_walk` says when the cars have red ([roads.md](roads.md#people-who-cross)).
+- **A new game starts with one command**: `sh run.sh` or `make` gets the engine, Blood and the libraries when they are missing, and `make check` runs the tests and the linter. An older game can take `setup.sh`, `run.sh` and `Makefile` from `template`.
+- **`tools/bit` says why a hidden game gives no answer**: the signal that ended it with the free memory, or what it waits for and who else uses the card. `tools/bit GAME soft look` draws with the processor when the card or its driver does not answer ([games.md](games.md#the-loop)).
+- **`tools/bit add` is fast after a change of the engine**: it keeps the program that paints the small picture, builds it again only when the form of the files changed, and says what it builds.
+- `tools/bit GAME feel` follows the hero and not the weapon in the hand, and `feel hero` names the thing to follow ([judge.md](judge.md#feel-controls-jumps-camera)).
+- **The sandbox on a phone**: in a narrow window its panels are folded behind one button, so that the case is seen ([sandbox.md](sandbox.md#in-the-window)).
+- **Single black dots** on lit things are gone. They came where the sun stood exactly behind the eye, most often on open ground.
+- **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
+  A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
+- **Settings from a server on phones**: `tally` and `app.send_letter` get a text there too. `app.collects([.ProductInteraction])` says what a game tells its server: `pack` gives an Android app the right to use the network, and writes the paper for Apple. `tally` says it by itself.
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **An empty check box** has a line round it, so that a player sees it on a dark menu too.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
@@ -24,6 +43,10 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **A sky with true air**: `scene.air = .Some(.{})` counts the colours of the sky from the height of the sun and of the camera, from the beach to the edge of space. Mountains 200 km away fade into it, the sun gets red in the evening, and the same sky lights all things.
   A game that does not name it looks and costs the same as before. **[aloft](../examples/aloft/aloft.blood)** flies from a coast into space, `alps` turns the hours of the day with T, and [sky.md](sky.md) has all about it.
 - **The sun, the moon and 2,061 stars for a date and a place on the Earth**: the new package `heavens`. The moon has its phase and lights the night ([sky.md](sky.md#sun-moon-and-stars)). `Light.disc` takes the disc of a sun out of the sky of `scene.air`.
+- **Clouds to fly through**: `scene.clouds = .Some(.{ cover: 0.4 })` in a scene with `scene.air`. They throw shadows on the land and on each other, and `scene.weather` is a map with the cover, the heights and the thickness for each place, so a game can let a storm come.
+  `steps: 1` makes a flat layer for slow cards. The stars and the moon of `heavens` are solid things now, so that clouds hide them ([sky.md](sky.md#clouds)).
+- `scene.ray_tracing`, `scene.hybrid` and `scene.diffuse_rays` see the sky of `scene.air` with its clouds, and not `scene.background` any more. Far things fade into the air there, clouds throw their shadows, and a picture of only rays has the stars and the moon.
+- `scene.probes` and `scene.surroundings` with a place see the clouds of `scene.air`.
 - **A world from rules**: with the new package `layout` a text file says what a district must have, and a seed makes its streets, houses, rooms and furniture. What somebody changed by hand lies in a file of its own and stays when the rules run again.
   `tools/bit layout GAME survey` walks into each room and names the door that somebody walled up, with the line that did it. [borough](../examples/borough/borough.blood) has twenty houses from it, and [layout.md](layout.md) all about it.
 - **Assets in parts**: with the new package `kiln` a text file says what is made from what. `tools/bit kiln GAME` makes only what changed, on all threads, takes from a shared folder what another computer made, and leaves alone what somebody changed by hand.
@@ -34,9 +57,16 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`tools/bit GAME survey` goes through the whole world** of `layout`: a car along each lane, somebody on foot over all the land and into each room. It names blocked streets, holes, land that is closed off, things that float, and places with too many triangles or too much memory, each on a map and with a picture, and walks only where something changed ([layout.md](layout.md#the-walk-through-all-houses)).
 - **Many people, no two the same**: `scene.vary(node, seed, looks)` gives each figure of a crowd a head, clothes, colours and a height by chance, without a mesh for each person. `tools/bit mingle` puts the shapes of several models with the same limbs into one.
   **[square](../examples/square/square.blood)** has 500 people, and [crowds.md](crowds.md) all about it.
+- **Hair of strands**: `fur.Hair` grows thousands of strands on a head. They hang, swing, stay out of the skull and the shoulders, shine along the strand and have three forms by distance ([hair.md](hair.md)). `examples/tress` shows it.
+- **Bodies that keep their balance**: `scene.fall(hero, mut space, acts: true)` and `scene.act` let a figure that is pushed sway, take a step, hold on to a rail, and fall with its hands first and a soft head. Its muscles follow the clip ([balance.md](balance.md)).
+  **[tram](../examples/tram/tram.blood)** has six passengers and a brake.
+- The people of `square` walked backwards. They look where they go now.
+- The card picks figures with bones one by one, as all other things: those outside the picture and its shadows cost no corners, and each one is as fine as its size needs ([drawing.md](drawing.md#now-the-card-picks-the-copies)).
 - **Cheap clips far away**: in a scene with more than 64 figures those that are small in the picture take a new pose in every 2nd, 4th or 8th turn, while their place is new in each picture. 500 figures need less than half of the time. `scene.sparing` sets it, and `report` tells it ([crowds.md](crowds.md#far-figures)).
 - The places of all nodes that moved, such as the limbs of a crowd, are counted on all threads ([jobs.md](jobs.md#what-the-engine-does-on-all-threads-by-itself)).
+- **Bodies with weight on all threads**: `fn bodies(mut me, mut app, step)` of a game comes after `turn`, and `step(mut me.space, seconds)` gives the same numbers as `space.step(seconds)`. Thousands of bodies that rest and long chains cost less on one thread too ([bump.md](bump.md#bodies-with-weight-on-all-threads)).
 - Figures with bones cost less: a figure keeps its place among the bones as long as it is seen, only the rows that changed go to the card, and one that stands still or that nobody sees costs nothing.
+- **A figure whose clip stands still** no longer tells the rays in each picture that something moved, so their light gathers and its noise goes away again.
 - **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
 - **A server that decides**: with the new package `realm` one program holds the world and sends each player only what they may see, in small differences. The own figure moves at once, and a player who comes back is the same one.
   **[cove](../examples/cove/cove.blood)** hides chests from the other players with it, and [realm.md](realm.md) has all about it.
@@ -140,7 +170,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### What your game must do
 
-- **Blood 0.0.25** builds the engine: set `toolchain: "0.0.25"` in `workspace.blood` and run `blood pkg update`. A generic function that calls `ecs.World.step` or `play_crowd` needs `std.Storable` on its part.
+- **Blood 0.0.26** builds the engine: set `toolchain: "0.0.26"` in `workspace.blood` and run `blood pkg update`. Your `package.blood` lists every package that your code uses, also those that came through another one. A generic function over a game, a crowd or a world needs `std.Storable` on its part: `G: bloodbit.Game + std.Storable`. A package that another one lists cannot be a program: the command of a package `NAME` is `command` in `command.blood`, and a package `NAME_command` beside it calls it.
 - **Pack a finished game again.** On new cards of Intel with Linux (Mesa) blending gave black and white spots, and on Wayland a game could stop while nobody saw its window.
 - **Bring these models again** with `tools/bit add`: clips with `--onto` from recordings that rest with the legs apart (crossed legs, a walk above the ground), models with scaled nodes (levels of detail too early or too late), and GLB files whose pictures were dark.
 - **The key F12** belongs to [problems](problems.md) now: the game does not hear it unless `BLOODBIT_PROBLEMS=0`.

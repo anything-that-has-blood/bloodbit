@@ -31,7 +31,7 @@ pages that a push changes, plays `cube` in Chrome, and puts them on [the site](h
 Blood itself needs glibc 2.27. ARM: Blood has a build for it, bloodbit was not tried there.
 
 **Windows.** Git, LLVM and the Visual Studio Build Tools; the top of `tools/bloodbit.ps1` has the line for `winget`. Windows 10 or 11 with a Vulkan 1.2 driver; the drivers of NVIDIA, AMD and Intel bring it. Blood calls its Windows
-support [experimental](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md). A finished game brings the C runtime of Microsoft.
+support [experimental](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md). A finished game brings the C runtime of Microsoft.
 A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds of lavapipe (25.3.6 to 26.3.3) crash in their own
 compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
 
@@ -69,7 +69,7 @@ Without a computer with Windows, `sh tools/hidden.sh sh tools/wine.sh` plays the
 
 ## What Blood supports
 
-From the [targets of Blood 0.0.25](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md):
+From the [targets of Blood 0.0.26](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md):
 
 | Target | State in Blood |
 | --- | --- |
@@ -139,6 +139,7 @@ The answer is a picture (`dist/phones/coins.png`), the memory, the heat, the tim
 - `tools/bit pack coins android` makes `dist/coins-android/coins.apk` with a key for tests. Keep `.tools/android/debug.jks`: with another key the phone refuses the update. [Google Play](shipping.md#google-play) gets a bundle with a key of your own.
 - All variables of [a run without a window](engine.md#run-without-a-window) work: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_METER 1`. An app for players does not listen to them. `adb logcat -s bloodbit` shows the log.
 - A notch on the emulator: `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.tall`. Its keyboard: `adb shell settings put secure show_ime_with_hard_keyboard 1`.
+- The files of the game lie in `no_backup/game` of the app, the packed ones stay in the app itself. A new version unpacks them again.
 - The back button is Escape for the game. A phone without Vulkan 1.2 gets the words "This phone cannot run the game".
 
 ### iOS from an Apple silicon Mac
@@ -149,6 +150,7 @@ It needs Xcode with an iOS Simulator runtime, CMake and Ninja, and `sudo xcodebu
 - By hand: `tools/bit pack coins ios-sim`, then `xcrun simctl install booted dist/coins-ios-sim/build/coins.app` and `xcrun simctl launch booted org.bloodbit.coins`.
 - `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays with fingers, after `tools/bit NAME phone` brought `coins`, `paint` and `pocket` into the simulator. In `coins`: the stick, the pause menu, sleep and wake, a turned phone, and a report after a crash that goes to a small server on the Mac. In `paint` it types into the field. In `pocket` it shares a picture and keeps it in the photos, opens the page and gets the reminder. The `phones` workflow does this, and looks for the colours of the world on the picture of cube.
 - An app for the simulator may talk to `http://localhost`, one for a phone only to `https://`.
+- [Packed files](packs.md#which-systems) lie in the app or come from a server, and [settings](tally.md#settings) come from there too: `sh tools/mobile/far.sh ios-sim FOLDER` tries it, on Android with `android`.
 - A game stands still as soon as something of the system lies over it: a question for a right, the notifications, another app. SDL stops it so on Android, and `window_next` in `sdl.c` does it on iOS.
 - The card of the simulator cannot compare depths in a sampler, change the size of a vertex or take draws from a buffer. `mobile.c` switches these and the argument buffers of Metal off, and `pack ios-sim` gives the shaders `COMPARED_BY_HAND`.
 - Since iOS 26 the world stays dark in the simulator when its pictures lie in a heap of Metal, so `mobile.c` switches the heaps off there (`MVK_CONFIG_USE_MTLHEAP`). A true iPhone keeps them. Nobody tried one with iOS 26.

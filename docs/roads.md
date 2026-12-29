@@ -67,6 +67,29 @@ me.trains.move_on(me.net, trains)
 - They keep their distance, change to a free lane, take the lane for their turn, and enter a junction only when they can leave it. The way with the higher speed goes first. `set_lights` gives a junction lights, and `net.green(edge, time)` says which.
 - Full roads that wait for each other in a ring go on together, so no jam lasts for ever. `send` refuses more cars than a road can take.
 
+### People who cross
+
+`net.crossings(node)` has a place on both sides of each road at a junction, and `net.may_walk(crossing, time)` says whether the cars there have red for long enough. As links for [`ways`](ways.md#links-doors-ladders-lifts-jumps-crossings) or [`trails`](trails.md):
+
+```blood
+ways.Link { name: "crossing ${one.node} ${one.way}", from_: town.add(one.from_), to: town.add(one.to), price: 12.0 }   // for `one in net.crossings(node)`
+if net.on_road(at.sub(town)) { 0 } else { 1 }                                                                         // the price of a floor: nobody walks on a road
+```
+
+In a turn, somebody whose `trails.link(0, who)` is a crossing waits as long as `may_walk` is false, and then `trails.step` goes over it.
+`traffic.may_walk(net, crossing)` asks for more: also that no car is so near that it cannot stop with ease.
+
+### What stands on the road
+
+The game says before each step who or what is there beside the cars. Cars wait for people and go round a wreck on the other lane when that is free. After some seconds those who come the other way let them through, and who cannot come past turns back:
+
+```blood
+me.traffic.things = [roads.Thing { at: walker, speed }]                                            // `asks: true` for somebody who still waits at the kerb
+me.traffic.things.push(roads.Thing { at: wreck, ahead, long: 4.4, wide: 1.8, stays: true, tag })
+```
+
+`traffic.take(net, number)` takes a car off the road when the game moves it in another way, for example as a body, and `traffic.join(net, car, at, ahead)` puts it back on the lane where it stands. `hold(number, seconds)` lets one wait, `turn_back(net, number)` turns it round. `net.lane_by(at, ahead, 7.0)` is the lane that a car there would take, 7 metres on.
+
 ## Trains
 
 `trains.add(net, at, [north, south], 60.0)` puts a train on the rails with its stops. Each piece of rail and each switch has one train at most.
@@ -89,6 +112,8 @@ tools/bit flyover "orders run 6000 every 2000"   # cars, trips and the longest w
 
 ## Limits
 
+- Somebody who runs onto the road right before a car is not seen in time. Cars go round a thing only where the road has one lane in each direction; on a wide road they change the lane if the next one is free, or turn back.
+- In a town that is almost full, a wreck on a road can stop the cars of some streets until it is away.
 - No roundabouts, slip roads, bus lanes or crossings of road and rail at one height. Two roads that meet at less than about 30 degrees are refused.
 - Cars drive on the right.
 - A net lies in the x-z plane with heights. A way cannot stand upright or cross itself.

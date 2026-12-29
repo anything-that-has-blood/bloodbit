@@ -64,6 +64,7 @@ sign = "BAKERY"                    # words over the door
 share = 1.2                        # how large it is beside the others
 narrow = 2.4                       # so wide at least
 things = ["stove", "sink", "table", "chair", "chair"]
+lamp = 0xffd9a0                    # the colour of its light, and `sound = "fire"`: only in a city in parts, see quarters.md
 
 [thing.chair]
 size = [0.44, 0.9, 0.44]           # its front looks along z
@@ -170,6 +171,8 @@ me.walls.clear(mut me.space)                                         // before `
 ```
 
 `town.near(at, reach)` and `town.things_near(at, reach)` give the numbers of what is there. In `borough` the key C makes a city of hundreds of houses this way, and the case `city` in `tools/bit borough.cases open` travels over it. The streets are always there as a whole.
+
+To see the whole city, also what is far away, give the town to [`quarters`](quarters.md): there blocks and districts far away are one mesh each, nothing jumps into the picture, and a limit for memory holds.
 
 ## The walk through all houses
 

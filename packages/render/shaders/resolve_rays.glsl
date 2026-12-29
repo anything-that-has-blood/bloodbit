@@ -4,6 +4,7 @@ layout(set = 0, binding = 0) uniform texture2D samples;
 layout(set = 0, binding = 1) uniform texture2D guides;
 layout(std430, set = 0, binding = 2) readonly buffer World { vec4 rows[]; };
 layout(location = 0) out vec4 painted;
+// With air its texts stand here, see `Texts.part`.
 #ifndef WIDE
 layout(set = 0, binding = 3) uniform texture2D moments;
 #endif
@@ -85,6 +86,14 @@ void main() {
     smooth_light();
 #ifdef WIDE
     painted.rgb *= texelFetch(surfaces, ivec2(gl_FragCoord.xy), 0).rgb;
+#ifdef AIR
+    float far = abs(texelFetch(guides, ivec2(gl_FragCoord.xy), 0).w);
+    if (far == 0.0) return;
+    vec3 way = screen_occlusion.z > 0.5 ? vec3(0.0, 0.0, -1.0) : screen_place(gl_FragCoord.xy / screen_size.xy, 1.0);
+    vec3 light, through;
+    engine_air_before(normalize(mat3(screen_world) * way), far * length(way) / abs(way.z), light, through);
+    painted.rgb += light * texelFetch(surfaces, ivec2(gl_FragCoord.xy), 0).a;
+#endif
 #endif
 }
 #endif

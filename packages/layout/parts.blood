@@ -1,0 +1,176 @@
+/// The world for the package `quarters`, which shows a large one in parts. The houses come first, then the things outside, those of each square of the ground together.
+namespace layout
+
+impl quarters.Plots for Town {
+    fn lots(me: Town) -> Vec<quarters.Lot> {
+        let all = [me.lot(house) for house in me.houses]
+        for square in me.squares_outside() { all.push(me.outside(square)) }
+        all
+    }
+
+    fn some(me: Town, numbers: [u32]) -> Town {
+        let part = Town { rules: me.rules.clone(), hands: [] }
+        let squares = me.squares_outside()
+        for number in numbers {
+            if number.to_u64() < me.houses.len() { part.houses.push(me.houses[number.to_u64()].clone()); continue }
+            let square = squares[number.to_u64() - me.houses.len()]
+            let list: Vec<u32> = []
+            for thing in me.fields.lookup(square) ?? [] { list.push(part.things.len().to_u32()); part.things.push(me.things[thing.to_u64()].clone()) }
+            part.fields.insert(square, move list)
+        }
+        part
+    }
+
+    fn shape(me: Town, number: u32) -> stage.Mesh {
+        if number.to_u64() < me.houses.len() { return me.shell(me.houses[number.to_u64()]) }
+        let square = me.squares_outside()[number.to_u64() - me.houses.len()]
+        let mesh = stage.Mesh {}
+        let foot = foot_of(square)
+        for thing in me.fields.lookup(square) ?? [] { let one = me.things[thing.to_u64()]; let to = turned(one.turn, one.at.sub(foot)); for block in me.blocks(one) { push(mut mesh, block, to) } }
+        mesh
+    }
+
+    fn simple(me: Town, number: u32, step: u32, shape: stage.Mesh) -> quarters.Simple {
+        if number.to_u64() < me.houses.len() { return quarters.Simple { pictured: me.houses[number.to_u64()].simple() } }
+        let square = me.squares_outside()[number.to_u64() - me.houses.len()]
+        let (mesh, foot) = (stage.Mesh {}, foot_of(square))
+        let least = step.to_f32() * 0.9 - 0.4
+        for thing in me.fields.lookup(square) ?? [] {
+            let one = me.things[thing.to_u64()]
+            let to = turned(one.turn, one.at.sub(foot))
+            for block in me.blocks(one) { if std.f32.max(std.f32.max(block.size.x, block.size.y), block.size.z) >= least { push_simple(mut mesh, block, to, step) } }
+        }
+        quarters.Simple { plain: move mesh }
+    }
+
+    fn walls(me: Town, number: u32, mut space: bump.Space) -> Vec<bump.Body> {
+        if number.to_u64() < me.houses.len() { return me.houses[number.to_u64()].fill(mut space) }
+        let square = me.squares_outside()[number.to_u64() - me.houses.len()]
+        [{ let one = me.things[thing.to_u64()]; space.add(.Box(one.body()), one.at.add(geo.vec3(0.0, one.body().y * 0.5, 0.0)).place(), turn: geo.Quat.turned(geo.Vec3.UP, one.turn)) } for thing in me.fields.lookup(square) ?? []]
+    }
+
+    fn doors(me: Town, number: u32) -> Vec<quarters.Door> {
+        if number.to_u64() >= me.houses.len() { return [] }
+        [quarters.Door { at: geo.vec3(one.at.x, 0.0, one.at.y - THICK * 0.5), out: geo.Vec3.BACK, wide: DOOR, high: DOOR_HIGH, colour: LEAF } for one in me.houses[number.to_u64()].doors if one.to == NONE]
+    }
+
+    fn rooms(me: Town, number: u32) -> Option<quarters.Rooms> {
+        if number.to_u64() >= me.houses.len() || me.houses[number.to_u64()].things.is_empty() { return .None }
+        let house = me.houses[number.to_u64()]
+        let (Shapes { ground, above }, glass) = me.built(house, .Clear)
+        for mesh in above { ground.join(mesh, geo.Transform {}) }
+        let (lamps, hums): (Vec<quarters.Lamp>, Vec<quarters.Hum>) = ([], [])
+        for room in house.rooms {
+            let law = me.rules.room.get(room.kind) ?? RoomKind {}
+            let (size, at) = (room.high.sub(room.low), room.low.add(room.high).scale(0.5))
+            let middle = geo.vec3(at.x, room.floor.to_f32() * house.high + house.high - 0.5, at.y)
+            lamps.push(quarters.Lamp { at: middle, colour: law.lamp, reach: size.length() * 0.5 + house.high })
+            if law.sound != "" { hums.push(quarters.Hum { at: middle, sound: law.sound.clone() }) }
+        }
+        let openings = [quarters.Opening { at: geo.vec3(one.at.x, me.floor_of(house, one) + (SILL + HEAD) * 0.5, one.at.y), out: out_of(one.at, one.along_x) } for one in house.windows]
+        ground.squeeze()
+        .Some(quarters.Rooms { shape: move ground, glass: move glass, openings, lamps: move lamps, hums: move hums, map: .Some(house.paths()) })
+    }
+
+    fn signs(me: Town, number: u32) -> Vec<quarters.Sign> {
+        if number.to_u64() >= me.houses.len() || me.houses[number.to_u64()].sign == "" { return [] }
+        [quarters.Sign { at: board(me.houses[number.to_u64()]).0.add(geo.vec3(0.0, 0.0, 0.06)), words: me.houses[number.to_u64()].sign.clone() }]
+    }
+}
+
+fn Town.floor_of(me: Town, house: House, one: Window) -> f32 { house.rooms[one.room.to_u64()].floor.to_f32() * house.high }
+
+/// The middle of a room on its floor, in the world.
+pub fn House.room_at(me: House, room: u64) -> geo.Vec3 {
+    let middle = me.rooms[room].low.add(me.rooms[room].high).scale(0.5)
+    me.place(geo.vec3(middle.x, me.rooms[room].floor.to_f32() * me.high, middle.y))
+}
+
+/// The ways through the rooms of a house and to its front door, in places of the world.
+pub fn House.paths(me: House) -> ways.Map {
+    let space = bump.Space {}
+    let middle = me.place(geo.Vec3.ZERO)
+    let half = geo.vec2(me.wide, me.deep).length() * 0.5 + 1.0
+    let _ = space.add(.Box(geo.vec3(half * 2.0 + 2.0, 1.0, half * 2.0 + 2.0)), middle.sub(geo.vec3(0.0, 0.5, 0.0)).place())
+    let _ = me.fill(mut space)
+    ways.Map.of(space, geo.Room { at: middle.sub(geo.vec3(half, 0.5, half)).place(), size: geo.vec3(half * 2.0, 2.6 + (me.lived() - 1).to_f32() * me.high + 0.5, half * 2.0) }, PERSON)
+}
+
+fn foot_of(square: (i32, i32)) -> geo.Vec3 { geo.vec3((square.0.to_f32() + 0.5) * FIELD, 0.0, (square.1.to_f32() + 0.5) * FIELD) }
+
+/// The squares of the ground in which something stands outside, always in the same order.
+fn Town.squares_outside(me: Town) -> Vec<(i32, i32)> { let all = [one for one in me.fields.keys()]; all.sort(); all }
+
+fn Town.lot(me: Town, house: House) -> quarters.Lot {
+    let (x, z, top) = (house.wide * 0.5 + EAVES + 0.2, house.deep * 0.5 + EAVES + 1.0, house.floors.to_f32() * house.high)
+    quarters.Lot { at: house.place(geo.Vec3.ZERO).place(), turn: house.turn, low: geo.vec3(-x, -house.drop - 0.5, -z), high: geo.vec3(x, top + 1.0 + std.f32.min(house.wide, house.deep) * 0.5 * PITCH, z), print: me.print(house) }
+}
+
+fn Town.outside(me: Town, square: (i32, i32)) -> quarters.Lot {
+    let (low, high, foot, words) = (geo.Vec3.INF, geo.Vec3.LOWEST, foot_of(square), "")
+    for thing in me.fields.lookup(square) ?? [] {
+        let one = me.things[thing.to_u64()]
+        let half = geo.vec3(one.size.x, 0.0, one.size.z).length() * 0.5 + 0.1
+        low = low.min(one.at.sub(geo.vec3(half, 0.0, half)))
+        high = high.max(one.at.add(geo.vec3(half, one.size.y, half)))
+        words.push("${one.at} ${one.turn} ${me.blocks(one)}\n")
+    }
+    quarters.Lot { at: foot.place(), low: low.sub(foot), high: high.sub(foot), print: std.hash.xxh64(std.bytes.of_str(words), 1) }
+}
+
+/// A house from outside with its door shut: walls, windows, roof and board, without what is inside.
+pub fn Town.shell(me: Town, house: House) -> stage.Mesh {
+    let (mesh, none) = (stage.Mesh {}, geo.Transform {})
+    let blocks: Vec<Block> = []
+    house.foot(mut blocks)
+    house.door_steps(mut blocks)
+    let lived = house.lived()
+    for floor in 0..house.floors {
+        let foot = floor.to_f32() * house.high
+        house.outer(floor, mut blocks)
+        for one in house.windows { if house.rooms[one.room.to_u64()].floor == (if floor < lived { floor } else { 0 }) { shown_pane(mut mesh, one.at, one.along_x, one.wide, foot) } }
+        if floor >= lived { for one in house.doors { if one.to == NONE { shown_pane(mut mesh, one.at, true, 1.2, foot) } } }
+        if floor > 0 { blocks.push(Block { at: geo.vec3(0.0, foot, 0.0), size: geo.vec3(house.wide + 0.1, 0.14, house.deep + 0.1), colour: TRIM }) }
+    }
+    for one in blocks { push(mut mesh, one, none) }
+    house.cover(mut mesh)
+    house.door_frame(mut mesh)
+    for one in house.doors { if one.to == NONE { push(mut mesh, Block { at: geo.vec3(one.at.x, DOOR_HIGH * 0.5, one.at.y - THICK * 0.5), size: geo.vec3(DOOR, DOOR_HIGH, 0.06), colour: LEAF }, none) } }
+    if house.sign != "" { let (at, size) = board(house); push(mut mesh, Block { at, size, colour: 0x2f3a40 }, none) }
+    mesh
+}
+
+const LEAF: u32 = 0x7a4b32
+
+/// Walls up to the roof, and the roof without its thickness.
+fn House.simple(me: House) -> stage.Mesh {
+    let top = me.floors.to_f32() * me.high
+    let (x, z) = (me.wide * 0.5, me.deep * 0.5)
+    if me.roof == .Flat { return quarters.boxed(geo.Aabb { at: geo.vec3(-x - 0.12, -me.drop, -z - 0.12), size: geo.vec3(me.wide + 0.24, top + me.drop + 0.65, me.deep + 0.24) }) }
+    let mesh = quarters.boxed(geo.Aabb { at: geo.vec3(-x, -me.drop, -z), size: geo.vec3(me.wide, top + me.drop, me.deep) })
+    let along = me.wide >= me.deep
+    let (long, half) = if along { (x, z) } else { (z, x) }
+    let round = turned(if along { 0.0 } else { geo.PI * 0.5 }, geo.vec3(0.0, top, 0.0))
+    let (edge, ridge) = (half + EAVES, half * PITCH + 0.22)
+    let (end, eaves) = (long + EAVES, ridge - edge * PITCH)
+    let roof = stage.Mesh {}
+    roof.quad(geo.vec3(-end, eaves, edge), geo.vec3(-end, ridge, 0.0), geo.vec3(end, ridge, 0.0), geo.vec3(end, eaves, edge))
+    roof.quad(geo.vec3(end, eaves, -edge), geo.vec3(end, ridge, 0.0), geo.vec3(-end, ridge, 0.0), geo.vec3(-end, eaves, -edge))
+    roof.facet(geo.vec3(long, 0.0, half), geo.vec3(long, ridge, 0.0), geo.vec3(long, 0.0, -half))
+    roof.facet(geo.vec3(-long, 0.0, -half), geo.vec3(-long, ridge, 0.0), geo.vec3(-long, 0.0, half))
+    mesh.join(roof, round)
+    mesh
+}
+
+/// A block of a thing with few corners. A ball keeps its round light.
+fn push_simple(mut mesh: stage.Mesh, one: Block, to: geo.Transform, step: u32) {
+    let place = geo.Transform { basis: to.basis, origin: to.origin.add(to.basis.apply(one.at)) }
+    let light = geo.hex(one.colour)
+    if one.form != .Ball { mesh.join(build.coloured(quarters.boxed(geo.Aabb { at: one.size.scale(-0.5), size: one.size }), light), place); return }
+    if step < 2 { mesh.join(build.coloured(stage.ball(0.5, 1.0, 6, 3), light), place.scaled_local(one.size)); return }
+    let half = one.size.scale(0.5)
+    let first = mesh.corners()
+    for way in [geo.vec3(0.0, 0.0, 1.0), geo.vec3(1.0, 0.0, 0.0), geo.vec3(0.0, 0.0, -1.0), geo.vec3(-1.0, 0.0, 0.0), geo.vec3(0.0, 1.0, 0.0)] { let _ = mesh.corner(stage.Corner { place: place.apply(way.mul(half)), normal: place.basis.apply(way), colour: light }) }
+    let foot = mesh.corner(stage.Corner { place: place.apply(geo.vec3(0.0, -half.y, 0.0)), normal: geo.Vec3.DOWN, colour: light })
+    for i in 0..4u32 { let (a, b) = (first + i, first + (i + 1) % 4); mesh.triangle(a, first + 4, b); mesh.triangle(b, foot, a) }
+}

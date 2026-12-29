@@ -17,7 +17,7 @@ layout(location = 3) out vec4 surface;
 #endif
 
 const int SIZES = 1024;
-const int COPIES = 1280;
+const int COPIES = 1292;
 const int COPY = 12;
 const int SEEN = 1;
 const int DARK = 2;
@@ -28,6 +28,8 @@ const int SHARP = 4;
 const int GLASSY = 8;
 const int BOTH = 16;
 const int BENT = 32;
+
+// With air its texts stand here, see `Texts.part`.
 
 uint seed;
 float random_value() {
@@ -45,6 +47,12 @@ vec3 hemisphere(vec3 normal) {
     vec3 sphere = vec3(vec2(cos(angle), sin(angle)) * sqrt(max(0.0, 1.0 - z*z)), z);
     return normalize(normal * 1.00001 + sphere);
 }
+
+#ifdef AIR
+#define SUN_LIGHT rows[AIR_ROWS + 6].rgb
+#else
+#define SUN_LIGHT rows[2].rgb
+#endif
 
 struct Hit { int copy; int triangle; float distance; vec2 bary; };
 
@@ -320,7 +328,11 @@ vec2 medium(vec3 start, vec3 way, float limit) {
 
 vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     vec3 light_here = vec3(0.0);
-    vec3 sun = rows[2].rgb * thrown(coat, n, eye, rows[1].xyz);
+    vec3 sun = SUN_LIGHT * thrown(coat, n, eye, rows[1].xyz);
+#ifdef AIR
+    // The light outside of the air, and what the air and the clouds leave of it here.
+    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) sun *= engine_air_sunlight(point);
+#endif
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(point, rows[1].xyz, 1e20) : 1.0);
     int count = int(rows[0].z);
     if (count == 0) return light_here;
@@ -392,6 +404,19 @@ float freed(float to_light, float to_eye, float rough) {
     return (1.0 + eye) / (light + eye);
 }
 
+vec4 sky_of_air(vec3 way) { return textureLod(sampler2D(panorama, tiled), engine_pixel_of(way, 512.0) / vec2(textureSize(panorama, 0)), 0.0); }
+
+// The disc of the sun in the air, where no cloud is before it. Only the eye sees it: things have its light already.
+vec3 disc(vec3 way) {
+    float off = length(way - rows[1].xyz), wide = rows[5].w;
+#ifdef AIR
+    if (wide <= 0.0 || off >= wide || asin(clamp(dot(way, engine_air_up.xyz), -1.0, 1.0)) < engine_air_horizon(engine_air_up.w, engine_air.y)) return vec3(0.0);
+    return SUN_LIGHT * engine_air_sun_at(rows[AIR_ROWS].xyz) * min(1.0 / (wide * wide), 1000.0) * (0.4 + 0.6 * sqrt(1.0 - off * off / (wide * wide)));
+#endif
+    if (rows[4].w < 2.5 || off >= wide) return vec3(0.0);
+    return rows[2].rgb * min(1.0 / (wide * wide), 1000.0) * (0.4 + 0.6 * sqrt(1.0 - off * off / (wide * wide))) * (1.0 - sky_of_air(way).a);
+}
+
 // Matt surfaces have the ambient light already, so only a `clear` way to the sky brings it.
 vec3 sky(vec3 way, bool seen, bool clear) {
     int dome = 11 + 3 * int(rows[0].z);
@@ -399,7 +424,7 @@ vec3 sky(vec3 way, bool seen, bool clear) {
         int first = seen ? dome : 4;
         return engine_sky_light(rows[first].rgb, rows[first+1].rgb, rows[first+2].rgb, way, 0.0) + (clear && rows[4].w > 0.0 ? rows[3].rgb : vec3(0.0));
     }
-    vec3 light = textureLod(sampler2D(panorama, tiled), engine_panorama_at(way, rows[5].w), 0.0).rgb * rows[6].w;
+    vec3 light = rows[4].w > 2.5 ? sky_of_air(way).rgb : textureLod(sampler2D(panorama, tiled), engine_panorama_at(way, rows[5].w), 0.0).rgb * rows[6].w;
     // Few rays from a rough surface meet a small sun in the picture. Each of them would be a white dot.
     return seen ? light : min(light, vec3(10.0));
 }
@@ -542,6 +567,9 @@ void main() {
     float width = length(beside - near), spread = perspective ? length(normalize(beside) - view_ray) : 0.0;
     vec3 energy = vec3(1.0), result = vec3(0.0);
     bool background = true, met = false;
+    float narrow = spread;
+    // How much of the light behind the fog before the first thing comes through.
+    float clearness = 1.0;
     int focused = int(rows[10 + 3 * int(rows[0].z)].w);
     int holes = 0;
     // The first choice between two ways: even over the neighbours and over the pictures, so it needs few of them.
@@ -560,9 +588,21 @@ void main() {
             result += energy * (1.0 - through) * direct_light(sample_at, way, -way, Coat(fog.rgb, vec3(0.0), -1.0));
             if (focused > 0 && bounce == 0) result += energy * (1.0 - through) * fog.rgb * caustic(focused, sample_at, way, true) / 12.5663706;
             energy *= through;
+            if (!met) clearness *= through;
         }
         if (hit.copy < 0) {
+#ifdef AIR
+            // The clouds before the eye have a picture of their own, unless the eye has no perspective.
+            bool apart = !met && rows[AIR_ROWS].w > 0.5;
+            float free = apart || rows[4].w < 2.5 ? 1.0 : 1.0 - sky_of_air(way).a;
+            if (spread < narrow * 4.0 + 0.001) result += energy * free * heavenly(way, narrow);
+            if (!met) result += energy * free * disc(way);
+            if (apart) { result += energy * engine_air_sky(way); break; }
+#endif
             if (background || rows[4].w > 0.0) result += energy * sky(way, spread < 0.05, background);
+#ifndef AIR
+            if (!met) result += energy * disc(way);
+#endif
             break;
         }
         limit = 1e20;
@@ -592,6 +632,12 @@ void main() {
         bool clear = (thin && here.alpha < 0.99) || (kind & GLASSY) != 0;
         if (!met) {
             met = true;
+#ifdef AIR
+            // The light of this air comes after the filter, see `resolve_rays.glsl`: here it would stand between the light and the colour of the surface.
+            vec3 air_light, air_through;
+            engine_air_before(way, length(point - (screen_world * vec4(near, 1.0)).xyz), air_light, air_through);
+            energy *= air_through;
+#endif
             float far = perspective ? rows[7].x - dot(point - (screen_world * vec4(near, 1.0)).xyz, way) * view_ray.z : dot(point - (screen_world * vec4(near, 1.0)).xyz, way);
             guide = vec4(folded(normal), rows[at+9].z, clear || (here.metal > 0.5 && rough < 0.06) ? -far : far);
             vec4 place = vec4(to_mesh(at, vec4(point, 1.0)), 1.0);
@@ -602,7 +648,16 @@ void main() {
             vec4 before = screen_before * vec4(dot(rows[at+6], place), dot(rows[at+7], place), dot(rows[at+8], place), 1.0);
             if (before.w > 0.0) drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, perspective ? before.w : far, mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * part)));
             if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
+            surface.a = clearness;
         }
+#ifdef AIR
+        else if (background) {
+            vec3 air_light, air_through;
+            engine_air_before(way, hit.distance, air_light, air_through);
+            result += energy * air_light;
+            energy *= air_through;
+        }
+#endif
         if (thin) {
             bool through = choice >= here.alpha;
             choice = random_value();

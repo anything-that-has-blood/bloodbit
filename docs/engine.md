@@ -73,7 +73,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
 - `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
   with it, `tools/bit together remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
-- `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston` or `xvfb`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - `sh tools/hidden.sh sh tools/wine.sh [NAMES]`: plays the Windows program of the CI with Wine and compares its pictures, see [platforms.md](platforms.md#windows-programs-with-wine). Run it after a change that touches Windows.
 - `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
@@ -163,6 +163,8 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
 `tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
+`trails` is optional too: ways through a large land, with tiles from files or other threads, see [`docs/trails.md`](trails.md) and `examples/pilgrim`.
+`quarters` is optional too: a city that loads in parts, see [`docs/quarters.md`](quarters.md) and `examples/suburb`. `layout` gives its towns to it.
 `heavens` is optional too: the sun, the moon and the stars for a date and a place on the Earth, see [`docs/sky.md`](sky.md#sun-moon-and-stars) and `examples/aloft`.
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).

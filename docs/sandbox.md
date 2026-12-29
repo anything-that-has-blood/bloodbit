@@ -110,6 +110,7 @@ impl bloodbit.Game for Cases {
   - A sound: play, again and again, pitch, volume. Its wave is orange where it is too loud.
   - A material on a ball, a box and a wall. A sky round three balls: a mirror, a smooth one and a rough one.
 - **Below**: "Time stands", one turn, slower, again from the beginning, the address to copy, and the verdict. F1 hides all of it.
+- **On a phone held upright**, and in each window with fewer than 640 points across, the case has the whole window. The button `Sandbox` at the top opens the bar with the verdict, and from there the list and the knobs, one at a time.
 - `Good` and `Change it` write a line into `judged.txt`. It stays on your computer (`.gitignore`), and for each thing and clip the last word counts.
 
 A fault that shows only in the middle of the game is a case for [F12](problems.md): it keeps a replay. Make a case here when you know which mechanic is wrong.

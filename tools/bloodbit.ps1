@@ -27,7 +27,7 @@ $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $from = $PWD
 $tools = Join-Path $root ".tools"
-$bloodVersion = "0.0.25"
+$bloodVersion = "0.0.26"
 
 function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 
@@ -52,8 +52,8 @@ function Install-All {
     Set-Tools
     $missing = "git", "clang", "lld-link" | Where-Object { -not (Test-Command $_) }
     if ($missing) { throw "Install first: $($missing -join ', '). The top of this script names the packages." }
-    if (-not (Test-Command "blood")) {
-        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "d9d321a1b85fa34f6dd2ba8ebcf2ab4229d657381c043e84cebd7d6b281574df" "$tools\install-blood.ps1"
+    if (-not (Test-Command "blood") -or "$(blood --version)" -notlike "blood $bloodVersion *") {
+        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "1c80c4dfb0140b60b75ca2821d3651321e045806b4325b7913be9db40be9d156" "$tools\install-blood.ps1"
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$tools\install-blood.ps1" -Version $bloodVersion; Stop-OnFailure "installing Blood"
         Set-Tools
     }
@@ -109,7 +109,6 @@ function Start-Script([string]$script, [string[]]$words) {
 function Start-Assets([string[]]$words) {
     $reader = "$tools\reader\build\bloodbit-read.exe"
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
-    if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
     $env:BLOODBIT_HOME = $root
     $env:BLOODBIT_READER = $reader
     $env:BLOODBIT_GETTER = "$root\tools\reader.sh"

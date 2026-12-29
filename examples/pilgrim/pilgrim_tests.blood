@@ -1,0 +1,91 @@
+namespace pilgrim
+
+fn stand(game: Pilgrim, kind: u64) -> ways.Atlas { game.trails.walkers[kind].atlas.clone() }
+
+test "four kilometres on foot: at most four tiles are in memory, and nobody walks through a wall" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Pilgrim>()
+        trial.game.fast = true
+        let (most, turns): (u64, u32) = (0, 0)
+        while trial.game.at.distance_to(pilgrim_country.finish()) > 2.0 {
+            trial.turn([])
+            turns += 1
+            assert turns < 9000
+            most = std.num.max(most, trial.game.trails.walkers[pilgrim_country.PEOPLE].atlas.count())
+            let at = trial.game.at
+            let here = pilgrim_country.Part { x: at.x, z: at.z, to_x: at.x, to_z: at.z }
+            assert !pilgrim_country.walls(here).any({ one => std.f64.abs(one.at.x - at.x) < 0.5 && std.f64.abs(one.at.z - at.z) < (one.size.z * 0.5).to_f64() })
+        }
+        assert most <= 4 && turns > 6000
+    }
+}
+
+test "without the bridge people with a coin take the ferry, and the carts stay on their side" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Pilgrim>()
+        for _ in 0..3 { trial.turn([]) }
+        let far = pilgrim_country.spot(2700.0, pilgrim_country.road(2700.0))
+        let before = [stand(trial.game, pilgrim_country.PEOPLE).price(pilgrim_country.start(), far, 1), stand(trial.game, pilgrim_country.CARTS).price(pilgrim_country.start(), far)]
+        let version = stand(trial.game, pilgrim_country.PEOPLE).chart.version
+        trial.game.turn_bridge(mut trial.app)
+        for _ in 0..12 { trial.turn([]) }
+        let people = stand(trial.game, pilgrim_country.PEOPLE)
+        assert people.chart.version == version + 1
+        let with_coin = people.price(pilgrim_country.start(), far, 1)
+        assert with_coin > before[0] + 100.0 && with_coin < before[0] + 1200.0
+        assert people.price(pilgrim_country.start(), far) == std.f32.INFINITY && stand(trial.game, pilgrim_country.CARTS).price(pilgrim_country.start(), far) == std.f32.INFINITY
+        trial.game.turn_bridge(mut trial.app)
+        for _ in 0..12 { trial.turn([]) }
+        assert stand(trial.game, pilgrim_country.PEOPLE).price(pilgrim_country.start(), far, 1) == before[0] && stand(trial.game, pilgrim_country.CARTS).price(pilgrim_country.start(), far) == before[1]
+    }
+}
+
+test "the files of the ways fit the rules of the country" {
+    provide { std.sys.Host } {
+        let all = pilgrim_country.kinds()
+        for (kind, x, z) in [(pilgrim_country.PEOPLE, 8i64, 1i64), (pilgrim_country.CARTS, 9, 2)] {
+            let form = all[kind].form
+            let bytes = std.sys.Fs.read("${pilgrim_country.FOLDER}/${all[kind].name}-$x-$z.way") ?? []
+            assert trails.made(pilgrim_country.Country {}, kind, form, ways.Tile { x, z }).bytes(form) == bytes
+        }
+    }
+}
+
+/// Flat ground that a player digs in.
+struct Dug { ground: land.Edits }
+
+impl trails.Floor for Dug {
+    fn space(me: Dug, kind: u64, room: geo.Room) -> bump.Space {
+        let space = bump.Space {}
+        let count = room.size.x.to_u64() + 2
+        let numbers: Vec<f32> = []
+        for z in 0..count { for x in 0..count { numbers.push(me.ground.height(room.at.x + x.to_f64(), room.at.z + z.to_f64(), { _, _ => 0.0 })) } }
+        let half = (count - 1).to_f32() * 0.5
+        let shape = space.land(move numbers, count, 1.0)
+        let _ = space.add(shape, room.at.with_y(0.0).add(geo.vec3(half, 0.0, half)))
+        space
+    }
+    fn links(me: Dug, kind: u64, room: geo.Room) -> Vec<ways.Link> { [] }
+    fn price(me: Dug, kind: u64, at: geo.Place) -> u32 { 1 }
+}
+
+test "a trench of the player makes only its own tile again, and the way goes round it" {
+    let form = ways.Form { person: ways.Person { cell: 1.0 }, wide: 64.0, low: -10.0, high: 10.0 }
+    let floor = Dug { ground: land.Edits.new(land.Form { cell: 1.0, levels: 1, low: -10.0, high: 10.0, first: .Some((-1, -1)), last: .Some((1, 1)) }.bounds()) }
+    let atlas = ways.Atlas.new(form, 9)
+    let all: Vec<ways.Tile> = []
+    for x in 0i64..3 { for z in 0i64..3 { all.push(ways.Tile { x, z }) } }
+    let before = [trails.made(floor, 0, form, tile).bytes(form) for tile in all]
+    for tile in all { assert atlas.put(trails.made(floor, 0, form, tile)) }
+    let (from_, to) = (geo.place(80.0, 0.0, 96.0), geo.place(112.0, 0.0, 96.0))
+    let straight = atlas.price(from_, to)
+    let change = floor.ground.form(geo.Room { at: geo.place(94.0, 0.0, 80.0), size: geo.vec3(4.0, 0.0, 32.0) }, { _, _ => 0.0 }, { _, _, _ => -6.0 })
+    let back = floor.ground.put(change)
+    let middle = ways.Tile { x: 1, z: 1 }
+    for i in 0..all.len() { assert (trails.made(floor, 0, form, all[i]).bytes(form) == before[i]) == (all[i] != middle) }
+    assert atlas.put(trails.made(floor, 0, form, middle))
+    let round = atlas.price(from_, to)
+    assert straight < 33.0 && round > 42.0 && round < 60.0
+    let _ = floor.ground.put(back)
+    assert atlas.put(trails.made(floor, 0, form, middle)) && std.f32.abs(atlas.price(from_, to) - straight) < 0.01
+}

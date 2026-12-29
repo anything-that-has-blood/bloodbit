@@ -14,6 +14,7 @@ namespace render
     Seed, Requested, Probe, StoredProbe, Further, Irradiance, StoredLight
     DiffusePoint, DiffuseLight, DiffuseGuide, OldDiffusePoint, OldDiffuseLight, OldDiffuseGuide
     Bounce, BounceGuide, OldBounce, OldBounceGuide
+    Clouds, CloudFacts, OldClouds, OldCloudFacts
     Light, Blurred, Focused, SoftFocused
     /// One pixel: how much brighter the picture must be shown, now and on the last picture.
     Level, OldLevel
@@ -37,6 +38,8 @@ namespace render
     Rays, World
     /// The pictures of all materials that rays meet, as they are and as light, and the picture of the sky.
     Pictures, Colours, Tiled, Panorama
+    /// The air as the eye sees it, and the shadows of its clouds.
+    AirSheet
     /// The tables of SMAA.
     Area, Search
     Smooth
@@ -46,7 +49,7 @@ namespace render
     Numbers
 }
 
-@derive(Copy, Eq) pub enum Work { SunShadow, LampShadows, Solid, Blended, Learn, Whole }
+@derive(Copy, Eq) pub enum Work { SunShadow, LampShadows, Solid, Blended, Learn, Clouds, Whole }
 
 /// One part of a frame.
 pub struct Part {
@@ -59,6 +62,7 @@ pub struct Part {
     define: str = ""
     /// It paints and reads pictures that have the size of the window already.
     large: bool = false
+    airy: bool = false
     /// Paints over what is there.
     over: gpu.Blend = gpu.Blend.None
     /// The number of the text, when the shader is a filter of the game.
@@ -89,6 +93,9 @@ pub struct Part {
     pub occlusion: bool = false
     pub contact: bool = false
     pub focus: bool = false
+    pub clouds: bool = false
+    /// Rays go through the air of the stage.
+    pub airy: bool = false
     pub adapts: bool = false
     /// The filters before and after the tone: the number of each text and 1, in 8 bits.
     pub light_filters: u32 = 0
@@ -168,6 +175,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         parts.push(Part { name: "keep light", shader: "keep_light", reads: [image(.Reservoir), image(.Estimate), image(.Guide), .Lamps], paints: [.OldReservoir, .OldEstimate, .OldGuide] })
         parts.push(Part { name: "filter light", shader: "filter_light", define: many.clone(), reads: [image(.OldEstimate), image(.FlatDepth), image(.FlatNormal), image(.Albedo), .Lamps, .Numbers], paints: [.Colour], over: .Add })
     }
+    if wish.clouds && wish.view == .Picture { clouds(mut parts, .Colour) }
     let seen = shadows.clone()
     if wish.looks_read { for one in [Image.FlatDepth, .FlatNormal, .FlatLight] { seen.push(image(one)) } }
     let light: Image = if wish.samples > 1 { .Light } else { .Colour }
@@ -198,6 +206,11 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "SOFT", reads: [image(.Traced), image(.TraceGuide), .Rays, image(.Moments)], paints: [.SoftTraced, .OldMoments] })
         parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "WIDE", reads: [image(.SoftTraced), image(.TraceGuide), .Rays, image(.TraceColour)], paints: [.WideTraced] })
         light = .WideTraced
+        if wish.airy { for read in [Read.Smooth, .Numbers] { parts[parts.len() - 1].reads.push(read) } }
+        if wish.airy && wish.clouds {
+            parts.push(Part { name: "depth of rays", shader: "ray_depth", reads: [image(.TraceGuide), .Numbers], paints: [.FlatDepth] })
+            clouds(mut parts, light)
+        }
     } else {
         if wish.focus { light = then(mut parts, "focus", "focus", [image(light), image(.FlatDepth), .Numbers], .Focused); light = then(mut parts, "focus", "focus_soft", [image(light)], .SoftFocused) }
         if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
@@ -244,7 +257,15 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let _ = then(mut parts, "view", "view", [image(shown), .Numbers], .Shown)
         parts[parts.len() - 1].define = match wish.view { .Depth => "DEPTH", .Normal => "NORMAL", .Motion => "MOTION", _ => "LIGHT" }
     } else { parts[parts.len() - 1].paints = [.Shown] }
+    if wish.airy { for part in mut parts { if part.shader == "trace" || part.shader == "queries" || part.shader == "diffuse" || part.shader == "probes" || part.define == "WIDE" { part.reads.push(.AirSheet); part.airy = true } } }
     trimmed(move parts, wish.motion)
+}
+
+/// Lays the clouds over the light.
+fn clouds(mut parts: Vec<Part>, onto: Image) {
+    parts.push(Part { name: "clouds", work: .Clouds, reads: [image(.FlatDepth), image(.OldClouds), image(.OldCloudFacts)], paints: [.Clouds, .CloudFacts] })
+    parts.push(Part { name: "keep clouds", shader: "keep", reads: [image(.Clouds), image(.CloudFacts)], paints: [.OldClouds, .OldCloudFacts] })
+    parts.push(Part { name: "clouds over", shader: "clouds_over", reads: [image(.OldClouds), image(.OldCloudFacts), image(.FlatDepth), .Numbers], paints: [onto], over: .Premultiplied })
 }
 
 /// So many filters before the tone, so many after it, and so many before all else that is done to the picture.

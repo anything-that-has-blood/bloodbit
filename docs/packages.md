@@ -35,7 +35,7 @@ A package gives a struct with the trait `bloodbit.Part`. Only `about` must be th
 | Rules that must hold | `promises`, as in a game: `tools/bit` and `blood test` stop when one breaks |
 | Words for an agent | `answer`: `tools/bit alps "land height 12 40"`, `tools/bit tale "talk quests"`. `About.asks` lists the words |
 | Checks | `faults`, for `tools/bit GAME check parts` |
-| A command without a game | a file `command.blood` with a `main`: `tools/bit story tale`. The word of a game becomes its folder |
+| A command without a game | a file `command.blood` with a function `command`, and beside the package `NAME` a package `NAME_command` whose `main` calls it: `tools/bit story tale`. The word of a game becomes its folder |
 | Kinds of entries for content files | a struct with `@derive(bloodbit.Content)`, see [content.md](content.md) |
 | A change of the whole picture | a filter: `app.scene.filters.push(.{ shader: LOOK, values: [1.5] })` in `start` |
 | Its public names | `tools/bit api` and `tools/bit code` read them from the source, as those of the engine, also for the packages in the folder of your own game |
@@ -59,7 +59,7 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 - A shader with a mistake changes nothing in the picture; `tools/bit` tells the line.
 
 `packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). `packages/wreck` lets houses fall down and burn, see [wreck.md](wreck.md). `packages/rides` moves cars, aeroplanes and boats, see [rides.md](rides.md). `packages/cutscene` plays film scenes from a text, see [cutscene.md](cutscene.md). `packages/feats` has fights and ways over walls, see [feats.md](feats.md). `packages/layout` makes a world from rules, see [layout.md](layout.md). `packages/kiln` makes only the assets that changed, see [kiln.md](kiln.md). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
-`packages/army` commands many units, see [army.md](army.md). `packages/lobby` brings players together by a code, see [lobby.md](lobby.md).
+`packages/army` commands many units, see [army.md](army.md). `packages/trails` leads people through a large land, see [trails.md](trails.md). `packages/lobby` brings players together by a code, see [lobby.md](lobby.md).
 
 ## Known packages
 

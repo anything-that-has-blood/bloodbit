@@ -2,7 +2,7 @@
 /// then the light as the colours of a screen.
 namespace render
 
-const FRAME: u64 = 2032
+const FRAME: u64 = 2040
 /// So many of them are at the end, for what rough facets give back.
 const FRAME_FACETS: u64 = 324
 /// So many of them come before those about the lamps.
@@ -131,11 +131,15 @@ pub struct Renderer {
     lamps: Lamps = Lamps {}
     around: Option<Around> = Option.None
     air: Option<AirTables> = Option.None
+    clouds: Option<CloudTables> = Option.None
     /// The air that the surroundings show.
     air_seen: Option<AirFacts> = Option.None
     /// The air that is in the views from a place, which cost more, and how often it changed.
     air_kept: Option<AirFacts> = Option.None
+    clouds_kept: Option<CloudsSeen> = Option.None
     air_changes: u32 = 0
+    /// How often the sky of the air was painted into the surroundings.
+    air_paints: u32 = 0
     /// Whether the looks count with air: when the stage has some, also while a studio is painted, so that no look is made twice in a frame.
     airy: bool = false
     in_studio: bool = false
@@ -689,22 +693,27 @@ fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.
     push_matrix(mut numbers, scene.camera.place.matrix())
     if !for_shadow {
         me.push_lights(scene, view, mut numbers)
-        while numbers.len() < FRAME - FRAME_FACETS - 108 { numbers.push(0.0) }
+        while numbers.len() < FRAME - FRAME_FACETS - 116 { numbers.push(0.0) }
         push_matrix(mut numbers, me.seat.before ?? down.mul(view))
-        if scene.effects.fog is .Some(fog) {
-            let colour = fog.colour.to_linear()
-            for number in [colour.r, colour.g, colour.b, fog.density, fog.ground, fog.thinner, if scene.sun.energy > 0.0 { fog.glow } else { 0.0 }, fog.end, fog.centre.x, fog.centre.y, fog.centre.z, fog.begin, fog.extent.x, fog.extent.y, fog.extent.z, fog.curve] { numbers.push(number) }
-        } else { for _ in 0..16 { numbers.push(0.0) } }
+        for number in fog_numbers(scene) { numbers.push(number) }
         for number in [scene.clock, if scene.effects.multiple_scattering { 1.0 } else { 0.0 }, me.seat.measured ?? scene.time, 0.0] { numbers.push(number) }
         me.push_around(scene, eyes, mut numbers)
         let around = scene.around ?? stage.Around {}
         for number in [if around.at is .Some(_) { around.energy } else { 1.0 }, around.share, if scene.effects.fog is .Some(fog) { fog.sky } else { 0.0 }, 0.0] { numbers.push(number) }
         for number in me.air_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
+        for number in me.shade_numbers(scene, geo.vec3(back.w.x, back.w.y, back.w.z)) { numbers.push(number) }
         for number in [me.rows.half.to_u32(), 0, 0, 0] { numbers.push(std.f32.from_bits(number)) }
         me.push_dome(scene, mut numbers)
         push_facets(mut numbers)
     }
     me.device.write_floats(eye.numbers, 0, numbers)
+}
+
+/// The fog, as `frame.glsl` names it.
+fn fog_numbers(scene: stage.Stage) -> Vec<f32> {
+    let fog = scene.effects.fog ?? return Vec.filled(16, 0.0f32)
+    let colour = fog.colour.to_linear()
+    [colour.r, colour.g, colour.b, fog.density, fog.ground, fog.thinner, if scene.sun.energy > 0.0 { fog.glow } else { 0.0 }, fog.end, fog.centre.x, fog.centre.y, fog.centre.z, fog.begin, fog.extent.x, fog.extent.y, fog.extent.z, fog.curve]
 }
 
 /// A yes or no as a shader reads it.
@@ -876,7 +885,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
     if scene.clear { return Wish { sun_shadow: scene.sun.shadow, looks_read, samples: quality.samples, clear: true } }
-    Wish { rays: ray_room(scene), indirect: scene.effects.indirect > 0.0, sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, quick: quality.quick && !quality.smooth, grows: quality.scale != 1.0, growth: if quality.scale > 1.0 { .Stretched } else if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), adapts: scene.effects.adapt is .Some(_), light_filters: filter_row(scene, 0), filters: filter_row(scene, 1), first_filters: filter_row(scene, 2), view: scene.effects.view }
+    Wish { rays: ray_room(scene), indirect: scene.effects.indirect > 0.0, sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, quick: quality.quick && !quality.smooth, grows: quality.scale != 1.0, growth: if quality.scale > 1.0 { .Stretched } else if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), clouds: scene.atmosphere is .Some(_) && scene.clouds is .Some(_) && scene.camera.perspective && scene.effects.view == .Picture, adapts: scene.effects.adapt is .Some(_), light_filters: filter_row(scene, 0), filters: filter_row(scene, 1), first_filters: filter_row(scene, 2), view: scene.effects.view }
 }
 
 /// All places of the stage count from another place than on the last picture, so what stays from that one counts from there too.
@@ -948,6 +957,7 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
         if wish.diffuse && scene.effects.irradiance_cache > 0 { wish.cache_side = if scene.effects.irradiance_cache <= 4096 { 64 } else { 128 } }
     }
     wish.hardware = me.device.ray_queries && wish.rays.copies > 0
+    wish.airy = scene.atmosphere is .Some(_) && wish.rays.copies > 0
     if wish.traces() && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }
     if wish.traces() && wish.growth.gathers() { wish.growth = .Sharpened }
     if wish.rays.meshes > MAX_MESH_ROWS || wish.rays.copies > MAX_COPIES { fail gpu.Error { message: "too much for ray tracing: at most 65,536 things, and 700,000 triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
@@ -965,8 +975,12 @@ fn Renderer.prepare_rays(mut me: Renderer, mut view: View, scene: stage.Stage, s
     rays.drop_bends(mut me.device, me.pictures)
     rays.bring_meshes(mut me.device, scene)?
     let bent = me.bend(mut rays, scene)?
-    rays.write(mut me.device, scene, seen, bent)
-    let rebind = std.mem.replace(mut rays.pictures.rebind, false)
+    let sides: Option<[geo.Colour; 3]> = if rays.pictures.panorama is .Some(shown) && shown.made == 0xffffffff { me.air_sides(scene) } else { .None }
+    let air: Option<geo.Colour> = if sides is .Some(all) { .Some(all[0].add(all[1]).add(all[2]).scale(1.0 / 3.0)) } else { .None }
+    if view.wish.airy { me.device.write_floats(rays.buffer, RAY_AIR * 16, me.air_rows(mut rays, scene, view.wish.clouds || scene.clouds is .None)) }
+    rays.write(mut me.device, scene, seen, bent, air, if view.wish.airy { .Some((if me.seat.air is .Some(own) { own.version } else { 0 }, if me.seat.clouds is .Some(own) { own.version } else { 0 })) } else { .None })
+    let rebind = std.mem.replace(mut rays.pictures.rebind, false) || view.wish.airy && view.bound != me.bindings
+    view.bound = me.bindings
     view.rays = .Some(move rays)
     if rebind { me.bind_rays(mut view)? }
 }
@@ -976,6 +990,7 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
     let wish = me.ready_view(scene, across, down)?
     let (width, height) = if me.seat.view is .Some(view) { (view.width, view.height) } else { (1u32, 1u32) }
     me.paint_air(scene)?
+    me.shade_clouds(scene)?
     me.sync_tint(scene)?
     me.sync_materials(scene)?
     if wish.traces() {
@@ -990,10 +1005,11 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
             me.seat.before = .Some(turned_over(me.seat.before ?? seen))
             me.write_screen(scene, projection, [width.to_f32(), height.to_f32(), across.to_f32(), down.to_f32()], [0.0, 0.0, 0.0, 0.0])
             me.seat.before = .Some(seen)
+            me.paint_around(scene, view)?
             me.prepare_rays(mut view, scene, seen)?
             for i in 0..view.plan.parts.len() {
                 me.mark(view.plan.parts[i].name)
-                me.paint_whole(view, i)
+                if view.plan.parts[i].work == .Clouds { me.paint_clouds(scene, view, i)? } else { me.paint_whole(view, i) }
             }
         }
         me.mark("menus")
@@ -1030,6 +1046,7 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
                 .Solid => { me.paint_around(scene, view)?; me.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)? }
                 .Blended => me.draw_blended(view, scene, seen, detail),
                 .Learn => me.learn(view),
+                .Clouds => me.paint_clouds(scene, view, i)?,
                 .Whole => me.paint_whole(view, i),
             }
         }

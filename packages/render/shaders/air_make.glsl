@@ -220,7 +220,8 @@ void main() {
         vec2 at = pixel - ENGINE_AIR_DEPTH.xy;
         float share = (at.x - 0.5) / (ENGINE_AIR_DEPTH.z - 1.0);
         float rise = sin(engine_air_angle(at.y, horizon, ENGINE_AIR_DEPTH.w, false));
-        painted.rgb = depth_along(height, rise, max(share * share * farthest, 0.00001), 32) / max(share * share * farthest, 0.00001);
+        float start = engine_air_enter(height, planet.x, rise), eye = engine_air_height(height, planet.x, rise, start);
+        painted.rgb = depth_along(eye, ((planet.x + height) * rise + start) / (planet.x + eye), max(share * share * farthest, 0.00001), 32) / max(share * share * farthest, 0.00001);
         return;
     }
     vec2 at = pixel - ENGINE_AIR_BEFORE.xy;
@@ -231,7 +232,8 @@ void main() {
     float rise = sin(engine_air_angle(at.y, horizon, ENGINE_AIR_BEFORE.w, false));
     float ahead = beside_sun((at.x - 0.5) / (ENGINE_AIR_BEFORE.z - 1.0), rise, sun_rise);
     float far = share * share * farthest;
-    Seen seen = look(height, rise, far, sun_rise, ahead, 32);
+    float start = engine_air_enter(height, planet.x, rise), eye = engine_air_height(height, planet.x, rise, start), there = planet.x + eye;
+    Seen seen = look(eye, ((planet.x + height) * rise + start) / there, far, ((planet.x + height) * sun_rise + start * ahead) / there, ahead, 32);
     painted = vec4(seen.light * sun_light.rgb, 1.0);
 }
 #endif

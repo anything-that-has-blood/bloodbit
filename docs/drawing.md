@@ -38,6 +38,9 @@ It works by itself, on Vulkan and in a browser. It needs nothing that MoltenVK d
 - own shaders that set `POSITION`, read `INSTANCE_ID`, or read `INSTANCE_CUSTOM` in `vertex()`. When `vertex()` only moves corners, each copy
   gets twice its room and 2 metres more. A shader that moves them farther must read `INSTANCE_CUSTOM`, or its copies vanish at the rim of the picture.
 
+Figures with bones are picked one by one too, in the picture and in each shadow. Their looks have `render_mode by_bones`, and `Stage.reach` says how many
+metres the bones carry corners away, so a figure that falls apart does not vanish either.
+
 `app.menu.ui.screen.sieve = false` turns it off, to compare. The number of triangles in `tools/bit GAME report` comes back from the card two frames
 later. A browser does not give it back, so there the number is only that of the things drawn whole.
 

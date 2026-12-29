@@ -1,0 +1,157 @@
+/// The way of a phone to a server, on this computer: another thread stands at the door in the place of Android and iOS, and brings from a true server what the lines say.
+/// `sh tools/mobile/fetch/run.sh` tries the code of Android itself, and the workflow `phones` both systems.
+namespace bloodbit
+
+/// Who stands behind the door. `pays`: the network costs money. `stopped` has the files that nobody needs any more.
+struct Keeper { file: str, pays: std.sync.Atomic<bool>, over: std.sync.Atomic<bool>, lines: std.sync.Channel<str>, stopped: std.sync.Mutex<Vec<str>> }
+
+/// Reads the lines as they come, until it is over.
+fn Keeper.listen(me: Keeper) needs { std.sys.Fs, std.sys.Clock } {
+    let done: u64 = 0
+    while !me.over.load(.Acquire) {
+        std.sys.Clock.sleep(std.time.millis(3))
+        let text = std.sys.Fs.read_text(me.file) ?? ""
+        let end = (text.rfind("\n") ?? continue) + 1
+        for line in text[done..end].lines() {
+            if line.starts_with("stop\t") { me.stopped.with { mut all => all.push(line[5..line.len()].clone()) } } else { let _ = me.lines.try_send(line.clone()) }
+        }
+        done = end
+    }
+    me.lines.close()
+}
+
+fn Keeper.bring(me: Keeper) needs { std.sys.Fs, std.sys.Process } {
+    while true {
+        let line = try { me.lines.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let words = line.split("\t")
+        assert words.len() == 10 && words[0] == "fetch"
+        let (address, to, answer, at, size) = (words[1].clone(), words[2].clone(), words[3].clone(), std.num.parse_u64(words[4]) ?? 0, std.num.parse_u64(words[5]) ?? 0)
+        if words[9] == "1" && me.pays.load(.Acquire) { std.sys.Fs.write(answer, std.bytes.of_str("pay")) ?? {}; continue }
+        let command = std.sys.command("curl")
+        command.args = ["--silent", "--fail", "--max-time", "20", "--output", to.clone(), "--write-out", "%{http_code}"]
+        for word in if size > 0 { ["--range", "$at-${at + size - 1}"].to_vec() } else { ["--max-filesize", words[6].clone()].to_vec() } { command.args.push(word.clone()) }
+        command.args.push(address)
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: "$answer-new", append: false }, stderr: .Null, own_group: true, reset_sigpipe: false }) ?? return
+        let gone = false
+        while !gone && (std.sys.IoChild.wait_within(mut child, 5000000) ?? break) is .None { gone = me.over.load(.Acquire) || me.stopped.with { mut all => all.contains(to) } }
+        if gone { std.sys.IoChild.abort(move child); std.sys.Fs.remove(to) ?? {}; std.sys.Fs.remove("$answer-new") ?? {}; continue }
+        let _ = try std.sys.IoChild.close_exit(move child)
+        std.sys.Fs.rename("$answer-new", answer) ?? {}
+    }
+}
+
+/// Plays with a door, and a server when it has a weather. `play` gets the variables of a phone.
+fn with_door(far: str, weather: Option<fileserver.Weather>, pays: bool, play: |host.Lines, Vec<(str, str)>, Keeper| -> str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$far/home")?
+    let file = "$far/home/door"
+    std.sys.Fs.write(file, [])?
+    let hole = std.os.into_raw(std.sys.Fs.open(file, .Append)?)
+    let said = with_server(far, weather ?? fileserver.Weather {}, weather is .Some(_)) { lines, address =>
+        let keeper = Keeper { file: file.clone(), pays: std.sync.Atomic.new(pays), over: std.sync.Atomic.new(false), lines: std.sync.Channel.new<str>(0), stopped: std.sync.Mutex.new<Vec<str>>([]) }
+        let said = scope {
+            let ear = fork { keeper.listen() }
+            let hands = fork { std.tasks.for_n_unordered(12, 12) { _ => keeper.bring() } }
+            let said = play(lines, [("BLOODBIT_BUNDLE", address.clone()), ("BLOODBIT_RESOURCES", "."), (host.DOOR, "$hole")], keeper)
+            keeper.over.store(true, .Release)
+            std.tasks.Task.join_ok(move ear)
+            std.tasks.Task.join_ok(move hands)
+            said
+        }
+        let Keeper { lines, stopped, .. } = move keeper
+        std.sync.Channel.release(move lines)
+        let _ = std.sync.Mutex.into_inner(move stopped)
+        said
+    }?
+    std.sys.Fs.close(std.os.from_raw(hole))?
+    said
+}
+
+fn phone_app(far: str, variables: Vec<(str, str)>) -> App needs { engine.Os } { new_app(Window { store: 1000 }, Place { home: "$far/home", variables: variables.clone() }) }
+
+/// What stays in the store beside the parts: files on their way, and answers. The newest table can still be on its way, so it waits some seconds.
+fn left_in(far: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
+    let left: Vec<str> = []
+    for _ in 0..500u32 {
+        left = [one.name.clone() for one in std.sys.Fs.list("$far/home/store") ?? [] if one.name.starts_with("coming-")]
+        if left.is_empty() { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    left
+}
+
+test "a phone gets models by its door from a slow server that loses answers, and the next game needs no network" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("door")?
+        write_far(far, 0)?
+        assert with_door(far, .Some(fileserver.Weather { slow: 30, lost: 3 }), false, { lines, variables, _ =>
+            let app = phone_app(far, variables)
+            let heroes = app.whole_heroes(lines, 40)
+            wrong([("heroes $heroes", heroes == HEROES), ("server", app.traffic().server > 100000), ("again", app.traffic().again > 0), ("left ${left_in(far)}", left_in(far).is_empty())])
+        })? == ""
+        for one in std.sys.Fs.list("$far/home/store")? { if one.name.starts_with("table-") { std.sys.Fs.rename("$far/home/store/${one.name}", host.Source { store: "$far/home/store", address: "http://127.0.0.1:1" }.table_file())? } }
+        assert with_door(far, .None, false, { lines, variables, _ =>
+            let app = phone_app(far, variables)
+            let heroes = app.whole_heroes(lines, 10)
+            wrong([("heroes $heroes", heroes == HEROES), ("server", app.traffic().server == 0), ("store", app.traffic().store > 100000)])
+        })? == ""
+    }
+}
+
+test "a region waits as long as the network costs money, until the player agrees, and what the game needs now comes" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("pays")?
+        write_far(far, 0)?
+        assert with_door(far, .Some(fileserver.Weather {}), true, { lines, variables, _ =>
+            let app = phone_app(far, variables)
+            app.download("heroes", ["hero0", "hero1"])
+            for _ in 0..2000u32 { app.slow_turn(lines); if app.download_waits("heroes") { break } }
+            for _ in 0..50u32 { app.slow_turn(lines) }
+            let (waits, before) = (app.download_waits("heroes"), app.downloaded("heroes"))
+            let node = app.model("hero2")
+            app.wait_for_all(lines, 20)
+            let needed = app.ready(node)
+            let still = app.download_waits("heroes")
+            app.download_anyway("heroes")
+            for _ in 0..3000u32 { app.slow_turn(lines); if app.downloaded("heroes") == 1.0 { break } }
+            wrong([("waits", waits && still), ("nothing $before", before == 0.0), ("needed", needed), ("all", app.downloaded("heroes") == 1.0), ("over", !app.download_waits("heroes"))])
+        })? == ""
+        assert std.sys.Fs.read_text("$far/home/store/$REGIONS")?.ends_with("\t$ANYWAY")
+        let again = far_app(far, "http://127.0.0.1:1")
+        assert again.files.network.regions.len() == 1 && again.files.network.regions[0].anyway && again.files.network.regions[0].files == ["hero0", "hero1"]
+    }
+}
+
+test "a request that nobody needs any more ends at the door, and a closed door is a missing network" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let far = clear_far("stops")?
+        write_far(far, 0)?
+        assert with_door(far, .Some(fileserver.Weather { slow: 1500 }), false, { lines, variables, keeper =>
+            let app = phone_app(far, variables)
+            app.part_turn(lines, false)
+            let nodes = [app.model("hero$i") for i in 0..HEROES]
+            for _ in 0..60u32 { app.slow_turn(lines) }
+            for node in nodes { app.scene.remove(node) }
+            for _ in 0..3000u32 { app.slow_turn(lines); if keeper.stopped.with({ mut all => all.len() }) > 0 { break } }
+            let stopped = keeper.stopped.with { mut all => all.len() }
+            wrong([("stopped $stopped", stopped > 0), ("left ${left_in(far)}", left_in(far).is_empty())])
+        })? == ""
+        let shut = phone_app(far, [("BLOODBIT_BUNDLE", "http://127.0.0.1:1"), ("BLOODBIT_RESOURCES", "."), (host.DOOR, "no number")])
+        assert shut.files.shelf.table is .None
+        for bad in ["http://a\tb", "http://a\nstop"] { assert !host.Fetch { address: bad.clone(), to: "x", answer: "y" }.ask("1") }
+    }
+}
+
+test "a game says what it tells a server, and the packer reads it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = new_app(Window {}, Place {})
+        assert app.letters.paper() == ""
+        app.collects([])
+        assert app.letters.paper() == "letters yes\ncollects \n"
+        app.collects([.ProductInteraction, .PerformanceData])
+        app.collects([.PerformanceData])
+        assert app.letters.paper() == "letters yes\ncollects ProductInteraction PerformanceData\n"
+    }
+}

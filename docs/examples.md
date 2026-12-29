@@ -57,7 +57,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 
 ## One technique each
 
-- **[aloft](https://anything-that-has-blood.github.io/bloodbit/aloft/)**: a flight from a coast up to the edge of space, through day and night, with mountains 200 km away in true air and the stars of a true place ([code](../examples/aloft/aloft.blood))
+- **[aloft](https://anything-that-has-blood.github.io/bloodbit/aloft/)**: a flight from a coast up to the edge of space, through day and night, with clouds to fly through, a storm, mountains 200 km away in true air and the stars of a true place ([code](../examples/aloft/aloft.blood))
 - **[arcade](https://anything-that-has-blood.github.io/bloodbit/arcade/)**: a wall of blocks on an old television, whose glass is an effect over the picture ([code](../examples/arcade/arcade.blood))
 - **[arrive](https://anything-that-has-blood.github.io/bloodbit/arrive/)**: mountains with a million triangles, a statue and a floor come while a knight walks on ([code](../examples/arrive/arrive.blood))
 - **[atrium](https://anything-that-has-blood.github.io/bloodbit/atrium/)** lets you narrow a skylight, switch the baked light off and roll a ball through live sunlight ([code](../examples/atrium/atrium.blood), [baker](../examples/atrium/bake/main.blood)).
@@ -115,7 +115,10 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[outfit](https://anything-that-has-blood.github.io/bloodbit/outfit/)**: helmets and coats that change while a figure moves, and what it does in a text file ([code](../examples/outfit/outfit.blood))
 - **[panel](https://anything-that-has-blood.github.io/bloodbit/panel/)** Change a round ceiling light at fixed power and move a block through its penumbra. ([code](../examples/panel/panel.blood))
 - **[pasture](https://anything-that-has-blood.github.io/bloodbit/pasture/)**: a shepherd and his shy deer, flat as in a picture book and drawn from outlines in the code ([code](../examples/pasture/pasture.blood))
+- **[suburb](https://anything-that-has-blood.github.io/bloodbit/suburb/)**: a ride at 200 km/h through a thousand houses that load in parts, near ones as houses and far blocks as one mesh with one picture, with a limit for memory. Get out, and the houses at the avenue have rooms, light and a host ([code](../examples/suburb/suburb.blood))
 - **[orchard](https://anything-that-has-blood.github.io/bloodbit/orchard/)**: catch apples, and see what its maker learns from it: statistics after a yes, settings from a server, an experiment with a wider basket ([code](../examples/orchard/orchard.blood))
+- **[tress](https://anything-that-has-blood.github.io/bloodbit/tress/)**: two heads with hair of single strands that swings, shines and gets a simple form far away ([code](../examples/tress/tress.blood))
+- **[pilgrim](https://anything-that-has-blood.github.io/bloodbit/pilgrim/)**: a walk of four kilometres among 300 travellers and carts; break the bridge, and all of them look for another way ([code](../examples/pilgrim/pilgrim.blood))
 - **[plush](https://anything-that-has-blood.github.io/bloodbit/plush/)** Grow a windblown coat on a moving mesh and thin it at a distance. ([code](../examples/plush/plush.blood))
 - **[pocket](https://anything-that-has-blood.github.io/bloodbit/pocket/)**: what a phone can do beside the game: shake, share, remind ([code](../examples/pocket/pocket.blood))
 - **[relight](https://anything-that-has-blood.github.io/bloodbit/relight/)**: 128 moving lamps on the GPU. May freeze slow devices ([code](../examples/relight/relight.blood))
@@ -131,6 +134,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[tale](https://anything-that-has-blood.github.io/bloodbit/tale/)**: a guard, a smith and a lost ring: talks with choices from a text file ([code](../examples/tale/tale.blood))
 - **[thorp](https://anything-that-has-blood.github.io/bloodbit/thorp/)**: ten people with a day, thirst and a memory; steal a cup, go away for three days, and the guards know it ([code](../examples/thorp/thorp.blood))
 - **[tower](https://anything-that-has-blood.github.io/bloodbit/tower/)**: weight, a chain and a motor, saved in the middle of the fall ([code](../examples/tower/tower.blood))
+- **[tram](https://anything-that-has-blood.github.io/bloodbit/tram/)**: passengers of a tram that brakes sway, take a step, grab a pole or fall down ([code](../examples/tram/tram.blood))
 - **[toys](https://anything-that-has-blood.github.io/bloodbit/toys/)**: physics in two dimensions, to pull and blow up ([code](../examples/toys/toys.blood))
 - **[tree](https://anything-that-has-blood.github.io/bloodbit/tree/)**: nodes that carry nodes ([code](../examples/tree/tree.blood))
 - **[tweens](https://anything-that-has-blood.github.io/bloodbit/tweens/)**: smooth changes of place, turn, size and colour ([code](../examples/tweens/tweens.blood))

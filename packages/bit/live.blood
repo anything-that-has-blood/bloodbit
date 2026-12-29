@@ -14,6 +14,8 @@ const FORM: str = "10"
 pub struct Live { work: Workshop, game: Game, above: str, folder: str, tree: str, cold: bool
     /// Builds with all optimisations, for `report`: that takes about 20 s.
     pub fast: bool = false
+    /// Draws with the processor, so that a card or a driver that does not answer stops nobody.
+    pub soft: bool = false
     /// Files that the copy has beside the sources: their paths and their text.
     pub beside: Vec<(str, str)> = []
     /// Builds a program with a window for a person, and not the one that plays steps.
@@ -224,6 +226,13 @@ fn variables_of_content() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     found
 }
 
+/// What a game must have been started with to fit this call.
+fn Live.variables(me: Live) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let found = variables_of_content()
+    if me.soft { for one in software_variables()? { found.push(one.clone()) } }
+    found
+}
+
 /// Starts the program hidden, on its own, with its words in the file `log`.
 fn Live.start(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Trouble } {
     me.bring_libraries()?
@@ -234,9 +243,9 @@ fn Live.start(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sy
     if !windows { command.args = ["-c", "(\"$$0\" & echo $$! > \"$$1\"; wait $$!; echo $$? > \"$$2\") &", me.program(), "${me.folder}/pid", "${me.folder}/end"] }
     command.cwd = me.tree.clone()
     let variables: Vec<str> = ["BLOODBIT_LIVE=${me.folder}", "BLOODBIT_ROOT=${me.work.root}", "BLOODBIT_GAME=${me.game.folder}", "BLOODBIT_FRAMES=18446744073709551615", "HOT_LIBRARY=${me.folder}/${library()}"]
-    for one in variables_of_content() { variables.push(one.clone()) }
-    me.write("content", std.text.join(variables_of_content(), "\n"))?
-    for one in std.sys.Env.vars() { if !one.0.starts_with("BLOODBIT_") && one.0 != "HOT_LIBRARY" { variables.push("${one.0}=${one.1}") } }
+    let own = me.variables()?
+    me.write("content", std.text.join(own, "\n"))?
+    for one in variables_with(own) { if !one.starts_with("BLOODBIT_") && !one.starts_with("HOT_LIBRARY=") || own.contains(one) { variables.push(one.clone()) } }
     command.env = .Some(move variables)
     let log = "${me.folder}/log"
     std.sys.Fs.write(log, [])?
@@ -297,7 +306,7 @@ fn Live.play_alone(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, st
     let log_from: u64 = 0
     let over = starts_over(steps)
     if pid != 0 && (me.cold && now != was || now.split(" ")[0] != was.split(" ")[0] || (over || now != was) && me.replays()) { me.stop(); pid = 0 }
-    if pid != 0 && me.read("content") != std.text.join(variables_of_content(), "\n") { me.stop(); pid = 0 }
+    if pid != 0 && me.read("content") != std.text.join(me.variables()?, "\n") { me.stop(); pid = 0 }
     if over && (pid == 0 || now != was) { me.write("tape", without_past(me.read("tape")))? }
     me.end_with_shell()
     me.drop("who")
@@ -367,6 +376,7 @@ fn Live.see_end(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Cl
     let said = me.words_of_game(log_from)
     let faults: Vec<str> = []
     if hangs { faults.push("it still runs ${PATIENCE_AT_END / 1000000000} s after it was closed") }
+    else if Signal.of_code(code) is .Some(signal) { faults.push("${signal.name} ended it: ${signal.about}") }
     else if code != "" && code != "0" { faults.push("it ended with the code $code") }
     if said != "" { faults.push("it wrote:\n$said") }
     me.ask("turns 0")?
@@ -403,13 +413,25 @@ fn Live.answer(me: Live, log_from: u64) -> (bool, str) needs { std.sys.Fs, std.s
         if me.process() == 0 {
             if !again && me.read("log").contains("another shape") { again = true; me.start()?; continue }
             me.drop("pid")
-            let said = "${me.words_of_game(log_from)}${me.doing()}"
-            return (false, "$said\n${if me.keep_bot()? is .Some(found) { found } else { me.keep_crash() }}")
+            let said = with_line(me.words_of_game(log_from), me.doing().trim())
+            let signal = me.ended_by()
+            let ended = if signal is .Some(one) { "${one.name} ended the game: ${one.about}. " } else { "" }
+            if signal is .Some(one) && one.from_outside {
+                std.sys.Fs.remove_tree("${me.folder}/bots")?
+                return (false, "$said\n${ended}No line of the game did this.${memory_told()} The next call opens it again where it stood before these steps, and `tools/bit ${me.game.name} soft ...` without the graphics card.")
+            }
+            return (false, "$said\n$ended${if me.keep_bot()? is .Some(found) { found } else { me.keep_crash() }}")
         }
         if std.sys.Clock.now() - asked > me.limit * A_SECOND {
             let doing = me.doing()
+            let pid = me.process()
+            let silence = silence_of(waits_of(pid))
+            let users = users_told(card_users(pid))
             me.stop()
-            return (false, "${me.words_of_game(log_from)}\nNo answer in ${me.limit} s: the game is closed.$doing All steps of one call share this time, so give long ones a call of their own, or more of it: `tools/bit ${me.game.name} within ${me.limit * 5} ...`.")
+            let closed = if ends(pid) { "the game is closed." } else { "and `kill -9` does not end its process $pid." }
+            let why = if silence == "" { "" } else { " $silence.$users" }
+            let way_out = if silence.starts_with("The driver") { " `tools/bit ${me.game.name} soft ...` plays without the card." } else { "" }
+            return (false, "${me.words_of_game(log_from)}\nNo answer in ${me.limit} s: $closed$doing$why$way_out All steps of one call share this time, so give long ones a call of their own, or more of it: `tools/bit ${me.game.name} within ${me.limit * 5} ...`.")
         }
         std.sys.Clock.sleep(std.time.millis(3))
     }

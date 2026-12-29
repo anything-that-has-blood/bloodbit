@@ -30,4 +30,11 @@ grep -q "A new thing" "$work/said" || fail "the new things are not shown"
 grep -q "game/game.blood:.*sphere" "$work/said" || fail "the changed name in the game is not found"
 grep -q "1 of 2 changed names concern this game" "$work/said" || fail "a changed name is counted that the game does not have"
 sh bloodbit/tools/update.sh | grep -q "is at 9.0.0 already" || fail "a second update does something"
+sleep 1
+git -C "$work/engine" commit -q --allow-empty -m "after the version"
+git init -q "$work/small" && cd "$work/small" && git submodule --quiet add --depth 1 "file://$work/engine" bloodbit
+small=$(git -C bloodbit rev-parse HEAD)
+cp "$root/tools/update.sh" bloodbit/tools/update.sh && git -C bloodbit update-index --assume-unchanged tools/update.sh
+sh bloodbit/tools/update.sh > "$work/said" 2>&1 || fail "the update of a small clone failed"
+grep -q "is newer than 9.0.0" "$work/said" && [ "$(git -C bloodbit rev-parse HEAD)" = "$small" ] || fail "an engine with few commits went back to an older version"
 echo "ok: an older game goes to the next version"

@@ -1,0 +1,149 @@
+/// A thousand houses on both sides of an avenue, made from one page of rules. Only what is near is there as houses; the rest are blocks and districts, each one mesh with one picture, and no memory above a limit.
+/// W, A, S, D drive the car. G rides along the avenue at 200 km/h, V looks from above, L makes the limit of memory small. E gets out: the houses at the avenue have rooms with light, a sound and somebody who lives there.
+/// Shows: A city that loads in parts. Far blocks as one simple mesh with one picture, a soft change, what comes first from the speed of the player, rooms that are there only while somebody can look in, and a limit for memory.
+namespace suburb
+
+const RULES: str = "examples/suburb/suburb.toml"
+/// Metres a second: 200 km/h.
+const FAST: f32 = 55.6
+/// Half of the avenue, in metres, and the lane on which the car rides.
+const LONG: f32 = 450.0
+const LANE: f32 = 5.0
+/// Megabytes for the city on the card, and with the small limit.
+const LIMIT: u32 = 64
+const SMALL: u32 = 12
+
+struct Suburb {
+    homes: quarters.Quarters<layout.Town>
+    streets: layout.Sight = layout.Sight {}
+    space: bump.Space = bump.Space {}
+    car: bump.Walker = bump.Walker { radius: 0.95, height: 1.9, at: geo.Place { x: -440.0, y: 0.0, z: 5.0 } }
+    body: bloodbit.Node
+    turn: f32 = -1.5707963
+    speed: f32 = 0.0
+    ride: bool = false
+    above: bool = false
+    small: bool = false
+    view: bloodbit.Follow = bloodbit.Follow { distance: 9.0, lift: 0.28, behind: 3.0, ahead: 0.05 }
+    news: bloodbit.Control
+    /// On foot, with the eyes and the legs for it.
+    walks: bool = false
+    eyes: bloodbit.Walk = bloodbit.Walk { speed: 3.2 }
+    legs: bump.Walker = bump.Walker { radius: 0.28, height: 1.72 }
+    hosts: Hosts = Hosts {}
+}
+
+impl bloodbit.Game for Suburb {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Suburb", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Suburb {
+        app.hints(true, way: "Drive")
+        app.action("ride", "Ride", keys: [.G], pad: [.North])
+        app.action("above", "From above", keys: [.V], pad: [.East])
+        app.action("limit", "Small limit", keys: [.L], pad: [.West])
+        app.action("walk", "Get out or in", keys: [.E], pad: [.South])
+        app.limit(0, LIMIT)
+        app.scene.camera(angle: 55.0, far: 5000.0)
+        light(mut app.scene)
+        app.scene.plane(9000.0, 9000.0, at: .{ y: -0.03 }, colour: 0x6f8a52, roughness: 1.0)
+        let town = layout.load(mut app, RULES)
+        let me = Suburb { body: car_body(mut app.scene), homes: quarters.Quarters.new(mut app, town.clone()), news: app.menu.text(app.menu.panel(.TopLeft), " ", 430.0) }
+        me.streets.ways(mut app.scene, town)
+        me.homes.sound("fire", app.sounds.make(fire()))
+        me.homes.sound("clock", app.sounds.make(clock()))
+        let _ = me.space.add(.Box(geo.vec3(9000.0, 1.0, 9000.0)), geo.place(0.0, -0.5, 0.0))
+        me.show(mut app)
+        me
+    }
+
+    fn parts(mut me: Suburb, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.homes, mut app) }
+    fn job(box: u64) { let _ = bloodbit.work_on<quarters.Making<layout.Town>>(box) }
+
+    fn turn(mut me: Suburb, mut app: bloodbit.App) {
+        if app.input.did("ride") { me.ride = !me.ride }
+        if app.input.did("above") { me.above = !me.above; me.view.jump() }
+        if app.input.did("limit") { me.small = !me.small; app.limit(0, if me.small { SMALL } else { LIMIT }) }
+        if app.input.did("walk") && std.f32.abs(me.speed) < 6.0 { me.get_out(mut app) }
+        me.hosts.live(mut app, me.homes)
+        if me.walks {
+            me.homes.carry(mut me.space, [me.legs.at])
+            me.eyes.step(mut app, me.space, mut me.legs)
+            me.tell(mut app)
+            return
+        }
+        let way = app.input.way()
+        if way != geo.Vec2.ZERO { me.ride = false }
+        if me.ride { me.along_the_avenue(app.seconds) } else {
+            me.speed = geo.clamp(me.speed + (if way.y == 0.0 { -me.speed * 0.6 } else { way.y * 14.0 }) * app.seconds, -8.0, FAST)
+            me.turn -= way.x * app.seconds * geo.clamp(me.speed * 0.15, -1.0, 1.0) * 1.6
+        }
+        me.homes.carry(mut me.space, [me.car.at])
+        let before = me.car.at
+        me.car.walk(me.space, me.ahead().scale(me.speed), std.f32.min(app.seconds, 0.05))
+        if app.seconds > 0.0 && std.f32.abs(me.speed) > 3.0 { me.speed = me.speed * geo.clamp(me.car.at.distance_to(before) / app.seconds / std.f32.abs(me.speed), 0.0, 1.0) }
+        me.show(mut app)
+    }
+}
+
+fn Suburb.ahead(me: Suburb) -> geo.Vec3 { geo.vec3(-geo.sin(me.turn), 0.0, -geo.cos(me.turn)) }
+
+/// From the car to the grass beside it and back.
+fn Suburb.get_out(mut me: Suburb, mut app: bloodbit.App) {
+    me.walks = !me.walks
+    app.catch_mouse(me.walks)
+    if !me.walks { me.view.jump(); return }
+    me.speed = 0.0
+    me.ride = false
+    me.above = false
+    me.legs.at = me.car.at.add(me.ahead().cross(geo.Vec3.UP).scale(1.8))
+    me.eyes.turn = me.turn
+    me.eyes.lift = 0.0
+}
+
+/// To the end of the avenue on one lane and back on the other.
+fn Suburb.along_the_avenue(mut me: Suburb, seconds: f32) {
+    let at = me.car.at.vec3()
+    let back = me.ahead().x < 0.0
+    let left = if back { LONG + at.x } else { LONG - at.x }
+    let turns = left < 0.0
+    let wish = if turns { 7.0 } else { geo.clamp(left * 0.9, 9.0, FAST) }
+    me.speed += geo.clamp(wish - me.speed, -40.0 * seconds, 16.0 * seconds)
+    let to = if turns { me.turn + 1.0 } else {
+        let off = at.z - (if back { -LANE } else { LANE })
+        (if back { geo.PI * 0.5 } else { -geo.PI * 0.5 }) + geo.clamp(off * 0.08, -0.5, 0.5) * (if back { -1.0 } else { 1.0 })
+    }
+    me.turn += geo.clamp(geo.angle_between(me.turn, to), -1.6 * seconds, 1.6 * seconds)
+}
+
+fn Suburb.show(mut me: Suburb, mut app: bloodbit.App) {
+    app.scene.move_to(me.body, me.car.at)
+    app.scene.turn_to(me.body, y: me.turn)
+    me.view.distance = if me.above { 210.0 } else { 9.0 }
+    me.view.lift = if me.above { 0.55 } else { 0.28 }
+    me.view.heading = .Some(me.turn)
+    me.view.update(mut app, if me.above { me.car.at.add(me.ahead().scale(120.0)) } else { me.car.at })
+    me.tell(mut app)
+}
+
+fn Suburb.tell(me: Suburb, mut app: bloodbit.App) {
+    app.menu.say(me.news, "${std.f32.round(std.f32.abs(me.speed) * 3.6).to_i32()} km/h\n${me.homes.count(0)} houses, ${me.homes.count(1)} blocks and ${me.homes.count(2)} districts in the picture\nRooms in ${me.homes.rooms().len()} of them\n${me.homes.card() / 1048576} of ${if me.small { SMALL } else { LIMIT }} MB for them")
+}
+
+fn light(mut scene: bloodbit.Scene) {
+    scene.background = 0xc4d8e6
+    scene.ambient = 0x7a879c
+    scene.occlusion = .Some(bloodbit.Occlusion {})
+    scene.fog = .Some(bloodbit.Fog { colour: 0xc4d8e6, begin: 200.0, end: 3000.0, density: 0.75 })
+    let _ = scene.sun(at: .{ x: 34.0, y: 50.0, z: 42.0 }, colour: 0xfff0d6, energy: 1.35, reach: 160.0)
+}
+
+fn car_body(mut scene: bloodbit.Scene) -> bloodbit.Node {
+    let car = scene.group()
+    scene.box(1.8, 0.6, 4.2, at: .{ y: 0.65 }, colour: 0xc8402f, roughness: 0.35, parent: car)
+    scene.box(1.6, 0.55, 2.1, at: .{ y: 1.2, z: 0.25 }, colour: 0x26313b, roughness: 0.2, parent: car)
+    for x in [-0.8f64, 0.8] { for z in [-1.35f64, 1.35] { scene.box(0.24, 0.66, 0.66, at: .{ x, y: 0.33, z }, colour: 0x1d1f22, parent: car) } }
+    for x in [-0.6f64, 0.6] { scene.box(0.34, 0.16, 0.06, at: .{ x, y: 0.72, z: 2.11 }, colour: 0xff4030, parent: car); scene.box(0.34, 0.16, 0.06, at: .{ x, y: 0.72, z: -2.11 }, colour: 0xfff4d8, parent: car) }
+    car
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Suburb>() } }

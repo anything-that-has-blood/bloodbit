@@ -64,6 +64,19 @@ me.space.step(app.seconds)
 
 `examples/tower` uses weight, joints and a motor.
 
+### Bodies with weight on all threads
+
+With hundreds of bodies that move, step in `bodies` of the game, which comes after `turn`: there all threads help. The numbers are the same to the last bit, with each number of threads. `examples/tower` does it.
+
+```blood
+fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ()) {
+    for _ in 0..me.beat.steps(app.seconds) { step(mut me.space, me.beat.each) }              // in place of `me.space.step(me.beat.each)`
+    me.show(mut app.scene)                                                                  // what must stand where the bodies are now
+}
+```
+
+A tool or a server that has its threads itself calls `space.step_wide(seconds)`. With little work, about 200 bodies that touch each other, both stay on one thread.
+
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
 `Node.tagged(space.tag(hit.body))` is the node of a body that `scene.body` made. `examples/court` uses all of it.
 
@@ -80,6 +93,8 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - Weight: four small steps in each step, with soft contacts that keep the pushes of the step before (the "soft step" way that Erin Catto wrote
   about). Bodies that rest for half a second fall asleep together and cost nothing until something touches them. A fast body stops at the first
   body without weight on its way.
+- On all threads: each body looks for its contacts alone, and they come together in the order of the bodies. Heaps that do not touch each other share nothing, so each thread takes some of them, with their joints.
+  One heap that has nearly all contacts is solved by one thread, because each contact needs what the one before it left. The end of a step, with the tree of the boxes, runs on one thread too.
 - Only `+ - * /` and square roots, in a fixed order, so each system must give the same numbers. Two runs and a copy do in the tests; nobody has
   compared two systems yet.
 - `Scene.cast` and `App.pick` use the same tree for meshes of 64 triangles or more. They need no bodies.
@@ -100,6 +115,23 @@ and `court.rubble.main` for the bodies with weight (mean of the first three seco
 | `step` of 216 boxes and balls that fall on a heap (420 contacts) | 1.5 to 2.1 ms |
 | The same with 1,000 (1,650 contacts) and 2,744 (4,729) | 6.4 to 9.5 ms and 20 to 38 ms |
 
+The step on all threads, on an Intel Xeon with 2.3 GHz and 4 threads that other programs used at the same time, so free threads give more. One moment of each scene of `court.rubble.main`, repeated 500 times and more, the fastest (`BLOOD_THREADS=2 dist/rubble` for two threads):
+
+| A step of | `step` | In `bodies`, 2 threads | 4 threads |
+| --- | ---: | ---: | ---: |
+| 216 boxes and balls that fall on one heap | 1.3 ms | 1.1 ms | 1.0 ms |
+| 1,000 | 6.3 ms | 5.2 ms | 4.5 ms |
+| 2,744 | 19.1 ms | 18.0 ms | 13.6 ms |
+| 3,200 in 400 heaps | 15.7 ms | 11.0 ms | 9.1 ms |
+| 100 chains of ten links | 2.0 ms | 1.7 ms | 1.7 ms |
+| 4,900 that rest, and 20 balls that roll | 0.5 ms | 0.5 ms | 0.5 ms |
+| 64 on one heap, or a tower of 54 planks | 0.2 ms | one thread | one thread |
+
+While other programs use all threads of the computer, a step in `bodies` can also take a quarter longer than on one, because it waits for the last thread.
+
+Where the time of one thread goes: in a heap 55 to 65 % for the search and the contacts, about 30 % for the pushes and 5 % for the end of the step; in towers 40 % and 40 %; in chains that touch nothing half for the joints and 40 % for the end.
+Vehicles of [rides](rides.md) are cheap here: 100 that drive take 0.14 ms in `space.step`, and 0.9 ms in `rides.step`, which runs on one thread.
+
 Two things made the tree four times faster: `if a < b { a } else { b }` in place of `std.f32.min`, which also has rules for numbers that
 are none, and no loop over a list of three tuples in the innermost function.
 
@@ -107,6 +139,6 @@ are none, and no loop over a list of three tuples in the innermost function.
 
 - Triangles do not meet triangles. For a moving thing take balls, boxes and capsules.
 - A body of triangles has no weight. Use a group of boxes for a rough thing that falls.
-- A step runs on one thread.
+- One large heap gains less from many threads than many small ones, and a browser has one thread. The step in two dimensions (`flat`) runs on one.
 - Two bodies on one joint do not press on each other.
 - A walker pushes only with `shove`. For things that come to it, such as balls that bounce off, give it a body and `carry` that along, as `examples/court` does.

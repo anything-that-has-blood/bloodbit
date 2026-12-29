@@ -1,0 +1,62 @@
+/// What walkers meet, and the work for one tile on another thread.
+namespace trails
+
+/// So many of the small parts of a tile are one part of the work, some milliseconds.
+const PART: u64 = 3
+
+/// Who says what stands in the land. Each tile is made by a clone on another thread, so keep it small.
+pub trait Floor {
+    /// Everything that a walker of this kind meets in a room, as bodies: the ground, houses, walls. It must depend on nothing but the room and the value itself.
+    fn space(me: Self, kind: u64, room: geo.Room) -> bump.Space
+    /// Doors, ladders, lifts, jumps and crossings with an end in the room. Others do no harm.
+    fn links(me: Self, kind: u64, room: geo.Room) -> Vec<ways.Link> { [] }
+    /// What a metre costs here: 1 on good ground, 4 in a swamp, 0 where this kind never goes.
+    fn price(me: Self, kind: u64, at: geo.Place) -> u32 { 1 }
+}
+
+/// One kind of walkers: people, dogs, carts. Each has tiles of its own, because a cart does not fit through each gate.
+@derive(std.Show) pub struct Kind {
+    pub name: str
+    pub form: ways.Form = ways.Form {}
+    /// So many tiles are in memory at most, and all those nearer than `reach` metres to somebody in `carry` should be.
+    pub most: u32 = 9
+    pub reach: f32 = 60.0
+}
+
+pub struct Shaping<F> { floor: F, kind: u64, form: ways.Form, tile: ways.Tile, file: Vec<u8> = [], space: Option<bump.Space> = Option.None, making: Option<ways.Making> = Option.None, sheet: Option<ways.Sheet> = Option.None, spoiled: str = "" }
+
+/// Lets a tile in a box be made, when it is one of this land. A game writes `fn job(box: u64) { let _ = trails.work_on<Land>(box) }`, and joins its other kinds of jobs with `||`.
+pub fn work_on<F: Floor + std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Shaping<F>>(box) }
+
+impl<F: Floor> bloodbit.Job for Shaping<F> {
+    fn work(mut me: Shaping<F>) {
+        if !me.file.is_empty() {
+            let bytes = std.mem.take(mut me.file)
+            me.sheet = try { .Some(ways.Sheet.read(bytes, me.form)?) } catch { ways.Broken { what } => { me.spoiled = what; Option<ways.Sheet>.None } }
+            return
+        }
+        let making = move std.mem.take(mut me.making) ?? {
+            let room = me.form.room(me.tile)
+            me.space = .Some(Floor.space<F>(me.floor, me.kind, room))
+            me.making = .Some(me.form.begin(me.tile, Floor.links<F>(me.floor, me.kind, room)))
+            return
+        }
+        let space = move std.mem.take(mut me.space) ?? bump.Space {}
+        if making.work_with(space, PART, { at => Floor.price<F>(me.floor, me.kind, at) }) { me.sheet = .Some(making.sheet()); return }
+        me.space = .Some(move space)
+        me.making = .Some(move making)
+    }
+    fn more(me: Shaping<F>) -> bool { me.sheet.is_none() }
+}
+
+/// Makes a tile at once. A test of a game compares it with the file: `trails.made(Land {}, 0, form, tile).bytes(form)` must be the bytes that lie there.
+pub fn made<F: Floor>(floor: F, kind: u64, form: ways.Form, tile: ways.Tile) -> ways.Sheet {
+    let room = form.room(tile)
+    let space = Floor.space<F>(floor, kind, room)
+    let making = form.begin(tile, Floor.links<F>(floor, kind, room))
+    while !making.work_with(space, 1000, { at => Floor.price<F>(floor, kind, at) }) {}
+    making.sheet()
+}
+
+fn tile_file(folder: str, kind: Kind, tile: ways.Tile) -> str { "$folder/${kind.name}-${tile.x}-${tile.z}.way" }
+fn chart_file(folder: str, kind: Kind) -> str { "$folder/${kind.name}.chart" }
