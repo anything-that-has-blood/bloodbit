@@ -16,6 +16,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [ufbx](https://github.com/ufbx/ufbx) | MIT or public domain | how it cuts faces into triangles | `packages/bring/wavefront.blood` |
 | [minimp3](https://github.com/lieff/minimp3) | CC0 1.0 | its tables of words, and how it finds the frames | `packages/sound/mp3.blood`, `packages/sound/mp3_words.blood` |
 | [TinyEXR](https://github.com/syoyo/tinyexr), after [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) | BSD 3-Clause | its packings PIZ, B44 and PXR24, ported to Blood | `packages/bring/exr.blood`, `exr_blocks.blood`, `exr_waves.blood` |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) by Binomial LLC | Apache 2.0 | its transcoder for ETC1S and UASTC with its tables, ported to Blood and changed | `packages/bring/basis.blood` |
 | [dr_libs](https://github.com/mackron/dr_libs) | MIT-0 or public domain | the numbers and steps of its reader of ADPCM and AIFF | `packages/sound/rare.blood` |
 | [libvpx](https://github.com/webmproject/libvpx) and [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386) | BSD 3-Clause | the tables and the methods of VP8, ported to Blood; seven films from its test set, in no game | `packages/reel`, `packages/reel/samples/*.ivf` |
 | [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn | BSD 3-Clause | the places, the brightness and the colours of 2,061 stars from its `stars.6.json`, in another form | `packages/heavens/stars.blood`, only in a game that uses `heavens` |
@@ -53,7 +54,7 @@ repository, and never in a game.
 | [stb_image, stb_truetype](https://github.com/nothings/stb) | MIT or public domain | pictures in packed models; the reader of OTF curves in `packages/bring/font.blood` follows stb_truetype |
 | [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
 | [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR in FBX files and packed models, and EXR packed with HTJ2K |
-| [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 in FBX files and models packed with Draco, and its kinds beside ETC1S and UASTC |
 | [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS and KTX2 in FBX files and packed models; `packages/bring/blocks.blood` follows it |
 
 These assets are in the examples:

@@ -258,6 +258,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - [A film of a game](film.md), and [songs and effects from code](foley.md#songs-and-effects-from-code).
 - `tools/new.sh` takes the newest commit of `main`; `BLOODBIT_VERSION=0.1.0 sh tools/new.sh ../my-game` takes a release.
 - An example or a game can keep its files in folders of any name beside its code.
+- `tools/bit add` reads KTX2 pictures of Basis (ETC1S, UASTC) without another program, alone and in glTF files.
 - `tools/bit add` reads glTF files packed with meshopt without another program, also those with the new name `KHR_meshopt_compression`.
 - `tools/bit add` reads EXR pictures without another program, and faster.
 - `tools/bit add` takes sounds in AIFF, and those and the rare kinds of WAV come in without another program.

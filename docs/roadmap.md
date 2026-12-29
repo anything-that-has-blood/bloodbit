@@ -124,13 +124,19 @@ and it works on all four systems. In this order, because the first ones cost lit
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
    glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too.
    FLAC and MP3 have: 64 test files of the IETF give exactly the same numbers as before, and those of MPEG the same to a hundred thousandth. The rare kinds of WAV (ADPCM, RIFX) and AIFF have too,
-   so `bloodbit-read` knows no sounds and fonts any more. Rare and difficult
-   ones (FBX, Draco, KTX2 of Basis) stay in `bloodbit-read`, which only they need. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
+   so `bloodbit-read` knows no sounds and fonts any more. TTF, OTF and HDR have too: 126 fonts and skies give exactly the same files.
    DDS and ZIP files have, so a folder of pictures needs no other program: 452 DDS files of each kind and many sizes give exactly the same pixels, or the same fault. KTX2 without Basis has too. The C++ readers of both stay for textures in FBX files and in packed models.
    EXR has: 2,700 files of each packing, kind of number and many sizes, and 81 pictures of the OpenEXR project give exactly the same numbers as before, and faster (4096x2048 in 0.1 to 1.6 seconds
    in place of 0.8 to 1.9 on a Xeon with 2.3 GHz). Only files packed with HTJ2K go to `bloodbit-read`: that is a whole JPEG 2000 reader (about 5,000 lines) for a packing that OpenEXR has since 2025 and hardly a file uses. DWA has no reader, as before.
    meshopt has: 1,680 packed buffers of all kinds give the same bytes; only directions of 8 bits differ by one step now and then, because the old reader took a rough root of the processor. Three samples of Khronos and four packed ones
    come in faster (0.04 to 0.8 seconds in place of 0.06 to 0.9), files with `KHR_meshopt_compression` and its colours, which had no reader, come in too.
+   KTX2 of Basis has, in the two kinds that glTF knows (ETC1S and UASTC): 140 files with random blocks of all kinds and 46 pictures of four Khronos models give the same pixels, and the models come in as fast or faster. The kinds
+   that Basis Universal added since (UASTC with light of any strength, XUASTC, XUBC7) go to `bloodbit-read`, no file of glTF may hold them.
+   What stays in `bloodbit-read`, and why:
+   - **FBX**: `ufbx.c` has 33,000 lines, because each program writes FBX in its own way, and no text says what is right. Mixamo and most shops give FBX, so a fault here meets many makers of games. It is by far the largest reader, and one in Blood gives a player nothing new.
+   - **Draco**: about 19,000 lines of C++, with two ways to pack a mesh, seven guesses for the next number, and the forms of old versions. It is rare in files that a maker gets (Blender writes it only when asked), and all of it is needed before the first file comes in.
+     It is the next one, if any: its text is public and glTF uses only a part of it.
+   - **GIF and PSD**: small, but few games need them, and stb_image has to stay for the pictures in FBX files anyway.
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.

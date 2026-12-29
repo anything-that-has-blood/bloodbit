@@ -1,0 +1,456 @@
+/// Pictures of Basis Universal in KTX2, as glTF knows them: ETC1S, which shares its colours and patterns between all blocks, and UASTC. Follows its transcoder.
+namespace bring
+
+const BASIS_BROKEN: str = "this KTX2 file is broken"
+const ETC1S: u32 = 163
+const UASTC: u32 = 166
+
+/// How Basis packed the blocks: its number for the kind, or `.None` when it is no file of Basis.
+fn basis_kind(bytes: [u8]) -> Option<u32> {
+    if bytes.len() < 104 || bytes[0..12] != KTX2_SIGN || std.bytes.load_u32_le(bytes, 12) != 0 { return .None }
+    let about = std.bytes.load_u32_le(bytes, 48).to_u64()
+    if about + 44 > bytes.len() { return .None }
+    .Some(bytes[about + 12].to_u32())
+}
+
+/// Whether this KTX2 file is of a kind that this reader knows.
+fn is_basis(bytes: [u8]) -> bool { let kind = basis_kind(bytes) ?? return false; kind == ETC1S || kind == UASTC }
+
+/// Bits, the lowest first. Behind the end are zeros.
+struct SoftBits { at: u64 = 0, held: u64 = 0, count: u64 = 0 }
+
+fn SoftBits.fill(mut me: SoftBits, bytes: [u8]) {
+    while me.count <= 56 {
+        if me.at < bytes.len() { me.held = me.held | bytes[me.at].to_u64() << me.count; me.at += 1 }
+        me.count += 8
+    }
+}
+
+fn SoftBits.take(mut me: SoftBits, bytes: [u8], count: u64) -> u64 {
+    if me.count < count { me.fill(bytes) }
+    let made = me.held & ((1u64 << count) - 1)
+    me.held = me.held >> count
+    me.count -= count
+    made
+}
+
+/// A number in pieces of `wide` bits, each with a bit that says whether another follows.
+fn SoftBits.long(mut me: SoftBits, bytes: [u8], wide: u64) -> u64 {
+    let made: u64 = 0
+    let shift: u64 = 0
+    while shift < 32 {
+        let piece = me.take(bytes, wide + 1)
+        made = made | (piece & ((1u64 << wide) - 1)) << shift
+        shift += wide
+        if piece >> wide == 0 { break }
+    }
+    made & 0xffffffff
+}
+
+/// Words of up to 16 bits: for all bits that can come next, the word and its length.
+struct SoftWords { look: Vec<u32> = [], longest: u64 = 0 }
+
+fn soft_words(lengths: [u8]) -> SoftWords fails { assets.Broken } {
+    let count = [0u64; 17]
+    for one in lengths { count[one.to_u64()] += 1 }
+    let used = lengths.len() - count[0]
+    let next = [0u64; 18]
+    let longest: u64 = 0
+    for i in 1..17u64 {
+        next[i + 1] = next[i] + count[i] << 1
+        if count[i] > 0 { longest = i }
+    }
+    if used != 1 && next[17] != 1u64 << 17 { fail wrong(BASIS_BROKEN) }
+    let made = SoftWords { look: Vec.filled(1u64 << longest, 0u32), longest }
+    for i in 0..lengths.len() {
+        let length = lengths[i].to_u64()
+        if length == 0 { continue }
+        let code = next[length].to_u32().reverse_bits().to_u64() >> (32 - length)
+        next[length] += 1
+        while code < made.look.len() { made.look[code] = (i << 5 | length).to_u32(); code += 1u64 << length }
+    }
+    made
+}
+
+fn SoftBits.word(mut me: SoftBits, bytes: [u8], words: SoftWords) -> u64 {
+    if me.count < 16 { me.fill(bytes) }
+    let one = words.look[me.held & (words.look.len() - 1)].to_u64()
+    me.held = me.held >> (one & 31)
+    me.count -= one & 31
+    one >> 5
+}
+
+const LENGTHS_ORDER: [u64; 21] = [17, 18, 19, 20, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15, 16]
+
+fn SoftBits.words(mut me: SoftBits, bytes: [u8]) -> SoftWords fails { assets.Broken } {
+    let broken = wrong(BASIS_BROKEN)
+    let count = me.take(bytes, 14)
+    if count == 0 { fail broken }
+    let kinds = me.take(bytes, 5)
+    if kinds < 1 || kinds > 21 { fail broken }
+    let small = [0u8; 21]
+    for i in 0..kinds { small[LENGTHS_ORDER[i]] = me.take(bytes, 3).to_u8() }
+    let words = soft_words(small)?
+    let lengths: Vec<u8> = Vec.with_capacity(count)
+    while lengths.len() < count {
+        let one = me.word(bytes, words)
+        if one <= 16 { lengths.push(one.to_u8()); continue }
+        let zeros = one < 19
+        if !zeros && lengths.len() == 0 { fail broken }
+        let (wide, least): (u64, u64) = match one { 17 => (3, 3), 18 => (7, 11), 19 => (2, 3), _ => (7, 7) }
+        let long = me.take(bytes, wide) + least
+        let value: u8 = if zeros { 0 } else { lengths[lengths.len() - 1] }
+        if !zeros && value == 0 || lengths.len() + long > count { fail broken }
+        for _ in 0..long { lengths.push(value) }
+    }
+    soft_words(lengths)?
+}
+
+const ETC_STEPS: [[i32; 4]; 8] = [[-8, -2, 2, 8], [-17, -5, 5, 17], [-29, -9, 9, 29], [-42, -13, 13, 42], [-60, -18, 18, 60], [-80, -24, 24, 80], [-106, -33, 33, 106], [-183, -47, 47, 183]]
+
+/// The colours and patterns that all blocks of an ETC1S file share, and the words of its slices.
+struct Shared { colours: Vec<[u8; 12]>, patterns: Vec<[u8; 4]>, near: SoftWords, step: SoftWords, pattern: SoftWords, again: SoftWords, lately: u64 }
+
+fn shared_colours(bytes: [u8], count: u64) -> Vec<[u8; 12]> fails { assets.Broken } {
+    let bits = SoftBits {}
+    let (low, middle, high) = (bits.words(bytes)?, bits.words(bytes)?, bits.words(bytes)?)
+    let steps = bits.words(bytes)?
+    let grey = bits.take(bytes, 1) == 1
+    let last = [16u64; 3]
+    let step: u64 = 0
+    let made: Vec<[u8; 12]> = Vec.with_capacity(count)
+    for _ in 0..count {
+        step = bits.word(bytes, steps) + step & 7
+        for c in 0..(if grey { 1u64 } else { 3 }) { last[c] = last[c] + (if last[c] <= 9 { bits.word(bytes, low) } else if last[c] <= 21 { bits.word(bytes, middle) } else { bits.word(bytes, high) }) & 31 }
+        let four = [0u8; 12]
+        for c in 0..3u64 {
+            let one = last[if grey { 0 } else { c }].to_i32()
+            for k in 0..4u64 { four[k * 3 + c] = std.num.max(std.num.min((one << 3 | one >> 2) + ETC_STEPS[step][k], 255), 0).to_u8() }
+        }
+        made.push(four)
+    }
+    made
+}
+
+fn shared_patterns(bytes: [u8], count: u64) -> Vec<[u8; 4]> fails { assets.Broken } {
+    let bits = SoftBits {}
+    if bits.take(bytes, 2) != 0 { fail wrong(BASIS_BROKEN) }
+    let plain = bits.take(bytes, 1) == 1
+    let words = if plain { SoftWords {} } else if count > 1 { bits.words(bytes)? } else { bits.words(bytes) ?? SoftWords {} }
+    let last = [0u8; 4]
+    let made: Vec<[u8; 4]> = Vec.with_capacity(count)
+    for i in 0..count {
+        for k in 0..4u64 { last[k] = if plain || i == 0 { bits.take(bytes, 8).to_u8() } else { last[k] ^ (bits.word(bytes, words) & 255).to_u8() } }
+        made.push(last)
+    }
+    made
+}
+
+/// One slice of blocks: its colours, or with `clear` how clear each pixel is.
+fn Shared.slice(me: Shared, bytes: [u8], mut to: Vec<u8>, width: u64, height: u64, clear: bool, film: bool) fails { assets.Broken } {
+    let broken = wrong(BASIS_BROKEN)
+    let (across, down) = ((width + 3) / 4, (height + 3) / 4)
+    let bits = SoftBits {}
+    let (colours, patterns) = (me.colours.len(), me.patterns.len())
+    let lately = Vec.filled(me.lately, 0u64)
+    let rover = me.lately / 2
+    let above = Vec.filled(across, 0u64)
+    let kept = Vec.filled(across, 0u64)
+    let (near, last_near, near_again) = (0u64, 0u64, 0u64)
+    let (colour, same) = (0u64, 0u64)
+    for y in 0..down {
+        let corner: u64 = 0
+        for x in 0..across {
+            if x % 2 == 0 {
+                if y % 2 == 1 { near = kept[x] } else {
+                    if near_again > 0 { near_again -= 1; near = last_near } else {
+                        near = bits.word(bytes, me.near)
+                        if near == 256 { near_again = bits.long(bytes, 4) + 2; near = last_near } else { last_near = near }
+                    }
+                    kept[x] = near >> 4 & 15
+                }
+            }
+            let way = near & 3
+            near = near >> 2
+            let pattern: u64 = 0
+            let up = above[x]
+            match way {
+                0 => { if x == 0 { fail broken } }
+                1 => { if y == 0 { fail broken }; colour = up }
+                2 => { if film { colour = 0 } else { if x == 0 || y == 0 { fail broken }; colour = corner } }
+                _ => { colour += bits.word(bytes, me.step); if colour >= colours { colour -= colours } }
+            }
+            corner = up
+            above[x] = colour
+            if !(film && way == 2) {
+                let one = patterns
+                if same > 0 { same -= 1 } else {
+                    one = bits.word(bytes, me.pattern)
+                    if one == patterns + me.lately {
+                        let run = bits.word(bytes, me.again)
+                        same = (if run == 63 { bits.long(bytes, 7) } else { run }) + 3
+                        if same > across * down { fail broken }
+                        same -= 1
+                        one = patterns
+                    }
+                }
+                if one >= patterns {
+                    let place = one - patterns
+                    if place >= me.lately { fail broken }
+                    pattern = lately[place]
+                    lately[place] = lately[place / 2]
+                    lately[place / 2] = pattern
+                } else {
+                    pattern = one
+                    lately[rover] = one
+                    rover += 1
+                    if rover == me.lately { rover = me.lately / 2 }
+                }
+            }
+            if colour >= colours || pattern >= patterns { fail broken }
+            let four = me.colours[colour]
+            let rows = me.patterns[pattern]
+            for row in 0..std.num.min(height - y * 4, 4) {
+                let line = rows[row].to_u64()
+                let at = ((y * 4 + row) * width + x * 4) * 4
+                for i in 0..std.num.min(width - x * 4, 4) {
+                    let k = (line >> (i * 2) & 3) * 3
+                    if clear { to[at + i * 4 + 3] = four[k + 1] } else { to[at + i * 4] = four[k]; to[at + i * 4 + 1] = four[k + 1]; to[at + i * 4 + 2] = four[k + 2] }
+                }
+            }
+        }
+    }
+}
+
+/// So many bytes of the file, from one place on.
+fn bytes_at(bytes: [u8], at: u64, size: u64) -> [u8] fails { assets.Broken } {
+    if at > bytes.len() || size > bytes.len() - at { fail wrong("it is cut off") }
+    bytes[at..at + size]
+}
+
+fn word_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+
+fn read_etc1s(bytes: [u8], width: u64, height: u64) -> Vec<u8> fails { assets.Broken } {
+    let broken = wrong(BASIS_BROKEN)
+    if word_at(bytes, 44) != 1 { fail broken }
+    let clear = word_at(bytes, 52) == 60
+    let images = std.num.max(word_at(bytes, 32), 1) * word_at(bytes, 36) * word_at(bytes, 40)
+    let all = bytes_at(bytes, std.bytes.load_u64_le(bytes, 64), std.bytes.load_u64_le(bytes, 72))?
+    if images == 0 || images > all.len() / 20 || all.len() < 20 + images * 20 { fail broken }
+    let (colours, patterns) = (std.bytes.load_u16_le(all, 0).to_u64(), std.bytes.load_u16_le(all, 2).to_u64())
+    if colours == 0 || patterns == 0 { fail broken }
+    let (first, second, third) = (word_at(all, 4), word_at(all, 8), word_at(all, 12))
+    let at = 20 + images * 20
+    let tables = bytes_at(all, at + first + second, third)?
+    let bits = SoftBits {}
+    let (near, step, pattern, again) = (bits.words(tables)?, bits.words(tables)?, bits.words(tables)?, bits.words(tables)?)
+    let lately = bits.take(tables, 13)
+    if lately == 0 { fail broken }
+    let shared = Shared { colours: shared_colours(bytes_at(all, at, first)?, colours)?, patterns: shared_patterns(bytes_at(all, at + first, second)?, patterns)?, near, step, pattern, again, lately }
+    let film = false
+    for i in 0..images { if word_at(all, 20 + i * 20) & 2 == 2 && word_at(bytes, 36) == 1 && word_at(bytes, 32) > 1 { film = true } }
+    let words = bytes_at(bytes, word_at(bytes, 56), word_at(bytes, 60))?
+    for i in 0..words.len() { if begins(words, "KTXanimData\0", i) { film = true; break } }
+    let level = std.bytes.load_u64_le(bytes, 80)
+    if level > bytes.len() { fail wrong("it is cut off") }
+    let slice = bytes_at(bytes, level + word_at(all, 24), word_at(all, 28))?
+    let clear_slice = if clear { bytes_at(bytes, level + word_at(all, 32), word_at(all, 36))? } else { bytes[0..0] }
+    let made = Vec.filled(width * height * 4, 255u8)
+    if clear { shared.slice(clear_slice, mut made, width, height, true, film)? }
+    shared.slice(slice, mut made, width, height, false, film)?
+    made
+}
+
+/// How a block of UASTC holds its pixels: bits of a weight, which numbers its colours are made of, how many parts, planes and colours it has, and bits that only help other programs.
+@derive(Copy) struct Way { weight: u64, range: u64, parts: u64, planes: u64, colours: u64, hints: u64 }
+
+const WAYS: [Way; 19] = [
+    Way { weight: 4, range: 19, parts: 1, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 2, range: 20, parts: 1, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 3, range: 8, parts: 2, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 2, range: 7, parts: 3, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 2, range: 12, parts: 2, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 3, range: 20, parts: 1, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 2, range: 18, parts: 1, planes: 2, colours: 3, hints: 15 }
+    Way { weight: 2, range: 12, parts: 2, planes: 1, colours: 3, hints: 15 }
+    Way { weight: 0, range: 0, parts: 0, planes: 0, colours: 4, hints: 0 }
+    Way { weight: 2, range: 8, parts: 2, planes: 1, colours: 4, hints: 23 }
+    Way { weight: 4, range: 13, parts: 1, planes: 1, colours: 4, hints: 17 }
+    Way { weight: 2, range: 13, parts: 1, planes: 2, colours: 4, hints: 17 }
+    Way { weight: 3, range: 19, parts: 1, planes: 1, colours: 4, hints: 17 }
+    Way { weight: 1, range: 20, parts: 1, planes: 2, colours: 4, hints: 23 }
+    Way { weight: 2, range: 20, parts: 1, planes: 1, colours: 4, hints: 23 }
+    Way { weight: 4, range: 20, parts: 1, planes: 1, colours: 2, hints: 23 }
+    Way { weight: 2, range: 20, parts: 2, planes: 1, colours: 2, hints: 23 }
+    Way { weight: 2, range: 20, parts: 1, planes: 2, colours: 2, hints: 23 }
+    Way { weight: 5, range: 11, parts: 1, planes: 1, colours: 3, hints: 15 }
+]
+const WAY_SOLID: u64 = 8
+
+/// The bits that a block begins with, and how many of them.
+const WAY_SIGNS: [(u64, u64); 19] = [(0x1, 4), (0x35, 6), (0x1d, 5), (0x3, 5), (0x13, 5), (0xb, 5), (0x1b, 5), (0x7, 5), (0x17, 5), (0xf, 5), (0x2, 3), (0x0, 2), (0x6, 3), (0x1f, 5), (0xd, 5), (0x5, 7), (0x15, 6), (0x25, 6), (0x9, 4)]
+
+/// Which of two parts each pixel belongs to, the first pixel in the lowest bit.
+const TWO_PARTS: [u32; 30] = [0xcccc, 0x8888, 0x1111, 0xecc8, 0x377f, 0xfeec, 0x0137, 0x137f, 0xc800, 0x0013, 0xfe80, 0x17ff, 0x0017, 0x00ff, 0xfff0, 0x0fff, 0xff71, 0x8eff, 0x08ce, 0x008c, 0x7310, 0xceff, 0x7331, 0x088c, 0xceef, 0x6666, 0xf00f, 0x5555, 0x0f0f, 0x36c9]
+const OTHER_TWO_PARTS: [u32; 19] = [0x00f0, 0x4444, 0x0133, 0xcc80, 0xf0ff, 0x2222, 0xffc8, 0xccce, 0x3c03, 0x00ee, 0x7700, 0x3003, 0x00ce, 0xff80, 0x6fff, 0x1333, 0x11ff, 0x136c, 0x00ef]
+const THREE_PARTS: [u32; 11] = [0xa5a50000, 0xaa005555, 0xaa000055, 0x0000aa55, 0x25252525, 0x94949494, 0x58585858, 0x56560202, 0x92929292, 0x55aa0055, 0xa05050a0]
+
+/// How much of the far colour a pixel has, of 64, by its number of one to five bits.
+fn weights_of(bits: u64) -> Vec<u8> {
+    match bits {
+        1 => [0, 64]
+        2 => [0, 21, 43, 64]
+        3 => [0, 9, 18, 27, 37, 46, 55, 64]
+        4 => [0, 4, 8, 12, 17, 21, 25, 29, 35, 39, 43, 47, 52, 56, 60, 64]
+        5 => [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64]
+        _ => []
+    }
+}
+
+/// The numbers from 0 to 255 that a colour in one of the ranges can have. A number holds `bits`, and below them one of three or of five kinds.
+fn range_numbers(range: u64) -> (u64, u64, Vec<u8>) {
+    let (bits, kinds, places, step): (u64, u64, str, u32) = match range {
+        7 => (2, 3, "b000b0bb0", 93)
+        12 => (3, 5, "cb0000cbc", 26)
+        13 => (4, 3, "dcb000dcb", 22)
+        18 => (5, 5, "edcb0000e", 6)
+        19 => (6, 3, "fedcb000f", 5)
+        8 => (4, 1, "", 0)
+        11 => (5, 1, "", 0)
+        _ => (8, 1, "", 0)
+    }
+    let made: Vec<u8> = []
+    for one in 0..kinds << bits {
+        if kinds == 1 { made.push((if bits == 4 { one * 17 } else if bits == 5 { one << 3 | one >> 2 } else { one }).to_u8()); continue }
+        let mask: u32 = 0
+        for sign in std.bytes.of_str(places) { mask = mask << 1 | (if sign == '0' { 0 } else { (one >> (sign - 'a').to_u64() & 1).to_u32() }) }
+        let all: u32 = if one & 1 == 1 { 511 } else { 0 }
+        made.push((((one >> bits).to_u32() * step + mask ^ all) >> 2 | all & 128).to_u8())
+    }
+    (bits, kinds, made)
+}
+
+/// What stays the same for all blocks.
+struct Ranges { bits: Vec<u64>, kinds: Vec<u64>, numbers: Vec<Vec<u8>>, ways: Vec<u64>, weights: Vec<Vec<u8>>, forms: Vec<Way>, signs: Vec<u64> }
+
+fn ranges() -> Ranges {
+    let made = Ranges { bits: [], kinds: [], numbers: [], ways: Vec.filled(128, 19), weights: [weights_of(i) for i in 0u64..6], forms: WAYS.to_vec(), signs: [long for (_, long) in WAY_SIGNS] }
+    for i in 0..21u64 { let (bits, kinds, numbers) = range_numbers(i); made.bits.push(bits); made.kinds.push(kinds); made.numbers.push(move numbers) }
+    for i in 0..19u64 { let (sign, long) = WAY_SIGNS[i]; let at = sign; while at < 128 { made.ways[at] = i; at += 1u64 << long } }
+    made
+}
+
+/// The two colours of a part: red and green, blue and how clear it is, each in a half.
+@derive(Copy) struct Ends { red: u64 = 0, blue: u64 = 0, far_red: u64 = 0, far_blue: u64 = 0 }
+
+/// A pixel between them, with `share` of 64 of the far one.
+@overflow(wrap)
+fn Ends.mixed(me: Ends, share: u64) -> u32 {
+    let first = (me.red * (64 - share) + me.far_red * share + 0x2000000020) >> 14 & 0xff000000ff
+    let last = (me.blue * (64 - share) + me.far_blue * share + 0x2000000020) >> 14 & 0xff000000ff
+    ((first | first >> 24) & 0xffff | ((last | last >> 24) & 0xffff) << 16).to_u32()
+}
+
+/// The 16 pixels of one block, or false when it is none.
+@overflow(wrap)
+fn Ranges.block(me: Ranges, bits: Bits, mut to: [u32; 16]) -> bool {
+    let bits = bits
+    let which = me.ways[bits.low & 127]
+    if which == 19 { return false }
+    let _ = bits.next(me.signs[which])
+    if which == WAY_SOLID {
+        let one = bits.next(32)
+        for i in 0..16u64 { to[i] = one }
+        return true
+    }
+    let Way { weight, range, parts, planes, colours, hints } = me.forms[which]
+    let _ = bits.next(hints)
+    let pattern: u64 = 0
+    if parts > 1 {
+        let place = bits.next(if parts == 3 { 4 } else { 5 }).to_u64()
+        if place >= (if parts == 3 { 11u64 } else if which == 7 { 19 } else { 30 }) { return false }
+        pattern = (if parts == 3 { THREE_PARTS[place] } else if which == 7 { OTHER_TWO_PARTS[place] } else { TWO_PARTS[place] }).to_u64()
+    }
+    let second: u64 = if planes == 1 { 4 } else if which == 17 { 3 } else { bits.next(2).to_u64() }
+    let count = colours * 2 * parts
+    let (low, kinds) = (me.bits[range], me.kinds[range])
+    let bundles = [0u64; 8]
+    let in_bundle: u64 = if kinds == 3 { 5 } else { 3 }
+    if kinds > 1 {
+        let many = (count + in_bundle - 1) / in_bundle
+        for i in 0..many {
+            let left = std.num.min(count - i * in_bundle, in_bundle)
+            bundles[i] = bits.next(if kinds == 3 { (left * 8 + 4) / 5 } else { (left * 7 + 2) / 3 }).to_u64()
+        }
+    }
+    let ends = [0u64; 24]
+    let numbers: [u8] = me.numbers[range]
+    for i in 0..count {
+        let one = bits.next(low).to_u64()
+        if kinds > 1 { let k = i / in_bundle; one = one | bundles[k] % kinds << low; bundles[k] = bundles[k] / kinds }
+        ends[i] = numbers[one].to_u64() * 257
+    }
+    let near = [Ends {}; 3]
+    for part in 0..parts {
+        let at = part * colours * 2
+        let clear = if colours == 3 { 65535 } else { ends[at + colours * 2 - 2] }
+        let far_clear = if colours == 3 { 65535 } else { ends[at + colours * 2 - 1] }
+        near[part] = if colours == 2 { Ends { red: ends[at] | ends[at] << 32, blue: ends[at] | clear << 32, far_red: ends[at + 1] | ends[at + 1] << 32, far_blue: ends[at + 1] | far_clear << 32 } }
+            else { Ends { red: ends[at] | ends[at + 2] << 32, blue: ends[at + 4] | clear << 32, far_red: ends[at + 1] | ends[at + 3] << 32, far_blue: ends[at + 5] | far_clear << 32 } }
+    }
+    let weights: [u8] = me.weights[weight]
+    let mask = if planes == 2 { 0xffu32 << (second * 8).to_u32() } else { 0 }
+    let seen: u64 = 0
+    let held = bits.low
+    for i in 0..16u64 {
+        let part = if parts == 1 { 0 } else if parts == 3 { pattern >> (i * 2) & 3 } else { pattern >> i & 1 }
+        let less = 1 - (seen >> part & 1)
+        seen = seen | 1u64 << part
+        let ends = near[part]
+        let wide = weight - less
+        let most = (1u64 << wide) - 1
+        let made = ends.mixed(weights[held & most].to_u64())
+        held = held >> wide
+        if planes == 2 {
+            made = made & (mask ^ 0xffffffff) | ends.mixed(weights[held & most].to_u64()) & mask
+            held = held >> wide
+        }
+        if weight == 5 && i == 7 { held = bits.high << 25 | bits.low >> 39 }
+        to[i] = made
+    }
+    true
+}
+
+fn read_uastc(bytes: [u8], width: u64, height: u64) -> Vec<u8> fails { assets.Broken } {
+    let (across, down) = ((width + 3) / 4, (height + 3) / 4)
+    let level = bytes_at(bytes, std.bytes.load_u64_le(bytes, 80), std.bytes.load_u64_le(bytes, 88))?
+    let packing = word_at(bytes, 44)
+    let wide: Vec<u8> = []
+    if packing == 2 {
+        let full = std.bytes.load_u64_le(bytes, 96)
+        if full > across * down * 16 * std.num.max(word_at(bytes, 32), 1) * 6 || full > MOST_PIXELS * 4 { fail wrong("it has a wrong size") }
+        wide = std.compress.zstd.decompress(level, full) ?? fail wrong(BASIS_BROKEN)
+        if wide.len() != full { fail wrong(BASIS_BROKEN) }
+    } else if packing != 0 { fail wrong(BASIS_BROKEN) }
+    let blocks: [u8] = if packing == 2 { wide } else { level }
+    if blocks.len() < across * down * 16 { fail wrong("it is cut off") }
+    let ranges = ranges()
+    let made = Vec.filled(width * height * 4, 0u8)
+    let one = [0u32; 16]
+    for y in 0..down { for x in 0..across {
+        if !ranges.block(bits_at(blocks, (y * across + x) * 16), mut one) { fail wrong(BASIS_BROKEN) }
+        for row in 0..std.num.min(height - y * 4, 4) {
+            let at = ((y * 4 + row) * width + x * 4) * 4
+            for i in 0..std.num.min(width - x * 4, 4) { std.bytes.store_u32_le_slice(mut made, at + i * 4, one[row * 4 + i]) }
+        }
+    } }
+    made
+}
+
+fn read_basis(bytes: [u8]) -> image.Image fails { assets.Broken } {
+    let (width, height) = (std.bytes.load_u32_le(bytes, 20), std.bytes.load_u32_le(bytes, 24))
+    if width == 0 || height == 0 { fail wrong("it has no pixels") }
+    if width > MOST_SIDE || height > MOST_SIDE || width.to_u64() * height.to_u64() > MOST_PIXELS { fail wrong(TOO_LARGE) }
+    let pixels = if basis_kind(bytes) == .Some(ETC1S) { read_etc1s(bytes, width.to_u64(), height.to_u64())? } else { read_uastc(bytes, width.to_u64(), height.to_u64())? }
+    image.Image { w: width, h: height, pixels }
+}
