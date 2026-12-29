@@ -33,7 +33,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [Kirin](https://github.com/briannlongzhao/kirin), its [model](https://huggingface.co/briannlongzhao/kirin) and [DistilBERT](https://huggingface.co/distilbert/distilbert-base-uncased) | MIT, Apache 2.0 | makes poses of animals for the `say` lines, fetched in the same way | not in this repository, in no game; two clips made with it are in `examples/prowl/fox.model` |
 | [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
 | [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.25/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
-| [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
+| [Blood packages `image`, `svg`, `xml`, `color`, `lua`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 | [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.16.0) 0.16.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
 | [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
 
@@ -85,7 +85,7 @@ It applies to these works:
 - AMD FidelityFX Super Resolution 1: Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
 - three.js: Copyright © 2010-2025 three.js authors
 - NRI: Copyright (c) 2021, NVIDIA CORPORATION. All rights reserved.
-- Blood packages `image`, `svg`, `xml`, `color`, and the skill of Blood: Copyright (c) 2026 Anomaly
+- Blood packages `image`, `svg`, `xml`, `color`, `lua`, and the skill of Blood: Copyright (c) 2026 Anomaly
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

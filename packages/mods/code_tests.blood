@@ -1,0 +1,149 @@
+/// The code of mods, also of those that want to break the game or to leave their box.
+namespace mods
+
+/// A row of numbers that mods can read, and change by asking the game.
+struct Row { mods: Mods, numbers: Vec<i32> = [0, 0, 0, 0], said: Vec<str> = [] }
+
+layer Eyes(numbers: view Vec<i32>): Answers {
+    fn answer(ask: Wish) -> Value {
+        let at = ask.whole(0)
+        if ask.what == "at" && at >= 0 && at.to_u64() < numbers.len() { .Number(numbers[at.to_u64()].to_f64()) } else { .Nothing }
+    }
+}
+
+impl bloodbit.Game for Row {
+    fn start(mut app: bloodbit.App) -> Row { Row { mods: open(mut app, app.saved<str>("home") ?? "", .{ asks: ["at"], deeds: ["set", "say"] }) } }
+    fn turn(mut me: Row, mut app: bloodbit.App) {
+        for wish in provide { Eyes(me.numbers) } { me.mods.run(mut app) } {
+            let at = wish.whole(0)
+            if wish.what == "set" && at >= 0 && at.to_u64() < me.numbers.len() { me.numbers[at.to_u64()] = wish.whole(1) }
+            if wish.what == "say" { me.said.push("${wish.mod}: ${wish.word(0)}") }
+        }
+    }
+    fn parts(mut me: Row, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.mods, mut app) }
+}
+
+fn row(name: str, files: [(str, str)]) -> bloodbit.Trial<Row> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let home = written("code_$name", files)?
+    let trial = bloodbit.trial<Row>()
+    trial.app.save("home", home)
+    trial.app.start_again()
+    trial.wait(0.05)
+    trial
+}
+
+/// Tells an event and lets the mods answer.
+fn told(mut trial: bloodbit.Trial<Row>, what: str, given: [Value]) needs { engine.Os } { trial.game.mods.tell(what, given); trial.wait(1.0 / 60.0) }
+
+fn silent(mods: Mods, id: str) -> str { for one in mods.all { if one.id == id { return one.silent.clone() } }; "it is not there" }
+
+test "the code of a mod answers events, asks the game and wants changes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = row("answers", [
+            ("a/mod.toml", ""), ("a/main.lua", "function on.hit(place, name)\n  game.set(place, game.at(place) + 5)\n  game.say(name .. ' ' .. tostring(game.at(99)))\n  print('hit', place)\nend\n")
+            ("b/mod.toml", ""), ("b/main.lua", "function on.hit(place) game.set(place + 1, game.at(place)) end\nfunction on.other() error('never') end")
+        ])?
+        assert trial.app.faults == []
+        told(mut trial, "hit", [.Number(1.0), .Word("rock")])
+        assert trial.game.numbers == [0, 5, 0, 0] && trial.game.said == ["a: rock nil"]
+        told(mut trial, "hit", [.Number(1.0), .Word("rock")])
+        assert trial.game.numbers == [0, 10, 5, 0]
+        told(mut trial, "unknown", [])
+        assert trial.app.faults == [] && bloodbit.ask_part<Row>(mut trial.game, mut trial.app, ["mods", "said", "a"]).0 == .Some("hit\t1\nhit\t1")
+    }
+}
+
+test "code that never ends, that eats memory or that breaks is off, and all others go on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bad: [(str, str)] = [
+            ("loop", "while true do end"), ("caught", "while true do pcall(function() while true do end end) end"), ("deep", "local function f() return 1 + f() end f()")
+            ("nested", "local function f() return pcall(f) end while true do f() end"), ("memory", "local t = {} while true do t[#t + 1] = {} end"), ("text", "local s = 'a' while true do s = s .. s end")
+            ("rep", "string.rep('a', 1e9)"), ("sort", "local t = {} for i = 1, 5000 do t[i] = i % 7 end table.sort(t, function() return true end)"), ("pattern", "string.find(string.rep('a', 30000), string.rep('a*', 30) .. 'b')")
+            ("error", "error({})"), ("nothing", "local x = nil; x.y = 1"), ("many", "for i = 1, 300 do game.set(1, 2) end"), ("wide", "game.set(1, 2, 3, 4, 5, 6, 7, 8, 9)"), ("table", "on = nil; game = nil; run_events = nil; error('gone')")
+        ]
+        let files: Vec<(str, str)> = [("good/mod.toml", ""), ("good/main.lua", "function on.go() game.set(0, game.at(0) + 1) end")]
+        for one in bad { files.push(("${one.0}/mod.toml", "")); files.push(("${one.0}/main.lua", "function on.go()\n${one.1}\nend")) }
+        let trial = row("breaks", files)?
+        assert trial.app.faults == [] && trial.game.mods.boxes.len() == 15
+        for _ in 0..3 { told(mut trial, "go", []) }
+        assert trial.game.numbers == [3, 0, 0, 0] && trial.game.mods.boxes.len() == 1 && trial.app.faults.len() == bad.len
+        for one in bad { assert silent(trial.game.mods, one.0).starts_with("main.lua, in on.go: ") && trial.app.faults.any({ (fault: str) -> bool => fault.starts_with("${one.0}: ") }) }
+        for one in trial.game.mods.all { assert one.runs() }
+    }
+}
+
+test "code with a mistake or without an end at the start leaves the whole mod out" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = row("starts", [
+            ("comma/mod.toml", ""), ("comma/main.lua", "function on.go()\n  game.set(1 2)\nend"), ("loop/mod.toml", ""), ("loop/main.lua", "while true do end")
+            ("early/mod.toml", ""), ("early/main.lua", "local x = game.at(0)"), ("brackets/mod.toml", ""), ("brackets/main.lua", "x = ${"(".repeat(10000)}"), ("good/mod.toml", ""), ("good/main.lua", "")
+        ])?
+        assert ids(trial.game.mods) == "good" && why(trial.game.mods, "comma").contains(":2:") && why(trial.game.mods, "early").contains("inside of an event")
+        assert why(trial.game.mods, "loop") != "" && why(trial.game.mods, "brackets") != ""
+    }
+}
+
+test "nothing leads out of the box" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let look = "function on.go()\n  local found = ''\n  for _, name in ipairs({'io', 'os', 'debug', 'package', 'require', 'load', 'loadstring', 'loadfile', 'dofile', 'getfenv', 'setfenv', 'coroutine', 'an_ask', 'a_deed', 'at'}) do\n    if _G[name] ~= nil then found = found .. name .. ' ' end\n  end\n  game.say(found)\nend"
+        let trial = row("box", [("a/mod.toml", ""), ("a/main.lua", look), ("b/mod.toml", ""), ("b/main.lua", "x = 1\nstring.format = nil\nfunction on.go() game.say('x is ' .. x) end"), ("c/mod.toml", ""), ("c/main.lua", "function on.go() game.say(tostring(x) .. string.format('%d', 3)) end")])?
+        told(mut trial, "go", [])
+        assert trial.game.said == ["a: ", "b: x is 1", "c: nil3"]
+    }
+}
+
+test "wishes that a mod makes up are only words and numbers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = row("wishes", [
+            ("a/mod.toml", ""), ("a/main.lua", "function on.go()\n  game.set(0/0, 1) game.set(1e300, 1) game.set(-1, 1) game.set({}, on) game.set('2', '3') game.set(2, 1e300) game.say(string.rep('a', 5000)) game.say('one\\ntwo') game.say('\\255\\254')\nend")
+            ("b/mod.toml", ""), ("b/main.lua", "function run_events() return {{'format', 1}, {'say', 'made up'}, 'say', {[1] = {}}, {}} end")
+        ])?
+        told(mut trial, "go", [])
+        assert trial.game.numbers == [0, 0, 2147483647, 0]
+        assert trial.game.said.len() == 4 && trial.game.said[0].len() < 320 && trial.game.said[1] == "a: one two" && trial.game.said[2] == "a: " && trial.game.said[3] == "b: made up"
+        assert trial.app.faults == []
+    }
+}
+
+test "what a mod keeps is there after the next start, and only that" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let count = "keep.count = keep.count or 0\nkeep.names = keep.names or {}\nlocal other = 0\nfunction on.go()\n  keep.count = keep.count + 1\n  other = other + 1\n  keep.names[#keep.names + 1] = 'a\"\\\\\\n\\200]] ' .. keep.count\n  game.set(0, keep.count) game.set(1, other) game.set(2, #keep.names)\nend"
+        let trial = row("keep", [("a/mod.toml", ""), ("a/main.lua", count), ("big/mod.toml", ""), ("big/main.lua", "keep = { string.rep('a', 70000) }"), ("round/mod.toml", ""), ("round/main.lua", "keep.me = keep"), ("work/mod.toml", ""), ("work/main.lua", "keep.f = print")])?
+        for _ in 0..2 { told(mut trial, "go", []) }
+        trial.game.mods.keep(mut trial.app)
+        assert silent(trial.game.mods, "big").contains("64 KB") && silent(trial.game.mods, "round") != "" && silent(trial.game.mods, "work").contains("function")
+        trial.app.start_again()
+        trial.wait(0.05)
+        told(mut trial, "go", [])
+        assert trial.game.numbers == [3, 1, 3, 0] && silent(trial.game.mods, "a") == ""
+        let kept = trial.game.mods.kept(mut trial.app)
+        told(mut trial, "go", [])
+        trial.game.mods.remember(mut trial.app, kept)
+        told(mut trial, "go", [])
+        assert trial.game.numbers == [4, 1, 4, 0]
+    }
+}
+
+test "the same code gives the same numbers on each system, also with chance" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sums = "function on.go(seed)\n  math.randomseed(seed)\n  local sum = 0\n  for i = 1, 400 do\n    sum = (sum * 31 + math.floor(math.sin(i) * 1e6) + math.floor(math.exp(i / 50) * 1000) + math.floor(math.sqrt(i) * 1e6) + math.random(1000) + math.floor((i ^ 1.7) * 100)) % 1000003\n  end\n  local names = {} for i = 1, 40 do names['n' .. i * 7 % 41] = i end\n  for name, one in pairs(names) do sum = (sum * 7 + one + #name) % 1000003 end\n  game.set(0, sum)\n  game.set(1, math.random(1000000))\nend"
+        let trial = row("sums", [("a/mod.toml", ""), ("a/main.lua", sums)])?
+        told(mut trial, "go", [.Number(7.0)])
+        assert trial.app.faults == []
+        assert trial.game.numbers[0] == 767748
+        assert trial.game.numbers[1] == 463033
+    }
+}
+
+test "events wait for the next turn when there are too many, and a mod pays for all of them together" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = row("waits", [("a/mod.toml", ""), ("a/main.lua", "function on.go() keep.n = (keep.n or 0) + 1; game.set(0, keep.n) end"), ("busy/mod.toml", ""), ("busy/main.lua", "function on.go() for i = 1, 2000 do end end")])?
+        for _ in 0..150 { trial.game.mods.tell("go", []) }
+        trial.wait(1.0 / 60.0)
+        assert trial.game.numbers[0] == 100 && silent(trial.game.mods, "a") == "" && silent(trial.game.mods, "busy") != ""
+        trial.wait(1.0 / 60.0)
+        assert trial.game.numbers[0] == 150
+        for _ in 0..3000 { trial.game.mods.tell("go", []) }
+        assert trial.game.mods.waiting.len() == MOST_WAITING
+    }
+}

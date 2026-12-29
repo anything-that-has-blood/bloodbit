@@ -1,0 +1,244 @@
+/// The code of mods: Lua in a closed box. It has no files, no network and no clock, and reaches the game only through the calls that the game names.
+namespace mods
+
+/// What the code of mods can call, as `game.NAME(...)`. A game without any runs no code.
+pub struct Calls {
+    /// Answered at once by the layer `Answers` of the game, and only while an event runs. They change nothing.
+    pub asks: Vec<str> = []
+    /// Come to the game after the events, in `Mods.run`.
+    pub deeds: Vec<str> = []
+    /// One mod can take so many steps in a turn, for all events together. Its code is off when it wants more.
+    pub steps: u64 = 50000
+}
+
+/// A value on its way between a game and the code of a mod.
+@derive(Eq, std.Show) pub enum Value { Nothing, Yes(bool), Number(f64), Word(str) }
+
+/// What a mod asks or wants, with all that it says about it. The readers take each value, so nothing that a mod says can break a game.
+@derive(Eq, std.Show) pub struct Wish { pub mod: str, pub what: str, pub given: Vec<Value> = [] }
+
+/// A game answers what mods ask: `layer Eyes(world: view World): mods.Answers { fn answer(ask: mods.Wish) -> mods.Value { ... } }`.
+pub service Answers { fn answer(ask: Wish) -> Value }
+
+const MOST_CODE: u64 = 16
+const MOST_EVENTS: u64 = 100
+const MOST_WAITING: u64 = 1000
+const MOST_GIVEN: u64 = 8
+const MOST_WISHES: u64 = 200
+const LONGEST_KEEP: u64 = 65536
+const DEEPEST_KEEP: u64 = 16
+/// Steps to read the file and to run it once.
+const FIRST_STEPS: u64 = 1000000
+const MOST_MEMORY: u64 = 16777216
+const MOST_TABLES: u64 = 20000
+const MOST_LINES_SAID: u64 = 20
+/// After so many turns with events the memory that a mod does not need any more is free again.
+const TIDY: u64 = 10
+
+const CODE: str = "main.lua"
+const KEEP: str = "mods.keep"
+
+/// Runs in each box before the file of the mod.
+const BEFORE: str = r#"
+local select, error, unpack, wishes, count = select, error, unpack, {}, 0
+game, on, keep, event_now = {}, {}, {}, ""
+function a_deed(name)
+    game[name] = function(...)
+        if select('#', ...) > 8 then error("game." .. name .. " takes at most 8 values") end
+        if count == 200 then error("more than 200 changes of the game in one turn") end
+        count = count + 1
+        wishes[count] = { name, ... }
+    end
+end
+function an_ask(name) game[name], _G[name] = _G[name], nil end
+function run_events(events, many)
+    wishes, count = {}, 0
+    for i = 1, many do
+        event_now = events[i][1]
+        local answer = on[event_now]
+        if answer then answer(unpack(events[i], 2, 9)) end
+    end
+    return wishes
+end
+"#
+
+/// The code of one mod.
+struct Box { id: str, vm: Vec<lua.Vm>, runs: u64 = 0, said: Vec<str> = [] }
+
+struct Told { what: str, given: Vec<Value> }
+
+/// The number at a place, or 0 when there is something else.
+pub fn Wish.number(me: Wish, at: u64) -> f64 { if at < me.given.len() && me.given[at] is .Number(number) && std.f64.is_finite(number) { number } else { 0.0 } }
+
+/// The number at a place without what is behind its point, never outside of an `i32`.
+pub fn Wish.whole(me: Wish, at: u64) -> i32 { std.f64.clamp(std.f64.floor(me.number(at)), -2147483648.0, 2147483647.0).to_i32() }
+
+/// The text at a place, at most 300 letters on one line.
+pub fn Wish.word(me: Wish, at: u64) -> str { if at < me.given.len() && me.given[at] is .Word(word) { clipped(word.replace("\n", " ")) } else { "" } }
+
+pub fn Wish.yes(me: Wish, at: u64) -> bool { at < me.given.len() && me.given[at] == .Yes(true) }
+
+fn into_box(value: Value) -> lua.Value { match value { .Nothing => .Nil, .Yes(yes) => .Bool(yes), .Number(number) => .Num(number), .Word(word) => lua.Value.from_str(word) } }
+
+fn out_of_box(value: lua.Value) -> Value {
+    match value {
+        .Bool(yes) => .Yes(yes),
+        .Num(number) => .Number(number),
+        .Str(_) => if value.to_str() is .Some(word) { .Word(word) } else { .Nothing },
+        _ => .Nothing,
+    }
+}
+
+priv layer Asked(mod: str): lua.Host needs { Answers } {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } { [into_box(Answers.answer(Wish { mod: mod.clone(), what: name.clone(), given: [out_of_box(one) for one in args] }))] }
+    fn print(line: str) {}
+}
+
+priv layer Closed: lua.Host {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } { fail lua.Error.host("game.$name has an answer only inside of an event") }
+    fn print(line: str) {}
+}
+
+/// Reads and runs the file of a mod, with what it kept.
+fn Box.fill(mut me: Box, calls: Calls, code: [u8], kept: str, seed: u64) fails { lua.Error } {
+    let limits = lua.Limits { max_steps: FIRST_STEPS, max_mem_bytes: MOST_MEMORY, max_tables: MOST_TABLES }
+    let vm = lua.Vm.with_limits(limits)?
+    vm.set_seed(seed)
+    for name in calls.asks { vm.register_fn(name)? }
+    let _ = vm.eval(std.bytes.of_str(BEFORE))?
+    for name in calls.asks { let _ = vm.call("an_ask", [lua.Value.from_str(name)])? }
+    for name in calls.deeds { let _ = vm.call("a_deed", [lua.Value.from_str(name)])? }
+    let _ = vm.eval(std.bytes.of_str("an_ask, a_deed = nil, nil"))?
+    if kept != "" { let _ = vm.eval(std.bytes.of_str("keep = $kept"))? }
+    let _ = provide { Closed } { vm.eval_with_host(code)? }
+    limits.max_steps = calls.steps
+    vm.set_limits(limits)
+    me.vm = [move vm]
+}
+
+/// Tells the events of a turn, and gives what the mod wants then.
+fn Box.run(mut me: Box, events: [Told]) -> Vec<Wish> needs { Answers } fails { lua.Error } {
+    let rows: Vec<lua.Entry> = []
+    for i in 0..events.len {
+        let row = [entry_of(1, lua.Value.from_str(events[i].what))].to_vec()
+        for j in 0..events[i].given.len() { row.push(entry_of(j + 2, into_box(events[i].given[j]))) }
+        rows.push(entry_of(i + 1, .Table(move row)))
+    }
+    let answer = provide { Asked(me.id) } { me.vm[0].call_with_host("run_events", [.Table(move rows), .Num(events.len.to_f64())])? }
+    me.runs += 1
+    for line in me.vm[0].take_output() { me.said.push(clipped(line)) }
+    if me.said.len() > MOST_LINES_SAID { me.said = me.said[me.said.len() - MOST_LINES_SAID..me.said.len()].to_vec() }
+    if me.runs % TIDY == 0 { me.vm[0].collect() }
+    let wishes: Vec<Wish> = []
+    for i in 0..MOST_WISHES {
+        let one = nth_of(answer, i + 1) ?? break
+        let what = if nth_of(one, 1) is .Some(name) { name.to_str() ?? "" } else { "" }
+        wishes.push(Wish { mod: me.id.clone(), what, given: [if nth_of(one, j + 2) is .Some(value) { out_of_box(value) } else { .Nothing } for j in 0..MOST_GIVEN] })
+    }
+    wishes
+}
+
+fn entry_of(key: u64, move value: lua.Value) -> lua.Entry { lua.Entry { key: .Num(key.to_f64()), value: move value } }
+
+fn nth_of(table: lua.Value, at: u64) -> Option<view lua.Value> from { table } {
+    if table is .Table(entries) { for one in entries { if one.key is .Num(key) && key == at.to_f64() { return .Some(one.value) } } }
+    .None
+}
+
+/// What stands in `keep`, as Lua on one line.
+fn Box.kept(mut me: Box) -> str fails { lua.Error } {
+    let text = ""
+    write_value(me.vm[0].get_global("keep")?, mut text, 0)?
+    text
+}
+
+fn write_value(value: lua.Value, mut text: str, deep: u64) fails { lua.Error } {
+    if deep > DEEPEST_KEEP { fail lua.Error.host("`keep` is deeper than $DEEPEST_KEEP tables") }
+    match value {
+        .Nil => text.push("nil"),
+        .Bool(yes) => text.push(if yes { "true" } else { "false" }),
+        .Num(number) => text.push(if std.f64.is_nan(number) { "(0/0)" } else if number == std.f64.INFINITY { "(1/0)" } else if number == std.f64.NEG_INFINITY { "(-1/0)" } else { "$number" }),
+        .Str(bytes) => {
+            text.push("\"")
+            for byte in bytes { if byte >= ' ' && byte < 127 && byte != '"' && byte != '\\' { text.push_byte(byte) } else { text.push("\\${byte / 100}${byte / 10 % 10}${byte % 10}") } }
+            text.push("\"")
+        }
+        .Table(entries) => {
+            text.push("{")
+            for one in entries { text.push("["); write_value(one.key, mut text, deep + 1)?; text.push("]="); write_value(one.value, mut text, deep + 1)?; text.push(",") }
+            text.push("}")
+        }
+        .Function => fail lua.Error.host("`keep` has a function, which cannot be kept"),
+    }
+    if text.len() > LONGEST_KEEP { fail lua.Error.host("`keep` has more than ${LONGEST_KEEP / 1024} KB") }
+}
+
+/// Starts the code of all mods anew, each with its line of what was kept.
+fn Mods.start_code(mut me: Mods, mut app: bloodbit.App, kept: str) {
+    me.boxes = []
+    me.waiting.clear()
+    if me.calls.asks.is_empty() && me.calls.deeds.is_empty() { return }
+    let chance = app.chance.clone()
+    let seed = chance.below(1000000).to_u64()
+    for i in 0..me.all.len() {
+        if !me.all[i].runs() { continue }
+        let code = me.all[i].texts.lookup_str(CODE) ?? continue
+        me.all[i].silent = ""
+        let id = me.all[i].id.clone()
+        if me.boxes.len() == MOST_CODE { me.quiet(mut app, id, "there are more than $MOST_CODE mods with code"); continue }
+        let own = ""
+        for line in kept.lines() { if line.starts_with("$id ") { own = line[id.len() + 1..line.len()].clone() } }
+        let box = Box { id: id.clone(), vm: [] }
+        try { box.fill(me.calls, code, own, seed)?; me.boxes.push(move box) } catch { lua.Error { message, .. } => me.break_one(mut app, i, clipped("$CODE: $message")) }
+    }
+}
+
+/// Switches the code of a mod off. What it added to the game stays, because the world can be full of it.
+fn Mods.quiet(mut me: Mods, mut app: bloodbit.App, id: str, why: str) {
+    for one in mut me.all { if one.id == id { one.silent = clipped(why) } }
+    me.boxes.retain { box => box.id != id }
+    let fault = "$id: ${clipped(why)}. Its code is off now"
+    me.faults.push(fault.clone())
+    if !app.faults.contains(fault) { app.faults.push(fault) }
+}
+
+/// Something happened that mods can answer: `me.mods.tell("dug", [.Number(x), .Word("Slate")])` runs `function on.dug(x, name)` of each mod in the next `run`. At most 8 values.
+pub fn Mods.tell(mut me: Mods, what: str, given: [Value]) {
+    if me.boxes.is_empty() || me.waiting.len() == MOST_WAITING { return }
+    me.waiting.push(Told { what: what.clone(), given: given[0..std.num.min(given.len, MOST_GIVEN)].to_vec() })
+}
+
+/// Runs the code of all mods for what was told, and gives what they want, in the order of the mods. Say it once in each turn, with a layer that answers what they ask:
+/// `for wish in provide { Eyes(me.world) } { me.mods.run(mut app) } { match wish.what { "put" => ..., _ => {} } }`.
+/// Check each wish as if a stranger said it. At most 100 events come in one turn, and the others in the next ones.
+pub fn Mods.run(mut me: Mods, mut app: bloodbit.App) -> Vec<Wish> needs { Answers } {
+    let wishes: Vec<Wish> = []
+    if me.waiting.is_empty() { return wishes }
+    let now = std.num.min(me.waiting.len(), MOST_EVENTS)
+    let events = me.waiting[0..now].to_vec()
+    me.waiting = me.waiting[now..me.waiting.len()].to_vec()
+    let failed: Vec<(str, str)> = []
+    for box in mut me.boxes {
+        try { for wish in box.run(events)? { if me.calls.deeds.contains(wish.what) { wishes.push(wish.clone()) } } } catch { lua.Error { message, .. } => {
+            let at = if (try box.vm[0].get_global("event_now")) is .Ok(name) { name.to_str() ?? "" } else { "" }
+            failed.push((box.id.clone(), "$CODE, in on.${clipped(at)}: $message"))
+        } }
+    }
+    for (id, why) in failed { me.quiet(mut app, id, why) }
+    wishes
+}
+
+/// All that the mods have in `keep`, as a text for a save of the game: a line for each mod. A mod whose `keep` is too large or has functions is off then.
+pub fn Mods.kept(mut me: Mods, mut app: bloodbit.App) -> str {
+    let lines: Vec<str> = []
+    let failed: Vec<(str, str)> = []
+    for box in mut me.boxes { try { let text = box.kept()?; lines.push("${box.id} $text") } catch { lua.Error { message, .. } => failed.push((box.id.clone(), move message)) } }
+    for (id, why) in failed { me.quiet(mut app, id, why) }
+    std.text.join(lines, "\n")
+}
+
+/// Starts the code of the mods anew with a text of `kept`, after the game loaded a save.
+pub fn Mods.remember(mut me: Mods, mut app: bloodbit.App, kept: str) { me.start_code(mut app, kept) }
+
+/// Keeps `kept` for the next start of the game, where `open` takes it. For a game that keeps its world with `app.save`; say both in the same turn.
+pub fn Mods.keep(mut me: Mods, mut app: bloodbit.App) { if me.boxes.len() > 0 { let text = me.kept(mut app); app.save(KEEP, text) } }

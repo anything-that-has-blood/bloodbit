@@ -15,6 +15,8 @@ pub struct Mod {
     pub on: bool = true
     /// Why it is not in the game. Empty when all is well.
     pub broken: str = ""
+    /// Why its code does not run any more, while all else of it is in the game.
+    pub silent: str = ""
     /// Of all its files: the same number for the same mod.
     sum: u64 = 0
     after: Vec<str> = []
@@ -28,6 +30,9 @@ pub struct Mods {
     pub all: Vec<Mod> = []
     /// What is wrong, a line each.
     pub faults: Vec<str> = []
+    calls: Calls = Calls {}
+    boxes: Vec<Box> = []
+    waiting: Vec<Told> = []
 }
 
 /// More than this is no mod of a game but an attack on it, or a mistake.
@@ -52,8 +57,9 @@ const OFF: str = "mods.off"
 
 /// Looks for mods in a folder of the game and in the folder `mods` of the player, and takes those that are whole. Say it first in `start`: from then on each file of a mod is read in place of the file of the game with the same path.
 /// Later mods win. They come in the order of their names, those of the game first, and `after` in `mod.toml` lets one wait for others.
-pub fn open(mut app: bloodbit.App, folder: str) -> Mods {
-    let me = Mods {}
+/// `calls` names what their code can do, see `Calls`.
+pub fn open(mut app: bloodbit.App, folder: str, move calls: Calls = Calls {}) -> Mods {
+    let me = Mods { calls: move calls }
     let homes = [folder.clone()].to_vec()
     if app.own_folder() != "" { homes.push("${app.own_folder()}/mods") }
     let off = app.saved<Vec<str>>(OFF) ?? []
@@ -74,6 +80,8 @@ pub fn open(mut app: bloodbit.App, folder: str) -> Mods {
     for one in me.all { if one.broken != "" { me.faults.push(one.fault()) } }
     me.take_places(mut app)
     for fault in me.faults { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+    let kept = app.saved<str>(KEEP) ?? ""
+    me.start_code(mut app, kept)
     if me.running().len() > 0 { app.on_tape("mods played ${std.text.join(me.running(), " ")}") }
     me
 }
@@ -101,7 +109,7 @@ fn named_well(id: str) -> bool {
 fn sort_of(path: str) -> Sort {
     let at = path.rfind(".") ?? return .Other
     match path[at + 1..path.len()] {
-        "toml" | "scene" | "txt" => .Text,
+        "toml" | "scene" | "txt" | "lua" => .Text,
         "model" | "material" | "picture" => .Model,
         "clips" => .Clips,
         "png" | "jpg" | "jpeg" | "webp" => .Picture,
@@ -174,7 +182,7 @@ fn trouble_in_text(path: str, bytes: Vec<u8>) -> str {
     let (lines, long): (u64, u64) = (0, 0)
     for letter in bytes { if letter == '\n' { lines += 1; long = 0 } else { long += 1; if long > LONGEST_LINE { return "$path has a line with more than $LONGEST_LINE letters" } } }
     if lines > MOST_LINES { return "$path has more than $MOST_LINES lines" }
-    if path.ends_with(".txt") { return if std.bytes.is_valid_utf8(bytes) { "" } else { "$path is not a text" } }
+    if path.ends_with(".txt") || path.ends_with(".lua") { return if std.bytes.is_valid_utf8(bytes) { "" } else { "$path is not a text" } }
     let paper = papers.read_paper(path, bytes)
     if paper.faults.len() > 0 { return clipped(paper.faults[0]) }
     for spot in paper.spots { if spot.what is .Word(word) && leaves(word) { return "$path:${spot.line}: \"${clipped(word)}\" is outside of the game" } }
@@ -307,6 +315,8 @@ fn Mods.take_places(me: Mods, mut app: bloodbit.App) {
 /// Leaves a mod out from now on, with those that need it, says why, and gives the game its own files back.
 fn Mods.break_one(mut me: Mods, mut app: bloodbit.App, at: u64, why: str) {
     me.all[at].broken = why.clone()
+    let gone = me.all[at].id.clone()
+    me.boxes.retain { box => box.id != gone }
     let fault = me.all[at].fault()
     me.faults.push(fault.clone())
     if !app.faults.contains(fault) { app.faults.push(fault) }
@@ -336,17 +346,18 @@ fn Mods.compared(me: Mods, played: [str]) -> str {
 /// The list for a person or an agent.
 fn Mods.told(me: Mods) -> str {
     if me.all.is_empty() { return "no mods" }
-    std.text.join([("${one.id} ${one.version} (${one.name}), ${if one.broken != "" { "broken: ${one.broken}" } else if one.on { "on" } else { "off" }}, in ${one.folder}") for one in me.all], "\n")
+    std.text.join([("${one.id} ${one.version} (${one.name}), ${if one.broken != "" { "broken: ${one.broken}" } else if one.silent != "" { "on, its code is off: ${one.silent}" } else if one.on { "on" } else { "off" }}, in ${one.folder}") for one in me.all], "\n")
 }
 
 impl std.Show for Mods { fn show(me: Mods, mut s: str) { s.push("Mods { running: ${std.text.join(me.running(), " ")} }") } }
 
 impl bloodbit.Part for Mods {
-    fn about() -> bloodbit.About { bloodbit.About { name: "mods", fits: "0.1", asks: "list, on ID, off ID" } }
+    fn about() -> bloodbit.About { bloodbit.About { name: "mods", fits: "0.1", asks: "list, on ID, off ID, said ID" } }
     fn faults(me: Mods, app: bloodbit.App) -> Vec<str> { me.faults.clone() }
 
     fn answer(mut me: Mods, mut app: bloodbit.App, words: [str]) -> Option<str> {
         if words.len() == 1 && words[0] == "list" { return .Some(me.told()) }
+        if words.len() == 2 && words[0] == "said" { for box in me.boxes { if box.id == words[1] { return .Some(std.text.join(box.said, "\n")) } }; return .Some("no mod ${words[1]} with code") }
         if words.len() == 2 && (words[0] == "on" || words[0] == "off") {
             if !me.all.any({ (one: Mod) -> bool => one.id == words[1] }) { return .Some("no mod ${words[1]}") }
             me.switch(mut app, words[1], words[0] == "on")

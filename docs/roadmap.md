@@ -59,7 +59,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Film scenes as text**: who goes where, says what and is seen by which camera, with a skip that leaves the same world, talks from a story, faces, and a check of each cut ([cutscene.md](cutscene.md)).
 - **Films**: WebM (VP8 and Vorbis) on a screen in the scene or on the whole window, with sound that stays with the pictures ([reel.md](reel.md)).
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, a screen reader in the browser ([people.md](people.md)).
-- **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content ([mods.md](mods.md)).
+- **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
@@ -220,7 +220,7 @@ Core:
 
 Optional packages:
 
-- **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): safe code from players, and later the Steam Workshop. [Content](mods.md) is there.
+- **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
 - **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
 - **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): statistics, remote settings, experiments. Purchases go through the App Store and Google Play; those of Steam, subscriptions and a check by a server are open.
 

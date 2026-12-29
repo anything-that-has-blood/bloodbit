@@ -61,11 +61,11 @@ impl bloodbit.Game for Tarn {
         app.scene.filters.push(.{ shader: WAVES, on: false })
         let hand = app.scene.box(0.09, 0.09, 0.09, parent: app.scene.eye, shadow: false)
         let kept = app.saved<Kept>("land") ?? Kept { seed: 7 }
-        let more = mods.open(mut app, "examples/tarn/mods")
+        let more = mods.open(mut app, "examples/tarn/mods", .{ asks: ["block"], deeds: ["put", "say"] })
         let blocks: bloodbit.Book<Block> = more.book(mut app, "blocks", std.bytes.of_str(own_blocks()))
         let goods = Goods.new(blocks, app.saved<Vec<str>>("blocks") ?? [])
         let me = Tarn {
-            world: new_world(mut app.scene, goods), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app, goods), mods: move more, goods
+            world: new_world(mut app.scene, goods), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app, goods, more), mods: move more, goods
             sun: app.scene.sun(reach: 110.0), lamps: [app.scene.lamp(at: .{ y: -50.0 }, colour: 0xffc27a, energy: 0.0, reach: 13.0, shadow: false) for _ in 0..LAMPS]
             beam: app.scene.cylinder(0.3, 200.0, at: .{ y: -500.0 }, colour: 0xc4f4ff, alpha: 0.2, unlit: true, shadow: false)
             torch: app.scene.lamp(at: .{ x: 0.3, y: 0.1, z: -0.3 }, parent: app.scene.eye, energy: 0.0, shadow: false)
@@ -85,6 +85,7 @@ impl bloodbit.Game for Tarn {
         me.world.fall(mut app.scene, app.seconds)
         me.shine(mut app)
         me.live(mut app)
+        me.listen(mut app)
         me.collect(mut app)
         me.noises.tune(mut app, me.light)
         me.kept.life = std.f32.min(me.kept.life + app.seconds * 0.06, LIFE)
@@ -100,6 +101,31 @@ impl bloodbit.Game for Tarn {
 }
 
 fn Tarn.touches(me: Tarn, mut app: bloodbit.App) { if me.bag_open { app.touch([], false) } else { app.touch([(.South, "Jump"), (.West, "Dig"), (.East, "Build"), (.North, "Bag"), (.LeftStick, "Fast"), (.Start, "Next"), (.Back, "Rest")]) } }
+
+/// What the code of mods can see: the name of a block, or nothing for air.
+layer Sight(world: view voxel.World, goods: view Goods): mods.Answers {
+    fn answer(ask: mods.Wish) -> mods.Value {
+        let block = world.ground.grid.get(voxel.spot(ask.whole(0), ask.whole(1), ask.whole(2)))
+        if block == 0 { .Nothing } else { .Word(goods.kind(block).name.clone()) }
+    }
+}
+
+/// Does what the code of mods wants, when a player could do it too.
+fn Tarn.listen(mut me: Tarn, mut app: bloodbit.App) {
+    if app.every(0.12) { me.mods.tell("beat", []) }
+    let faults = me.mods.faults.len()
+    for wish in provide { Sight(me.world, me.goods) } { me.mods.run(mut app) } {
+        if wish.what == "say" { me.hud.tell(mut app, wish.word(0)); continue }
+        let at = voxel.spot(wish.whole(0), wish.whole(1), wish.whole(2))
+        let what = me.goods.number(wish.word(3))
+        let feet = voxel.spot_at(me.walker.at.vec3())
+        let near = at.x >= feet.x - 40 && at.x <= feet.x + 40 && at.z >= feet.z - 40 && at.z <= feet.z + 40
+        if !near || !is_block(what) || what == ROOT || !me.has_room(at) { continue }
+        me.world.ground.grid.set(at, what)
+        me.note(at, what)
+    }
+    if me.mods.faults.len() > faults { me.hud.tell(mut app, me.mods.faults[faults]) }
+}
 
 /// The land round the player is made at once, and the player stands on it.
 fn Tarn.arrive(mut me: Tarn, mut app: bloodbit.App) {
@@ -159,6 +185,7 @@ fn Tarn.keep(mut me: Tarn, mut app: bloodbit.App) {
     me.kept.turn = me.walk.turn
     app.save("land", me.kept)
     app.save("blocks", me.goods.names)
+    me.mods.keep(mut app)
 }
 
 /// Makes up to `most` regions that come into view, the nearest first, and forgets those that are far.
@@ -279,6 +306,7 @@ fn Tarn.choose(mut me: Tarn, mut app: bloodbit.App) {
     for (what, _, button) in me.hud.cells { if app.clicked(button) { me.kept.bag.belt[me.kept.bag.slot] = what } }
     for i in 0..me.goods.recipes.len() { if app.clicked(me.hud.recipes[i]) && me.kept.bag.make(me.goods.recipes[i]) { app.play(me.noises.make) } }
     if app.menu.changed(me.hud.aims) { let on = app.menu.on(me.hud.aims); app.choose("aims", on); app.tilts(on) }
+    for (id, switch) in me.hud.mods { if app.menu.changed(switch) { me.keep(mut app); me.mods.switch(mut app, id, app.menu.on(switch)); app.start_again() } }
     if app.clicked(me.hud.anew) { me.begin_anew(mut app) }
 }
 
@@ -292,6 +320,7 @@ fn Tarn.begin_anew(mut me: Tarn, mut app: bloodbit.App) {
     me.puffs.clear()
     me.glooms.clear()
     me.kept = Kept { seed: app.chance.below(1000000).to_u32() }
+    me.mods.remember(mut app, "")
     me.bag_open = false
     app.catch_mouse(true)
     me.touches(mut app)
@@ -350,6 +379,7 @@ fn Tarn.smash(mut me: Tarn, mut app: bloodbit.App, met: voxel.Met, middle: geo.V
         let old = me.world.parts.len()
         let _ = me.world.hit(mut app.scene, middle.place(), 0.45, 0.0)
         me.note(met.struck.spot, 0)
+        me.mods.tell("dug", [.Number(met.struck.spot.x.to_f64()), .Number(met.struck.spot.y.to_f64()), .Number(met.struck.spot.z.to_f64()), .Word(me.goods.kind(block).name.clone())])
         for i in old..me.world.parts.len() { me.topple(i) }
     }
     app.play(me.noises.crack, pitch: 0.9 + app.chance.single() * 0.3)
@@ -372,6 +402,13 @@ fn Tarn.topple(mut me: Tarn, part: u64) {
     me.world.space.push(body, away.scale(heavy * 1.6), corner.vec3().add(geo.vec3(size.x.to_f32() * 0.5, size.y.to_f32() * 0.95, size.z.to_f32() * 0.5)).place())
 }
 
+/// Whether a block can stand there: there is air, and not the player.
+fn Tarn.has_room(me: Tarn, at: voxel.Spot) -> bool {
+    let feet = me.walker.at.vec3()
+    let beside = std.f32.abs(at.x.to_f32() + 0.5 - feet.x) > 0.5 + me.walker.radius || std.f32.abs(at.z.to_f32() + 0.5 - feet.z) > 0.5 + me.walker.radius
+    me.world.ground.grid.holds(at) && me.world.ground.grid.get(at) == 0 && (beside || at.y.to_f32() + 1.0 <= feet.y + 0.02 || at.y.to_f32() >= feet.y + me.walker.height)
+}
+
 /// Puts the block of the hand there, or eats a berry.
 fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
     let what = me.kept.bag.held()
@@ -386,12 +423,11 @@ fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
     if !is_block(what) || found.part.is_some() { return }
     let n = found.struck.normal
     let at = found.struck.spot.add(voxel.spot(n.x.to_i32(), n.y.to_i32(), n.z.to_i32()))
-    let feet = me.walker.at.vec3()
-    let beside = std.f32.abs(at.x.to_f32() + 0.5 - feet.x) > 0.5 + me.walker.radius || std.f32.abs(at.z.to_f32() + 0.5 - feet.z) > 0.5 + me.walker.radius
-    if !me.world.ground.grid.holds(at) || me.world.ground.grid.get(at) != 0 || !beside && at.y.to_f32() + 1.0 > feet.y + 0.02 && at.y.to_f32() < feet.y + me.walker.height { return }
+    if !me.has_room(at) { return }
     let _ = me.kept.bag.take(what, 1)
     me.world.ground.grid.set(at, what)
     me.note(at, what)
+    me.mods.tell("built", [.Number(at.x.to_f64()), .Number(at.y.to_f64()), .Number(at.z.to_f64()), .Word(me.goods.kind(what).name.clone())])
     me.swing = 1.0
     app.play(me.noises.put, pitch: 0.9 + app.chance.single() * 0.25)
     if what == BEACON && !me.kept.beacon { me.kept.beacon = true; app.play(me.noises.make, pitch: 0.5); me.hud.tell(mut app, "The beacon shines over all lakes!") }

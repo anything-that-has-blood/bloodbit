@@ -163,7 +163,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).
-`mods` is optional too: folders of players that add content or replace it, see [`docs/mods.md`](mods.md). It stands on `packages/bloodbit/instead.blood`.
+`mods` is optional too: folders of players that add content or replace it, and their code in Lua, see [`docs/mods.md`](mods.md). It stands on `packages/bloodbit/instead.blood`.
 `reel` is optional too: it reads films (WebM with VP8 and Vorbis) and shows them, see [`docs/reel.md`](reel.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME` (`GAME.2` for a second caller at the same time): a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.

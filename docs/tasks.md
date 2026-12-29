@@ -94,7 +94,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Things for money** (purchase, in-app purchase, buy, price, restore, store, unlock, premium): `app.offers`, `app.buy`, `app.owns`, see [shipping.md](shipping.md#things-for-money), [bazaar](../examples/bazaar/bazaar.blood)
 - **Save and checkpoint** (load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
 - **A world that remembers** (persistent, open world, chest stays open, differences): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
-- **Mods** (modding, addons, content packs, texture pack, resource pack, user content, players add content, replace models): the package `mods`, see [mods.md](mods.md), [tarn](../examples/tarn/kinds.blood)
+- **Mods** (modding, addons, content packs, texture pack, resource pack, user content, players add content, replace models, scripting, lua, sandbox for code): the package `mods`, see [mods.md](mods.md), [tarn](../examples/tarn/kinds.blood)
 
 ## Build and manage
 
