@@ -218,7 +218,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.trod(fox)` is true when a foot comes down.
 - Clothes: `scene.wear(hero, app.model("mage"), parts: ["Hat"], hides: ["Hair", "upperarm.l"])` puts parts of another model on a figure whose limbs have the same names. `hides` takes away what lies
   below: whole shapes by a word, or only the triangles that one limb moves. `scene.take_off(hat)` ends it. Bring only the parts into the game with `tools/bit add knight.glb --parts Helmet,Cape`.
-- Many people with one model: `scene.vary(node, 7, looks)` shows a head, clothes and colours by chance, always the same for the same number (`Looks`). `tools/bit mingle` puts the shapes of several models into one, see [crowds.md](crowds.md).
+- Many people with one model: `scene.vary(node, 7, looks)` shows a head, clothes and colours by chance, always the same for the same number (`Looks`). `tools/bit mingle` puts the shapes of several models into one. From 65 figures on, small ones take a new pose less often (`scene.sparing`, `scene.figures`), see [crowds.md](crowds.md).
 - States as text: `app.content("hero")` reads a `Book<State>` from `assets/hero.toml`, with a clip for each state and rules like `go = [{ to = "sits", when = "tired and speed < 0.2" }]`.
   `me.does.turn(mut app.scene, hero, me.states, [("tired", 1.0), ("speed", speed)], speed: me.walker.speed)` in each turn plays it. `me.does.why` says which rule led here and with which numbers, also in
   `tools/bit GAME "value does.why"`; `states_faults` finds rules that nobody can read and states that nothing leads to. A state without a clip leaves the say to `stride`, or to `steps` with `steps = true`.

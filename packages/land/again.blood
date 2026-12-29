@@ -1,0 +1,154 @@
+/// Changes of a land of tiles: the bodies and the heights have them at once, the picture some frames later, and a tile that comes back has them too.
+namespace land
+
+/// So many tiles are made again at once.
+const MOST_AGAIN: u64 = 6
+
+/// Brings the tiles to what the edits say: the heights, the bodies of `carry`, the plants, and some frames later the picture. Call it in each turn, before `carry`. The edits begin with `land.Edits.new(form.bounds())`.
+/// A tile that goes away and comes back has its changes again. The rooms that changed come back.
+pub fn Tiles.follow<G: Ground + std.Clone>(mut me: Tiles<G>, mut app: bloodbit.App, mut space: bump.Space, edits: Edits) -> Vec<geo.Room> {
+    let change = Change {}
+    let rooms: Vec<geo.Room> = []
+    let last: u64 = 0
+    for i in 0..edits.patches.xs.len() {
+        let (x, z) = (edits.patches.xs[i], edits.patches.zs[i])
+        while last < me.edits.patches.xs.len() && (me.edits.patches.zs[last] < z || me.edits.patches.zs[last] == z && me.edits.patches.xs[last] < x) { last += 1 }
+        if me.edits.patches.is_at(last, x, z) { if me.edits.patches.marks[last] == edits.patches.marks[i] { continue } }
+        change.new.take_over(edits.patches, i)
+    }
+    let back = Patches {}
+    for i in 0..me.edits.patches.xs.len() {
+        let (x, z) = (me.edits.patches.xs[i], me.edits.patches.zs[i])
+        if edits.patches.find(x, z).is_some() { continue }
+        // A file that is not read yet: the next turn tries it again.
+        let first = me.first_square(mut app, x, z) ?? continue
+        back.push(x, z, first)
+        change.gone_xs.push(x)
+        change.gone_zs.push(z)
+    }
+    if change.is_empty() { return rooms }
+    let known = Change { gone_xs: change.gone_xs.clone(), gone_zs: change.gone_zs.clone() }
+    for i in 0..change.new.xs.len() {
+        let (x, z) = (change.new.xs[i], change.new.zs[i])
+        if me.edits.patches.find(x, z).is_none() && me.square_there(x, z) is .Some(first) { known.new.push(x, z, first) }
+    }
+    let _ = me.firsts.put(known)
+    let _ = me.edits.put(change)
+    for (patches, count) in [(change.new, change.new.xs.len()), (back, back.xs.len())] { for i in 0..count { rooms.push(me.set_square(mut space, patches, i)) } }
+    rooms
+}
+
+/// The height of a place before `follow` changed it, for the rules on a copy of the edits. It is exact near the player, where the finest tiles are, and everywhere when the ground needs no files.
+pub fn Tiles.first<G: Ground>(me: Tiles<G>, x: f64, z: f64) -> f32 {
+    let (column, row) = (std.f64.round(me.edits.bounds.column(x)).to_i64(), std.f64.round(me.edits.bounds.row(z)).to_i64())
+    me.firsts.patches.at(column, row) ?? {
+        let tile = me.form.tile(0, me.edits.bounds.x(column) + 0.25 * me.form.cell.to_f64(), me.edits.bounds.z(row) + 0.25 * me.form.cell.to_f64())
+        if me.has(tile) && me.edits.patches.at(column, row).is_none() { me.slots[slot_of(tile)].numbers[(std.i64.rem_floor(row, TILE.to_i64()) * (TILE.to_i64() + 1) + std.i64.rem_floor(column, TILE.to_i64())).to_u64()] } else { geo.clamp(Ground.height<G>(me.ground, me.edits.bounds.x(column), me.edits.bounds.z(row)), me.form.low, me.form.high) }
+    }
+}
+
+/// The finest tile of a square of 16 x 16 heights.
+fn tile_of(x: i32, z: i32) -> Tile { Tile { level: 0, x: std.i64.div_floor(x.to_i64() * PATCH, TILE.to_i64()), z: std.i64.div_floor(z.to_i64() * PATCH, TILE.to_i64()) } }
+
+/// The heights of a square now, when its finest tile is there.
+fn Tiles.square_there<G>(me: Tiles<G>, x: i32, z: i32) -> Option<Vec<f32>> {
+    let tile = tile_of(x, z)
+    if !me.has(tile) { return .None }
+    let numbers: Vec<f32> = Vec.with_capacity(PATCHED)
+    let (left, back) = (x.to_i64() * PATCH - tile.x * TILE.to_i64(), z.to_i64() * PATCH - tile.z * TILE.to_i64())
+    for at in 0..PATCHED.to_i64() { numbers.push(me.slots[slot_of(tile)].numbers[((back + at / PATCH) * (TILE.to_i64() + 1) + left + at % PATCH).to_u64()]) }
+    .Some(move numbers)
+}
+
+fn Tiles.first_square<G: Ground + std.Clone>(mut me: Tiles<G>, mut app: bloodbit.App, x: i32, z: i32) -> Option<Vec<f32>> {
+    if me.firsts.patches.find(x, z) is .Some(i) { return .Some(me.firsts.patches.heights[i * PATCHED..(i + 1) * PATCHED].to_vec()) }
+    let tile = tile_of(x, z)
+    let files = me.bytes_for(mut app, tile)?
+    let ground = me.ground.clone()
+    Ground.read<G>(mut ground, me.form, tile, move files)
+    .Some(firsts_in(ground, me.form, x, z))
+}
+
+/// The changed squares of a finest tile whose first heights nobody told yet: after a game was loaded.
+fn Tiles.unknown_in<G>(me: Tiles<G>, tile: Tile) -> Vec<(i32, i32)> {
+    if tile.level > 0 || me.edits.is_first() { return [] }
+    let some: Vec<(i32, i32)> = []
+    for z in 0..TILE.to_i64() / PATCH { for x in 0..TILE.to_i64() / PATCH {
+        let (across, along) = ((tile.x * TILE.to_i64() / PATCH + x).to_i32(), (tile.z * TILE.to_i64() / PATCH + z).to_i32())
+        if me.edits.patches.find(across, along).is_some() && me.firsts.patches.find(across, along).is_none() { some.push((across, along)) }
+    } }
+    some
+}
+
+fn Tiles.learn<G>(mut me: Tiles<G>, move firsts: Patches) {
+    let new = Patches {}
+    for i in 0..firsts.xs.len() { if me.firsts.patches.find(firsts.xs[i], firsts.zs[i]).is_none() { new.take_over(firsts, i) } }
+    if new.xs.len() > 0 { let _ = me.firsts.put(Change { new: move new }) }
+}
+
+/// The changes that a tile has, also in its rim.
+fn Tiles.edits_of<G>(me: Tiles<G>, tile: Tile) -> Edits {
+    let some = Edits.new(me.edits.bounds)
+    if me.edits.is_first() { return some }
+    let (left, right) = (cell_in(tile, tile.x, 0), cell_in(tile, tile.x, WIDE - 1))
+    let (back, front) = (cell_in(tile, tile.z, 0), cell_in(tile, tile.z, WIDE - 1))
+    for i in 0..me.edits.patches.xs.len() {
+        let (x, z) = (me.edits.patches.xs[i].to_i64() * PATCH, me.edits.patches.zs[i].to_i64() * PATCH)
+        if x + PATCH > left && x <= right && z + PATCH > back && z <= front { some.patches.take_over(me.edits.patches, i) }
+    }
+    some
+}
+
+/// Gives the new heights of a square to all tiles that have it, and to the bodies.
+fn Tiles.set_square<G>(mut me: Tiles<G>, mut space: bump.Space, patches: Patches, i: u64) -> geo.Room {
+    let (left, back) = (patches.xs[i].to_i64() * PATCH, patches.zs[i].to_i64() * PATCH)
+    let side = TILE.to_i64()
+    for level in 0..me.form.levels {
+        let step = 1i64 << level.to_i64()
+        // The next levels have only each second height, so a square can lie between them.
+        if std.i64.div_floor(left + PATCH - 1, step) * step < left || std.i64.div_floor(back + PATCH - 1, step) * step < back { continue }
+        let rim = RIM.to_i64() * step
+        for z in std.i64.div_floor(back - rim, side * step)..std.i64.div_floor(back + PATCH - 1 + rim, side * step) + 1 { for x in std.i64.div_floor(left - rim, side * step)..std.i64.div_floor(left + PATCH - 1 + rim, side * step) + 1 {
+            let tile = Tile { level, x, z }
+            for k in 0..me.asked.len() { if me.asked[k].tile == tile { me.asked[k].stale = true } }
+            if !me.has(tile) { continue }
+            let slot = slot_of(tile)
+            me.slots[slot].stale = true
+            for row in 0..PATCH { for column in 0..PATCH {
+                let (across, along) = (left + column - x * side * step, back + row - z * side * step)
+                if across % step != 0 || along % step != 0 || across < 0 || along < 0 || across > side * step || along > side * step { continue }
+                me.slots[slot].numbers[(along / step * (side + 1) + across / step).to_u64()] = patches.heights[i * PATCHED + (row * PATCH + column).to_u64()]
+            } }
+        } }
+    }
+    let some: Vec<(Tile, Vec<f32>)> = []
+    for one in move std.mem.take(mut me.bares) { if one.0.x * side > left + PATCH - 1 || (one.0.x + 1) * side < left || one.0.z * side > back + PATCH - 1 || (one.0.z + 1) * side < back { some.push(move one) } }
+    me.bares = move some
+    for k in 0..me.footings.len() {
+        let one = me.footings[k].tile
+        let (first_x, end_x) = (std.num.max(left - one.x * side, 0), std.num.min(left + PATCH - one.x * side, side + 1))
+        let (first_z, end_z) = (std.num.max(back - one.z * side, 0), std.num.min(back + PATCH - one.z * side, side + 1))
+        if first_x >= end_x || first_z >= end_z { continue }
+        let new: Vec<f32> = []
+        for row in first_z..end_z { for column in first_x..end_x { new.push(patches.heights[i * PATCHED + ((row + one.z * side - back) * PATCH + column + one.x * side - left).to_u64()]) } }
+        space.form(me.footings[k].body, first_x.to_u64(), first_z.to_u64(), (end_x - first_x).to_u64(), new)
+    }
+    let bounds = me.edits.bounds
+    let wide = (PATCH + 1).to_f32() * bounds.cell
+    geo.Room { at: geo.place(bounds.x(left - 1), bounds.low.to_f64(), bounds.z(back - 1)), size: geo.vec3(wide, bounds.high - bounds.low, wide) }
+}
+
+/// Lets the other threads make the tiles again whose ground is another one now, the finest first.
+fn Tiles.ask_again<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App) {
+    if me.edits.is_first() && !me.slots.any({ one => one.stale }) { return }
+    let count = me.asked.count({ one => !one.bare && me.has(one.tile) })
+    for slot in 0..me.slots.len() {
+        if count >= MOST_AGAIN { return }
+        if !me.slots[slot].stale { continue }
+        let tile = me.slots[slot].tile ?? continue
+        if me.asked.any({ one => one.tile == tile && !one.bare }) { continue }
+        me.ask(mut app, tile, false, false)
+        // A file that is not there yet leaves it for the next turn.
+        if me.asked.any({ one => one.tile == tile && !one.bare }) { me.slots[slot].stale = false; count += 1 }
+    }
+}

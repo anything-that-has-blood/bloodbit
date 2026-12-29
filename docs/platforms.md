@@ -31,7 +31,7 @@ pages that a push changes, plays `cube` in Chrome, and puts them on [the site](h
 Blood itself needs glibc 2.27. ARM: Blood has a build for it, bloodbit was not tried there.
 
 **Windows.** Git, LLVM and the Visual Studio Build Tools; the top of `tools/bloodbit.ps1` has the line for `winget`. Windows 10 or 11 with a Vulkan 1.2 driver; the drivers of NVIDIA, AMD and Intel bring it. Blood calls its Windows
-support [experimental](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md). A finished game brings the C runtime of Microsoft.
+support [experimental](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md). A finished game brings the C runtime of Microsoft.
 A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds of lavapipe (25.3.6 to 26.3.3) crash in their own
 compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
 
@@ -69,7 +69,7 @@ Without a computer with Windows, `sh tools/hidden.sh sh tools/wine.sh` plays the
 
 ## What Blood supports
 
-From the [targets of Blood 0.0.25](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md):
+From the [targets of Blood 0.0.26](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md):
 
 | Target | State in Blood |
 | --- | --- |

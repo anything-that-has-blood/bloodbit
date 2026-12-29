@@ -10,7 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
-- **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` brings it into the picture and into the body ([land.md](land.md#ground-that-the-player-changes)).
+- **Ground that the player changes**: `land.Edits` raises, digs, levels and smooths the land and makes level ground for a building, as plain data with a price and an exact undo. `Land.follow` and `Tiles.follow` bring it into the picture, the bodies and the plants, also in a land that loads in parts ([land.md](land.md#ground-that-the-player-changes)).
   `plans.Way.Brush` is the brush at the pointer with a size and a strength, for a mouse, a gamepad and fingers, and the colours of `spread.Sight` follow the ground with `Sight.follow` ([plans.md](plans.md)).
 - **Ways over a large land**: `ways.Atlas` holds only the tiles near the walkers, and they are one map. `ways.Form.begin` makes a tile alone, on another thread ([ways.md](ways.md#a-large-land-in-tiles)).
   A coarse map of all tiles stays: `atlas.journey` goes many kilometres and makes only the next part exact, `ways.Travellers` does it for hundreds with one limit for each turn, and `atlas.why` and `atlas.cut_off` say what nobody reaches.
@@ -37,6 +37,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`tools/bit GAME survey` goes through the whole world** of `layout`: a car along each lane, somebody on foot over all the land and into each room. It names blocked streets, holes, land that is closed off, things that float, and places with too many triangles or too much memory, each on a map and with a picture, and walks only where something changed ([layout.md](layout.md#the-walk-through-all-houses)).
 - **Many people, no two the same**: `scene.vary(node, seed, looks)` gives each figure of a crowd a head, clothes, colours and a height by chance, without a mesh for each person. `tools/bit mingle` puts the shapes of several models with the same limbs into one.
   **[square](../examples/square/square.blood)** has 500 people, and [crowds.md](crowds.md) all about it.
+- **Cheap clips far away**: in a scene with more than 64 figures those that are small in the picture take a new pose in every 2nd, 4th or 8th turn, while their place is new in each picture. 500 figures need less than half of the time. `scene.sparing` sets it, and `report` tells it ([crowds.md](crowds.md#far-figures)).
 - The places of all nodes that moved, such as the limbs of a crowd, are counted on all threads ([jobs.md](jobs.md#what-the-engine-does-on-all-threads-by-itself)).
 - Figures with bones cost less: a figure keeps its place among the bones as long as it is seen, only the rows that changed go to the card, and one that stands still or that nobody sees costs nothing.
 - **Screen readers outside of the browser**: a game in a window says its menus on Linux, Windows and macOS, as pages do, with nothing to do for it ([people.md](people.md#screen-readers)). Only Orca on Linux was tried so far; NVDA, Narrator and VoiceOver were not.
@@ -142,7 +143,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### What your game must do
 
-- **Blood 0.0.25** builds the engine: set `toolchain: "0.0.25"` in `workspace.blood` and run `blood pkg update`. A generic function that calls `ecs.World.step` or `play_crowd` needs `std.Storable` on its part.
+- **Blood 0.0.26** builds the engine: set `toolchain: "0.0.26"` in `workspace.blood` and run `blood pkg update`. Your `package.blood` lists every package that your code uses, also those that came through another one. A generic function over a game, a crowd or a world needs `std.Storable` on its part: `G: bloodbit.Game + std.Storable`. A package that another one lists cannot be a program: the command of a package `NAME` is `command` in `command.blood`, and a package `NAME_command` beside it calls it.
 - **Pack a finished game again.** On new cards of Intel with Linux (Mesa) blending gave black and white spots, and on Wayland a game could stop while nobody saw its window.
 - **Bring these models again** with `tools/bit add`: clips with `--onto` from recordings that rest with the legs apart (crossed legs, a walk above the ground), models with scaled nodes (levels of detail too early or too late), and GLB files whose pictures were dark.
 - **The key F12** belongs to [problems](problems.md) now: the game does not hear it unless `BLOODBIT_PROBLEMS=0`.
