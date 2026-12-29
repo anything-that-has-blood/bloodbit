@@ -2,7 +2,7 @@
 namespace voxel
 
 /// A box of voxels.
-@derive(Copy) struct Block { at: Spot, size: Spot }
+@derive(Copy, Eq) struct Block { at: Spot, size: Spot }
 
 /// Boxes that fill the room of the voxels from `low` up to `end`. A cell of `step` voxels counts when half of it is solid.
 fn Grid.blocks(me: Grid, low: Spot, end: Spot, step: i32) -> Vec<Block> {
@@ -16,22 +16,55 @@ fn Grid.blocks(me: Grid, low: Spot, end: Spot, step: i32) -> Vec<Block> {
     [Block { at: low.add(block.at.times(step)), size: low.add(block.at.add(block.size).times(step)).low(end).sub(low.add(block.at.times(step))) } for block in cells.blocks()]
 }
 
+/// The boxes of one chunk as `blocks` finds them, but with a column of 32 voxels at a time. `those` are the paints that count.
+fn Grid.chunk_blocks(me: Grid, chunk: u64, those: [bool]) -> Vec<Block> {
+    let low = me.chunk_spot(chunk).times(CHUNK)
+    let size = me.chunks[chunk].size
+    let columns: Vec<u64> = Vec.with_capacity((size.x * size.z).to_u64())
+    let all = (1u64 << size.y.to_u32()) - 1
+    if me.chunks[chunk].cells.is_empty() { columns = Vec.filled((size.x * size.z).to_u64(), if those[me.chunks[chunk].fill.to_u64()] { all } else { 0 }) } else {
+        let tall = size.y.to_u64()
+        for i in 0..(size.x * size.z).to_u64() { columns.push(bits_in(me.chunks[chunk].cells.view_of()[i * tall..(i + 1) * tall], those)) }
+    }
+    let blocks: Vec<Block> = []
+    for x in 0..size.x { for z in 0..size.z {
+        let at = (x * size.z + z).to_u64()
+        while columns[at] != 0 {
+            let y = columns[at].trailing_zeros()
+            let tall = (~(columns[at] >> y)).trailing_zeros()
+            let mask = ((1u64 << tall) - 1) << y
+            let (back, side) = (z + 1, x + 1)
+            while back < size.z && columns[(x * size.z + back).to_u64()] & mask == mask { back += 1 }
+            while side < size.x && std.slice.all(columns.view_of()[(side * size.z + z).to_u64()..(side * size.z + back).to_u64()], { (one: u64) -> bool => one & mask == mask }) { side += 1 }
+            for i in x..side { for k in z..back { let cell = (i * size.z + k).to_u64(); columns[cell] = columns[cell] & ~mask } }
+            blocks.push(Block { at: low.add(spot(x, y.to_i32(), z)), size: spot(side - x, tall.to_i32(), back - z) })
+        }
+    } }
+    blocks
+}
+
 /// The same with the true shape of each voxel: boxes of full voxels, and boxes that count the parts of the others.
 fn Grid.exact_blocks(me: Grid, low: Spot, end: Spot) -> (Vec<Block>, Vec<Block>) {
     let kinds = Kinds.of(me.paints)
-    if !kinds.formed.contains(true) { return (me.blocks(low, end, 1), []) }
+    let chunk = me.chunk_at(low)
+    let whole = low == me.chunk_spot(chunk).times(CHUNK) && end == low.add(me.chunks[chunk].size)
+    let plain = [kinds.firm[i] && !kinds.formed[i] for i in 0..256u64]
+    let formed = [kinds.firm[i] && kinds.formed[i] for i in 0..256u64]
+    if !formed.contains(true) { return (if whole { me.chunk_blocks(chunk, plain) } else { me.blocks(low, end, 1) }, []) }
     let wide = end.sub(low)
-    let solid: Vec<u8> = Vec.with_capacity(wide.count().to_u64())
+    let solid: Vec<u8> = Vec.with_capacity(if whole { 0 } else { wide.count().to_u64() })
     let parts: Vec<Block> = []
-    for x in 0..wide.x { for z in 0..wide.z { for y in 0..wide.y {
-        let at = low.add(spot(x, y, z))
-        let paint = me.known(at)
-        let formed = kinds.formed[paint.to_u64()]
-        solid.push(if kinds.firm[paint.to_u64()] && !formed { 1 } else { 0 })
-        if formed && kinds.firm[paint.to_u64()] { for block in me.form(at).blocks() { parts.push(Block { at: at.times(PARTS).add(block.at), size: block.size }) } }
-    } } }
+    if !whole || me.chunks[chunk].cells.is_empty() && formed[me.chunks[chunk].fill.to_u64()] || std.slice.any(me.chunks[chunk].cells, { (cell: u8) -> bool => formed[cell.to_u64()] }) {
+        for x in 0..wide.x { for z in 0..wide.z { for y in 0..wide.y {
+            let at = low.add(spot(x, y, z))
+            let paint = me.known(at).to_u64()
+            if !whole { solid.push(if plain[paint] { 1 } else { 0 }) }
+            if formed[paint] { for block in me.form(at).blocks() { parts.push(Block { at: at.times(PARTS).add(block.at), size: block.size }) } }
+        } } }
+    }
+    if whole { return (me.chunk_blocks(chunk, plain), move parts) }
     let cells = Cells { wide, solid }
-    ([Block { at: low.add(block.at), size: block.size } for block in cells.blocks()], parts)
+    ([Block { at: low.add(block.at), size: block.size } for block in cells.blocks()], move parts)
 }
 
 fn Form.blocks(me: Form) -> Vec<Block> {

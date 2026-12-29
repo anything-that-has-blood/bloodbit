@@ -115,7 +115,7 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
   Only changed chunks get a new mesh, the nearest ones first.
 - `loose.blood` finds what came loose. It looks at upright runs of voxels, the lowest first, so it can stop early when a piece still stands.
 - Weight comes from the bodies of [`bump`](bump.md). A part is a group of at most ten boxes with coarser cells for a rough shape (`boxes.blood`), and the ground gets
-  exact boxes for each chunk, but only near something that moves. A hit faster than `brittle` cracks a part in two.
+  exact boxes for each chunk, but only near something that moves. They are made on one thread: the step that needs them would have to wait for the others anyway, and a place with 1 to 8 chunks takes 0.4 ms (it was 1.1 ms) on an Intel Xeon with 2.3 GHz that was busy with six programs for each thread. A hit faster than `brittle` cracks a part in two.
 
 ## Limits
 

@@ -163,8 +163,7 @@ In optional packages, when a game needs it:
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
 - **Voxels**, most of it found while `tarn` was made:
   - strain (a beam that breaks under its load);
-  - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
-  - the bodies of small parts in the ground on other threads.
+  - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today.
 
 ## Worlds that live
 
