@@ -10,6 +10,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Packed files on phones**: `tools/bit pack NAME android` and `ios` make packs too, and the game reads their parts in the app. With `packs` in `Window` they come from a server, as on a computer.
+  A region waits for a network that costs the player nothing: `app.download_waits("coast")` says so, and `app.download_anyway("coast")` is the yes of the player. `tools/bit GAME net paid` plays such a network ([packs.md](packs.md#which-systems)).
+- **Settings from a server on phones**: `tally` and `app.send_letter` get a text there too. `app.collects([.ProductInteraction])` says what a game tells its server: `pack` gives an Android app the right to use the network, and writes the paper for Apple. `tally` says it by itself.
 - **Samples**: `app.menu.ui.screen.samples = 2` on a card that knows only 4 (lavapipe is one) asked for pictures that the card cannot make. It takes 4 there now.
 - **After the release**: the new package `tally` ([tally.md](tally.md)). A game notes where players stop, how long they need and how many pictures come late, and `tools/bit tally GAME` shows it.
   Nothing goes to a server before the player says yes, a no stays, and a page shows and deletes all that is kept. Settings from a server change values while people play, and experiments with two groups say whether a difference is larger than chance.

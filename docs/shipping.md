@@ -121,7 +121,7 @@ the player, and says what is in the report, also that it has all that was typed.
 
 - It goes as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. A phone sends it by itself. On Windows, macOS and Linux the program `curl` does, which most of them have; without it the player gets the path of the file.
 - A phone may end a game that sleeps. That is no crash, and nobody asks.
-- An Android app has the right to use the network only with `reports`. Phones refuse `http://`, so the address of a game for players begins with `https://`.
+- Phones refuse `http://`, so the address of a game for players begins with `https://`.
 - **Play it again:** `tools/bit coins "load /path/of/the.report"`. The game starts with the seed and the saves of the player and comes to the same turn, when the code is the same version. A crash then happens before your eyes.
 - `app.reports.words` changes the words in `start`, and `[de.reports]` in the file of the languages: `title`, `about`, `send`, `not_now`, `never`, `thanks`, `failed`.
 - `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer. From the Android emulator it is `http://10.0.2.2:PORT/`: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_REPORTS http://10.0.2.2:8734/`, and `adb shell run-as org.bloodbit.coins kill -SEGV PID` is a crash. From the iPhone simulator it is `SIMCTL_CHILD_BLOODBIT_REPORTS=http://localhost:8734/ xcrun simctl launch booted org.bloodbit.coins`, and `xcrun simctl terminate booted org.bloodbit.coins` while the game is awake counts as a crash.
@@ -184,12 +184,13 @@ Both stores ask what an app knows of its player, and both want the address of a 
 | Achievements, scores and saves at Play Games, Game Center and iCloud | They go to Google or Apple for the account of the player. You see the lists of the best. | Google has [its own answers](https://developer.android.com/games/pgs/data-collection) for its library | What Apple alone collects is not yours to name |
 | Things for money | Google or Apple sells. The game keeps what the player has on the phone. | See the [answers of Google](https://support.google.com/googleplay/android-developer/answer/10787469) for its library | Nothing, as long as you send no sale to a server |
 | The package [`tally`](tally.md) with a server | After a yes of the player: how long parts of the game take, where players stop, late pictures, results of experiments, the version and the system. No number of the player. Your server sees the IP address. | Collected, optional: "App interactions" and "Diagnostics" | "Product Interaction" and "Performance Data", not linked to the player, no tracking |
+| `packs` in `Window` | It asks your server for files. Nothing about the player goes out, and the server sees the IP address. | Nothing, when the server keeps no addresses | Nothing, when the server keeps no addresses |
 | `app.share`, `app.open_page`, `app.ask_review` | What the player sends or opens | Nothing: the player does it | Nothing |
 
 - There are no advertisements and no number that follows a player, and no statistics for you without [`tally`](tally.md). A library or a server that **you** add changes the answers.
 - **Encrypted on the way:** yes, because phones refuse `http://`. **Can a player ask you to delete it?** That is a promise of yours: name an address in the policy.
-- `pack` writes the paper for Apple into the app (`PrivacyInfo.xcprivacy`): it collects nothing, or with `reports` the two kinds above. With `tally` add its kinds to `tools/mobile/PrivacyInfo.xcprivacy` yourself.
-- **The rights on Android:** vibration, notifications (asked only at the first `app.remind`) and the start of the phone, for reminders; the network only with `reports`. The libraries of Google for money and Play Games bring their own.
+- `pack` writes the paper for Apple into the app (`PrivacyInfo.xcprivacy`): it collects nothing, with `reports` the two kinds above, with `tally` and a server its two. A game that sends letters of its own says in `start` what they tell: `app.collects([.ProductInteraction])`, or `app.collects([])` when it is nothing about the player. The words are those of Apple, and `pack` reminds you when nobody said it.
+- **The rights on Android:** vibration, notifications (asked only at the first `app.remind`) and the start of the phone, for reminders; the network and its state only with `reports`, `packs`, a `server` of `tally`, or when the code sends letters. The libraries of Google for money and Play Games bring their own.
 
 **The age** comes from a list of questions, and nearly all are about your game: violence, fear, words, drugs, gambling. For the engine the answers are:
 
@@ -222,7 +223,7 @@ For the iPhone and the App Store. You need Xcode 26 or newer, which Apple asks f
 4. `tools/bit ship coins testflight` shows the ID, the version and what Apple would refuse.
 5. `APPLE_KEY=... APPLE_ISSUER=... tools/bit ship coins testflight now` sends it. After some minutes it stands in TestFlight.
 
-What the app says of its player stands in [Privacy and age](#privacy-and-age). A game that sends more of its own must add it to `tools/mobile/PrivacyInfo.xcprivacy`. Apple takes no app without an [icon](#name-id-icon-and-version), so `now` stops without one.
+What the app says of its player stands in [Privacy and age](#privacy-and-age). A game that sends more of its own says it with `app.collects`. Apple takes no app without an [icon](#name-id-icon-and-version), so `now` stops without one.
 
 ## Not tried
 

@@ -96,10 +96,19 @@ app.forget_download("coast")
 
 A region comes after all that the game needs now. It stays in the store until `forget_download`, also after the next start; `app.downloads()` has the names. Give the store more room than all its regions need.
 
+**On a phone the player decides about a network that costs money.** What the game needs now always comes. A region comes only over a network that costs nothing, and stands still without one:
+
+```blood
+if app.download_waits("coast") { ... }      // say how much it is, and ask
+app.download_anyway("coast")                // the player said yes; it counts until `forget_download`
+```
+
+A phone looks every ten seconds whether the network is a free one again. Android counts a mobile network without a flat rate and each one that the player marked as "metered"; an iPhone counts each mobile network, the hotspot of another phone, and the mode for few data. A computer and a page know nothing of it, so `download_waits` is false there. `tools/bit GAME net paid` plays it.
+
 ### Try a bad network
 
 ```sh
-tools/bit convoy net slow wait 5 look report      # also broken (one answer of three is lost), gone, good
+tools/bit convoy net slow wait 5 look report      # also broken (one answer of three is lost), gone, good, paid (a network that costs the player money)
 tools/bit serve dist/packs port 8123 slow 100 lost 10     # a true server here: each answer waits 100 ms, one of ten is lost
 BLOODBIT_BUNDLE=http://127.0.0.1:8123 tools/bit convoy wait 5 look report     # or tools/run.sh convoy
 ```
@@ -117,7 +126,13 @@ late       19 models stood as boxes: examples/convoy/t1.model 2.2 s, examples/co
 
 - **Linux, macOS, Windows**: the program `curl` brings the parts. macOS and Windows have it. The tests with a true server run on all three in the CI.
 - **A page of the web** always gets its parts from its own server and has the store of the browser, with the limit of the browser. It needs no `packs`, and `app.download` works there too.
-- **Phones** have no `curl`, so `packs` does nothing there yet: such a game has its files with it.
+- **Android and iPhone**: the system brings the parts, because there is no `curl`. `tools/bit pack NAME android` and `ios` make the same packs as for a computer. Without `packs` in `Window` they lie in the app, and the game reads them there part by part: an Android app does not unpack them, so they need their room only once. [Google limits the size of an app](https://support.google.com/googleplay/android-developer/answer/9859372), so a larger game takes a server.
+  - The address must begin with `https://`. The app for the simulator and one with the key for tests may ask `http://localhost` too: `adb reverse tcp:8123 tcp:8123` brings the server of the computer to the emulator.
+  - The store lies where the system deletes nothing by itself and no backup looks (`no_backup` on Android, a folder without backup beside the saves on an iPhone). It goes with the app.
+  - Before its first picture a game waits at most 8 seconds for the server, not 20, because iOS ends an app that is silent for longer.
+  - A game that sleeps gets nothing. It asks again when the player comes back.
+  - `sh tools/mobile/far.sh android dist/far` tries all of it with `convoy` in an open emulator, and `ios-sim` in the simulator. The workflow `phones` does both. `sh tools/mobile/fetch/run.sh` asks bad servers with the code of the Android app, without a phone. `adb logcat -s bloodbit` has a line `network: ...` when the game starts with `BLOODBIT_MEASURE=1`.
+  - **Not tried:** a true phone, a true mobile network, and the paid network of an iPhone, which the simulator does not have.
 
 **Measured** with the 10 GB of `convoy` behind `tools/bit serve dist/convoy-large port 8123 slow 100 lost 10` (100 ms for each answer, one of ten lost), a store of 1,000 MB, and the same `app.limit(300, 500)`, on a busy computer:
 
