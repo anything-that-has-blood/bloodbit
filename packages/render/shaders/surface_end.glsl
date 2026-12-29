@@ -339,7 +339,7 @@ void engine_light() {
     // In the picture of the surroundings a small shine would become a bright dot elsewhere.
     float rough = max(ROUGHNESS * ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
     vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
-    vec3 shine = base + (engine_rim(base) - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
+    vec3 shine = base + (engine_rim(base) - base) * pow(1.0 - clamp(dot(VIEW, half_way), 0.0, 1.0), 5.0);
     vec3 matt = light * (1.0 - shine) * (1.0 - METALLIC) / PI;
     vec3 mirrored = light * engine_mirrors(to_light, to_eye, to_half, rough * rough) * shine;
     if (engine_moment.y > 0.0) {
@@ -359,7 +359,7 @@ void engine_light() {
     if (CLEARCOAT > 0.0) {
         float coat_to_light = max(dot(engine_flat_normal, LIGHT), 0.0);
         float coat_rough = max(CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
-        float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0));
+        float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - clamp(dot(VIEW, half_way), 0.0, 1.0), 5.0));
         matt *= 1.0 - coat;
         mirrored *= 1.0 - coat;
         SPECULAR_LIGHT += LIGHT_COLOR * (coat_to_light * ATTENUATION * coat) * engine_mirrors(coat_to_light, max(dot(engine_flat_normal, VIEW), 0.0001), max(dot(engine_flat_normal, half_way), 0.0), coat_rough * coat_rough);
