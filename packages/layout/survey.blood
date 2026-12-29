@@ -1,0 +1,102 @@
+/// Walks into each room of each house, from the street through the front door, and names what is in the way.
+namespace layout
+
+/// A fault that somebody meets on foot. `at` is where, in the world.
+pub struct Finding { pub house: str, pub at: geo.Vec3, pub words: str, pub from_: geo.Vec3 }
+
+/// The steps of `tools/bit` that show it from above.
+pub fn Finding.look(me: Finding) -> str { "camera ${shown(me.from_.x)} ${shown(me.from_.y)} ${shown(me.from_.z)} ${shown(me.at.x)} 0 ${shown(me.at.z)}" }
+
+const PERSON: ways.Person = ways.Person { radius: 0.28, height: 1.7, cell: 0.2 }
+/// Lower than this one stands on the floor, and higher on a table.
+const FLOOR: f32 = 0.4
+
+/// A box that is in somebody's way, seen from a house, and whose it is.
+struct Solid { is_: Block, turn: f32, who: str }
+
+fn told(name: str, hand: str) -> str { if hand == "" { "`$name`" } else { "`$name` ($hand)" } }
+
+/// All that can stop somebody at a house.
+fn Town.solids_near(me: Town, number: u32, reach: f32) -> Vec<Solid> {
+    let house = me.houses[number.to_u64()]
+    let all: Vec<Solid> = [Solid { is_: one, turn: 0.0, who: "" } for one in house.solids()]
+    for one in house.things { all.push(Solid { is_: Block { at: one.at.add(geo.vec3(0.0, one.size.y * 0.5, 0.0)), size: one.size }, turn: one.turn, who: told(one.name, one.hand) }) }
+    for i in 0..me.houses.len() {
+        let other = me.houses[i]
+        if i == number.to_u64() || other.at.distance_to(house.at) > reach + (other.wide + other.deep) * 0.5 { continue }
+        all.push(Solid { is_: Block { at: house.inner(geo.vec3(other.at.x, 1.3, other.at.y)), size: geo.vec3(other.wide, 2.6, other.deep) }, turn: other.turn - house.turn, who: other.told() })
+    }
+    for one in me.things {
+        if geo.vec2(one.at.x, one.at.z).distance_to(house.at) > reach + (one.size.x + one.size.z) * 0.5 { continue }
+        all.push(Solid { is_: Block { at: house.inner(one.at).add(geo.vec3(0.0, one.size.y * 0.5, 0.0)), size: one.size }, turn: one.turn - house.turn, who: told(one.name, one.hand) })
+    }
+    all
+}
+
+/// The place on the nearest street, seen from the house.
+fn Town.street_at(me: Town, house: House) -> Option<geo.Vec3> {
+    let door = on(house.door())
+    let best: (f32, geo.Vec3) = (FAR_STREET, geo.Vec3.ZERO)
+    for way in me.net.all() { let one = me.net.ways[way.to_u64()]; let (along, far) = one.near(door); if far < best.0 { best = (far, one.at(along).0) } }
+    if best.0 == FAR_STREET { .None } else { .Some(house.inner(best.1)) }
+}
+
+/// Somebody gets to this place on the floor.
+fn gets_to(map: ways.Map, flow: ways.Flow, at: geo.Vec2) -> bool {
+    let there = map.near(geo.place(at.x.to_f64(), 0.05, at.y.to_f64())) ?? return false
+    let off = there.vec3().sub(geo.vec3(at.x, 0.0, at.y))
+    off.y < FLOOR && off.with_y(0.0).length() < 0.25 && flow.metres(map, there) < 1.0e6
+}
+
+/// The walk through one house.
+pub fn Town.survey_house(me: Town, number: u32) -> Vec<Finding> {
+    let house = me.houses[number.to_u64()]
+    let found: Vec<Finding> = []
+    let high = geo.vec3(0.0, 9.0, 3.0)
+    if house.rooms.is_empty() { return found }
+    let start = me.street_at(house) ?? { let at = on(house.door()); return [Finding { house: house.name.clone(), at, words: "no street is near its door", from_: at.add(high) }] }
+    let low = geo.vec2(std.f32.min(house.wide * -0.5, start.x) - 1.5, std.f32.min(house.deep * -0.5, start.z) - 1.0)
+    let top = geo.vec2(std.f32.max(house.wide * 0.5, start.x) + 1.5, std.f32.max(house.deep * 0.5, start.z) + 1.0)
+    let space = bump.Space {}
+    let ground = geo.vec3(top.x - low.x + 4.0, 1.0, top.y - low.y + 4.0)
+    let _ = space.add(.Box(ground), geo.vec3((low.x + top.x) * 0.5, -0.5, (low.y + top.y) * 0.5).place())
+    let solids = me.solids_near(number, top.sub(low).length())
+    for one in solids { if one.is_.size.y > 0.0 { let _ = space.add(.Box(one.is_.size), one.is_.at.place(), turn: geo.Quat.turned(geo.Vec3.UP, one.turn)) } }
+    let map = ways.Map.of(space, geo.Room { at: geo.vec3(low.x, -0.5, low.y).place(), size: geo.vec3(top.x - low.x, 2.6, top.y - low.y) }, PERSON)
+    let begin = map.near(start.place()) ?? start.place()
+    let flow = map.flow([begin])
+    let reached = [me.room_reached(map, flow, room) for room in house.rooms]
+    for door in house.doors {
+        let before = door.to == NONE || reached[door.from_.to_u64()] || reached[door.to.to_u64()]
+        let behind = reached[door.from_.to_u64()] && (door.to == NONE || reached[door.to.to_u64()])
+        if behind || !before { continue }
+        let at = house.place(geo.vec3(door.at.x, 0.0, door.at.y))
+        let names: Vec<str> = []
+        let gap = Plot { at: door.at, half: if door.along_x { geo.vec2(DOOR * 0.5 - 0.05, 0.6) } else { geo.vec2(0.6, DOOR * 0.5 - 0.05) }, front: geo.vec2(0.0, 1.0) }
+        for one in solids { if one.who != "" && one.is_.size.y > PERSON.step && one.is_.at.y - one.is_.size.y * 0.5 < PERSON.height && !names.contains(one.who) && gap.meets(Plot { at: geo.vec2(one.is_.at.x, one.is_.at.z), half: geo.vec2(one.is_.size.x * 0.5, one.is_.size.z * 0.5), front: geo.vec2(geo.sin(one.turn), geo.cos(one.turn)) }, 0.0) { names.push(one.who.clone()) } }
+        let what = if door.to == NONE { "nobody gets in: the front door" } else { "nobody gets to `${house.rooms[if reached[door.from_.to_u64()] { door.to.to_u64() } else { door.from_.to_u64() }].name}`: its door" }
+        found.push(Finding { house: house.name.clone(), at, words: "$what is ${if names.is_empty() { "not free" } else { "walled up by ${std.text.join(names, ", ")}" }}", from_: at.add(high) })
+    }
+    found
+}
+
+/// A place in the room to which somebody gets.
+fn Town.room_reached(me: Town, map: ways.Map, flow: ways.Flow, room: Room) -> bool {
+    let size = room.high.sub(room.low)
+    for i in 1..8u32 { for k in 1..8u32 { if gets_to(map, flow, room.low.add(geo.vec2(size.x * i.to_f32() / 8.0, size.y * k.to_f32() / 8.0))) { return true } } }
+    false
+}
+
+/// The walk through all houses.
+pub fn Town.survey(me: Town) -> Vec<Finding> {
+    let found: Vec<Finding> = []
+    for i in 0..me.houses.len() { for one in me.survey_house(i.to_u32()) { found.push(one.clone()) } }
+    found
+}
+
+/// The findings as lines, each with the step that shows it.
+pub fn told_findings(found: [Finding], houses: u64) -> str {
+    let lines = [("${one.house} at ${shown(one.at.x)} ${shown(one.at.z)}: ${one.words}\n    see it: ${one.look()}") for one in found]
+    lines.push("$houses houses walked through, ${found.len()} ${if found.len() == 1 { "fault" } else { "faults" }}")
+    std.text.join(lines, "\n")
+}

@@ -1,0 +1,144 @@
+/// The boxes of a house, for its picture and for the walls that stop somebody.
+namespace layout
+
+const SILL: f32 = 0.9
+const HEAD: f32 = 2.1
+const PANE: u32 = 0x9fc6d8
+const TRIM: u32 = 0x5b4434
+
+/// A hole in a wall: its middle along the wall, how wide, and from which height to which.
+@derive(Copy) struct Hole { along: f32, wide: f32, low: f32, high: f32 }
+
+fn block_at(along_x: bool, along: f32, across: f32, y: f32, long: f32, thick: f32, high: f32, colour: u32) -> Block {
+    if along_x { Block { at: geo.vec3(along, y, across), size: geo.vec3(long, high, thick), colour } } else { Block { at: geo.vec3(across, y, along), size: geo.vec3(thick, high, long), colour } }
+}
+
+/// A wall as boxes round its holes.
+fn wall(mut to: Vec<Block>, along_x: bool, low: f32, high: f32, across: f32, foot: f32, tall: f32, holes: [Hole], colour: u32) {
+    let at = low
+    for hole in holes {
+        let (from_, end) = (hole.along - hole.wide * 0.5, hole.along + hole.wide * 0.5)
+        if from_ > at { to.push(block_at(along_x, (at + from_) * 0.5, across, foot + tall * 0.5, from_ - at, THICK, tall, colour)) }
+        if hole.low > 0.0 { to.push(block_at(along_x, hole.along, across, foot + hole.low * 0.5, hole.wide, THICK, hole.low, colour)) }
+        if hole.high < tall { to.push(block_at(along_x, hole.along, across, foot + (hole.high + tall) * 0.5, hole.wide, THICK, tall - hole.high, colour)) }
+        at = end
+    }
+    if high > at { to.push(block_at(along_x, (at + high) * 0.5, across, foot + tall * 0.5, high - at, THICK, tall, colour)) }
+}
+
+fn House.outer(me: House, floor: u32, mut to: Vec<Block>) {
+    let (x, z, foot) = (me.wide * 0.5, me.deep * 0.5, floor.to_f32() * me.high)
+    for (along_x, across, end) in [(true, -z, x), (true, z, x), (false, -x, z), (false, x, z)] {
+        let holes: Vec<Hole> = []
+        for one in me.windows { if one.along_x == along_x && (if along_x { one.at.y } else { one.at.x }) == across { holes.push(Hole { along: if along_x { one.at.x } else { one.at.y }, wide: one.wide, low: SILL, high: HEAD }) } }
+        for one in me.doors { if one.to == NONE && along_x && across == z { holes.push(if floor == 0 { Hole { along: one.at.x, wide: DOOR, low: 0.0, high: DOOR_HIGH } } else { Hole { along: one.at.x, wide: 1.2, low: SILL, high: HEAD } }) } }
+        holes.sort_by({ (a: Hole, b: Hole) -> std.Ordering => if a.along < b.along { .Less } else { .Greater } })
+        let inset = if along_x { end } else { end - THICK }
+        wall(mut to, along_x, -inset, inset, if across < 0.0 { across + THICK * 0.5 } else { across - THICK * 0.5 }, foot, me.high, holes, me.walls)
+    }
+}
+
+/// The walls of the ground floor with their openings, those between the rooms too. Places count from the house.
+pub fn House.solids(me: House) -> Vec<Block> {
+    let all: Vec<Block> = []
+    me.outer(0, mut all)
+    for i in 0..me.rooms.len() { for k in 0..i {
+        let (low, high, along_x) = between(Part { low: me.rooms[k].low, high: me.rooms[k].high }, Part { low: me.rooms[i].low, high: me.rooms[i].high }) ?? continue
+        let holes: Vec<Hole> = []
+        for one in me.doors { if one.from_.to_u64() == k && one.to.to_u64() == i || one.from_.to_u64() == i && one.to.to_u64() == k { holes.push(Hole { along: if along_x { one.at.x } else { one.at.y }, wide: DOOR, low: 0.0, high: DOOR_HIGH }) } }
+        let (begin, end, half) = if along_x { (low.x, high.x, me.wide * 0.5 - THICK) } else { (low.y, high.y, me.deep * 0.5 - THICK) }
+        wall(mut all, along_x, std.f32.max(begin, -half), std.f32.min(end, half), if along_x { low.y } else { low.x }, 0.0, me.high, holes, mixed(me.walls))
+    } }
+    all
+}
+
+/// The walls inside are lighter.
+fn mixed(colour: u32) -> u32 { (((colour >> 16 & 255) + 255) / 2 << 16) + (((colour >> 8 & 255) + 250) / 2 << 8) + ((colour & 255) + 240) / 2 }
+
+/// The boxes of a thing, counted from its foot.
+pub fn Town.blocks(me: Town, thing: Thing) -> Vec<Block> {
+    let whole: Vec<Block> = [Block { at: geo.vec3(0.0, thing.size.y * 0.5, 0.0), size: thing.size }]
+    let law = me.rules.thing.get(thing.kind) ?? return whole
+    if law.blocks.is_empty() { whole[0].colour = law.colour; return whole }
+    let by = geo.vec3(thing.size.x / law.size.x, thing.size.y / law.size.y, thing.size.z / law.size.z)
+    [Block { at: one.at.mul(by), size: one.size.mul(by), colour: one.colour } for one in law.blocks]
+}
+
+fn push(mut mesh: stage.Mesh, one: Block, to: geo.Transform) {
+    let place = geo.Transform { basis: to.basis, origin: to.origin.add(to.basis.apply(one.at)) }
+    mesh.join(build.coloured(stage.box(one.size), geo.hex(one.colour)), place)
+}
+
+fn turned(turn: f32, at: geo.Vec3) -> geo.Transform { geo.placed(at, geo.Quat.turned(geo.Vec3.UP, turn), geo.Vec3.ONE) }
+
+/// The two parts of a house in the colours of its corners: the ground floor with its things, and what lies above it, so that a game can lift it.
+pub struct Shapes { pub ground: stage.Mesh, pub above: stage.Mesh }
+
+pub fn Town.shapes(me: Town, house: House) -> Shapes {
+    let (ground, above) = (stage.Mesh {}, stage.Mesh {})
+    let none = geo.Transform {}
+    for room in house.rooms {
+        let (size, law) = (room.high.sub(room.low), me.rules.room.get(room.kind) ?? RoomKind {})
+        push(mut ground, Block { at: geo.vec3((room.low.x + room.high.x) * 0.5, 0.03, (room.low.y + room.high.y) * 0.5), size: geo.vec3(size.x, 0.06, size.y), colour: law.floor }, none)
+    }
+    for one in house.solids() { push(mut ground, one, none) }
+    for one in house.things { let to = turned(one.turn, one.at); for block in me.blocks(one) { push(mut ground, block, to) } }
+    for floor in 0..house.floors {
+        let foot = floor.to_f32() * house.high
+        for one in house.windows { if floor == 0 { pane(mut ground, one.at, one.along_x, one.wide, foot) } else { pane(mut above, one.at, one.along_x, one.wide, foot) } }
+        push(mut above, Block { at: geo.vec3(0.0, foot + house.high - 0.06, 0.0), size: geo.vec3(house.wide - THICK * 2.0, 0.12, house.deep - THICK * 2.0), colour: 0xd8cdb8 }, none)
+        if floor == 0 { continue }
+        let walls: Vec<Block> = []
+        house.outer(floor, mut walls)
+        for one in walls { push(mut above, one, none) }
+        for one in house.doors { if one.to == NONE { pane(mut above, one.at, true, 1.2, foot) } }
+        push(mut above, Block { at: geo.vec3(0.0, foot, 0.0), size: geo.vec3(house.wide + 0.1, 0.14, house.deep + 0.1), colour: TRIM }, none)
+    }
+    for one in house.doors {
+        if one.to != NONE { continue }
+        for side in [-1.0f32, 1.0] { push(mut ground, Block { at: geo.vec3(one.at.x + side * (DOOR * 0.5 + 0.05), DOOR_HIGH * 0.5, one.at.y), size: geo.vec3(0.1, DOOR_HIGH, 0.26), colour: TRIM }, none) }
+        push(mut ground, Block { at: geo.vec3(one.at.x, DOOR_HIGH + 0.06, one.at.y + 0.2), size: geo.vec3(DOOR + 0.5, 0.12, 0.7), colour: TRIM }, none)
+        push(mut ground, Block { at: geo.vec3(one.at.x, 0.05, one.at.y + 0.5), size: geo.vec3(DOOR + 0.4, 0.1, 1.0), colour: 0xa09a90 }, none)
+    }
+    house.cover(mut above)
+    Shapes { ground: move ground, above: move above }
+}
+
+fn pane(mut mesh: stage.Mesh, at: geo.Vec2, along_x: bool, wide: f32, foot: f32) {
+    let (along, across) = if along_x { (at.x, at.y) } else { (at.y, at.x) }
+    let inner = if across < 0.0 { across + THICK * 0.5 } else { across - THICK * 0.5 }
+    push(mut mesh, block_at(along_x, along, inner, foot + (SILL + HEAD) * 0.5, wide, 0.05, HEAD - SILL, PANE), geo.Transform {})
+    push(mut mesh, block_at(along_x, along, across, foot + SILL, wide + 0.2, 0.3, 0.08, TRIM), geo.Transform {})
+}
+
+fn House.cover(me: House, mut mesh: stage.Mesh) {
+    let (top, colour) = (me.floors.to_f32() * me.high, geo.hex(me.roofs))
+    if me.roof == .Flat {
+        push(mut mesh, Block { at: geo.vec3(0.0, top + 0.1, 0.0), size: geo.vec3(me.wide + 0.3, 0.2, me.deep + 0.3), colour: me.roofs }, geo.Transform {})
+        for side in [-1.0f32, 1.0] {
+            push(mut mesh, Block { at: geo.vec3(side * me.wide * 0.5, top + 0.4, 0.0), size: geo.vec3(0.24, 0.5, me.deep + 0.24), colour: me.walls }, geo.Transform {})
+            push(mut mesh, Block { at: geo.vec3(0.0, top + 0.4, side * me.deep * 0.5), size: geo.vec3(me.wide - 0.24, 0.5, 0.24), colour: me.walls }, geo.Transform {})
+        }
+        return
+    }
+    let along = me.wide >= me.deep
+    let (long, half) = if along { (me.wide, me.deep * 0.5) } else { (me.deep, me.wide * 0.5) }
+    let round = turned(if along { 0.0 } else { geo.PI * 0.5 }, geo.vec3(0.0, top, 0.0))
+    let edge = half + EAVES
+    for side in [-1.0f32, 1.0] {
+        let slope = geo.placed(geo.vec3(0.0, (half - edge * 0.5) * PITCH + 0.12, side * edge * 0.5), geo.Quat.turned(geo.Vec3.RIGHT, side * PITCH_ANGLE), geo.Vec3.ONE)
+        mesh.join(build.coloured(stage.box(geo.vec3(long + EAVES * 2.0, 0.18, edge * 1.25)), colour), round.mul(slope))
+    }
+    let ends = stage.Mesh {}
+    let (x, high) = (long * 0.5, half * PITCH)
+    ends.facet(geo.vec3(x, 0.0, half), geo.vec3(x, high, 0.0), geo.vec3(x, 0.0, -half), geo.hex(me.walls))
+    ends.facet(geo.vec3(-x, 0.0, -half), geo.vec3(-x, high, 0.0), geo.vec3(-x, 0.0, half), geo.hex(me.walls))
+    mesh.join(ends, round)
+    let chimney = geo.vec3(long * 0.28, half * PITCH + 0.1, half * -0.35)
+    mesh.join(build.coloured(stage.box(geo.vec3(0.7, 1.7, 0.7)), geo.hex(0x8f7466)), round.mul(geo.placed(chimney, geo.Quat.IDENTITY, geo.Vec3.ONE)))
+}
+
+const EAVES: f32 = 0.5
+/// The roof goes up so much for each metre, and its angle.
+const PITCH: f32 = 0.75
+const PITCH_ANGLE: f32 = 0.6435011

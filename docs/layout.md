@@ -1,0 +1,118 @@
+# A world from rules
+
+The optional package `layout` makes streets, houses, rooms and furniture from a text file and a seed. What somebody changes by hand lies in files of its own, and stays when the rules run again.
+[`examples/borough`](../examples/borough/borough.blood) has twenty houses from one page of rules.
+
+![A district from above without roofs, with rooms and furniture](pictures/borough.png)
+
+```blood
+town: layout.Town
+sight: layout.Sight = layout.Sight {}
+space: bump.Space = bump.Space {}
+
+let town = layout.load(mut app, "assets/town.toml")                  // in `start`
+me.sight.show(mut app.scene, me.town)                                // the picture; only houses that changed are made again
+me.town.fill(mut me.space)                                           // the walls and the things, for a `bump.Walker`
+call.part(mut me.town, mut app)                                      // in `parts`: `tools/bit GAME "layout survey"`
+
+if me.town.renew(mut app, "assets/town.toml") { ... }                // in `turn`: somebody saved one of the files
+me.town.throw(8)                                                     // the same rules with another seed
+if me.sight.of("mill_7") is .Some(shown) { app.scene.show(shown.above, false) }   // lifts the roof
+```
+
+The same rules, seed and changes give the same world on each system: a test compares its number.
+
+## The rules
+
+```toml
+seed = 7
+hands = ["assets/hands/mill.toml", "assets/hands/elm.toml"]          # the changes by hand
+
+[way.street]                       # as the kinds of roads.md
+lanes = 2
+bend = 14.0
+
+[district.old]
+size = [124, 108]                  # metres; `at` is its middle
+across = 1                         # so many blocks to the right, `down` so many down
+down = 1
+rim = 27                           # from the border to the outer streets
+wander = 3                         # so far a crossing can lie beside its place
+way = "street"
+names = ["mill", "canal", "church", "elm"]
+row = { houses = ["cottage", "cottage", "inn"], gap = [2, 5], back = [3, 5] }
+must = { ways_out = 3, houses = 20, kinds = ["bakery", "inn"] }
+
+[street.quay]                      # a street whose places you choose, beside or without districts
+way = "street"
+points = [[80, 0], [120, 30]]
+row = { houses = ["cottage"] }
+
+[house.cottage]
+wide = [9, 11]                     # from, to
+deep = [8, 9.5]
+floors = [1, 2]
+rooms = ["hall", "kitchen", "bedroom", "bath"]       # the first one has the front door
+
+[room.kitchen]
+share = 1.2                        # how large it is beside the others
+narrow = 2.4                       # so wide at least
+things = ["stove", "sink", "table", "chair", "chair"]
+
+[thing.chair]
+size = [0.44, 0.9, 0.44]           # its front looks along z
+stands = "Wall"                    # with its back to a wall, or "Free"
+by = "table"                       # beside this one
+needed = false                     # true: a house without it has a fault
+blocks = [{ at = [0, 0.23, 0], size = [0.4, 0.46, 0.4], colour = 0x8a5c38 }]
+```
+
+- `must` is what the rules have to reach. They change kinds of houses and make gaps smaller for it. What is not possible stands in `town.faults`, and `tools/bit GAME check parts` says it.
+- Each house and each thing has dice of its own, from the seed and its name. So one more chair in the hall moves nothing in the kitchen, and another colour moves no wall.
+- Rooms lie on the ground floor. The floors above have windows, but no rooms and no stairs.
+- Each door is 1.2 m wide, and each thing leaves a way to all doors of its room.
+
+## Changes by hand
+
+A house has the name of its street and its number, odd ones at one side and even ones at the other: `mill_7`. A thing has the name of its house, its room and its kind: `mill_7_kitchen_chair_2`.
+
+```toml
+[house.mill_7]
+at = [9, -3]
+turn = 150                         # degrees; with 0 the door looks along z
+walls = 0xe8c15a                   # also kind, wide, deep, floors, roofs
+why = "from here one sees the whole green"
+
+[house.elm_3]
+gone = true
+
+[thing.mill_7_bedroom_bed]
+size = [1.8, 0.95, 2.1]
+
+[thing.well]                       # a new one. `house = "mill_7"` counts its place from the middle of that house
+at = [-6, 0, 2]
+kind = "well"
+```
+
+- A house with `at` stands there with each seed, also when the rules would not make it any more. It comes before all others, so they go round it and leave its way to the street free.
+- `tools/bit layout GAME house mill_7` writes this block for a house as it is now, with its rooms and things below it.
+- **Take one file for each street or place.** Then two people seldom change the same file, and Git puts their work together. What it cannot see, `town.faults` names with both lines: the same house changed twice, two houses in each other, a house on a street, a change of something that is not there.
+
+## The walk through all houses
+
+    tools/bit layout borough                     # streets and houses, and what is wrong with them
+    tools/bit layout borough survey              # walks from the street into each room of each house
+    tools/bit layout borough survey mill_7       # only this one
+    tools/bit layout borough seed 12 survey      # with another seed
+
+It needs no window, and it ends with 1 when something is wrong:
+
+    mill_7 at 8.1 -8.4: nobody gets in: the front door is walled up by `bricks` (examples/borough/hands/elm.toml:8)
+        see it: camera 8.1 9.0 -5.4 8.1 0 -8.4
+
+`tools/bit borough "layout survey"` asks the open game the same. The second line is a step for it: `tools/bit borough camera 8.1 9.0 -5.4 8.1 0 -8.4 look`.
+
+## Limits
+
+- The ground is flat. Streets of a district form a grid that `wander` bends.
+- Houses are rectangles with walls of boxes. For a look of your own read `town.houses`: `rooms`, `doors`, `windows` and `things` are plain data, and `house.place(at)` gives a place of it in the world.

@@ -1,0 +1,98 @@
+/// What must hold: names, the demands of the rules, and places where two things would be at once. After a merge of two changes this finds what does not go together.
+namespace layout
+
+fn tell_unknown(mut faults: Vec<str>, who: str, what: str, name: str, names: [str]) {
+    for one in names { if one == name { return } }
+    let best = papers.near_name(name, names)
+    faults.push("`$who`: there is no $what `$name`${if best == "" { "" } else { ": did you mean `$best`?" }}")
+}
+
+/// Names in the rules that no entry has.
+fn Town.check_names(mut me: Town) {
+    let faults: Vec<str> = []
+    let rules = me.rules
+    for i in 0..rules.house.names.len() { for room in rules.house.all[i].rooms { tell_unknown(mut faults, rules.house.names[i], "room", room, rules.room.names) } }
+    for i in 0..rules.room.names.len() { for thing in rules.room.all[i].things { tell_unknown(mut faults, rules.room.names[i], "thing", thing, rules.thing.names) } }
+    for i in 0..rules.thing.names.len() { if rules.thing.all[i].by != "" { tell_unknown(mut faults, rules.thing.names[i], "thing", rules.thing.all[i].by, rules.thing.names) } }
+    for i in 0..rules.street.names.len() {
+        tell_unknown(mut faults, rules.street.names[i], "way", rules.street.all[i].way, rules.way.names)
+        for house in rules.street.all[i].row.houses { tell_unknown(mut faults, rules.street.names[i], "house", house, rules.house.names) }
+    }
+    for i in 0..rules.district.names.len() {
+        let law = rules.district.all[i]
+        tell_unknown(mut faults, rules.district.names[i], "way", law.way, rules.way.names)
+        for house in law.row.houses { tell_unknown(mut faults, rules.district.names[i], "house", house, rules.house.names) }
+        for house in law.must.kinds { tell_unknown(mut faults, rules.district.names[i], "house", house, rules.house.names) }
+    }
+    for fault in faults { if !me.faults.contains(fault) { me.faults.push(fault.clone()) } }
+}
+
+/// Changes by hand that are there twice, and those that change nothing.
+fn Town.check_hands(mut me: Town, placed: std.Set<str>) {
+    let houses: std.Map<str, str> = std.Map.new()
+    let things: std.Map<str, str> = std.Map.new()
+    let faults: Vec<str> = []
+    for hand in me.hands {
+        for i in 0..hand.house.names.len() {
+            let (name, place) = (hand.house.names[i].clone(), hand.house.all[i].place())
+            if houses.lookup(name) is .Some(first) { faults.push("$place: `$name` is changed twice, the first time in $first") } else { houses.insert(name.clone(), place.clone()) }
+            if !placed.contains(name) { faults.push("$place: the rules make no house `$name`. With `at` and `kind` it stands there all the same") }
+        }
+        for i in 0..hand.thing.names.len() {
+            let (name, place) = (hand.thing.names[i].clone(), hand.thing.all[i].place())
+            if things.lookup(name) is .Some(first) { faults.push("$place: `$name` is changed twice, the first time in $first") } else { things.insert(move name, move place) }
+        }
+    }
+    for fault in faults { me.faults.push(fault.clone()) }
+}
+
+/// Whether a district has what it must have.
+fn Town.check_demands(mut me: Town) {
+    let faults: Vec<str> = []
+    for i in 0..me.rules.district.names.len() {
+        let (name, law) = (me.rules.district.names[i].clone(), me.rules.district.all[i].clone())
+        let houses = [house.kind.clone() for house in me.houses if house.lane != NONE && me.lanes[house.lane.to_u64()].district.to_u64() == i]
+        let out = me.ways_out(law)
+        if out < law.must.ways_out { faults.push("`$name` must have ${law.must.ways_out} ways out, but it has $out") }
+        if houses.len() < law.must.houses.to_u64() { faults.push("`$name` must have ${law.must.houses} houses, but there is room for ${houses.len()}") }
+        for kind in law.must.kinds { if !houses.contains(kind) { faults.push("`$name` must have a $kind, but it has none") } }
+    }
+    for fault in faults { me.faults.push(fault.clone()) }
+}
+
+/// The streets that reach the border of a district.
+fn Town.ways_out(me: Town, law: District) -> u32 {
+    let count: u32 = 0
+    for i in 0..me.net.nodes.len() {
+        if me.net.nodes[i].gone || me.net.joins[i].is_empty() { continue }
+        let off = geo.vec2(std.f32.abs(me.net.nodes[i].at.x - law.at.x), std.f32.abs(me.net.nodes[i].at.z - law.at.y)).sub(law.size.scale(0.5))
+        if std.f32.max(off.x, off.y) > -2.0 && std.f32.max(off.x, off.y) < 2.0 { count += 1 }
+    }
+    count
+}
+
+fn House.told(me: House) -> str { if me.hand == "" { "`${me.name}`" } else { "`${me.name}` (${me.hand})" } }
+
+/// How far a door may be from a street.
+const FAR_STREET: f32 = 40.0
+
+/// Houses that stand in each other or on a street, and doors that no street reaches. Those of the rules never do, so it asks only for houses by hand.
+fn Town.check_places(mut me: Town, plots: Plots) {
+    let faults: Vec<str> = []
+    for i in 0..me.houses.len() {
+        let house = me.houses[i]
+        if house.hand == "" { continue }
+        let place = "at ${shown(house.at.x)} ${shown(house.at.y)}"
+        for other in plots.near(house.plot(), 0.0) { if other.to_u64() < i || other.to_u64() > i && me.houses[other.to_u64()].hand == "" { faults.push("${house.told()} and ${me.houses[other.to_u64()].told()} stand in each other $place") } }
+        if !me.is_off_street(house.plot(), 0.0) { faults.push("${house.told()} stands on a street $place") }
+        let door = house.door()
+        let way = me.to_street(door)
+        let best = me.street_far(door)
+        if best > FAR_STREET { faults.push("the door of ${house.told()} is ${shown(best)} metres from the next street, at most $FAR_STREET"); continue }
+        let path = Plot { at: door.add(house.front.scale(0.8)).add(way.scale(best * 0.5)), half: geo.vec2(0.7, best * 0.5), front: way }
+        for other in plots.near(path, 0.0) { if other.to_u64() != i { faults.push("${me.houses[other.to_u64()].told()} stands between the door of ${house.told()} and the street") } }
+    }
+    for fault in faults { me.faults.push(fault.clone()) }
+}
+
+fn shown(value: f32) -> str { "${std.f32.round(value * 10.0) / 10.0}" }

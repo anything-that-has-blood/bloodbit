@@ -1,0 +1,157 @@
+/// Worlds from rules without a file and a window.
+namespace layout
+
+const LAW: str = """
+seed = 3
+[way.street]
+lanes = 2
+bend = 12.0
+[district.old]
+size = [120, 104]
+rim = 27
+way = "street"
+names = ["mill", "canal", "church", "elm"]
+row = { houses = ["cottage"], gap = [2, 5] }
+must = { ways_out = 3, houses = 18, kinds = ["bakery"] }
+[house.cottage]
+wide = [9, 11]
+deep = [8, 9.5]
+rooms = ["hall", "kitchen", "bedroom"]
+[house.bakery]
+wide = [12, 12]
+deep = [10, 10]
+rooms = ["hall", "kitchen", "kitchen"]
+[room.hall]
+things = ["bench"]
+[room.kitchen]
+share = 1.3
+things = ["stove", "table", "chair"]
+[room.bedroom]
+things = ["bed"]
+[thing.bench]
+size = [1.1, 0.45, 0.38]
+[thing.stove]
+size = [0.7, 0.9, 0.6]
+needed = true
+[thing.table]
+size = [1.2, 0.76, 0.8]
+stands = "Free"
+[thing.chair]
+size = [0.44, 0.9, 0.44]
+by = "table"
+[thing.bed]
+size = [1.5, 0.95, 2.1]
+[thing.wall]
+size = [1.3, 2.2, 0.25]
+"""
+
+fn town_of(law: str, hands: [(str, str)] = []) -> Town {
+    let faults: Vec<str> = []
+    let rules: Rules = read("law.toml", std.bytes.of_str(law), mut faults)
+    let read_hands: Vec<Hand> = []
+    for (file, text) in hands { read_hands.push(read(file, std.bytes.of_str(text), mut faults)) }
+    make(move rules, move read_hands, faults)
+}
+
+fn Town.named(me: Town, name: str) -> House { me.houses[(me.house(name) ?? 0).to_u64()].clone() }
+
+test "the same rules and seed give the same world, and another seed gives another one" {
+    let (one, two) = (town_of(LAW), town_of(LAW))
+    assert one.faults == [] && one.houses.len() >= 18
+    assert one.houses.len() == two.houses.len()
+    for i in 0..one.houses.len() { assert one.print(one.houses[i]) == two.print(two.houses[i]) && one.houses[i].at == two.houses[i].at && one.houses[i].name == two.houses[i].name }
+    let other = town_of(LAW.replace("seed = 3", "seed = 4"))
+    assert other.named("mill_1").at != one.named("mill_1").at
+}
+
+test "this world is the same on each system" {
+    let town = town_of(LAW)
+    let sum: u64 = 0
+    for house in town.houses { sum = sum ^ std.hash.xxh64(std.bytes.of_str("${house.name} ${house.at} ${town.print(house)}"), 1) }
+    assert sum == 10213018656354669596
+}
+
+test "a house by hand stays when the rules change, and the others go round it" {
+    let hand = ("mill.toml", "[house.mill_3]\nat = [2, 1]\nturn = 180\n")
+    let (before, after) = (town_of(LAW, [hand.clone()]), town_of(LAW.replace("seed = 3", "seed = 9").replace("gap = [2, 5]", "gap = [1, 8]").replace("wide = [9, 11]", "wide = [10, 12]"), [hand]))
+    assert before.faults == [] && after.faults == []
+    assert before.named("mill_3").at == geo.vec2(2.0, 1.0) && after.named("mill_3").at == geo.vec2(2.0, 1.0)
+    assert before.named("mill_3").hand == "mill.toml:1"
+    assert before.named("mill_1").at != after.named("mill_1").at
+}
+
+test "more things in one room change no other room" {
+    let (one, two) = (town_of(LAW), town_of(LAW.replace("things = [\"bench\"]", "things = [\"bench\", \"chair\", \"bench\"]")))
+    for name in ["mill_1", "elm_1"] {
+        let (a, b) = (one.named(name), two.named(name))
+        assert a.at == b.at && a.rooms.len() == b.rooms.len()
+        for thing in a.things { assert b.things.any({ (other: Thing) -> bool => other.name == thing.name && other.at == thing.at }) }
+    }
+}
+
+test "nobody stands before a closed door, in no house of ten seeds" {
+    for seed in 1..=10u32 {
+        let town = town_of(LAW.replace("seed = 3", "seed = $seed"))
+        assert town.faults == []
+        assert [one.words.clone() for one in town.survey()] == []
+    }
+}
+
+test "the survey finds a door that somebody walled up, and the line that did it" {
+    let door = town_of(LAW).named("mill_1").doors[0]
+    let town = town_of(LAW, [("green.toml", "[thing.bricks]\nhouse = \"mill_1\"\nkind = \"wall\"\nat = [${door.at.x}, 0, ${door.at.y}]\n")])
+    assert town.faults == []
+    let found = town.survey()
+    assert found.len() == 1
+    assert found[0].house == "mill_1" && found[0].words == "nobody gets in: the front door is walled up by `bricks` (green.toml:1)"
+    assert geo.vec2(found[0].at.x, found[0].at.z).distance_to(town.named("mill_1").door()) < 0.01
+}
+
+test "the survey finds a walled door between two rooms" {
+    let plain = town_of(LAW).named("mill_1")
+    let door = plain.doors[1]
+    let town = town_of(LAW, [("green.toml", "[thing.bricks]\nhouse = \"mill_1\"\nkind = \"wall\"\nat = [${door.at.x}, 0, ${door.at.y}]\nturn = ${if door.along_x { "0" } else { "90" }}\n")])
+    let found = town.survey()
+    assert found.len() >= 1 && found[0].words.ends_with("its door is walled up by `bricks` (green.toml:1)")
+}
+
+test "two changes that do not go together are named with their lines" {
+    let twice = town_of(LAW, [("a.toml", "[house.mill_3]\nat = [2, 1]\n"), ("b.toml", "[house.mill_3]\nat = [4, 1]\n")])
+    assert twice.faults == ["b.toml:1: `mill_3` is changed twice, the first time in a.toml:1"]
+    let together = town_of(LAW, [("a.toml", "[house.mill_3]\nat = [2, 1]\n"), ("b.toml", "[house.elm_1]\nat = [6, 3]\n")])
+    assert together.faults[0] == "`elm_1` (b.toml:1) and `mill_3` (a.toml:1) stand in each other at 6.0 3.0"
+    let street = town_of(LAW, [("a.toml", "[house.mill_3]\nat = [0, 25]\n")])
+    assert street.faults.any({ (one: str) -> bool => one.contains("stands on a street") })
+    let lost = town_of(LAW, [("a.toml", "[house.mill_99]\nwalls = 0xff0000\n[thing.mill_1_hall_piano]\ngone = true\n")])
+    assert lost.faults.len() == 2
+}
+
+test "a mistake in the rules is told with a name that is near" {
+    let town = town_of(LAW.replace("things = [\"bed\"]", "things = [\"bedd\"]"))
+    assert town.faults.any({ (one: str) -> bool => one == "`bedroom`: there is no thing `bedd`: did you mean `bed`?" })
+}
+
+test "a district too small for its demands says so" {
+    let town = town_of(LAW.replace("houses = 18", "houses = 90"))
+    assert town.faults.len() == 1 && town.faults[0].starts_with("`old` must have 90 houses, but there is room for ")
+}
+
+test "all things lie in their room, and no two of them in each other" {
+    let town = town_of(LAW)
+    for house in town.houses {
+        for i in 0..house.things.len() {
+            let one = house.things[i]
+            let (part, room) = (part_of(geo.vec2(one.at.x, one.at.z), std.f32.round(one.turn / (geo.PI * 0.5)).to_u32(), one.size), house.rooms[one.room.to_u64()].clone())
+            assert part.low.x >= room.low.x && part.high.x <= room.high.x && part.low.y >= room.low.y && part.high.y <= room.high.y
+            for k in 0..i { let other = house.things[k]; assert !overlap(part, part_of(geo.vec2(other.at.x, other.at.z), std.f32.round(other.turn / (geo.PI * 0.5)).to_u32(), other.size)) }
+        }
+    }
+}
+
+test "a house tells itself as a block for a file by hand" {
+    let town = town_of(LAW)
+    let told = town.tell("mill_1")
+    let again = town_of(LAW, [("mill.toml", told)])
+    assert again.faults == [] && again.named("mill_1").at.distance_to(town.named("mill_1").at) < 0.1
+    assert town.tell("mil_1") == "there is no house `mil_1`: did you mean `mill_1`?"
+}

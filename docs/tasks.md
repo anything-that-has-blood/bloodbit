@@ -101,6 +101,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **The player builds** (city builder, disaster, placement, blueprint, snap, undo, heat map): the packages `plans` and `spread`, see [plans.md](plans.md), [knoll](../examples/knoll/knoll.blood), a whole city with zones, money, growth and disasters in [mayor](../examples/mayor/mayor.blood)
 - **Houses fall down and burn** (destroy a building, collapse, demolish, destruction, rubble, ruin, fire that spreads, burn, flames, soot, firefighter, dust): the package `wreck`, see [wreck.md](wreck.md), [ember](../examples/ember/ember.blood)
 - **Roads and rails** (traffic, cars, trains, junction, bridge, pipe): the package `roads`, see [roads.md](roads.md), [flyover](../examples/flyover/flyover.blood)
+- **A town from rules** (procedural generation, procgen, generate a city, village, district, buildings with interiors, rooms, furniture, floor plan, seed, houses that somebody can enter, change by hand and keep it): the package `layout`, see [layout.md](layout.md), [borough](../examples/borough/borough.blood)
+- **Find rooms that nobody can enter** (blocked door, walled up, unreachable, level check, test a level): `tools/bit layout GAME survey`, see [layout.md](layout.md#the-walk-through-all-houses), [borough](../examples/borough/borough.blood)
 - **Goods and factories** (economy, production, storage, delivery, resource, factory, money): the package `goods`, see [goods.md](goods.md), [loaf](../examples/loaf/loaf.blood)
 - **Orders with a price and undo** (command, strategy, simulation, fast forward, replay): the package `orders`, see [orders.md](orders.md), [hamlet](../examples/hamlet/hamlet.blood)
 

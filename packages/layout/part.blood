@@ -1,0 +1,92 @@
+/// The world in a game: reads its files, answers an agent, and gives walls to a space.
+namespace layout
+
+/// Reads a file of rules and the files with the changes by hand that it names, in `start`: `layout.load(mut app, "assets/world.toml")`.
+pub fn load(mut app: bloodbit.App, file: str) -> Town {
+    let rules: Rules = app.content(file)
+    let hands: Vec<Hand> = []
+    for one in rules.hands { hands.push(app.content(one)) }
+    make(move rules, move hands)
+}
+
+/// True in the turn after somebody saved one of the files, with the new world in `me`.
+pub fn Town.renew(mut me: Town, mut app: bloodbit.App, file: str) -> bool {
+    let fresh = app.renew(file, mut me.rules)
+    for i in 0..me.rules.hands.len() { if i < me.hands.len() && app.renew(me.rules.hands[i], mut me.hands[i]) { fresh = true } }
+    if !fresh { return false }
+    if me.hands.len() != me.rules.hands.len() { app.faults.push("$file: the list `hands` changed, so start the game again"); return false }
+    me = make(me.rules.clone(), me.hands.clone())
+    true
+}
+
+/// Puts the walls and the things of all houses into a space, and what stands outside.
+pub fn Town.fill(me: Town, mut space: bump.Space) {
+    for house in me.houses {
+        let round = geo.Quat.turned(geo.Vec3.UP, house.turn)
+        for one in house.solids() { let _ = space.add(.Box(one.size), house.place(one.at).place(), turn: round) }
+        for one in house.things { let _ = space.add(.Box(one.size), house.place(one.at.add(geo.vec3(0.0, one.size.y * 0.5, 0.0))).place(), turn: geo.Quat.turned(geo.Vec3.UP, house.turn + one.turn)) }
+    }
+    for one in me.things { let _ = space.add(.Box(one.size), one.at.add(geo.vec3(0.0, one.size.y * 0.5, 0.0)).place(), turn: geo.Quat.turned(geo.Vec3.UP, one.turn)) }
+}
+
+fn degrees(turn: f32) -> str { shown(turn * 180.0 / geo.PI) }
+
+/// All of one house. Its first lines can go into a file with changes by hand.
+pub fn Town.tell(me: Town, name: str) -> str {
+    let number = me.house(name) ?? return "there is no house `$name`${if papers.near_name(name, [one.name.clone() for one in me.houses]) == "" { "" } else { ": did you mean `${papers.near_name(name, [one.name.clone() for one in me.houses])}`?" }}"
+    let house = me.houses[number.to_u64()]
+    let lines: Vec<str> = ["[house.$name]", "kind = \"${house.kind}\"", "at = [${shown(house.at.x)}, ${shown(house.at.y)}]", "turn = ${degrees(house.turn)}", "# ${shown(house.wide)} x ${shown(house.deep)} metres, ${house.floors} floors${if house.hand == "" { "" } else { ", changed in ${house.hand}" }}"]
+    for i in 0..house.rooms.len() {
+        let room = house.rooms[i]
+        lines.push("# ${room.name} ${shown(room.high.x - room.low.x)} x ${shown(room.high.y - room.low.y)}: ${std.text.join([("${one.name} [${shown(one.at.x)}, ${shown(one.at.y)}, ${shown(one.at.z)}]${if one.hand == "" { "" } else { " (${one.hand})" }}") for one in house.things if one.room.to_u64() == i], ", ")}")
+    }
+    for door in house.doors { lines.push("# door at [${shown(door.at.x)}, ${shown(door.at.y)}] from ${house.rooms[door.from_.to_u64()].name} to ${if door.to == NONE { "the street" } else { house.rooms[door.to.to_u64()].name.clone() }}") }
+    std.text.join(lines, "\n")
+}
+
+/// The world in a few lines.
+pub fn Town.summary(me: Town) -> str {
+    let rooms: u64 = 0
+    let things = me.things.len()
+    for house in me.houses { rooms += house.rooms.len(); things += house.things.len() }
+    let lines: Vec<str> = ["${me.lanes.len()} streets, ${me.houses.len()} houses, $rooms rooms, $things things, ${me.houses.count({ (one: House) -> bool => one.hand != "" })} houses changed by hand"]
+    for i in 0..me.lanes.len() { lines.push("  ${me.lanes[i].name}: ${std.text.join([one.name.clone() for one in me.houses if one.lane.to_u64() == i], " ")}") }
+    std.text.join(lines, "\n")
+}
+
+const ASKS: str = "world, house NAME, faults, survey [NAME]"
+
+/// The answer to words of an agent.
+pub fn Town.answer(me: Town, words: [str]) -> Option<str> {
+    if words.is_empty() || words.len() > 2 { return .None }
+    match words[0] {
+        "world" => .Some(me.summary())
+        "house" => if words.len() == 2 { .Some(me.tell(words[1])) } else { .None }
+        "faults" => .Some(if me.faults.is_empty() { "nothing is wrong" } else { std.text.join(me.faults, "\n") })
+        "survey" => if words.len() == 1 { .Some(told_findings(me.survey(), me.houses.len())) } else if me.house(words[1]) is .Some(number) { .Some(told_findings(me.survey_house(number), 1)) } else { .Some(me.tell(words[1])) }
+        _ => .None
+    }
+}
+
+impl papers.Kept for Town {
+    fn write(me: Town, mut on: papers.Paper) -> u32 { papers.begin(mut on) }
+    fn read(mut on: papers.Paper, at: u32) -> Town { Town { rules: Rules {}, hands: [] } }
+}
+
+impl bloodbit.Part for Town {
+    fn about() -> bloodbit.About { bloodbit.About { name: "layout", fits: "0.1", asks: ASKS } }
+    fn faults(me: Town, app: bloodbit.App) -> Vec<str> { me.faults.clone() }
+    fn answer(mut me: Town, mut app: bloodbit.App, words: [str]) -> Option<str> { Town.answer(me, words) }
+}
+
+pub fn Town.seed(me: Town) -> u32 { me.rules.seed }
+
+/// Makes the world again with another seed. The changes by hand stay.
+pub fn Town.throw(mut me: Town, seed: u32) {
+    let rules = me.rules.clone()
+    rules.seed = seed
+    me = make(move rules, me.hands.clone())
+}
+
+impl std.Show for Town { fn show(me: Town, mut out: str) { out.push("a world with ${me.houses.len()} houses, seed ${me.rules.seed}: ask `layout world`") } }
+impl std.Show for Sight { fn show(me: Sight, mut out: str) { out.push("the picture of ${me.houses.len()} houses") } }
