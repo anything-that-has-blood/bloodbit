@@ -49,7 +49,13 @@ must = { ways_out = 3, houses = 20, kinds = ["bakery", "inn"] }
 [street.quay]                      # a street whose places you choose, beside or without districts
 way = "street"
 points = [[80, 0], [120, 30]]
-row = { houses = ["cottage"] }
+row = { houses = ["cottage"], side = "Left", line = ["lamp", "tree", "tree"], every = 14, off = 1.2 }
+
+[green.common]                     # a park: things by chance on free ground, without streets
+at = [40, -90]
+size = [80, 60]
+things = ["oak", "oak", "seat"]
+count = 40
 
 [house.cottage]
 wide = [9, 11]                     # from, to
@@ -81,6 +87,7 @@ hard = [0.4, 5.2, 0.4]             # what somebody runs into
 - `must` is what the rules have to reach. They change kinds of houses and make gaps smaller for it. What is not possible stands in `town.faults`, and `tools/bit GAME check parts` says it.
 - Each house and each thing has dice of its own, from the seed and its name. So one more chair in the hall moves nothing in the kitchen, and another colour moves no wall.
 - Plants and things outside come last, so they move no house. They leave free the way to each door, the streets, and what stands there by hand.
+- `line` in a `row` puts lamps, trees and benches on both pavements, `every` so many metres from middle to middle and `off` metres from the street, with their front to it. Before a door and at a crossing one is left out. `town.things` has them with their `kind`, for a game that gives light to its lamps. `side` is where the houses are, `"Left"`, `"Right"` or `"Both"`, for who goes from the first point to the last one: a quay has them at one side.
 - With `upstairs` each floor above has these rooms, and stairs lead there from the first room of the ground floor. Without it the floors above have only windows. See [Floors and stairs](#floors-and-stairs).
 - Each door is 1.2 m wide, and each thing leaves a way to all doors of its room.
 
