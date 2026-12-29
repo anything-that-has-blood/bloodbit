@@ -35,12 +35,14 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 - **steel is easy to steer and looks the same each time.** Each strike has times that a player can learn. All that physics adds, the stop, the push, the fall, is short.
 - **sinew is never the same twice.** A good swing needs a way back first, as with a true sword. It looks rougher: the feet search for the balance, and the arms are strong only as far as the numbers allow.
 - **The hidden hand carries the fighter of sinew.** A body that nobody sees pulls the hips along, with at most 450 N, which is 60 % of the weight of the fighter (77 kg), and turns them with at most 260 Nm. A fighter who stands still uses 127 N and 82 Nm of it. In a fight of two bots it is 375 N and 225 Nm on average: more than 80 % of what it has, so it works at its limit nearly all the time. It is as strong as the square of `steady`, which a hard hit takes away and which comes back in 1.4 s. Who gets up from the ground gets 675 N, still less than the weight. Without the hand a fighter falls after some steps.
-- **Who loses the balance falls**: 45 times in 20 fights of two bots. The fighter then turns to its front, pushes with its arms, comes up over one knee and stands after 1.5 to 5.5 s. Who has lost a leg fights on from the other knee.
+- **Who loses the balance falls**: 45 times in 20 fights of two bots. The hidden hand then lifts the hips, the legs come under them, and the fighter stands on one knee and after 1.5 to 5.5 s on both feet. The arms push hardly at all. Who has lost a leg fights on from the other knee, and who has lost a foot walks at half the pace.
 
 ## How it is built
 
 - **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.soften`.
 - **A body on muscles** gets an aim for each joint 240 times in a second. The arm: `fray.bent` gives the ways of upper and lower arm to the hand, `fray.hung` the turns, `space.hold` the muscle. The aim of the mouse is spread over the four steps of a turn; else the arm gets one jerk and three steps of nothing. A muscle comes to its aim late: at 22 radians a second the blade was 1.7 radians behind the hand. So the arm plans its way: `led` goes to the aim no faster than an arm can, and the muscles get the place where it will be a moment later. Then the blade is 0.4 to 0.9 radians behind.
+- **The camera** looks for the angle that is best for both: near to the one that it wants, inside the yard, not at a wall, one fighter beside the other. `Show.clear` in `fray` gives 25 angles a price and takes the cheapest. When all are bad, as in a corner, it looks from higher up. Before that a player who ran round the opponent at a wall hid him in up to 36 % of the turns, for 5 s in a row. Now it is under 2 %, and never a second in a row.
+- **Two fighters of steel come no nearer than 1.25 m.** At 0.95 m an arm went through a shield, because a clip knows nothing of the other one. Now no limb stands in the other fighter in 14,000 turns, and a shield in one of them.
 - **No single trick may win.** The first version lost against a player who pressed only one button, and nobody saw it before a test played that way. Now a test in both games does it: only light strikes win 6 of 40 fights in steel, only hard ones 1 of 40, and a shield alone never wins. In sinew a sword that only waves to and fro wins 8 of 24 at the height of the chest and 1 of 24 higher up, and thrusts or a shield alone win none.
 - **Tests**: a fast blade never goes through a raised shield (27 strikes in steel, 15 swings in sinew at 19 to 32 m/s), the same input gives the same fight, no joint opens by more than 8 cm, a player wins and loses with a mouse and with a gamepad (`fray.Hands` presses what a player presses), and the opponent beats a player who stands still.
 
@@ -50,7 +52,7 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 - The arms of sinew are slower than the hand of a player. The blade is 0.4 to 0.9 radians behind the aim, so a new player will feel a heavy sword and may think that the game is late.
 - The opponent of both is simple. It does not feint. In sinew it does not aim at a limb, so a cut that takes one off is luck: 21 in 20 fights.
 - In steel the hips stay stiff while a fighter walks in guard: it is one clip of legs for all ways.
-- In steel two blades meet only while both strike. A blade that hangs in guard lets another one through.
+- In steel two blades meet only while both strike. A blade that hangs in guard lets another one through, and after a strike it touches the other fighter in 1 of 140 turns, up to 15 cm deep.
 - A death in steel begins with a clip. A strong blow and a weak one start the same fall.
 - On a phone a finger drags the sword of sinew. The page plays, but no person tried how that feels.
 
@@ -60,7 +62,7 @@ The most valuable first. "Built" names the commit, "open" the issue.
 
 | | The gap, with the smallest case | Expected | Happened | Now |
 | --- | --- | --- | --- | --- |
-| 1 | A person whose muscles do the walking: steps, turns and gets up under a load, while a player steers it | a call, as `scene.plant` for clips | 200 lines in the game, and a hidden hand at 80 % of its limit. [`scene.act`](balance.md) catches a push for a figure that plays clips; nothing walks by muscles | open, [#82](https://github.com/anything-that-has-blood/bloodbit/issues/82) |
+| 1 | A person whose muscles do the walking: steps, turns and gets up under a load, while a player steers it | a call, as `scene.plant` for clips | 200 lines in the game, and a hidden hand at 80 % of its limit. [`scene.act`](balance.md) catches a push for a figure that plays clips; nothing walks by muscles | open, [#181](https://github.com/anything-that-has-blood/bloodbit/issues/181) |
 | 2 | A ball joint with a motor to a pose: one arm of two capsules holds a sword up | stays at its aim | there was no call for it | Built: `space.hold(joint, haste, force, aim)` C_MUSCLE |
 | 3 | A row of joints under load: a person of 77 kg on two legs, 60 steps a second | stands | NaN after some steps, or parts at 1e33 m | Built: firm at 240 steps, soft at 60 C_MUSCLE |
 | 4 | A thin blade against a shield with weight, 4 to 43 rad/s | 0 of 40 swings go through | more than 5 of 40 went through | Built: `quick: true` C_MUSCLE |
@@ -88,6 +90,7 @@ Small faults of the engine on the way, all repaired:
 - `scene.plant` on a figure whose pose stands still lifted a foot up to the hip, because it took its own result as the clip. The game asks for no `plant` while a blow holds the figure.
 - `scene.soften` and `scene.plant` in one turn counted the same bend twice, so a foot stepped a second time where it already stood. C_FEET
 - A thing on bones was hidden when the box of its rest pose left the picture, so a cut arm close to the camera was gone. It is drawn now when its box, larger by the reach of the scene, is in sight. C_PLANE
+- A game that loads files as it starts forgot that the player holds a gamepad, so after "Fight again" the hints named keys. Repaired.
 - `tools/bit feel` measures no answer for a sword that the mouse steers: it presses buttons only. A test measures it in place of that: the point of the sword moves one turn after the mouse or the stick, and after five turns it is 10 cm away.
 - A limb that came off needed a new shader in the middle of the fight. `scene.severable` names it at the start. C_SEVER
 - The shield that a player sees stood up to 11 cm before the shield of the physics, and no picture of `tools/bit` showed that. The shape of the physics now follows the look.
@@ -96,7 +99,7 @@ Small faults of the engine on the way, all repaired:
 - A head that came off rolled through the yard for seven seconds, as a ball does. It is a box now.
 - `tools/bit feel` does not see what lies in a fixed array such as `[Fighter; 2]`; a `Vec<Fighter>` it sees.
 - `tools/bit feel hit` called a blow still when the camera already shook from the one before, and it hid the bad hits behind "and 1 more". Repaired. C_FEEL
-- `Follow.frame` with `avoid` brings the camera near when a wall is behind it, but it does not look for another side. `Show.inside` in the package `fray` does that for a yard with four walls.
+- `Follow.frame` with `avoid` brings the camera near when a wall is behind it, but it does not look for another side, and it does not see that one figure hides the other. `Show.clear` in the package `fray` does both for a yard with four walls.
 - One process that the graphics driver cannot end stopped each game on the computer, and `tools/bit` said only "No answer in 120 s". It says why now. [#173](https://github.com/anything-that-has-blood/bloodbit/issues/173)
 
 **How well does `tools/bit` show a fault in motion?** A sheet of pictures every 0.05 to 0.1 s of a sandbox case showed most faults: a shield that points to the side, a plank that stands up, a leg in the air. It did not show three kinds. A shield that the physics had 11 cm away from the picture looked right. A single jump between two pictures needed `check jumps`. And whether the fight is fair needed a test that plays badly on purpose.

@@ -70,19 +70,23 @@ test "the same input gives the same fight, to the last bit" {
     }
 }
 
-/// Where points along the blade of one are, seen from the shield of the other: its front looks to -x.
+/// Where points along the sword and the lower arm of one are, seen from the shield of the other: its front looks to -x.
 fn along(trial: bloodbit.Trial<Steel>) -> Vec<geo.Vec3> {
     let (sword, shield) = (trial.game.show.suits[0].sword, trial.game.show.suits[1].shield)
     let (at, turn) = (trial.app.scene.world_position(sword), trial.app.scene.world_turn(sword))
     let (middle, back) = (trial.app.scene.world_position(shield), trial.app.scene.world_turn(shield).inverse())
-    [back.apply(at.add(turn.apply(geo.vec3(0.0, 0.0, -fray.HILT * 0.5 - fray.BLADE * k.to_f32() / 12.0))).sub(middle)) for k in 1..13u32]
+    let points = [at.add(turn.apply(geo.vec3(0.0, 0.0, -fray.HILT * 0.5 - fray.BLADE * k.to_f32() / 12.0))) for k in 0..13u32]
+    let (arm, bone) = trial.game.show.suits[0].body(trial.app.scene, fray.FORE_R)
+    let half = fray.limbs()[fray.FORE_R].size.y * 0.5
+    for k in [-1.0f32, 0.0, 1.0] { points.push(arm.add(bone.apply(geo.vec3(0.0, half * k, 0.0)))) }
+    [back.apply(one.sub(middle)) for one in points]
 }
 
 test "a fast strike never passes through a raised shield, from many sides" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let blocks: u32 = 0
         let fastest: f32 = 0.0
-        for gap in [1.0f32, 1.25, 1.5] { for aside in [-0.45f32, 0.0, 0.45] { for strike in [Deal.Light, .Second, .Heavy] {
+        for gap in [1.25f32, 1.4, 1.6] { for aside in [-0.45f32, 0.0, 0.45] { for strike in [Deal.Light, .Second, .Heavy] {
             let trial = bloodbit.trial<Steel>()
             trial.game.told[1] = .Some(Wish { block: true })
             trial.game.duel.knights[0].at = geo.vec3(aside, 0.0, gap).place()
@@ -98,7 +102,7 @@ test "a fast strike never passes through a raised shield, from many sides" {
                 trial.turn([])
             }
             trial.game.duel.knights[0].begin(strike)
-            let before = along(trial)
+            let before = [one.x < 0.0 for one in along(trial)]
             let deal = strike
             for _ in 0..50 {
                 trial.turn([])
@@ -106,9 +110,9 @@ test "a fast strike never passes through a raised shield, from many sides" {
                 let now = along(trial)
                 for k in 0..now.len() {
                     let inside = geo.vec2(now[k].y, now[k].z).length() < fray.SHIELD.y * 0.5 - 0.05
-                    assert !(inside && before[k].x < -0.02 && now[k].x > 0.02)
+                    assert !(inside && before[k] && now[k].x > 0.02)
+                    if !inside || std.f32.abs(now[k].x) > 0.02 { before[k] = now[k].x < 0.0 }
                 }
-                before = now
                 if trial.game.duel.knights[0].deal == .Recoil && deal != .Recoil { blocks += 1 }
                 deal = trial.game.duel.knights[0].deal
             }
@@ -148,4 +152,60 @@ test "a button pressed while the blade stands at the shield counts" {
     assert me.stop > 0.0
     for _ in 0..12 { me.decide(none, foe, 1.0 / 60.0) }
     assert me.deal == .Second
+}
+
+test "the camera shows both fighters, also at a wall and in a corner" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for seed in 1i32..7 {
+            let trial = bloodbit.trial<Steel>(seed)
+            let mind = Bot { mind: fray.Mind.new(seed + 70, 0.9) }
+            let watched = fray.Watched {}
+            while !trial.game.show.over && trial.turns < 60 * 50 {
+                let wish = mind.wish(trial.game.duel, 0, 1.0 / 60.0)
+                trial.game.told[0] = .Some(Wish { walk: fray.round_and_round(wish.walk, trial.turns), ..wish })
+                trial.turn([])
+                watched.see(trial.app.scene.world_position(trial.app.scene.eye), trial.game.duel.knights[0].at.with_y(1.1), trial.game.duel.knights[1].at.with_y(1.1))
+            }
+            assert watched.good()
+        }
+    }
+}
+
+/// How deep the body and the shield of one stand in the limbs, the shield and the blade of the other, in metres: limbs, shields, and a blade that does not strike.
+fn crossing(duel: Duel) -> (f32, f32, f32) {
+    let all = fray.limbs()
+    let (limbs, boards, blades): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for side in 0..2u64 {
+        let (own, foe) = (own_layer(1 - side), arms_layer(1 - side))
+        for i in 0..fray.LIMBS {
+            let shape = if all[i].round { bump.Shape.Capsule { radius: all[i].size.x * 0.5, height: all[i].size.y } } else { bump.Shape.Box { size: all[i].size } }
+            let body = duel.limbs[side][i]
+            duel.space.touches(shape, duel.space.at(body), { one => limbs = std.f32.max(limbs, one.deep) }, bump.Asked { layers: own, turn: duel.space.turn(body) })
+            duel.space.touches(shape, duel.space.at(body), { one => boards = std.f32.max(boards, one.deep) }, bump.Asked { layers: foe, turn: duel.space.turn(body) })
+        }
+        let board = bump.Shape.Box { size: geo.vec3(fray.SHIELD.x, fray.SHIELD.y * 0.74, fray.SHIELD.z * 0.74) }
+        duel.space.touches(board, duel.space.at(duel.boards[side]), { one => boards = std.f32.max(boards, one.deep) }, bump.Asked { layers: foe, turn: duel.space.turn(duel.boards[side]) })
+        if !duel.knights[side].strikes() { duel.space.touches(duel.blade, duel.space.at(duel.blades[side]), { one => blades = std.f32.max(blades, one.deep) }, bump.Asked { layers: own | foe, turn: duel.space.turn(duel.blades[side]) }) }
+    }
+    (limbs, boards, blades)
+}
+
+test "two fighters do not stand in each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for seed in 1i32..7 {
+            let trial = bloodbit.trial<Steel>(seed)
+            let mind = Bot { mind: fray.Mind.new(seed + 70, 0.9) }
+            let counts = [0u32; 3]
+            let deepest = [0.0f32; 3]
+            while !trial.game.show.over && trial.turns < 60 * 50 {
+                let wish = mind.wish(trial.game.duel, 0, 1.0 / 60.0)
+                trial.game.told[0] = .Some(if seed % 2 == 0 { Wish { walk: geo.vec2(0.0, 1.0), ..wish } } else { wish })
+                trial.turn([])
+                let (limbs, boards, blades) = crossing(trial.game.duel)
+                for (i, deep) in [(0u64, limbs), (1, boards), (2, blades)] { deepest[i] = std.f32.max(deepest[i], deep); if deep > 0.02 { counts[i] += 1 } }
+            }
+            assert counts[0] == 0 && deepest[1] < 0.06 && deepest[2] < 0.2
+            assert counts[1].to_u64() * 200 <= trial.turns && counts[2].to_u64() * 60 <= trial.turns
+        }
+    }
 }
