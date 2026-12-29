@@ -1,6 +1,6 @@
 # The commands of bloodbit on Windows, in PowerShell:
-#   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and the ready C libraries NRI (graphics) and SDL (window, input, loudspeaker)
-#   tools\bloodbit.ps1 setup blood      gets only Blood and glslang, which is enough for `bit add` and the like: no C++ compiler
+#   tools\bloodbit.ps1 setup            once: gets Blood when it is missing, and the ready C libraries NRI (graphics) and SDL (window, input, loudspeaker)
+#   tools\bloodbit.ps1 setup blood      gets only Blood, which is enough for `bit add` and the like: no C++ compiler
 #   tools\bloodbit.ps1 dlss             shows how to opt into the NVIDIA library
 #   tools\bloodbit.ps1 new ..\my-game  makes a new game; a word behind it such as shooter begins with a recipe
 #   tools\bloodbit.ps1 build cube       builds an example to dist
@@ -27,7 +27,6 @@ $root = Split-Path -Parent $PSScriptRoot
 $from = $PWD
 $tools = Join-Path $root ".tools"
 $bloodVersion = "0.0.25"
-$glslangVersion = "16.7.0"
 
 function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 
@@ -43,7 +42,7 @@ function Get-Checked([string]$url, [string]$sha256, [string]$file) {
 }
 
 function Set-Tools {
-    $places = @("$tools\glslang\bin", "$env:LOCALAPPDATA\Programs\Blood\bin", "$env:ProgramFiles\LLVM\bin", "$env:ProgramFiles\CMake\bin")
+    $places = @("$env:LOCALAPPDATA\Programs\Blood\bin", "$env:ProgramFiles\LLVM\bin", "$env:ProgramFiles\CMake\bin")
     $env:PATH = (($places | Where-Object { Test-Path -LiteralPath $_ }) + $env:PATH) -join ";"
 }
 
@@ -55,11 +54,6 @@ function Install-All {
     if (-not (Test-Command "blood")) {
         Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "d9d321a1b85fa34f6dd2ba8ebcf2ab4229d657381c043e84cebd7d6b281574df" "$tools\install-blood.ps1"
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$tools\install-blood.ps1" -Version $bloodVersion; Stop-OnFailure "installing Blood"
-        Set-Tools
-    }
-    if (-not (Test-Command "glslang")) {
-        Get-Checked "https://github.com/KhronosGroup/glslang/releases/download/$glslangVersion/glslang-$glslangVersion-windows-x86_64-release.zip" "33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1" "$tools\glslang.zip"
-        Expand-Archive -LiteralPath "$tools\glslang.zip" -DestinationPath "$tools\glslang" -Force
         Set-Tools
     }
     blood pkg fetch; Stop-OnFailure "fetching the packages of Blood"

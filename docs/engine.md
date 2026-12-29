@@ -150,10 +150,10 @@ library, the input so far (`tape`), the last pictures and the `log`.
 
 ## The compiler of shaders
 
-The package `glsl` turns the text of a shader into SPIR-V for Vulkan and into WGSL for browsers, in Blood and without another program. `gpu.Source.compile` calls it. It knows the part of GLSL 4.60 that the engine and its games use.
+The package `glsl` turns the text of a shader into SPIR-V for Vulkan and into WGSL for browsers, in Blood and without another program. `gpu.Source.compile` calls it. It knows the part of GLSL 4.60 that the engine and its games use. A shader takes one or two milliseconds, and 12 to 18 in a program built with `--dev`.
 
-- What it does not know (`double`, images that a shader writes, blocks between two stages ...) is a mistake with `missing`: "... is not in this compiler". Then `glslang` compiles this one shader, as before.
-- It writes the same instructions in the same order as `glslang` 16.7.0, so a card gets the same work. **When you change it, keep that.** Constants that it works out can differ in the last bit.
+- What it does not know (`double`, images that a shader writes, blocks between two stages ...) is a mistake too: "... is not in this compiler". `missing` tells it from a mistake of the writer.
+- It writes the instructions of `glslang` 16.7.0 in the same order, so a card gets the same work: 590 shaders of the engine and the examples were compared in December 2026. **When you change it, keep that**, and look at the pictures. `glslang` is not in the setup any more, but a check beside it finds most faults: `glslang -V --target-env vulkan1.2`, then `spirv-val` and `spirv-dis` for both.
 - The way of a text: `words` and `macros` (tokens, `#if`), `read` and `values` (declarations, statements and values as a tree with types), `fold` (what is known before), and then `spirv*` writes the module or `wgsl*` the text for browsers.
 - `modf`, `frexp`, `ldexp` and the sums with a carry are GLSL themselves, in `extras.blood`. Only a shader that names one gets them.
 - WGSL lacks parts of GLSL. What it can say in another way becomes a small function `engine_...` in the text or some steps before the line. What browsers do not have (ray queries, `atomic...`, a texture that one shader
@@ -176,7 +176,7 @@ The package `glsl` turns the text of a shader into SPIR-V for Vulkan and into WG
 
 ## Run without a window
 
-Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
+Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first.
 
 | Variable | What it does |
 | --- | --- |

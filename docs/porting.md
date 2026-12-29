@@ -123,7 +123,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 
 ### Shaders
 
-The shaders are GLSL. The package [`glsl`](engine.md#the-compiler-of-shaders) makes SPIR-V (`.spv`) from them, with `glslang` for the parts of GLSL that it does not know. For the web it makes WGSL. `tools/bit pack` does it for all shaders of a game, so that a finished one starts no program.
+The shaders are GLSL. The package [`glsl`](engine.md#the-compiler-of-shaders) makes SPIR-V (`.spv`) from them, and WGSL for the web. `tools/bit pack` does it for all shaders of a game, so that a finished one starts at once.
 A new form is a new ending in [`shaders.blood`](../packages/gpu/shaders.blood) (`compiled`) and one more way out of the tree of `glsl`, or a step after SPIR-V on the computer that packs.
 
 ## sampler: where the time goes
@@ -158,7 +158,7 @@ All other packages reach the system only through capabilities (`needs`). This is
 | `std.sys.Clock` | `now` for the turns, `wall` for dates, `sleep` in the thread of the sound and while nobody sees the window | needed |
 | `std.sys.Env` | the variables that begin with `BLOODBIT_`, and `LOCALAPPDATA`, `XDG_DATA_HOME` or `HOME` for the folder of the saves ([`place.blood`](../packages/bloodbit/place.blood)) | no variable is there. A port sets `XDG_DATA_HOME` for the saves and `BLOODBIT_RESOURCES` for the files of the game before it starts the game, as `mobile.c` does |
 | `std.sys.Stdio` | `eprintln` for the log, input and output for messages | nothing is written |
-| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `glslang`, `git` and `curl`: the first two only without a pack, the last only to send a report of a crash | reports are not sent, or go through `window_ask` as on phones |
+| `std.sys.Process` | `self_path` finds the files beside the program, `exit` ends it. `run_status` calls `git` and `curl`: the first one only without a pack, the last only to send a report of a crash | reports are not sent, or go through `window_ask` as on phones |
 | `std.tasks` | threads: meshes, sound, files, shaders that are made ready | `PoolTasks` with one thread, as on the web. The frame does the work |
 
 ## In which order

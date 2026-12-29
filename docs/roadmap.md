@@ -41,6 +41,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
 - **The picture**: tone mapping, exposure, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
 - **Effects**: particles on the card that meet the scene and start others, trails, sprites, decals, words and lines in the world.
+- **A compiler of shaders of its own**: GLSL to SPIR-V and to WGSL in one or two milliseconds, so that a finished game can make new looks, and nobody installs `glslang`, naga or Rust ([engine.md](engine.md#the-compiler-of-shaders)).
 - **Speed**: many copies in one draw, culling and levels of detail on the card, clusters for millions of triangles, nothing to pay for what rests, memory that comes back, models and shaders that load while the game runs.
 - **More content than memory**: packed files with parts, clips and sounds that come in pieces, a limit for main memory and for the card, small updates ([packs.md](packs.md)).
 - **Cameras**: orbit, first person, follow, high over a town; split screen, small map, mirrors, portals, a camera as a texture.
@@ -100,7 +101,7 @@ We have no computer with Windows, so [Wine](https://www.winehq.org) stands in fo
 ## More of it in Blood
 
 The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
-and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL, NRI and `glslang` come from others.
+and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL and NRI come from others.
 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
@@ -119,9 +120,7 @@ and it works on all four systems. In this order, because the first ones cost lit
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.
-4. **Shaders** ([#44](https://github.com/anything-that-has-blood/bloodbit/issues/44)): GLSL becomes SPIR-V, and WGSL for browsers, in Blood: the package `glsl` compiles all shaders of the engine and of the examples, with the same instructions as `glslang`, in one or two milliseconds each. naga (Rust) is gone. `glslang` (C++) stays for parts of GLSL that `glsl` does not know.
-   Shaders written in Blood itself come after that, and need help from the language.
-   - Next step: a setup without `glslang`.
+4. **Shaders written in Blood itself**: they need help from the language. Today they are GLSL, and the package `glsl` ([engine.md](engine.md#the-compiler-of-shaders)) compiles them.
 5. **Vulkan called from Blood, without NRI**: the largest step. It fits together with ray tracing and mesh shaders, which need more of Vulkan than now.
    - Small step: `cube` through it, beside NRI.
 

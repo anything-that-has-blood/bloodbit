@@ -1,6 +1,6 @@
 #!/bin/sh
-# Once, before the first run, on Linux and macOS: gets Blood and glslang when they are missing, and the two C libraries, NRI (graphics) and SDL (window, input, loudspeaker), ready made (tools/ready.sh).
-# `sh tools/setup.sh blood` gets only Blood and glslang, which is enough for `tools/bit site` and the like.
+# Once, before the first run, on Linux and macOS: gets Blood when it is missing, and the two C libraries, NRI (graphics) and SDL (window, input, loudspeaker), ready made (tools/ready.sh).
+# `sh tools/setup.sh blood` gets only Blood, which is enough for `tools/bit site` and the like.
 # On Ubuntu: apt install clang git curl. On Arch: pacman -S clang git curl. On macOS: xcode-select --install
 # Where no ready libraries are, or with READY=OFF, it builds them, and needs more:
 # On Arch: pacman -S clang cmake ninja pkgconf wayland wayland-protocols libxkbcommon alsa-lib libpulse pipewire
@@ -9,7 +9,6 @@
 set -e
 cd "$(dirname "$0")/.."
 BLOOD=0.0.25
-GLSLANG=16.7.0
 export PATH="$HOME/.blood/bin:$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 need() {
     missing=""
@@ -21,16 +20,6 @@ mkdir -p .tools
 if ! command -v blood >/dev/null; then
     sh tools/fetch.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3 .tools/install-blood.sh
     sh .tools/install-blood.sh --version $BLOOD
-fi
-if [ ! -x .tools/glslang/bin/glslang ] && ! command -v glslang >/dev/null; then
-    case "$(uname -sm)" in
-        Darwin*) build=macos-universal sum=acda3719606175cb4617ef6b510ddf5048d46b9106c7c4482c377b176cb43972 ;;
-        "Linux x86_64") build=linux-x86_64 sum=d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c ;;
-        *) echo "Install first: glslang" >&2; exit 1 ;;
-    esac
-    sh tools/fetch.sh "https://github.com/KhronosGroup/glslang/releases/download/$GLSLANG/glslang-$GLSLANG-$build-release.tar.gz" $sum .tools/glslang.tar.gz
-    mkdir -p .tools/glslang
-    tar xzf .tools/glslang.tar.gz -C .tools/glslang bin
 fi
 . tools/env.sh
 blood pkg fetch
