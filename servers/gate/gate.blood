@@ -59,31 +59,40 @@ fn wrong(name: str, value: str) -> WrongPlan needs { bl.Log } { bl.Log.error("$n
 
 /// Serves the world until somebody ends the program with Ctrl+C or SIGTERM, and saves it then.
 pub fn serve<W: realm.World<V> + papers.Kept, V: papers.Kept>(move first: W, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
-    let text = ""
-    if plan.keeps != "" && std.sys.Fs.exists(plan.keeps)? {
-        text = std.sys.Fs.read_text(plan.keeps) catch { std.Malformed { .. } => "", other => fail other }
-        if text == "" { fail refused(plan.keeps, ["the file is empty or no text"]) }
-    }
-    let (world, faults) = realm.opened(move first, text)
+    let (world, faults) = realm.opened(move first, kept_in(plan.keeps)?)
     if !faults.is_empty() { fail refused(plan.keeps, faults) }
     world.computers = plan.computers
     world.most = plan.most
     hold(mut world, plan)?
 }
 
-/// Serves a hall with rooms for games of `peers`: players meet by a code, and the lines between them go through this server.
-pub fn serve_rooms(move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+/// What the last server kept in this file. Empty without a file.
+fn kept_in(file: str) -> str needs { bl.Log, std.sys.Fs } fails { std.sys.IoError, WrongWorld } {
+    if file == "" || !std.sys.Fs.exists(file)? { return "" }
+    let text = std.sys.Fs.read_text(file) catch { std.Malformed { .. } => "", other => fail other }
+    if text == "" { fail refused(file, ["the file is empty or no text"]) }
+    text
+}
+
+fn hall_of(move rules: lobby.Rules, plan: Plan) -> lobby.Hall needs { bl.Log, std.sys.Fs } fails { std.sys.IoError, WrongWorld } {
+    let (hall, faults) = lobby.opened(move rules, kept_in(plan.keeps)?)
+    if !faults.is_empty() { fail refused(plan.keeps, faults) }
+    hall
+}
+
+/// Serves a hall with rooms for games of `peers`: players meet by a code, and the lines between them go through this server. `Plan.keeps` is a file for how well they play.
+pub fn serve_rooms(move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
     rules.most = plan.most
     rules.worlds = false
-    let relay = Relay { hall: lobby.Hall { rules: move rules } }
+    let relay = Relay { hall: hall_of(move rules, plan)? }
     hold(mut relay, plan)?
 }
 
-/// Serves a hall with rooms that have a world of `realm` each. `first` makes the world of a new room, and it ends when nobody is in it any more, so no file keeps it.
-pub fn serve_worlds<W: realm.World<V> + papers.Kept, V: papers.Kept>(first: fn() -> W, move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+/// Serves a hall with rooms that have a world of `realm` each. `first` makes the world of a new room, and it ends when nobody is in it any more, so no file keeps it. `Plan.keeps` is for what the hall knows of the players.
+pub fn serve_worlds<W: realm.World<V> + papers.Kept, V: papers.Kept>(first: fn() -> W, move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
     rules.most = plan.most
     rules.worlds = true
-    let worlds: Worlds<W, V> = Worlds { hall: lobby.Hall { rules: move rules }, first, computers: plan.computers }
+    let worlds: Worlds<W, V> = Worlds { hall: hall_of(move rules, plan)?, first, computers: plan.computers }
     hold(mut worlds, plan)?
 }
 
@@ -164,9 +173,10 @@ fn play<H: Held>(mut held: H, plan: Plan, arrived: std.sync.Channel<Arrived>, an
         limits.step()
         if Held.wants_noise<H>(held) { Held.take_noise<H>(mut held, std.sys.Random.bytes(1024) ?? []) }
         Held.go<H>(mut held)
+        if turns % 60 == 0 { Held.date<H>(mut held, (std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000).to_u64()) }
         turns += 1
-        for one in Held.lines<H>(mut held) { if callers.find_index({ caller => caller.wire == one.0 }) is .Some(i) { callers[i].tell(one.1) } }
-        for wire in Held.over<H>(mut held) { if callers.find_index({ caller => caller.wire == wire }) is .Some(i) { callers[i].say_goodbye(http.WS_CLOSE_NORMAL) } }
+        for one in Held.lines<H>(mut held) { if caller_of(callers, one.0) is .Some(i) { callers[i].tell(one.1) } }
+        for wire in Held.over<H>(mut held) { if caller_of(callers, wire) is .Some(i) { callers[i].say_goodbye(http.WS_CLOSE_NORMAL) } }
         part_ways(mut callers, mut limits)
         if plan.keeps != "" && turns % (std.num.max(plan.each, 1) * 60) == 0 { save<H>(held, plan.keeps) }
         due += TURN
@@ -187,6 +197,13 @@ fn address_of(mut behind: Vec<Announced>, announced: std.sync.Channel<Announced>
     behind.retain({ one => one.conn != conn })
     if behind.len() > MOST_BEHIND { behind.clear() }
     from_
+}
+
+/// The callers stand in the order of their wires.
+fn caller_of(callers: [Caller], wire: u64) -> Option<u64> {
+    let (low, high) = (0u64, callers.len())
+    while low < high { let middle = (low + high) / 2; if callers[middle].wire < wire { low = middle + 1 } else { high = middle } }
+    if low < callers.len() && callers[low].wire == wire { .Some(low) } else { .None }
 }
 
 /// Writes what waits, and closes the sockets that are done.

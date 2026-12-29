@@ -27,6 +27,20 @@ fn parts(mut me: Puck, mut app: bloodbit.App, mut call: bloodbit.Call) { call.pa
 **An invitation** in a page is a link: `Copy a link` gives the address of the page with the code behind `#join=`. Who opens it is in the room as soon as the server answers. A browser sends to no server what stands behind `#`, so the code is in no log.
 A program has no address, so there the button copies the code.
 
+### Strangers who play as well
+
+```blood
+rooms.finds = true                 // in `start`: the window gets the button `Find a player`
+me.lobby.won(0)                    // at the end of a round: the seat that won it; `draw()` when nobody did
+```
+
+- The hall takes two who play about as well (at most 100 points apart after Elo, 15 more with each second of waiting), and who come from the same part of the world. After 20 seconds somebody from another part will do.
+  The part of the world comes from the clock of the computer (`Europe/Rome` is `europe`); a program says it with `BLOODBIT_REGION=europe` before `bridge`. A server far from its players stays far, so run one for each part when the way counts.
+- **A win counts only when all in the room say the same**, only between strangers and only after 20 seconds, so nobody can give wins to themselves or to a friend. Who leaves in the middle of a round, or pulls the plug, has lost it.
+  Call `won` when no late message can take the end back, in `puck` one second after the last goal. Two who agree to cheat can still do it: a list of the best with prizes needs a world on the server.
+- In a world of `realm` nobody waits: the hall leads into the fullest open room of the same part of the world, or makes a new one. Nobody wins there, so `won` changes nothing.
+- A game does not see the number, and a player neither. It belongs to the name of the game without its version.
+
 A code has only consonants, so no word comes out by chance, and no letter looks like a number. `lobby.code_in(text)` finds it also in small letters and with gaps.
 
 ## The server
@@ -35,10 +49,10 @@ For a game of `peers` there is a ready program:
 
 ```sh
 sh tools/build.sh hall && tools/bit web puck
-HALL_GAMES=puck-1 HALL_PAGE=dist/puck-web dist/hall      # then open http://127.0.0.1:8080 in two windows
+HALL_GAMES=puck-1 HALL_PAGE=dist/puck-web GATE_KEEPS=dist/puck.players dist/hall      # then open http://127.0.0.1:8080 in two windows
 ```
 
-It carries what the players press from one to the other, so it works through each router. Each player sends and gets 6 to 18 KB a second. For a game with a world, call `gate.serve_worlds` in the place of `gate.serve`, with a function that makes the first world of a room:
+It carries what the players press from one to the other, so it works through each router. Each player sends and gets 6 to 18 KB a second. On one thread of a Xeon at 2.3 GHz the lines of 1,000 players in 500 matches cost 0.9 ms in each turn of 16.7 ms, without the sockets. For a game with a world, call `gate.serve_worlds` in the place of `gate.serve`, with a function that makes the first world of a room:
 
 ```blood
 provide { gate.RoomPages("dist/cove-web") } { gate.serve_worlds(beach, lobby.Rules { games: ["cove-1"] }, gate.plan(gate.Plan { computers: 4 })?)? }
@@ -75,7 +89,9 @@ A connection that breaks comes back by itself. The seat stays free for 20 second
 | Their name, their room and their seat | in memory | the same |
 | Their address | in memory, for the limits | until 5 minutes after their last wrong code, else until a minute after they left |
 
-Nothing of this goes into a file or into the log. The server knows no account, no age and no e-mail address.
+| How well they play, in each game | under the sum of their key, in memory and in the file of `GATE_KEEPS` | until they did not come for 90 days |
+
+Without `GATE_KEEPS` nothing goes into a file. The log has none of it. The server knows no account, no age and no e-mail address. Who deletes the data of the page, or the file of the key, is somebody new.
 
 ## The lines
 
@@ -84,9 +100,11 @@ The program or the page round the game carries each line that begins with `lobby
 | Line | Who says it |
 | --- | --- |
 | `lobby none`, `lobby lost` | The program outside, to the game: there is no server, or it does not answer now. |
+| `lobby region europe` | The program outside: the part of the world. |
 | `lobby invited BCDFG`, `lobby link https://...#join=` | The program outside: the player came with this code; the address before a code, for an invitation. |
 | `lobby hello KEY`, `lobby again KEY` | The program outside, to the server: who comes, and `again` after a broken connection. **The key is a secret of the player**, so the game never hears it. |
 | `lobby make puck-1 2`, `lobby join puck-1 BCDFG`, `lobby leave`, `lobby name Ada` | The game, to the server. |
+| `lobby look puck-1 2 europe`, `lobby won 0`, `lobby draw` | The game: it looks for strangers from this part of the world, and who won. The server says `lobby looks` until somebody is there. |
 | `lobby open`, `lobby room BCDFG 1 2`, `lobby here 0 1`, `lobby away 0`, `lobby out` | The server: it hears you; your room, your seat and how many there are; who is there; whose connection broke; you are in no room. |
 | `lobby no code`, `game`, `full`, `wait`, `busy`, `lobby elsewhere` | The server: why not. |
 | `private name 1 Ada` | The server: what somebody calls themselves. Lines that begin with `private` are in `app.private_messages()` and on no tape. |

@@ -31,9 +31,13 @@ struct Person { wire: u64, who: str, from_: str, name: str = "", room: u64 = 0, 
     /// The turn in which the connection broke; 0 while it stands.
     away: u64 = 0
     /// Whether they know that the match began.
-    sits: bool = false }
+    sits: bool = false
+    /// Whom they look for, and who won the round as they say.
+    looks: Option<Look> = Option.None, ends: Option<u64> = Option.None }
 
-struct Room { number: u64, code: str, game: str, seats: u64, begun: bool = false }
+struct Room { number: u64, code: str, game: str, seats: u64, begun: bool = false
+    /// The hall brought them together, and where most of them live. The turn in which the round began.
+    strangers: bool = false, area: str = "", round: u64 = 0 }
 
 /// So many codes an address may still try, counted at this turn.
 struct Tries { from_: str, left: u64 = TRIES, since: u64 }
@@ -58,6 +62,9 @@ pub struct Hall {
     answers: Vec<(u64, str)> = []
     moves: Vec<Move> = []
     closed: Vec<u64> = []
+    memory: Memory = Memory {}
+    /// Seconds since 1970.
+    now: u64 = 0
 }
 
 /// Whether the hall needs more bytes from `stock` for its codes.
@@ -75,6 +82,7 @@ pub fn Hall.meet(mut hall: Hall, wire: u64, from_: str) { hall.strangers.push((w
 pub fn Hall.gone(mut hall: Hall, wire: u64) {
     hall.strangers.retain({ one => one.0 != wire })
     let at = hall.person_of(wire) ?? return
+    hall.people[at].looks = .None
     if hall.people[at].room == 0 { let _ = hall.people.remove(at) ?? return; return }
     hall.moves.push(.Out { room: hall.people[at].room, wire })
     hall.people[at].wire = 0
@@ -115,6 +123,9 @@ pub fn Hall.hear(mut hall: Hall, wire: u64, line: str) {
         "name" => { hall.people[at].name = clean(rest, LONGEST_NAME); if hall.people[at].room != 0 { hall.name_all(hall.people[at].room) } }
         "make" => if more.len() == 2 { hall.make(at, more[0], std.num.parse_u64(more[1]) ?? return) }
         "join" => if more.len() >= 2 { hall.join(at, more[0], std.text.join(more[1..more.len()].to_vec(), "")) }
+        "look" => if more.len() == 2 || more.len() == 3 { hall.look(at, more[0], std.num.parse_u64(more[1]) ?? return, if more.len() == 3 { more[2] } else { "" }) }
+        "won" => if more.len() == 1 { hall.hear_end(at, std.num.parse_u64(more[0]) ?? return) }
+        "draw" => hall.hear_end(at, DRAW)
         "leave" => { hall.leave(at); hall.say(wire, "out") }
         _ => {}
     }
@@ -143,6 +154,7 @@ fn Hall.welcome(mut hall: Hall, wire: u64, key: str, again: bool) {
     }
     if hall.people.len() >= hall.rules.most { hall.say(wire, "no busy"); hall.closed.push(wire); return }
     let (_, from_) = hall.strangers.remove(at) ?? return
+    hall.seen(who)
     hall.people.push(Person { wire, who, from_ })
     hall.say(wire, "open")
     // They come back too late, or the server began anew: the room is gone.
@@ -160,17 +172,25 @@ fn good_game(name: str, games: [str]) -> bool {
 fn Hall.make(mut hall: Hall, at: u64, game: str, seats: u64) {
     let wire = hall.people[at].wire
     if !good_game(game, hall.rules.games) { hall.say(wire, "no game"); return }
-    if seats < 2 || seats > (if hall.rules.worlds { MOST_SEATS } else { MOST_PEERS }) { return }
+    if seats < 2 || seats > hall.most_seats() { return }
     hall.leave(at)
+    let number = hall.new_room(at, game, seats, false) ?? return
+    hall.take_in(at, number)
+}
+
+fn Hall.most_seats(hall: Hall) -> u64 { if hall.rules.worlds { MOST_SEATS } else { MOST_PEERS } }
+
+/// An empty room with a code that no other one has.
+fn Hall.new_room(mut hall: Hall, at: u64, game: str, seats: u64, strangers: bool) -> Option<u64> {
     for _ in 0..20u64 {
-        let code = code_of(mut hall.noise) ?? { hall.say(wire, "no busy"); return }
+        let code = code_of(mut hall.noise) ?? break
         if hall.rooms.any({ room => room.code == code }) { continue }
         hall.last += 1
-        hall.rooms.push(Room { number: hall.last, code, game: game.clone(), seats })
-        hall.take_in(at, hall.last)
-        return
+        hall.rooms.push(Room { number: hall.last, code, game: game.clone(), seats, strangers })
+        return .Some(hall.last)
     }
-    hall.say(wire, "no busy")
+    hall.say(hall.people[at].wire, "no busy")
+    .None
 }
 
 /// Lets a player into the room with this code. An address that says wrong ones has to wait, so that nobody finds the rooms of others by trying.
@@ -211,8 +231,9 @@ fn Hall.take_in(mut hall: Hall, at: u64, number: u64) {
     hall.people[at].room = number
     hall.people[at].seat = seat
     hall.people[at].sits = false
+    hall.people[at].looks = .None
     let room = hall.rooms.find_index({ room => room.number == number }) ?? return
-    if !hall.rules.worlds && taken.len() + 1 == hall.rooms[room].seats { hall.rooms[room].begun = true }
+    if !hall.rules.worlds && taken.len() + 1 == hall.rooms[room].seats { hall.rooms[room].begun = true; hall.rooms[room].round = hall.turn }
     hall.enter(at)
     if hall.rooms[room].begun { for i in hall.those_in(number) { hall.sit(i) } }
 }
@@ -252,8 +273,11 @@ fn Hall.name_all(mut hall: Hall, number: u64) {
 
 /// Takes a player out of their room. A room where nobody is any more goes away with its code.
 fn Hall.leave(mut hall: Hall, at: u64) {
+    hall.people[at].looks = .None
     let number = hall.people[at].room
     if number == 0 { return }
+    hall.count_flight(at)
+    hall.people[at].ends = .None
     let wire = hall.people[at].wire
     hall.people[at].room = 0
     if wire != 0 {
@@ -266,6 +290,7 @@ fn Hall.leave(mut hall: Hall, at: u64) {
     if hall.rooms[room].begun {
         // The others wait in the room for somebody else with the code.
         hall.rooms[room].begun = false
+        hall.rooms[room].strangers = false
         for i in left { if hall.people[i].sits { hall.people[i].sits = false; hall.say_raw(hall.people[i].wire, "peers alone") } }
     }
     hall.show_room(number)
@@ -283,6 +308,7 @@ fn Hall.carry(mut hall: Hall, wire: u64, line: str, seat: str) {
 pub fn Hall.step(mut hall: Hall) {
     hall.turn += 1
     if hall.turn % SECOND != 0 { return }
+    hall.pair()
     let i: u64 = 0
     while i < hall.people.len() {
         if hall.people[i].away != 0 && hall.turn > hall.people[i].away + GRACE { hall.leave(i); let _ = hall.people.remove(i) ?? return } else { i += 1 }

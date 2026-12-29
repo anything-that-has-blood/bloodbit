@@ -41,6 +41,9 @@ export const open = async (door) => {
     const server = address();
     if (!server) return door.send("lobby none");
     door.send(`lobby link ${location.origin}${location.pathname}${location.search.replace(/\s/g, "")}#join=`);
+    // The part of the world, from the clock of the computer: `Europe/Rome` gives `europe`. More of it nobody needs.
+    const region = Intl.DateTimeFormat().resolvedOptions().timeZone?.split("/")[0].toLowerCase() ?? "";
+    if (/^[a-z]{1,16}$/.test(region) && region !== "etc" && region !== "utc") door.send(`lobby region ${region}`);
     addEventListener("hashchange", () => invited(door));
     invited(door);
     const key = await ownKey();
