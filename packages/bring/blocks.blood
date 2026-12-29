@@ -1,0 +1,300 @@
+/// Pictures in blocks of 4 x 4 pixels, as graphics cards keep them: BC1 to BC7. They round as `bcdec` does, whose code this follows.
+namespace bring
+
+@derive(Copy, Eq) enum Blocks { Bc1, Bc2, Bc3, Bc4, Bc5, Bc7 }
+
+/// How a file for graphics cards holds its pixels. `Light` can have numbers below zero, and `Plain` can begin with blue.
+@derive(Copy, Eq) enum Form { Packed { kind: Blocks }, Light { signed: bool }, Plain { blue: bool } }
+
+/// The largest picture in a file, and where its bytes begin.
+@derive(Copy) struct Sheet { width: u32, height: u32, form: Form, at: u64 = 0 }
+
+fn Sheet.check(me: Sheet) fails { assets.Broken } {
+    if me.width == 0 || me.height == 0 { fail wrong("it has no pixels") }
+    if me.width > MOST_SIDE || me.height > MOST_SIDE || me.width.to_u64() * me.height.to_u64() > MOST_PIXELS { fail wrong(TOO_LARGE) }
+}
+
+fn Sheet.picture(me: Sheet, bytes: [u8]) -> image.Image fails { assets.Broken } {
+    me.check()?
+    let from_ = bytes[std.num.min(me.at, bytes.len())..]
+    let pixels = match me.form {
+        .Packed { kind } => unpack_blocks(from_, me.width.to_u64(), me.height.to_u64(), kind)?
+        .Plain { blue } => {
+            let size = me.width.to_u64() * me.height.to_u64() * 4
+            if from_.len() < size { fail wrong("it is cut off") }
+            let made = from_[0..size].to_vec()
+            if blue { for i in 0..size / 4 { made[i * 4] = from_[i * 4 + 2]; made[i * 4 + 2] = from_[i * 4] } }
+            made
+        }
+        .Light { .. } => fail wrong("this kind of picture has no reader")
+    }
+    image.Image { w: me.width, h: me.height, pixels }
+}
+
+/// The bits of one block, the lowest first.
+@derive(Copy) struct Bits { low: u64, high: u64 }
+
+fn bits_at(bytes: [u8], at: u64) -> Bits { Bits { low: std.bytes.load_u64_le(bytes, at), high: std.bytes.load_u64_le(bytes, at + 8) } }
+
+fn Bits.next(mut me: Bits, count: u64) -> u32 {
+    let got = me.low & ((1u64 << count) - 1)
+    me.low = me.low >> count | me.high << (64 - count)
+    me.high >>= count
+    got.to_u32()
+}
+
+/// How much of the second colour a pixel has, of 64, by its number of two, three or four bits.
+const SHARES: [[i32; 16]; 3] = [[0, 21, 43, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 9, 18, 27, 37, 46, 55, 64, 0, 0, 0, 0, 0, 0, 0, 0], [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64]]
+
+fn share_of(first: i32, second: i32, share: i32) -> i32 { (first * (64 - share) + second * share + 32) >> 6 }
+
+/// The 64 ways to cut a block into two parts: a bit for each pixel. BC6H knows the first 32. `TWO_SHORT` is the pixel of the second part whose number has a bit less.
+const TWO: [u32; 64] = [
+    0xcccc, 0x8888, 0xeeee, 0xecc8, 0xc880, 0xfeec, 0xfec8, 0xec80, 0xc800, 0xffec, 0xfe80, 0xe800, 0xffe8, 0xff00, 0xfff0, 0xf000
+    0xf710, 0x008e, 0x7100, 0x08ce, 0x008c, 0x7310, 0x3100, 0x8cce, 0x088c, 0x3110, 0x6666, 0x366c, 0x17e8, 0x0ff0, 0x718e, 0x399c
+    0xaaaa, 0xf0f0, 0x5a5a, 0x33cc, 0x3c3c, 0x55aa, 0x9696, 0xa55a, 0x73ce, 0x13c8, 0x324c, 0x3bdc, 0x6996, 0xc33c, 0x9966, 0x0660
+    0x0272, 0x04e4, 0x4e40, 0x2720, 0xc936, 0x936c, 0x39c6, 0x639c, 0x9336, 0x9cc6, 0x817e, 0xe718, 0xccf0, 0x0fcc, 0x7744, 0xee22
+]
+const TWO_SHORT: [u64; 64] = [
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2
+    15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15
+]
+
+/// The ways to cut a block into three parts: two bits for each pixel.
+const THREE: [u32; 64] = [
+    0xaa685050, 0x6a5a5040, 0x5a5a4200, 0x5450a0a8, 0xa5a50000, 0xa0a05050, 0x5555a0a0, 0x5a5a5050, 0xaa550000, 0xaa555500, 0xaaaa5500, 0x90909090, 0x94949494, 0xa4a4a4a4, 0xa9a59450, 0x2a0a4250
+    0xa5945040, 0x0a425054, 0xa5a5a500, 0x55a0a0a0, 0xa8a85454, 0x6a6a4040, 0xa4a45000, 0x1a1a0500, 0x0050a4a4, 0xaaa59090, 0x14696914, 0x69691400, 0xa08585a0, 0xaa821414, 0x50a4a450, 0x6a5a0200
+    0xa9a58000, 0x5090a0a8, 0xa8a09050, 0x24242424, 0x00aa5500, 0x24924924, 0x24499224, 0x50a50a50, 0x500aa550, 0xaaaa4444, 0x66660000, 0xa5a0a5a0, 0x50a050a0, 0x69286928, 0x44aaaa44, 0x66666600
+    0xaa444444, 0x54a854a8, 0x95809580, 0x96969600, 0xa85454a8, 0x80959580, 0xaa141414, 0x96960000, 0xaaaa1414, 0xa05050a0, 0xa0a5a5a0, 0x96000000, 0x40804080, 0xa9a8a9a8, 0xaaaaaa44, 0x2a4a5254
+]
+const THREE_SHORT: [[u64; 64]; 2] = [
+    [3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3, 3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15, 8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15, 3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3]
+    [15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8, 15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8, 15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8, 15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8]
+]
+
+/// From 0 to 31, or 0 to 93, to 0 to 255.
+fn of_31(value: u32) -> u32 { (value * 527 + 23) >> 6 }
+fn of_93(value: u32) -> u32 { (value * 351 + 61) >> 7 }
+
+/// Two colours, and for each pixel one of four between them. BC1 has a form with three colours and nothing.
+fn colour_block(bytes: [u8], at: u64, only_four: bool, mut to: [u8; 64]) {
+    let (first, second) = (pair(bytes, at).to_u32(), pair(bytes, at + 2).to_u32())
+    let (r0, g0, b0) = (first >> 11, first >> 5 & 63, first & 31)
+    let (r1, g1, b1) = (second >> 11, second >> 5 & 63, second & 31)
+    let colours: [[u32; 4]; 4] = [[of_31(r0), (g0 * 259 + 33) >> 6, of_31(b0), 255], [of_31(r1), (g1 * 259 + 33) >> 6, of_31(b1), 255], [0, 0, 0, 0], [0, 0, 0, 0]]
+    if first > second || only_four {
+        colours[2] = [of_93(r0 * 2 + r1), ((g0 * 2 + g1) * 2763 + 1039) >> 11, of_93(b0 * 2 + b1), 255]
+        colours[3] = [of_93(r0 + r1 * 2), ((g0 + g1 * 2) * 2763 + 1039) >> 11, of_93(b0 + b1 * 2), 255]
+    } else { colours[2] = [((r0 + r1) * 1053 + 125) >> 8, ((g0 + g1) * 4145 + 1019) >> 11, ((b0 + b1) * 1053 + 125) >> 8, 255] }
+    let which = std.bytes.load_u32_le(bytes, at + 4)
+    for i in 0..16u64 {
+        let colour = colours[(which >> (i.to_u32() * 2) & 3).to_u64()]
+        for c in 0..4u64 { to[i * 4 + c] = colour[c].to_u8() }
+    }
+}
+
+/// Two numbers, and for each pixel one of eight between them.
+fn number_block(bytes: [u8], at: u64) -> [u8; 16] {
+    let all = std.bytes.load_u64_le(bytes, at)
+    let (first, second) = (bytes[at].to_u32(), bytes[at + 1].to_u32())
+    let steps: u32 = if first > second { 7 } else { 5 }
+    let numbers: [u32; 8] = [first, second, 0, 0, 0, 0, 0, 255]
+    for i in 1..steps { numbers[i.to_u64() + 1] = ((steps - i) * first + i * second) / steps }
+    let made = [0u8; 16]
+    for i in 0..16u64 { made[i] = numbers[all >> (16 + i * 3) & 7].to_u8() }
+    made
+}
+
+/// The parts of a BC7 block by its mode, 0 to 7: bits of a colour and of how solid it is.
+const COLOUR_BITS: [u64; 8] = [4, 6, 5, 7, 5, 7, 7, 5]
+const SOLID_BITS: [u64; 8] = [0, 0, 0, 0, 6, 8, 7, 5]
+
+fn bc7_block(bytes: [u8], at: u64, mut to: [u8; 64]) {
+    let bits = bits_at(bytes, at)
+    let mode: u64 = 0
+    while mode < 8 && bits.next(1) == 0 { mode += 1 }
+    if mode == 8 { for i in 0..64u64 { to[i] = 0 }; return }
+    let parts: u64 = match mode { 0 | 2 => 3, 1 | 3 | 7 => 2, _ => 1 }
+    let cut = if parts == 1 { 0u64 } else { bits.next(if mode == 0 { 4 } else { 6 }).to_u64() }
+    let turned = if mode == 4 || mode == 5 { bits.next(2).to_u64() } else { 0 }
+    let swapped = mode == 4 && bits.next(1) == 1
+    let extra = mode < 2 || mode == 3 || mode > 5
+    let ends = [[0u32; 4]; 6]
+    let count = parts * 2
+    for c in 0..4u64 {
+        let wide = if c < 3 { COLOUR_BITS[mode] } else { SOLID_BITS[mode] }
+        if wide > 0 { for i in 0..count { ends[i][c] = bits.next(wide) } }
+    }
+    if extra {
+        let shared = [0u32; 6]
+        if mode == 1 { let (one, other) = (bits.next(1), bits.next(1)); shared = [one, one, other, other, 0, 0] } else { for i in 0..count { shared[i] = bits.next(1) } }
+        for i in 0..count { for c in 0..4u64 { ends[i][c] = ends[i][c] << 1 | shared[i] } }
+    }
+    for i in 0..count { for c in 0..4u64 {
+        let wide = (if c < 3 { COLOUR_BITS[mode] } else { SOLID_BITS[mode] }) + if extra { 1 } else { 0 }
+        let high = ends[i][c] << (8 - wide).to_u32()
+        ends[i][c] = if c == 3 && SOLID_BITS[mode] == 0 { 255 } else { high | high >> wide.to_u32() }
+    } }
+    let wide: u64 = match mode { 0 | 1 => 3, 6 => 4, _ => 2 }
+    let numbers = [0u64; 16]
+    for i in 0..16u64 {
+        let short = i == 0 || parts == 2 && i == TWO_SHORT[cut] || parts == 3 && (i == THREE_SHORT[0][cut] || i == THREE_SHORT[1][cut])
+        numbers[i] = bits.next(if short { wide - 1 } else { wide }).to_u64()
+    }
+    let other_wide: u64 = match mode { 4 => 3, 5 => 2, _ => 0 }
+    for i in 0..16u64 {
+        let part = match parts { 1 => 0u64, 2 => (TWO[cut] >> i.to_u32() & 1).to_u64(), _ => (THREE[cut] >> (i.to_u32() * 2) & 3).to_u64() }
+        let (share, solid) = (SHARES[wide - 2][numbers[i]], SHARES[wide - 2][numbers[i]])
+        if other_wide > 0 {
+            let other = SHARES[other_wide - 2][bits.next(if i == 0 { other_wide - 1 } else { other_wide }).to_u64()]
+            if swapped { share = other } else { solid = other }
+        }
+        let colour = [0u8; 4]
+        for c in 0..4u64 { colour[c] = share_of(ends[part * 2][c].to_i32(), ends[part * 2 + 1][c].to_i32(), if c < 3 { share } else { solid }).to_u8() }
+        if turned > 0 { let one = colour[turned - 1]; colour[turned - 1] = colour[3]; colour[3] = one }
+        for c in 0..4u64 { to[i * 4 + c] = colour[c] }
+    }
+}
+
+fn unpack_blocks(bytes: [u8], width: u64, height: u64, kind: Blocks) -> Vec<u8> fails { assets.Broken } {
+    let (across, down) = ((width + 3) / 4, (height + 3) / 4)
+    let step: u64 = if kind == .Bc1 || kind == .Bc4 { 8 } else { 16 }
+    if bytes.len() < across * down * step { fail wrong("it is cut off") }
+    let pixels: Vec<u8> = Vec.filled(width * height * 4, 0u8)
+    let block = [255u8; 64]
+    for y in 0..down { for x in 0..across {
+        let at = (y * across + x) * step
+        match kind {
+            .Bc1 => colour_block(bytes, at, false, mut block)
+            .Bc2 => {
+                colour_block(bytes, at + 8, true, mut block)
+                let solid = std.bytes.load_u64_le(bytes, at)
+                for i in 0..16u64 { block[i * 4 + 3] = ((solid >> (i * 4) & 15) * 17).to_u8() }
+            }
+            .Bc3 => {
+                colour_block(bytes, at + 8, true, mut block)
+                let solid = number_block(bytes, at)
+                for i in 0..16u64 { block[i * 4 + 3] = solid[i] }
+            }
+            .Bc4 => { let grey = number_block(bytes, at); for i in 0..16u64 { for c in 0..3u64 { block[i * 4 + c] = grey[i] } } }
+            .Bc5 => {
+                let (red, green) = (number_block(bytes, at), number_block(bytes, at + 8))
+                for i in 0..16u64 {
+                    let (a, b) = (red[i].to_f32() / 127.5 - 1.0, green[i].to_f32() / 127.5 - 1.0)
+                    let rest = 1.0 - a * a - b * b
+                    block[i * 4] = red[i]
+                    block[i * 4 + 1] = green[i]
+                    block[i * 4 + 2] = ((if rest > 0.0 { std.f32.sqrt(rest) + 1.0 } else { 1.0f32 }) * 127.5).to_u8()
+                }
+            }
+            .Bc7 => bc7_block(bytes, at, mut block)
+        }
+        let wide = std.num.min(4, width - x * 4) * 4
+        for row in 0..std.num.min(4, height - y * 4) {
+            let to = ((y * 4 + row) * width + x * 4) * 4
+            for i in 0..wide { pixels[to + i] = block[row * 16 + i] }
+        }
+    } }
+    pixels
+}
+
+/// Where the bits of a BC6H block go, by its mode, in the words of the format: `gy3:0` is the bits 3 to 0 of green in the third of four colours (w, x, y, z), and `rw10:15` has its highest bit first.
+const LIGHT_MODES: [str; 14] = [
+    "gy4 by4 bz4 rw9:0 gw9:0 bw9:0 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3"
+    "gy5 gz4 gz5 rw6:0 bz0 bz1 by4 gw6:0 by5 bz2 gy4 bw6:0 bz3 bz5 bz4 rx5:0 gy3:0 gx5:0 gz3:0 bx5:0 by3:0 ry5:0 rz5:0"
+    "rw9:0 gw9:0 bw9:0 rx4:0 rw10 gy3:0 gx3:0 gw10 bz0 gz3:0 bx3:0 bw10 bz1 by3:0 ry4:0 bz2 rz4:0 bz3"
+    "rw9:0 gw9:0 bw9:0 rx3:0 rw10 gz4 gy3:0 gx4:0 gw10 gz3:0 bx3:0 bw10 bz1 by3:0 ry3:0 bz0 bz2 rz3:0 gy4 bz3"
+    "rw9:0 gw9:0 bw9:0 rx3:0 rw10 by4 gy3:0 gx3:0 gw10 bz0 gz3:0 bx4:0 bw10 by3:0 ry3:0 bz1 bz2 rz3:0 bz4 bz3"
+    "rw8:0 by4 gw8:0 gy4 bw8:0 bz4 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3"
+    "rw7:0 gz4 by4 gw7:0 bz2 gy4 bw7:0 bz3 bz4 rx5:0 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry5:0 rz5:0"
+    "rw7:0 bz0 by4 gw7:0 gy5 gy4 bw7:0 gz5 bz4 rx4:0 gz4 gy3:0 gx5:0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3"
+    "rw7:0 bz1 by4 gw7:0 by5 gy4 bw7:0 bz5 bz4 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx5:0 by3:0 ry4:0 bz2 rz4:0 bz3"
+    "rw5:0 gz4 bz0 bz1 by4 gw5:0 gy5 by5 bz2 gy4 bw5:0 gz5 bz3 bz5 bz4 rx5:0 gy3:0 gx5:0 gz3:0 bx5:0 by3:0 ry5:0 rz5:0"
+    "rw9:0 gw9:0 bw9:0 rx9:0 gx9:0 bx9:0"
+    "rw9:0 gw9:0 bw9:0 rx8:0 rw10 gx8:0 gw10 bx8:0 bw10"
+    "rw9:0 gw9:0 bw9:0 rx7:0 rw10:11 gx7:0 gw10:11 bx7:0 bw10:11"
+    "rw9:0 gw9:0 bw9:0 rx3:0 rw10:15 gx3:0 gw10:15 bx3:0 bw10:15"
+]
+/// The bits of the first colour, and of the others in red, green and blue.
+const LIGHT_BITS: [[i32; 4]; 14] = [[10, 5, 5, 5], [7, 6, 6, 6], [11, 5, 4, 4], [11, 4, 5, 4], [11, 4, 4, 5], [9, 5, 5, 5], [8, 6, 5, 5], [8, 5, 6, 5], [8, 5, 5, 6], [6, 6, 6, 6], [10, 10, 10, 10], [11, 9, 9, 9], [12, 8, 8, 8], [16, 4, 4, 4]]
+
+@derive(Copy) struct Field { channel: u64, end: u64, low: u64, count: u64, turned: bool }
+
+fn field_of(word: str) -> Field {
+    let ends = word[2..word.len()].clone().split(":")
+    let (first, last) = (std.num.parse_u64(ends[0]) ?? 0, std.num.parse_u64(ends[ends.len() - 1]) ?? 0)
+    let low = std.num.min(first, last)
+    Field { channel: match word.byte(0) { 'r' => 0, 'g' => 1, _ => 2 }, end: (word.byte(1) - 'w').to_u64(), low, count: std.num.max(first, last) - low + 1, turned: first < last }
+}
+
+fn light_fields() -> Vec<Vec<Field>> { [[field_of(word) for word in mode.split(" ")] for mode in LIGHT_MODES] }
+
+/// A number of so many bits that can be below zero.
+fn signed_of(value: i32, bits: i32) -> i32 { let low = value & ((1 << bits) - 1); if low >> (bits - 1) == 1 { low - (1 << bits) } else { low } }
+
+fn whole_range(value: i32, bits: i32, signed: bool) -> i32 {
+    if !signed { return if bits >= 15 || value == 0 { value } else if value == (1 << bits) - 1 { 65535 } else { ((value << 16) + 32768) >> bits } }
+    if bits >= 16 || value == 0 { return value }
+    let size = value.abs()
+    let made = if size >= (1 << (bits - 1)) - 1 { 32767 } else { ((size << 15) + 16384) >> (bits - 1) }
+    if value < 0 { -made } else { made }
+}
+
+/// The light that sixteen bits say; what is below zero is dark.
+fn light_of_half(value: i32, signed: bool) -> f32 {
+    if value <= 0 { return 0.0 }
+    let half = (value * 31 >> if signed { 5 } else { 6 }).to_u32()
+    let bits = (half << 13) + 0x38000000
+    if half < 1024 { std.f32.from_bits(bits + 0x800000) - std.f32.from_bits(0x38800000) } else { std.f32.from_bits(bits) }
+}
+
+fn light_block(bytes: [u8], at: u64, signed: bool, fields: [Vec<Field>], mut to: [f32; 48]) {
+    let bits = bits_at(bytes, at)
+    let code = bits.next(2).to_u64()
+    if code > 1 { let rest = bits.next(3).to_u64(); code = if code == 2 { 2 + rest } else { 10 + rest } }
+    if code > 13 { for i in 0..48u64 { to[i] = 0.0 }; return }
+    let ends = [[0i32; 4]; 3]
+    for field in fields[code] {
+        let got = bits.next(field.count)
+        if field.turned { let back: u32 = 0; for i in 0..field.count.to_u32() { back = back << 1 | (got >> i & 1) }; got = back }
+        ends[field.channel][field.end] = ends[field.channel][field.end] | (got << field.low.to_u32()).to_i32()
+    }
+    let two = code < 10
+    let cut = if two { bits.next(5).to_u64() } else { 0 }
+    let first = LIGHT_BITS[code][0]
+    for c in 0..3u64 {
+        if signed { ends[c][0] = signed_of(ends[c][0], first) }
+        for i in 1..(if two { 4u64 } else { 2 }) {
+            // Two modes say each colour whole, the others how far it is from the first one.
+            let far = code != 9 && code != 10
+            if far || signed { ends[c][i] = signed_of(ends[c][i], LIGHT_BITS[code][c + 1]) }
+            if far { ends[c][i] = (ends[c][i] + ends[c][0]) & ((1 << first) - 1); if signed { ends[c][i] = signed_of(ends[c][i], first) } }
+        }
+        for i in 0..(if two { 4u64 } else { 2 }) { ends[c][i] = whole_range(ends[c][i], first, signed) }
+    }
+    let wide: u64 = if two { 3 } else { 4 }
+    for i in 0..16u64 {
+        let part = if two { (TWO[cut] >> i.to_u32() & 1).to_u64() } else { 0 }
+        let share = SHARES[wide - 2][bits.next(if i == 0 || two && i == TWO_SHORT[cut] { wide - 1 } else { wide }).to_u64()]
+        for c in 0..3u64 { to[i * 3 + c] = light_of_half(share_of(ends[c][part * 2], ends[c][part * 2 + 1], share), signed) }
+    }
+}
+
+fn Sheet.light(me: Sheet, bytes: [u8], signed: bool) -> Light fails { assets.Broken } {
+    me.check()?
+    let (width, height) = (me.width.to_u64(), me.height.to_u64())
+    let (across, down) = ((width + 3) / 4, (height + 3) / 4)
+    if bytes.len() < me.at + across * down * 16 { fail wrong("it is cut off") }
+    let fields = light_fields()
+    let numbers: Vec<f32> = Vec.filled(width * height * 3, 0.0)
+    let block = [0.0f32; 48]
+    for y in 0..down { for x in 0..across {
+        light_block(bytes, me.at + (y * across + x) * 16, signed, fields, mut block)
+        let wide = std.num.min(4, width - x * 4) * 3
+        for row in 0..std.num.min(4, height - y * 4) {
+            let to = ((y * 4 + row) * width + x * 4) * 3
+            for i in 0..wide { numbers[to + i] = std.f32.min(block[row * 12 + i], BRIGHTEST) }
+        }
+    } }
+    Light { width, height, numbers }
+}

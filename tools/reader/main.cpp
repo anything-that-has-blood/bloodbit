@@ -15,8 +15,7 @@ static const char* const USAGE =
     "bloodbit-read picture FILE TO MOST_PIXELS\n"
     "bloodbit-read light   FILE TO.hdr MOST_PIXELS\n"
     "bloodbit-read sound   FILE TO.ogg\n"
-    "bloodbit-read font    FILE TO.ttf\n"
-    "bloodbit-read unpack  FILE.zip FOLDER\n";
+    "bloodbit-read font    FILE TO.ttf\n";
 
 static void limit_myself() {
 #ifndef _WIN32
@@ -37,7 +36,7 @@ int main(int count, char** words) {
     try {
         const fs::path from = count > 3 ? fs::u8path(words[2]) : "", to = count > 3 ? fs::u8path(words[3]) : "";
         const bool model = task == "model" && count == 6, picture = (task == "picture" || task == "light") && count == 5;
-        if (model || picture || task == "sound" || task == "font" || task == "unpack") {
+        if (model || picture || task == "sound" || task == "font") {
             read_task(task, from, to, model || picture ? side_of(words[4]) : 0, model ? fs::u8path(words[5]) : "");
         } else {
             std::fputs(USAGE, stderr);

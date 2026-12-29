@@ -60,17 +60,16 @@ endif()
 add_library(libs STATIC ${DRACO} ${WEBP} ${VORBIS} ${EXR}
     "${LIBS}/tinyexr/deps/zstd/tinyexr_zstd.c"
     "${LIBS}/ogg/src/bitwise.c" "${LIBS}/ogg/src/framing.c"
-    "${LIBS}/ufbx/ufbx.c" "${LIBS}/miniz/miniz.c" "${LIBS}/miniz/miniz_tdef.c" "${LIBS}/miniz/miniz_tinfl.c" "${LIBS}/miniz/miniz_zip.c"
+    "${LIBS}/ufbx/ufbx.c"
     "${LIBS}/meshoptimizer/src/vertexcodec.cpp" "${LIBS}/meshoptimizer/src/vertexfilter.cpp" "${LIBS}/meshoptimizer/src/indexcodec.cpp" "${LIBS}/meshoptimizer/src/allocator.cpp"
     "${LIBS}/basisu/transcoder/basisu_transcoder.cpp" "${LIBS}/basisu/zstd/zstddeclib.c")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/made/ogg/config_types.h" "#pragma once\n#include <stdint.h>\ntypedef int16_t ogg_int16_t;\ntypedef uint16_t ogg_uint16_t;\ntypedef int32_t ogg_int32_t;\ntypedef uint32_t ogg_uint32_t;\ntypedef int64_t ogg_int64_t;\ntypedef uint64_t ogg_uint64_t;\n")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/made/miniz_export.h" "#pragma once\n#define MINIZ_EXPORT\n")
-target_include_directories(libs PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/made" "${LIBS}/draco/src" "${LIBS}/cgltf" "${LIBS}/ufbx" "${LIBS}/miniz" "${LIBS}/meshoptimizer/src" "${LIBS}/stb" "${LIBS}/dr_libs" "${LIBS}/bcdec"
+target_include_directories(libs PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/made" "${LIBS}/draco/src" "${LIBS}/cgltf" "${LIBS}/ufbx" "${LIBS}/meshoptimizer/src" "${LIBS}/stb" "${LIBS}/dr_libs" "${LIBS}/bcdec"
     "${LIBS}/basisu/transcoder" "${LIBS}/basisu/zstd" "${LIBS}/libwebp" "${LIBS}/libwebp/src" "${LIBS}/ogg/include" "${LIBS}/vorbis/include" "${LIBS}/tinyexr/include"
     PRIVATE "${LIBS}/vorbis/lib" "${LIBS}/tinyexr/src" "${LIBS}/tinyexr/deps/zstd" "${LIBS}/tinyexr/deps/math")
 target_compile_definitions(libs PUBLIC BASISD_SUPPORT_KTX2_ZSTD=1)
 
-add_library(readers STATIC task.cpp raw.cpp gltf.cpp fbx.cpp loose.cpp picture.cpp sound.cpp font.cpp unpack.cpp)
+add_library(readers STATIC task.cpp raw.cpp gltf.cpp fbx.cpp loose.cpp picture.cpp sound.cpp font.cpp)
 target_link_libraries(readers PUBLIC libs)
 if(NOT MSVC)
     target_link_libraries(readers PUBLIC m)

@@ -139,7 +139,6 @@ Raw read_stl(const std::filesystem::path& path);
 Raw read_ply(const std::filesystem::path& path);
 void read_sound(const std::filesystem::path& from, const std::filesystem::path& to);
 void read_font(const std::filesystem::path& from, const std::filesystem::path& to);
-void unpack(const std::filesystem::path& from, const std::filesystem::path& to);
 
-/// One task of the command: `model`, `picture`, `light`, `sound`, `font` or `unpack`.
+/// One task of the command: `model`, `picture`, `light`, `sound` or `font`.
 void read_task(const std::string& task, const std::filesystem::path& from, const std::filesystem::path& to, uint32_t most, const std::filesystem::path& folder);

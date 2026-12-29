@@ -49,9 +49,7 @@ void read_task(const std::string& task, const fs::path& from, const fs::path& to
         write_file(to, write_light(read_picture(read_file(from), ""), most));
     } else if (task == "sound") {
         read_sound(from, to);
-    } else if (task == "font") {
-        read_font(from, to);
     } else {
-        unpack(from, to);
+        read_font(from, to);
     }
 }

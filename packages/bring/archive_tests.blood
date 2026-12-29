@@ -1,0 +1,98 @@
+namespace bring
+
+/// One file for a ZIP file of a test. `about` has the kind of a Unix file in its highest bits, `method` 8 is packed.
+struct Zipped { name: Vec<u8>, bytes: Vec<u8>, method: u64 = 0, flags: u64 = 0, about: u64 = 0, claimed: Option<u64> = .None }
+
+fn zipped(name: str, text: str, method: u64 = 8, flags: u64 = 0, about: u64 = 0) -> Zipped { Zipped { name: std.bytes.of_str(name), bytes: std.bytes.of_str(text), method, flags, about } }
+
+fn zip_of(files: [Zipped]) -> Vec<u8> {
+    let (made, list): (Vec<u8>, Vec<u8>) = ([], [])
+    for file in files {
+        let at = made.len()
+        let body = if file.method == 8 { std.compress.deflate.deflate(file.bytes) } else { file.bytes.clone() }
+        let common: Vec<u8> = []
+        for (value, size) in [(20u64, 2u64), (file.flags, 2), (file.method, 2), (0, 4), (std.hash.crc32(file.bytes).to_u64(), 4), (body.len(), 4), (file.claimed ?? file.bytes.len(), 4), (file.name.len(), 2), (0, 2)] { put_number(mut common, value, size) }
+        put_number(mut made, 0x04034b50, 4)
+        made.push_bytes(common)
+        made.push_bytes(file.name)
+        made.push_bytes(body)
+        put_number(mut list, 0x02014b50, 4)
+        put_number(mut list, 788, 2)
+        list.push_bytes(common)
+        for (value, size) in [(0u64, 2u64), (0, 2), (0, 2), (file.about, 4), (at, 4)] { put_number(mut list, value, size) }
+        list.push_bytes(file.name)
+    }
+    let start = made.len()
+    made.push_bytes(list)
+    for (value, size) in [(0x06054b50u64, 4u64), (0, 4), (files.len(), 2), (files.len(), 2), (list.len(), 4), (start, 4), (0, 2)] { put_number(mut made, value, size) }
+    made
+}
+
+/// The files that come out of it, each as "name=text", or the fault.
+fn read_zip(bytes: [u8]) -> Vec<str> {
+    try {
+        let tables = std.compress.deflate.InflateScratch.new()
+        let made: Vec<u8> = []
+        let told: Vec<str> = []
+        for member in members_of(bytes)? {
+            if member.folder { continue }
+            if !member.taken { told.push("left"); continue }
+            member.unpack(bytes, mut tables, mut made)?
+            told.push("${member.name}=${std.text.from_utf8_slice(made) ?? "?"}")
+        }
+        told
+    } catch { assets.Broken { what } => [what.clone()] }
+}
+
+test "files of a ZIP file come out, packed or not" {
+    let plain = zipped("b/two.txt", "zwei", 0)
+    let german = Zipped { name: [0x81, '.', 't'], bytes: std.bytes.of_str("ü"), method: 8 }
+    assert read_zip(zip_of([zipped("a.txt", "one one one one one"), plain, zipped("b/", ""), zipped("empty", ""), zipped("folder", "x", 0, 0, 16), german])) == ["a.txt=one one one one one", "b/two.txt=zwei", "empty=", "ü.t=ü"]
+    assert read_zip(zip_of([])).len() == 0
+}
+
+test "a ZIP file cannot write outside its folder, and links, passwords and rare forms stay out" {
+    for name in ["../up", "a/../../up", "/root", "c:\\up", "c:up", "a\\up", "./a", "a/./b", "..", "a\nb", "a?", "a*", "<a>", "a|b", "\"a\""] { assert read_zip(zip_of([zipped("good", "1"), zipped(name, "bad")])) == ["good=1", "left"] }
+    let link: u64 = 0xa1ff0000
+    for file in [zipped("l", "/etc", 8, 0, link), zipped("l", "x", 8, 1), zipped("l", "x", 8, 64), zipped("l", "x", 0, 32), zipped("l", "x", 9)] { assert read_zip(zip_of([file.clone(), zipped("good", "1")])) == ["left", "good=1"] }
+}
+
+fn claims(size: u64) -> Zipped { Zipped { name: std.bytes.of_str("a"), bytes: std.bytes.of_str("aaa"), method: 8, claimed: .Some(size) } }
+
+test "the limits of a ZIP file" {
+    let large = "the ZIP file grows to more than 4 GB, or one file in it to more than 1 GB"
+    assert read_zip(zip_of([claims(MOST_FILE + 1)])) == [large.clone()]
+    assert read_zip(zip_of([claims(MOST_FILE), claims(MOST_FILE), claims(MOST_FILE), claims(MOST_FILE), zipped("b", "b")])) == [large]
+    // A file that grows to more than it says, or to less.
+    assert read_zip(zip_of([claims(2)])) == ["the ZIP file is broken at a"] && read_zip(zip_of([claims(4)])) == ["the ZIP file is broken at a"]
+    assert read_zip(zip_of([zipped("", "", 0) for _ in 0..20001])) == ["more than 20000 files in the ZIP file"]
+}
+
+test "thousands of broken ZIP files do no harm" {
+    provide { std.sys.Host } {
+        let chance = geo.Chance.new(12)
+        let (good, refused): (u64, u64) = (0, 0)
+        let small = zip_of([zipped("a/b.txt", "text text text text"), zipped("c", "see", 0), zipped("d/", "")])
+        let real = std.sys.Fs.read("tools/reader/samples/files.zip") ?? []
+        assert read_zip(real).len() == 3
+        for i in 0u64..10000 {
+            let told = read_zip(chance.broken(if i % 2 == 0 { small } else { real }))
+            if told.len() == 1 && (told[0] == NO_ZIP || told[0].starts_with("the ZIP file ")) { refused += 1 } else { good += 1 }
+        }
+        assert good > 100 && refused > 1000
+    }
+}
+
+test "unpack writes the folders and tells what it left out" {
+    provide { std.sys.Host } {
+        let folder = ".cache/test/unpack"
+        std.sys.Fs.remove_tree(folder) ?? {}
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("$folder/a.zip", zip_of([zipped("x/y/z.txt", "deep"), zipped("../out.txt", "bad"), zipped("x/one", "1")]))?
+        assert unpack("$folder/a.zip", "$folder/made")? == 1
+        assert std.sys.Fs.read_text("$folder/made/x/y/z.txt")? == "deep" && std.sys.Fs.read_text("$folder/made/x/one")? == "1" && !std.sys.Fs.exists("$folder/out.txt")?
+        std.sys.Fs.write("$folder/b.zip", std.bytes.of_str("no archive at all, only words"))?
+        assert (try { let _ = unpack("$folder/b.zip", "$folder/other")?; "" } catch { Trouble { message } => message.clone() }) == "b.zip cannot be read: this is no ZIP file, or it is broken"
+        std.sys.Fs.remove_tree(folder)?
+    }
+}

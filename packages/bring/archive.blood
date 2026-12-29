@@ -1,0 +1,140 @@
+/// Takes the files out of a ZIP file. `pkg/zip` refuses the whole file when one part has a password, a rare packing or a name in an old alphabet; here only that part is left out.
+namespace bring
+
+const MOST_UNPACKED: u64 = 4294967296
+const MOST_FILES: u64 = 20000
+const NO_ZIP: str = "this is no ZIP file, or it is broken"
+
+/// One file in it. `sum` is the checksum of its bytes, and `at` the place of its own head.
+struct Member { name: str, folder: bool, taken: bool, plain: bool, sum: u32, packed: u64, size: u64, at: u64 }
+
+fn four(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+
+/// The letters of old names from 128 on, those of the first IBM PC, as the format says.
+const OLD_LETTERS: str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ "
+
+fn name_of(bytes: [u8]) -> str {
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(name) { return name }
+    let letters = [c for c in OLD_LETTERS.chars()]
+    let made = ""
+    for byte in bytes { std.text.push_char(mut made, if byte < 128 { std.text.Char(byte.to_u32()) } else { letters[(byte - 128).to_u64()] }) }
+    made
+}
+
+/// Whether a file with this name lies inside of the folder that gets it.
+fn safe_name(name: str) -> bool {
+    if name == "" || name.len() > 400 || name.starts_with("/") { return false }
+    for i in 0..name.len() { let c = name.byte(i); if c < 32 || c == ':' || c == '\\' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return false } }
+    for piece in name.split("/") { if piece == ".." || piece == "." { return false } }
+    true
+}
+
+/// Where the list of the files is: its first byte, its end, and how many there are.
+fn list_of(bytes: [u8]) -> (u64, u64, u64) fails { assets.Broken } {
+    if bytes.len() < 22 { fail wrong(NO_ZIP) }
+    let at = bytes.len() - 22
+    // Behind the last head there is only a remark of at most 65535 bytes.
+    let first = at - std.num.min(at, 65535)
+    while four(bytes, at) != 0x06054b50 { if at == first { fail wrong(NO_ZIP) }; at -= 1 }
+    let (disk, start_disk, here, count, size, start, end) = (pair(bytes, at + 4), pair(bytes, at + 6), pair(bytes, at + 8), pair(bytes, at + 10), four(bytes, at + 12), four(bytes, at + 16), at)
+    if at >= 76 && four(bytes, at - 20) == 0x07064b50 {
+        let long = at - 76
+        if four(bytes, long) != 0x06064b50 { long = std.bytes.load_u64_le(bytes, at - 12) }
+        if long > bytes.len() - 56 || four(bytes, long) != 0x06064b50 || std.bytes.load_u64_le(bytes, long + 4) < 44 || four(bytes, at - 4) != 1 { fail wrong(NO_ZIP) }
+        disk = four(bytes, long + 16)
+        start_disk = four(bytes, long + 20)
+        here = std.bytes.load_u64_le(bytes, long + 24)
+        count = std.bytes.load_u64_le(bytes, long + 32)
+        size = std.bytes.load_u64_le(bytes, long + 40)
+        start = std.bytes.load_u64_le(bytes, long + 48)
+        end = at - 76
+    }
+    if here != count || (disk != 0 || start_disk != 0) && (disk != 1 || start_disk != 1) { fail wrong(NO_ZIP) }
+    if size > end || start > end - size || size / 46 < count { fail wrong(NO_ZIP) }
+    (start, start + size, count)
+}
+
+/// Sizes and places from 4 GB on stand behind the name. `rest` is what is there.
+fn long_numbers(rest: [u8], mut size: u64, mut packed: u64, mut place: u64) fails { assets.Broken } {
+    let at: u64 = 0
+    while at < rest.len() {
+        if at + 4 > rest.len() { fail wrong(NO_ZIP) }
+        let end = at + 4 + pair(rest, at + 2)
+        if end > rest.len() { fail wrong(NO_ZIP) }
+        if pair(rest, at) != 1 { at = end; continue }
+        at += 4
+        for i in 0..3u32 {
+            if (match i { 0 => size, 1 => packed, _ => place }) != 0xffffffff { continue }
+            if at + 8 > end { fail wrong(NO_ZIP) }
+            let number = std.bytes.load_u64_le(rest, at)
+            match i { 0 => { size = number }, 1 => { packed = number }, _ => { place = number } }
+            at += 8
+        }
+        return
+    }
+}
+
+fn members_of(bytes: [u8]) -> Vec<Member> fails { assets.Broken } {
+    let (at, end, count) = list_of(bytes)?
+    if count > MOST_FILES { fail wrong("more than 20000 files in the ZIP file") }
+    let members: Vec<Member> = []
+    let whole: u64 = 0
+    for _ in 0..count {
+        if at + 46 > end || four(bytes, at) != 0x02014b50 { fail wrong(NO_ZIP) }
+        let (flags, method) = (pair(bytes, at + 8), pair(bytes, at + 10))
+        let (sum, packed, size) = (std.bytes.load_u32_le(bytes, at + 16), four(bytes, at + 20), four(bytes, at + 24))
+        let (about, place) = (four(bytes, at + 38), four(bytes, at + 42))
+        let name = at + 46
+        let rest = name + pair(bytes, at + 28)
+        let remark = rest + pair(bytes, at + 30)
+        at = remark + pair(bytes, at + 32)
+        // The bit 8192 hides the names themselves.
+        if at > end || flags & 8192 != 0 || size > 0 && packed == 0 { fail wrong(NO_ZIP) }
+        if size == 0xffffffff || packed == 0xffffffff || place == 0xffffffff { long_numbers(bytes[rest..remark], mut size, mut packed, mut place)? }
+        if place > bytes.len() || packed > bytes.len() || place + 30 + packed > bytes.len() { fail wrong(NO_ZIP) }
+        if size > MOST_FILE || whole + size > MOST_UNPACKED { fail wrong("the ZIP file grows to more than 4 GB, or one file in it to more than 1 GB") }
+        whole += size
+        let named = name_of(bytes[name..rest])
+        // A link of Unix has the kind 10. The bits 1 and 64 are a password, 32 is a change to an older file.
+        let taken = safe_name(named) && about >> 28 != 10 && flags & 97 == 0 && (method == 0 || method == 8)
+        members.push(Member { folder: named.ends_with("/") || about & 16 != 0, name: named, taken, plain: method == 0, sum, packed, size, at: place })
+    }
+    members
+}
+
+/// The bytes of one file, which come into `made`.
+fn Member.unpack(me: Member, bytes: [u8], mut tables: std.compress.deflate.InflateScratch, mut made: Vec<u8>) fails { assets.Broken } {
+    made.clear()
+    if me.size == 0 { return }
+    let broken = "the ZIP file is broken at ${me.name}"
+    if four(bytes, me.at) != 0x04034b50 { fail wrong(broken) }
+    let from_ = me.at + 30 + pair(bytes, me.at + 26) + pair(bytes, me.at + 28)
+    let room = if me.plain { me.size } else { me.packed }
+    if from_ > bytes.len() || room > bytes.len() - from_ { fail wrong(broken) }
+    if me.plain { made.push_bytes(bytes[from_..from_ + room]) } else {
+        let _ = std.compress.deflate.inflate_consumed_with_scratch_into(bytes[from_..from_ + room], std.compress.deflate.Options { max_out: me.size, max_blocks: me.packed, size_hint: me.size }, std.compress.deflate.WINDOW, mut tables, mut made) ?? fail wrong(broken)
+    }
+    if made.len() != me.size || std.hash.crc32(made) != me.sum { fail wrong(broken) }
+}
+
+/// Writes the files of a ZIP file into a folder and tells how many it left out: those with a bad name, a link or a password.
+fn unpack(file: str, folder: str) -> u64 needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read_regular_bounded(file, MOST_FILE) ?? fail Trouble { message: "cannot read $file, or it is larger than 1 GB" }
+    let left: u64 = 0
+    try {
+        let tables = std.compress.deflate.InflateScratch.new()
+        let made: Vec<u8> = []
+        let last = ""
+        std.sys.Fs.make_dir_all(folder)?
+        for member in members_of(bytes)? {
+            if member.folder { continue }
+            if !member.taken { left += 1; continue }
+            member.unpack(bytes, mut tables, mut made)?
+            let path = "$folder/${member.name}"
+            let own = folder_of(path)
+            if own != last { std.sys.Fs.make_dir_all(own)?; last = own }
+            std.sys.Fs.write(path, made)?
+        }
+    } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" }, std.sys.IoError { path, .. } => fail Trouble { message: "cannot write $path" } }
+    left
+}

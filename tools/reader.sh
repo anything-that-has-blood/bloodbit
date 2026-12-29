@@ -1,6 +1,6 @@
 #!/bin/sh
-# Gets `bloodbit-read`, the program that reads files of other tools (models, pictures, sounds, fonts, archives), into .tools/reader. `tools/assets.sh` calls it each time; when the program is there and fits, it ends at once.
-# The release `reader` has it ready for Linux, Windows and macOS, and tools/reader/ready.txt has the checksums. When there is none for this source and this computer, it is built.
+# Gets `bloodbit-read`, the program that reads files of other tools (models, pictures, sounds, fonts), into .tools/reader. `tools/assets.sh` calls it each time; when the program is there and fits, it ends at once.
+# The release `reader` has it ready for Linux, Windows and macOS, and tools/reader/ready.txt has the checksums. When there is none for this source and this computer, it is built; without cmake the one before it does.
 #   sh tools/reader.sh build   always builds. Needs git, a C and C++ compiler, cmake and ninja. JOBS says how many files it compiles at once.
 #   sh tools/reader.sh key     tells the name of this source, which the files of the release carry
 #   sh tools/reader.sh system  tells the name of this computer in ready.txt
@@ -19,9 +19,12 @@ esac
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 key=$(cd "$here" && cat tools/reader.sh tools/reader/CMakeLists.txt tools/reader/*.cpp tools/reader/*.hpp | tr -d '\r' | sum | cut -c1-16)
 case "$1" in key) echo "$key"; exit 0 ;; system) echo "$system"; exit 0 ;; esac
+export PATH="$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 if [ "$1" != build ]; then
+    ready=$(tr -d '\r' < "$here/tools/reader/ready.txt" | grep " $system " || true)
+    case "$ready" in "" | *"$key "*) ;; *) command -v cmake >/dev/null || key=$(echo "$ready" | tail -1 | cut -d' ' -f1) ;; esac
     [ ! -x "$program" ] || [ "$(cat "$build/key" 2>/dev/null)" != "$key" ] || exit 0
-    expected=$(tr -d '\r' < "$here/tools/reader/ready.txt" | sed -n "s/^$key $system //p")
+    expected=$(echo "$ready" | sed -n "s/^$key $system //p")
     if [ -n "$expected" ]; then
         mkdir -p "$build"
         if sh "$here/tools/fetch.sh" "https://github.com/anything-that-has-blood/bloodbit/releases/download/reader/bloodbit-read-$key-$system" "$expected" "$build/coming"; then
@@ -35,7 +38,6 @@ if [ "$1" != build ]; then
     fi
 fi
 echo "Builds bloodbit-read (C++): about two minutes." >&2
-export PATH="$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 mkdir -p "$libs"
 
 # A repository at one commit, and of it only the folders that are named.
@@ -61,7 +63,6 @@ take bcdec iOrange/bcdec 80859ed3b7afb1c527a2a99d70c61457bea72d0c /bcdec.h /LICE
 take basisu BinomialLLC/basis_universal 9bebe16726b3a61c8c213eeee3b7cffb462ef34e /transcoder /zstd /LICENSE
 take tinyexr syoyo/tinyexr b9502408878645e830583a87380bd2a3851438f6 /include /src /deps/zstd /deps/math /LICENSE
 take libwebp webmproject/libwebp 4fa21912338357f89e4fd51cf2368325b59e9bd9 /src /COPYING /PATENTS
-take miniz richgel999/miniz 77d0dce8627735138c51770d1799a1ef48f2117d '/*.c' '/*.h' /LICENSE
 take ogg xiph/ogg be05b13e98b048f0b5a0f5fa8ce514d56db5f822 /include /src /COPYING
 take vorbis xiph/vorbis 0657aee69dec8508a0011f47f3b69d7538e9d262 /include /lib /COPYING
 

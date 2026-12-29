@@ -22,7 +22,7 @@ static std::string task_of(const std::string& kind) {
     for (const char* one : {".wav", ".mp3", ".flac"}) if (kind == one) return "sound";
     for (const char* one : {".ttf", ".otf"}) if (kind == one) return "font";
     for (const char* one : {".hdr", ".exr"}) if (kind == one) return "light";
-    return kind == ".zip" ? "unpack" : "picture";
+    return "picture";
 }
 
 static Bytes damaged(const Bytes& whole, uint64_t seed) {
