@@ -100,6 +100,7 @@ licence = "CC-BY-4.0"
 address = "https://example.org"
 ```
 
+- **A path on Windows**: write `/` in place of `\`, as in `"C:/maps/town.tif"`, or put it between single quotes, `'C:\maps\town.tif'`. Between double quotes a `\` begins a sign, and the command says so.
 - **GeoTIFF**, also as BigTIFF and "cloud optimized": from an address only the blocks of the place come. Whole numbers and numbers with a point of 8 to 64 bits, in strips or tiles, plain, LZW, Deflate or Zstandard, with predictors.
 - Places in degrees (EPSG:4326, 4258), UTM (326xx, 327xx, 258xx, 269xx) or those of web maps (3857). For another one the answer names the command that changes it.
 - **OpenStreetMap**: a source for `lines` has files `.osm` or `.osm.pbf`, for example a part of a country that you downloaded: `[source.town]`, `files = ["maps/town.osm.pbf"]`, `licence = "ODbL-1.0"`. Relations are not read: a lake or a house with a hole in several lines stays out.
