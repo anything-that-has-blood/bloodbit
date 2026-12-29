@@ -214,3 +214,14 @@ MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPEC
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
+
+## Engadin
+
+The land of the example `engadin` comes from map data, cut out, changed and packed by `tools/bit maps`:
+
+- Heights: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+- What covers the ground: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Roads, rails, rivers and houses, all files in `examples/engadin/land/ways`: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Overture Maps Foundation, Microsoft and TomTom, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). These files stay under it, not under the MIT licence.
+- The runway: [OurAirports](https://ourairports.com), public domain.
+
+See [the credits](examples/engadin/CREDITS.txt).

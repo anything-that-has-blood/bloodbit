@@ -1,0 +1,296 @@
+/// From the lines of a map to a net that somebody can drive on: cut at the rim of the land, joined where lines of the same kind go on, with fewer points, and with heights that a car can climb.
+namespace maps
+
+/// What the words of a map become in the net of a game. `half` is half of the width in metres, and `climb` the steepest climb.
+struct Rank { kind: str, words: str, lanes: u32, lane: f64, edge: f64, speed: f64, climb: f64, one_way: bool }
+
+const RANKS: [Rank; 9] = [
+    Rank { kind: "motorway", words: "motorway", lanes: 2, lane: 3.7, edge: 1.5, speed: 33.0, climb: 0.06, one_way: true }
+    Rank { kind: "main", words: "trunk primary", lanes: 2, lane: 3.4, edge: 0.9, speed: 22.0, climb: 0.1, one_way: false }
+    Rank { kind: "road", words: "secondary tertiary", lanes: 2, lane: 3.0, edge: 0.6, speed: 18.0, climb: 0.12, one_way: false }
+    Rank { kind: "street", words: "residential unclassified living_street", lanes: 2, lane: 2.5, edge: 0.4, speed: 9.0, climb: 0.16, one_way: false }
+    Rank { kind: "lane", words: "service", lanes: 1, lane: 3.0, edge: 0.3, speed: 6.0, climb: 0.18, one_way: false }
+    Rank { kind: "track", words: "track", lanes: 1, lane: 2.6, edge: 0.2, speed: 5.0, climb: 0.22, one_way: false }
+    Rank { kind: "path", words: "path footway pedestrian cycleway bridleway steps", lanes: 1, lane: 1.4, edge: 0.1, speed: 1.4, climb: 0.45, one_way: false }
+    Rank { kind: "rail", words: "standard_gauge narrow_gauge light_rail rail", lanes: 1, lane: 3.0, edge: 0.6, speed: 20.0, climb: 0.07, one_way: false }
+    Rank { kind: "tram", words: "tram", lanes: 1, lane: 2.6, edge: 0.2, speed: 11.0, climb: 0.09, one_way: false }
+]
+
+fn Rank.half(me: Rank) -> f64 { me.lanes.to_f64() * me.lane * 0.5 + me.edge }
+fn rank_of(thing: Thing) -> Option<u64> {
+    if thing.family != "road" && thing.family != "rail" { return .None }
+    for i in 0..RANKS.len() { if RANKS[i].words.split(" ").any({ word => word == thing.class }) { return .Some(i) } }
+    .None
+}
+
+/// Ground, bridge or tunnel.
+@derive(Copy, Eq) enum Lies { Ground, Bridge, Tunnel }
+
+/// A line from one knot to another one. `lies` has one word less than `points`.
+struct Track { rank: u64, name: str, points: Vec<(f64, f64)>, lies: Vec<Lies>, from_: str, to: str }
+
+fn way_between(a: (f64, f64), b: (f64, f64)) -> f64 { let (x, y) = (b.0 - a.0, b.1 - a.1); std.f64.sqrt(x * x + y * y) }
+
+/// Cuts a line at its joints.
+fn tracks_of(thing: Thing, number: u64) -> Vec<Track> {
+    let all: Vec<Track> = []
+    let rank = rank_of(thing) ?? return all
+    if thing.lines.is_empty() || thing.lines[0].len() < 2 { return all }
+    let line = thing.lines[0].clone()
+    let along: Vec<f64> = [0.0]
+    for i in 1..line.len() { along.push(along[i - 1] + way_between(line[i - 1], line[i])) }
+    let long = along[line.len() - 1]
+    if long <= 0.0 { return all }
+    let knots: Vec<Option<str>> = Vec.filled(line.len(), Option<str>.None)
+    for (name, share) in thing.joints {
+        let best: u64 = 0
+        for i in 1..line.len() { if std.f64.abs(along[i] - share * long) < std.f64.abs(along[best] - share * long) { best = i } }
+        knots[best] = .Some(name.clone())
+    }
+    if knots[0].is_none() { knots[0] = .Some("$number start") }
+    if knots[line.len() - 1].is_none() { knots[line.len() - 1] = .Some("$number end") }
+    let start = if knots[0] is .Some(name) { name.clone() } else { "" }
+    let now = Track { rank, name: thing.name.clone(), points: [line[0]], lies: [], from_: start, to: "" }
+    for i in 1..line.len() {
+        let middle = (along[i - 1] + along[i]) * 0.5 / long
+        let lies = Lies.Ground
+        for mark in thing.marks { if middle >= mark.from_ && middle <= mark.to { lies = if mark.what == "bridge" { .Bridge } else { .Tunnel } } }
+        now.points.push(line[i])
+        now.lies.push(lies)
+        if knots[i] is .Some(name) { now.to = name.clone(); all.push(now.clone()); now = Track { rank, name: thing.name.clone(), points: [line[i]], lies: [], from_: name.clone(), to: "" } }
+    }
+    all
+}
+
+/// The parts of a track inside of a square, with a new knot where it leaves.
+fn Track.inside(me: Track, low: f64, high: f64, mut count: u64) -> Vec<Track> {
+    let all: Vec<Track> = []
+    let now: Option<Track> = .None
+    for i in 1..me.points.len() {
+        let (a, b) = (me.points[i - 1], me.points[i])
+        let (first, last) = cut_line(a, b, low, high) ?? { if now is .Some(one) { all.push(one.clone()); now = .None }; continue }
+        let one = now ?? { let from_ = if first == 0.0 && i == 1 { me.from_.clone() } else { count += 1; "rim $count" }; Track { rank: me.rank, name: me.name.clone(), points: [mixed(a, b, first)], lies: [], from_, to: "" } }
+        one.points.push(mixed(a, b, last))
+        one.lies.push(me.lies[i - 1])
+        if last < 1.0 { count += 1; one.to = "rim $count"; all.push(one.clone()); now = .None } else { one.to = me.to.clone(); now = .Some(one) }
+    }
+    if now is .Some(one) { all.push(one.clone()) }
+    all
+}
+
+fn mixed(a: (f64, f64), b: (f64, f64), share: f64) -> (f64, f64) { if share == 0.0 { a } else if share == 1.0 { b } else { (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share) } }
+
+/// Which part of a line lies in a square.
+fn cut_line(a: (f64, f64), b: (f64, f64), low: f64, high: f64) -> Option<(f64, f64)> {
+    let (first, last) = (0.0f64, 1.0f64)
+    for (from_, way) in [(a.0, b.0 - a.0), (a.1, b.1 - a.1)] {
+        if way == 0.0 { if from_ < low || from_ > high { return .None }; continue }
+        let (one, two) = ((low - from_) / way, (high - from_) / way)
+        first = std.f64.max(first, std.f64.min(one, two))
+        last = std.f64.min(last, std.f64.max(one, two))
+    }
+    if first < last { .Some((first, last)) } else { .None }
+}
+
+/// Which knots became one.
+struct Knots { over: std.Map<str, str> = std.Map.new() }
+fn Knots.of(me: Knots, name: str) -> str { let at = name.clone(); while me.over.lookup(at) is .Some(next) { at = next }; at }
+
+/// Metres: knots nearer than this are one crossing.
+const NEAR: f64 = 7.0
+
+/// Lines of the same kind that go on in each other become one, and very short ones between two crossings go away.
+fn joined(move tracks: Vec<Track>) -> Vec<Track> {
+    let knots = Knots {}
+    let places: std.Map<str, (f64, f64)> = std.Map.new()
+    let left: Vec<Track> = []
+    for one in tracks {
+        let long = 0.0
+        for i in 1..one.points.len() { long += way_between(one.points[i - 1], one.points[i]) }
+        let (a, b) = (knots.of(one.from_), knots.of(one.to))
+        if long < NEAR { if a != b { let _ = knots.over.insert(b, a) }; continue }
+        left.push(one.clone())
+    }
+    for one in mut left {
+        one.from_ = knots.of(one.from_)
+        one.to = knots.of(one.to)
+        for (name, i) in [(one.from_.clone(), 0u64), (one.to.clone(), one.points.len() - 1)] { if places.lookup(name) is .Some(at) { one.points[i] = at } else { let _ = places.insert(name.clone(), one.points[i]) } }
+    }
+    let at: std.Map<str, Vec<u64>> = std.Map.new()
+    for i in 0..left.len() { for name in [left[i].from_.clone(), left[i].to.clone()] { let list = at.lookup(name) ?? []; list.push(i); let _ = at.insert(name.clone(), move list) } }
+    let used: Vec<bool> = Vec.filled(left.len(), false)
+    let made: Vec<Track> = []
+    for only_ends in [true, false] {
+        for i in 0..left.len() {
+            if used[i] { continue }
+            let (first, last) = (goes_on(left, at, i, left[i].from_), goes_on(left, at, i, left[i].to))
+            if only_ends && first is .Some(_) && last is .Some(_) { continue }
+            let now = if first is .Some(_) && last is .None { left[i].back() } else { left[i].clone() }
+            used[i] = true
+            let here = i
+            while goes_on(left, at, here, now.to) is .Some(next) {
+                if used[next] { break }
+                used[next] = true
+                let more = if left[next].from_ == now.to { left[next].clone() } else { left[next].back() }
+                for k in 1..more.points.len() { now.points.push(more.points[k]); now.lies.push(more.lies[k - 1]) }
+                if now.name == "" { now.name = more.name.clone() }
+                now.to = more.to.clone()
+                here = next
+            }
+            made.push(move now)
+        }
+    }
+    made
+}
+
+/// The one other line of the same kind at a knot, when there are just the two.
+fn goes_on(all: [Track], at: std.Map<str, Vec<u64>>, one: u64, knot: str) -> Option<u64> {
+    let list = at.lookup(knot)?
+    if list.len() != 2 || list[0] == list[1] { return .None }
+    let other = if list[0] == one { list[1] } else { list[0] }
+    if all[other].rank != all[one].rank || RANKS[all[one].rank].one_way && !(all[one].to == knot && all[other].from_ == knot || all[one].from_ == knot && all[other].to == knot) { return .None }
+    .Some(other)
+}
+
+fn Track.back(me: Track) -> Track { Track { rank: me.rank, name: me.name.clone(), points: [me.points[me.points.len() - 1 - i] for i in 0..me.points.len()], lies: [me.lies[me.lies.len() - 1 - i] for i in 0..me.lies.len()], from_: me.to.clone(), to: me.from_.clone() } }
+
+/// Metres: a point nearer to the line of the others goes away, and no piece is longer than `LONGEST`.
+const OFF: f64 = 0.9
+const LONGEST: f64 = 60.0
+const SHORTEST_PIECE: f64 = 8.0
+
+/// Fewer points for the same line. Points where a bridge begins stay.
+fn Track.simple(me: Track) -> Track {
+    let count = me.points.len()
+    let stays: Vec<bool> = [i == 0 || i == count - 1 || me.lies[i - 1] != me.lies[i] for i in 0..count]
+    let marks: Vec<u64> = [i for i in 0..count if stays[i]]
+    for k in 1..marks.len() { thin(me.points, marks[k - 1], marks[k], mut stays) }
+    let made = Track { rank: me.rank, name: me.name.clone(), points: [me.points[0]], lies: [], from_: me.from_.clone(), to: me.to.clone() }
+    let last: u64 = 0
+    for i in 1..count {
+        if !stays[i] { continue }
+        let long = way_between(me.points[last], me.points[i])
+        let end = i == count - 1
+        if long < SHORTEST_PIECE && !end && me.lies[i - 1] == me.lies[i] { continue }
+        if long < SHORTEST_PIECE && end && made.points.len() > 1 { made.points[made.points.len() - 1] = me.points[i]; continue }
+        let parts = std.num.max(std.f64.ceil(long / LONGEST).to_u64(), 1)
+        for k in 1..=parts { made.points.push(mixed(me.points[last], me.points[i], k.to_f64() / parts.to_f64())); made.lies.push(me.lies[last]) }
+        last = i
+    }
+    made
+}
+
+/// Douglas and Peucker: keeps the point that is farthest from the straight line, as long as it is too far.
+fn thin(points: [(f64, f64)], first: u64, last: u64, mut stays: Vec<bool>) {
+    if last <= first + 1 { return }
+    let (a, b) = (points[first], points[last])
+    let (x, y) = (b.0 - a.0, b.1 - a.1)
+    let long = x * x + y * y
+    let best = (first, 0.0f64)
+    for i in first + 1..last {
+        let one = points[i]
+        let share = if long == 0.0 { 0.0 } else { std.f64.clamp(((one.0 - a.0) * x + (one.1 - a.1) * y) / long, 0.0, 1.0) }
+        let far = way_between(one, (a.0 + x * share, a.1 + y * share))
+        if far > best.1 { best = (i, far) }
+    }
+    if best.1 <= OFF { return }
+    stays[best.0] = true
+    thin(points, first, best.0, mut stays)
+    thin(points, best.0, last, mut stays)
+}
+
+/// The net of a land: places, and lines through them.
+struct Web { places: Vec<(f64, f64)> = [], heights: Vec<f64> = [], lines: Vec<Line> = [] }
+struct Line { rank: u64, name: str, at: Vec<u64>, lies: Vec<Lies> }
+
+/// All roads and rails of a map inside of a land.
+fn web_of(things: [Thing], ranks: [str], half: f64) -> Web {
+    let tracks: Vec<Track> = []
+    let count: u64 = 0
+    for i in 0..things.len() {
+        let rank = rank_of(things[i]) ?? continue
+        if !ranks.to_vec().contains(RANKS[rank].kind) { continue }
+        for track in tracks_of(things[i], i) { for part in track.inside(-half, half, mut count) { tracks.push(part.clone()) } }
+    }
+    let web = Web {}
+    let knots: std.Map<str, u64> = std.Map.new()
+    for one in joined(move tracks) {
+        let track = one.simple()
+        if track.points.len() < 2 || track.from_ == track.to && track.points.len() < 4 { continue }
+        let at: Vec<u64> = []
+        for i in 0..track.points.len() {
+            let name = if i == 0 { track.from_.clone() } else if i == track.points.len() - 1 { track.to.clone() } else { "" }
+            if name != "" { if knots.lookup(name) is .Some(known) { at.push(known); continue }; let _ = knots.insert(name, web.places.len()) }
+            at.push(web.places.len())
+            web.places.push(track.points[i])
+        }
+        web.lines.push(Line { rank: track.rank, name: track.name.clone(), at, lies: track.lies.clone() })
+    }
+    web
+}
+
+/// Gives the net its heights: near the ground, but even, without a step at a crossing, and no steeper than its kind allows. Bridges and tunnels go straight from one end to the other.
+/// Gives the bridges, the tunnels, and the largest way between road and ground.
+fn Web.lift(mut me: Web, ground: |f64, f64| -> f64) -> (u64, u64, f64, u64) {
+    let first: Vec<f64> = [ground(one.0, one.1) for one in me.places]
+    let bound: Vec<f64> = Vec.filled(me.places.len(), 0.0f64)
+    let beside_: Vec<Vec<(u64, f64, f64)>> = Vec.filled(me.places.len(), [])
+    let (bridges, tunnels): (u64, u64) = (0, 0)
+    for line in me.lines {
+        for i in 1..line.at.len() {
+            let (a, b) = (line.at[i - 1], line.at[i])
+            let long = std.f64.max(way_between(me.places[a], me.places[b]), 1.0)
+            beside_[a].push((b, long, RANKS[line.rank].climb))
+            beside_[b].push((a, long, RANKS[line.rank].climb))
+            if line.lies[i - 1] == .Ground { bound[a] += long; bound[b] += long } else if i == 1 || line.lies[i - 2] != line.lies[i - 1] { if line.lies[i - 1] == .Bridge { bridges += 1 } else { tunnels += 1 } }
+        }
+    }
+    let heights = first.clone()
+    for turn in 0..400u32 {
+        for i in 0..heights.len() {
+            if beside_[i].is_empty() { continue }
+            let (sum, all) = (0.0f64, 0.0f64)
+            for (other, long, _) in beside_[i] { sum += heights[other] / long; all += 1.0 / long }
+            let hold = if bound[i] == 0.0 { 0.0 } else { bound[i] / 2400.0 * (if first[i] > heights[i] + 1.5 { 0.35 } else { 1.0 }) }
+            heights[i] = (sum + first[i] * hold) / (all + hold)
+        }
+        if turn < 200 { continue }
+        for i in 0..heights.len() { for (other, long, climb) in beside_[i] {
+            let over = std.f64.abs(heights[other] - heights[i]) - climb * long
+            if over > 0.0 { let half = over * (if heights[other] > heights[i] { 0.5 } else { -0.5 }); heights[i] += half; heights[other] -= half }
+        } }
+    }
+    let (most, where_): (f64, u64) = (0.0, 0)
+    for i in 0..heights.len() { if bound[i] > 0.0 && std.f64.abs(heights[i] - first[i]) > most { most = std.f64.abs(heights[i] - first[i]); where_ = i } }
+    me.heights = move heights
+    (bridges, tunnels, most, where_)
+}
+
+/// The kilometres of each kind.
+fn Web.lengths(me: Web) -> Vec<(str, f64)> {
+    let all: Vec<(str, f64)> = []
+    for i in 0..RANKS.len() {
+        let sum = 0.0
+        for line in me.lines { if line.rank == i { for k in 1..line.at.len() { sum += way_between(me.places[line.at[k - 1]], me.places[line.at[k]]) } } }
+        if sum > 0.0 { all.push((RANKS[i].kind, sum / 1000.0)) }
+    }
+    all
+}
+
+/// The file for `roads.read_drawn`: places, and ways through them.
+fn Web.text(me: Web) -> str {
+    let made: str = "# Places of a net in metres from the middle of the land: x to the east, height, z to the south. Then the ways, each with its kind and the numbers of its places, from 0.\n"
+    for i in 0..me.places.len() { made.push("at ${tenths(me.places[i].0)} ${hundredths(me.heights[i])} ${tenths(me.places[i].1)}\n") }
+    for line in me.lines { made.push("way ${RANKS[line.rank].kind}"); for one in line.at { made.push(" $one") }; made.push("${if line.name == "" { "" } else { " # ${plain_word(line.name)}" }}\n") }
+    made
+}
+
+fn hundredths(number: f64) -> str { "${std.f64.round(number * 100.0) / 100.0}" }
+fn plain_word(name: str) -> str { name.replace("\n", " ").replace("\r", " ").replace(";", ",") }
+
+/// The kinds that the net has, for `roads.Net.of`.
+fn Web.kinds(me: Web) -> str {
+    let made = "# The kinds of ways of this land. Copy it to change them.\n"
+    for (kind, _) in me.lengths() { for one in RANKS { if one.kind == kind { made = "$made\n[kind.$kind]\nnet = \"${if kind == "rail" { "rail" } else if kind == "tram" { "tram" } else { "road" }}\"\nlanes = ${one.lanes}\none_way = ${one.one_way}\nlane = ${one.lane}\nedge = ${one.edge}\nspeed = ${one.speed}\nclimb = ${one.climb}\n" } } }
+    made
+}

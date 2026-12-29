@@ -1,0 +1,182 @@
+/// Room for roads, rails and rivers in the ground of a true land, from small files beside those of the heights.
+namespace land
+
+/// What lies in a bed.
+@derive(Copy, Eq, std.Show) pub enum Lane { Road, Rail, Path, Water }
+
+/// A straight piece of a way with the height of its middle at both ends. `half` is half of its width.
+@derive(Copy, std.Show) pub struct Bed { pub lane: Lane, pub from_: geo.Place, pub to: geo.Place, pub half: f32 }
+
+/// Tiles with coarser steps than this do not show the beds, because they are narrower than two heights.
+const BED_STEP: f64 = 5.0
+/// Metres of level ground beside a way, how steep the ground goes on from there, and how far.
+const SHOULDER: f32 = 1.4
+const BANK: f32 = 0.62
+const BANK_REACH: f32 = 14.0
+/// The ground lies so far below a way, and so far below the surface of a river.
+const BELOW: f32 = 0.12
+const DEPTH: f32 = 1.1
+const BED_BYTES: u64 = 32
+
+fn bed_name(folder: str, tile: Tile) -> str { "$folder/${tile.level}.${tile.x}.${tile.z}.bed" }
+
+/// The beds of a tile in squares, so that a place asks only those near it.
+struct Beds { all: Vec<Bed> = [], left: f64 = 0.0, back: f64 = 0.0, wide: f64 = 1.0, squares: Vec<Vec<u32>> = [] }
+const SQUARES: i64 = 16
+
+fn put_number(mut to: Vec<u8>, number: f32) { let bits = std.f32.to_bits(number); for k in 0..4u32 { to.push((bits >> k * 8 & 255).to_u8()) } }
+fn number_at(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(bytes[at].to_u32() | bytes[at + 1].to_u32() << 8 | bytes[at + 2].to_u32() << 16 | bytes[at + 3].to_u32() << 24) }
+
+/// Makes the files of the beds, one for each of the finest tiles of the files: `land.cut_beds(chart.form(), chart.level, "land/osm", beds)`.
+pub fn cut_beds(form: Form, level: u32, folder: str, beds: [Bed]) -> Vec<(str, Vec<u8>)> requires level < form.levels {
+    let files: Vec<(str, Vec<u8>)> = []
+    let first = form.first ?? return files
+    let last = form.last ?? return files
+    let count = 1i64 << (form.levels - 1 - level).to_i64()
+    let wide = form.wide(level)
+    let made: std.Map<(i64, i64), Vec<u8>> = std.Map.new()
+    for bed in beds {
+        let reach = (bed.half + SHOULDER + BANK_REACH).to_f64() + BED_STEP * RIM.to_f64()
+        let (left, right) = (std.f64.floor((std.f64.min(bed.from_.x, bed.to.x) - reach) / wide).to_i64(), std.f64.floor((std.f64.max(bed.from_.x, bed.to.x) + reach) / wide).to_i64())
+        let (back, front) = (std.f64.floor((std.f64.min(bed.from_.z, bed.to.z) - reach) / wide).to_i64(), std.f64.floor((std.f64.max(bed.from_.z, bed.to.z) + reach) / wide).to_i64())
+        for z in back..=front { for x in left..=right {
+            let corner = form.corner(Tile { level, x, z })
+            let bytes = made.lookup((x, z)) ?? []
+            for number in [(bed.from_.x - corner.x).to_f32(), bed.from_.y.to_f32(), (bed.from_.z - corner.z).to_f32(), (bed.to.x - corner.x).to_f32(), bed.to.y.to_f32(), (bed.to.z - corner.z).to_f32(), bed.half, lane_number(bed.lane)] { put_number(mut bytes, number) }
+            let _ = made.insert((x, z), move bytes)
+        } }
+    }
+    for z in first.1 * count..last.1 * count { for x in first.0 * count..last.0 * count { let bytes: Vec<u8> = ['b', 'e', 'd', '1']; bytes.push_bytes(made.lookup((x, z)) ?? []); files.push((bed_name(folder, Tile { level, x, z }), move bytes)) } }
+    files
+}
+
+fn lane_number(lane: Lane) -> f32 { match lane { .Road => 0.0, .Rail => 1.0, .Path => 2.0, .Water => 3.0 } }
+fn lane_of(number: f32) -> Lane { if number < 0.5 { .Road } else if number < 1.5 { .Rail } else if number < 2.5 { .Path } else { .Water } }
+
+/// The beds of a file that a tile needs, which can be a small part of the tile of the file.
+fn Beds.read(form: Form, file: Tile, tile: Tile, bytes: [u8]) -> Beds {
+    let corner = form.corner(tile)
+    let rim = form.step(tile.level) * (RIM + 2).to_f64()
+    let me = Beds { left: corner.x - rim, back: corner.z - rim, wide: (form.wide(tile.level) + rim * 2.0) / SQUARES.to_f64() }
+    if bytes.len() < 4 || (bytes.len() - 4) % BED_BYTES != 0 { return me }
+    let from_ = form.corner(file)
+    for _ in 0..SQUARES * SQUARES { me.squares.push([]) }
+    for i in 0..(bytes.len() - 4) / BED_BYTES {
+        let numbers = [0.0f32; 8]
+        for k in 0..8u64 { numbers[k] = number_at(bytes, 4 + i * BED_BYTES + k * 4) }
+        let bed = Bed { lane: lane_of(numbers[7]), from_: geo.place(from_.x + numbers[0].to_f64(), numbers[1].to_f64(), from_.z + numbers[2].to_f64()), to: geo.place(from_.x + numbers[3].to_f64(), numbers[4].to_f64(), from_.z + numbers[5].to_f64()), half: numbers[6] }
+        let reach = (bed.half + SHOULDER + BANK_REACH).to_f64()
+        let (left, right) = (me.square(std.f64.min(bed.from_.x, bed.to.x) - reach - me.left), me.square(std.f64.max(bed.from_.x, bed.to.x) + reach - me.left))
+        let (back, front) = (me.square(std.f64.min(bed.from_.z, bed.to.z) - reach - me.back), me.square(std.f64.max(bed.from_.z, bed.to.z) + reach - me.back))
+        if right < 0 || front < 0 || left >= SQUARES || back >= SQUARES { continue }
+        for z in std.num.max(back, 0)..=std.num.min(front, SQUARES - 1) { for x in std.num.max(left, 0)..=std.num.min(right, SQUARES - 1) { me.squares[(z * SQUARES + x).to_u64()].push(me.all.len().to_u32()) } }
+        me.all.push(bed)
+    }
+    me
+}
+
+fn Beds.square(me: Beds, at: f64) -> i64 { std.f64.floor(at / me.wide).to_i64() }
+
+fn Beds.about(me: Beds, x: f64, z: f64) -> Vec<u32> {
+    if me.all.is_empty() { return [] }
+    let (column, row) = (me.square(x - me.left), me.square(z - me.back))
+    if column < 0 || row < 0 || column >= SQUARES || row >= SQUARES { return [] }
+    me.squares[(row * SQUARES + column).to_u64()].clone()
+}
+
+/// How far a place is from the middle of a bed, and the height of the bed there.
+fn Bed.near(me: Bed, x: f64, z: f64) -> (f32, f32) {
+    let (over, down) = ((me.to.x - me.from_.x).to_f32(), (me.to.z - me.from_.z).to_f32())
+    let (a, b) = ((x - me.from_.x).to_f32(), (z - me.from_.z).to_f32())
+    let share = geo.clamp((a * over + b * down) / std.f32.max(over * over + down * down, 0.0001), 0.0, 1.0)
+    let (dx, dz) = (a - over * share, b - down * share)
+    (std.f32.sqrt(dx * dx + dz * dz), me.from_.y.to_f32() + (me.to.y - me.from_.y).to_f32() * share)
+}
+
+/// The ground with room for the ways: cut into a hill, or filled up to them. Rivers only cut.
+fn Beds.shape(me: Beds, x: f64, z: f64, high: f32) -> f32 {
+    let some = me.about(x, z)
+    if some.is_empty() { return high }
+    let (low, top) = (-1.0e9f32, 1.0e9f32)
+    let nearest = (1.0e9f32, high)
+    let water = high
+    for i in some {
+        let bed = me.all[i.to_u64()]
+        let (far, at) = bed.near(x, z)
+        if bed.lane == .Water {
+            let share = far / std.f32.max(bed.half, 0.5)
+            if share < 1.6 { water = std.f32.min(water, at - DEPTH * std.f32.max(1.0 - share * share, 0.0) + std.f32.max(share - 1.0, 0.0) * 2.0) }
+            continue
+        }
+        let off = far - bed.half - SHOULDER
+        if off > BANK_REACH { continue }
+        if off <= 0.0 { if far - bed.half < nearest.0 { nearest = (far - bed.half, at - BELOW) }; continue }
+        low = std.f32.max(low, at - BELOW - off * BANK)
+        top = std.f32.min(top, at - BELOW + off * BANK)
+    }
+    if nearest.0 < 1.0e8 { return nearest.1 }
+    if water < high { return std.f32.max(std.f32.min(water, top), low) }
+    if low > top { (low + top) * 0.5 } else { geo.clamp(high, low, top) }
+}
+
+/// The nearest way of a kind and how many metres its edge is away, below 0 on the way itself. `.None` farther than some metres. For paints, and so that no tree stands on a road.
+pub fn Terrain.lane(me: Terrain, x: f64, z: f64) -> Option<(Lane, f32)> {
+    let best: Option<(Lane, f32)> = .None
+    for i in me.beds.about(x, z) {
+        let bed = me.beds.all[i.to_u64()]
+        let far = bed.near(x, z).0 - bed.half
+        if far > BANK_REACH { continue }
+        if best is .Some(one) { if one.1 <= far { continue } }
+        best = .Some((bed.lane, far))
+    }
+    best
+}
+
+/// The outline of a house, a lake, a wood or a field, or the line of a river.
+pub struct Outline {
+    /// `house`, `water`, `river` or `area`.
+    pub family: str = ""
+    /// The word of the map for it, such as `church`, `lake` or `farmland`.
+    pub class: str = ""
+    pub name: str = ""
+    /// Metres from the ground to the top of a house, or half of the width of a river; 0 when nobody knows.
+    pub height: f32 = 0.0
+    /// The height of the ground or of the water.
+    pub ground: f32 = 0.0
+    /// Metres from the middle of the land: x to the east, z to the south.
+    pub points: Vec<geo.Vec2> = []
+    /// The surface of a river in each of its points. Nothing for the others.
+    pub levels: Vec<f32> = []
+}
+
+/// Reads the outlines that `tools/bit maps` wrote: `land.outlines(app.bytes("examples/engadin/land/osm/houses.txt") ?? return)`. Each line has a family, a class, a height, the ground, a name, the points and for a river its levels.
+pub fn outlines(bytes: [u8]) -> Vec<Outline> {
+    let all: Vec<Outline> = []
+    for line in std.text.from_utf8_lossy(bytes).lines() {
+        let words = line.split(";")
+        if words.len() < 6 || line.starts_with("#") { continue }
+        let one = Outline { family: words[0].clone(), class: words[1].clone(), height: (std.num.parse_f64(words[2]) ?? 0.0).to_f32(), ground: (std.num.parse_f64(words[3]) ?? 0.0).to_f32(), name: words[4].clone() }
+        let numbers = [(std.num.parse_f64(word) ?? 0.0).to_f32() for word in words[5].split(" ")]
+        for i in 0..numbers.len() / 2 { one.points.push(geo.vec2(numbers[i * 2], numbers[i * 2 + 1])) }
+        if words.len() > 6 && words[6] != "" { one.levels = [(std.num.parse_f64(word) ?? 0.0).to_f32() for word in words[6].split(" ")] }
+        all.push(one)
+    }
+    all
+}
+
+/// How far the water of a river lies below its banks.
+const BRIM: f32 = 0.25
+
+/// The water of a river as a band, for `scene.mesh`. Its places are those of the world.
+pub fn Outline.water(me: Outline, colour: u32) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    if me.levels.len() != me.points.len() { return mesh }
+    let sides: Vec<(geo.Vec3, geo.Vec3)> = []
+    for i in 0..me.points.len() {
+        let way = me.points[std.num.min(i + 1, me.points.len() - 1)].sub(me.points[if i > 0 { i - 1 } else { 0 }]).normalized().scale(me.height * 1.15)
+        let (at, high) = (me.points[i], me.levels[i] - BRIM)
+        sides.push((geo.vec3(at.x + way.y, high, at.y - way.x), geo.vec3(at.x - way.y, high, at.y + way.x)))
+    }
+    for i in 1..sides.len() { mesh.quad(sides[i].1, sides[i - 1].1, sides[i - 1].0, sides[i].0, geo.hex(colour)) }
+    mesh
+}

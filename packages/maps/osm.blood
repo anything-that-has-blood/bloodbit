@@ -1,0 +1,181 @@
+/// Files of OpenStreetMap that somebody brought: `.osm` (XML) and `.osm.pbf`. Only what lies in the box of the land stays in the memory.
+namespace maps
+
+fn word_of(words: [(str, str)], key: str) -> str { for one in words { if one.0 == key { return one.1.clone() } }; "" }
+
+/// What a line of the map says of itself.
+fn thing_from(words: [(str, str)], closed: bool) -> Option<Thing> {
+    let one = Thing { family: "", name: word_of(words, "name") }
+    let road = word_of(words, "highway")
+    let rail = word_of(words, "railway")
+    let river = word_of(words, "waterway")
+    if word_of(words, "building") != "" && word_of(words, "building") != "no" { one.family = "house"; one.class = word_of(words, "building"); one.closed = closed } else if road != "" && word_of(words, "area") != "yes" { one.family = "road"; one.class = road.replace("_link", ""); if ["driveway", "parking_aisle"].any({ word => word == word_of(words, "service") }) { one.class = word_of(words, "service") } } else if ["rail", "narrow_gauge", "light_rail", "tram"].any({ word => word == rail }) { one.family = "rail"; one.class = rail } else if ["river", "stream", "canal"].any({ word => word == river }) { one.family = "water"; one.class = river } else {
+        for key in ["natural", "landuse", "leisure"] { if one.class == "" && word_of(words, key) != "" { one.class = word_of(words, key) } }
+        if one.class == "" || !closed { return .None }
+        one.family = if one.class == "water" { "water" } else { "area" }
+        one.closed = true
+    }
+    if one.family == "house" && !closed { return .None }
+    for what in ["bridge", "tunnel"] { let word = word_of(words, what); if word != "" && word != "no" && word != "building_passage" { one.marks.push(Mark { what: what.clone(), from_: 0.0, to: 1.0 }) } }
+    if word_of(words, "intermittent") == "yes" { one.class = "dry" }
+    one.height = metres_of(word_of(words, "height"))
+    one.floors = metres_of(word_of(words, "building:levels"))
+    one.wide = metres_of(word_of(words, "width"))
+    .Some(one)
+}
+
+/// `12`, `12.5 m` or `40'`.
+fn metres_of(word: str) -> f64 {
+    let small = word.trim().replace(",", ".")
+    if small.ends_with("'") || small.ends_with("ft") { return (number_of(small.replace("'", "").replace("ft", "")) ?? 0.0) * FOOT }
+    number_of(small.replace("m", "")) ?? 0.0
+}
+
+/// The lines of a map as they stand in the file: numbers of places, and words.
+struct Lines { nodes: std.Map<i64, (f64, f64)> = std.Map.new(), ways: Vec<(Vec<i64>, Vec<(str, str)>)> = [] }
+
+fn Lines.things(me: Lines) -> Vec<Thing> {
+    let uses: std.Map<i64, u32> = std.Map.new()
+    let some: Vec<(Thing, Vec<i64>)> = []
+    for (numbers, words) in me.ways {
+        let there = [one for one in numbers if me.nodes.lookup(one) is .Some(_)]
+        if there.len() < 2 { continue }
+        let closed = there.len() == numbers.len() && numbers.len() > 3 && numbers[0] == numbers[numbers.len() - 1]
+        let thing = thing_from(words, closed) ?? continue
+        if thing.family == "road" || thing.family == "rail" { for i in 0..there.len() { let _ = uses.insert(there[i], (uses.lookup(there[i]) ?? 0) + if i == 0 || i == there.len() - 1 { 2 } else { 1 }) } }
+        some.push((thing, there))
+    }
+    let made: Vec<Thing> = []
+    for (thing, numbers) in some {
+        let one = thing.clone()
+        let line: Vec<(f64, f64)> = [(me.nodes.lookup(number) ?? (0.0, 0.0)) for number in numbers]
+        if one.family == "road" || one.family == "rail" {
+            let flat = std.f64.cos(line[0].1 * std.f64.PI / 180.0)
+            let along: Vec<f64> = [0.0]
+            for i in 1..line.len() { along.push(along[i - 1] + way_between((line[i - 1].0 * flat, line[i - 1].1), (line[i].0 * flat, line[i].1))) }
+            let long = std.f64.max(along[line.len() - 1], 1.0e-12)
+            for i in 0..numbers.len() { if (uses.lookup(numbers[i]) ?? 0) > 1 { one.joints.push(("n${numbers[i]}", along[i] / long)) } }
+        }
+        one.lines.push(line)
+        made.push(one)
+    }
+    made
+}
+
+/// The things of a file, in degrees.
+fn read_osm(name: str, bytes: [u8], piece: land.Piece) -> Vec<Thing> fails { Trouble } {
+    let wide = land.Piece { west: piece.west - 0.02, south: piece.south - 0.02, east: piece.east + 0.02, north: piece.north + 0.02 }
+    if name.ends_with(".pbf") { return read_pbf(bytes, wide)?.things() }
+    read_xml(bytes, wide)?.things()
+}
+
+/// The value of an attribute in a tag.
+fn attribute(tag: str, key: str) -> str {
+    let at = tag.find(" $key=") ?? return ""
+    let start = at + key.len + 3
+    if start > tag.len { return "" }
+    let end = tag.find_from(tag[start - 1..start], start) ?? return ""
+    let word: str = tag[start..end].clone()
+    word.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+fn read_xml(bytes: [u8], piece: land.Piece) -> Lines fails { Trouble } {
+    let made = Lines {}
+    let way: Option<(Vec<i64>, Vec<(str, str)>)> = .None
+    let at: u64 = 0
+    let begun = false
+    while at < bytes.len() {
+        if bytes[at] != '<' { at += 1; continue }
+        let end = at + 1
+        let quote: u8 = 0
+        while end < bytes.len() && (bytes[end] != '>' || quote != 0) { if quote != 0 { if bytes[end] == quote { quote = 0 } } else if bytes[end] == '"' || bytes[end] == '\'' { quote = bytes[end] }; end += 1 }
+        if end >= bytes.len() { fail Trouble { message: "the file ends in the middle of a line" } }
+        let tag = std.text.from_utf8_lossy(bytes[at + 1..end])
+        at = end + 1
+        if tag.starts_with("osm") { begun = true }
+        if tag.starts_with("node ") {
+            let place = (number_of(attribute(tag, "lon")) ?? continue, number_of(attribute(tag, "lat")) ?? continue)
+            if piece.has(land.Earth { lat: place.1, lon: place.0 }) { let _ = made.nodes.insert(std.num.parse_i64(attribute(tag, "id")) ?? continue, place) }
+        } else if tag.starts_with("way ") { way = .Some(([], [])) } else if tag.starts_with("/way") { if way is .Some(one) { made.ways.push(one.clone()) }; way = .None } else if way is .Some(there) {
+            let one = there.clone()
+            if tag.starts_with("nd ") { one.0.push(std.num.parse_i64(attribute(tag, "ref")) ?? continue) }
+            if tag.starts_with("tag ") { one.1.push((attribute(tag, "k"), attribute(tag, "v"))) }
+            way = .Some(one)
+        }
+    }
+    if !begun { fail Trouble { message: "this is no file of OpenStreetMap" } }
+    made
+}
+
+/// One field of a message ("protocol buffers"): its number, and a whole number or bytes.
+struct Field { number: u64, whole: u64, bytes: Vec<u8> }
+
+fn Walk.field(mut me: Walk) -> Field fails { Trouble } {
+    let head = me.number()?
+    match head & 7 {
+        0 => Field { number: head >> 3, whole: me.number()?, bytes: [] }
+        1 => Field { number: head >> 3, whole: 0, bytes: me.some(8)? }
+        2 => { let long = me.number()?; Field { number: head >> 3, whole: 0, bytes: me.some(long)? } }
+        5 => Field { number: head >> 3, whole: 0, bytes: me.some(4)? }
+        _ => fail Trouble { message: "a block of the file is broken" }
+    }
+}
+
+fn fields_of(bytes: [u8]) -> Vec<Field> fails { Trouble } { let walk = Walk { bytes: bytes.to_vec() }; let all: Vec<Field> = []; while walk.at < walk.bytes.len() { all.push(walk.field()?) }; all }
+fn packed_numbers(bytes: [u8]) -> Vec<u64> fails { Trouble } { let walk = Walk { bytes: bytes.to_vec() }; let all: Vec<u64> = []; while walk.at < walk.bytes.len() { all.push(walk.number()?) }; all }
+/// Whole numbers that say how much more than the last one they are.
+fn steps_of(bytes: [u8]) -> Vec<i64> fails { Trouble } { let walk = Walk { bytes: bytes.to_vec() }; let all: Vec<i64> = []; let sum: i64 = 0; while walk.at < walk.bytes.len() { sum += walk.signed()?; all.push(sum) }; all }
+
+fn read_pbf(bytes: [u8], piece: land.Piece) -> Lines fails { Trouble } {
+    let made = Lines {}
+    let at: u64 = 0
+    while at + 4 <= bytes.len() {
+        let long = number_in(bytes, at, 4, true)
+        if long > 65536 || at + 4 + long > bytes.len() { fail Trouble { message: "this is no file of OpenStreetMap" } }
+        let (kind, size) = ("", 0u64)
+        for one in fields_of(bytes[at + 4..at + 4 + long])? { if one.number == 1 { kind = std.text.from_utf8_lossy(one.bytes) } else if one.number == 3 { size = one.whole } }
+        at += 4 + long
+        if at + size > bytes.len() { fail Trouble { message: "the file is cut off" } }
+        let (raw, packed, full): (Vec<u8>, Vec<u8>, u64) = ([], [], 0)
+        if kind == "OSMData" { for one in fields_of(bytes[at..at + size])? { match one.number { 1 => { raw = one.bytes.clone() }, 2 => { full = one.whole }, 3 => { packed = one.bytes.clone() }, 7 => { raw = std.compress.zstd.decompress(one.bytes, 64000000) ?? fail Trouble { message: "a block of the file is broken" } }, _ => {} } } }
+        at += size
+        if kind != "OSMData" { continue }
+        if !packed.is_empty() { raw = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: full + 1024, ..std.compress.deflate.Options.default() }) ?? fail Trouble { message: "a block of the file is broken" } }
+        if raw.is_empty() { fail Trouble { message: "the packing of a block is not known here" } }
+        pbf_block(raw, piece, mut made)?
+    }
+    made
+}
+
+fn pbf_block(bytes: [u8], piece: land.Piece, mut to: Lines) fails { Trouble } {
+    let (words, groups): (Vec<str>, Vec<Vec<u8>>) = ([], [])
+    let (step, off_lat, off_lon): (f64, i64, i64) = (100.0, 0, 0)
+    for one in fields_of(bytes)? {
+        match one.number {
+            1 => { for word in fields_of(one.bytes)? { words.push(std.text.from_utf8_lossy(word.bytes)) } }
+            2 => groups.push(one.bytes.clone())
+            17 => { step = one.whole.to_f64() }
+            19 => { off_lat = one.whole.to_i64() }
+            20 => { off_lon = one.whole.to_i64() }
+            _ => {}
+        }
+    }
+    for group in groups { for one in fields_of(group)? {
+        if one.number == 2 {
+            let (ids, lats, lons): (Vec<i64>, Vec<i64>, Vec<i64>) = ([], [], [])
+            for part in fields_of(one.bytes)? { match part.number { 1 => { ids = steps_of(part.bytes)? }, 8 => { lats = steps_of(part.bytes)? }, 9 => { lons = steps_of(part.bytes)? }, _ => {} } }
+            for i in 0..std.num.min(ids.len(), std.num.min(lats.len(), lons.len())) {
+                let place = ((off_lon.to_f64() + step * lons[i].to_f64()) * 1.0e-9, (off_lat.to_f64() + step * lats[i].to_f64()) * 1.0e-9)
+                if piece.has(land.Earth { lat: place.1, lon: place.0 }) { let _ = to.nodes.insert(ids[i], place) }
+            }
+        }
+        if one.number == 3 {
+            let (keys, values, refs): (Vec<u64>, Vec<u64>, Vec<i64>) = ([], [], [])
+            for part in fields_of(one.bytes)? { match part.number { 2 => { keys = packed_numbers(part.bytes)? }, 3 => { values = packed_numbers(part.bytes)? }, 8 => { refs = steps_of(part.bytes)? }, _ => {} } }
+            if !refs.any({ number => to.nodes.lookup(number).is_some() }) { continue }
+            let own: Vec<(str, str)> = []
+            for i in 0..std.num.min(keys.len(), values.len()) { if keys[i] < words.len() && values[i] < words.len() { own.push((words[keys[i]].clone(), words[values[i]].clone())) } }
+            to.ways.push((refs, own))
+        }
+    } }
+}

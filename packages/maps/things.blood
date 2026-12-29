@@ -1,0 +1,175 @@
+/// Roads, rivers, houses and other things of a map, whichever file they come from.
+namespace maps
+
+/// A part of a line that has something of its own, from 0 at its start to 1 at its end: `bridge` or `tunnel`.
+struct Mark { what: str, from_: f64, to: f64 }
+
+/// One thing with its lines in degrees, or in metres from the middle of the land once it is `placed`.
+struct Thing {
+    /// `road`, `rail`, `water`, `house` or `area`.
+    family: str
+    /// The word of the map for it: `primary`, `residential`, `lake`, `farmland`.
+    class: str = ""
+    name: str = ""
+    lines: Vec<Vec<(f64, f64)>> = []
+    /// Whether its lines go round something. Each line that is a hole stands in `holes`.
+    closed: bool = false
+    holes: Vec<u64> = []
+    marks: Vec<Mark> = []
+    /// Where other lines join, with a name for the place that all of them share.
+    joints: Vec<(str, f64)> = []
+    height: f64 = 0.0
+    floors: f64 = 0.0
+    wide: f64 = 0.0
+}
+
+/// The lines of a geometry in the form "WKB".
+fn read_shape(bytes: [u8], mut to: Thing) fails { Trouble } {
+    let at: u64 = 0
+    shape_at(bytes, mut at, mut to, 0)?
+}
+
+fn shape_at(bytes: [u8], mut at: u64, mut to: Thing, deep: u32) fails { Trouble } {
+    if at + 5 > bytes.len() || deep > 4 { fail Trouble { message: "a shape of the map is broken" } }
+    let big = bytes[at] == 0
+    let kind = number_in(bytes, at + 1, 4, big)
+    at += 5
+    if kind & 0x20000000 != 0 { at += 4 }
+    let more = (if kind & 0x80000000 != 0 { 1u64 } else { 0 }) + (if kind & 0x40000000 != 0 { 1u64 } else { 0 }) + match (kind & 0xffff) / 1000 { 1 | 2 => 1u64, 3 => 2, _ => 0 }
+    let plain = (kind & 0xffff) % 1000
+    if plain == 1 { at += 16 + more * 8; return }
+    if at + 4 > bytes.len() { fail Trouble { message: "a shape of the map is broken" } }
+    let count = number_in(bytes, at, 4, big)
+    if plain > 3 { at += 4; for _ in 0..count { shape_at(bytes, mut at, mut to, deep + 1)? }; return }
+    let rings: u64 = 1
+    if plain == 3 { rings = count; at += 4; to.closed = true }
+    for ring in 0..rings {
+        if at + 4 > bytes.len() { fail Trouble { message: "a shape of the map is broken" } }
+        let points = number_in(bytes, at, 4, big)
+        at += 4
+        if points * (16 + more * 8) > bytes.len() - at { fail Trouble { message: "a shape of the map is broken" } }
+        let line: Vec<(f64, f64)> = Vec.with_capacity(points)
+        for _ in 0..points { line.push((std.f64.from_bits(number_in(bytes, at, 8, big)), std.f64.from_bits(number_in(bytes, at + 8, 8, big)))); at += 16 + more * 8 }
+        if plain == 3 && ring > 0 { to.holes.push(to.lines.len()) }
+        to.lines.push(line)
+    }
+}
+
+/// Brings a thing from degrees to metres from the middle of the land: x to the east, z to the south.
+fn Thing.placed(me: Thing, frame: land.Frame) -> Thing {
+    let made = me.clone()
+    for line in mut made.lines { for one in mut line { let (x, y) = frame.xy(land.Earth { lat: one.1, lon: one.0 }); one = (x, -y) } }
+    made
+}
+
+fn Thing.box(me: Thing) -> land.Piece {
+    let made = land.Piece { west: 1.0e30, south: 1.0e30, east: -1.0e30, north: -1.0e30 }
+    for line in me.lines { for (x, y) in line { made = land.Piece { west: std.f64.min(made.west, x), south: std.f64.min(made.south, y), east: std.f64.max(made.east, x), north: std.f64.max(made.north, y) } } }
+    made
+}
+
+const STAC: str = "https://stac.overturemaps.org"
+
+fn json_trouble(address: str) -> Trouble { Trouble { message: "$address does not have the form that this command knows: look for a newer one" } }
+
+/// The newest release of Overture Maps.
+fn Reach.release(mut me: Reach) -> str needs { std.sys.Host } fails { Trouble } {
+    let all = std.json.Value.parse(std.text.from_utf8_lossy(me.whole("$STAC/catalog.json", 30)?)) ?? fail json_trouble(STAC)
+    (all.get("latest") ?? fail json_trouble(STAC)).as_str() ?? fail json_trouble(STAC)
+}
+
+/// The files of a kind of thing that meet a box, with their sizes.
+fn Reach.overture_files(mut me: Reach, release: str, kind: str, piece: land.Piece) -> Vec<(str, u64)> needs { std.sys.Host } fails { Trouble } {
+    let address = "$STAC/$release/$kind/collection.json"
+    let all = std.json.Value.parse(std.text.from_utf8_lossy(me.whole(address)?)) ?? fail json_trouble(address)
+    let boxes = value_at(all, ["extent", "spatial", "bbox"]) ?? fail json_trouble(address)
+    let links: Vec<str> = []
+    for one in values_in(all.get("links") ?? fail json_trouble(address)) { if text_at(one, "rel") == "item" { links.push(text_at(one, "href")) } }
+    let found: Vec<(str, u64)> = []
+    let list = values_in(boxes)
+    if list.len() != links.len() + 1 { fail json_trouble(address) }
+    for i in 1..list.len() {
+        let sides = [(one.as_f64() ?? 0.0) for one in values_in(list[i])]
+        if sides.len() < 4 || !piece.meets(land.Piece { west: sides[0], south: sides[1], east: sides[2], north: sides[3] }) { continue }
+        let item = std.json.Value.parse(std.text.from_utf8_lossy(me.whole(links[i - 1])?)) ?? fail json_trouble(links[i - 1])
+        let file = value_at(item, ["assets", "aws", "href"]) ?? fail json_trouble(links[i - 1])
+        let size = value_at(item, ["assets", "aws", "file:size"]) ?? fail json_trouble(links[i - 1])
+        found.push((file.as_str() ?? "", (size.as_f64() ?? 0.0).to_u64()))
+    }
+    found
+}
+
+fn value_at(value: std.json.Value, path: [str]) -> Option<std.json.Value> { let at = value.clone(); for word in path { at = at.get(word) ?? return .None }; .Some(at) }
+fn values_in(value: std.json.Value) -> Vec<std.json.Value> { [(value.at(i) ?? std.json.Value.from_u64(0)) for i in 0..value.len()] }
+fn text_at(value: std.json.Value, key: str) -> str { let one = value.get(key) ?? return ""; one.as_str() ?? "" }
+
+const COLUMNS: [str; 24] = [
+    "names.primary", "subtype", "class", "subclass", "geometry", "bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax", "sources.list.element.dataset"
+    "connectors.list.element.connector_id", "connectors.list.element.at", "road_flags.list.element.values.list.element", "road_flags.list.element.between.list.element"
+    "rail_flags.list.element.values.list.element", "rail_flags.list.element.between.list.element", "width_rules.list.element.value", "height", "num_floors"
+    "is_underground", "level", "is_intermittent", "level_rules.list.element.value", "level_rules.list.element.between.list.element"
+]
+
+/// The things of one kind in a box, and the names of those who gave them.
+fn Reach.overture(mut me: Reach, release: str, kind: str, family: str, piece: land.Piece, mut givers: Vec<str>) -> Vec<Thing> needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let made: Vec<Thing> = []
+    for (address, size) in me.overture_files(release, kind, piece)? {
+        let file = me.parquet(address, size)?
+        for part in 0..file.parts.len() {
+            let (rows, chunks) = (file.parts[part].0, file.parts[part].1.clone())
+            let sides: Vec<(f64, f64)> = [{ let one = chunks.lookup(name) ?? fail json_trouble(address); (one.low, one.high) } for name in ["bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax"]]
+            if !piece.meets(land.Piece { west: sides[0].0, south: sides[1].0, east: sides[2].1, north: sides[3].1 }) { continue }
+            for one in things_of(me.columns(file, part, COLUMNS.to_vec())?, rows, family, piece, mut givers)? { made.push(one.clone()) }
+        }
+    }
+    made
+}
+
+/// Joins the columns of a part to things.
+fn things_of(leaves: [Leaf], rows: u64, family: str, piece: land.Piece, mut givers: Vec<str>) -> Vec<Thing> fails { Trouble } {
+    let slots: Vec<Option<u64>> = Vec.filled(rows, Option<u64>.None)
+    let bounds: Vec<[f64; 4]> = Vec.filled(rows, [0.0f64; 4])
+    for k in 0..4u64 { let leaf = leaves[5 + k].clone(); for i in 0..leaf.rows.len() { bounds[leaf.rows[i]][k] = leaf.numbers[i] } }
+    let made: Vec<Thing> = []
+    for row in 0..rows {
+        let one = bounds[row]
+        if piece.meets(land.Piece { west: one[0], south: one[1], east: one[2], north: one[3] }) { slots[row] = .Some(made.len()); made.push(Thing { family: family.clone() }) }
+    }
+    for column in 0..leaves.len() {
+        if column >= 5 && column <= 8 { continue }
+        let leaf = leaves[column].clone()
+        for i in 0..leaf.rows.len() {
+            let place = slots[leaf.rows[i]] ?? continue
+            let word = if leaf.words.is_empty() || column == 4 { "" } else { std.text.from_utf8_lossy(leaf.words[i]) }
+            let number = if leaf.numbers.is_empty() { 0.0 } else { leaf.numbers[i] }
+            match column {
+                0 => { made[place].name = word }
+                1 => { if word == "rail" { made[place].family = "rail" } else if word == "water" { made[place].family = "ferry" } }
+                2 => { made[place].class = word }
+                3 => { if word == "driveway" || word == "parking_aisle" || word == "sidewalk" || word == "crosswalk" { made[place].class = word } }
+                4 => read_shape(leaf.words[i], mut made[place])?
+                9 => { if !givers.contains(word) { givers.push(word) } }
+                10 => made[place].joints.push((word, 0.0))
+                12 | 14 => { if word == "is_bridge" || word == "is_tunnel" { made[place].marks.push(Mark { what: if word == "is_bridge" { "bridge ${leaf.items[i]}" } else { "tunnel ${leaf.items[i]}" }, from_: 0.0, to: 1.0 }) } }
+                16 => { if made[place].wide == 0.0 { made[place].wide = number } }
+                17 => { made[place].height = number }
+                18 => { made[place].floors = number }
+                19 => { if number > 0.0 { made[place].class = "underground" } }
+                21 => { if number > 0.0 { made[place].class = "dry" } }
+                _ => {}
+            }
+        }
+    }
+    let leaf = leaves[11].clone()
+    for i in 0..leaf.rows.len() { if slots[leaf.rows[i]] is .Some(place) { if leaf.items[i] < made[place].joints.len() { made[place].joints[leaf.items[i]].1 = leaf.numbers[i] } } }
+    for column in [13u64, 15] {
+        let leaf = leaves[column].clone()
+        for i in 0..leaf.rows.len() {
+            let place = slots[leaf.rows[i]] ?? continue
+            let second = i > 0 && leaf.rows[i - 1] == leaf.rows[i] && leaf.items[i - 1] == leaf.items[i]
+            for mark in mut made[place].marks { if mark.what.ends_with(" ${leaf.items[i]}") { if second { mark.to = leaf.numbers[i] } else { mark.from_ = leaf.numbers[i] } } }
+        }
+    }
+    for one in mut made { for mark in mut one.marks { mark.what = if mark.what.starts_with("bridge") { "bridge" } else { "tunnel" } } }
+    made
+}

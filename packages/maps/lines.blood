@@ -1,0 +1,150 @@
+/// Roads, rails, rivers and houses of a land: from the map to files of the game. They stay in a folder of their own, because the data of OpenStreetMap wants to stay open.
+namespace maps
+
+const KINDS: [(str, str); 3] = [("transportation/segment", "road"), ("base/water", "water"), ("buildings/building", "house")]
+
+/// Half of the length of the land in metres.
+fn Work.half(me: Work) -> f64 { -me.spread.left - BEYOND.to_f64() * me.spread.cell }
+
+fn Work.bring_lines(mut me: Work, mut reach: Reach) needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let half = me.half()
+    let piece = me.frame.piece((-half, -half), (half, half))
+    let things: Vec<Thing> = []
+    for source in me.recipe.lines {
+        if me.recipe.source.get(source) is .Some(own) {
+            for file in own.files { for one in read_osm(file, reach.whole(file)?, piece) catch { Trouble { message } => fail Trouble { message: "$file: $message" } } { things.push(one.clone()) } }
+            me.way_origins.push(Origin { name: source.clone(), title: own.title.clone(), author: own.author.clone(), licence: own.licence.clone(), address: own.address.clone(), notice: own.notice.clone() })
+            continue
+        }
+        let release = reach.release()?
+        let givers: Vec<str> = []
+        for (kind, family) in KINDS { for one in reach.overture(release, kind, family, piece, mut givers)? { things.push(one.clone()) } }
+        let origin = origin_of("overture") ?? fail Trouble { message: "there is no source overture" }
+        givers.sort()
+        origin.title = "${origin.title}, release $release"
+        if givers.len() > 0 { origin.notice = "${origin.notice}. In this land from: ${std.text.join(givers, ", ")}" }
+        me.way_origins.push(origin)
+    }
+    let placed = [one.placed(me.frame) for one in things]
+    me.web = web_of(placed, me.recipe.ways, half)
+    let (heights, spread) = (me.heights.clone(), me.spread)
+    let (bridges, tunnels, most, at) = me.web.lift({ x, z => spread.number(heights, x, z).to_f64() })
+    if me.web.places.len() > 0 { me.mended.push("the ways climb evenly now: ground and way are up to ${tenths(most)} m apart, at x ${std.f64.round(me.web.places[at].0).to_i64()}, z ${std.f64.round(me.web.places[at].1).to_i64()}. $bridges bridges and $tunnels tunnels go straight from end to end") } else { me.missing.push("roads: the source has none here") }
+    for thing in placed { if thing.family == "water" || thing.family == "house" || thing.family == "area" { me.outline(thing, half) } }
+    me.beds = me.make_beds()
+    if !me.outlines.any({ one => one.family == "house" }) { me.missing.push("houses: the source has none here") }
+}
+
+/// Metres of a river whose width no map tells.
+const RIVER: f64 = 12.0
+
+fn Work.outline(mut me: Work, thing: Thing, half: f64) {
+    if thing.class == "underground" || thing.class == "dry" || thing.lines.is_empty() { return }
+    if thing.closed {
+        let line = thing.lines[0].clone()
+        let sum = (0.0f64, 0.0f64)
+        for one in line { sum = (sum.0 + one.0 / line.len().to_f64(), sum.1 + one.1 / line.len().to_f64()) }
+        if std.f64.abs(sum.0) > half || std.f64.abs(sum.1) > half || line.len() < 4 { return }
+        let grounds: Vec<f32> = [me.spread.number(me.heights, x, z) for (x, z) in line]
+        let low = std.f32.INFINITY
+        for one in grounds { low = std.f32.min(low, one) }
+        let points = [geo.vec2(line[i].0.to_f32(), line[i].1.to_f32()) for i in 0..line.len() - 1]
+        me.outlines.push(land.Outline { family: thing.family.clone(), class: thing.class.clone(), name: thing.name.clone(), height: (if thing.height > 0.0 { thing.height } else if thing.floors > 0.0 { thing.floors * 3.0 + 1.0 } else { 0.0 }).to_f32(), ground: if thing.family == "water" { middle_of(mut grounds) } else { low }, points })
+        return
+    }
+    if thing.class != "river" && thing.class != "canal" { return }
+    let track = Track { rank: 0, name: thing.name.clone(), points: thing.lines[0].clone(), lies: Vec.filled(thing.lines[0].len() - 1, Lies.Ground), from_: "", to: "" }
+    let count: u64 = 0
+    for part in track.inside(-half, half, mut count) {
+        let one = part.simple()
+        if one.points.len() < 2 { continue }
+        let levels = downwards([me.spread.number(me.heights, x, z) for (x, z) in one.points])
+        me.outlines.push(land.Outline { family: "river", levels, class: thing.class.clone(), name: thing.name.clone(), height: ((if thing.wide > 0.0 { thing.wide } else { RIVER }) * 0.5).to_f32(), points: [geo.vec2(x.to_f32(), z.to_f32()) for (x, z) in one.points] })
+    }
+}
+
+/// The surface of a river: it never goes up on its way. Where the ground does, a bridge or a tree stands in the data.
+fn downwards(ground: [f32]) -> Vec<f32> {
+    let (first, last) = (ground.to_vec(), ground.to_vec())
+    for i in 1..first.len() { first[i] = std.f32.min(first[i], first[i - 1]) }
+    for k in 1..last.len() { let i = last.len() - 1 - k; last[i] = std.f32.max(last[i], last[i + 1]) }
+    [(first[i] + last[i]) * 0.5 for i in 0..first.len()]
+}
+
+fn Work.make_beds(me: Work) -> Vec<land.Bed> {
+    let all: Vec<land.Bed> = []
+    for line in me.web.lines {
+        let rank = RANKS[line.rank].clone()
+        let lane = match rank.kind { "rail" | "tram" => land.Lane.Rail, "path" | "track" => land.Lane.Path, _ => land.Lane.Road }
+        for i in 1..line.at.len() {
+            if line.lies[i - 1] != .Ground { continue }
+            let (a, b) = (line.at[i - 1], line.at[i])
+            all.push(land.Bed { lane, from_: geo.place(me.web.places[a].0, me.web.heights[a], me.web.places[a].1), to: geo.place(me.web.places[b].0, me.web.heights[b], me.web.places[b].1), half: rank.half().to_f32() })
+        }
+    }
+    for strip in me.strips { all.push(land.Bed { lane: .Road, from_: geo.place(strip.from_.0, strip.low.to_f64(), strip.from_.1), to: geo.place(strip.to.0, strip.high.to_f64(), strip.to.1), half: (strip.wide * 0.5).to_f32() }) }
+    for one in me.outlines {
+        if one.family != "river" { continue }
+        for i in 1..one.points.len() { let (a, b) = (one.points[i - 1], one.points[i]); all.push(land.Bed { lane: .Water, from_: geo.place(a.x.to_f64(), one.levels[i - 1].to_f64(), a.y.to_f64()), to: geo.place(b.x.to_f64(), one.levels[i].to_f64(), b.y.to_f64()), half: one.height }) }
+    }
+    all
+}
+
+/// The files of the folder `ways`.
+fn Work.way_files(me: Work) -> Vec<(str, Vec<u8>)> {
+    let files: Vec<(str, Vec<u8>)> = []
+    if me.way_origins.is_empty() { return files }
+    let notice = ""
+    for one in me.way_origins { notice.push("${one.title}\n${one.author}\n${one.licence}\n${one.address}\n${if one.notice == "" { "" } else { "${one.notice}\n" }}\n") }
+    files.push(("LICENCE.txt", std.bytes.of_str("The files of this folder were made by `tools/bit maps` from the data below. Data that stands under the ODbL stays under it, and so do these files:\nwhoever gets a game with them may have them, change them and give them on under the same licence.\n\n$notice")))
+    for one in me.way_origins { files.push(("${one.name}.source.txt", std.bytes.of_str(one.text("cut out, brought to metres from the middle of the land, joined, with fewer points, and with heights from the land")))) }
+    files.push(("ways.txt", std.bytes.of_str(me.web.text())))
+    files.push(("kinds.toml", std.bytes.of_str(me.web.kinds())))
+    let text = "# family;class;height;ground;name;x z x z ...;levels of a river\n"
+    for one in me.outlines {
+        text.push("${one.family};${plain_word(one.class)};${tenth(one.height)};${tenth(one.ground)};${plain_word(one.name)};")
+        for i in 0..one.points.len() { text.push("${if i == 0 { "" } else { " " }}${tenth(one.points[i].x)} ${tenth(one.points[i].y)}") }
+        if one.levels.len() > 0 { text.push(";${std.text.join([tenth(level) for level in one.levels], " ")}") }
+        text.push("\n")
+    }
+    files.push(("outlines.txt", std.bytes.of_str(text)))
+    if me.recipe.kind == .Tiles {
+        let one = plan(me.recipe.km, me.recipe.cell)
+        let form = land.Form { cell: one.fine.to_f32(), levels: one.levels, first: .Some((-one.around, -one.around)), last: .Some((one.around, one.around)) }
+        for (path, bytes) in land.cut_beds(form, one.level, "", me.beds) { let name: str = path[1..path.len()].clone(); files.push((name, bytes.clone())) }
+    }
+    files
+}
+
+/// The lakes for `land.lakes`: the level, and rows of cells that reach some way below the shore.
+fn Work.lake_text(me: Work) -> str {
+    let text = "# The level of a lake, and then its water in squares: x z x z, from corner to corner. The ground comes through it at the shore.\n"
+    for lake in me.lakes {
+        let cells: std.Set<u64> = std.Set.new()
+        for i in lake.cells { let _ = cells.insert(i); for j in round_about(i, me.spread.across, me.spread.along) { let _ = cells.insert(j) } }
+        let all: Vec<u64> = [i for i in cells.items_view()]
+        all.sort()
+        text.push("${tenth(lake.level)};")
+        let at: u64 = 0
+        let runs: Vec<(u64, u64, u64)> = []
+        while at < all.len() {
+            let last = at
+            while last + 1 < all.len() && all[last + 1] == all[last] + 1 && all[last + 1] % me.spread.across != 0 { last += 1 }
+            let (row, left, right) = (all[at] / me.spread.across, all[at] % me.spread.across, all[last] % me.spread.across)
+            at = last + 1
+            runs.push((row, left, right))
+        }
+        let done: Vec<bool> = Vec.filled(runs.len(), false)
+        let begun = false
+        for i in 0..runs.len() {
+            if done[i] { continue }
+            let (row, left, right) = runs[i]
+            let end = row
+            for j in i + 1..runs.len() { if runs[j].0 > end + 1 { break }; if !done[j] && runs[j] == (end + 1, left, right) { done[j] = true; end += 1 } }
+            text.push("${if begun { " " } else { "" }}${tenths(me.spread.x(left) - me.spread.cell * 0.5)} ${tenths(me.spread.z(row) - me.spread.cell * 0.5)} ${tenths(me.spread.x(right) + me.spread.cell * 0.5)} ${tenths(me.spread.z(end) + me.spread.cell * 0.5)}")
+            begun = true
+        }
+        text.push("\n")
+    }
+    text
+}

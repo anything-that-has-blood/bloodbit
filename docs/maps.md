@@ -1,7 +1,11 @@
 # True land from map data (package `maps`)
 
-`tools/bit maps GAME` makes the land of a true place: heights, what covers the ground, level runways and lakes. It repairs the data, tells what it repaired and what is missing, and shows the land from above.
-It is a tool: the game gets files and never names `maps`. It reads them with [`land`](land.md).
+`tools/bit maps GAME` makes the land of a true place: heights, what covers the ground, level runways and lakes, and on request roads, rails, rivers and houses. It repairs the data, tells what it repaired and what is missing, and shows the land from above.
+It is a tool: the game gets files and never names `maps`. It reads them with [`land`](land.md) and [`roads`](roads.md). [`examples/engadin`](../examples/engadin/engadin.blood) is a walk through 20 x 20 km of Switzerland made this way.
+
+![A lake with a town on its shore, woods and high mountains behind it](pictures/engadin.png)
+
+No true card compared this picture yet.
 
 ```sh
 tools/bit maps find samedan                       # the latitude and longitude of airports and their towns, in place of a search by name
@@ -16,6 +20,7 @@ name = "Upper Engadin"
 at = [46.474, 9.894]            # the middle: latitude and longitude
 km = 20                         # one side. Tiles can make it somewhat longer
 cell = 20                       # metres between two heights in the files
+lines = ["overture"]            # roads, rails, rivers and houses. They bring duties, see below; without this line they stay out
 ```
 
 | Field | What it says |
@@ -24,14 +29,17 @@ cell = 20                       # metres between two heights in the files
 | `heights` | sources, the best one first: `["mine", "copernicus"]`. The next one fills what the one before does not know, without a step between them |
 | `uses` | sources for what covers the ground, `["worldcover"]` |
 | `airports` | `true`: runways become planes |
+| `lines` | sources for roads, rails, rivers and houses: `["overture"]`, or files of OpenStreetMap of your own |
+| `ways` | the kinds of ways that come in, at first `["motorway", "main", "road", "street", "rail"]`. There are also `lane`, `track`, `path` and `tram` |
 | `to` | the folder for the files, `"land"` |
 | `[source.NAME]` | files of your own: `files`, `title`, `licence`, `author`, `address`, `notice` |
 
-- **What comes out** in `land`: `chart.toml` (place, size, lowest and highest ground), `LEVEL.X.Z.r16` (heights) and `LEVEL.X.Z.use` (what covers it) for each tile, `runways.toml`, and a `NAME.source.txt` for each source.
-  20 x 20 km with a height each 20 m are 4 MB in 170 files.
+- **What comes out** in `land`: `chart.toml` (place, size, lowest and highest ground), `LEVEL.X.Z.r16` (heights) and `LEVEL.X.Z.use` (what covers it) for each tile, `runways.toml`, `lakes.txt`, and a `NAME.source.txt` for each source.
+  With `lines` also the folder `ways`: `ways.txt` and `kinds.toml` (the net), `outlines.txt` (houses, waters, rivers), `LEVEL.X.Z.bed` (room for the ways in the ground) and `LICENCE.txt`.
+  20 x 20 km with a height each 20 m are 4 MB in 170 files, and 5 MB in 240 files with 210 km of ways and 5,900 houses.
 - **The answer** is a list and a picture, `dist/GAME-land.png`: north is up, the black line in its corner has a round length in metres. Look at it before you build on the land.
 - **Only what changed is made again.** What came from a server stays in `dist/maps`, what was worked out in the store of [`kiln`](kiln.md), and a file is written only when it has other bytes. A larger `km` round the same middle goes on from there.
-- A call takes at most 400 MB from servers: `tools/bit maps GAME most 1000` allows more. 20 km need 20 MB.
+- A call takes at most 400 MB from servers: `tools/bit maps GAME most 1000` allows more. 20 km need 20 MB, with `lines` 36 MB.
 - Keep `place.toml` in the repository of the game, and the files too when they are small. `tools/bit maps GAME` makes them again on each computer.
 
 ## In the game
@@ -52,6 +60,11 @@ chart.earth(at)                                    // latitude and longitude of 
 chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 ```
 
+- **Ways**: `land.Terrain.new(FOLDER, 4, "FOLDER/ways")` cuts and fills the ground for roads, rails and rivers where its steps are at most 5 m. `terrain.lane(x, z)` tells the nearest way and how far its edge is: no tree on a road, stones beside it.
+- **The net**: `net.add_drawn(roads.read_drawn(bytes))` adds `ways.txt` to a `roads.Net` with the kinds of `kinds.toml`, so cars, trains and signs of [`roads`](roads.md) work there. `drawn.near(at, 900.0)` takes only a part of it.
+  A whole land has thousands of ways: the example makes one mesh for each square of 640 m and shows only near ones.
+- **Outlines**: `land.outlines(bytes)` gives houses with their height and ground, waters, and rivers with `river.water(colour)` as a mesh. How houses look is the choice of the game: the example puts a box with a roof on each.
+- **Lakes and runways**: `land.lakes(bytes)` with `lake.mesh(colour)`, and `land.Runway` in `runways.toml` with `runway.mesh(colour)`. No map knows how deep a lake is, so its floor goes down softly from the shore.
 - The named place is the middle of the world: x goes to the east, z to the south, y is the height above the sea in metres.
 - Between two heights of the files the ground is soft. Small bumps, stones, grass and trees come from the rules of the game: `terrain.use_of(x, z) == .Wood` says where trees stand.
 - **It fits to the metre.** `land.Frame` counts metres from the middle ("transverse Mercator" on the ellipsoid of GPS): 10 km away a metre is a millionth too long, 100 km away an eighth of a thousandth. `Frame.xy` and `Frame.earth` go there and back to a millimetre, also for UTM.
@@ -64,12 +77,15 @@ chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 | Holes in the heights | from the next source, bent so that no step is left at the seam; what nobody knows comes softly from the rim. Beside the squares of Copernicus is sea, at 0 m |
 | Needles and wells | a single height that is steeper than 63 degrees to all sides takes the mean of its neighbours |
 | Lakes | water that is wide enough becomes level, and its shore does not lie below it. Rivers go on downwards |
+| Trees | satellites measured the tops of the woods. The rims of all woods say how high the trees are, and the ground below them goes down by that much |
+| Ways | they climb evenly and no steeper than their kind may, a bridge and a tunnel go straight from end to end, and the ground comes up or down to them |
 | Runways | a plane with the climb of the true one, and soft ground round it |
 
 Each repair stands in the answer with its place in the game.
 
-- **Copernicus has the height of what stands on the ground**: a wood is a hill of some metres, and large houses are bumps. For bare ground take the terrain model of an office for maps as a source of your own.
+- **Copernicus has the height of what stands on the ground.** The woods are corrected by their mean, `tops = false` at a source of your own turns that off, and large houses are still bumps. For bare ground take the terrain model of an office for maps as a source of your own.
 - It does not know bridges and tunnels: a valley below a high bridge can be filled.
+- Two roads that cross without a crossing in the map lie at the same height when no bridge is marked there.
 
 ## Data of your own
 
@@ -86,6 +102,7 @@ address = "https://example.org"
 
 - **GeoTIFF**, also as BigTIFF and "cloud optimized": from an address only the blocks of the place come. Whole numbers and numbers with a point of 8 to 64 bits, in strips or tiles, plain, LZW, Deflate or Zstandard, with predictors.
 - Places in degrees (EPSG:4326, 4258), UTM (326xx, 327xx, 258xx, 269xx) or those of web maps (3857). For another one the answer names the command that changes it.
+- **OpenStreetMap**: a source for `lines` has files `.osm` or `.osm.pbf`, for example a part of a country that you downloaded: `[source.town]`, `files = ["maps/town.osm.pbf"]`, `licence = "ODbL-1.0"`. Relations are not read: a lake or a house with a hole in several lines stays out.
 - A source for `uses` says what its numbers mean: `means = ["wood 1", "wood 2", "water 7"]`. Without it they are those of WorldCover.
 
 ## What a game with this data must do
@@ -98,7 +115,7 @@ Read on 2026-12-29. This is what we understood, and no advice of a lawyer: read 
 | [ESA WorldCover 2021](https://esa-worldcover.org), what covers the ground | CC BY 4.0 | Name it with the licence and say that it was changed |
 | [OurAirports](https://ourairports.com/data/), runways | public domain | Nothing |
 | [Sentinel-2](https://sentinels.copernicus.eu/web/sentinel/terms-conditions), pictures from above | free, also changed and for money | "Contains modified Copernicus Sentinel data [year]". The command does not read them yet |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright), roads and houses | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | See below. The command does not read it yet |
+| [Overture Maps](https://docs.overturemaps.org/attribution/), roads, rails, rivers and houses, made from [OpenStreetMap](https://www.openstreetmap.org/copyright) and others | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | See below. Name "OpenStreetMap contributors, Overture Maps Foundation" and the givers that `overture.source.txt` lists |
 
 **OpenStreetMap wants more than a name.** A game may use it, also for money, but:
 
@@ -109,7 +126,11 @@ Read on 2026-12-29. This is what we understood, and no advice of a lawyer: read 
 
 It is not clear whether the packed roads of a finished game are such data or a "produced work", which is free of points 2 and 3. Take the careful way: treat them as data.
 
+So the command keeps all that comes from these maps in the folder `ways`, with a `LICENCE.txt` of its own, and puts nothing of it into the heights or into `chart.toml`. Remove `lines` and the folder, and the land has no such duty any more. Leave the folder as open files beside the game, or in a public place that the credits name.
+Only the servers of Overture are asked for it: those of OpenStreetMap itself are not made for games, and a file of your own takes their place.
+
 **The command refuses** a source without a licence, with one that forbids changes or a game that earns money (`ND`, `NC`), and with one that it does not know. It knows CC0, public domain, PDDL, CC BY, CC BY-SA, ODC-BY, ODbL, dl-de/by-2-0, dl-de/zero-2-0, etalab-2.0, OGL-UK-3.0, and `own` for your own work.
 With CC BY-SA the files of the land stand under the same licence.
 
+- Overture keeps only its last two releases. The files in your repository stay as they are until you call the command with an empty `dist/maps`; the list of releases is asked for again after 30 days.
 - The questions to servers contain only the names of files, and `map-tool/1.0` as the name of the program.

@@ -1,0 +1,96 @@
+/// The ground of the valley: heights and uses come from the files, and rules add bumps, paints, trees and grass.
+namespace engadin
+
+pub const FOLDER: str = "examples/engadin/land"
+/// The same numbers as in `land/chart.toml`, because the tiles must be known before any file is read.
+pub const FORM: land.Form = land.Form { cell: 1.25, levels: 7, low: 1660.0, high: 4000.0, first: Option.Some((-1, -1)), last: Option.Some((1, 1)) }
+pub const LEVEL: u32 = 4
+
+fn form_here() -> land.Form { if std.os.target() is .Wasm { FORM.nearer() } else { FORM } }
+
+const WOODS: u32 = 2
+const LARCH: u32 = 0
+const PINE: u32 = 1
+const STONE: u32 = 2
+const TUFT: u32 = 3
+
+@overflow(wrap)
+fn chance(x: i64, z: i64, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65535.0
+}
+
+/// Soft noise from 0 to 1.
+fn noise(x: f64, z: f64, seed: u32) -> f32 {
+    let (left, back) = (std.f64.floor(x), std.f64.floor(z))
+    let (u, v) = ((x - left).to_f32(), (z - back).to_f32())
+    let (column, row) = (left.to_i64(), back.to_i64())
+    let (across, along) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v))
+    let near = chance(column, row, seed) * (1.0 - across) + chance(column + 1, row, seed) * across
+    near * (1.0 - along) + (chance(column, row + 1, seed) * (1.0 - across) + chance(column + 1, row + 1, seed) * across) * along
+}
+
+pub struct Valley { terrain: land.Terrain = land.Terrain.new(FOLDER, LEVEL, "examples/engadin/land/ways") }
+
+impl land.Ground for Valley {
+    fn files(me: Valley, form: land.Form, tile: land.Tile) -> Vec<str> { land.Ground.files<land.Terrain>(me.terrain, form, tile) }
+    fn read(mut me: Valley, form: land.Form, tile: land.Tile, move files: Vec<Vec<u8>>) { land.Ground.read<land.Terrain>(mut me.terrain, form, tile, move files) }
+
+    fn height(me: Valley, x: f64, z: f64) -> f32 {
+        let high = land.Ground.height<land.Terrain>(me.terrain, x, z)
+        let wild = if me.terrain.lane(x, z) is .Some(one) { bloodbit.clamp(one.1 * 0.1, 0.0, 1.0) } else { 1.0 }
+        if wild == 0.0 { return high }
+        let much = me.terrain.shares(x, z)
+        let rough = (much[1] + much[2] + much[3] + much[10]) * 0.5 + much[6] * 1.6 + much[7] * 0.35
+        high + ((noise(x * 0.061, z * 0.061, 11) - 0.5) * 3.2 + (noise(x * 0.19, z * 0.19, 12) - 0.5) * 1.1 + (noise(x * 0.47, z * 0.47, 13) - 0.5) * 0.4) * rough * wild * bloodbit.clamp(1.0 - much[8] * 3.0, 0.0, 1.0)
+    }
+
+    /// Meadows, rock, the floor of woods, and snow.
+    fn cover(me: Valley, site: land.Site) -> [f32; 4] {
+        let much = me.terrain.shares(site.x, site.z)
+        let wild = noise(site.x * 0.037, site.z * 0.037, 21) - 0.5
+        let steep = bloodbit.clamp((site.slope - 0.85 + wild * 0.5) * 3.5, 0.0, 1.0)
+        let snow = bloodbit.clamp((much[7] - 0.35 + wild * 0.4) * 4.0, 0.0, 1.0) * bloodbit.clamp((1.5 - site.slope) * 3.0, 0.0, 1.0)
+        let stones = bloodbit.clamp(much[6] * 1.2 + much[5] * 0.7 + much[8] + steep, 0.0, 1.0)
+        let shade = bloodbit.clamp(much[1] * 1.3 + much[2] * 0.4, 0.0, 1.0)
+        if me.terrain.lane(site.x, site.z) is .Some(one) { if one.1 < 1.2 { stones = std.f32.max(stones, 0.85) } }
+        let rest = 1.0 - snow
+        [rest * (1.0 - stones) * (1.0 - shade), rest * stones, rest * (1.0 - stones) * shade, snow]
+    }
+
+    fn plants(me: Valley, form: land.Form, tile: land.Tile) -> Vec<land.Plant> {
+        let plants: Vec<land.Plant> = []
+        if tile.level != WOODS && tile.level != 0 { return plants }
+        let apart: f64 = if tile.level == 0 { 1.3 } else { 8.0 }
+        let corner = form.corner(tile)
+        let count = (form.wide(tile.level) / apart).to_i64()
+        for row in 0..count { for column in 0..count {
+            let (a, b) = (tile.x * count + column, tile.z * count + row)
+            let x = corner.x + (column.to_f64() + chance(a, b, 51).to_f64()) * apart
+            let z = corner.z + (row.to_f64() + chance(a, b, 52).to_f64()) * apart
+            let use_ = me.terrain.use_of(x, z)
+            let pick = chance(a, b, 53)
+            let wooded = use_ == .Wood
+            if use_ == .Water || use_ == .Snow || use_ == .Town || use_ == .Bare && (tile.level == 0 || pick < 0.97) { continue }
+            if me.terrain.lane(x, z) is .Some(one) { if one.1 < (if tile.level == 0 { 0.6 } else { 3.0 }) { continue } }
+            let height = land.Ground.height<Valley>(me, x, z)
+            let turn = geo.Quat.turned(geo.Vec3.UP, chance(a, b, 54) * std.f32.TAU)
+            let grown = 0.7 + chance(a, b, 55) * 0.6
+            if tile.level == 0 {
+                if wooded && pick < 0.6 || height > 2500.0 { continue }
+                plants.push(land.Plant { kind: TUFT, at: geo.place(x, (height - 0.03).to_f64(), z), turn, size: geo.vec3(grown, grown * (0.7 + noise(x * 0.05, z * 0.05, 56)), grown), colour: tint(a, b) })
+                continue
+            }
+            let kind = if wooded && pick < 0.82 { if noise(x * 0.009, z * 0.009, 57) + chance(a, b, 58) * 0.4 < 0.62 { LARCH } else { PINE } } else if pick > 0.985 { STONE } else { continue }
+            let size = if kind == STONE { grown * grown * 1.7 } else { 7.0 + grown * 9.0 * bloodbit.clamp((2450.0 - height) * 0.002, 0.35, 1.0) }
+            plants.push(land.Plant { kind, at: geo.place(x, (height - 0.02 * size).to_f64(), z), turn, size: geo.vec3(size, size, size), colour: tint(a, b) })
+        } }
+        plants
+    }
+}
+
+fn tint(x: i64, z: i64) -> u32 {
+    let light = 0.78 + chance(x, z, 61) * 0.22
+    geo.rgb(light * (0.93 + chance(x, z, 62) * 0.07), light, light * 0.93).number()
+}

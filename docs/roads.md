@@ -60,6 +60,18 @@ me.traffic.move_on(me.net, cars)
 me.trains.move_on(me.net, trains)
 ```
 
+## A net from a file
+
+`net.add_drawn(roads.read_drawn(bytes))` adds places and ways that another program drew, bent softly through each place, without prices and rules. The answer takes them away again with `net.put`. `drawn.near(at, 900.0)` is the part near a place.
+
+```
+at -767.8 1805.9 1111.6             # a place: x, height, z in metres
+at -735.8 1806.4 1065.3
+way street 0 1 # Long Lane          # a kind of the net, the numbers of its places from 0, and a name
+```
+
+`tools/bit maps` writes such a file with the roads of a true place, see [maps.md](maps.md).
+
 ## Cars
 
 `traffic.send(net, from, to)` puts a car on the road, if there is room, and gives its number. `take_arrived()` has those that came to their goal. `place(net, car)` says where one is and where it looks.

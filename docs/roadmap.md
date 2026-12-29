@@ -216,7 +216,7 @@ Optional packages and a tool. They wait until a game needs them:
 
 - **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe`, tiles from the whole planet to a runway.
 - **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): forces on each part of a wing, stall, propellers and jets.
-- **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground and runways ([maps.md](maps.md)). Left: roads, rivers and houses, pictures from above, tiles in degrees for a round world.
+- **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers and houses ([maps.md](maps.md)). Left: pictures from above, outlines as houses of `layout`, relations of OpenStreetMap, tiles in degrees for a round world.
 
 ## Useful for fewer games
 
@@ -236,6 +236,7 @@ Optional packages:
 
 - **A sky with true air** ([sky.md](sky.md)): Tarn has a day, a night and thick fog in colours of its own that hide the end of its land. First decide with a picture whether its blocks look good in true colours.
 - **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
+- **True land** ([maps.md](maps.md)): Tarn is made of blocks and of no true place. `examples/engadin` shows it.
 - **Its village and its far hills in parts** ([quarters.md](quarters.md)): a village of `tarn` has few houses, and all of them are blocks of the world. It fits when a world of blocks can give its far parts as one mesh.
 - **Villages from rules** (`layout`) need houses of blocks that a player can break. `layout` knows the height of the ground under streets and houses now, but it makes walls of boxes.
 - **Land that loads in parts** ([worlds.md](worlds.md#land-that-loads-in-parts)) is made of heights, and Tarn is made of blocks with caves. Its blocks need tiles of their own before it can lose its rim.

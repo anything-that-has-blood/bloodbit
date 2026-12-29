@@ -1,0 +1,86 @@
+/// A net that a program drew as places and ways through them, such as the roads of a true land from `tools/bit maps`.
+namespace roads
+
+/// The text of such a net. A line `at X HEIGHT Z` is a place in metres, and `way KIND 0 1 2 # Main Street` a way through places by their numbers.
+pub struct Drawn { pub places: Vec<geo.Vec3> = [], pub ways: Vec<Course> = [], pub faults: Vec<str> = [] }
+
+/// A way of `Drawn`, which can go through many places.
+pub struct Course { pub kind: str, pub name: str = "", pub at: Vec<u32> }
+
+/// Reads the text: `roads.read_drawn(app.bytes("examples/engadin/land/osm/ways.txt") ?? return)`.
+pub fn read_drawn(bytes: [u8]) -> Drawn {
+    let made = Drawn {}
+    let line: u64 = 0
+    for text in std.text.from_utf8_lossy(bytes).lines() {
+        line += 1
+        if text.starts_with("at ") {
+            let words = text.split(" ")
+            let numbers: Vec<f32> = [(std.num.parse_f64(words[i]) ?? 0.0).to_f32() for i in 1..words.len()]
+            if numbers.len() == 3 { made.places.push(geo.vec3(numbers[0], numbers[1], numbers[2])) } else { made.faults.push("line $line: a place has three numbers") }
+        }
+        if !text.starts_with("way ") { continue }
+        let cut = text.find(" # ") ?? text.len
+        let front: str = text[0..cut].clone()
+        let words = front.split(" ")
+        let one = Course { kind: words[1].clone(), name: if cut < text.len { text[cut + 3..text.len].clone() } else { "" }, at: [] }
+        for i in 2..words.len() { let number = (std.num.parse_u64(words[i]) ?? 4294967295).to_u32(); if number.to_u64() < made.places.len() { one.at.push(number) } else { made.faults.push("line $line: there is no place ${words[i]}") } }
+        if one.at.len() > 1 { made.ways.push(one) }
+    }
+    made
+}
+
+/// The parts of a drawn net that lie in a square round a place, or all of them. A net of a whole land has thousands of ways, and a game needs those near the player.
+pub fn Drawn.near(me: Drawn, at: geo.Vec3, reach: f32) -> Drawn {
+    let made = Drawn {}
+    let numbers: Vec<u32> = Vec.filled(me.places.len(), NONE)
+    let is_near: Vec<bool> = [std.f32.abs(one.x - at.x) <= reach && std.f32.abs(one.z - at.z) <= reach for one in me.places]
+    for way in me.ways {
+        let now: Vec<u32> = []
+        for i in 1..way.at.len() {
+            let (a, b) = (way.at[i - 1].to_u64(), way.at[i].to_u64())
+            if !is_near[a] && !is_near[b] { if now.len() > 1 { made.ways.push(Course { kind: way.kind.clone(), name: way.name.clone(), at: now.clone() }) }; now.clear(); continue }
+            for one in [a, b] { if numbers[one] == NONE { numbers[one] = made.places.len().to_u32(); made.places.push(me.places[one]) } }
+            if now.is_empty() { now.push(numbers[a]) }
+            now.push(numbers[b])
+        }
+        if now.len() > 1 { made.ways.push(Course { kind: way.kind.clone(), name: way.name.clone(), at: now }) }
+    }
+    made
+}
+
+/// Adds a drawn net, bent softly through its places. `net.put(change)` with the answer takes it away again. A way whose kind the net does not have stays out.
+pub fn Net.add_drawn(mut me: Net, drawn: Drawn) -> Change {
+    let (first, span) = (me.nodes.len().to_u32(), me.ways.len().to_u32())
+    let steps: Vec<Step> = []
+    for i in 0..drawn.places.len() { steps.push(.Node(first + i.to_u32(), Node { at: drawn.places[i], gone: false })) }
+    let next = span
+    for way in drawn.ways {
+        let kind = me.kind_named(way.kind) ?? continue
+        let count = way.at.len()
+        let ring = way.at[0] == way.at[count - 1]
+        let slopes: Vec<geo.Vec3> = []
+        for i in 0..count {
+            let here = drawn.places[way.at[i].to_u64()]
+            let before = if i > 0 { drawn.places[way.at[i - 1].to_u64()] } else if ring { drawn.places[way.at[count - 2].to_u64()] } else { here }
+            let after = if i + 1 < count { drawn.places[way.at[i + 1].to_u64()] } else if ring { drawn.places[way.at[1].to_u64()] } else { here }
+            slopes.push(lean(here.sub(before), after.sub(here)))
+        }
+        for i in 1..count {
+            let (a, b) = (drawn.places[way.at[i - 1].to_u64()], drawn.places[way.at[i].to_u64()])
+            let third = b.distance_to(a) / 3.0
+            let (out, in_) = (if slopes[i - 1] == geo.Vec3.ZERO { b.sub(a).normalized() } else { slopes[i - 1] }, if slopes[i] == geo.Vec3.ZERO { b.sub(a).normalized() } else { slopes[i] })
+            steps.push(.Way(next, Span { kind, from_: first + way.at[i - 1], to: first + way.at[i], b: a.add(out.scale(third)), c: b.sub(in_.scale(third)), gone: false }))
+            next += 1
+        }
+    }
+    me.put(Change { steps: [steps[steps.len() - 1 - i] for i in 0..steps.len()] })
+}
+
+/// The direction in a place between two pieces: more like the shorter one, so that a long straight does not swing out before a bend.
+fn lean(one: geo.Vec3, two: geo.Vec3) -> geo.Vec3 {
+    let (a, b) = (one.length(), two.length())
+    if a < 0.01 { return two.normalized() }
+    if b < 0.01 { return one.normalized() }
+    let sum = one.scale(b / a).add(two.scale(a / b))
+    if sum.length() < 0.01 { geo.Vec3.ZERO } else { sum.normalized() }
+}

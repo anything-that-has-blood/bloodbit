@@ -1,0 +1,182 @@
+/// A walk through the true Upper Engadin: 20 x 20 kilometres of mountains, lakes, roads and houses from map data. W, A, S, D walk, Shift runs, F flies, and N goes to the next place.
+/// Shows: True land from map data. `tools/bit maps engadin` makes heights, lakes, roads, rails, rivers and houses from open data, and the game shows them as tiles, a net and outlines.
+namespace engadin
+
+const SUN: geo.Vec3 = geo.Vec3 { x: -4.0, y: 4.2, z: 5.0 }
+const WATER: u32 = 0x1f4650
+/// The land in squares: houses stay in the scene, ways come and go with the walker.
+const SQUARE: f32 = 640.0
+const NEAR: f32 = 1500.0
+/// Where one can start: the place, and the turn and lift of the eyes.
+const PLACES: [(f64, f64, f32, f32); 4] = [(-2700.0, -2240.0, 1.75, 0.05), (-6700.0, 2100.0, 0.95, 0.05), (-1210.0, -5915.0, -0.51, 0.03), (3752.0, 1872.0, 3.0, 0.0)]
+/// The words that the terms of the data ask for.
+const CREDIT: str = "© OpenStreetMap contributors, Overture Maps Foundation (ODbL 1.0, openstreetmap.org/copyright). Heights: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA. Ground: © ESA WorldCover project 2021 (CC BY 4.0). All changed."
+
+/// The ways of one square.
+struct Block { key: (i64, i64), node: bloodbit.Node, geometry: bloodbit.Geometry, body: Option<(bump.Body, bump.Shape)> }
+
+struct Engadin {
+    tiles: land.Tiles<Valley>
+    space: bump.Space
+    walker: bump.Walker
+    walk: bloodbit.Walk
+    sun: bloodbit.Node
+    net: roads.Net
+    /// The ways and the junctions of each square.
+    squares: std.Map<(i64, i64), (Vec<u32>, Vec<u32>)>
+    blocks: Vec<Block> = []
+    asphalt: bloodbit.Material
+    landed: bool = false
+    place: u64 = 0
+}
+
+fn key_of(x: f32, z: f32) -> (i64, i64) { (std.f32.floor(x / SQUARE).to_i64(), std.f32.floor(z / SQUARE).to_i64()) }
+
+/// The bytes of a file of the land, or nothing.
+fn file(mut app: bloodbit.App, name: str) -> Vec<u8> { app.bytes("$FOLDER/$name") ?? [] }
+
+fn solid(mut space: bump.Space, mesh: stage.Mesh) -> Option<(bump.Body, bump.Shape)> {
+    if mesh.indices.is_empty() { return .None }
+    let shape = space.solid([mesh.place(i.to_u32()) for i in 0..mesh.numbers.len() / mesh.form.size()], mesh.indices.clone())
+    .Some((space.add(shape, geo.Place.ZERO), shape))
+}
+
+/// Lakes, rivers and houses, which stay in the scene.
+fn furnish(mut app: bloodbit.App, mut space: bump.Space) {
+    let wet = app.scene.material(roughness: 0.07)
+    let water = bloodbit.mesh()
+    for lake in land.lakes(file(mut app, "lakes.txt")) { water.join(lake.mesh(WATER), geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.Vec3.ONE)) }
+    let houses: std.Map<(i64, i64), stage.Mesh> = std.Map.new()
+    let number: u64 = 0
+    for one in land.outlines(file(mut app, "ways/outlines.txt")) {
+        number += 1
+        if one.family == "river" { water.join(one.water(WATER), geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.Vec3.ONE)); continue }
+        if one.family != "house" { continue }
+        let key = key_of(one.points[0].x * 0.5, one.points[0].y * 0.5)
+        let mesh = houses.lookup(key) ?? bloodbit.mesh()
+        build(mut mesh, one, number)
+        let _ = houses.insert(key, move mesh)
+    }
+    app.scene.mesh(app.scene.geometry(move water), material: wet, shadow: false)
+    let runways: bloodbit.Book<land.Runway> = app.content("$FOLDER/runways.toml")
+    for one in runways.all { app.scene.mesh(app.scene.geometry(one.mesh(0x3b3d40)), roughness: 0.95) }
+    let plaster = app.scene.material(roughness: 0.9)
+    for one in houses.values() {
+        let _ = solid(mut space, one)
+        app.scene.mesh(app.scene.geometry(one.clone()), material: plaster)
+    }
+}
+
+fn new_net(mut app: bloodbit.App) -> roads.Net {
+    let kinds: roads.Kinds = app.content("$FOLDER/ways/kinds.toml")
+    let made = roads.Net.of(move kinds)
+    let _ = made.add_drawn(roads.read_drawn(file(mut app, "ways/ways.txt")))
+    made
+}
+
+fn squares_of(net: roads.Net) -> std.Map<(i64, i64), (Vec<u32>, Vec<u32>)> {
+    let all: std.Map<(i64, i64), (Vec<u32>, Vec<u32>)> = std.Map.new()
+    for i in 0..net.ways.len() { let at = net.nodes[net.ways[i].span.from_.to_u64()].at; let key = key_of(at.x, at.z); let one = all.lookup(key) ?? ([], []); one.0.push(i.to_u32()); let _ = all.insert(key, move one) }
+    for i in 0..net.nodes.len() { let at = net.nodes[i].at; let key = key_of(at.x, at.z); let one = all.lookup(key) ?? ([], []); one.1.push(i.to_u32()); let _ = all.insert(key, move one) }
+    all
+}
+
+impl bloodbit.Game for Engadin {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Engadin" } }
+    fn job(box: u64) { let _ = land.work_on<Valley>(box) }
+    fn parts(mut me: Engadin, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tiles, mut app) }
+
+    fn start(mut app: bloodbit.App) -> Engadin {
+        app.hints(true, way: "Walk")
+        app.action("fly", "Fly", keys: [.F], pad: [.North])
+        app.action("next", "Next place", keys: [.N], pad: [.Right])
+        app.scene.camera(angle: 58.0, near: 0.2, far: 30000.0)
+        let sun = app.scene.sun(at: SUN.place(), colour: 0xffffff, energy: 2.4, reach: 500.0)
+        app.scene.air = .Some(.{ ground: 1000.0 })
+        app.scene.exposure = 1.35
+        let paints = [
+            painted(mut app.scene, 0, 0x3d5222, 0x7f9147, 2.0, 3.0, 0.95), painted(mut app.scene, 1, 0x565350, 0xa39d94, 5.0, 9.0, 0.88)
+            painted(mut app.scene, 2, 0x2b3a1e, 0x586a38, 4.0, 4.0, 0.95), painted(mut app.scene, 3, 0xd6e2ee, 0xffffff, 0.8, 6.0, 0.6)
+        ]
+        let flora = [
+            land.Flora { geometry: app.scene.geometry(needles(0.2, 0x5f7d35, 41)), level: WOODS, sway: 0.006 }
+            land.Flora { geometry: app.scene.geometry(needles(0.17, 0x2f4a2a, 42)), level: WOODS, sway: 0.004 }
+            land.Flora { geometry: app.scene.geometry(stone()), level: WOODS, roughness: 0.9 }
+            land.Flora { geometry: app.scene.geometry(tuft()), level: 0, reach: 70.0, sway: 0.4, shadow: false }
+        ]
+        let space = bump.Space {}
+        furnish(mut app, mut space)
+        let net = new_net(mut app)
+        let words = app.menu.text(app.menu.panel(.BottomRight, 6.0, 6.0), CREDIT, 760.0)
+        app.menu.letters(words, 11)
+        let (x, z, turn, lift) = PLACES[0]
+        let at = geo.place(x, 1800.0, z)
+        Engadin {
+            tiles: land.Tiles.new(mut app, Valley {}, form_here(), paints, flora, at), space: move space
+            walker: bump.Walker { at, steepest: 0.95 }, walk: bloodbit.Walk { at, turn, lift, speed: 4.0, fast: 5.0 }
+            sun, squares: squares_of(net), net: move net, asphalt: app.scene.material(roughness: 0.92)
+        }
+    }
+
+    fn turn(mut me: Engadin, mut app: bloodbit.App) {
+        if app.input.did("next") { me.go((me.place + 1) % PLACES.len()) }
+        if app.input.did("fly") { me.walk.flies = !me.walk.flies; me.walk.speed = if me.walk.flies { 40.0 } else { 4.0 } }
+        if !me.tiles.carry(mut app, mut me.space, [me.walker.at]) { return }
+        if !me.landed {
+            me.landed = true
+            if me.space.ray(me.walker.at.with_y(4500.0), geo.vec3(0.0, -4000.0, 0.0)) is .Some(hit) { me.walker.at = hit.at }
+        }
+        me.walk.step(mut app, me.space, mut me.walker)
+        me.pave(mut app)
+        app.scene.move_to(me.sun, me.walker.at.add(SUN))
+        app.scene.look_at(me.sun, me.walker.at)
+    }
+
+    fn promises(me: Engadin, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.holds("the walker stands on the ground", !me.landed || me.walker.at.y > (me.tiles.height(me.walker.at) ?? -1000.0).to_f64() - 0.5)
+    }
+}
+
+fn Engadin.go(mut me: Engadin, place: u64) {
+    me.place = place
+    let (x, z, turn, lift) = PLACES[place]
+    me.walker.at = geo.place(x, 1800.0, z)
+    me.walk.turn = turn
+    me.walk.lift = lift
+    me.landed = false
+}
+
+/// Brings the ways of one square in a turn, the nearest first, and takes away those that are far.
+fn Engadin.pave(mut me: Engadin, mut app: bloodbit.App) {
+    let at = me.walker.at.vec3()
+    for i in 0..me.blocks.len() {
+        if away(me.blocks[i].key, at) < NEAR + SQUARE { continue }
+        let one = me.blocks.swap_remove(i) ?? return
+        app.scene.remove(one.node)
+        app.scene.free_geometry(one.geometry)
+        if one.body is .Some(kept) { me.space.remove(kept.0); me.space.forget(kept.1) }
+        return
+    }
+    let best: Option<(i64, i64)> = .None
+    let (left, back) = key_of(at.x - NEAR, at.z - NEAR)
+    let (right, front) = key_of(at.x + NEAR, at.z + NEAR)
+    for z in back..=front { for x in left..=right {
+        if me.squares.lookup((x, z)) is .None || me.blocks.any({ one => one.key == (x, z) }) { continue }
+        if best is .Some(one) { if away(one, at) <= away((x, z), at) { continue } }
+        best = .Some((x, z))
+    } }
+    let key = best ?? return
+    let (ways, nodes) = me.squares.lookup(key) ?? return
+    let mesh = bloodbit.mesh()
+    let whole = geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.Vec3.ONE)
+    let tiles = me.tiles
+    for way in ways { mesh.join(me.net.way_mesh(way, { x, z => tiles.height(geo.place(x.to_f64(), 0.0, z.to_f64())) ?? 0.0 }), whole) }
+    for node in nodes { mesh.join(me.net.node_mesh(node, { x, z => tiles.height(geo.place(x.to_f64(), 0.0, z.to_f64())) ?? 0.0 }), whole) }
+    let body = solid(mut me.space, mesh)
+    let geometry = app.scene.geometry(move mesh)
+    me.blocks.push(Block { key, node: app.scene.mesh(geometry, material: me.asphalt), geometry, body })
+}
+
+fn away(key: (i64, i64), at: geo.Vec3) -> f32 { std.f32.max(std.f32.abs((key.0.to_f32() + 0.5) * SQUARE - at.x), std.f32.abs((key.1.to_f32() + 0.5) * SQUARE - at.z)) }
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Engadin>() } }

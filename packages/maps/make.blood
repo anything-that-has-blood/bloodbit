@@ -13,6 +13,13 @@ pub struct Work {
     pub heights: Vec<f32> = []
     pub uses: Vec<land.Use> = []
     pub strips: Vec<Strip> = []
+    pub lakes: Vec<Lake> = []
+    web: Web = Web {}
+    /// Rivers, houses and other things inside of the land, in metres from its middle.
+    things: Vec<Thing> = []
+    outlines: Vec<land.Outline> = []
+    beds: Vec<land.Bed> = []
+    way_origins: Vec<Origin> = []
     /// What was repaired, what is missing, and who made the data.
     pub mended: Vec<str> = []
     pub missing: Vec<str> = []
@@ -93,12 +100,6 @@ pub fn make(recipe: Recipe, mut reach: Reach, store: kiln.Store) -> Work needs {
     let piece = me.spread.box(me.frame)
     if piece.east - piece.west > 180.0 { fail Trouble { message: "a land over the line at 180 degrees is not possible yet" } }
     let (across, along) = (me.spread.across, me.spread.along)
-    for name in recipe.heights {
-        let more = me.numbers(mut reach, store, name, .Soft)?
-        if me.heights.is_empty() { me.heights = move more; continue }
-        let (filled, step) = join(mut me.heights, more, across, along)
-        if filled > 0 { me.mended.push("$filled heights come from $name, because the sources before it do not have them. The seam had steps of up to ${tenth(step)} m, and they are gone") }
-    }
     for name in recipe.uses {
         let numbers = me.numbers(mut reach, store, name, .Most)?
         let means = meanings(recipe.source.get(name))?
@@ -106,6 +107,17 @@ pub fn make(recipe: Recipe, mut reach: Reach, store: kiln.Store) -> Work needs {
         if me.uses.is_empty() { me.uses = move more } else { for i in 0..more.len() { if me.uses[i] == .Unknown { me.uses[i] = more[i] } } }
     }
     if me.uses.is_empty() { me.uses = Vec.filled(across * along, land.Use.Unknown) }
+    for name in recipe.heights {
+        let more = me.numbers(mut reach, store, name, .Soft)?
+        let tops = if recipe.source.get(name) is .Some(own) { own.tops } else { true }
+        if tops {
+            let high = woods(mut more, [one == .Wood for one in me.uses], across, along, me.spread.cell.to_f32())
+            if high > 0.0 { me.mended.push("the ground of the woods is ${tenth(high)} m lower: $name measured the trees, as the rims of the woods show") }
+        }
+        if me.heights.is_empty() { me.heights = move more; continue }
+        let (filled, step) = join(mut me.heights, more, across, along)
+        if filled > 0 { me.mended.push("$filled heights come from $name, because the sources before it do not have them. The seam had steps of up to ${tenth(step)} m, and they are gone") }
+    }
     me.repair()?
     if recipe.airports {
         me.strips = runways(std.text.from_utf8_lossy(reach.whole("$AIRPORTS/runways.csv")?), me.frame, me.spread)
@@ -117,6 +129,9 @@ pub fn make(recipe: Recipe, mut reach: Reach, store: kiln.Store) -> Work needs {
             me.strips[i] = strip
         }
     }
+    if recipe.lines.len() > 0 { me.bring_lines(mut reach)? }
+    let deep = far_from([one != .Water for one in me.uses], across, along)
+    for lake in me.lakes { lake.dig(mut me.heights, deep, me.spread) }
     me
 }
 
@@ -144,6 +159,7 @@ fn Work.repair(mut me: Work) fails { Trouble } {
     if unknown > 0 { me.missing.push("what covers ${std.num.max(unknown * 100 / me.uses.len(), 1)} % of the ground") }
     let water: Vec<bool> = [one == .Water for one in me.uses]
     let found = lakes(mut me.heights, water, across, along)
+    me.lakes = found.clone()
     for lake in found[0..std.num.min(found.len(), 12)] { if lake.moved > 0.05 { me.mended.push("the lake at ${me.spread.words(lake.at)} is level at ${tenth(lake.level)} m: water or shore moved by up to ${tenth(lake.moved)} m") } }
     if found.len() > 12 { me.mended.push("${found.len() - 12} smaller lakes are level too") }
 }
@@ -198,8 +214,9 @@ pub fn Work.files(me: Work) -> Vec<(str, Vec<u8>)> {
     }
     files.push(("chart.toml", std.bytes.of_str(chart_text(chart))))
     let strips = "# The runways: both ends in metres from the middle of the land (x to the east, height, z to the south), and how wide they are.\n"
-    for strip in me.strips { strips = "$strips\n[\"${strip.name}\"]\nfrom = [${tenths(strip.from_.0)}, ${tenth(strip.low)}, ${tenths(strip.from_.1)}]\nto = [${tenths(strip.to.0)}, ${tenth(strip.high)}, ${tenths(strip.to.1)}]\nwide = ${tenths(strip.wide)}\nsurface = \"${strip.surface.replace("\"", "").replace("\\", "")}\"\n" }
+    for strip in me.strips { strips = "$strips\n[\"${strip.name}\"]\nbegin = [${tenths(strip.from_.0)}, ${tenth(strip.low)}, ${tenths(strip.from_.1)}]\nend = [${tenths(strip.to.0)}, ${tenth(strip.high)}, ${tenths(strip.to.1)}]\nwide = ${tenths(strip.wide)}\nsurface = \"${strip.surface.replace("\"", "").replace("\\", "")}\"\n" }
     if me.strips.len() > 0 { files.push(("runways.toml", std.bytes.of_str(strips))) }
+    if me.lakes.len() > 0 { files.push(("lakes.txt", std.bytes.of_str(me.lake_text()))) }
     for origin in me.origins { files.push(("${origin.name}.source.txt", std.bytes.of_str(origin.text(if origin.name == "ourairports" { "ends of runways in metres from the middle of the land, and the ground made level there" } else { "cut out, brought to metres from the middle of the land, repaired and packed" })))) }
     files
 }
@@ -214,7 +231,7 @@ fn chart_text(me: land.Chart) -> str {
 @derive(Copy, Eq, std.Show) pub struct Written { pub made: u64 = 0, pub kept: u64 = 0, pub gone: u64 = 0, pub bytes: u64 = 0 }
 
 /// Whether a file of the folder is one that this command makes.
-fn is_ours(name: str) -> bool { name.ends_with(".r16") || name.ends_with(".use") || name == "uses.raw" || name.ends_with(".source.txt") || name == "runways.toml" || name == "chart.toml" }
+fn is_ours(name: str) -> bool { name.ends_with(".r16") || name.ends_with(".use") || name == "uses.raw" || name.ends_with(".source.txt") || name == "runways.toml" || name == "chart.toml" || name == "lakes.txt" || name.ends_with(".bed") || name == "ways.txt" || name == "kinds.toml" || name == "outlines.txt" || name == "LICENCE.txt" }
 
 /// Writes only what changed, and takes away what the land does not have any more.
 pub fn write(folder: str, files: [(str, Vec<u8>)]) -> Written needs { std.sys.Fs } fails { Trouble } {

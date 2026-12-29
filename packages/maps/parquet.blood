@@ -1,0 +1,233 @@
+/// Tables in the form "Parquet", as open data of the whole world comes now. It reads single columns of single parts of a file, so 700 MB on a server cost 4.
+namespace maps
+
+/// What the head of such a file holds ("Thrift compact").
+enum Thrift { Nothing, Truth(bool), Whole(i64), Real(f64), Bytes(Vec<u8>), List(Vec<Thrift>), Table(Vec<(i64, Thrift)>) }
+
+struct Walk { bytes: Vec<u8>, at: u64 = 0 }
+
+fn Walk.byte(mut me: Walk) -> u64 fails { Trouble } { if me.at >= me.bytes.len() { fail Trouble { message: "a table of this file ends too early" } }; me.at += 1; me.bytes[me.at - 1].to_u64() }
+fn Walk.number(mut me: Walk) -> u64 fails { Trouble } {
+    let (made, shift): (u64, u64) = (0, 0)
+    loop { let one = me.byte()?; if shift < 64 { made = made | (one & 127) << shift }; shift += 7; if one < 128 { return made } }
+}
+fn Walk.signed(mut me: Walk) -> i64 fails { Trouble } { let one = me.number()?; let half = (one >> 1).to_i64(); if one & 1 == 1 { -half - 1 } else { half } }
+fn Walk.some(mut me: Walk, count: u64) -> Vec<u8> fails { Trouble } { if count > me.bytes.len() - me.at { fail Trouble { message: "a table of this file ends too early" } }; me.at += count; me.bytes[me.at - count..me.at].to_vec() }
+
+fn Walk.value(mut me: Walk, kind: u64, deep: u32) -> Thrift fails { Trouble } {
+    if deep > 24 { fail Trouble { message: "the tables of this file are broken" } }
+    match kind {
+        1 => .Truth(true)
+        2 => .Truth(false)
+        3 => .Whole(me.byte()?.to_i64())
+        4 | 5 | 6 => .Whole(me.signed()?)
+        7 => .Real(std.f64.from_bits(number_in(me.some(8)?, 0, 8, false)))
+        8 => { let count = me.number()?; .Bytes(me.some(count)?) }
+        9 | 10 => {
+            let head = me.byte()?
+            let count = if head >> 4 == 15 { me.number()? } else { head >> 4 }
+            let all: Vec<Thrift> = []
+            for _ in 0..count { all.push(if head & 15 < 3 { .Truth(me.byte()? == 1) } else { me.value(head & 15, deep + 1)? }) }
+            .List(all)
+        }
+        12 => .Table(me.table(deep + 1)?)
+        _ => fail Trouble { message: "the tables of this file are broken" }
+    }
+}
+
+fn Walk.table(mut me: Walk, deep: u32 = 0) -> Vec<(i64, Thrift)> fails { Trouble } {
+    let all: Vec<(i64, Thrift)> = []
+    let number: i64 = 0
+    loop {
+        let head = me.byte()?
+        if head == 0 { return all }
+        number = if head >> 4 == 0 { me.signed()? } else { number + (head >> 4).to_i64() }
+        all.push((number, me.value(head & 15, deep)?))
+    }
+}
+
+fn Thrift.field(me: Thrift, number: i64) -> Thrift { if me is .Table(all) { for one in all { if one.0 == number { return one.1.clone() } } }; .Nothing }
+fn Thrift.whole(me: Thrift) -> i64 { if me is .Whole(number) { number } else { 0 } }
+fn Thrift.list(me: Thrift) -> Vec<Thrift> { if me is .List(all) { all.clone() } else { [] } }
+fn Thrift.words(me: Thrift) -> str { if me is .Bytes(bytes) { std.text.from_utf8_lossy(bytes) } else { "" } }
+fn Thrift.real(me: Thrift) -> f64 { if me is .Bytes(bytes) { if bytes.len() == 8 { std.f64.from_bits(number_in(bytes, 0, 8, false)) } else if bytes.len() == 4 { std.f32.from_bits(number_in(bytes, 0, 4, false).to_u32()).to_f64() } else { 0.0 } } else { 0.0 } }
+
+/// A column in one part of the file.
+struct Chunk { from_: u64, count: u64, values: u64, packing: i64, low: f64, high: f64 }
+
+/// How deep the lists of a column are.
+@derive(Copy) struct Depth { kind: i64, known: u64, lists: u64 }
+
+struct Parquet { address: str, columns: std.Map<str, Depth> = std.Map.new(), parts: Vec<(u64, std.Map<str, Chunk>)> = [] }
+
+fn read_foot(address: str, move bytes: Vec<u8>) -> Parquet fails { Trouble } {
+    let walk = Walk { bytes: move bytes }
+    let all = Thrift.Table(walk.table()?)
+    let made = Parquet { address: address.clone() }
+    let schema = all.field(2).list()
+    let at: u64 = 1
+    let above: Vec<(str, i64, u64, u64)> = []
+    while at < schema.len() {
+        let one = schema[at].clone()
+        at += 1
+        while above.len() > 0 && above[above.len() - 1].1 == 0 { let _ = try above.pop() }
+        let (start, known, lists) = if above.is_empty() { ("", 0u64, 0u64) } else { let last = above.len() - 1; above[last].1 -= 1; ("${above[last].0}.", above[last].2, above[last].3) }
+        let repeats = one.field(3).whole()
+        let name = "$start${one.field(4).words()}"
+        let (known, lists) = (known + if repeats == 0 { 0 } else { 1 }, lists + if repeats == 2 { 1 } else { 0 })
+        if one.field(5).whole() > 0 { above.push((name, one.field(5).whole(), known, lists)) } else { let _ = made.columns.insert(name, Depth { kind: one.field(1).whole(), known, lists }) }
+    }
+    for group in all.field(4).list() {
+        let chunks: std.Map<str, Chunk> = std.Map.new()
+        for column in group.field(1).list() {
+            let about = column.field(3)
+            let name = std.text.join([one.words() for one in about.field(3).list()], ".")
+            let first = about.field(9).whole()
+            if about.field(11) is .Whole(book) { if book > 0 { first = std.num.min(first, book) } }
+            let _ = chunks.insert(name, Chunk { from_: first.to_u64(), count: about.field(7).whole().to_u64(), values: about.field(5).whole().to_u64(), packing: about.field(4).whole(), low: about.field(12).field(6).real(), high: about.field(12).field(5).real() })
+        }
+        made.parts.push((group.field(3).whole().to_u64(), move chunks))
+    }
+    made
+}
+
+/// The tables at the end of a file.
+fn Reach.parquet(mut me: Reach, address: str, size: u64) -> Parquet needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble } {
+    if size < 12 { fail Trouble { message: "$address is no Parquet file" } }
+    let last = me.parts(address, [(size - 8, 8)])?[0].clone()
+    if last[4..8].to_vec() != ['P', 'A', 'R', '1'] { fail Trouble { message: "$address is no Parquet file" } }
+    let long = number_in(last, 0, 4, false)
+    if long + 12 > size { fail Trouble { message: "$address is broken" } }
+    read_foot(address, me.parts(address, [(size - 8 - long, long)])?[0].clone())?
+}
+
+/// Numbers of a few bits: runs of the same one, and rows of packed ones.
+fn small_numbers(bytes: [u8], bits: u64, count: u64) -> Vec<u32> fails { Trouble } {
+    let made: Vec<u32> = Vec.with_capacity(count)
+    if bits == 0 { return Vec.filled(count, 0u32) }
+    let walk = Walk { bytes: bytes.to_vec() }
+    while made.len() < count {
+        let head = walk.number()?
+        if head & 1 == 0 {
+            let one = number_in(walk.some((bits + 7) / 8)?, 0, (bits + 7) / 8, false).to_u32()
+            for _ in 0..std.num.min(head >> 1, count - made.len()) { made.push(one) }
+            if head == 0 { fail Trouble { message: "a page of this file is broken" } }
+            continue
+        }
+        let groups = head >> 1
+        let some = walk.some(std.num.min(groups * bits, walk.bytes.len() - walk.at))?
+        let (held, have, at): (u64, u64, u64) = (0, 0, 0)
+        for _ in 0..groups * 8 {
+            while have < bits { held = held | (if at < some.len() { some[at].to_u64() } else { 0 }) << have; have += 8; at += 1 }
+            if made.len() < count { made.push((held & ((1u64 << bits) - 1)).to_u32()) }
+            held = held >> bits
+            have -= bits
+        }
+    }
+    made
+}
+
+/// The values of a column that are there. `rows` and `items` say to which row and to which entry of its list each one belongs.
+struct Leaf { rows: Vec<u64> = [], items: Vec<u64> = [], words: Vec<Vec<u8>> = [], numbers: Vec<f64> = [] }
+
+fn bits_for(most: u64) -> u64 { let bits: u64 = 0; while most >> bits > 0 { bits += 1 }; bits }
+
+fn plain_values(kind: i64, bytes: [u8], count: u64, mut to: Leaf) fails { Trouble } {
+    let walk = Walk { bytes: bytes.to_vec() }
+    for i in 0..count {
+        match kind {
+            0 => to.numbers.push(if i / 8 < bytes.len() { (bytes[i / 8] >> (i % 8).to_u8() & 1).to_f64() } else { 0.0 })
+            1 => to.numbers.push(whole_of(number_in(walk.some(4)?, 0, 4, false), 32))
+            2 => to.numbers.push(whole_of(number_in(walk.some(8)?, 0, 8, false), 64))
+            4 => to.numbers.push(std.f32.from_bits(number_in(walk.some(4)?, 0, 4, false).to_u32()).to_f64())
+            5 => to.numbers.push(std.f64.from_bits(number_in(walk.some(8)?, 0, 8, false)))
+            6 => { let long = number_in(walk.some(4)?, 0, 4, false); to.words.push(walk.some(long)?) }
+            _ => fail Trouble { message: "a column of kind $kind is not known here" }
+        }
+    }
+}
+
+fn whole_of(bits: u64, wide: u64) -> f64 { if bits >> (wide - 1) == 1 { 0.0 - ((if wide == 64 { std.u64.MAX } else { (1u64 << wide) - 1 }) - bits).to_f64() - 1.0 } else { bits.to_f64() } }
+
+fn read_column(depth: Depth, chunk: Chunk, bytes: [u8]) -> Leaf fails { Trouble } {
+    let made = Leaf {}
+    let book = Leaf {}
+    let (at, seen, row, item): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let begun = false
+    while seen < chunk.values && at < bytes.len() {
+        let walk = Walk { bytes: bytes[at..std.num.min(at + 65536, bytes.len())].to_vec() }
+        let head = Thrift.Table(walk.table()?)
+        let (kind, long, packed) = (head.field(1).whole(), head.field(2).whole().to_u64(), head.field(3).whole().to_u64())
+        let start = at + walk.at
+        if start + packed > bytes.len() { fail Trouble { message: "a page of this file is cut off" } }
+        let raw = bytes[start..start + packed].to_vec()
+        at = start + packed
+        if kind == 2 { let page = unpacked(chunk.packing, raw, long)?; plain_values(depth.kind, page, head.field(7).field(1).whole().to_u64(), mut book)?; continue }
+        if kind != 0 && kind != 3 { continue }
+        let about = head.field(if kind == 0 { 5 } else { 8 })
+        let count = about.field(1).whole().to_u64()
+        let form = about.field(if kind == 0 { 2 } else { 4 }).whole()
+        let (lists, knowns, page): (Vec<u32>, Vec<u32>, Vec<u8>) = ([], [], [])
+        if kind == 0 {
+            page = unpacked(chunk.packing, raw, long)?
+            for (most, which) in [(depth.lists, 0u32), (depth.known, 1u32)] {
+                if most == 0 { continue }
+                let size = number_in(page, 0, 4, false)
+                let some = small_numbers(page[4..4 + size], bits_for(most), count)?
+                if which == 0 { lists = move some } else { knowns = move some }
+                page = page[4 + size..page.len()].to_vec()
+            }
+        } else {
+            let (known_long, list_long) = (about.field(5).whole().to_u64(), about.field(6).whole().to_u64())
+            if depth.lists > 0 { lists = small_numbers(raw[0..list_long], bits_for(depth.lists), count)? }
+            if depth.known > 0 { knowns = small_numbers(raw[list_long..list_long + known_long], bits_for(depth.known), count)? }
+            let rest = raw[list_long + known_long..raw.len()].to_vec()
+            page = if about.field(7) is .Truth(false) { rest } else { unpacked(chunk.packing, rest, long - list_long - known_long)? }
+        }
+        let there: u64 = 0
+        for i in 0..count {
+            let deep = if lists.is_empty() { 0 } else { lists[i] }
+            if deep == 0 { if begun { row += 1 }; begun = true; item = 0 } else if deep == 1 { item += 1 }
+            if knowns.is_empty() || knowns[i].to_u64() == depth.known { made.rows.push(row); made.items.push(item); there += 1 }
+        }
+        seen += count
+        if form == 0 { plain_values(depth.kind, page, there, mut made)? } else if form == 2 || form == 8 {
+            if there == 0 { continue }
+            if page.is_empty() { fail Trouble { message: "a page of this file is cut off" } }
+            for one in small_numbers(page[1..page.len()], page[0].to_u64(), there)? {
+                let place = one.to_u64()
+                if depth.kind == 6 { if place >= book.words.len() { fail Trouble { message: "a page of this file is broken" } }; made.words.push(book.words[place].clone()) } else { if place >= book.numbers.len() { fail Trouble { message: "a page of this file is broken" } }; made.numbers.push(book.numbers[place]) }
+            }
+        } else if form == 3 && depth.kind == 0 { for one in small_numbers(page[4..page.len()], 1, there)? { made.numbers.push(one.to_f64()) } } else { fail Trouble { message: "a page in the form $form is not known here" } }
+    }
+    made
+}
+
+fn unpacked(packing: i64, bytes: [u8], long: u64) -> Vec<u8> fails { Trouble } {
+    match packing {
+        0 => bytes.to_vec()
+        2 => std.compress.gzip.decompress(bytes, long + 64) ?? fail Trouble { message: "a page of this file is broken" }
+        6 => std.compress.zstd.decompress(bytes, long + 64) ?? fail Trouble { message: "a page of this file is broken" }
+        _ => fail Trouble { message: "the packing $packing of this file is not known here: write it again with Zstandard" }
+    }
+}
+
+/// Some columns of a part of the file, in the order of their names. A column that the file does not have is empty.
+fn Reach.columns(mut me: Reach, file: Parquet, part: u64, names: [str]) -> Vec<Leaf> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } fails { Trouble } {
+    let there: Vec<(Depth, Chunk)> = []
+    let places: Vec<Option<u64>> = []
+    for name in names {
+        let depth = file.columns.lookup(name)
+        let chunk = file.parts[part].1.lookup(name)
+        if depth is .Some(depth) { if chunk is .Some(chunk) { places.push(.Some(there.len())); there.push((depth, chunk.clone())); continue } }
+        places.push(.None)
+    }
+    let bytes = me.parts(file.address, [(one.1.from_, one.1.count) for one in there])?
+    let list: Vec<u64> = [i for i in 0..there.len()]
+    let read = std.tasks.par_map_dynamic(list, 1) { i => try read_column(there[i].0, there[i].1, bytes[i]) }
+    let made: Vec<Leaf> = []
+    for place in places {
+        if place is .Some(i) { match read[i] { .Ok(leaf) => made.push(leaf.clone()), .Err(trouble) => fail Trouble { message: "${file.address}: ${trouble.message}" } } } else { made.push(Leaf {}) }
+    }
+    made
+}
