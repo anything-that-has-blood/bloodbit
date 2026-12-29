@@ -138,7 +138,8 @@ say("pace 0.25");                    // slower
 say("to 2.5");                       // again from the beginning, and the time stands after 2.5 s: two versions show the same moment
 ```
 
-- The answer is JSON: `case`, `address`, `about`, `facts`, `still`, `seconds`, `faults`, and `knobs` with `name`, `kind` (`number`, `yes`, `choice`, `press`), `value`, `first`, `low`, `high` and `all`. A mistake comes as `{"error": "..."}`.
+- The answer is JSON: `case`, `address`, `about`, `facts`, `gone`, `still`, `seconds`, `faults`, and `knobs` with `name`, `kind` (`number`, `yes`, `choice`, `press`), `value`, `first`, `low`, `high` and `all`. A mistake comes as `{"error": "..."}`.
+- `gone` counts the messages `go` that the open case has followed. A page that sent as many knows that it sees the right one, also when it is the same case as before: a `set` sent earlier would be lost.
 - The game can stand in a frame that is closed to the page round it: `<iframe sandbox="allow-scripts allow-pointer-lock">`. Its server then needs `Access-Control-Allow-Origin: *`.
 - A small frame shows the menus of a large window, only smaller, with `index.html?BLOODBIT_LAID=1280`. It draws no more points than it shows.
 - A case begins with `app.time` at 0 and the same `app.chance` each time.
