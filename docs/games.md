@@ -71,7 +71,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
 - **`tools/bit GAME [STEP...]`** is the one to use while you work, for an example (`tools/bit coins look`) and for your own game
   (`bloodbit/tools/bit game look`). It builds what changed, takes the new code into a hidden game that stays open, plays the same input up to the
   same turn, does the steps and answers with short text and small pictures: `tools/bit coins hold Right 1 look ball see`. A changed line is a
-  picture after about 3 seconds, and a step without new code takes 0.1 to 0.3 s. The first call in a checkout compiles the engine (10 to 25 s), the first
+  picture after about 3 seconds, and a step without new code takes 0.1 to 0.3 s. A new field in a struct of the game takes about ten times as long, because all that knows the game is compiled again: add the fields that you need together. The first call in a checkout compiles the engine (10 to 25 s), the first
   call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys, mouse and gamepad, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
   After larger changes `. bloodbit/tools/env.sh; blood check game` names the mistakes sooner, without a picture.
