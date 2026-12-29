@@ -1,5 +1,5 @@
 #!/bin/sh
-# Plays built examples with the validation layer of Vulkan, which finds wrong calls and missing waits: `sh tools/valid.sh [names]`, without names all.
+# Plays built examples with the validation layer of Vulkan, which finds wrong calls, missing waits and what is still on the card at the end: `sh tools/valid.sh [names]`, without names all.
 # It needs the layer (Ubuntu: apt install vulkan-validationlayers). A message is a fault of the engine.
 cd "$(dirname "$0")/.."
 . tools/env.sh
@@ -14,7 +14,8 @@ for name; do
     unset BLOODBIT_HANDS
     [ ! -f "examples/$name/hands.txt" ] || export BLOODBIT_HANDS="examples/$name/hands.txt"
     timeout 300 "dist/$name" > "dist/valid/$name.txt" 2>&1 || { echo "$name: ended with $?"; faults=1; }
-    messages=$(grep -cE 'VUID-|SYNC-HAZARD|Validation (Error|Warning)|LAYER_NOT_PRESENT|gpu: ' "dist/valid/$name.txt")
+    # A layer that is older than NRI names each word that it does not know yet. That is no fault.
+    messages=$(grep -E 'VUID-|SYNC-HAZARD|Validation (Error|Warning)|LAYER_NOT_PRESENT|gpu: ' "dist/valid/$name.txt" | grep -cvE 'later version of the Vulkan header|is not supported by this layer')
     [ "$messages" = 0 ] || { echo "$name: $messages lines of the validation, see dist/valid/$name.txt"; faults=1; }
 done
 [ "$faults" = 0 ] && echo "ok: no message for $# examples"

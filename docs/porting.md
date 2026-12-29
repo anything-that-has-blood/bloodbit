@@ -117,9 +117,9 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | `gpu_buffer`, `gpu_free_buffer` | Memory: on the card, to write to it, or to read back |
 | `gpu_texture`, `gpu_free_texture`, `gpu_texture_format` | A picture with its smaller copies and layers |
 | `gpu_buffer_view`, `gpu_texture_view`, `gpu_sampler`, `gpu_free_view` | How a shader sees a buffer or a part of a picture, and how it reads between pixels |
-| `gpu_layout`, `gpu_graphics`, `gpu_compute`, `gpu_free_pipeline` | What a shader binds, and the shader made ready. The first three come from any thread |
-| `gpu_pool`, `gpu_set`, `gpu_fill_set` | Groups of what a shader binds |
-| `gpu_allocator`, `gpu_restart`, `gpu_commands`, `gpu_begin`, `gpu_finish` | The list of orders of one frame |
+| `gpu_layout`, `gpu_free_layout`, `gpu_graphics`, `gpu_compute`, `gpu_free_pipeline` | What a shader binds, and the shader made ready. Those that make something come from any thread |
+| `gpu_pool`, `gpu_free_pool`, `gpu_set`, `gpu_fill_set` | Groups of what a shader binds |
+| `gpu_allocator`, `gpu_free_allocator`, `gpu_restart`, `gpu_commands`, `gpu_free_commands`, `gpu_begin`, `gpu_finish` | The list of orders of one frame |
 | `gpu_fence`, `gpu_free_fence`, `gpu_submit` | Sends the list, with what it waits for and what it tells |
 | `gpu_wait`, `gpu_wait_all` | Waits for the card, so many tenths of a second at most. **No wait may be without an end**: a game must stay able to close |
 | `gpu_barrier` | A picture or a buffer changes its use. May do nothing where the card does it by itself |
@@ -130,7 +130,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | `gpu_copy_buffer`, `gpu_copy_out`, `gpu_read_rows` | From the card back to the program: pictures for tests, what the card counted |
 | `gpu_streamer`, `gpu_free_streamer`, `gpu_batch`, `gpu_write`, `gpu_write_texture`, `gpu_copy_batch`, `gpu_end_frame` | Data on its way to the card, a new part for each frame; the engine asks for a larger streamer when a frame writes more than the room of the last one, and frees the old one when the card is done with it |
 | `gpu_chain`, `gpu_free_chain`, `gpu_chain_size`, `gpu_chain_texture`, `gpu_next`, `gpu_present` | The pictures of the window: makes them for the surface of `window_open`, takes the next, shows it |
-| `gpu_clock`, `gpu_clear_marks`, `gpu_mark`, `gpu_copy_marks`, `gpu_read_marks` | How long each part of a frame takes. May do nothing |
+| `gpu_clock`, `gpu_free_clock`, `gpu_clear_marks`, `gpu_mark`, `gpu_copy_marks`, `gpu_read_marks` | How long each part of a frame takes. May do nothing |
 | `gpu_ray_queries` | 1 when the card follows rays by itself. With 0 the shaders do it, and the next six give 4 (not supported) or do nothing |
 | `gpu_tree`, `gpu_build_tree`, `gpu_free_tree`, `gpu_world`, `gpu_build_world`, `gpu_free_world` | Trees of triangles for rays |
 | `gpu_learns`, `gpu_grower`, `gpu_free_grower`, `gpu_grow` | A larger picture by DLSS. 0 without it, and the engine takes its own way |

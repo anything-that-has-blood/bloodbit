@@ -63,6 +63,11 @@ pub struct Device {
     written: u64 = 0
     graves: Vec<Grave> = []
     pools: Vec<Pool> = []
+    /// Layouts and samplers by what they are: the same one is made once and stays until the end.
+    layouts: std.Map<str, u64> = std.Map.new()
+    samplers: std.Map<str, u64> = std.Map.new()
+    /// Layouts that two threads made at the same time.
+    twice: Vec<u64> = []
     /// Sets that nobody uses any more, by the layout they were made for.
     spare: std.Map<u64, Vec<u64>> = std.Map.new()
     /// How many bytes each buffer and each texture takes.
@@ -84,7 +89,6 @@ pub struct Device {
     totals: std.Map<str, f64> = std.Map.new()
     pub ray_queries: bool
     pub name: str
-    checked: bool = false
     /// How many short waits in a row the card did not come to an end.
     late: u32 = 0
     /// The folder with the compiled shaders that came with the game, and the one for those that are compiled now.
@@ -149,11 +153,22 @@ pub fn Device.open(checked: bool, ready: str, cache: str) -> Device needs { Nati
     }
     let known = std.bytes.of_str("")
     for i in 0..length { known.push_byte(name[i]) }
-    Device { ray_queries: Nri.ray_queries() != 0, checked, raw, queue, streamer, fence, turns, name: known.to_str() ?? "", ready: ready.clone(), cache: cache.clone() }
+    Device { ray_queries: Nri.ray_queries() != 0, raw, queue, streamer, fence, turns, name: known.to_str() ?? "", ready: ready.clone(), cache: cache.clone() }
 }
 
 /// The same card for another thread, which may make shaders, layouts and pipelines with it and nothing else.
-pub fn Device.twin(device: Device) -> Device { Device { ray_queries: device.ray_queries, checked: device.checked, raw: device.raw, queue: 0, streamer: 0, fence: 0, turns: [], name: device.name.clone(), ready: device.ready.clone(), cache: device.cache.clone() } }
+pub fn Device.twin(device: Device) -> Device { Device { ray_queries: device.ray_queries, raw: device.raw, queue: 0, streamer: 0, fence: 0, turns: [], layouts: device.layouts.clone(), name: device.name.clone(), ready: device.ready.clone(), cache: device.cache.clone() } }
+
+/// Takes what a twin made and gave up, when its thread is done with it.
+pub fn Device.join(mut device: Device, move twin: Device) {
+    for i in 0..twin.layouts.len() {
+        let key = twin.layouts.keys_view()[i].clone()
+        let raw = twin.layouts.values_view()[i]
+        let known = device.layouts.lookup_str(key)
+        if known is .None { device.layouts.insert(key, raw) } else if known != .Some(raw) { device.twice.push(raw) }
+    }
+    for i in 0..twin.graves.len() { device.dig(twin.graves[i].dead) }
+}
 
 /// How many mistakes the validation found.
 pub fn complaints() -> u32 needs { Nri } { Nri.complaints() }
@@ -182,11 +197,24 @@ fn Device.reaches(mut device: Device, frame: u64) -> bool needs { Nri } fails { 
 
 /// The last call: the driver ends its threads. Without that, one of them can still work on a shader while the program ends, and crash it.
 /// DLSS crashes at the end of the program when a grower is still there.
-/// The validation would name each buffer that is still there, so it stays out of this.
+/// Before it, whoever made something gives it up. Then the validation names what somebody forgot.
 pub fn Device.end(mut device: Device) needs { Nri } {
     if !device.settles(LONG) { return }
     for raw in std.mem.take(mut device.growers) { Nri.free_grower(raw) }
-    if !device.checked { Nri.close(device.raw) }
+    for clock in device.clocks { Nri.free_clock(clock.raw); Nri.free_buffer(clock.buffer) }
+    for asked in device.asked { if asked.raw != 0 { Nri.free_buffer(asked.raw) } }
+    if device.sent.raw != 0 { Nri.free_buffer(device.sent.raw) }
+    for sampler in device.samplers.values_view() { Nri.free_view(sampler) }
+    for layout in device.layouts.values_view() { Nri.free_layout(layout) }
+    for layout in device.twice { Nri.free_layout(layout) }
+    for pool in device.pools { Nri.free_pool(pool.raw) }
+    Nri.free_streamer(device.streamer)
+    for turn in device.turns {
+        for commands in [turn.writes, turn.draws] { Nri.free_commands(commands) }
+        Nri.free_allocator(turn.allocator)
+    }
+    Nri.free_fence(device.fence)
+    Nri.close(device.raw)
 }
 
 fn Device.batch(mut device: Device) -> u64 needs { Nri } {

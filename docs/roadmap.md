@@ -81,7 +81,6 @@ What works is in the table above. Open:
 - **`tools/bit` and the fields of a game**: `set` changes nodes but no field of the game, and `click` finds a button by its words but no field by its hint.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
-- **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
 
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game

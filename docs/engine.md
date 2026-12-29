@@ -62,7 +62,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
   A second one on the same computer waits for the first. `sh tools/push.sh part` tries only what you changed, for [several agents at once](#several-agents-at-once).
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer: more than 12 become one program, which builds in a minute or two. Without a graphics card it draws only the last frames.
-- `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
+- `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault. It also names what is still on the card at the end (`has not been destroyed`): who makes something new in `render` gives it back in [`end.blood`](../packages/render/end.blood).
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `tools/bit web cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.
 - `sh tools/site.sh NAMES`: the fast way to the site. It builds these pages here and puts them online in some minutes, without a test. `sh tools/push.sh site` does it for the changed examples
@@ -229,7 +229,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_METER=1` | shows the frames a second in a corner of a window, and `debug` there (or F3) opens the times of the last 5 seconds, the draws and the triangles. All examples have it, by `tools/run.sh` and on their web pages; `0` leaves it out, also behind the address of a page: `?BLOODBIT_METER=0` |
 | `BLOODBIT_SAMPLES=1` | so many samples for each pixel, whatever the game asks for; `1` is without smooth edges, to see whether a fault of a card comes from the samples |
 | `BLOODBIT_CALLER=ada` | for `tools/bit`: the name of who calls. Each name has a hidden game of its own |
-| `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
+| `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes, and for what is still on the card at the end |
 
 ## Traps
 

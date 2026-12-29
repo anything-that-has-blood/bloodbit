@@ -108,6 +108,11 @@ double gpu_read_marks(NriDevice* device, NriBuffer* buffer, uint64_t* to, uint32
     return 1000.0 / (double)core.GetDeviceDesc(device)->other.timestampFrequencyHz;
 }
 
+void gpu_free_layout(NriPipelineLayout* layout) { core.DestroyPipelineLayout(layout); }
+void gpu_free_pool(NriDescriptorPool* pool) { core.DestroyDescriptorPool(pool); }
+void gpu_free_commands(NriCommandBuffer* commands) { core.DestroyCommandBuffer(commands); }
+void gpu_free_allocator(NriCommandAllocator* allocator) { core.DestroyCommandAllocator(allocator); }
+void gpu_free_clock(NriQueryPool* clock) { core.DestroyQueryPool(clock); }
 void gpu_free_pipeline(NriPipeline* pipeline) { core.DestroyPipeline(pipeline); }
 void gpu_free_buffer(NriBuffer* buffer) { core.DestroyBuffer(buffer); }
 void gpu_free_texture(NriTexture* texture) { core.DestroyTexture(texture); }

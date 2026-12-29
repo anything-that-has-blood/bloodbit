@@ -229,6 +229,11 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_free_view: drop,
         gpu_free_fence: drop,
         gpu_free_pipeline: drop,
+        gpu_free_layout: drop,
+        gpu_free_pool: drop,
+        gpu_free_commands: drop,
+        gpu_free_allocator: drop,
+        gpu_free_clock: nothing,
         gpu_sampler(_, desc, to) {
             const wish = memory.read(desc, SAMPLER);
             const filter = (number) => (number ? "linear" : "nearest");
