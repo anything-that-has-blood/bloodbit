@@ -1,0 +1,71 @@
+/// `profile allocations`: which functions ask for memory while the game plays, and how much of it.
+namespace agent
+
+/// One function of the game or of the engine that asks for memory, itself or through the standard library.
+struct Taker { name: str, pieces: u64 = 0, bytes: u64 = 0, callers: std.Map<str, u64> = std.Map.new() }
+
+/// The most frequent name.
+fn most_named(all: std.Map<str, u64>) -> str {
+    let (best, most) = ("", 0u64)
+    for (name, count) in all.entries() { if count > most || count == most && name < best { best = name.clone(); most = count } }
+    best
+}
+
+/// Whose allocations these are, the most frequent first. What the standard library asks for belongs to who called it, and the steps of `tools/bit` do not count.
+fn takers(samples: [sampler.Sample]) -> Vec<Taker> {
+    let places: std.Map<str, u64> = std.Map.new()
+    let all: Vec<Taker> = []
+    for sample in samples {
+        let at: u64 = 0
+        while at < sample.names.len() && (sample.names[at].starts_with("std.") || !sample.names[at].contains(".") || sample.names[at].starts_with("<")) { at += 1 }
+        if at == sample.names.len() || sample.names[at].starts_with("agent.") { continue }
+        let name = sample.names[at].replace(OF_IMPL, "")
+        let k = places.lookup(name) ?? { all.push(Taker { name: name.clone() }); places.insert(name.clone(), all.len() - 1); all.len() - 1 }
+        all[k].pieces += sample.pieces
+        all[k].bytes += sample.bytes
+        for i in at + 1..sample.names.len() {
+            let caller = sample.names[i].replace(OF_IMPL, "")
+            if caller == name || caller.starts_with("<") || caller.starts_with("std.") { continue }
+            all[k].callers.insert(caller.clone(), (all[k].callers.lookup(caller) ?? 0) + sample.pieces)
+            break
+        }
+    }
+    all.sort_by({ (a: Taker, b: Taker) -> std.Ordering => b.pieces.cmp(a.pieces) })
+    all
+}
+
+fn Run.profile_memory<G: bloodbit.Game + std.Storable>(mut me: Run<G>, seconds: f64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let (start, length) = (me.turn(), me.tape.length)
+    let begun = std.sys.Clock.now()
+    for _ in 0..4 { me.painted(watch)?; me.play.machine.exchange(lines, mut me.play.app.menu.ui) }
+    if sampler.Sampler.watch_memory() == 0 { fail Trouble { message: "`profile allocations` works on Linux with an x86-64 processor only; `report` counts them for a frame" } }
+    let frames: u64 = 0
+    let trouble: Option<gpu.Error> = .None
+    for _ in 0..std.num.max(turns_of(seconds), 1) {
+        try { me.one_turn(lines, watch)?; me.painted(watch)? } catch { gpu.Error { message } => { trouble = .Some(gpu.Error { message }); break } }
+        frames += 1
+        if me.play.app.menu.ui.closing is .Some(_) || std.sys.Clock.now() - begun > LONGEST { break }
+    }
+    let whole = sampler.Sampler.watched() == 1
+    let all = takers(sampler.samples())
+    if trouble is .Some(gpu.Error { message }) { fail gpu.Error { message: message.clone() } }
+    me.go_to(start, lines, watch)?
+    me.tape.length = length
+    if !whole { me.say("careful: there were too many allocations, so these are only the first ones; ask for fewer seconds") }
+    let (pieces, bytes) = (0u64, 0u64)
+    for one in all { pieces += one.pieces; bytes += one.bytes }
+    let mean = rounded(pieces.to_f64() / frames.to_f64(), 1)
+    me.felt.retain({ (one: (str, f64)) -> bool => one.0 != "profile.allocations" })
+    me.felt.push(("profile.allocations", pieces.to_f64() / frames.to_f64()))
+    me.say("$frames frames from ${me.when()} on: $mean allocations with ${told_size(bytes / frames)} in a frame, without those of other threads and of `tools/bit`")
+    if all.len() > 0 { me.say(memory_text(all, frames)) }
+}
+
+fn memory_text(all: [Taker], frames: u64) -> str {
+    let rows: Vec<Vec<str>> = [["a frame", "of memory", "function", "called by"]]
+    for one in all[0..std.num.min(all.len(), 14)] { rows.push([rounded(one.pieces.to_f64() / frames.to_f64(), 1), told_size(one.bytes / frames), one.name.clone(), most_named(one.callers)]) }
+    let rest: u64 = 0
+    for i in 14..std.num.max(all.len(), 14) { rest += all[i].pieces }
+    let text = table(rows)
+    if rest > 0 { "$text\n${all.len() - 14} more functions: ${rounded(rest.to_f64() / frames.to_f64(), 1)}" } else { text }
+}

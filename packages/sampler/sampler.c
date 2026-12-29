@@ -14,6 +14,7 @@
 #include <ucontext.h>
 #include <elf.h>
 #include <fcntl.h>
+#include <link.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -71,10 +72,8 @@ static void note(int number, siginfo_t *info, void *context) {
     notes[start + 1] = count;
 }
 
-int32_t sampler_start(uint32_t each) {
-    if (!notes) notes = malloc(ROOM * sizeof *notes);
-    if (!notes) return 0;
-    used = 0;
+/* The thread that asks, and where its stack begins. */
+static int own_thread(void) {
     asked = pthread_self();
 #ifdef __linux__
     pthread_attr_t shape;
@@ -87,6 +86,13 @@ int32_t sampler_start(uint32_t each) {
 #else
     top = (uintptr_t)pthread_get_stackaddr_np(asked);
 #endif
+    return 1;
+}
+
+int32_t sampler_start(uint32_t each) {
+    if (!notes) notes = malloc(ROOM * sizeof *notes);
+    if (!notes || !own_thread()) return 0;
+    used = 0;
     struct sigaction wish = {0};
     wish.sa_sigaction = note;
     wish.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -105,11 +111,11 @@ uint64_t sampler_stop(void) {
     return (end < ROOM ? end : ROOM) / (DEEP + 2);
 }
 
-/* Of one sample: whether it is of the thread that asked, and the addresses, the innermost first. */
-uint64_t sampler_read(uint64_t index, uint32_t *mine, uint64_t *to, uint64_t room) {
+/* Of one sample: whether it is of the thread that asked (bit 0), how many pieces of memory it asked for (24 bits) and how many bytes (the others), and the addresses, the innermost first. */
+uint64_t sampler_read(uint64_t index, uint64_t *mine, uint64_t *to, uint64_t room) {
     uint64_t *from = notes + index * (DEEP + 2);
     uint64_t count = from[1] < room ? from[1] : room;
-    *mine = (uint32_t)from[0];
+    *mine = from[0];
     memcpy(to, from + 2, count * sizeof *to);
     return count;
 }
@@ -185,6 +191,130 @@ uint64_t sampler_name(uint64_t at, uint8_t *to, uint64_t room) {
     return length + 2;
 }
 
+#if defined(__linux__) && defined(__x86_64__)
+/* Memory: Blood counts what a thread asks for in two numbers of the thread, `__blood_heap_allocs` and `__blood_heap_bytes`. A library finds their place
+   with `__tls_get_addr`, so while it is measured ours stands in its table of addresses, and sees who is about to count. */
+typedef struct { unsigned long module, place; } Which;
+static void *(*real_place)(Which *);
+static Which *counts, *sizes;
+static void **changed[4];
+static int changes;
+static uintptr_t inside;
+static int open_note;
+static uint64_t last_count, last_size;
+
+/* What was counted since the last look belongs to the stack that was noted then. */
+static void settle(uint64_t count) {
+    uint64_t size = *(uint64_t *)real_place(sizes);
+    if (open_note && count > last_count) {
+        notes[used] = 1 | ((count - last_count) & 0xffffff) << 1 | (size - last_size) << 25;
+        used += DEEP + 2;
+    }
+    open_note = 0;
+    last_count = count;
+    last_size = size;
+}
+
+static void *our_place(Which *which) {
+    void *at = real_place(which);
+    if (which != counts || !pthread_equal(pthread_self(), asked)) return at;
+    settle(*(uint64_t *)at);
+    if (used + DEEP + 2 > ROOM) return at;
+    uintptr_t *frame = __builtin_frame_address(0);
+    uint32_t deep = 0;
+    notes[used + 2 + deep++] = (uintptr_t)__builtin_return_address(0) - 1;
+    uintptr_t low = (uintptr_t)frame;
+    uintptr_t next = frame[0];
+    while (deep < DEEP && next > low && next + 16 <= top && next % 8 == 0) {
+        low = next;
+        notes[used + 2 + deep++] = ((uintptr_t *)next)[1] - 1;
+        next = ((uintptr_t *)next)[0];
+    }
+    notes[used + 1] = deep;
+    open_note = 1;
+    return at;
+}
+
+/* Finds the two numbers and the table in the library that `inside` lies in. */
+static int look_in(struct dl_phdr_info *one, size_t size, void *unused) {
+    (void)size;
+    (void)unused;
+    const ElfW(Dyn) *facts = 0;
+    int here = 0;
+    for (int i = 0; i < one->dlpi_phnum; i++) {
+        const ElfW(Phdr) *part = &one->dlpi_phdr[i];
+        uintptr_t begin = one->dlpi_addr + part->p_vaddr;
+        if (part->p_type == PT_LOAD && inside >= begin && inside < begin + part->p_memsz) here = 1;
+        if (part->p_type == PT_DYNAMIC) facts = (const void *)begin;
+    }
+    if (!here || !facts) return 0;
+    const ElfW(Sym) *symbols = 0;
+    const char *names = 0;
+    const ElfW(Rela) *lists[2] = {0, 0};
+    size_t sums[2] = {0, 0};
+    for (; facts->d_tag != DT_NULL; facts++) {
+        if (facts->d_tag == DT_SYMTAB) symbols = (const void *)facts->d_un.d_ptr;
+        if (facts->d_tag == DT_STRTAB) names = (const void *)facts->d_un.d_ptr;
+        if (facts->d_tag == DT_RELA) lists[0] = (const void *)facts->d_un.d_ptr;
+        if (facts->d_tag == DT_RELASZ) sums[0] = facts->d_un.d_val;
+        if (facts->d_tag == DT_JMPREL) lists[1] = (const void *)facts->d_un.d_ptr;
+        if (facts->d_tag == DT_PLTRELSZ) sums[1] = facts->d_un.d_val;
+    }
+    if (!symbols || !names) return 1;
+    for (int list = 0; list < 2; list++) for (size_t i = 0; lists[list] && i < sums[list] / sizeof(ElfW(Rela)); i++) {
+        const ElfW(Rela) *entry = &lists[list][i];
+        const char *name = names + symbols[ELF64_R_SYM(entry->r_info)].st_name;
+        void *place = (void *)(one->dlpi_addr + entry->r_offset);
+        if (ELF64_R_TYPE(entry->r_info) == R_X86_64_DTPMOD64) {
+            if (!strcmp(name, "__blood_heap_allocs")) counts = place;
+            if (!strcmp(name, "__blood_heap_bytes")) sizes = place;
+        } else if (!strcmp(name, "__tls_get_addr") && changes < 4) changed[changes++] = place;
+    }
+    return 1;
+}
+
+static int put_all(void *what) {
+    uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    for (int i = 0; i < changes; i++) {
+        if (mprotect((void *)((uintptr_t)changed[i] / page * page), page, PROT_READ | PROT_WRITE)) return 0;
+        *changed[i] = what;
+    }
+    return 1;
+}
+#endif
+
+/* From now on each piece of memory is noted that this thread asks for in the library that calls this. 0 when this system cannot do it. */
+int32_t sampler_watch_memory(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    if (!notes) notes = malloc(ROOM * sizeof *notes);
+    if (!notes || !own_thread()) return 0;
+    used = 0;
+    open_note = 0;
+    changes = 0;
+    counts = sizes = 0;
+    inside = (uintptr_t)__builtin_return_address(0);
+    dl_iterate_phdr(look_in, 0);
+    if (!counts || !sizes || !changes) return 0;
+    real_place = *(void *(**)(Which *))changed[0];
+    last_count = *(uint64_t *)real_place(counts);
+    last_size = *(uint64_t *)real_place(sizes);
+    return put_all((void *)our_place);
+#else
+    return 0;
+#endif
+}
+
+/* The end of that. The notes are read as those of `sampler_stop`. 0 when there was no room for all. */
+int32_t sampler_watched(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    put_all((void *)real_place);
+    settle(*(uint64_t *)real_place(counts));
+    return used + DEEP + 2 <= ROOM;
+#else
+    return 0;
+#endif
+}
+
 /* The files that were read for the names. */
 void sampler_forget(void) {
 #ifdef __linux__
@@ -195,8 +325,10 @@ void sampler_forget(void) {
 #else
 int32_t sampler_start(uint32_t each) { (void)each; return 0; }
 uint64_t sampler_stop(void) { return 0; }
-uint64_t sampler_read(uint64_t index, uint32_t *mine, uint64_t *to, uint64_t room) { (void)index; (void)to; (void)room; *mine = 0; return 0; }
+uint64_t sampler_read(uint64_t index, uint64_t *mine, uint64_t *to, uint64_t room) { (void)index; (void)to; (void)room; *mine = 0; return 0; }
 void sampler_free(void) {}
 uint64_t sampler_name(uint64_t at, uint8_t *to, uint64_t room) { (void)at; (void)to; (void)room; return 0; }
 void sampler_forget(void) {}
+int32_t sampler_watch_memory(void) { return 0; }
+int32_t sampler_watched(void) { return 0; }
 #endif

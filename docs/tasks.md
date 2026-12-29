@@ -277,6 +277,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **See it as on a phone** (portrait, touch buttons, thumb, small window): `tools/bit GAME resize 780 1688 phone look` with the notch, the buttons and the size of the words; the page with `tools/bit browser FOLDER --portrait`, see [platforms.md](platforms.md)
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
 - **Show the frames a second and a debug screen** (fps counter, debug bar, F3, overlay, statistics): `app.show_frames()`, with lines of the game by `app.debug("Enemies", "12")`, see [api.md](api.md#menus), [mayor](../examples/mayor/mayor.blood)
+- **Find who asks for memory** (allocations, heap, garbage, memory churn): `tools/bit GAME profile allocations`, see [the loop](games.md#the-loop)
+- **Print from the game** (log, debug, trace, filter, console, print a value): `dbg(value)` in the code, `tools/bit GAME log WORD -OTHER`, see [the loop](games.md#the-loop)
 - **Measure what a part of the game costs from code** (benchmark, profile, card time, GPU time, draws, triangles): `app.count_cost()`, `app.cost()`, see [api.md](api.md)
 - **How fast and how small is the engine** (benchmark, numbers, download size, compare, three.js, godot): [measures.md](measures.md), [sizes.md](sizes.md)
 - **Hot phone, battery, limit the frame rate** (fps cap, vsync, throttling, power saving): the engine does it, `app.menu.ui.screen.most_frames`, see [platforms.md](platforms.md#heat-and-battery), [pocket](../examples/pocket/pocket.blood)
