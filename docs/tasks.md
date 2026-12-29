@@ -13,7 +13,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 - **Begin with a small whole game** (recipe, starter, kit, genre, platformer, shooter, tower defence, puzzle, adventure, house with rooms, horror, stealth): `sh tools/new.sh ../my-game shooter`, see [the recipes](games.md#recipes): [platformer](../recipes/platformer/platformer.blood), [shooter](../recipes/shooter/shooter.blood), [defence](../recipes/defence/defence.blood), [puzzle](../recipes/puzzle/puzzle.blood), [adventure](../recipes/adventure/adventure.blood), [rooms](../recipes/rooms/rooms.blood)
 
-- **The window on the desktop** (borderless, full screen, maximise, position, monitor, remember where the window was, focus, close button, save on quit): `app.desk`, `app.place_window`, `app.largest_window`, `app.cover_screen`, `app.full_screen`, `app.quitting`, see [api.md](api.md)
+- **The window on the desktop** (borderless, full screen, maximise, position, monitor, remember where the window was, focus, close button, save on quit): `app.desk`, `app.place_window`, `app.largest_window`, `app.cover_screen`, `app.full_screen`, `app.quitting`, `app.stay` (keep the window when the player closes it), see [api.md](api.md)
 
 ## The player moves
 

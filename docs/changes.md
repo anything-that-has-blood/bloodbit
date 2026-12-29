@@ -31,6 +31,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Much new for the card in one turn** (large pictures, many layers of `scene.repaint_layer`, thousands of copies) needs only the room that it takes. From 32 MB on each write made a new buffer, so some hundred MB took ten GB and more.
 - A camera with its own light (`Studio`) stopped the game when the scene had `surroundings`. It draws now, without them.
 - `app.keep_picture(path)` writes the window of this turn into a PNG file.
+- `app.stay()` keeps the window open that the player just closed.
 - **Corners at the rim of the picture**: `scene.occlusion` made a dark band along the upper edge over flat ground, because it took the last row for what is beside the picture. The band is gone.
 - **Reflections** come from the exact table of rough facets, no longer from a formula near it: rough dark things get a little brighter along their rim. A surface with `SPECULAR = 0.0` mirrors nothing, also not at a flat angle.
 - `Light.wide` gives the sun a width: a shadow is sharp at the foot of a house and soft at the end of a tower.
