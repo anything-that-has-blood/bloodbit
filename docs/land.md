@@ -22,7 +22,7 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 ```
 
 - `land.Field.read(bytes, 1025, 2.5, 0.0, 600.0)` takes a map from another program: whole numbers of 16 bits, the lower byte first (`.r16`), 0 is the first height and 65535 the second.
-- `form` can go 50 metres below and above the first heights; the last value of `Land.new` changes that. It sends the whole maps to the card again, so do not call it many times in one turn.
+- `form` can go 50 metres below and above the first heights; the last value of `Land.new` changes that. Only the changed part goes to the card, with the squares round it that the far view needs.
 - The map can have up to 8192 heights on a side on most cards. Each height costs 12 bytes on the card and about 20 in memory.
 - For a body without a picture: `space.land(heights, across, cell)` in [`bump`](bump.md) is the shape alone, and `space.form` changes a part of it.
 

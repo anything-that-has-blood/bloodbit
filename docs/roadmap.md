@@ -155,7 +155,7 @@ In optional packages, when a game needs it:
 
 For large role-playing games, colonies, cities and factories. **Optional packages**, and the rules of a game stay in the game. The order counts.
 
-- **Terraforming** ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76), one part is core: only the changed part of a picture goes to the card): brushes that raise, lower, level and smooth the land, and level ground under a building. Cuts and embankments beside roads are there already ([roads](roads.md)).
+- **Terraforming** ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)): brushes that raise, lower, level and smooth the land, and level ground under a building. Cuts and embankments beside roads are there already ([roads](roads.md)).
 - Example: **a whole city builder** ([#77](https://github.com/anything-that-has-blood/bloodbit/issues/77)): `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
 
 ## Action, films, vehicles, armies
