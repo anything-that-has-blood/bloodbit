@@ -129,38 +129,90 @@ fn stays_of(model: assets.Model, bones: Vec<u32>, off: Vec<bool>) -> Vec<u32> {
 struct Halved { off: stage.Mesh, rest: stage.Mesh, off_wound: stage.Mesh, rest_wound: stage.Mesh }
 
 /// Two meshes of one: the triangles whose corners mostly hang on bones that go, still and as `ways` put the bones, and all others.
-fn parted(mesh: stage.Mesh, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> Halved {
+fn parted(whole: stage.Mesh, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> Halved {
+    let taken = [corner_goes(whole, gone, c.to_u32()) for c in 0..whole.corners().to_u64()]
+    let goes = [votes(whole, taken, i) >= 2 for i in 0..whole.full().to_u64() / 3]
+    let rim = rim_of(whole, goes)
+    let rings = rings_of(whole, rim)
+    let mesh = evened(whole, rim, rings)
     let off = stage.Mesh {}
     let rest = stage.Mesh {}
     let names: Vec<Option<u32>> = Vec.filled(mesh.corners().to_u64(), .None)
     let kept: Vec<Option<u32>> = Vec.filled(mesh.corners().to_u64(), .None)
-    let edges: std.Map<(geo.Vec3i, geo.Vec3i), (u32, u32)> = std.Map.new()
-    let ends: Vec<(u32, u32)> = []
-    let taken = [corner_goes(mesh, gone, c.to_u32()) for c in 0..mesh.corners().to_u64()]
-    for i in 0..mesh.full().to_u64() / 3 {
-        let corners = [mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2]]
-        let votes: u32 = 0
-        for c in corners { if taken[c.to_u64()] { votes += 1 } }
-        let goes = votes >= 2
+    for i in 0..goes.len() {
         let made: [u32; 3] = [0; 3]
         for k in 0..3 {
-            let c = corners[k]
-            let old = if goes { names[c.to_u64()] } else { kept[c.to_u64()] }
+            let c = mesh.indices[i * 3 + k]
+            let old = if goes[i] { names[c.to_u64()] } else { kept[c.to_u64()] }
             made[k] = old ?? {
-                let new = if goes { still_corner(mut off, mesh, c, ways) } else { bound_corner(mut rest, mesh, c, gone, stays) }
-                if goes { names[c.to_u64()] = .Some(new) } else { kept[c.to_u64()] = .Some(new) }
+                let new = if goes[i] { still_corner(mut off, mesh, c, ways) } else { bound_corner(mut rest, mesh, c, gone, stays) }
+                if goes[i] { names[c.to_u64()] = .Some(new) } else { kept[c.to_u64()] = .Some(new) }
                 new
             }
         }
-        if goes { off.triangle(made[0], made[1], made[2]) } else { rest.triangle(made[0], made[1], made[2]) }
-        for k in 0..3u64 {
-            let (a, b) = (corners[k], corners[(k + 1) % 3])
-            if goes { ends.push((a, b)) } else { edges.insert((spot_of(mesh.place(a)), spot_of(mesh.place(b))), (a, b)) }
-        }
+        if goes[i] { off.triangle(made[0], made[1], made[2]) } else { rest.triangle(made[0], made[1], made[2]) }
     }
-    let rim = [(a, b) for (a, b) in ends if edges.contains((spot_of(mesh.place(b)), spot_of(mesh.place(a))))]
-    let (off_wound, rest_wound) = wounds(mesh, rim, gone, stays, ways)
+    let (off_wound, rest_wound) = wounds(mesh, rim, rings, gone, stays, ways)
     Halved { off, rest, off_wound, rest_wound }
+}
+
+fn votes(mesh: stage.Mesh, taken: Vec<bool>, triangle: u64) -> u32 {
+    let sum: u32 = 0
+    for k in 0..3 { if taken[mesh.indices[triangle * 3 + k].to_u64()] { sum += 1 } }
+    sum
+}
+
+/// The edges between a triangle that goes and one that stays, as the one that goes has them.
+fn rim_of(mesh: stage.Mesh, goes: Vec<bool>) -> Vec<(u32, u32)> {
+    let edges: std.Map<(geo.Vec3i, geo.Vec3i), (u32, u32)> = std.Map.new()
+    let ends: Vec<(u32, u32)> = []
+    for i in 0..goes.len() { for k in 0..3u64 {
+        let (a, b) = (mesh.indices[i * 3 + k], mesh.indices[i * 3 + (k + 1) % 3])
+        if goes[i] { ends.push((a, b)) } else { edges.insert((spot_of(mesh.place(a)), spot_of(mesh.place(b))), (a, b)) }
+    } }
+    [(a, b) for (a, b) in ends if edges.contains((spot_of(mesh.place(b)), spot_of(mesh.place(a))))]
+}
+
+/// The rim in closed rings, each as numbers of its edges in their order.
+fn rings_of(mesh: stage.Mesh, rim: Vec<(u32, u32)>) -> Vec<Vec<u64>> {
+    let made: Vec<Vec<u64>> = []
+    let used: Vec<bool> = Vec.filled(rim.len(), false)
+    for start in 0..rim.len() {
+        if used[start] { continue }
+        let ring: Vec<u64> = []
+        let at = start
+        loop {
+            used[at] = true
+            ring.push(at)
+            let end = spot_of(mesh.place(rim[at].1))
+            let next: Option<u64> = .None
+            for k in 0..rim.len() { if !used[k] && spot_of(mesh.place(rim[k].0)) == end { next = .Some(k); break } }
+            at = next ?? break
+        }
+        if ring.len() >= 3 { made.push(ring) }
+    }
+    made
+}
+
+/// The middle of a ring and the way it looks.
+fn face_of(mesh: stage.Mesh, rim: Vec<(u32, u32)>, ring: Vec<u64>) -> (geo.Vec3, geo.Vec3) {
+    let (middle, face) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+    for k in ring { middle = middle.add(mesh.place(rim[k].0)) }
+    middle = middle.over(ring.len().to_f32())
+    for k in ring { let (a, b) = (mesh.place(rim[k].0), mesh.place(rim[k].1)); face = face.add(middle.sub(a).cross(b.sub(a))) }
+    (middle, face.normalized())
+}
+
+/// The same mesh with a flat rim: the triangles of a figure end in teeth, and a blade does not.
+fn evened(mesh: stage.Mesh, rim: Vec<(u32, u32)>, rings: Vec<Vec<u64>>) -> stage.Mesh {
+    let flat: std.Map<geo.Vec3i, geo.Vec3> = std.Map.new()
+    for ring in rings {
+        let (middle, normal) = face_of(mesh, rim, ring)
+        for k in ring { let at = mesh.place(rim[k].0); flat.insert(spot_of(at), at.sub(normal.scale(at.sub(middle).dot(normal)))) }
+    }
+    let made = stage.Mesh { indices: mesh.indices.clone() }
+    for c in 0..mesh.corners() { let at = mesh.place(c); made.push(flat.lookup(spot_of(at)) ?? at, mesh.normal(c), mesh.light(c), mesh.uvs(c), mesh.custom(c)) }
+    made
 }
 
 fn corner_goes(mesh: stage.Mesh, gone: Vec<bool>, corner: u32) -> bool { let bone = pulls_of(mesh.custom(corner)).most().to_u64(); bone < gone.len() && gone[bone] }
@@ -196,34 +248,34 @@ fn bound_corner(mut to: stage.Mesh, from_: stage.Mesh, corner: u32, gone: Vec<bo
     index
 }
 
+/// A corner of the closed face: it moves with the rim and looks where the whole face looks, so that no light shows its triangles.
+fn flat_corner(mut to: stage.Mesh, from_: stage.Mesh, corner: u32, normal: geo.Vec3, gone: Vec<bool>, stays: Vec<u32>) {
+    let pulls = pulls_of(from_.custom(corner))
+    for k in 0..4 { let bone = pulls.bones[k].to_u64(); if bone < gone.len() && gone[bone] { pulls.bones[k] = stays[bone] } }
+    to.push(from_.place(corner), normal, from_.light(corner), geo.Vec4.ZERO, pulls.packed())
+}
+
 /// Closes the rim of a cut on both sides, each ring of it from its own middle.
-fn wounds(mesh: stage.Mesh, rim: Vec<(u32, u32)>, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> (stage.Mesh, stage.Mesh) {
+fn wounds(mesh: stage.Mesh, rim: Vec<(u32, u32)>, rings: Vec<Vec<u64>>, gone: Vec<bool>, stays: Vec<u32>, ways: Vec<geo.Transform>) -> (stage.Mesh, stage.Mesh) {
     let (off, rest) = (stage.Mesh {}, stage.Mesh {})
-    let used: Vec<bool> = Vec.filled(rim.len(), false)
-    for start in 0..rim.len() {
-        if used[start] { continue }
-        let ring: Vec<u64> = []
-        let at = start
-        loop {
-            used[at] = true
-            ring.push(at)
-            let end = spot_of(mesh.place(rim[at].1))
-            let next: Option<u64> = .None
-            for k in 0..rim.len() { if !used[k] && spot_of(mesh.place(rim[k].0)) == end { next = .Some(k); break } }
-            at = next ?? break
-        }
-        if ring.len() < 3 { continue }
-        let (middle, still) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
-        for k in ring { middle = middle.add(mesh.place(rim[k].0)); still = still.add(posed_corner(mesh, rim[k].0, ways).0) }
-        middle = middle.over(ring.len().to_f32())
+    for ring in rings {
+        let (middle, normal) = face_of(mesh, rim, ring)
+        let still = geo.Vec3.ZERO
+        for k in ring { still = still.add(posed_corner(mesh, rim[k].0, ways).0) }
         still = still.over(ring.len().to_f32())
+        let still_face = geo.Vec3.ZERO
+        for k in ring {
+            let (a, b) = (posed_corner(mesh, rim[k].0, ways).0, posed_corner(mesh, rim[k].1, ways).0)
+            still_face = still_face.add(still.sub(b).cross(a.sub(b)))
+        }
+        let still_normal = still_face.normalized()
         for k in ring {
             let (a, b) = rim[k]
-            off.facet(posed_corner(mesh, b, ways).0, posed_corner(mesh, a, ways).0, still)
-            let normal = middle.sub(mesh.place(a)).cross(mesh.place(b).sub(mesh.place(a))).normalized()
+            let from_ = off.corners()
+            for at in [posed_corner(mesh, b, ways).0, posed_corner(mesh, a, ways).0, still] { off.push(at, still_normal, mesh.light(a), geo.Vec4.ZERO, geo.Vec4.ZERO) }
+            off.triangle(from_, from_ + 1, from_ + 2)
             let first = rest.corners()
-            let _ = bound_corner(mut rest, mesh, a, gone, stays)
-            let _ = bound_corner(mut rest, mesh, b, gone, stays)
+            for corner in [a, b] { flat_corner(mut rest, mesh, corner, normal, gone, stays) }
             let held = pulls_of(mesh.custom(a))
             for n in 0..4 { let bone = held.bones[n].to_u64(); if bone < gone.len() && gone[bone] { held.bones[n] = stays[bone] } }
             rest.push(middle, normal, mesh.light(a), geo.Vec4.ZERO, held.packed())
