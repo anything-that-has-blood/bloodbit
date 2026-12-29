@@ -21,6 +21,7 @@ play() {
     TEST_RUNNER_PICTURES="$pictures" xcodebuild test-without-building -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build "$@" >"$said" 2>&1 || status=1
     grep -E 'error:|t = .*(Failure|Assertion)|Unable to|TEST FAILED' "$said" | sort -u | head -20 || true
 }
+first=$(date "+%Y-%m-%d %H:%M:%S")
 # A server for one report: it answers when the report is there.
 report=$pictures/report.txt
 rm -f answer
@@ -34,8 +35,11 @@ server=$!
     sleep 1
     printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' >&3
 ) &
+# Else the first keyboard explains itself.
+xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 play others -only-testing:Touch/Touch/testCrashReport -only-testing:Touch/Touch/testKeyboard -only-testing:Touch/Touch/testPocket
 kill "$server" 2>/dev/null || true
+xcrun simctl spawn "$device" log show --start "$first" --style compact --predicate 'eventMessage CONTAINS[c] "review" AND (process == "pocket" OR process CONTAINS[c] "store")' >"$pictures/review.txt"
 began=$(date "+%Y-%m-%d %H:%M:%S")
 play touch -only-testing:Touch/Touch/testFingersSleepAndSaves
 expect() {
@@ -64,6 +68,7 @@ found=$(swift "$here/words.swift" "$pictures/report-3-slept.png") || found=
 expect keyboard-1-typed '[Mm]oon'
 expect keyboard-2-closed 'Moon'
 expect pocket-1-shared 'Copy|AirDrop|Messages|Coins in my pocket'
+expect pocket-1-saved 'are in the chest'
 expect pocket-2-page '[Bb]loodbit|github'
 expect pocket-3-empty 'full again'
 expect pocket-4-reminded 'The chest is full'

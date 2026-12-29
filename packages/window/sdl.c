@@ -26,13 +26,14 @@ static int waiting_count;
 // The log says when the loudspeaker takes sound after a start or a sleep, for the test with fingers.
 static _Atomic bool unheard = true;
 static _Atomic bool slept;
+static _Atomic bool behind;
 static enum { AWAKE, SAYS_AWAY, MAY_REST } rest;
 
 // SDL never queues the events of sleep: only a watcher sees them.
 static bool SDLCALL watch_sleep(void* nothing, SDL_Event* event) {
     (void)nothing;
-    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) slept = true;
-    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) unheard = true;
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) slept = behind = true;
+    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) unheard = true, behind = false;
     return true;
 }
 
@@ -856,6 +857,13 @@ int32_t window_next(Happening* to) {
         if (rest == MAY_REST) {
             rest = AWAKE;
             SDL_PumpEvents();
+#if defined(SDL_PLATFORM_IOS)
+            // SDL stops a game on Android by itself. On iOS it would go on for some seconds, and the tape would not end with its sleep.
+            while (behind) {
+                SDL_Delay(10);
+                SDL_PumpEvents();
+            }
+#endif
         }
         if (atomic_exchange(&slept, false)) {
             rest = SAYS_AWAY;
