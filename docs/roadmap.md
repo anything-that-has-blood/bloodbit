@@ -78,7 +78,6 @@ What works is in the table above. Open:
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.
 - **More in `report` and `profile`**: what each function allocates, a log with a filter.
-- **`tools/bit` and the fields of a game**: `set` changes nodes but no field of the game, and `click` finds a button by its words but no field by its hint.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
 

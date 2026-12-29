@@ -7,7 +7,7 @@ const PATIENCE: u64 = 120
 const PATIENCE_AT_END: u64 = 5000000000
 
 /// Another number makes all copies new, after a change of what `with_words` writes.
-const FORM: str = "10"
+const FORM: str = "11"
 
 /// `above` has the program that loads a game, for all games. The copy of the sources (`tree`) is of one game: Blood checks everything again when the
 /// packages of a workspace change.
@@ -63,14 +63,16 @@ pub fn Live.forget_all(me: Live) needs { std.sys.Fs } { me.drop("tape"); me.drop
 fn Live.program(me: Live) -> str { if me.cold { "${me.folder}/play${if std.os.target() is .Windows { ".exe" } else { "" }}" } else { "${me.above}/play" } }
 
 /// What `main.blood` of the package `live` says: a door to the game for the package `hot`, and a program that needs no library.
-fn Live.door(me: Live) -> str {
+fn Live.door(me: Live, own: std.Set<str>) -> str {
     if me.window { return "namespace live\n\npub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<${me.game.kind}>() } }\n" }
     let teller = if me.game.crowd { "{ game, wanted => \"$$wanted$${game.rules}\" }" } else { "{ game, wanted => \"$$wanted$$game\" }" }
-    let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine, sampler.Sampler } { agent.play_on<${me.game.kind}>(mut state) $teller }"
+    let kind = if me.game.crowd { between(me.game.kind.replace(", ", ",").replace(">", "\n"), ",", "\n") ?? "" } else { me.game.kind.clone() }
+    let giver = if !own.contains(kind) { "{ _, move _, move _ => false }" } else { "{ game, move path, move word => bloodbit.Given.give(mut game${if me.game.crowd { ".rules" } else { "" }}, path, word) }" }
+    let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine, sampler.Sampler } { agent.play_on<${me.game.kind}>(mut state, $teller, $giver) }"
     "namespace live\n\n@export(\"play_on\")\npub fn play_on(mut state: u64) -> i32 { $play }\n\npub fn main() -> u8 { let state: u64 = 0; ($play).to_u8() }\n"
 }
 
-fn Live.prepare(me: Live) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Live.prepare(me: Live, own: std.Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("${me.tree}/live")?
     let members: Vec<str> = ["\"live\""]
     for one in me.work.members { if !me.work.is_other_game(one, me.game) { members.push("\"$one\"") } }
@@ -80,7 +82,7 @@ fn Live.prepare(me: Live) needs { std.sys.Fs } fails { std.sys.IoError } {
     let approved = if grants == "" { "" } else { "\n    $grants" }
     put("${me.tree}/workspace.blood", "Workspace {\n    members: [${std.text.join(members, ", ")}]$toolchain$approved\n}\n")?
     put("${me.tree}/live/package.blood", "Package {\n    name: \"live\"\n    entry: \"live.main\"\n    deps: [Dep { name: \"${me.game.space}\", allow_ffi: true }, Dep { name: \"bloodbit\", allow_ffi: true }, Dep { name: \"sampler\", allow_ffi: true }, Dep { name: \"agent\", allow_ffi: true }]\n    ffi: Ffi { symbols: [${if me.window { "" } else { "\"play_on\"" }}] }\n}\n")?
-    put("${me.tree}/live/main.blood", me.door())?
+    put("${me.tree}/live/main.blood", me.door(own))?
 }
 
 fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { if (std.sys.Fs.read_text(path) ?? "") != text { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } }
@@ -112,12 +114,12 @@ fn Live.build(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process } fai
     code_files(me.work.root, me.game.folder, mut files)?
     let code = me.mark_of_kinds(files)
     let hidden = hidden_of(me.read("hidden"), code)
-    let lists = me.names_the_engine()
-    me.prepare()?
+    let own = me.kinds_that_take(files)
+    me.prepare(own)?
     for _ in 0..8u32 {
         let written: std.Map<str, str> = std.Map.new()
         for file in files {
-            let text = without_hidden(with_words(std.sys.Fs.read_text("${me.work.root}/$file") ?? continue), hidden, lists)
+            let text = me.taught(std.sys.Fs.read_text("${me.work.root}/$file") ?? continue, hidden, own)
             put("${me.tree}/$file", text)?
             let _ = written.put(file.clone(), text)
         }
@@ -125,6 +127,12 @@ fn Live.build(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process } fai
         if !me.fast { words.push("--dev") }
         let (fine, said) = me.blood(words)?
         if fine { me.write("hidden", hidden_text(code, hidden))?; return .None }
+        if said.contains(GIVES) && !own.is_empty() {
+            own = std.Set.new()
+            me.write("ungiven", code)?
+            me.prepare(own)?
+            continue
+        }
         let more = false
         for one in refused_in(said, written) { if !hidden.contains(one) { hidden.push(one.clone()); more = true } }
         if !more { return .Some(shortened(said)) }
@@ -134,6 +142,15 @@ fn Live.build(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process } fai
 
 /// The lists of the game say only what is asked, with a function of the engine: the package of the game must name it.
 fn Live.names_the_engine(me: Live) -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text("${me.work.root}/${me.game.folder}/package.blood") ?? "").contains("\"bloodbit\"") }
+
+/// The kinds of the game that take words, for `set`. None when the compiler refused that code for these sources.
+fn Live.kinds_that_take(me: Live, files: [str]) -> std.Set<str> needs { std.sys.Fs } {
+    if me.window || !me.names_the_engine() || me.read("ungiven") == me.mark_of_kinds(files) { return std.Set.new() }
+    kinds_given([(file.clone(), std.sys.Fs.read_text("${me.work.root}/$file") ?? "") for file in files])
+}
+
+/// The code of a file as the copy has it.
+fn Live.taught(me: Live, text: str, hidden: [Hidden], own: std.Set<str>) -> str needs { std.sys.Fs } { with_gifts(without_hidden(with_words(text), hidden, me.names_the_engine()), text, own) }
 
 /// Changes when a struct, an enum or an `impl` of the game changes: then other fields can perhaps be shown.
 fn Live.mark_of_kinds(me: Live, files: [str]) -> str needs { std.sys.Fs } {
@@ -180,7 +197,9 @@ fn Live.renew(me: Live, was: str) -> (str, Option<str>) needs { std.sys.Fs, std.
     if now == was { return (now, .None) }
     let code = now.split(" ")[0..3].to_vec() != was.split(" ")[0..std.num.min(3, was.split(" ").len())].to_vec() || me.cold || me.fast || was.ends_with(" fast")
     if !code { return (now, .None) }
-    me.prepare()?
+    let files: Vec<str> = []
+    code_files(me.work.root, me.game.folder, mut files)?
+    me.prepare(me.kinds_that_take(files))?
     let trouble = me.build_program(versions.stamp)?
     (now, if trouble is .Some(_) { trouble } else { me.build()? })
 }
