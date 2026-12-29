@@ -258,7 +258,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
   `names: false` takes only the names of the keys away and leaves a phone its stick and buttons.
   `app.pause_menu()` adds the hint "Escape Pause" by itself, so it needs no action of its own.
   Without words (`""`) an action has no hint. `input.bind("jump", keys: [.J])` gives it other keys, for example from the settings.
-- Keys (`Key`): `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1. `input.repeated(.Equal)` is also true each time the system says a held key again, for one step after another. `Key.shown` gives what stands on a key, and `@derive(papers.Kept)` keeps a key by its name.
+- Keys (`Key`): `input.any_pressed()` is the key that was pressed now, for a menu that changes keys. `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1. `input.repeated(.Equal)` is also true each time the system says a held key again, for one step after another. `Key.shown` gives what stands on a key, and `@derive(papers.Kept)` keeps a key by its name.
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`. One finger is the left button, and two give `input.pinch`:
   `distance *= std.f32.exp(-app.input.pinch)` goes near as they part. `app.orbit` does this by itself.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
