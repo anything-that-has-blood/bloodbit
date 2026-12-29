@@ -12,12 +12,13 @@ tools/bit browser https://example.org/cube/ --picture dist/cube.png
 tools/bit browser dist/cube-web --serve [--port 8080]     only hands out the files, for a browser of your own
 
 --state 1000 writes the number of the state each so many turns, to compare it with other systems (use it with --frames).
+--within 600 waits 600 s for the game in place of $PATIENCE, for long work and for computers without a graphics card. At its end the answer names the step that was running.
 --software draws without a card, and only the last frames. --sound fails when the sound does not start after a click (use it with --drag).
 BLOODBIT_BROWSER names the program. The command fails when the page writes an error."
 
 const LONGEST_GAME: u64 = 120000000000
 const A_SECOND: u64 = 1000000000
-struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", state: str = "", port: str = "0", portrait: bool = false, twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false, steps: Vec<str> = [] }
+struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", state: str = "", port: str = "0", within: str = "", portrait: bool = false, twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false, steps: Vec<str> = [] }
 
 fn Wish.read(words: [str]) -> Wish fails { Trouble } {
     let wish = Wish {}
@@ -46,12 +47,20 @@ fn Wish.read(words: [str]) -> Wish fails { Trouble } {
         }
         match name {
             "--page" => wish.page = value, "--picture" => wish.picture = value, "--screen" => wish.screen = value, "--hands" => wish.hands = value
-            "--drag" => wish.drag = value, "--stick" => wish.stick = value, "--frames" => wish.frames = value, "--port" => wish.port = value, "--state" => wish.state = value
+            "--drag" => wish.drag = value, "--stick" => wish.stick = value, "--frames" => wish.frames = value, "--port" => wish.port = value, "--state" => wish.state = value, "--within" => wish.within = value
             _ => fail Trouble { message: "`$name` is not known\n\n$BROWSER" }
         }
     }
     if wish.place == "" { fail Trouble { message: BROWSER } }
     wish
+}
+
+/// How many seconds the caller waits for the game.
+fn Wish.limit(wish: Wish) -> u64 fails { Trouble } {
+    if wish.within == "" { return PATIENCE }
+    let seconds = std.num.parse_u64(wish.within) ?? 0
+    if seconds == 0 { fail Trouble { message: "`--within` needs a count of seconds, not `${wish.within}`" } }
+    seconds
 }
 
 /// Two numbers with a comma between them.
@@ -137,7 +146,14 @@ fn word_in(value: std.json.Value, path: [str]) -> Option<std.json.Value> {
 fn text_in(value: std.json.Value, path: [str]) -> str { match word_in(value, path) { .Some(one) => one.as_str() ?? if one.is_null() { "" } else { one.encode() }, .None => "" } }
 
 /// The talk with the tab of the browser, and the errors that its page wrote.
-struct Talk { inbox: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536), count: u64 = 0, errors: Vec<str> = [] }
+struct Talk { inbox: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536), count: u64 = 0, errors: Vec<str> = []
+    /// The game has so long for each step, and to come to its end.
+    limit: u64 = LONGEST_GAME
+    /// The step that the page plays now.
+    doing: str = ""
+}
+
+fn Talk.told_step(me: Talk) -> str { if me.doing == "" { "" } else { ", in the step `${me.doing}`" } }
 
 /// The next whole message.
 fn Talk.next(mut me: Talk, socket: std.os.Fd, until: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble, std.sys.IoError } {
@@ -189,7 +205,7 @@ fn Talk.hear(mut me: Talk, message: std.json.Value) needs { std.sys.Stdio } {
 fn Talk.ask(mut me: Talk, socket: std.os.Fd, method: str, params: str = "{}") -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     me.count += 1
     std.sys.Net.send(socket, frame_of("{\"id\":${me.count},\"method\":\"$method\",\"params\":$params}"))?
-    let until = std.sys.Clock.now() + LONGEST_GAME
+    let until = std.sys.Clock.now() + me.limit
     while true {
         let message = std.json.Value.parse(me.next(socket, until)?) ?? fail Trouble { message: "the browser says what is not JSON" }
         if text_in(message, ["id"]) != "${me.count}" { me.hear(message); continue }
@@ -211,7 +227,10 @@ fn Talk.until(mut me: Talk, socket: std.os.Fd, wanted: str, from_: u64, stop: st
         let state = me.state(socket)?
         if state == wanted || state == "failed" { return }
         if state == "waiting" { let _ = me.value(socket, "document.querySelector('#start-demo button[value=\"full\"]')?.click()")? }
-        if std.sys.Clock.now() - from_ > LONGEST_GAME { fail Trouble { message: "The game did not come to its end in ${LONGEST_GAME / A_SECOND} s; it is $state." } }
+        if std.sys.Clock.now() - from_ > me.limit {
+            let turn = if state == "running" { " in turn ${me.turns(socket, stop)?}" } else { "" }
+            fail Trouble { message: "The game was not `$wanted` in ${me.limit / A_SECOND} s; it is `$state`$turn${me.told_step()}. `--within ${me.limit / A_SECOND * 5}` waits longer." }
+        }
         if std.sys.Signals.try_recv(stop)? is .Some(_) { fail Trouble { message: "stopped" } }
         std.sys.Clock.sleep(std.time.millis(50))
     }
@@ -272,7 +291,7 @@ fn talk_to(mut child: std.sys.IoChild, wish: Wish, address: str, home: str, stop
     let socket = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
     defer std.sys.Net.close_quiet(move socket)
     std.sys.Net.send(socket, std.bytes.of_str("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: Ymxvb2RiaXQgYnJvd3Nlcg==\r\nSec-WebSocket-Version: 13\r\n\r\n"))?
-    let talk = Talk {}
+    let talk = Talk { limit: wish.limit()? * A_SECOND }
     let head = std.bytes.Bytes.with_capacity(4096)
     let end = fileserver.read_head(socket, mut head)? ?? fail Trouble { message: "the browser does not talk" }
     if !(head.view_of()[0..end].to_vec().into_str() ?? "").starts_with("HTTP/1.1 101") { fail Trouble { message: "the browser does not talk" } }
@@ -334,7 +353,9 @@ fn keep_picture(path: str, text: str) needs { std.sys.Fs } fails { Trouble, std.
 fn browser(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
     let wish = Wish.read(words)?
     wish.steps = with_files(wish.steps)?
+    if taken_limit(mut wish.steps)? is .Some(seconds) { wish.within = "$seconds" }
     let _ = deeds_in(wish.steps)?
+    let _ = wish.limit()?
     if !is_folder(wish.place) { for near in ["dist/${wish.place}", "dist/${wish.place}-web"] { if is_folder(near) { wish.place = near.clone() } } }
     let far = wish.place.starts_with("http://") || wish.place.starts_with("https://")
     if !far && !is_folder(wish.place) { fail Trouble { message: "there is no folder ${wish.place}; `tools/bit web NAME` makes dist/NAME-web" } }

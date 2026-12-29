@@ -25,13 +25,13 @@ fn Asked.text(me: Asked) -> str { "${me.process}\n${me.stage.word()}\n${me.who}\
 fn Asked.shown(me: Asked) -> str { "`${clipped(me.steps, 80)}`" }
 
 /// The call still goes on.
-fn Asked.runs(me: Asked) -> bool needs { std.sys.Process } { me.stage != .Done && alive(me.process) }
+fn Asked.runs(me: Asked) -> bool needs { std.sys.Fs, std.sys.Process } { me.stage != .Done && alive(me.process) }
 
 /// Who it was, when, and with which steps.
-fn Asked.told(me: Asked) -> str needs { std.sys.Clock, std.sys.Process } {
+fn Asked.told(me: Asked) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let name = if me.who == "" { "a caller without a name" } else { "the caller ${me.who}" }
     if me.at == 0 { return name }
-    "$name (${if me.runs() { "process ${me.process}, since" } else { "last call before" }} ${this_second() - std.num.min(me.at, this_second())} s: ${me.shown()})"
+    "$name (${if me.runs() { "process ${me.process}, since" } else { "last call before" }} ${this_second() - std.num.min(me.at, this_second())} s: ${me.shown()})${if me.runs() && (std.sys.Fs.read_text("/proc/${me.process}/stat") ?? "").contains(") T ") { ". Somebody suspended it: `kill -9 ${me.process}` ends it" } else { "" }}"
 }
 
 fn this_second() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
@@ -48,17 +48,62 @@ fn caller_name() -> str needs { std.sys.Env } {
     std.text.join(found, "+")
 }
 
-/// The shell that `tools/bit` names in `BLOODBIT_SHELL`, when it runs.
-fn shell_here() -> u64 needs { std.sys.Env, std.sys.Process } {
-    let shell = std.num.parse_u64((std.sys.Env.var("BLOODBIT_SHELL") ?? "").trim()) ?? 0
-    if shell != 0 && alive(shell) { shell } else { 0 }
+/// A process, the one that started it, and its session.
+struct Kin { process: u64, parent: u64, session: str }
+
+/// The words of `/proc/7/stat`. The name in brackets can hold anything.
+fn Kin.of_stat(process: u64, text: str) -> Option<Kin> {
+    let words = text[(text.rfind(")") ?? return .None) + 1..text.len()].trim().split(" ")
+    if words.len() < 4 { return .None }
+    .Some(Kin { process, parent: std.num.parse_u64(words[1]) ?? 0, session: words[3].clone() })
 }
 
-/// Whoever ends only the shell round a call wants no answer any more. The call ends without a last word to the game, which then drops the steps.
-fn Live.end_with_shell(me: Live) needs { std.sys.Process, std.sys.Stdio } {
-    if me.shell == 0 || alive(me.shell) { return }
-    std.sys.Stdio.eprintln("the shell of this call went away, and the steps with it")
-    std.sys.Process.exit(1)
+/// The lines of `ps -A -o pid=,ppid=,sess=`, for a system without `/proc`.
+fn Kin.of_list(text: str) -> Vec<Kin> {
+    let found: Vec<Kin> = []
+    for line in text.lines() {
+        let words = [one.clone() for one in line.split(" ") if one != ""]
+        if words.len() > 2 { found.push(Kin { process: std.num.parse_u64(words[0]) ?? 0, parent: std.num.parse_u64(words[1]) ?? 0, session: words[2].clone() }) }
+    }
+    found
+}
+
+/// The shell that `tools/bit` names in `BLOODBIT_SHELL`, and all round it up to the one that began the session: `timeout 60 tools/bit ...` in a script has three.
+fn shells_here() -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let next = std.num.parse_u64((std.sys.Env.var("BLOODBIT_SHELL") ?? "").trim()) ?? 0
+    let found: Vec<u64> = []
+    if next == 0 || std.os.target() is .Windows { return if next != 0 && alive(next) { [next] } else { [] } }
+    let list: Vec<Kin> = []
+    if !(std.sys.Fs.exists("/proc/$next/stat") ?? false) {
+        let command = std.sys.command("ps")
+        command.args = ["-A", "-o", "pid=,ppid=,sess="]
+        list = Kin.of_list(try { std.sys.Process.run_status(command)?.stdout } catch { _ => "" })
+    }
+    let own = kin_of(std.sys.Process.pid().to_u64(), list) ?? return if alive(next) { [next] } else { [] }
+    // A call that began a session, as after `setsid`, belongs to nobody.
+    if own.session == "${own.process}" { return [] }
+    while next > 1 && alive(next) && !found.contains(next) {
+        let one = kin_of(next, list) ?? break
+        if one.session != own.session { break }
+        found.push(next)
+        if one.session == "$next" { break }
+        next = one.parent
+    }
+    found
+}
+
+fn kin_of(process: u64, list: [Kin]) -> Option<Kin> needs { std.sys.Fs } {
+    for one in list { if one.process == process { return .Some(one.clone()) } }
+    Kin.of_stat(process, std.sys.Fs.read_text("/proc/$process/stat") ?? "")
+}
+
+/// Whoever ends only something round a call, such as its shell, wants no answer any more. The call ends without a last word to the game, which then drops the steps.
+fn Live.end_with_shell(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    for one in me.shells {
+        if alive(one) { continue }
+        std.sys.Stdio.eprintln("the shell of this call went away, and the steps with it. It goes on with `nohup` right before `tools/bit`, or with `setsid`")
+        std.sys.Process.exit(1)
+    }
 }
 
 /// The folder of the first game, or of another one for a second caller at the same time.
@@ -134,7 +179,7 @@ fn Live.note(me: Live, stage: Stage, steps: [str]) needs { std.sys.Fs, std.sys.P
 }
 
 /// Hands steps to the game, with the process that waits for the answer.
-fn Live.ask(me: Live, steps: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { me.write("ask", "caller ${std.sys.Process.pid()}\n$steps\n")? }
+fn Live.ask(me: Live, steps: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { me.write("ask", "caller ${std.sys.Process.pid()}\n${if me.limit == PATIENCE { "" } else { "within ${me.limit}\n" }}$steps\n")? }
 
 fn Live.tell_left(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let left = me.leave_behind()
@@ -149,13 +194,14 @@ fn Live.leave_behind(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.s
     let gone = "the call before this one went away"
     if try { std.sys.Fs.remove("${me.folder}/ask")?; true } catch { _ => false } { return "$gone before its steps began: ${last.shown()}" }
     let pid = me.process()
+    let doing = me.doing()
     let began = std.sys.Clock.now()
     while alive(pid) && !me.has("answer") && std.sys.Clock.now() - began < PATIENCE_WITH_A_LOST_CALL { std.sys.Clock.sleep(std.time.millis(3)) }
     let answer = me.read("answer")
     if answer.starts_with("never began") { return "$gone before its steps began: ${last.shown()}" }
     if answer != "" { return "$gone, but the game played its steps to the end: ${last.shown()}" }
     me.stop()
-    "$gone, and the game dropped its steps: ${last.shown()}. It stands where it stood before them"
+    "$gone, and the game dropped its steps: ${last.shown()}.$doing It stands where it stood before them"
 }
 
 /// The game plays its old input after a start: tells how long that is and, at the end, how long it took. True while it goes on.
@@ -171,6 +217,20 @@ fn Live.tell_replay(me: Live, told: bool) -> bool needs { std.sys.Fs, std.sys.St
 
 /// The game still plays its old input.
 fn Live.replays(me: Live) -> bool needs { std.sys.Fs } { me.read("replay").lines().len() == 1 }
+
+/// Takes `within 600` out of the front of the steps: how many seconds the caller waits.
+fn taken_limit(mut steps: Vec<str>) -> Option<u64> fails { Trouble } {
+    let first: u64 = 0
+    while first < steps.len() && (steps[first].trim() == "" || steps[first].trim().starts_with("#")) { first += 1 }
+    if first >= steps.len() || steps[first].trim().split(" ")[0] != "within" { return .None }
+    let words = [word.clone() for word in steps[first].replace(",", " ").split(" ") if word != ""]
+    let _ = steps.remove(first) ?? ""
+    let number = if words.len() > 1 { words[1].clone() } else if first < steps.len() { steps.remove(first) ?? "" } else { "" }
+    let seconds = std.num.parse_u64(number.trim()) ?? 0
+    if seconds == 0 { fail Trouble { message: "`within` needs a count of seconds, as in `within 600 check`" } }
+    if words.len() > 2 { steps.insert(first, std.text.join(words[2..words.len()].to_vec(), " ")) ?? {} }
+    .Some(seconds)
+}
 
 /// Steps that begin at the start need nothing of what was played before.
 fn starts_over(steps: [str]) -> bool {

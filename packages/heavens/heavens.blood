@@ -1,0 +1,125 @@
+/// Puts the sun, the moon and the stars into a scene.
+namespace heavens
+
+const START: str = "shader_type spatial;
+render_mode unshaded, blend_add, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;
+varying vec3 way;
+"
+
+/// Each star is a small square before the eye, always some pixels wide, behind all things.
+const STAR: str = "${START}uniform vec4 moon;
+uniform float bright;
+void vertex() {
+    way = normalize(mat3(MODEL_MATRIX) * VERTEX);
+    vec4 place = PROJECTION_MATRIX * vec4(mat3(VIEW_MATRIX) * way, 1.0);
+    float wide = 3.0 + 3.0 * UV2.x;
+    place.xy += (UV * 2.0 - 1.0) * wide / VIEWPORT_SIZE * place.w;
+    if (dot(way, moon.xyz) > moon.w) place = vec4(0.0, 0.0, 2.0, 1.0);
+    POSITION = vec4(place.xy, 0.0000000001 * place.w, place.w);
+}
+void fragment() {
+    vec2 off = UV * 2.0 - 1.0;
+    float shine = exp(-dot(off, off) * 5.0);
+    vec3 light = COLOR.rgb * shine * UV2.y * bright;
+#ifdef AIR
+    light *= engine_air_clear(way) * exp(-150.0 * dot(engine_air_sky(way), vec3(0.3, 0.6, 0.1)));
+#endif
+    ALBEDO = light;
+}"
+
+/// The disc of the moon, lit by the sun from where it stands, with its dark seas.
+const MOON: str = "${START}uniform vec3 sun;
+uniform vec3 middle;
+uniform float bright;
+float grit(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float grain(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(grit(i), grit(i + vec3(1.0, 0.0, 0.0)), f.x), mix(grit(i + vec3(0.0, 1.0, 0.0)), grit(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+        mix(mix(grit(i + vec3(0.0, 0.0, 1.0)), grit(i + vec3(1.0, 0.0, 1.0)), f.x), mix(grit(i + vec3(0.0, 1.0, 1.0)), grit(i + vec3(1.0)), f.x), f.y), f.z);
+}
+void vertex() {
+    way = middle + mat3(MODEL_MATRIX) * VERTEX;
+    vec4 place = PROJECTION_MATRIX * vec4(mat3(VIEW_MATRIX) * way, 1.0);
+    POSITION = vec4(place.xy, 0.0000000002 * place.w, place.w);
+}
+void fragment() {
+    vec2 at = UV * 2.0 - 1.0;
+    at.y = -at.y;
+    float far = dot(at, at);
+    vec3 ball = vec3(at, sqrt(max(1.0 - far, 0.0)));
+    vec3 up = normalize(mat3(INV_VIEW_MATRIX) * NORMAL), right = normalize(cross(vec3(0.0, 1.0, 0.0), up));
+    vec3 normal = right * ball.x + cross(up, right) * ball.y + up * ball.z;
+    float seas = smoothstep(0.42, 0.62, grain(ball * 2.3 + 4.0) * 0.7 + grain(ball * 6.0) * 0.3);
+    float light = sqrt(max(dot(normal, sun), 0.0)) + 0.004;
+    ALBEDO = vec3(1.0, 0.97, 0.9) * light * mix(0.09, 0.16, seas) * bright * smoothstep(1.0, 0.96, far);
+#ifdef AIR
+    ALBEDO *= engine_air_clear(normalize(way));
+#endif
+}"
+
+/// The sky of a place on the Earth. Make it in `start`, and call `show` in each turn, after the camera has moved.
+@derive(papers.Kept) pub struct Heavens {
+    /// The sun by day, and at night the light of the moon.
+    pub light: bloodbit.Node
+    pub moon: bloodbit.Node
+    pub stars: bloodbit.Node
+    /// The light of the sun outside of the air: its energy, its shadows and so on.
+    pub sun: bloodbit.Light
+    /// The energy of the light of a full moon. The true one is 400,000 times weaker than the sun, too dark for a game.
+    pub moonlight: f32 = 0.12
+    /// How bright the stars are, and how many times wider than it is the moon looks.
+    pub starlight: f32 = 1.0
+    pub moon_size: f32 = 1.0
+    disc: bloodbit.Material
+    dots: bloodbit.Material
+}
+
+/// `sun`: what `scene.sun` would get. The scene needs `scene.air` for a sky that fits.
+pub fn Heavens.new(mut scene: bloodbit.Scene, sun: bloodbit.Light = bloodbit.Light { colour: 0xffffff, energy: 2.0, reach: 200.0 }) -> Heavens {
+    let mesh = stage.Mesh { exact: true }
+    for star in stars() {
+        let much = std.f32.pow(2.512, -star.size)
+        let first: u32 = 0
+        for corner in 0..4u32 {
+            let at = mesh.corner(.{ place: star.way, colour: star.colour, uv: geo.vec2((corner % 2).to_f32(), (corner / 2).to_f32()), uv2: geo.vec2(geo.clamp(std.f32.pow(much, 0.4), 0.0, 1.5), geo.clamp(5.0 * std.f32.pow(much, 0.5), 0.03, 9.0)) })
+            if corner == 0 { first = at }
+        }
+        mesh.triangle(first, first + 1, first + 2)
+        mesh.triangle(first + 1, first + 3, first + 2)
+    }
+    let (dots, disc) = (scene.shader(STAR), scene.shader(MOON))
+    let stars = scene.mesh(scene.geometry(move mesh), material: dots, shadow: false)
+    let quad = stage.quad(1.0, 1.0)
+    // Corners without a triangle: the eye stands in the room of the mesh, so it is always drawn.
+    for side in [-300.0f32, 300.0] { let _ = quad.corner(.{ place: geo.vec3(side, side, side) }) }
+    let moon = scene.mesh(scene.geometry(move quad), material: disc, shadow: false)
+    Heavens { light: scene.sun(sun), moon, stars, sun, disc, dots }
+}
+
+/// The half angle of the moon, in radians.
+const MOON_WIDE: f32 = 0.00452
+
+/// Moves all to where it stands at a time over a place. `Moment.view` tells a game the same ways.
+pub fn Heavens.show(mut me: Heavens, mut scene: bloodbit.Scene, moment: Moment, spot: Spot) {
+    let view = moment.view(spot)
+    let eye = scene.world_position(scene.eye)
+    let half = MOON_WIDE * me.moon_size
+    scene.move_to(me.stars, eye)
+    scene.set_turn(me.stars, view.stars)
+    scene.give(me.dots, "moon", [view.moon.x, view.moon.y, view.moon.z, std.f32.cos(half)])
+    scene.give(me.dots, "bright", [me.starlight])
+    scene.move_to(me.moon, eye)
+    scene.look_at(me.moon, eye.add(view.moon))
+    scene.size_to(me.moon, 2.0 * half)
+    scene.give(me.disc, "middle", [view.moon.x, view.moon.y, view.moon.z])
+    scene.give(me.disc, "sun", [view.sun.x, view.sun.y, view.sun.z])
+    scene.give(me.disc, "bright", [me.sun.energy * 3.0])
+    // The moon takes over when the sun is so deep that its light is gone from the sky, so nobody sees the change.
+    let deep = -view.sun.y
+    let night = deep > 0.17
+    let (way, light) = if night { (view.moon, bloodbit.Light { energy: me.moonlight * std.f32.pow(view.lit, 1.5) * geo.clamp((deep - 0.17) * 30.0, 0.0, 1.0) * geo.clamp(view.moon.y * 20.0 + 0.5, 0.0, 1.0), disc: false, ..me.sun }) } else { (view.sun, bloodbit.Light { energy: me.sun.energy * geo.clamp((0.17 - deep) * 30.0, 0.0, 1.0), ..me.sun }) }
+    scene.set_light(me.light, light)
+    scene.move_to(me.light, eye.add(way))
+    scene.look_at(me.light, eye)
+}

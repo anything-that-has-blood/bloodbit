@@ -90,18 +90,16 @@ bring convoy
 play convoy "$wait_long" far-2-no-network
 expect far-2-no-network ' 0 KB from the server, 0 KB from the store, 0 KB from the app'
 if [ "$target" = android ]; then
-    # As if the player had marked the wireless network as one that costs.
-    wireless=$(adb shell cmd netpolicy list wifi-networks | tr -d '\r' | head -1 | cut -d';' -f1)
-    adb shell cmd netpolicy set metered-network "$wireless" true
-    sleep 5
-    echo "the network $wireless: $(adb shell dumpsys connectivity | grep 'NetworkAgentInfo{' | grep -oE 'Transports: [A-Z]+|Capabilities: [A-Z_&]+' | tr '\n' ' ')"
+    # Without its wireless network the emulator has only a mobile one, which costs.
+    adb shell svc wifi disable
+    sleep 8
     serve dist/convoy-packs 8123 table
     play convoy "$wait_long" far-3-costs
     expect far-3-costs ' [1-9][0-9]* KB from the server'
     once far-3-costs 'way waits for a network that costs nothing'
-    adb shell cmd netpolicy set metered-network "$wireless" false
+    adb shell svc wifi enable
     adb shell pm clear org.bloodbit.convoy >/dev/null
-    sleep 5
+    sleep 15
 else serve dist/convoy-packs 8123 table; fi
 play convoy "$wait_long" far-4-server
 expect far-4-server ' [1-9][0-9]* KB from the server.*way has 100 %'

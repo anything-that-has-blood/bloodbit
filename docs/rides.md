@@ -136,6 +136,7 @@ The hits of the space count by themselves, each as fast as if it were against a 
 ## What it costs and what it does not do
 
 - Rides that rest sleep and cost nothing.
+- Measured with `tools/bit GAME fast report` at 1280x720 on an RTX 3070, while other programs used the processor too: a frame of `rally` takes about 2 ms, of `crash` too. The card needs 0.5 ms of that, the processor the rest. The frame in which a car blows up took 21 ms.
 - `show` draws the ready bodies from code. They have no pictures and no files. `look = { model = "assets/van.model" }` takes a model whose front looks along -z and that stands on y = 0; its wheels still come from `axle`.
 - Dust, marks and sounds are only for rides within `sight.near` metres of the camera. `dust`, `marks`, `sounds` and `lamps` of the sight are switches.
 - **To keep a drive**: `rides.Rides` and `bump.Space` are plain data with `papers.Kept`, and go on in the same way after they are read. Give `rides.garage` again after that.

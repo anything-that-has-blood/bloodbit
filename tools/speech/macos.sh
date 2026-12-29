@@ -27,7 +27,9 @@ on run argv
     end tell
 end run
 END
-BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS=tools/speech/hands.txt BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
+# A Mac draws 60 pictures a second, and one question takes a second.
+awk '{ $1 *= 8; print }' tools/speech/hands.txt > "$folder/hands"
+BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$folder/hands" BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
 game=$!
 for wanted in "Coins|AXButton|Paused, Go on" "Coins|AXButton|Settings" "Coins|AXSlider|Sound|100"; do
     heard=""
