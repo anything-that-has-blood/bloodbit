@@ -13,6 +13,36 @@ fn Grid.blocks(me: Grid, low: Spot, end: Spot, step: i32) -> Vec<Block> {
         solid.push(if step == 1 { if me.known(at) != 0 { 1 } else { 0 } } else if me.half_solid(at, at.add(spot(step, step, step)).low(end)) { 1 } else { 0 })
     } } }
     let cells = Cells { wide, solid }
+    [Block { at: low.add(block.at.times(step)), size: low.add(block.at.add(block.size).times(step)).low(end).sub(low.add(block.at.times(step))) } for block in cells.blocks()]
+}
+
+/// The same with the true shape of each voxel: boxes of full voxels, and boxes that count the parts of the others.
+fn Grid.exact_blocks(me: Grid, low: Spot, end: Spot) -> (Vec<Block>, Vec<Block>) {
+    let kinds = Kinds.of(me.paints)
+    if kinds.all_full { return (me.blocks(low, end, 1), []) }
+    let wide = end.sub(low)
+    let solid: Vec<u8> = Vec.with_capacity(wide.count().to_u64())
+    let parts: Vec<Block> = []
+    for x in 0..wide.x { for z in 0..wide.z { for y in 0..wide.y {
+        let at = low.add(spot(x, y, z))
+        let paint = me.known(at)
+        solid.push(if kinds.full[paint.to_u64()] { 1 } else { 0 })
+        if paint != 0 && !kinds.full[paint.to_u64()] { for block in me.form(at).blocks() { parts.push(Block { at: at.times(PARTS).add(block.at), size: block.size }) } }
+    } } }
+    let cells = Cells { wide, solid }
+    ([Block { at: low.add(block.at), size: block.size } for block in cells.blocks()], parts)
+}
+
+fn Form.blocks(me: Form) -> Vec<Block> {
+    let solid: Vec<u8> = Vec.with_capacity(512)
+    for x in 0..8i32 { for z in 0..8i32 { for y in 0..8i32 { solid.push(if me.holds(spot(x, y, z)) { 1 } else { 0 }) } } }
+    let cells = Cells { wide: spot(PARTS, PARTS, PARTS), solid }
+    cells.blocks()
+}
+
+/// Takes the cells away and gives boxes that fill the same room.
+fn Cells.blocks(mut cells: Cells) -> Vec<Block> {
+    let wide = cells.wide
     let blocks: Vec<Block> = []
     for x in 0..wide.x { for z in 0..wide.z { for y in 0..wide.y {
         if cells.solid[cells.index(x, y, z)] == 0 { continue }
@@ -21,8 +51,7 @@ fn Grid.blocks(me: Grid, low: Spot, end: Spot, step: i32) -> Vec<Block> {
         while back < wide.z && cells.full(x, y, top, back, back + 1) { back += 1 }
         while side < wide.x && cells.full(side, y, top, z, back) { side += 1 }
         for i in x..side { for k in z..back { for j in y..top { let at = cells.index(i, j, k); cells.solid[at] = 0 } } }
-        let at = low.add(spot(x, y, z).times(step))
-        blocks.push(Block { at, size: low.add(spot(side, top, back).times(step)).low(end).sub(at) })
+        blocks.push(Block { at: spot(x, y, z), size: spot(side - x, top - y, back - z) })
     } } }
     blocks
 }
@@ -43,9 +72,15 @@ fn Grid.half_solid(me: Grid, at: Spot, end: Spot) -> bool {
 /// More boxes than this make a loose part slow, so it gets coarser ones.
 const MOST_BLOCKS: u64 = 10
 
+/// The boxes of a loose part, in parts of a voxel. A shape smaller than a voxel is a full one in a part with many boxes.
 fn Grid.rough_blocks(me: Grid) -> Vec<Block> {
     let zero = spot(0, 0, 0)
-    let blocks = me.blocks(zero, me.size, 1)
+    let (whole, parts) = me.exact_blocks(zero, me.size)
+    if !parts.is_empty() && whole.len() + parts.len() <= MOST_BLOCKS {
+        parts.append_copy(in_parts(whole))
+        return parts
+    }
+    let blocks = if parts.is_empty() { move whole } else { me.blocks(zero, me.size, 1) }
     let step = 2i32
     while blocks.len() > MOST_BLOCKS && step < std.num.max(me.size.x, std.num.max(me.size.y, me.size.z)) {
         let coarser = me.blocks(zero, me.size, step)
@@ -53,14 +88,17 @@ fn Grid.rough_blocks(me: Grid) -> Vec<Block> {
         blocks = move coarser
         step *= 2
     }
-    blocks
+    in_parts(blocks)
 }
 
+fn in_parts(blocks: [Block]) -> Vec<Block> { [Block { at: block.at.times(PARTS), size: block.size.times(PARTS) } for block in blocks] }
+
+/// `metres` is the side of what the numbers of the boxes count.
 fn pieces(blocks: [Block], from_: Spot, metres: f32) -> Vec<bump.Piece> {
     [bump.Piece { shape: bump.Shape.Box { size: block.size.vec3().scale(metres) }, at: block.at.sub(from_).vec3().add(block.size.vec3().scale(0.5)).scale(metres) } for block in blocks]
 }
 
-/// The middle of the weight, in voxels.
+/// The middle of the weight, in what the numbers of the boxes count.
 fn middle_of(blocks: [Block]) -> geo.Vec3 {
     let sum = geo.Vec3.ZERO
     let all: f32 = 0.0
@@ -86,7 +124,10 @@ fn Footing.build(mut me: Footing, grid: Grid, metres: f32, place: geo.Where, mut
     me.edits = grid.chunks[me.chunk.to_u64()].edits
     if grid.chunks[me.chunk.to_u64()].solid == 0 { return }
     let low = grid.chunk_spot(me.chunk.to_u64()).times(CHUNK)
-    let shape = space.group(pieces(grid.blocks(low, low.add(grid.chunks[me.chunk.to_u64()].size), 1), low, metres))
+    let (whole, parts) = grid.exact_blocks(low, low.add(grid.chunks[me.chunk.to_u64()].size))
+    let all = pieces(whole, low, metres)
+    for piece in move pieces(parts, low.times(PARTS), metres / 8.0) { all.push(move piece) }
+    let shape = space.group(all)
     me.shape = .Some(shape)
     me.body = space.add(shape, place.apply(low.vec3().scale(metres)), turn: geo.Quat.of_basis(place.basis), tag: GROUND)
 }

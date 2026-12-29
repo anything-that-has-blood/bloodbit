@@ -7,7 +7,10 @@ pub struct Broken { pub file: str, pub why: str }
 impl std.Show for Broken { fn show(broken: Broken, mut out: str) { out.push("${broken.file}: ${broken.why}") } }
 
 const MARK: u32 = 0x584f5642
-const EDITION: u8 = 1
+const EDITION: u8 = 2
+/// Bits before a paint of edition 2: what it has beside its numbers. A grid without such paints is written as edition 1.
+const HAS_FORM: u8 = 1
+const JOINS: u8 = 2
 /// So many voxels are the most that a file may have.
 const MOST_VOXELS: i64 = 1073741824
 
@@ -28,14 +31,22 @@ fn Runs.close(mut me: Runs) {
     me.bytes.push_byte(left.to_u8())
 }
 
+fn Paint.more(me: Paint) -> u8 { (if me.form != FULL { HAS_FORM } else { 0 }) | (if me.form.joins { JOINS } else { 0 }) }
+
 /// The grid as bytes for a file. Equal voxels and paints give equal bytes on all systems.
 pub fn Grid.save(me: Grid) -> Vec<u8> {
     let runs = Runs { bytes: std.bytes.Bytes.new() }
     runs.bytes.push_u32_le(MARK)
-    runs.bytes.push_byte(EDITION)
+    let edition = if std.slice.all(me.paints, { (paint: Paint) -> bool => paint.more() == 0 }) { 1u8 } else { EDITION }
+    runs.bytes.push_byte(edition)
     for side in [me.size.x, me.size.y, me.size.z] { runs.bytes.push_u16_le(side.to_u16()) }
     runs.bytes.push_byte(me.paints.len().to_u8())
-    for paint in me.paints { for number in [paint.colour.r, paint.colour.g, paint.colour.b, paint.colour.a, paint.roughness, paint.metalness, paint.glow] { runs.bytes.push_u32_le(number.to_bits()) } }
+    for paint in me.paints {
+        for number in [paint.colour.r, paint.colour.g, paint.colour.b, paint.colour.a, paint.roughness, paint.metalness, paint.glow] { runs.bytes.push_u32_le(number.to_bits()) }
+        if edition == 1 { continue }
+        runs.bytes.push_byte(paint.more())
+        if paint.more() & HAS_FORM != 0 { for part in paint.form.parts { runs.bytes.push_u64_le(part) } }
+    }
     for chunk in me.chunks {
         if chunk.cells.is_empty() { runs.put(chunk.fill, chunk.size.count().to_u64()) } else { for cell in chunk.cells { runs.put(cell, 1) } }
     }
@@ -55,7 +66,7 @@ pub fn Grid.load(file: str, bytes: [u8]) -> Grid fails { Broken } {
     let from_ = std.bytes.Reader.new(bytes)
     if (from_.u32_le() ?? 0) != MARK { fail broken(file, "this is not a grid of voxels") }
     let edition = from_.u8() ?? 0
-    if edition != EDITION { fail broken(file, "its edition is $edition, and this program reads $EDITION") }
+    if edition == 0 || edition > EDITION { fail broken(file, "its edition is $edition, and this program reads $EDITION") }
     let sides = [0i32; 3]
     for i in 0..3u64 { sides[i] = (from_.u16_le() ?? 0).to_i32() }
     let size = spot(sides[0], sides[1], sides[2])
@@ -68,7 +79,14 @@ pub fn Grid.load(file: str, bytes: [u8]) -> Grid fails { Broken } {
             numbers[i] = std.f32.from_bits(bits)
             if !numbers[i].is_finite() { fail broken(file, "a paint has a number that is none") }
         }
-        grid.paints.push(Paint { colour: geo.rgba(numbers[0], numbers[1], numbers[2], numbers[3]), roughness: numbers[4], metalness: numbers[5], glow: numbers[6] })
+        let paint = Paint { colour: geo.rgba(numbers[0], numbers[1], numbers[2], numbers[3]), roughness: numbers[4], metalness: numbers[5], glow: numbers[6] }
+        if edition > 1 {
+            let .Some(more) = from_.u8() else { fail broken(file, short) }
+            if more > (HAS_FORM | JOINS) { fail broken(file, "a paint has something that this program does not know") }
+            if more & HAS_FORM != 0 { for i in 0..8u64 { let .Some(part) = from_.u64_le() else { fail broken(file, short) }; paint.form.parts[i] = part } }
+            paint.form.joins = more & JOINS != 0
+        }
+        grid.paints.push(paint)
     }
     let paint = 0u8
     let count: u64 = 0

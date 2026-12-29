@@ -1,0 +1,127 @@
+/// Shapes smaller than a voxel: steps, fences, doors. A voxel has 8 x 8 x 8 parts, and a form says which of them are full.
+namespace voxel
+
+/// The side of a voxel, in its parts.
+pub const PARTS: i32 = 8
+
+/// The shape of a voxel. It belongs to a paint, so steps that go up in another direction are a paint of their own.
+@derive(Copy, Eq) pub struct Form {
+    /// For each x a bit for each z and y.
+    parts: [u64; 8]
+    /// What lies beyond the middle at a side is there only when something stands beside it: a fence, a pane of glass.
+    pub joins: bool = false
+}
+
+/// A whole voxel.
+pub const FULL: Form = Form { parts: [0xffff_ffff_ffff_ffff; 8] }
+const NOTHING: Form = Form { parts: [0; 8] }
+
+/// A box in a voxel, both corners included. The numbers count parts, from 0 to 7.
+pub fn Form.box(a: Spot, b: Spot) -> Form {
+    let form = NOTHING
+    let low = a.low(b).high(spot(0, 0, 0))
+    let high = a.high(b).low(spot(7, 7, 7))
+    for x in low.x..std.num.max(high.x + 1, low.x) { for z in low.z..std.num.max(high.z + 1, low.z) { for y in low.y..std.num.max(high.y + 1, low.y) { form.parts[x.to_u64()] = form.parts[x.to_u64()] | bit_at(y, z) } } }
+    form
+}
+
+fn bit_at(y: i32, z: i32) -> u64 { 1u64 << (z * 8 + y).to_u32() }
+
+/// Both together.
+pub fn Form.with(me: Form, other: Form) -> Form {
+    let form = Form { parts: me.parts, joins: me.joins || other.joins }
+    for i in 0..8u64 { form.parts[i] = me.parts[i] | other.parts[i] }
+    form
+}
+/// This one without the parts of the other.
+pub fn Form.without(me: Form, other: Form) -> Form {
+    let form = me
+    for i in 0..8u64 { form.parts[i] = me.parts[i] & ~other.parts[i] }
+    form
+}
+pub fn Form.holds(me: Form, part: Spot) -> bool { part.low(spot(0, 0, 0)) == spot(0, 0, 0) && part.high(spot(7, 7, 7)) == spot(7, 7, 7) && me.parts[part.x.to_u64()] & bit_at(part.y, part.z) != 0 }
+
+/// Turned round its upright middle by so many quarters, against the clock when seen from above.
+pub fn Form.turned(me: Form, quarters: i32) -> Form {
+    let form = me
+    for _ in 0..quarters & 3 {
+        let next = Form { parts: [0; 8], joins: me.joins }
+        for x in 0..8i32 { for z in 0..8i32 { for y in 0..8i32 { if form.holds(spot(x, y, z)) { next.parts[z.to_u64()] = next.parts[z.to_u64()] | bit_at(y, 7 - x) } } } }
+        form = next
+    }
+    form
+}
+
+/// With the top at the bottom: steps under a ceiling.
+pub fn Form.upside_down(me: Form) -> Form {
+    let form = Form { parts: [0; 8], joins: me.joins }
+    for x in 0..8i32 { for z in 0..8i32 { for y in 0..8i32 { if me.holds(spot(x, y, z)) { form.parts[x.to_u64()] = form.parts[x.to_u64()] | bit_at(7 - y, z) } } } }
+    form
+}
+
+/// The lower half of a voxel, or so many parts of it from below.
+pub fn Form.slab(high: i32 = 4) -> Form { Form.box(spot(0, 0, 0), spot(7, high - 1, 7)) }
+/// Steps that go up to the back, to -z. A walker who climbs half a voxel walks up; more steps are flatter.
+pub fn Form.steps(count: i32 = 2) -> Form {
+    let form = NOTHING
+    for i in 0..count { form = form.with(Form.box(spot(0, 0, 0), spot(7, (i + 1) * 8 / count - 1, 7 - i * 8 / count))) }
+    form
+}
+/// A post, and two rails to each side where something stands.
+pub fn Form.fence() -> Form {
+    let rails = Form.box(spot(0, 5, 3), spot(7, 6, 4)).with(Form.box(spot(0, 2, 3), spot(7, 3, 4)))
+    let form = Form.box(spot(3, 0, 3), spot(4, 7, 4)).with(rails).with(rails.turned(1))
+    form.joins = true
+    form
+}
+/// A thin wall that goes to each side where something stands: glass, a hedge, iron bars.
+pub fn Form.pane() -> Form {
+    let form = Form.box(spot(0, 0, 3), spot(7, 7, 4)).with(Form.box(spot(3, 0, 0), spot(4, 7, 7)))
+    form.joins = true
+    form
+}
+/// A thin board at the front, at +z. An open door is the same one turned by a quarter.
+pub fn Form.door() -> Form { Form.box(spot(0, 0, 6), spot(7, 7, 7)) }
+
+/// The form without the arms to the sides where nothing stands. `beside` tells it for +x, -x, +z and -z.
+fn Form.joined(me: Form, beside: [bool; 4]) -> Form {
+    if !me.joins { return me }
+    let form = me
+    if !beside[0] { form = form.without(Form.box(spot(5, 0, 0), spot(7, 7, 7))) }
+    if !beside[1] { form = form.without(Form.box(spot(0, 0, 0), spot(2, 7, 7))) }
+    if !beside[2] { form = form.without(Form.box(spot(0, 0, 5), spot(7, 7, 7))) }
+    if !beside[3] { form = form.without(Form.box(spot(0, 0, 0), spot(7, 7, 2))) }
+    form
+}
+
+/// The form that a voxel has beside its neighbours. Air has none, and the number of a paint that the grid does not know is a full voxel.
+fn Grid.form(me: Grid, at: Spot) -> Form {
+    let paint = me.get(at).to_u64()
+    if paint == 0 { return NOTHING }
+    if paint > me.paints.len() { return FULL }
+    let form = me.paints[paint - 1].form
+    if !form.joins { return form }
+    form.joined([me.get(at.add(spot(1, 0, 0))) != 0, me.get(at.sub(spot(1, 0, 0))) != 0, me.get(at.add(spot(0, 0, 1))) != 0, me.get(at.sub(spot(0, 0, 1))) != 0])
+}
+
+/// Where a line meets the form of one voxel. The line counts voxels from the corner of the grid.
+fn Form.cast(me: Form, at: Spot, from_: geo.Vec3, way: geo.Vec3, entry: f32, normal: geo.Vec3) -> Option<(f32, geo.Vec3)> {
+    let start = from_.sub(at.vec3()).scale(8.0)
+    let line = Line.new(start, way, entry * 8.0, normal, spot(8, 8, 8))
+    while me.around(line.at) {
+        if me.holds(line.at) { return .Some((line.far / 8.0, line.normal)) }
+        line.go_on()
+    }
+    .None
+}
+fn Form.around(_: Form, at: Spot) -> bool { at.low(spot(0, 0, 0)) == spot(0, 0, 0) && at.high(spot(7, 7, 7)) == spot(7, 7, 7) }
+
+/// Which paints are a full voxel, by their number. Air is not.
+struct Kinds { full: Vec<bool>, all_full: bool = true }
+
+fn Kinds.of(paints: [Paint]) -> Kinds {
+    let kinds = Kinds { full: Vec.filled(256, true) }
+    kinds.full[0] = false
+    for i in 0..paints.len() { if paints[i].form != FULL { kinds.full[i + 1] = false; kinds.all_full = false } }
+    kinds
+}

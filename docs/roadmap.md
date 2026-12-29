@@ -167,7 +167,6 @@ In optional packages, when a game needs it:
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
   - light that walls stop: a lamp without a shadow shines through rock, and `tarn` only guesses how dark a cave is from nine rays;
   - pictures on voxels, and another look for the top and the sides of one;
-  - shapes smaller than a voxel: steps, fences, doors;
   - the bodies of small parts in the ground on other threads, and seams without tiny light dots where a large face meets small ones.
 
 ## Worlds that live

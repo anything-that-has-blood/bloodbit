@@ -1,0 +1,101 @@
+namespace voxel
+
+/// A floor of stone with one voxel of a form on it.
+fn on_floor(form: Form) -> Grid {
+    let grid = Grid.new(spot(8, 8, 8))
+    let stone = grid.paint(Paint {})
+    let shaped = grid.paint(Paint { form })
+    let _ = grid.fill(spot(0, 0, 0), spot(7, 1, 7), stone)
+    grid.set(spot(3, 2, 3), shaped)
+    grid
+}
+
+/// How many parts are full.
+fn Form.count(me: Form) -> u32 {
+    let sum: u32 = 0
+    for part in me.parts { sum += part.popcount().to_u32() }
+    sum
+}
+
+test "forms have the size that their names say, and four quarters are a whole turn" {
+    assert Form.slab().count() == 256 && Form.slab(1).count() == 64 && FULL.count() == 512
+    assert Form.steps().count() == 384 && Form.door().count() == 128
+    let steps = Form.steps(4)
+    assert steps.holds(spot(0, 7, 0)) && !steps.holds(spot(0, 7, 7)) && steps.holds(spot(0, 1, 7))
+    assert steps.turned(4) == steps && steps.turned(1) != steps && steps.turned(1).count() == steps.count()
+    assert steps.turned(1).holds(spot(0, 7, 3)) && !steps.turned(1).holds(spot(7, 7, 3))
+    assert steps.upside_down().holds(spot(0, 0, 0)) && !steps.upside_down().holds(spot(0, 0, 7))
+}
+
+test "the mesh of a form has all of its outer sides and none that lies on a full voxel" {
+    let grid = on_floor(Form.slab())
+    let mesh = grid.mesh(0, 1.0)
+    assert faces_out(mesh)
+    // The floor has 64 above, 64 below and 4 x 16 at the sides. The slab shows its top and four sides of a half.
+    assert area(mesh) == 64.0 + 64.0 + 64.0 + 1.0 + 2.0
+    let steps = on_floor(Form.steps())
+    assert area(steps.mesh(0, 1.0)) == 192.0 + 1.0 + 1.0 + 1.0 + 2.0 * 0.75
+}
+
+test "a fence has arms only to what stands beside it" {
+    let grid = on_floor(Form.fence())
+    assert grid.form(spot(3, 2, 3)).count() == 32
+    grid.set(spot(4, 2, 3), 1)
+    let one = grid.form(spot(3, 2, 3))
+    assert one.holds(spot(7, 3, 3)) && !one.holds(spot(0, 3, 3)) && !one.holds(spot(3, 3, 7))
+    grid.set(spot(3, 2, 4), 2)
+    assert grid.form(spot(3, 2, 3)).holds(spot(3, 3, 7)) && grid.form(spot(3, 2, 4)).holds(spot(3, 3, 0))
+}
+
+test "a line goes past what a form leaves open and meets the rest" {
+    let grid = on_floor(Form.steps())
+    let down = geo.vec3(0.0, -1.0, 0.0)
+    let low = grid.cast(geo.Ray { from_: geo.vec3(3.5, 7.0, 3.8), way: down }, 100.0)
+    let high = grid.cast(geo.Ray { from_: geo.vec3(3.5, 7.0, 3.2), way: down }, 100.0)
+    if low is .Some(low) && high is .Some(high) {
+        assert std.f32.abs(low.distance - 4.5) < 0.0001 && std.f32.abs(high.distance - 4.0) < 0.0001 && low.spot == high.spot && low.normal.y == 1.0
+    } else { assert false }
+    let front = grid.cast(geo.Ray { from_: geo.vec3(3.5, 2.75, 7.5), way: geo.vec3(0.0, 0.0, -1.0) }, 100.0)
+    if front is .Some(front) { assert std.f32.abs(front.distance - 4.0) < 0.0001 && front.normal.z == 1.0 } else { assert false }
+    let gate = on_floor(Form.door())
+    assert gate.cast(geo.Ray { from_: geo.vec3(3.5, 2.5, 3.5), way: geo.vec3(-1.0, 0.0, 0.0) }, 100.0).is_none()
+}
+
+fn World.go_back(mut me: World, scene: bloodbit.Scene, mut walker: bump.Walker, turns: u64) {
+    for _ in 0..turns {
+        me.tread(scene, walker.at, 2.0)
+        walker.walk(me.space, geo.vec3(0.0, 0.0, -2.0), 1.0 / 60.0)
+    }
+}
+
+test "a walker climbs steps of a form and stops at a door until it is open" {
+    let scene = bloodbit.Scene {}
+    let grid = Grid.new(spot(16, 16, 32))
+    let stone = grid.paint(Paint {})
+    let steps = grid.paint(Paint { form: Form.steps() })
+    let shut = grid.paint(Paint { form: Form.door() })
+    let open = grid.paint(Paint { form: Form.door().turned(1) })
+    let _ = grid.fill(spot(0, 0, 0), spot(15, 0, 31), stone)
+    for i in 0..3i32 { let _ = grid.fill(spot(0, 1 + i, 20 - i), spot(15, 1 + i, 20 - i), steps); let _ = grid.fill(spot(0, 1, 0), spot(15, 1 + i, 19 - i), stone) }
+    for y in 4..8i32 { let _ = grid.fill(spot(0, y, 10), spot(15, y, 10), shut) }
+    let world = World.new(mut scene, move grid, 0.5)
+    let walker = bump.Walker { at: geo.place(4.45, 0.51, 14.0), step: 0.3 }
+    world.go_back(scene, mut walker, 400)
+    assert std.f64.abs(walker.at.y - 2.0) < 0.05 && std.f64.abs(walker.at.z - 5.8) < 0.06
+    for y in 4..8i32 { world.ground.grid.set(spot(8, y, 10), 0); world.ground.grid.set(spot(9, y, 10), open) }
+    world.fall(mut scene, 1.0 / 60.0)
+    world.go_back(scene, mut walker, 200)
+    assert walker.at.z < 4.0
+}
+
+test "a grid with forms comes back from its bytes, and one without has the bytes of before" {
+    let grid = on_floor(Form.fence())
+    let bytes = grid.save()
+    assert bytes[4] == 2
+    try {
+        let again = Grid.load("a fence", bytes)?
+        assert again.hash() == grid.hash() && again.paints[1].form == Form.fence()
+    } catch { trouble => assert false }
+    for i in 0..bytes.len() { assert (try Grid.load("a short fence", bytes[0..i])).is_err() }
+    assert sample().save()[4] == 1
+}

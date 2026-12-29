@@ -150,62 +150,74 @@ fn bits_of(cells: [u8]) -> u64 {
     bits
 }
 
-fn Grid.is_solid(me: Grid, at: Spot) -> bool { me.get(at) != 0 }
+/// A bit for each cell that is a full voxel.
+fn Kinds.bits(me: Kinds, cells: [u8]) -> u64 {
+    if me.all_full { return bits_of(cells) }
+    let bits: u64 = 0
+    for i in 0..cells.len() { bits = bits | (if me.full[cells[i].to_u64()] { 1u64 } else { 0 }) << i.to_u32() }
+    bits
+}
 
 /// The bits of a column of a chunk with the voxel below and above it; the chunk may lie outside the grid.
-fn Grid.column(me: Grid, x: i32, z: i32, low: i32, high: i32) -> u64 {
+fn Grid.column(me: Grid, kinds: Kinds, x: i32, z: i32, low: i32, high: i32) -> u64 {
     if x < 0 || z < 0 || x >= me.size.x || z >= me.size.z { return 0 }
     let i = me.chunk_at(spot(x, low, z))
     let inner = if me.chunks[i].cells.is_empty() {
-        if me.chunks[i].fill == 0 { 0u64 } else { (1u64 << (high - low).to_u32()) - 1 }
+        if !kinds.full[me.chunks[i].fill.to_u64()] { 0u64 } else { (1u64 << (high - low).to_u32()) - 1 }
     } else {
         let first = me.chunks[i].cell(x & 31, 0, z & 31)
-        bits_of(me.chunks[i].cells.view_of()[first..first + (high - low).to_u64()])
+        kinds.bits(me.chunks[i].cells.view_of()[first..first + (high - low).to_u64()])
     }
-    let below = if me.is_solid(spot(x, low - 1, z)) { 1u64 } else { 0 }
-    let above = if me.is_solid(spot(x, high, z)) { 1u64 << (high - low + 1).to_u32() } else { 0 }
+    let below = if kinds.full[me.get(spot(x, low - 1, z)).to_u64()] { 1u64 } else { 0 }
+    let above = if kinds.full[me.get(spot(x, high, z)).to_u64()] { 1u64 << (high - low + 1).to_u32() } else { 0 }
     inner << 1 | below | above
 }
 
 /// True when nothing of a chunk can be seen: only air, or all solid with solid chunks at its six sides.
-fn Grid.hidden(me: Grid, chunk: u64) -> bool {
+fn Grid.hidden(me: Grid, kinds: Kinds, chunk: u64) -> bool {
     if me.chunks[chunk].solid == 0 { return true }
-    if !me.full(chunk) { return false }
+    if !me.full(kinds, chunk) { return false }
     let at = me.chunk_spot(chunk)
     for way in [spot(1, 0, 0), spot(-1, 0, 0), spot(0, 1, 0), spot(0, -1, 0), spot(0, 0, 1), spot(0, 0, -1)] {
         let next = at.add(way)
         if next.x < 0 || next.y < 0 || next.z < 0 || next.x >= me.across.x || next.y >= me.across.y || next.z >= me.across.z { return false }
-        if !me.full(((next.x * me.across.z + next.z) * me.across.y + next.y).to_u64()) { return false }
+        if !me.full(kinds, ((next.x * me.across.z + next.z) * me.across.y + next.y).to_u64()) { return false }
     }
     true
 }
 
-fn Grid.full(me: Grid, chunk: u64) -> bool { me.chunks[chunk].solid.to_i64() == me.chunks[chunk].size.count() }
+fn Grid.full(me: Grid, kinds: Kinds, chunk: u64) -> bool {
+    if me.chunks[chunk].solid.to_i64() != me.chunks[chunk].size.count() { return false }
+    if kinds.all_full { return true }
+    if me.chunks[chunk].cells.is_empty() { return kinds.full[me.chunks[chunk].fill.to_u64()] }
+    for cell in me.chunks[chunk].cells { if !kinds.full[cell.to_u64()] { return false } }
+    true
+}
 
-fn Grid.slab(me: Grid, chunk: u64) -> Slab {
+fn Grid.slab(me: Grid, kinds: Kinds, chunk: u64) -> Slab {
     let low = me.chunk_spot(chunk)
     let corner = spot(low.x * CHUNK, low.y * CHUNK, low.z * CHUNK)
     let size = me.chunks[chunk].size
     let solid: Vec<u64> = Vec.with_capacity(((size.x + 2) * (size.z + 2)).to_u64())
-    for x in -1..size.x + 1 { for z in -1..size.z + 1 { solid.push(me.column(corner.x + x, corner.z + z, corner.y, corner.y + size.y)) } }
+    for x in -1..size.x + 1 { for z in -1..size.z + 1 { solid.push(me.column(kinds, corner.x + x, corner.z + z, corner.y, corner.y + size.y)) } }
     Slab { size, solid, cells: me.chunks[chunk].cells.clone(), fill: me.chunks[chunk].fill }
 }
 
 const SIDES: [Side; 6] = [Side { axis: 0, ahead: true }, Side { axis: 0, ahead: false }, Side { axis: 1, ahead: true }, Side { axis: 1, ahead: false }, Side { axis: 2, ahead: true }, Side { axis: 2, ahead: false }]
 
 /// The same chunk with cells of `step` voxels. A cell is solid when one of its voxels is, so nothing shines through between fine and coarse chunks.
-fn Grid.coarse(me: Grid, chunk: u64, step: i32) -> Slab {
+fn Grid.coarse(me: Grid, kinds: Kinds, chunk: u64, step: i32) -> Slab {
     let low = me.chunk_spot(chunk)
     let corner = spot(low.x * CHUNK, low.y * CHUNK, low.z * CHUNK)
     let fine = me.chunks[chunk].size
     let size = spot((fine.x + step - 1) / step, (fine.y + step - 1) / step, (fine.z + step - 1) / step)
-    let cells: Vec<u8> = Vec.filled(size.count().to_u64(), me.chunks[chunk].fill)
+    let cells: Vec<u8> = Vec.filled(size.count().to_u64(), if kinds.full[me.chunks[chunk].fill.to_u64()] { me.chunks[chunk].fill } else { 0 })
     if !me.chunks[chunk].cells.is_empty() {
         let from_ = me.chunks[chunk].cells
         for x in 0..fine.x { for z in 0..fine.z {
             let column = ((x * fine.z + z) * fine.y).to_u64()
             let to = ((x / step * size.z + z / step) * size.y).to_u64()
-            for y in 0..fine.y.to_u64() { if from_[column + y] != 0 { cells[to + y / step.to_u64()] = from_[column + y] } }
+            for y in 0..fine.y.to_u64() { if kinds.full[from_[column + y].to_u64()] { cells[to + y / step.to_u64()] = from_[column + y] } }
         } }
     }
     let solid: Vec<u64> = Vec.with_capacity(((size.x + 2) * (size.z + 2)).to_u64())
@@ -216,18 +228,26 @@ fn Grid.coarse(me: Grid, chunk: u64, step: i32) -> Slab {
         let at = corner.add(spot(x * step, 0, z * step))
         if inside_x && inside_z {
             let first = ((x * size.z + z) * size.y).to_u64()
-            let below = if me.all_solid(at.add(spot(0, -1, 0)), spot(step, 1, step)) { 1u64 } else { 0 }
-            let above = if me.all_solid(at.add(spot(0, fine.y, 0)), spot(step, 1, step)) { 1u64 << (size.y + 1).to_u32() } else { 0 }
+            let below = if me.all_full(kinds, at.add(spot(0, -1, 0)), spot(step, 1, step)) { 1u64 } else { 0 }
+            let above = if me.all_full(kinds, at.add(spot(0, fine.y, 0)), spot(step, 1, step)) { 1u64 << (size.y + 1).to_u32() } else { 0 }
             solid.push(bits_of(cells.view_of()[first..first + size.y.to_u64()]) << 1 | below | above)
             continue
         }
         let beside = if x < 0 { corner.x - 1 } else if !inside_x { corner.x + fine.x } else { at.x }
         let along = if z < 0 { corner.z - 1 } else if !inside_z { corner.z + fine.z } else { at.z }
         let bits: u64 = 0
-        for y in 0..size.y { if me.all_solid(spot(beside, corner.y + y * step, along), spot(if inside_x { step } else { 1 }, step, if inside_z { step } else { 1 })) { bits = bits | 1u64 << (y + 1).to_u32() } }
+        for y in 0..size.y { if me.all_full(kinds, spot(beside, corner.y + y * step, along), spot(if inside_x { step } else { 1 }, step, if inside_z { step } else { 1 })) { bits = bits | 1u64 << (y + 1).to_u32() } }
         solid.push(bits)
     } }
     Slab { size, solid, cells }
+}
+
+/// True when a box of the grid has only full voxels. What sticks out of the grid does not count.
+fn Grid.all_full(me: Grid, kinds: Kinds, at: Spot, size: Spot) -> bool {
+    if !me.holds(at) { return false }
+    let end = at.add(size).low(me.size)
+    for x in at.x..end.x { for z in at.z..end.z { for y in at.y..end.y { if !kinds.full[me.known(spot(x, y, z)).to_u64()] { return false } } } }
+    true
 }
 
 /// True when a box of the grid has no air. What sticks out of the grid does not count.
@@ -241,12 +261,15 @@ fn Grid.all_solid(me: Grid, at: Spot, size: Spot) -> bool {
 /// The mesh of one chunk, in metres from the corner of the grid. `metres` is the side of a voxel. It has two levels with fewer triangles for far away.
 pub fn Grid.mesh(me: Grid, chunk: u64, metres: f32) -> stage.Mesh {
     let mesh = stage.Mesh { form: .Half }
-    if me.hidden(chunk) { return mesh }
+    let kinds = Kinds.of(me.paints)
+    if me.hidden(kinds, chunk) { return mesh }
     let at = me.chunk_spot(chunk)
     let corner = spot(at.x * CHUNK, at.y * CHUNK, at.z * CHUNK)
     let loom = Loom.new(me.paints)
-    let slab = me.slab(chunk)
+    let slab = me.slab(kinds, chunk)
     let indices: Vec<u32> = []
+    if !kinds.all_full { me.formed(kinds, mut loom, chunk, metres, mut mesh, mut indices) }
+    let small = indices.len()
     for side in SIDES { loom.side(slab, side, Place { corner, step: 1, metres }, mut mesh, mut indices) }
     let full = indices.len()
     let last = full
@@ -254,7 +277,8 @@ pub fn Grid.mesh(me: Grid, chunk: u64, metres: f32) -> stage.Mesh {
     for step in [2i32, 4] {
         if before < WORTH { break }
         let corners = mesh.numbers.len()
-        let less = me.coarse(chunk, step)
+        let less = me.coarse(kinds, chunk, step)
+        for i in 0..small { indices.push(indices[i]) }
         for side in SIDES { loom.side(less, side, Place { corner, step, metres }, mut mesh, mut indices) }
         let count = indices.len() - last
         if count * 3 > before * 2 { indices.truncate(last); mesh.numbers.truncate(corners); break }
@@ -264,6 +288,33 @@ pub fn Grid.mesh(me: Grid, chunk: u64, metres: f32) -> stage.Mesh {
     }
     mesh.indices = move indices
     mesh
+}
+
+/// The faces of the voxels with a form: each one is a small slab of its own.
+fn Grid.formed(me: Grid, kinds: Kinds, mut loom: Loom, chunk: u64, metres: f32, mut mesh: stage.Mesh, mut indices: Vec<u32>) {
+    let at = me.chunk_spot(chunk)
+    let corner = spot(at.x * CHUNK, at.y * CHUNK, at.z * CHUNK)
+    let size = me.chunks[chunk].size
+    for x in 0..size.x { for z in 0..size.z { for y in 0..size.y {
+        let here = corner.add(spot(x, y, z))
+        let paint = me.known(here)
+        if paint == 0 || kinds.full[paint.to_u64()] { continue }
+        let slab = me.small_slab(here, paint)
+        for side in SIDES { loom.side(slab, side, Place { corner: here.times(PARTS), step: 1, metres: metres / 8.0 }, mut mesh, mut indices) }
+    } } }
+}
+
+/// A voxel with its parts as cells, and the parts of its neighbours round it.
+fn Grid.small_slab(me: Grid, at: Spot, paint: u8) -> Slab {
+    let forms: Vec<Form> = Vec.with_capacity(27)
+    for x in -1..2i32 { for z in -1..2i32 { for y in -1..2i32 { forms.push(me.form(at.add(spot(x, y, z)))) } } }
+    let solid: Vec<u64> = Vec.with_capacity(100)
+    for x in 0..10i32 { for z in 0..10i32 {
+        let first = (((x + 7) / 8 * 3 + (z + 7) / 8) * 3).to_u64()
+        let (part, shift) = (((x + 7) % 8).to_u64(), ((z + 7) % 8 * 8).to_u32())
+        solid.push(forms[first].parts[part] >> shift >> 7 & 1 | (forms[first + 1].parts[part] >> shift & 255) << 1 | (forms[first + 2].parts[part] >> shift & 1) << 9)
+    } }
+    Slab { size: spot(PARTS, PARTS, PARTS), solid, cells: [], fill: paint }
 }
 
 /// The part of the usual size on the screen at which coarse cells take over.

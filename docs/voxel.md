@@ -39,6 +39,20 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 - `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
   A grid is plain data. The same calls give the same hash on all systems.
 
+## Shapes smaller than a voxel
+
+```blood
+let steps = land.paint(voxel.Paint { colour, form: voxel.Form.steps() })           // they go up to -z; `.turned(1)` a quarter round, `.upside_down()` below a ceiling
+let fence = land.paint(voxel.Paint { colour, form: voxel.Form.fence() })           // a post, and rails to each side where something stands
+let bench = land.paint(voxel.Paint { colour, form: voxel.Form.box(voxel.spot(0, 3, 2), voxel.spot(7, 4, 5)).with(legs) })
+```
+
+- A form has 8 x 8 x 8 parts and belongs to a paint: steps that go up in four directions are four paints. Ready are `slab`, `steps`, `fence`, `pane` (a thin wall that joins its neighbours) and `door`;
+  `box`, `with` and `without` make all others, and `joins = true` takes away the arms to sides where nothing stands.
+- Lines, walkers and falling things meet the form and not the whole voxel. A walker climbs steps that are as high as its `step`: half a voxel with `steps()`, less with `steps(4)`.
+- A door opens when the game writes another paint there: `Form.door()` is shut, `Form.door().turned(1)` open.
+- `tools/bit breach.cases open` shows them ([cases.blood](../examples/breach/cases.blood)).
+
 ## A land that is made while the player walks
 
 `examples/tarn` is a game of blocks, a metre each. Its grid has 4096 x 96 x 4096 voxels and is empty at the start: a chunk of air costs almost nothing. `raise` in
@@ -73,6 +87,7 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 
 ## Limits
 
+- A loose part with more than ten boxes, and all weight, count a form as a full voxel. Far away a chunk keeps the triangles of its forms, so many thousand fences in one view cost more than walls.
 - A part holds as long as one voxel joins it to the floor: there is no strain in the voxels. Rough parts can lie a voxel or two in each other.
 - Clear voxels (glass) are not possible: each voxel hides what is behind it.
 - A side of a grid has at most 4096 voxels, a grid at most 255 paints.
