@@ -93,6 +93,9 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - Weight: four small steps in each step, with soft contacts that keep the pushes of the step before (the "soft step" way that Erin Catto wrote
   about). Bodies that rest for half a second fall asleep together and cost nothing until something touches them. A fast body stops at the first
   body without weight on its way.
+- A body whose middle is above a land goes out of it only upwards, however fast and however thin it is. What is below a land, in a cellar, stays below.
+- Joints between bodies that are tens of metres apart hold too: a light body that a long arm pulls hard is harder to turn in that step, and a joint that was torn apart comes back with at most 8 metres a second.
+  Two welds between the same two bodies, or a ring of them, can tremble a little and then never sleep: take one.
 - On all threads: each body looks for its contacts alone, and they come together in the order of the bodies. Heaps that do not touch each other share nothing, so each thread takes some of them, with their joints.
   One heap that has nearly all contacts is solved by one thread, because each contact needs what the one before it left. The end of a step, with the tree of the boxes, runs on one thread too.
 - Only `+ - * /` and square roots, in a fixed order, so each system must give the same numbers. Two runs and a copy do in the tests; nobody has
@@ -137,6 +140,7 @@ are none, and no loop over a list of three tuples in the innermost function.
 
 ## Limits
 
+- A long thin body that is faster than about 50 m/s can end on the other side of a wall of triangles (`space.solid`). A land has no such fault.
 - Triangles do not meet triangles. For a moving thing take balls, boxes and capsules.
 - A body of triangles has no weight. Use a group of boxes for a rough thing that falls.
 - One large heap gains less from many threads than many small ones, and a browser has one thread. The step in two dimensions (`flat`) runs on one.

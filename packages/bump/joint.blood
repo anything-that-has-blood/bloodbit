@@ -1,6 +1,9 @@
 /// What holds two bodies together.
 namespace bump
 
+/// The fastest way back of a joint that was torn apart, in metres and in radians a second.
+const BACK: f32 = 8.0
+
 /// The name of a joint, from `pin`, `hinge`, `weld` or `rope`. The name of a broken joint does nothing.
 @derive(Copy, Eq, Hash, std.Show) pub struct Link { index: u32 = NOTHING, age: u32 = 0 }
 /// What a joint gives when both bodies cannot move.
@@ -142,10 +145,11 @@ fn Joint.ways(joint: Joint, axis: geo.Vec3) -> (geo.Vec3, geo.Vec3, geo.Vec3) {
     (across, along, axis)
 }
 
-fn Joint.start(joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>) {
+fn Joint.start(mut joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>) {
     if joint.idle(movers) { return }
     let pair = Pair.of(movers, motions, joint.one, joint.other)
     let axis = pair.one.turn.apply(joint.axis_one)
+    if joint.tie == .Hinge { joint.twist = joint.twist.sub(axis.scale(joint.twist.dot(axis))) }
     pair.push(joint.pull, pair.one.turn.apply(joint.inner_one), pair.other.turn.apply(joint.inner_other))
     pair.twist(joint.twist.add(axis.scale(joint.motor + joint.stop)))
     pair.back(mut motions, joint.one, joint.other)
@@ -188,7 +192,7 @@ fn Joint.solve(mut joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>, s
         pull = way.scale(std.f32.min(next, 0.0))
     } else {
         let ease = Basis_plus(Basis_plus(round_basis(pair.light_one + pair.light_other), at_end(pair.ease_one, at_one)), at_end(pair.ease_other, at_other))
-        pull = joint.pull.sub(ease.inverse().apply(speed.add(away.scale(rate))).scale(share)).sub(joint.pull.scale(yields))
+        pull = joint.pull.sub(ease.inverse().apply(speed.add(at_most(away.scale(rate), BACK))).scale(share)).sub(joint.pull.scale(yields))
     }
     pair.push(pull.sub(joint.pull), at_one, at_other)
     joint.pull = pull
@@ -210,7 +214,7 @@ fn Joint.solve_turn(mut joint: Joint, mut pair: Pair, h: f32, rate: f32, share: 
         if joint.tie == .Hinge && way == axis { continue }
         let now = joint.twist.dot(way)
         let speed = pair.one.spin.sub(pair.other.spin).dot(way)
-        let change = -pair.twist_weight(way) * share * (speed + rate * off.dot(way)) - yields * now
+        let change = -pair.twist_weight(way) * share * (speed + at_most(off.scale(rate), BACK).dot(way)) - yields * now
         joint.twist = joint.twist.add(way.scale(change))
         pair.twist(way.scale(change))
     }
@@ -264,4 +268,26 @@ fn turn_angle(sine: f32, cosine: f32) -> f32 {
     let angle = t * (0.99997726 + q * (-0.33262347 + q * (0.19354346 + q * (-0.11643287 + q * (0.05265332 - q * 0.01172120)))))
     let whole = if steep { geo.PI * 0.5 - angle } else { angle }
     if s < 0.0 { -whole } else { whole }
+}
+
+fn at_most(way: geo.Vec3, most: f32) -> geo.Vec3 {
+    let long = way.length_squared()
+    if long > most * most { way.scale(most / std.f32.sqrt(long)) } else { way }
+}
+
+/// A long arm that pulls hard would turn a light body over within one small step, and each step would be worse than the one before. Such a body is harder to turn in this step.
+fn Space.brace(mut space: Space, h: f32) {
+    if space.joints.is_empty() { return }
+    let loads: Vec<f32> = Vec.filled(space.movers.len(), 0.0f32)
+    for joint in space.joints {
+        if joint.idle(space.movers) { continue }
+        let pull = joint.pull.length() * h
+        loads[joint.one.to_u64()] += pull * joint.inner_one.length()
+        loads[joint.other.to_u64()] += pull * joint.inner_other.length()
+    }
+    for i in 1..loads.len() {
+        let ease = space.movers[i].ease
+        let most = ease.x.x + ease.y.y + ease.z.z
+        if loads[i] * most > 1.0 { space.movers[i].now = Basis_plus(space.movers[i].now.inverse(), round_basis(loads[i] - 1.0 / most)).inverse() }
+    }
 }
