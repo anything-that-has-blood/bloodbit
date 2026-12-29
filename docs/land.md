@@ -26,6 +26,34 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 - The map can have up to 8192 heights on a side on most cards. Each height costs 12 bytes on the card and about 20 in memory.
 - For a body without a picture: `space.land(heights, across, cell)` in [`bump`](bump.md) is the shape alone, and `space.form` changes a part of it.
 
+## A look of your own
+
+```blood
+hills.look(mut app.scene, "
+uniform float water;
+void ground(vec3 spot, float far, vec4 much, inout vec3 colour, inout vec3 normal, inout float rough) {
+    float wet = 1.0 - smoothstep(0.1, 0.9, spot.y - water);
+    colour *= mix(1.0, 0.42, wet);
+    rough = mix(rough, 0.25, wet);
+}
+")
+app.scene.give(hills.material, "water", [1.5])          // numbers and pictures of your own; `give_texture` for a picture
+```
+
+`ground` is asked for each pixel after the paints, and changes what they gave. The levels of detail, the heights and the paints stay the work of the engine, so nothing of its shader is copied into the game.
+
+| What it gets | Meaning |
+| --- | --- |
+| `spot` | the place, in metres from the middle of the land |
+| `far` | metres to the eye. Take small things such as ripples away with it before they flicker |
+| `much` | how much of each paint `cover` gave to the place |
+| `colour` | the colour of the paints, as light and not as on the screen: mix it with your own `uniform vec4 ... : source_color` |
+| `normal` | the way up of the ground, in the world. Tilt it and call `normalize` |
+| `rough` | from 0 (wet) to 1 (dry) |
+
+The text can have more functions and uniforms. Call `look` once in `start`, because a web page has only the shaders that are known then, and switch parts with a uniform. The example
+[`dunes`](../examples/dunes/dunes.blood) makes ripples and a wet rim with it.
+
 ## How it works
 
 - One flat square of 32 x 32 is drawn many times (a "CDLOD" of Filip Strugar): small near the eye, and twice as wide with each step away. The card reads the heights from a picture and lifts the corners.
