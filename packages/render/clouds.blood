@@ -10,7 +10,7 @@ namespace render
 /// What the shadows depend on. The numbers of the camera are those of the middle of the picture along its sides.
 @derive(Copy, Eq) struct Shaded { clouds: stage.Clouds, version: u32, sun: geo.Vec3, right: geo.Vec3, ahead: geo.Vec3, middle: (f32, f32) }
 
-@derive(Copy) struct CloudSeat { numbers: gpu.Buffer, moved: geo.Vec3 = geo.Vec3.ZERO, shaded: Option<Shaded> = Option.None, group: Option<gpu.Group> = Option.None, bindings: u32 = 0, view: u32 = 0, camera: Option<geo.Transform> = Option.None, sun: geo.Vec3 = geo.Vec3.UP }
+@derive(Copy) struct CloudSeat { numbers: gpu.Buffer, moved: geo.Vec3 = geo.Vec3.ZERO, shaded: Option<Shaded> = Option.None, group: Option<gpu.Group> = Option.None, bindings: u32 = 0, view: u32 = 0, camera: Option<geo.Transform> = Option.None, sun: geo.Vec3 = geo.Vec3.UP, version: u32 = 0 }
 
 const CLOUD_NUMBERS: u64 = 72
 
@@ -54,13 +54,13 @@ fn Renderer.cloud_tables(mut me: Renderer, map: stage.CloudMap) -> CloudTables n
 }
 
 /// One pass of `cloud_make.glsl`.
-fn Renderer.cloud_painter(mut me: Renderer, define: str, slots: [gpu.Slot], targets: [gpu.Format], blend: gpu.Blend) -> str needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let key = "clouds $define"
+fn Renderer.cloud_painter(mut me: Renderer, define: str, slots: [gpu.Slot], targets: [gpu.Format], blend: gpu.Blend, many: bool = false) -> str needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = if many { "clouds $define many" } else { "clouds $define" }
     if !me.painters.contains(key) {
         let all: Vec<gpu.Slot> = [.Uniform, .Sampler, .Sampler, .Volume, .Plain]
         for slot in slots { all.push(slot) }
         let layout = me.device.group_layout(move all)?
-        let pipeline = whole_pipeline(mut me.device, layout, me.texts, "clouds", me.texts.clouds(define), targets.to_vec(), blend)?
+        let pipeline = whole_pipeline(mut me.device, layout, me.texts, "clouds", me.texts.clouds(define, many), targets.to_vec(), blend)?
         me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
     }
     key
@@ -88,9 +88,9 @@ fn Renderer.shade_clouds(mut me: Renderer, scene: stage.Stage) needs { gpu.Nativ
     let goes_on = scene.filter_light && own.view == me.seat.view_version && own.group is .Some(_) && own.camera is .Some(before) && flies_on(before, scene.camera.place) && own.sun.dot(sun) > 0.9998
     own.sun = sun
     own.camera = .Some(scene.camera.place)
-    if !fits { own.shaded = .Some(now) }
+    if !fits { own.shaded = .Some(now); own.version += 1 }
     me.seat.clouds = .Some(own)
-    me.device.write_floats(own.numbers, 0, me.cloud_numbers(scene, clouds, drift, goes_on))
+    me.device.write_floats(own.numbers, 0, me.cloud_numbers(scene, clouds, eye, drift, goes_on))
     if fits { return }
     me.mark("cloud shadows")
     let key = me.cloud_painter("SHADE", [], [.Rgba16], .None)?
@@ -106,10 +106,9 @@ fn Renderer.shade_clouds(mut me: Renderer, scene: stage.Stage) needs { gpu.Nativ
     }
 }
 
-/// The numbers of `clouds.glsl`.
-fn Renderer.cloud_numbers(me: Renderer, scene: stage.Stage, clouds: stage.Clouds, drift: geo.Vec3, goes_on: bool) -> Vec<f32> {
+/// The numbers of `clouds.glsl` for an eye.
+fn Renderer.cloud_numbers(me: Renderer, scene: stage.Stage, clouds: stage.Clouds, eye: geo.Vec3, drift: geo.Vec3 = geo.Vec3.ZERO, goes_on: bool = false) -> Vec<f32> {
     let air = scene.atmosphere ?? stage.Atmosphere {}
-    let eye = scene.camera.place.origin
     let light = scene.sun.colour.to_linear().scale(scene.sun.energy * std.f32.PI)
     let sides = me.air_sides(scene, .Some((clouds.low + clouds.high) / 2000.0)) ?? [geo.Colour.BLACK, geo.Colour.BLACK, geo.Colour.BLACK]
     let room = stage.CLOUD_ROOM
@@ -146,6 +145,37 @@ fn Renderer.clouds_seen(me: Renderer, scene: stage.Stage) -> bool {
     let seen = tables.seen ?? return false
     if me.pictures_drawn < seen.at + 20 { return true }
     seen.version == scene.cloud_map.version && wind(seen.clouds.moved, clouds.moved).length() < 300.0 && seen.clouds == (stage.Clouds { moved: seen.clouds.moved, ..clouds })
+}
+
+/// Whether the clouds that the probes show are still near those of the stage. A probe draws the scene six times, so it looks again more rarely than the surroundings.
+fn Renderer.probes_know(me: Renderer, scene: stage.Stage) -> bool {
+    let clouds = scene.clouds ?? return me.clouds_kept is .None
+    let seen = me.clouds_kept ?? return false
+    if me.pictures_drawn < seen.at + 120 { return true }
+    seen.version == scene.cloud_map.version && wind(seen.clouds.moved, clouds.moved).length() < 1000.0 && seen.clouds == (stage.Clouds { moved: seen.clouds.moved, ..clouds })
+}
+
+/// Paints the clouds over what a probe saw from a place, before all that stands behind them.
+fn Renderer.clouds_from(mut me: Renderer, scene: stage.Stage, mut around: Around, at: geo.Vec3, row: u64, depths: [gpu.Picture]) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let (tables, clouds, sheet) = (me.clouds ?? return, scene.clouds ?? return, me.seat.air ?? return)
+    while around.skies.len() <= row { around.skies.push(me.device.buffer(gpu.UNIFORM, CLOUD_NUMBERS * 4)?) }
+    me.device.write_floats(around.skies[row], 0, me.cloud_numbers(scene, clouds, at))
+    let many = depths[0].shape.samples > 1
+    let depth: gpu.Slot = if many { .Many } else { .Exact }
+    let key = me.cloud_painter("PROBE", [.Plain, depth, depth, depth, depth, depth, depth, .Uniform], [.Rgba16], .Premultiplied, many)?
+    if me.painters.get_view(key) is .Some(painter) {
+        let bounds = me.cloud_bounds(around.skies[row], tables)
+        bounds.push(.View(sheet.sheet.view))
+        for one in depths { bounds.push(.View(one.view)) }
+        bounds.push(.Uniform(around.numbers[row], 6 * 64))
+        let group = me.device.group(painter.layout, bounds)?
+        let pass = me.device.pass([gpu.Paint { view: around.sharp.view }], .None)
+        pass.pipeline(painter.pipeline)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+        me.device.free_group(group)
+    }
 }
 
 /// Paints the clouds over the sky of the surroundings.

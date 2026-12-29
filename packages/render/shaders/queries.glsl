@@ -16,7 +16,8 @@ layout(location = 0) out vec4 light;
 layout(location = 1) out vec4 guide;
 
 // The change from what the material already sees in the sky. A miss keeps that sky.
-vec3 reflected(vec3 origin, vec3 way, float rough, vec3 weight, vec3 sky_light) {
+vec3 reflected(vec3 start, vec3 way, float rough, vec3 weight, vec3 sky_light) {
+    vec3 origin = start;
     for (int i = 0; i < 8; ++i) {
         Hit hit = cast_ray(origin, way, 1e20, SEEN);
         if (hit.copy < 0) break;
@@ -34,6 +35,11 @@ vec3 reflected(vec3 origin, vec3 way, float rough, vec3 weight, vec3 sky_light) 
             result += direct_light(point + face * bias, here.normal, -way, coat);
             result += ((rows[4].w > 2.5 ? vec3(0.0) : rows[3].rgb) + (rows[4].w > 0.0 ? sky(here.normal, false, false) : vec3(0.0))) * coat.matt * here.open;
         }
+#ifdef AIR
+        vec3 air_light, air_through;
+        engine_air_before(way, length(point - start), air_light, air_through);
+        result = result * air_through + air_light;
+#endif
         return (weight * min(result, vec3(32.0)) - sky_light) * here.alpha;
     }
     return vec3(0.0);

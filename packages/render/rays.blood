@@ -24,7 +24,8 @@ fn put_solids(mut header: Vec<f32>, scene: stage.Stage, placed: [Placed]) {
 
 /// The lights come first, then the sizes of the pictures, the copies, the tree over them, and the meshes.
 const RAY_SIZES: u64 = 1024
-const RAY_START: u64 = 1280
+const RAY_AIR: u64 = 1280
+const RAY_START: u64 = 1292
 const MAX_COPIES: u64 = 65536
 const MAX_MESH_ROWS: u64 = 7000000
 /// The most rows that a triangle takes, with its part of the tree.
@@ -50,12 +51,12 @@ const BOTH: u32 = 16
 const BENT: u32 = 32
 
 /// So many rows there are for the meshes, and so many copies. No copies: no rays.
-@derive(Copy, Eq) pub struct RayRoom { pub meshes: u64 = 0, pub copies: u64 = 0 }
+@derive(Copy, Eq) pub struct RayRoom { pub meshes: u64 = 0, pub copies: u64 = 0, pub stars: u64 = 0 }
 
 fn RayRoom.tree(room: RayRoom) -> u64 { RAY_START + room.copies * COPY }
 fn RayRoom.first(room: RayRoom) -> u64 { room.tree() + room.copies * GROVE }
-fn RayRoom.bytes(room: RayRoom) -> u64 { (room.first() + room.meshes) * 16 }
-fn RayRoom.holds(room: RayRoom, less: RayRoom) -> bool { room.meshes >= less.meshes && room.copies >= less.copies }
+fn RayRoom.bytes(room: RayRoom) -> u64 { (room.first() + room.meshes + room.stars) * 16 }
+fn RayRoom.holds(room: RayRoom, less: RayRoom) -> bool { room.meshes >= less.meshes && room.copies >= less.copies && room.stars >= less.stars }
 
 @derive(Copy) struct RayBox { low: geo.Vec3, high: geo.Vec3, at: u64 }
 
@@ -131,11 +132,16 @@ struct RayScene {
     still: u32 = 0
     quiet: u32 = 0
     cache_reach: f32 = 0.0
+    /// The mesh of the stars on the card, and its version.
+    stars: Option<(u32, u32)> = Option.None
+    /// How often the air of the seat and the shadows of its clouds were painted when the last rays went.
+    air_seen: Option<(u32, u32)> = Option.None
 }
 
 /// Rays go only through things of triangles that are solid or glass.
 fn traceable(scene: stage.Stage, thing: stage.Thing) -> bool {
     if !thing.alive || !thing.traced || scene.meshes[thing.mesh.to_u64()].full() < 3 || scene.meshes[thing.mesh.to_u64()].unloaded() { return false }
+    if shows_heavens(scene, thing) { return false }
     let look = scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]
     for slot in look.textures { if slot.source != .Given { return false } }
     !look.canvas && !look.through && (look.depth_kept || look.blend == .Over) && (look.blend == .Solid || look.blend == .Over)
@@ -165,7 +171,7 @@ fn ray_room(scene: stage.Stage, hybrid: bool = false) -> RayRoom {
         rows += count * (triangles * TRIANGLE + bent_rows(triangles))
         if !bones[mesh] { bones[mesh] = true; rows += triangles * BONE_ROWS }
     }
-    RayRoom { meshes: if rows > MAX_MESH_ROWS { rows } else { std.num.min(up_to(1024, rows), MAX_MESH_ROWS) }, copies: up_to(64, copies) }
+    RayRoom { meshes: if rows > MAX_MESH_ROWS { rows } else { std.num.min(up_to(1024, rows), MAX_MESH_ROWS) }, copies: up_to(64, copies), stars: if scene.ray_tracing && scene.atmosphere is .Some(_) { star_room(scene) } else { 0 } }
 }
 
 fn row(mut data: Vec<f32>, v: geo.Vec3, w: f32) {
@@ -678,7 +684,7 @@ fn RayScene.bring_meshes(mut rays: RayScene, mut device: gpu.Device, scene: stag
     let _ = rays.sync_meshes(mut device, scene)?
 }
 
-fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage, seen: geo.Matrix, bent: bool, air: Option<geo.Colour> = Option.None) needs { gpu.Native, std.Unsafe } {
+fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage, seen: geo.Matrix, bent: bool, air: Option<geo.Colour> = Option.None, airy: Option<(u32, u32)> = Option.None) needs { gpu.Native, std.Unsafe } {
     let changed = rays.sync_copies(mut device, scene, bent)
     if scene.effects.irradiance_cache > 0 && rays.cache_reach != scene.effects.indirect { changed = true; rays.cache_reach = scene.effects.indirect }
     let lighting = ray_lighting(scene, rays.pictures.panorama is .Some(_), air)
@@ -686,9 +692,10 @@ fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage
     rays.pictures.changed = false
     rays.pictures.repainted = false
     rays.quiet = if changed { 0 } else { rays.quiet + 1 }
-    rays.still = if changed || rays.eye != seen { 0 } else { rays.still + 1 }
+    rays.still = if changed || rays.eye != seen || rays.air_seen != airy { 0 } else { rays.still + 1 }
     if !scene.filter_light { rays.frames = 0 }
     rays.eye = seen
+    rays.air_seen = airy
     rays.lighting = move lighting
     let header: Vec<f32> = [rays.room.tree().to_f32(), rays.grove.rows().to_f32(), ((rays.lighting.len() - 52) / 12).to_f32(), rays.frames.to_f32()]
     for value in rays.lighting { header.push(value) }

@@ -1,0 +1,107 @@
+/// What rays see behind all things: the stars and the moon of the looks with `render_mode stars` and `render_mode moon`, which stand before the eye in a picture without rays.
+namespace render
+
+/// The sky of the stars, folded flat, has so many cells on each side.
+const STAR_CELLS: u64 = 32
+/// So near the border of a cell a star is in the next one too, as an angle.
+const STAR_WIDE: f32 = 0.02
+const MOST_IN_CELL: u64 = 15
+
+/// Rows before those of the stars: where the list of each cell begins, and how many it has.
+const STAR_LISTS: u64 = STAR_CELLS * STAR_CELLS / 4
+
+fn shows_heavens(scene: stage.Stage, thing: stage.Thing) -> bool {
+    let look = scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]
+    look.mode("stars") || look.mode("moon")
+}
+
+fn stars_of(scene: stage.Stage, mode: str) -> Option<u64> {
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        if thing.alive && thing.shown && thing.instances.len() >= stage.INSTANCE && scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()].mode(mode) { return .Some(i) }
+    }
+    .None
+}
+
+/// So many rows hold the stars of a stage. Each star is in one to three cells.
+fn star_room(scene: stage.Stage) -> u64 {
+    let at = stars_of(scene, "stars") ?? return 0
+    STAR_LISTS + scene.meshes[scene.things[at].mesh.to_u64()].full().to_u64() / 6 * 6
+}
+
+/// The cell that a way falls in, as `engine_pixel_of` in `ways.glsl` finds it.
+fn star_cell(way: geo.Vec3) -> u64 {
+    let size = std.f32.abs(way.x) + std.f32.abs(way.y) + std.f32.abs(way.z)
+    let (x, y, z) = (way.x / size, way.y / size, way.z / size)
+    let (a, b) = if y >= 0.0 { (x, z) } else { ((1.0 - std.f32.abs(z)) * (if x >= 0.0 { 1.0 } else { -1.0 }), (1.0 - std.f32.abs(x)) * (if z >= 0.0 { 1.0 } else { -1.0 })) }
+    let half = STAR_CELLS.to_f32() / 2.0
+    let last = STAR_CELLS - 1
+    std.num.min(std.f32.max(half + b * half, 0.0).to_u64(), last) * STAR_CELLS + std.num.min(std.f32.max(half + a * half, 0.0).to_u64(), last)
+}
+
+/// The lists of the cells, then for each star in them its way with how many pixels it is wide on one side, and its light.
+fn star_rows(mesh: stage.Mesh) -> Vec<f32> {
+    let cells: Vec<Vec<u32>> = []
+    for _ in 0..STAR_CELLS * STAR_CELLS { cells.push([]) }
+    for star in 0..mesh.full() / 6 {
+        let way = mesh.place(mesh.indices[star.to_u64() * 6]).normalized()
+        let side = way.cross(if std.f32.abs(way.y) < 0.9 { geo.Vec3.UP } else { geo.Vec3.RIGHT }).normalized()
+        let up = side.cross(way)
+        for off in [geo.Vec3.ZERO, side, side.neg(), up, up.neg()] {
+            let cell = star_cell(way.add(off.scale(STAR_WIDE)))
+            if !cells[cell].contains(star) && cells[cell].len() < MOST_IN_CELL { cells[cell].push(star) }
+        }
+    }
+    let rows: Vec<f32> = []
+    let first: u64 = STAR_LISTS
+    for cell in cells { rows.push((first * 16 + cell.len()).to_f32()); first += cell.len() * 2 }
+    for cell in cells { for star in cell {
+        let corner = mesh.indices[star.to_u64() * 6]
+        let (way, kind, light) = (mesh.place(corner).normalized(), mesh.uvs(corner), mesh.light(corner))
+        row(mut rows, way, 1.5 + 1.5 * kind.z)
+        row(mut rows, geo.vec3((light & 255).to_f32(), ((light >> 8) & 255).to_f32(), ((light >> 16) & 255).to_f32()).scale(kind.w / 255.0), 0.0)
+    } }
+    rows
+}
+
+/// What `heavens.glsl` reads: the turn of the stars with where they begin and how bright they are, the moon with half its width, and the sun as it sees it.
+fn Renderer.heaven_rows(mut me: Renderer, mut rays: RayScene, scene: stage.Stage) -> Vec<f32> needs { gpu.Native, std.Unsafe } {
+    let rows: Vec<f32> = Vec.filled(20, 0.0f32)
+    if stars_of(scene, "stars") is .Some(at) && rays.room.stars > 0 {
+        let thing = scene.things[at]
+        let mesh = scene.meshes[thing.mesh.to_u64()]
+        let first = rays.room.first() + rays.room.meshes
+        if rays.stars != .Some((thing.mesh, mesh.version)) && !mesh.unloaded() {
+            let made = star_rows(mesh)
+            if made.len() / 4 <= rays.room.stars { me.device.write_floats(rays.buffer, first * 16, made); rays.stars = .Some((thing.mesh, mesh.version)) }
+        }
+        if rays.stars is .Some(_) {
+            let back = ray_place(thing.instances, 0).basis.transposed()
+            let numbers = scene.materials[thing.material.to_u64()].numbers
+            for (i, side, more) in [(0u64, geo.vec3(back.x.x, back.y.x, back.z.x), first.to_f32()), (1, geo.vec3(back.x.y, back.y.y, back.z.y), material_number(numbers, "bright", 1.0)), (2, geo.vec3(back.x.z, back.y.z, back.z.z), 0.0)] { put(mut rows, i * 4, [side.x, side.y, side.z, more]) }
+        }
+    }
+    if stars_of(scene, "moon") is .Some(at) {
+        let numbers = scene.materials[scene.things[at].material.to_u64()].numbers
+        let (way, sun) = (material_way(numbers, "middle"), material_way(numbers, "sun"))
+        put(mut rows, 12, [way.x, way.y, way.z, ray_place(scene.things[at].instances, 0).basis.x.length() / 2.0, sun.x, sun.y, sun.z, material_number(numbers, "bright", 1.0)])
+    }
+    rows
+}
+
+fn material_way(block: stage.Block, name: str) -> geo.Vec3 {
+    let at = block.fields[block.find(name) ?? return geo.Vec3.ZERO].at
+    geo.vec3(block.numbers[at], block.numbers[at + 1], block.numbers[at + 2])
+}
+
+/// The rows that `air_rays.glsl` names. `apart`: the clouds before the eye have a picture of their own.
+fn Renderer.air_rows(mut me: Renderer, mut rays: RayScene, scene: stage.Stage, apart: bool) -> Vec<f32> needs { gpu.Native, std.Unsafe } {
+    let eye = scene.camera.place.origin
+    let light = scene.sun.colour.to_linear().scale(scene.sun.energy)
+    let rows: Vec<f32> = [eye.x, eye.y, eye.z, if apart { 1.0 } else { 0.0 }]
+    for number in me.air_numbers(scene, eye) { rows.push(number) }
+    for number in me.shade_numbers(scene, eye) { rows.push(number) }
+    for number in [light.r, light.g, light.b, 0.0] { rows.push(number) }
+    for number in me.heaven_rows(mut rays, scene) { rows.push(number) }
+    rows
+}

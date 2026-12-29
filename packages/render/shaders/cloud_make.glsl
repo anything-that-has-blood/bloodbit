@@ -29,11 +29,42 @@ void main() {
 }
 #endif
 
-#ifdef ROUND
+#ifdef PROBE
+#ifdef MANY
+#define picture2D texture2DMS
+#else
+#define picture2D texture2D
+#endif
+// What stands before the clouds in the six pictures that a probe took, in the order of `WAYS`.
+layout(set = 0, binding = 6) uniform picture2D right;
+layout(set = 0, binding = 7) uniform picture2D left;
+layout(set = 0, binding = 8) uniform picture2D above;
+layout(set = 0, binding = 9) uniform picture2D below;
+layout(set = 0, binding = 10) uniform picture2D back;
+layout(set = 0, binding = 11) uniform picture2D ahead;
+layout(std140, set = 0, binding = 12) uniform Faces { mat4 views[6]; };
+
+float probe_far(vec3 way) {
+    vec3 far = abs(way);
+    int face = far.x >= far.y && far.x >= far.z ? (way.x > 0.0 ? 0 : 1) : far.y >= far.z ? (way.y > 0.0 ? 2 : 3) : (way.z > 0.0 ? 4 : 5);
+    vec4 clip = views[face] * vec4(way, 1.0);
+    ivec2 at = clamp(ivec2((vec2(clip.x, -clip.y) / clip.w * 0.5 + 0.5) * 256.0), ivec2(0), ivec2(255));
+    float depth = face == 0 ? texelFetch(right, at, 0).r : face == 1 ? texelFetch(left, at, 0).r : face == 2 ? texelFetch(above, at, 0).r : face == 3 ? texelFetch(below, at, 0).r : face == 4 ? texelFetch(back, at, 0).r : texelFetch(ahead, at, 0).r;
+    return depth <= 0.0 ? 1e9 : views[face][3][2] / max(depth * clip.w + views[face][3][2] - clip.z, 1e-9);
+}
+#endif
+
+#if defined(ROUND) || defined(PROBE)
 // The clouds of the picture of the surroundings, over its sky.
 void main() {
     float middle;
-    vec4 seen = cloud_look(engine_way_at(gl_FragCoord.xy, 512.0), 1e9, 24.0, 0.5, middle);
+    vec3 way = engine_way_at(gl_FragCoord.xy, 512.0);
+#ifdef PROBE
+    float far = probe_far(way);
+#else
+    float far = 1e9;
+#endif
+    vec4 seen = cloud_look(way, far, 24.0, 0.5, middle);
     painted = vec4(min(seen.rgb, vec3(100.0)), 1.0 - seen.a);
 }
 #endif

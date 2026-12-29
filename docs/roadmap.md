@@ -201,7 +201,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 Core, because many games use them:
 
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
-- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air, the clouds and the stars work ([sky.md](sky.md)), and rays see them. Open: far things that fade and shadows of clouds in a picture of only rays, and the times on true cards and phones.
+- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air, the clouds and the stars work ([sky.md](sky.md)), also in a picture of only rays and in probes. Open: the times on true cards and phones.
 - **Wind and gravity that depend on the place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
 
 Optional packages and a tool. They wait until a game needs them:

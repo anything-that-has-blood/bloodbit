@@ -14,7 +14,7 @@ A game that does not set `scene.air` has none of its cost, and `scene.sky` stays
 
 - **The sky** and the disc of the sun. `scene.sky` does not count while there is air.
 - **The light of the sun**: its energy and its colour are those outside of the air. Give it white (`0xffffff`) and an energy near 2. At noon the air takes a tenth of it, in the evening most of it and first the blue, and after sunset all.
-- **The light from all round** and the reflections come from the same sky. So does what `scene.surroundings` and `scene.probes` capture: they look again when the sun has moved by about half a degree. `scene.ambient` does not count.
+- **The light from all round** and the reflections come from the same sky. So does what `scene.surroundings` and `scene.probes` capture: they look again when the sun has moved by about half a degree, or the wind the clouds by a kilometre. `scene.ambient` does not count.
 - **All that is far** fades into the colour of the air before it, also clear and glowing things. `scene.fog` lies over that: use it for a mist in a valley, not for the distance.
 
 A night is dark, as it is without lamps. `scene.exposure`, or `scene.adaptation`, makes a twilight brighter.
@@ -76,8 +76,8 @@ What they do not do:
 
 - Glass, particles and other things that let light through are painted over the clouds, also when they stand behind them.
 - Clouds make no beams in the air below them, and no rain.
-- With `scene.ray_tracing` they are in the sky, but they throw no shadows.
-- `scene.surroundings` sees them, `scene.probes` does not. A camera without perspective has none.
+- `scene.probes` shows clouds that are up to 120 pictures old, because a probe draws the scene six times. Its clouds lie over glass.
+- A camera without perspective has none, only their shadows.
 
 ## Long views
 
@@ -104,4 +104,8 @@ The clouds are painted at half the size of the picture, and each picture adds to
 camera and once for 384 km. What a drop of water scatters again and again is a formula that was fitted to rays that go through a cloud by chance. After Andrew Schneider, *The Real-time Volumetric Cloudscapes of Horizon Zero Dawn* (2015), and
 Sébastien Hillaire, *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite* (2016). A test compares the card with 6,000 small steps on the processor.
 
-With `scene.ray_tracing`, `scene.hybrid` and `scene.diffuse_rays` the rays see the same sky with its clouds, and their sun has gone through the air down to the sea. A picture of only rays (`scene.ray_tracing`) has no air before far things, no shadows of clouds and no stars yet, so take it for places near the eye.
+With `scene.ray_tracing`, `scene.hybrid` and `scene.diffuse_rays` the rays see the same sky with its clouds. Each place that they meet gets the sun through the air and the clouds above it, and what is far fades, also in a mirror.
+A picture of only rays (`scene.ray_tracing`) has the stars and the moon of `heavens` too, and its clouds before the eye are the same picture as in all others. In a mirror the clouds come from the picture of the surroundings.
+A test compares a hill in 20 km and ground under clouds with the picture without rays. No true card compared them yet.
+
+A look of your own with `render_mode stars` or `render_mode moon` stands in the picture of only rays as those of `heavens` do: rays take the ways, the colours and the sizes from its mesh and its numbers, and not its text. `heavens.blood` shows which numbers they are.
