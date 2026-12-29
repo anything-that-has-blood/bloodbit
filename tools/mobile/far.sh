@@ -1,6 +1,6 @@
 # Packs in the app and on a server, and settings from a server: `sh tools/mobile/far.sh android|ios-sim PICTURES` with one open emulator or simulator.
 # It changes the window of `convoy` for its second app and puts it back. The server is this computer.
-set -eu
+set -e
 target=$1
 mkdir -p "$2"
 pictures=$(cd "$2" && pwd)
