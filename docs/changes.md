@@ -87,6 +87,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **Cars see what is on the road**: `traffic.things` of the package `roads` says where people, wrecks and boxes are. Cars wait, go round on the other lane, let each other through, or turn back. `traffic.may_walk` says whether somebody can cross in peace,
   `take` and `join` give a car to the game and back, and `hold` lets one wait ([roads.md](roads.md#what-stands-on-the-road)). Where a small road meets a wide one, cars now stop before the crossing, so the white line there lies a little farther back.
 - **Guards who look for somebody**: with the new package `hunt` a witness knows only what they could see, guards search along ways and roads from the last known place, cut off the way, shut roads and come from their posts, and another coat behind a house helps ([hunt.md](hunt.md)). In **[thorp](../examples/thorp/thorp.blood)** a coat hangs on a line for that, and in **[dragnet](../examples/dragnet/dragnet.blood)** the police look for a red car with roadblocks and a helicopter. You can take a car there yourself: who sees you get in tells its colour, police cars have weight and ram you (they are cars of `bustle`), and a car breaks through a roadblock.
+- A figure close to the camera no longer loses an arm that is far from its rest pose: things on bones are drawn when their box and the reach of the scene are in sight.
+- After "start again" the hints still name the buttons of the gamepad.
 - The first picture after "again" in `tools/bit` or in a game shows the game and not white, because its files are read before that picture.
 - Who falls with `scene.fall` lies flat: the tendons of a knee lay down a lower leg that points up.
 - `tools/bit GAME feel hit PATH` counts a new shake of the camera also while an older one still runs, and always names a hit without a sound or a jolt. `Scene.shake_of(camera)` says how strongly a camera shakes.
@@ -291,14 +293,14 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ### New for games
 
 - **Two sword fights** show the two ways to do that: [steel](../examples/steel/steel.blood) by clips and [sinew](../examples/sinew/sinew.blood) by muscles and weight. [fighting.md](fighting.md) compares them.
-- **Muscles in `bump`**: `space.hold(joint, haste: 18.0, force: 90.0, aim: .Some(turn))` turns a limb to a pose, `pulls` lets a joint give way, and `space.strain` says how hard it works. A row of joints under load stays whole. See [bump.md](bump.md#muscles-blades-and-fighters).
+- **Muscles in `bump`**: `space.hold(joint, haste: 18.0, force: 90.0, aim: .Some(turn))` turns a limb to a pose, a limb of `space.limb` takes the same muscle and stops at its ends, `pulls` lets a joint give way, and `space.strain` says how hard it works. A row of joints under load stays whole. See [bump.md](bump.md#muscles-blades-and-fighters).
 - `quick: true` stops a thin fast body also at bodies with weight, and `space.swing` sweeps a shape that turns, for a blade that a clip moves.
-- **`scene.sever(hero, "lower_arm.r")`** takes a limb off a figure with bones, with what it holds, and closes both wounds. Call `scene.severable(hero)` in `start`.
+- **`scene.sever(hero, "lower_arm.r")`** takes a limb off a figure with bones, with what it holds. The cut goes through the triangles in one plane, and both wounds are closed. Call `scene.severable(hero)` in `start`.
 - **`tools/bit GAME`** hides all fields with a type of the kind `[f32; 2]` in one build, not one field for each build; `tools/bit GAME.cases#CASE again` opens the case after the new start.
 - **`scene.stain(hero, at, 0.1)`** puts blood, mud or paint on a figure or a thing, and it moves with the skin. Call `scene.stainable(hero)` in `start`.
 - **`scene.jolt` and `scene.give_way`**: a limb gives way to a blow over any clip and springs back.
 - **`scene.soften(hero, 0.1)`**: the pose that a figure shows now goes softly into its clips, whoever made it.
-- **`scene.plant` takes steps** for a figure that a game pushes along while it stands in a clip, as a fighter in guard: a foot that stayed behind goes up and stands again ahead. Before, both feet slid.
+- **`scene.plant` takes steps** for a figure that a game pushes along while it stands in a clip, as a fighter in guard: a foot that stayed behind goes up and stands again ahead. One foot goes after the other, and a foot that stands keeps its direction while the body turns. Before, both feet slid.
 - `geo.angle_between(from, to)` gives no whole turn any more when `to` lies a hair before `from`. A figure that looked at a place could shake by some degrees.
 - **Poses in words** know where a held thing points (`hand.r holds 0 0 1`) and where the back of a hand or a shield looks (`hand.l shows 0 0 1`), and a clip can begin `over` one that the same file made before. See [poses.md](poses.md).
 - **Steps of a person** without a file, a key or a licence: `app.sounds.steps(.Grass)`, `.Stone` and `.Wood`, see [sound.md](sound.md).
