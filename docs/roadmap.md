@@ -75,7 +75,6 @@ This page lists only open work below the list "Have". A finished thing leaves th
 What works is in the table above. Open:
 
 - **Everything as text files**: scenes, materials, settings. No binary project files.
-- **Several values of a constant in the code** at once, as `values` does for a field.
 - **More in `report` and `profile`**: what each function allocates, a log with a filter.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.

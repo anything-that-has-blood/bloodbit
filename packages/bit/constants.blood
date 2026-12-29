@@ -1,0 +1,109 @@
+/// `values PUSH 10 22 40`: this moment with several values of a constant. The copy of the sources gets each of them in turn, and the open game takes that code and plays
+/// the same input again. The sources of the game are never touched.
+namespace bit
+
+/// The question of the game, see `Run.values_of_constant` in packages/agent/constants.blood.
+const CONSTANT: str = "constant"
+
+/// A constant with a value that one word can say: its line, its type and its value now.
+struct Constant { line: u64, kind: str, value: str }
+
+fn constant_in(text: str, name: str) -> Option<Constant> {
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let bare = lines[i].trim()
+        if bare.starts_with("pub ") { bare = bare[4..bare.len()].trim() }
+        if !bare.starts_with("const $name:") { continue }
+        let equal = bare.find(" = ") ?? return .None
+        return .Some(Constant { line: i + 1, kind: bare[name.len() + 7..equal].trim().clone(), value: bare[equal + 3..value_end(bare, equal + 3)].clone() })
+    }
+    .None
+}
+
+/// A word of a step as code of this type: `22` is `22.0` for an `f32`, `1,0,2` a place.
+fn constant_as(kind: str, word: str) -> Option<str> {
+    let parts = kind.split(".")
+    let bare = parts[parts.len() - 1].clone()
+    let fields: Vec<str> = match bare { "Vec2" => ["x", "y"], "Vec3" | "Place" => ["x", "y", "z"], _ => [] }
+    if fields.len() > 0 {
+        let numbers = word.split(",")
+        if numbers.len() != fields.len() { return .None }
+        let given: Vec<str> = []
+        for i in 0..numbers.len() { given.push("${fields[i]}: ${constant_as("f64", numbers[i]) ?? return .None}") }
+        return .Some("$kind { ${std.text.join(given, ", ")} }")
+    }
+    match bare {
+        "f32" | "f64" => { let _ = std.num.parse_f64(word) ?? return .None; .Some(if word.contains(".") || word.contains("e") { word.clone() } else { "$word.0" }) }
+        "bool" => if word == "true" || word == "false" { .Some(word.clone()) } else { .None },
+        "str" => .Some("\"${word.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")}\""),
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" => {
+            let digits = if word.starts_with("-") && bare.starts_with("i") { word[1..word.len()].clone() } else { word.clone() }
+            let sixteen = digits.starts_with("0x")
+            let count: u64 = 0
+            for letter in std.bytes.of_str(digits[if sixteen { 2 } else { 0 }..digits.len()]) { if !(letter >= '0' && letter <= '9' || sixteen && in_word(letter)) { return .None }; count += 1 }
+            if count == 0 { .None } else { .Some(word.clone()) }
+        }
+        _ => .None
+    }
+}
+
+fn with_constant(text: str, one: Constant, value: str) -> str {
+    let lines = text.split("\n")
+    let line = lines[one.line - 1]
+    let at = (line.find(" = ") ?? return text.clone()) + 3
+    lines[one.line - 1] = "${line[0..at]}$value${line[at + one.value.len()..line.len()]}"
+    std.text.join(lines, "\n")
+}
+
+/// Builds the game with each value, lets it play again up to the moment of the question, and gives it its own code back. The words are those for the answer.
+fn Live.constant(me: Live) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
+    let asked = me.read(CONSTANT).split("\n")
+    let (name, words) = (asked[0].clone(), asked[1].split(" "))
+    if me.cold { return (false, "error: `values $name` needs an open game that takes new code, and this system builds a whole program for it: change the constant in the code") }
+    let files: Vec<str> = []
+    code_files(me.work.root, me.game.folder, mut files)?
+    let place = ""
+    let text = ""
+    let found: Option<Constant> = .None
+    for file in files {
+        text = std.sys.Fs.read_text("${me.work.root}/$file") ?? continue
+        if constant_in(text, name) is .Some(one) { found = .Some(one); place = file.clone(); break }
+    }
+    let one = found ?? return (false, "error: no value and no constant `$name` in ${me.game.folder}")
+    let codes: Vec<str> = []
+    for word in words { codes.push(constant_as(one.kind, word) ?? return (false, "error: `$name` in $place:${one.line} is a `${one.kind}` and does not take `$word`. `values` gives constants numbers, true, false, words and places as 1,0,2")) }
+    let hidden = hidden_of(me.read("hidden"), me.read("hidden").split("\n")[0])
+    let taking = me.kinds_that_take(files)
+    let free = me.read("bound") != me.mark_of_kinds(files)
+    let own = "${me.folder}/${library()}"
+    let (old, kept) = (std.sys.Fs.read(own)?, std.sys.Fs.read_text("${me.tree}/$place") ?? "")
+    let troubles: Vec<str> = []
+    for i in 0..codes.len() {
+        put("${me.tree}/$place", me.taught(with_constant(text, one, codes[i]), hidden, taking, free))?
+        let build: Vec<str> = ["build", "live.play_on", "--emit", "dylib", "-o", own.clone()]
+        if !me.fast { build.push("--dev") }
+        let (fine, said) = me.blood(build)?
+        if !fine { troubles.push("$name ${words[i]}: ${shortened(said)}"); continue }
+        let (well, told) = me.asked_new("$CONSTANT $i")?
+        if !well { troubles.push("$name ${words[i]}: ${told.replace("error: ", "")}") }
+    }
+    put("${me.tree}/$place", kept)?
+    std.sys.Fs.write_atomic(own, old)?
+    let (fine, said) = me.asked_new("$CONSTANT all")?
+    let lines: Vec<str> = ["$name is ${one.value} in $place:${one.line}"]
+    if said != "" { lines.push(said) }
+    for one in troubles { lines.push(one.clone()) }
+    (fine && troubles.len() == 0, std.text.join(lines, "\n"))
+}
+
+/// The open game takes the code that was built and does one step.
+fn Live.asked_new(me: Live, step: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
+    let from_ = me.read("log").len()
+    let pid = me.process()
+    me.drop("answer")
+    if pid == 0 { me.ask(step)?; me.start()?; return me.answer(0, true)? }
+    me.write("ask", "renew")?
+    me.wait_taken(pid)
+    me.ask(step)?
+    me.answer(from_, true)?
+}
