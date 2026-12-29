@@ -78,7 +78,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
 - **Many people who all look different** (crowd, level of detail for animation, cheap clips far away, passers-by, pedestrians, npc, random clothes, random character, variation, heads, hats, colours by a seed): `scene.vary` with `Looks`, and `tools/bit mingle` for one model with all parts, see [crowds.md](crowds.md), [square](../examples/square/square.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
-- **Guards who look for somebody** (police, wanted level, stars, search, chase, pursuit, witness, description, disguise, change clothes, last known position, stealth, soldiers, roadblock, reinforcements, helicopter, searchlight, hide, escape, crime): the package `hunt`, see [hunt.md](hunt.md), on foot in [thorp](../examples/thorp/thorp.blood), with cars and a helicopter in [dragnet](../examples/dragnet/dragnet.blood)
+- **Guards who look for somebody** (police, wanted level, stars, search, chase, pursuit, witness, description, disguise, change clothes, last known position, stealth, soldiers, roadblock, police car, ram, car chase, getaway car, reinforcements, helicopter, searchlight, hide, escape, crime): the package `hunt`, see [hunt.md](hunt.md), on foot in [thorp](../examples/thorp/thorp.blood), with cars and a helicopter in [dragnet](../examples/dragnet/dragnet.blood)
 
 ## Hits, weight and force
 

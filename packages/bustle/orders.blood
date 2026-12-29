@@ -1,0 +1,82 @@
+/// Cars that the game sends somewhere, such as a police car: they wait there, leave the town, or ram somebody.
+namespace bustle
+
+/// What a car does when it is where it drives to.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum End {
+    /// Gets another goal by chance.
+    GoesOn
+    /// Stands there until `lead` calls it.
+    Waits
+    /// Goes out of the town for ever.
+    Leaves
+}
+
+/// Sends the driver of a car to a place. False when nobody drives it, or no road is near the place.
+pub fn Town.lead(mut me: Town, id: u32, to: geo.Vec3, end: End = End.GoesOn) -> bool {
+    let i = me.car(id) ?? return false
+    let goal = me.net.goal(to) ?? return false
+    if !me.drives(i) || me.cars[i].driver is .Player(_) { return false }
+    me.cars[i].end = end
+    me.cars[i].road.goal = goal
+    me.cars[i].rams = .None
+    if me.cars[i].form == .Lane { me.traffic.lead(me.cars[i].road.number, goal); return true }
+    let begins = me.cars[i].waits || me.cars[i].form == .Stands
+    me.cars[i].waits = false
+    if !begins || me.join(i, me.cars[i].pose, 0.7) { return true }
+    let _ = me.weigh(i)
+    me.cars[i].calm = me.laws.text.car.shock
+    true
+}
+
+/// Gives a car another goal by chance, when it cannot go on.
+pub fn Town.send_on(mut me: Town, id: u32) { let i = me.car(id) ?? return; let goal = me.any_goal(NONE) ?? return; let _ = me.lead(id, goal.at, me.cars[i].end) }
+
+/// The driver leaves the lane and drives with all force at this place, again in each step while it moves. With `.None` they find back to the lane. False when the car does not drive any more.
+pub fn Town.ram(mut me: Town, id: u32, at: Option<geo.Vec3>) -> bool {
+    let i = me.car(id) ?? return false
+    if at is .None {
+        if me.cars[i].rams is .Some(_) { me.cars[i].rams = .None; me.cars[i].backs = 0.0; me.cars[i].tries = 0.0; me.cars[i].calm = me.laws.text.car.shock }
+        return true
+    }
+    if !me.drives(i) || me.cars[i].driver is .Player(_) { return false }
+    let _ = me.weigh(i)
+    if me.cars[i].rams is .None { me.cars[i].backs = 0.0; me.cars[i].tries = 0.0 }
+    me.cars[i].rams = at
+    me.cars[i].waits = false
+    true
+}
+
+/// Puts a car there and lets it stand, with who sits in it, for example across a road. False for one that has weight now.
+pub fn Town.stand(mut me: Town, id: u32, at: geo.Vec3, ahead: geo.Vec3) -> bool {
+    let i = me.car(id) ?? return false
+    if me.cars[i].form is .Weight(_) { return false }
+    if me.cars[i].form == .Lane { let _ = me.traffic.take(me.net, me.cars[i].road.number); me.cars[i].form = .Stands }
+    me.cars[i].waits = true
+    me.cars[i].speed = 0.0
+    let pose = pose_of(at, ahead)
+    me.cars[i].pose = pose
+    if me.cars[i].box is .Some(box) { me.space.carry(box, pose.at.place(), pose.turn, STEP) }
+    true
+}
+
+/// Takes a car out of the town at once, also when somebody sees it.
+pub fn Town.take_away(mut me: Town, id: u32, why: str) { if me.car(id) is .Some(i) { me.drop(i, why) } }
+
+/// How somebody drives who wants to hit a place: fast when it is ahead, slowly round a bend, and back when something is in the way.
+fn Town.wish_to(mut me: Town, i: u64, ride: u64, goal: geo.Vec3) -> rides.Wish {
+    let speed = me.rides.all[ride].speed
+    let local = me.cars[i].pose.turn.inverse().apply(goal.sub(me.cars[i].pose.at))
+    let side = if local.x > 0.0 { 1.0f32 } else { -1.0 }
+    if me.cars[i].backs > 0.0 {
+        me.cars[i].backs -= STEP
+        return rides.Wish { brake: if speed > -5.0 { 0.9 } else { 0.0 }, steer: -side }
+    }
+    me.cars[i].tries = if std.f32.abs(speed) < 0.8 { me.cars[i].tries + STEP } else { 0.0 }
+    if me.cars[i].tries > 1.0 { me.cars[i].tries = 0.0; me.cars[i].backs = 1.3 }
+    let straight = std.f32.max(-local.z / std.f32.max(local.length(), 0.1), 0.0)
+    let most = 6.0 + 24.0 * straight * straight * straight * straight
+    let turn = if local.z > 0.0 { side } else { geo.clamp(local.x / std.f32.max(-local.z, 1.0) * 1.6, -1.0, 1.0) }
+    // Full gas at a stand would only spin the wheels.
+    let gas = geo.clamp(0.5 + speed * 0.06 - std.f32.abs(turn) * 0.3, 0.3, 1.0)
+    if speed > most + 3.0 { rides.Wish { brake: 0.8, steer: turn } } else { rides.Wish { gas: if speed < most { gas } else { 0.0 }, steer: turn } }
+}

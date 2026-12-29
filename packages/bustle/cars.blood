@@ -114,6 +114,8 @@ fn Town.traffic_step(mut me: Town) {
 fn Town.arrive(mut me: Town, road: roads.Car) {
     let i = me.car(road.tag) ?? return
     let (at, ahead) = me.traffic.place(me.net, road)
+    if me.cars[i].end == .Leaves { me.drop(i, "it left the town"); return }
+    if me.cars[i].end == .Waits { me.cars[i].form = .Stands; me.cars[i].waits = true; me.cars[i].speed = 0.0; return }
     let goal = me.any_goal(NONE) ?? road.goal
     if me.finds_spot(i, at, ahead) { return }
     if me.traffic.join(me.net, roads.Car { goal, ..road }, at, ahead) { return }
@@ -179,6 +181,7 @@ fn Town.touch(mut me: Town) {
 pub fn Town.weigh(mut me: Town, i: u64) -> u64 {
     let car = me.cars[i].clone()
     if car.form is .Weight(ride) { return ride }
+    if me.net.on_road(car.pose.at) { me.cars[i].left = car.pose.at }
     if car.form == .Lane { let _ = me.traffic.take(me.net, car.road.number) }
     if car.box is .Some(box) { me.space.remove(box); me.cars[i].box = .None }
     let name = me.kind_name(car.kind)
@@ -237,13 +240,17 @@ fn Town.steer(mut me: Town) {
         }
         let (body, helps) = (me.rides.all[ride].body, me.rides.all[ride].speed)
         let stands = rides.Wish { hand: 1.0 }
+        if me.cars[i].rams is .Some(goal) && me.drives(i) { me.rides.all[ride].wish = me.wish_to(i, ride, goal); continue }
+        if me.cars[i].waits { me.rides.all[ride].wish = stands; continue }
         if !me.drives(i) || me.cars[i].calm < me.laws.text.car.shock {
             me.rides.all[ride].wish = if helps > 1.0 && me.cars[i].driver != .Nobody { rides.Wish { brake: 1.0 } } else { stands }
             continue
         }
         if me.cars[i].spot != NONE { if me.parks(i, ride) { continue }; continue }
         let pose = me.cars[i].pose
-        let (goal, _) = me.net.lane_by(pose.at, pose.ahead(), 7.0) ?? { me.rides.all[ride].wish = stands; continue }
+        // After a chase the road can be some way off.
+        let goal = me.cars[i].left
+        if me.lane_on(pose) is .Some(there) { goal = there } else if goal == geo.Vec3.ZERO { me.rides.all[ride].wish = stands; continue }
         let local = pose.turn.inverse().apply(goal.sub(pose.at))
         let before = -local.z
         let size = me.size(me.cars[i].kind)
@@ -259,6 +266,13 @@ fn Town.steer(mut me: Town) {
         let turn = geo.clamp(local.x / std.f32.max(before, 1.0) * 1.8, -1.0, 1.0)
         me.rides.all[ride].wish = if me.blocked(body, pose, size, 1.0) { stands } else if helps < 4.0 { rides.Wish { gas: 0.45, steer: turn } } else { rides.Wish { steer: turn } }
     }
+}
+
+/// Where a driver steers who wants to be on a lane again. On a junction it is the lane behind it that goes on most straight.
+fn Town.lane_on(me: Town, pose: Pose) -> Option<geo.Vec3> {
+    let (here, looks) = me.net.lane_by(pose.at, pose.ahead(), 7.0) ?? return .None
+    if looks.dot(pose.ahead()) < 0.7 { if me.net.lane_by(pose.at.add(pose.ahead().scale(9.0)), pose.ahead(), 2.0) is .Some(on) { if on.1.dot(pose.ahead()) > 0.7 { return .Some(on.0) } } }
+    .Some(here)
 }
 
 /// Whether something is right before the front, or behind the rear with `way` -1.
@@ -286,7 +300,9 @@ fn Town.settle(mut me: Town) {
         me.cars[i].pose = Pose { at: me.space.at(body).vec3(), turn: me.space.turn(body) }
         let speed = me.space.speed(body).length()
         me.cars[i].speed = speed
+        if me.steps % 30 == 0 && me.net.on_road(me.cars[i].pose.at) { me.cars[i].left = me.cars[i].pose.at }
         if me.cars[i].driver is .Player(who) { me.cars[i].calm = 0.0; if who.to_u64() < me.players.len() { me.players[who.to_u64()].at = me.cars[i].pose.at }; continue }
+        if me.cars[i].rams is .Some(_) { me.cars[i].calm = 0.0; continue }
         if speed < STILL || me.cars[i].calm >= me.laws.text.car.shock { me.cars[i].calm += STEP } else { me.cars[i].calm = 0.0 }
         if (me.steps + i) % 6 == 0 && me.cars[i].calm > 1.0 { now.push(me.cars[i].id) }
     }
@@ -298,6 +314,7 @@ fn Town.go_back(mut me: Town, i: u64) {
     if car.spot != NONE { return }
     let unseen = me.unseen(car.pose.at)
     let drives = me.drives(i)
+    if car.waits && drives { me.lighten(i, .Stands); return }
     if drives && (car.calm > me.laws.text.car.shock || unseen) {
         if car.pose.turn.apply(geo.Vec3.UP).y > 0.9 || unseen {
             if me.join(i, car.pose, if unseen { 9.0 } else { 0.7 }) { return }

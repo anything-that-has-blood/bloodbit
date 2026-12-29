@@ -7,29 +7,38 @@ fn Night.until(mut me: Night, seconds: f32, done: |Night| -> bool) -> f32 {
     gone
 }
 
-test "the police know a red car, shut the road before it, and hold the robber" {
+test "the police know a red car, shut a road before it, and hold the robber in some nights" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let trial = bloodbit.trial<Dragnet>()
-        assert std.text.join(trial.game.night.hunt.faults(), ";") == ""
-        assert trial.game.night.flee() && trial.game.night.hunt.level(ROBBER) == 0
         let (shut, held) = (false, false)
-        for _ in 0..1600u32 {
-            for event in trial.game.night.step(0.05) { if event is .Caught(_, ROBBER) { held = true } }
-            if trial.game.night.patrols.any({ (one: Patrol) -> bool => one.shuts.is_some() && !one.opens }) { shut = true }
-            if held { break }
-            if trial.game.night.hunt.level(ROBBER) > 0 { assert trial.game.night.hunt.looks(ROBBER) == "a red car" }
+        // Whether the robber gets away is chance. A later beginning is another night.
+        for later in 0..8u32 {
+            let trial = bloodbit.trial<Dragnet>()
+            assert std.text.join(trial.game.night.hunt.faults(), ";") == ""
+            let _ = trial.game.night.until(later.to_f32() * 4.5, { _ => false })
+            if !trial.game.night.flee() { continue }
+            assert trial.game.night.hunt.level(ROBBER) == 0
+            for _ in 0..2000u32 {
+                for event in trial.game.night.step(0.05) { if event is .Caught(_, ROBBER) { held = true } }
+                if trial.game.night.patrols.any({ (one: Patrol) -> bool => one.shuts.is_some() && !one.opens }) { shut = true }
+                if trial.game.night.robber.is_none() { break }
+                // For a moment after they stopped somebody else they have nothing to go by.
+                let looks = trial.game.night.hunt.looks(ROBBER)
+                assert looks == "a red car" || looks == ""
+            }
+            if !held { continue }
+            assert trial.game.night.robber.is_none() && trial.game.night.hunt.level(ROBBER) == 0
+            for _ in 0..2400u32 { let _ = trial.game.night.step(0.05) }
+            assert trial.game.night.patrols.len() == 0
+            if shut { break }
         }
-        assert shut
-        assert held && trial.game.night.robber.is_none() && trial.game.night.hunt.level(ROBBER) == 0
-        for _ in 0..2400u32 { let _ = trial.game.night.step(0.05) }
-        assert trial.game.night.patrols.len() == 0
+        assert shut; assert held
     }
 }
 
 /// Robs the jeweller in a red coat, stands beside the square then, and says after how many seconds the police see it.
 fn seen_in(mut night: Night, coat: str) -> f32 {
-    night.rob(PLAYER, SHOP)
-    night.hero = on(-7.0, 20.0)
+    night.does("robbery", PLAYER, SHOP)
+    night.city.players[0].at = on(-7.0, 20.0)
     let _ = night.until(1.0, { _ => false })
     night.hunt.wear(PLAYER, "coat", coat)
     night.until(90.0, { now => now.hunt.is_seen(PLAYER) })
@@ -50,8 +59,105 @@ test "the same night twice is the same" {
             let trial = bloodbit.trial<Dragnet>()
             let _ = trial.game.night.flee()
             for _ in 0..500u32 { let _ = trial.game.night.step(0.05) }
-            ends.push(std.text.join([std.text.join(["${trial.game.night.hunt.at(who)}" for who in trial.game.night.hunt.guards()], " "), "${trial.game.night.people[7].at}", "${trial.game.night.traffic.cars.len()}"], " "))
+            ends.push(std.text.join([std.text.join(["${trial.game.night.hunt.at(who)}" for who in trial.game.night.hunt.guards()], " "), "${trial.game.night.people[7].at}", "${trial.game.night.city.cars.len()}"], " "))
         }
         assert ends[0] == ends[1]
+    }
+}
+
+/// The player sits in the green car beside the jeweller, and somebody saw them get in.
+fn drives_green(mut night: Night) {
+    night.does("robbery", PLAYER, SHOP)
+    night.city.players[0].at = on(9.0, -22.8)
+    assert night.change_seat() && night.drives() && night.hunt.wears(PLAYER, "car") == "green"
+}
+
+test "who sees the player get into a car tells its colour, and in another car nobody knows them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Dragnet>()
+        drives_green(mut trial.game.night)
+        let _ = trial.game.night.until(8.0, { now => now.hunt.level(PLAYER) > 0 })
+        let words = trial.game.night.hunt.looks(PLAYER)
+        assert words.contains("green car")
+        assert trial.game.night.change_seat() && !trial.game.night.drives() && trial.game.night.hunt.wears(PLAYER, "car") == ""
+    }
+}
+
+/// How fast the car of the player is, and whether a car of the police wants to hit it.
+fn Cases.chase(me: Cases) -> (f32, bool) {
+    let .Some(play) = me.play else { return (0.0, false) }
+    let i = play.night.city.car(play.night.city.players[0].drives) ?? return (0.0, false)
+    (play.night.city.cars[i].speed, play.night.city.cars.any({ (car: bustle.Auto) -> bool => car.kind == POLICE && car.rams.is_some() }))
+}
+
+test "a car of the police rams the car of a player who flees, with weight, and holds them when they stand" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cases>()
+        trial.app.go_to("ram")
+        let (rammed, hit, before) = (false, false, 100.0f32)
+        trial.down(.W)
+        for _ in 0..600u32 {
+            trial.wait(0.02)
+            let (speed, chased) = trial.game.chase()
+            rammed = rammed || chased
+            // More than its motor can do.
+            if speed > before + 1.0 { hit = true; break }
+            before = speed
+        }
+        assert rammed; assert hit
+        trial.up(.W)
+        trial.down(.Space)
+        trial.wait(12.0)
+        assert trial.game.play is .Some(play) && !play.night.drives() && play.night.hunt.level(PLAYER) == 0
+    }
+}
+
+test "each case opens" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cases>()
+        for (name, _) in CASES { trial.app.go_to(name); trial.wait(0.1); assert trial.app.level() == name && trial.game.play.is_some() }
+        assert trial.app.faults == []
+    }
+}
+
+/// A road that one car of the police shuts, with a second one of them on the lane before it.
+fn shut_road(mut night: Night) -> geo.Vec3 {
+    let road = on(-60.0, -30.0)
+    let one = night.city.park(POLICE, 0xe8ecf4, road, geo.Vec3.BACK)
+    if night.city.car(one) is .Some(i) { night.city.cars[i].driver = .Stranger; night.city.cars[i].matters = true }
+    night.patrols.push(Patrol { who: 5000, id: .Some(one), at: road, ahead: geo.Vec3.BACK, shuts: .Some(road) })
+    road
+}
+
+test "a shut road opens for a car of the police that drives through, and not for one that stands beside it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Dragnet>()
+        let road = shut_road(mut trial.game.night)
+        let lane = trial.game.night.city.net.lane_by(road.add(.{ x: -10.0 }), geo.Vec3.RIGHT, 0.0) ?? (road, geo.Vec3.RIGHT)
+        let other = trial.game.night.city.park(POLICE, 0xe8ecf4, lane.0, lane.1)
+        let i = trial.game.night.city.car(other) ?? 0
+        trial.game.night.city.cars[i].driver = .Stranger
+        let _ = trial.game.night.city.stand(other, lane.0, lane.1)
+        for _ in 0..40u32 { trial.game.night.lie_on_roads(0.05) }
+        assert !trial.game.night.patrols[0].opens && trial.game.night.patrols[0].bars.len() == 2
+        assert trial.game.night.city.lead(other, road.add(.{ x: 30.0 }), .Waits)
+        trial.game.night.lie_on_roads(0.05)
+        assert trial.game.night.patrols[0].opens && trial.game.night.patrols[0].bars.is_empty()
+    }
+}
+
+test "a car that a player drives breaks through a shut road" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Dragnet>()
+        let road = shut_road(mut trial.game.night)
+        for _ in 0..40u32 { trial.game.night.lie_on_roads(0.05) }
+        let bar = trial.game.night.patrols[0].bars[0]
+        let mine = trial.game.night.city.park(USUAL, 0x3fae5a, road.add(.{ x: 24.0, z: 2.5 }), geo.Vec3.LEFT)
+        let _ = trial.game.night.city.take_car(0, mine)
+        let i = trial.game.night.city.car(mine) ?? 0
+        trial.game.night.city.push(i, geo.vec3(-18.0, 0.0, 0.0))
+        for _ in 0..60u32 { trial.game.night.lie_on_roads(0.05); for _ in 0..3u32 { trial.game.night.city.step() } }
+        assert trial.game.night.city.cars[i].pose.at.x < road.x - 5.0
+        assert trial.game.night.patrols[0].shuts.is_none() && trial.game.night.city.space.at(bar).vec3().y < 5.0
     }
 }
