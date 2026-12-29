@@ -55,7 +55,7 @@ let knee = space.limb(shin, thigh, at, bump.Bends.KNEE)                         
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
 let old = space.reshape(crate, bump.Shape.Box { size: smaller })                             // a thing that a hit bent, or that grows; its weight stays
-space.hold(elbow, haste: 18.0, force: 90.0, aim: .Some(turn))                               // the muscle of a pin: turns to `aim`, seen from the other body, with at most so many newton metres
+space.hold(elbow, haste: 18.0, force: 90.0, aim: .Some(turn))                               // the muscle of a pin or a limb: turns to `aim`, seen from the other body, with at most so many newton metres
 space.hold(hand, pulls: 450.0)                                                              // a pin that gives way: it pulls with at most so many newtons
 space.strain(elbow)                                                                         // how hard a joint worked in the last step: newtons and newton metres
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
