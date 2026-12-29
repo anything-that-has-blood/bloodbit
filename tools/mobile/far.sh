@@ -16,6 +16,9 @@ if [ "$target" = android ]; then
     adb reverse tcp:8123 tcp:8123
     adb reverse tcp:8124 tcp:8124
     adb shell settings put secure immersive_mode_confirmations confirmed
+    # Without this Android asks a server of Google whether a network is good, and leaves the wireless one when no answer comes.
+    adb shell settings put global captive_portal_mode 0
+    adb shell svc wifi disable
 fi
 
 # Makes the app and puts it on the phone, as if it was never there.
@@ -64,6 +67,24 @@ once() {
     grep -aE "$2" "$pictures/$1.txt" | head -1 | grep . || { echo "$1 never said: $2"; status=1; }
 }
 
+never() {
+    ! grep -aE "$2" "$pictures/$1.txt" | head -1 | grep . || { echo "$1 must not say: $2"; status=1; }
+}
+
+# network enable WIFI, or disable CELLULAR: waits until Android goes over that network. Only the wireless one is free.
+network() {
+    adb shell svc wifi "$1"
+    for _ in $(seq 30); do
+        sleep 2
+        adb shell dumpsys connectivity | tr -d '\r' >"$pictures/network.txt"
+        number=$(sed -n 's/^Active default network: //p' "$pictures/network.txt" | head -1)
+        over=$(grep "NetworkAgentInfo{network{$number}" "$pictures/network.txt" | head -1 | grep -oE 'Transports: [A-Z]+|Capabilities: [A-Z_&]+' | head -2 | tr '\n' ' ')
+        case "$over" in "Transports: $2 "*) echo "the network: $over"; return ;; esac
+    done
+    echo "Android does not go over $2: $over"
+    status=1
+}
+
 serve() {
     tools/bit serve "$1" port "$2" >/dev/null &
     server=$!
@@ -87,28 +108,29 @@ fi
 sed -e 's|title: "Convoy" }|title: "Convoy", packs: "http://localhost:8123" }|' -e 's|^        app.limit(MEMORY, CARD)|&\
         app.download("way", ["examples/convoy/"])|' "$kept" >"$code"
 bring convoy
+[ "$target" != android ] || network enable WIFI
 play convoy "$wait_long" far-2-no-network
+never far-2-no-network 'waits for a network'
 expect far-2-no-network ' 0 KB from the server, 0 KB from the store, 0 KB from the app'
 if [ "$target" = android ]; then
     # Without its wireless network the emulator has only a mobile one, which costs.
-    adb shell svc wifi disable
-    sleep 8
+    network disable CELLULAR
     serve dist/convoy-packs 8123 table
     play convoy "$wait_long" far-3-costs
     expect far-3-costs ' [1-9][0-9]* KB from the server'
     once far-3-costs 'way waits for a network that costs nothing'
-    adb shell svc wifi enable
+    network enable WIFI
     adb shell pm clear org.bloodbit.convoy >/dev/null
-    sleep 15
 else serve dist/convoy-packs 8123 table; fi
 play convoy "$wait_long" far-4-server
+never far-4-server 'waits for a network'
 expect far-4-server ' [1-9][0-9]* KB from the server.*way has 100 %'
 quiet
 play convoy "$wait_long" far-5-from-the-store
 expect far-5-from-the-store ' 0 KB from the server, [1-9][0-9]* KB from the store.*way has 100 %'
 cp "$kept" "$code"
 
-# A day of one apple in the orchard, and three must land in the basket: nobody but the server says so.
+# A day of one apple in the orchard, and three must land in the basket: nobody but the server says so. The apple can land in the basket by itself.
 mkdir -p dist/far/settings
 sed -e 's/^apples = [0-9]*/apples = 1/' -e 's/^enough = [0-9]*/enough = 3/' examples/orchard/orchard.toml >dist/far/settings/orchard.toml
 serve dist/far 8124 settings/orchard.toml
@@ -117,5 +139,5 @@ play orchard "$wait_long" far-6-settings BLOODBIT_SERVER http://localhost:8124
 quiet
 if [ "$target" = android ]; then found=$(tesseract "$pictures/far-6-settings.png" - --psm 11 2>/dev/null | tr '\n' ' '); else found=$(swift tools/mobile/touch/words.swift "$pictures/far-6-settings.png"); fi
 echo "far-6-settings: $found"
-echo "$found" | grep -qE 'takes 3|of 3' || { echo "far-6-settings has not the values of the server"; status=1; }
+echo "$found" | grep -qE 'takes 3|of 3|done with 1 apples' || { echo "far-6-settings has not the values of the server"; status=1; }
 exit "$status"
