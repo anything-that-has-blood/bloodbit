@@ -98,6 +98,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[kart](https://anything-that-has-blood.github.io/bloodbit/kart/)**: a steering wheel with pedals drives a kart, and the wheel pushes back ([code](../examples/kart/kart.blood))
 - **[knoll](https://anything-that-has-blood.github.io/bloodbit/knoll/)**: houses along a road by a drag, a wood in a free outline, and the noise of a sawmill as colours on the hills ([code](../examples/knoll/knoll.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))
+- **[rampart](https://anything-that-has-blood.github.io/bloodbit/rampart/)**: 200 against 200 and a wall with one gate; choose units, send them in a line, a column or a wedge, and see only what they see ([code](../examples/rampart/rampart.blood))
 - **[lights](https://anything-that-has-blood.github.io/bloodbit/lights/)**: sun, point and spot lights with shadows ([code](../examples/lights/lights.blood))
 - **[limber](https://anything-that-has-blood.github.io/bloodbit/limber/)**: one mole with its bones made in five ways, who walks, raises its hands and bends each finger while you see the skeleton ([code](../examples/limber/limber.blood))
 - **[loaf](https://anything-that-has-blood.github.io/bloodbit/loaf/)**: five porters carry grain, flour and bread; take the mill away, and each place says what it lacks ([code](../examples/loaf/loaf.blood))

@@ -100,6 +100,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 ## Build and manage
 
+- **Command an army** (rts, real time strategy, select units, selection box, control groups, formation, right click to move, attack move, patrol, guard, follow, waypoints, squad, battle, medieval, tactics): the package `army`, see [army.md](army.md), [rampart](../examples/rampart/rampart.blood)
+- **Fog of war** (explore, unseen land, line of sight, vision, what a side sees, high ground, hidden enemies): `army.Ground`, `army.Fog`, see [army.md](army.md#sight-and-fog), [rampart](../examples/rampart/rampart.blood)
 - **The player builds** (city builder, disaster, placement, blueprint, snap, undo, heat map): the packages `plans` and `spread`, see [plans.md](plans.md), [knoll](../examples/knoll/knoll.blood), a whole city with zones, money, growth and disasters in [mayor](../examples/mayor/mayor.blood)
 - **Houses fall down and burn** (destroy a building, collapse, demolish, destruction, rubble, ruin, fire that spreads, burn, flames, soot, firefighter, dust): the package `wreck`, see [wreck.md](wreck.md), [ember](../examples/ember/ember.blood)
 - **Roads and rails** (traffic, cars, trains, junction, bridge, pipe): the package `roads`, see [roads.md](roads.md), [flyover](../examples/flyover/flyover.blood)

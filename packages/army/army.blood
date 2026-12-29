@@ -1,0 +1,273 @@
+/// The units of all sides, and one even step of what they do. Nothing here knows of a picture.
+namespace army
+
+/// What the units of one kind can do. `Army.kinds` has them by their numbers.
+@derive(papers.Kept, std.Show) pub struct Kind {
+    pub name: str
+    /// Metres in a second.
+    pub pace: f32 = 3.0
+    /// How far it sees over open land, at most 31 squares of the ground.
+    pub sight: f32 = 40.0
+    /// It goes for enemies that are as near as this, when its order lets it.
+    pub notices: f32 = 14.0
+    /// How far its blow or its shot goes. A wall stops both.
+    pub reach: f32 = 1.6
+    pub harm: f32 = 12.0
+    /// The seconds between two blows.
+    pub rest: f32 = 1.0
+    pub health: f32 = 60.0
+}
+
+fn Kind.far(kind: Kind) -> f32 { std.f32.max(kind.notices, kind.reach) }
+
+/// What a unit does now. `Army.why` says it in words.
+@derive(Copy, Eq, std.Show, bind.Pack, papers.Kept) pub enum Doing { Stands, Marches, Waits, Returns, Chases, Fights, Lost }
+
+/// One soldier: a row of `Army.units`.
+@derive(ecs.Row, std.Show) pub struct Unit {
+    at: geo.Place
+    /// Where it goes, in metres a second, and where it looks. Both along x and z.
+    way: geo.Vec2 = geo.Vec2.ZERO
+    looks: geo.Vec2 = geo.Vec2.UP
+    side: u32
+    kind: u32
+    /// Its place in `Army.bands`.
+    band: u32
+    health: f32
+    doing: Doing = Doing.Stands
+    foe: ecs.Entity = ecs.Entity.NONE
+    /// The seconds until the next blow.
+    rest: f32 = 0.0
+    /// Where it is on the way of its band: metres along it, and to the right of it.
+    along: f32 = 0.0
+    aside: f32 = 0.0
+    /// The square that it looks from, as the sight of its side counts it.
+    square: u32 = NOWHERE
+    /// For how long it came no further, in seconds.
+    stuck: f32 = 0.0
+    /// The next corner of a way of its own, and how long that one counts.
+    corner: geo.Place = geo.Place.ZERO
+    corner_for: f32 = 0.0
+}
+
+/// A unit in this step, and where it wants to be.
+@derive(Copy) struct Man { id: ecs.Entity, at: geo.Place, side: u32, kind: u32, band: u32, foe: ecs.Entity, along: f32, aside: f32, square: u32, corner: geo.Place, corner_for: f32, stuck: f32, aim: geo.Place = geo.Place.ZERO, late: f32 = 0.0, doing: Doing = Doing.Stands }
+
+/// A blow or a shot of this step, for the picture and the sound.
+@derive(Copy, std.Show) pub struct Blow { pub from_: geo.Place, pub to: geo.Place, pub kind: u32 }
+/// Somebody who fell in this step.
+@derive(Copy, std.Show) pub struct Fallen { pub id: ecs.Entity, pub at: geo.Place, pub side: u32, pub kind: u32 }
+
+fn no_map() -> ways.Map { ways.Map.flat([1], 1) }
+
+/// All that the units share.
+@derive(papers.Kept) pub struct Field {
+    /// The floors, from `ways`. After a change of the map call `Army.look_again`.
+    @papers.Kept(how: "stays") pub map: ways.Map = no_map()
+    @papers.Kept(how: "stays") pub ground: Ground = Ground.flat(1, 1, 1.0)
+    pub kinds: Vec<Kind>
+    pub sights: Vec<Sight>
+    pub bands: Vec<Band> = []
+    /// From one place of a formation to the next, in metres.
+    pub gap: f32 = 1.5
+    @papers.Kept(how: "not") men: Vec<Man> = []
+    /// Where each unit is in `men`, by the number of its entity.
+    @papers.Kept(how: "not") spots: Vec<u32> = []
+    @papers.Kept(how: "not") crowd: ways.Crowd = ways.Crowd.of([], 1.0)
+    @papers.Kept(how: "not") hosts: Vec<Host> = []
+    @papers.Kept(how: "not") blows: Vec<Blow> = []
+    @papers.Kept(how: "not") fallen: Vec<Fallen> = []
+}
+
+/// The units of one side in squares, so that nobody searches all of them. Each kind has its own, because its squares are as wide as it notices. `men` are their places in `Field.men`.
+struct Host { crowd: ways.Crowd, men: Vec<u32> }
+
+@derive(papers.Kept) pub struct Army {
+    pub units: ecs.World<Unit.Part> = ecs.World<Unit.Part> {}
+    pub field: Field
+    /// The seconds of a step, and the side that the picture shows, for `orders.Simulation`.
+    pub each: f32 = 0.05
+    pub watched: u32 = 0
+}
+
+/// An army on a map and a ground, for so many sides.
+pub fn Army.new(move map: ways.Map, move ground: Ground, move kinds: Vec<Kind>, sides: u32 = 2) -> Army {
+    let sights = [Sight.new(ground) for _ in 0..sides]
+    Army { field: Field { map: move map, ground: move ground, kinds: move kinds, sights } }
+}
+
+/// Puts a band of units round a place, in a formation that looks along `looks`. It gives the number of the band.
+pub fn Army.muster(mut me: Army, side: u32, kind: u32, count: u64, at: geo.Place, looks: geo.Vec2, shape: Shape = Shape.Line) -> u64 {
+    let band = me.field.new_band(side, shape)
+    let ahead = looks.normalized()
+    let trail = me.field.stand(at, ahead, shape, count)
+    let front = trail.long()
+    for row in rows(trail, shape, front, count, me.field.gap) {
+        for i in 0..row.count {
+            let place = trail.at(row.along, row.first + i.to_f32() * me.field.gap)
+            let on = me.field.map.near(place) ?? at
+            let id = Unit.add(mut me.units, Unit { at: on.with_y(on.y), looks: ahead, side, kind, band: band.to_u32(), health: me.field.kinds[kind.to_u64()].health })
+            me.field.bands[band].members.push(id)
+        }
+    }
+    me.field.bands[band].stay(trail, front)
+    me.see()
+    band
+}
+
+/// One even step.
+pub fn Army.step(mut me: Army, seconds: f32) { me.units.step_alone(mut me.field, seconds) }
+
+/// Everybody looks round, so that `sees` is true before the first step too.
+pub fn Army.see(mut me: Army) { me.field.gather(me.units); me.field.look_round(); me.field.hand_out(mut me.units) }
+
+/// After the map or the ground changed: the views and the ways are made anew.
+pub fn Army.look_again(mut me: Army) {
+    for sight in mut me.field.sights { for i in 0..sight.counts.len() { sight.counts[i] = 0 } }
+    for part in mut me.units.parts { for i in 0..part.square.len() { part.square[i] = NOWHERE; part.corner_for[i] = 0.0 } }
+    for band in mut me.field.bands { band.age = std.f32.INFINITY }
+    me.see()
+}
+
+/// Whether somebody of this side sees the place now.
+pub fn Army.sees(me: Army, side: u32, at: geo.Place) -> bool { me.field.sights[side.to_u64()].sees(me.field.ground.square(at)) }
+/// Whether somebody of this side ever saw the place.
+pub fn Army.knows(me: Army, side: u32, at: geo.Place) -> bool { let square = me.field.ground.square(at); square != NOWHERE && me.field.sights[side.to_u64()].known[square.to_u64()] == 1 }
+
+fn Field.man(me: Field, id: ecs.Entity) -> Option<u64> {
+    let index = id.index.to_u64()
+    if index >= me.spots.len() || me.spots[index] == NOWHERE { return .None }
+    let spot = me.spots[index].to_u64()
+    if me.men[spot].id == id { .Some(spot) } else { .None }
+}
+
+/// Reads all units into `men`, in the order of the parts.
+fn Field.gather(mut me: Field, units: ecs.World<Unit.Part>) {
+    me.men.clear()
+    for i in 0..me.spots.len() { me.spots[i] = NOWHERE }
+    let places: Vec<geo.Place> = Vec.with_capacity(units.count())
+    let flat: Vec<Vec<geo.Place>> = [[] for _ in me.sights]
+    let hosts: Vec<Vec<u32>> = [[] for _ in me.sights]
+    for part in units.parts {
+        for i in 0..part.ids.len() {
+            let id = part.ids[i]
+            while me.spots.len() <= id.index.to_u64() { me.spots.push(NOWHERE) }
+            let number = me.men.len().to_u32()
+            me.spots[id.index.to_u64()] = number
+            let side = part.side[i].to_u64()
+            me.men.push(Man { id, at: part.at[i], side: part.side[i], kind: part.kind[i], band: part.band[i], foe: part.foe[i], along: part.along[i], aside: part.aside[i], square: part.square[i], corner: part.corner[i], corner_for: part.corner_for[i], stuck: part.stuck[i], aim: part.at[i] })
+            places.push(part.at[i])
+            flat[side].push(part.at[i].with_y(0.0))
+            hosts[side].push(number)
+        }
+    }
+    me.crowd = ways.Crowd.of(places, me.gap * 0.7)
+    me.hosts = []
+    for kind in me.kinds { for side in 0..hosts.len() { me.hosts.push(Host { crowd: ways.Crowd.of(flat[side], kind.far()), men: hosts[side].clone() }) } }
+}
+
+/// The sight of each side follows those who came to another square.
+fn Field.look_round(mut me: Field) {
+    for i in 0..me.men.len() {
+        let man = me.men[i]
+        let square = me.ground.square(man.at)
+        if square == man.square { continue }
+        let range = me.ground.range(me.kinds[man.kind.to_u64()].sight)
+        me.sights[man.side.to_u64()].go(mut me.ground, man.square, square, range)
+        me.men[i].square = square
+    }
+}
+
+/// Gives the units back what `men` found out.
+fn Field.hand_out(me: Field, mut units: ecs.World<Unit.Part>) {
+    let next: u64 = 0
+    for part in mut units.parts {
+        for i in 0..part.ids.len() {
+            let man = me.men[next]
+            part.foe[i] = man.foe
+            part.along[i] = man.along
+            part.aside[i] = man.aside
+            part.square[i] = man.square
+            part.corner[i] = man.corner
+            part.corner_for[i] = man.corner_for
+            part.doing[i] = man.doing
+            next += 1
+        }
+    }
+}
+
+/// First all think, and nobody moves. Then all move, and nobody thinks.
+impl ecs.Rules<Unit.Part> for Field {
+    fn stages(me: Field) -> u64 { 2 }
+    fn each(mut part: Unit.Part, me: Field, step: ecs.Step) { if step.stage == 1 { move_all(mut part, me, step.seconds) } }
+    fn whole(mut me: Field, mut world: ecs.World<Unit.Part>, step: ecs.Step) {
+        if step.stage == 1 { me.settle_blows(mut world); return }
+        me.gather(world)
+        me.look_round()
+        me.find_foes(step.number)
+        for band in 0..me.bands.len() { if me.bands[band].members.len() > 0 { me.lead(band, step) } }
+        me.hand_out(mut world)
+    }
+}
+
+/// How fast somebody who is late can run, how strongly two keep apart, and how fast a unit changes its way.
+const HURRY: f32 = 1.35
+const APART: f32 = 0.9
+const QUICK: f32 = 8.0
+
+fn move_all(mut part: Unit.Part, me: Field, seconds: f32) {
+    for i in 0..part.ids.len() {
+        let man = me.men[(me.man(part.ids[i]) ?? continue)]
+        let kind = me.kinds[man.kind.to_u64()]
+        let at = part.at[i]
+        let ahead = man.aim.sub(at).flat()
+        let far = ahead.length()
+        let pace = if man.late > 1.0 || man.doing == .Chases { kind.pace * HURRY } else { kind.pace }
+        let wish = if far < 0.05 || man.doing == .Fights { geo.Vec2.ZERO } else { ahead.scale(std.f32.min(pace, far * 4.0) / far) }
+        let push = me.crowd.apart(at).flat().limit_length(1.0)
+        if wish.length() > 0.5 && push.dot(wish) < -0.4 * wish.length() * push.length() { wish = wish.add(geo.vec2(-wish.y, wish.x).scale(0.6)) }
+        let calm = part.stuck[i] > 2.0
+        let go = wish.add(push.scale(kind.pace * APART * if calm { 0.35 } else { 1.0 }))
+        if wish.length() < 0.5 && push.length() < 0.25 { go = wish }
+        part.way[i] = part.way[i].lerp(go.limit_length(kind.pace * HURRY), std.f32.min(seconds * QUICK, 1.0))
+        if part.way[i].length() < 0.02 { part.way[i] = geo.Vec2.ZERO }
+        let way = part.way[i]
+        if way.length() > 0.02 { part.at[i] = me.map.walk(at, geo.vec3(way.x, 0.0, way.y).scale(seconds)) }
+        let came = part.at[i].sub(at).flat().dot(wish)
+        let hoped = wish.length_squared() * seconds
+        part.stuck[i] = if wish.length() > 1.0 && came < hoped * 0.3 { part.stuck[i] + seconds } else { std.f32.max(part.stuck[i] - seconds * 2.0, 0.0) }
+        part.rest[i] = std.f32.max(part.rest[i] - seconds, 0.0)
+        let view = if me.man(man.foe) is .Some(foe) { me.men[foe].at.sub(at).flat() } else if way.length() > 0.6 { way } else { me.bands[man.band.to_u64()].looks }
+        if view.length() > 0.01 { part.looks[i] = part.looks[i].lerp(view.normalized(), std.f32.min(seconds * 6.0, 1.0)).normalized() }
+    }
+}
+
+/// The blows of all who fight count at once, and then those without health fall.
+fn Field.settle_blows(mut me: Field, mut units: ecs.World<Unit.Part>) {
+    me.blows = []
+    me.fallen = []
+    let harms: Vec<f32> = Vec.filled(me.men.len(), 0.0)
+    for part in mut units.parts {
+        for i in 0..part.ids.len() {
+            if part.doing[i] != .Fights || part.rest[i] > 0.0 { continue }
+            let foe = me.man(part.foe[i]) ?? continue
+            let kind = me.kinds[part.kind[i].to_u64()]
+            part.rest[i] = kind.rest
+            harms[foe] += kind.harm
+            me.blows.push(Blow { from_: part.at[i], to: me.men[foe].at, kind: part.kind[i] })
+        }
+    }
+    if me.blows.len() == 0 { return }
+    for part in mut units.parts { for i in 0..part.ids.len() { if me.man(part.ids[i]) is .Some(man) { part.health[i] -= harms[man] } } }
+    let dead: Vec<ecs.Entity> = []
+    for part in units.parts {
+        for i in 0..part.ids.len() {
+            if part.health[i] > 0.0 { continue }
+            dead.push(part.ids[i])
+            me.fallen.push(Fallen { id: part.ids[i], at: part.at[i], side: part.side[i], kind: part.kind[i] })
+            let range = me.ground.range(me.kinds[part.kind[i].to_u64()].sight)
+            me.sights[part.side[i].to_u64()].look(mut me.ground, part.square[i], range, false)
+        }
+    }
+    for id in dead { units.remove(id) }
+}

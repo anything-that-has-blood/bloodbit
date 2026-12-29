@@ -1,0 +1,164 @@
+/// What hides and what is seen: heights in squares, and the view from each of them. All in whole squares, so that it is the same on each computer.
+namespace army
+
+/// The farthest view, in squares.
+pub const MOST_VIEW: i32 = 31
+/// How high above the floor the eyes are, and how high somebody is who can be seen.
+const EYES: f32 = 1.7
+const TALL: f32 = 1.5
+const NOWHERE: u32 = 4294967295
+
+/// The squares that one square sees: a bit for each, row by row.
+struct View { range: i32, rows: Vec<u64> }
+
+/// Squares of `cell` metres round `middle`. `floor` is where one stands, and `top` is what hides the land behind it: a hill, a wall, a wood.
+pub struct Ground {
+    pub across: i32
+    pub along: i32
+    pub cell: f32
+    pub middle: geo.Place = geo.Place.ZERO
+    floor: Vec<f32>
+    top: Vec<f32>
+    views: Vec<View> = []
+    /// The number of a view for each square and range that somebody asked for.
+    known: std.Map<u32, u32> = std.Map.new<u32, u32>()
+}
+
+/// `floor` and `top` give heights at a place, counted from `middle`: `army.Ground.new(128, 128, 2.0, { x, z => hills.height(x, z) }, { x, z => hills.height(x, z) + walls(x, z) })`.
+pub fn Ground.new(across: i32, along: i32, cell: f32, floor: |f32, f32| -> f32, top: |f32, f32| -> f32, middle: geo.Place = geo.Place.ZERO) -> Ground requires across > 0 && along > 0 && across * along < 134217728 && cell > 0.0 {
+    let ground = Ground { across, along, cell, middle, floor: [], top: [] }
+    for i in 0..across * along {
+        let at = ground.centre(i.to_u32())
+        ground.floor.push(floor(at.x, at.y))
+        ground.top.push(top(at.x, at.y))
+    }
+    ground
+}
+
+/// A land without anything that hides.
+pub fn Ground.flat(across: i32, along: i32, cell: f32) -> Ground { Ground.new(across, along, cell, { _, _ => 0.0 }, { _, _ => 0.0 }) }
+
+/// The middle of a square, along x and z from the middle of the ground.
+fn Ground.centre(me: Ground, square: u32) -> geo.Vec2 {
+    let at = square.to_i32()
+    geo.vec2(((at % me.across).to_f32() + 0.5 - me.across.to_f32() * 0.5) * me.cell, ((at / me.across).to_f32() + 0.5 - me.along.to_f32() * 0.5) * me.cell)
+}
+
+/// The number of the square at a place, or `NOWHERE` beside the ground.
+fn Ground.square(me: Ground, at: geo.Place) -> u32 {
+    let from_ = at.sub(me.middle)
+    let (x, z) = (geo.floor_whole(from_.x / me.cell + me.across.to_f32() * 0.5), geo.floor_whole(from_.z / me.cell + me.along.to_f32() * 0.5))
+    if x < 0 || z < 0 || x >= me.across || z >= me.along { return NOWHERE }
+    (z * me.across + x).to_u32()
+}
+
+fn Ground.range(me: Ground, metres: f32) -> i32 { geo.clamp_whole(geo.round_whole(metres / me.cell), 1, MOST_VIEW) }
+
+/// Takes the heights again after a wall fell or a hill grew. An `Army` needs its `look_again` too.
+pub fn Ground.change(mut me: Ground, floor: |f32, f32| -> f32, top: |f32, f32| -> f32) {
+    for i in 0..me.floor.len() {
+        let at = me.centre(i.to_u32())
+        me.floor[i] = floor(at.x, at.y)
+        me.top[i] = top(at.x, at.y)
+    }
+    me.views = []
+    me.known = std.Map.new<u32, u32>()
+}
+
+/// The view from a square. It stays true until `change`, so each one is calculated once.
+fn Ground.view(mut me: Ground, square: u32, range: i32) -> u64 {
+    let key = square * 32 + range.to_u32()
+    if me.known.get_view(key) is .Some(old) { return old.to_u64() }
+    me.views.push(me.look(square.to_i32(), range))
+    me.known.insert(key, me.views.len().to_u32() - 1)
+    me.views.len() - 1
+}
+
+fn View.sees(view: View, dx: i32, dz: i32) -> bool {
+    if dx.abs() > view.range || dz.abs() > view.range { return false }
+    (view.rows[(dz + view.range).to_u64()] >> (dx + view.range).to_u64() & 1) == 1
+}
+
+/// The square at step `k` of `range` steps to a rim, rounded.
+fn on_line(rim: i32, k: i32, range: i32) -> i32 { let twice = rim * k * 2 + range; if twice >= 0 { twice / (range * 2) } else { -((range * 2 - 1 - twice) / (range * 2)) } }
+
+/// Goes along a line to each square of the rim, and keeps the steepest thing so far: what is lower than that line is hidden.
+fn Ground.look(me: Ground, square: i32, range: i32) -> View {
+    let view = View { range, rows: Vec.filled((range * 2 + 1).to_u64(), 0u64) }
+    let (x, z) = (square % me.across, square / me.across)
+    let eyes = me.floor[square.to_u64()] + EYES
+    view.rows[range.to_u64()] = 1u64 << range.to_u64()
+    for i in -range..range {
+        for (rim_x, rim_z) in [(i, -range), (range, i), (-i, range), (-range, -i)] {
+            let steepest = std.f32.NEG_INFINITY
+            for k in 1..=range {
+                let (dx, dz) = (on_line(rim_x, k, range), on_line(rim_z, k, range))
+                let (at_x, at_z) = (x + dx, z + dz)
+                if dx * dx + dz * dz > range * range || at_x < 0 || at_z < 0 || at_x >= me.across || at_z >= me.along { break }
+                let at = (at_z * me.across + at_x).to_u64()
+                let far = std.f32.sqrt((dx * dx + dz * dz).to_f32()) * me.cell
+                let top = std.f32.max(me.top[at], me.floor[at] + TALL)
+                if (top - eyes) / far >= steepest { let row = (dz + range).to_u64(); view.rows[row] = view.rows[row] | 1u64 << (dx + range).to_u64() }
+                steepest = std.f32.max(steepest, (me.top[at] - eyes) / far)
+            }
+        }
+    }
+    view
+}
+
+/// What one side sees now, and what it saw before.
+@derive(papers.Kept, Eq) pub struct Sight {
+    /// How many units see each square.
+    counts: Vec<u32>
+    known: Vec<u8>
+}
+
+fn Sight.new(ground: Ground) -> Sight { Sight { counts: Vec.filled(ground.floor.len(), 0u32), known: Vec.filled(ground.floor.len(), 0u8) } }
+
+/// One more or one less who looks from a square.
+fn Sight.look(mut me: Sight, mut ground: Ground, square: u32, range: i32, comes: bool) {
+    if square == NOWHERE { return }
+    let number = ground.view(square, range)
+    let (x, z) = (square.to_i32() % ground.across, square.to_i32() / ground.across)
+    for i in 0..ground.views[number].rows.len() { me.count(ground.views[number].rows[i], (z + i.to_i32() - range) * ground.across + x - range, comes) }
+}
+
+/// Counts the squares of one row, whose first bit lies on the square `first`.
+fn Sight.count(mut me: Sight, row: u64, first: i32, comes: bool) {
+    let bits = row
+    while bits != 0 {
+        let at = (first + std.u64.trailing_zeros(bits).to_i32()).to_u64()
+        bits = bits & (bits - 1)
+        if comes { me.counts[at] += 1; me.known[at] = 1 } else { me.counts[at] -= 1 }
+    }
+}
+
+fn shifted(row: u64, by: i32) -> u64 { if by >= 0 { row << by.to_u64() } else { row >> (-by).to_u64() } }
+
+/// Somebody goes from one square to another. Only what is in one of the two views and not in the other one counts.
+fn Sight.go(mut me: Sight, mut ground: Ground, from_: u32, to: u32, range: i32) {
+    if from_ == NOWHERE || to == NOWHERE { me.look(mut ground, to, range, true); me.look(mut ground, from_, range, false); return }
+    let across = ground.across
+    let (old_x, old_z, x, z) = (from_.to_i32() % across, from_.to_i32() / across, to.to_i32() % across, to.to_i32() / across)
+    let (right, down) = (x - old_x, z - old_z)
+    if right.abs() > range || down.abs() > range { me.look(mut ground, to, range, true); me.look(mut ground, from_, range, false); return }
+    let (old, new) = (ground.view(from_, range), ground.view(to, range))
+    let long = range * 2 + 1
+    for i in 0..long {
+        let row = ground.views[new].rows[i.to_u64()]
+        let before = if i + down >= 0 && i + down < long { ground.views[old].rows[(i + down).to_u64()] } else { 0 }
+        me.count(row & ~shifted(before, -right), (z + i - range) * across + x - range, true)
+        let last = ground.views[old].rows[i.to_u64()]
+        let after = if i - down >= 0 && i - down < long { ground.views[new].rows[(i - down).to_u64()] } else { 0 }
+        me.count(last & ~shifted(after, right), (old_z + i - range) * across + old_x - range, false)
+    }
+}
+
+fn Sight.sees(me: Sight, square: u32) -> bool { square != NOWHERE && me.counts[square.to_u64()] > 0 }
+
+/// For each square: 0 when nobody saw it, 1 when somebody saw it before, 2 when somebody sees it now.
+fn Sight.states(me: Sight) -> Vec<u8> {
+    let states: Vec<u8> = Vec.with_capacity(me.counts.len())
+    for i in 0..me.counts.len() { states.push(if me.counts[i] > 0 { 2 } else { me.known[i] }) }
+    states
+}

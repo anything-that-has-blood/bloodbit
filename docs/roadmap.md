@@ -61,6 +61,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Menus and people**: panels, lists, bags, charts, tables, signs over things, a pause menu; keys, gamepad and fingers with one line; languages, large words, subtitles, colours for all eyes, screen readers in the browser and in a window ([people.md](people.md)).
 - **Rules and data**: content files, levels, timers, signals, slow motion, tweens, chance and noise that repeat, saves as text; abilities and loot ([rules.md](rules.md)), stories ([story.md](story.md)), a world that remembers ([records.md](records.md)), orders with undo ([orders.md](orders.md)), mods with content and code in a closed box ([mods.md](mods.md)).
 - **Worlds**: levels from curves, kits, Tiled and LDtk ([building.md](building.md)); large lands ([land.md](land.md)), voxels that break ([voxel.md](voxel.md)), houses that fall and burn ([wreck.md](wreck.md)); build tools ([plans.md](plans.md)), roads and rails without roundabouts, slip roads and level crossings ([roads.md](roads.md)), goods with one load for each carrier ([goods.md](goods.md)), people with a day ([folk.md](folk.md)); streets, houses, rooms and furniture from rules and a seed, with changes by hand that stay and a walk that finds shut doors ([layout.md](layout.md)); assets made in parts, with a store that computers share ([kiln.md](kiln.md)).
+- **Armies**: units that a player chooses and sends with a mouse, a gamepad or fingers, formations that go through a gate, fights, and fog over land that nobody sees ([army.md](army.md)).
 - **Together**: two to eight computers with rollback ([peers.md](peers.md)); a server that holds the state, tells each player only what they may see and keeps the world in a file ([realm.md](realm.md)); a program or a page round the game ([messages.md](messages.md)).
 - **To the players**: finished games for four systems, achievements, cloud saves, things for money, reports after a crash, upload to itch.io and Steam ([shipping.md](shipping.md)); on phones a limit for frames and heat, which only the emulator tried ([platforms.md](platforms.md#phones)); a list of each call to the system for a port to a console, compared with the code ([porting.md](porting.md)).
 - **For agents**: one command that builds, plays, looks and measures; new code in an open game; record, play again, `when`, `who`, `fork`; feel, sound and places in numbers ([judge.md](judge.md)); bots, promises, tests without a window; F12 for a problem ([problems.md](problems.md)); [the sandbox](sandbox.md); an API page that is checked against the code; [six recipes](games.md#recipes), small whole games to begin with; optional packages with one contract ([packages.md](packages.md)); versions with one command to update; the Windows program with Wine on Linux ([platforms.md](platforms.md#windows-programs-with-wine)).
@@ -164,14 +165,13 @@ For large role-playing games, colonies, cities and factories. **Optional package
 - **Terraforming** ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)): brushes that raise, lower, level and smooth the land, and level ground under a building. Cuts and embankments beside roads are there already ([roads](roads.md)).
 - Example: **a whole city builder** ([#77](https://github.com/anything-that-has-blood/bloodbit/issues/77)): `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
 
-## Action, films, vehicles, armies
+## Action, films, vehicles
 
 **Optional packages** too, with the [contract for packages](packages.md).
 
 - **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows, weapons that shoot, ledges, climbing, swimming, sliding and cover work ([feats.md](feats.md)). Open: a person must judge how it feels, and fair hits over a network ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43)).
 - **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): the package is there. Left: lips that follow the sound of a voice and not its letters, and people who find their own way round walls.
 - **Vehicles** ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)): cars and drivers of the computer work ([rides.md](rides.md)). Open: an example with all kinds.
-- **Armies** ([#73](https://github.com/anything-that-has-blood/bloodbit/issues/73)): selection, orders, formations, and fog over land that nobody sees.
 
 ## An open world the size of a large city
 

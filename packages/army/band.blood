@@ -1,0 +1,299 @@
+/// Bands: those who got the same order go in one formation, and stay together until some of them get another one.
+namespace army
+
+/// `Move` goes there and fights nobody on the way. `Attack` goes there and fights all whom it sees on the way, or goes for one enemy, `whom`.
+/// `Guard` stays at the place and drives away who comes near. `Patrol` goes there and back, and attacks. `Follow` stays behind the unit `whom` and helps it. `Stop` forgets all orders, and `Form` only takes another formation.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Deed { Move, Attack, Guard, Patrol, Follow, Stop, Form }
+
+@derive(Copy, papers.Kept, std.Show) pub struct Order {
+    pub deed: Deed = Deed.Move
+    pub to: geo.Place = geo.Place.ZERO
+    pub whom: ecs.Entity = ecs.Entity.NONE
+    /// Where the formation looks at the end, along x and z. Zero is the way that it came.
+    pub looks: geo.Vec2 = geo.Vec2.ZERO
+}
+
+/// An order for some units, or for all of a `band`. `later` puts it behind the orders that they have. Without `shape` they keep the formation of the first of them.
+@derive(papers.Kept, std.Show) pub struct Command { pub who: Vec<ecs.Entity> = [], pub band: Option<u32> = Option.None, pub order: Order, pub later: bool = false, pub shape: Option<Shape> = Option.None }
+
+@derive(papers.Kept) pub struct Band {
+    pub side: u32
+    pub shape: Shape
+    /// From the left of the first row to the right of the last one.
+    pub members: Vec<ecs.Entity> = []
+    /// The first order is the one that they follow now. A band without one stands and guards.
+    pub row: Vec<Order> = []
+    trail: Trail = Trail {}
+    /// Where the first row is on the way, in metres.
+    front: f32 = 0.0
+    /// The formation turns at its goal, or stands there.
+    ends: bool = true
+    looks: geo.Vec2 = geo.Vec2.UP
+    /// Where the patrol turns round next.
+    back: geo.Place = geo.Place.ZERO
+    goal: geo.Place = geo.Place.ZERO
+    /// How old the way is, in seconds.
+    age: f32 = 0.0
+    /// How many metres the units are behind their places, as a mean, and how many of them fight.
+    late: f32 = 0.0
+    fights: u64 = 0
+}
+impl std.Show for Band { fn show(me: Band, mut s: str) { s.push("${me.members.len()} units of side ${me.side}, ${me.shape}, ${me.row.len()} orders") } }
+
+fn Field.new_band(mut me: Field, side: u32, shape: Shape) -> u64 {
+    let band = Band { side, shape }
+    for i in 0..me.bands.len() { if me.bands[i].members.is_empty() { me.bands[i] = move band; return i } }
+    me.bands.push(move band)
+    me.bands.len() - 1
+}
+
+fn Band.stay(mut me: Band, move trail: Trail, front: f32) {
+    let end = trail.spot(trail.long())
+    me.looks = end.way
+    me.trail = move trail
+    me.front = front
+    me.ends = true
+    me.age = 0.0
+}
+
+/// The way of a formation that stands at a place: as long as it is deep, and moved ahead when a wall is behind it.
+fn Field.stand(me: Field, at: geo.Place, looks: geo.Vec2, shape: Shape, count: u64) -> Trail {
+    let depth = shape.depth(count, me.gap)
+    let behind = me.map.free(at, deep(looks).neg(), depth * 0.5)
+    let ahead = me.map.free(at, deep(looks), depth - behind)
+    let back = me.map.free(at, deep(looks).neg(), depth - ahead)
+    let from_ = me.map.walk(at, deep(looks).scale(-back))
+    trail_of(me.map, [from_, me.map.walk(at, deep(looks).scale(ahead + 0.001))], me.half(shape, count))
+}
+
+/// How many metres of room to one side a formation can use.
+fn Field.half(me: Field, shape: Shape, count: u64) -> f32 { (if shape == .Wedge { std.f32.sqrt(count.to_f32()) * 2.0 } else { shape.wide(count, 0).to_f32() }) * me.gap }
+
+/// The middle of a band, on the floor.
+fn Field.middle(me: Field, members: [ecs.Entity]) -> Option<geo.Place> {
+    let sum = geo.Vec3.ZERO
+    let count = 0.0f32
+    let leader = me.man(members[0]) ?? return .None
+    let first = me.men[leader].at
+    for id in members { if me.man(id) is .Some(man) { sum = sum.add(me.men[man].at.sub(first)); count += 1.0 } }
+    let middle = first.add(sum.scale(1.0 / count))
+    let near = first
+    let least = std.f32.INFINITY
+    for id in members { if me.man(id) is .Some(man) { let far = me.men[man].at.distance_squared_to(middle); if far < least { least = far; near = me.men[man].at } } }
+    .Some(near)
+}
+
+/// The way of a band from where it is to `goal`. None when no way leads there.
+fn Field.march(me: Field, members: [ecs.Entity], shape: Shape, goal: geo.Place) -> Option<(Trail, f32)> {
+    let from_ = me.middle(members) ?? return .None
+    let path = me.map.path(from_, goal)
+    if path.is_empty() { return .None }
+    let depth = shape.depth(members.len(), me.gap)
+    let first = path[0].sub(from_).flat()
+    let corners: Vec<geo.Place> = [from_]
+    let back = 0.0f32
+    if first.length() > 0.1 && depth > 0.0 {
+        back = me.map.free(from_, deep(first.normalized()).neg(), depth * 0.5)
+        if back > 1.0 { corners = [me.map.walk(from_, deep(first.normalized()).scale(-back)), from_] } else { back = 0.0 }
+    }
+    corners.append_copy(path)
+    let trail = trail_of(me.map, corners, me.half(shape, members.len()))
+    let front = std.f32.min(back + depth * 0.5, trail.long())
+    .Some((move trail, front))
+}
+
+/// Begins the first order of a band.
+fn Field.begin(mut me: Field, band: u64) {
+    let members = me.bands[band].members.clone()
+    let shape = me.bands[band].shape
+    if me.bands[band].row.is_empty() {
+        let at = me.middle(members) ?? return
+        let looks = me.bands[band].looks
+        me.bands[band].stay(me.stand(at, looks, shape, members.len()), 0.0)
+        me.bands[band].front = me.bands[band].trail.long()
+        me.find_all(band)
+        return
+    }
+    let order = me.bands[band].row[0]
+    let goal = order.to
+    if me.man(order.whom) is .Some(whom) {
+        let man = me.men[whom]
+        goal = man.at
+        if order.deed == .Follow { let way = me.bands[man.band.to_u64()].looks; let back = shape.depth(members.len(), me.gap) * 0.5 + 3.0 + me.gap; goal = me.map.walk(man.at, deep(way).scale(-back)) }
+    }
+    me.bands[band].goal = goal
+    me.bands[band].age = 0.0
+    if me.march(members, shape, goal) is .Some((trail, front)) {
+        me.bands[band].trail = trail
+        me.bands[band].front = front
+        me.bands[band].ends = false
+        me.find_all(band)
+    }
+}
+
+/// The band is at its goal: it turns there and stands.
+fn Field.arrive(mut me: Field, band: u64) {
+    let trail = me.bands[band].trail
+    let end = trail.spot(trail.long())
+    let order = me.bands[band].row.get_cloned(0) ?? Order {}
+    let looks = if order.looks.length() > 0.1 { order.looks.normalized() } else { end.way }
+    let place = me.stand(end.at, looks, me.bands[band].shape, me.bands[band].members.len())
+    let (along, _) = place.find(end.at)
+    me.bands[band].stay(place, along)
+    me.find_all(band)
+}
+
+/// Where all of a band are on a way that is new.
+fn Field.find_all(mut me: Field, band: u64) {
+    for id in me.bands[band].members {
+        if me.man(id) is .Some(i) {
+            let (along, aside) = me.bands[band].trail.find(me.men[i].at)
+            me.men[i].along = along
+            me.men[i].aside = aside
+        }
+    }
+}
+
+/// A number to sort by: whole centimetres first, and then the entity, so that the order is always the same.
+fn rank(metres: f32, id: ecs.Entity) -> u64 { (geo.clamp(metres + 20000.0, 0.0, 40000.0) * 100.0).to_u64() * 4294967296 + id.index.to_u64() }
+
+/// Who is ahead goes to the front, and who is on the left goes to the left, so that few paths cross.
+fn Field.sort(mut me: Field, band: u64, all: [Row]) {
+    let men = me.men
+    let field = me
+    let sorted: Vec<(u64, ecs.Entity)> = Vec.with_capacity(me.bands[band].members.len())
+    for id in me.bands[band].members { if field.man(id) is .Some(i) { sorted.push((rank(-men[i].along, id), id)) } }
+    sorted.sort_by_key { one => one.0 }
+    let members: Vec<ecs.Entity> = Vec.with_capacity(sorted.len())
+    for row in all {
+        let here: Vec<(u64, ecs.Entity)> = []
+        for i in members.len()..members.len() + row.count { let id = sorted[i].1; if field.man(id) is .Some(man) { here.push((rank(men[man].aside, id), id)) } }
+        here.sort_by_key { one => one.0 }
+        for one in here { members.push(one.1) }
+    }
+    me.bands[band].members = members
+}
+
+/// The steps from one sorting to the next, and the seconds until a band looks again where its goal is.
+const SORTS: u64 = 10
+const LOOKS: f32 = 1.0
+/// A unit that is so far beside the way looks for one of its own.
+const BESIDE: f32 = 2.0
+/// How far ahead on the way a unit aims.
+const AHEAD: f32 = 4.0
+
+/// One step of a band: who is where, how far the front goes, and where each one should be.
+fn Field.lead(mut me: Field, band: u64, step: ecs.Step) {
+    me.bands[band].members = [id for id in me.bands[band].members if me.man(id).is_some()]
+    if me.bands[band].members.is_empty() { me.bands[band] = Band { side: me.bands[band].side, shape: .Line }; return }
+    if me.bands[band].trail.spots.is_empty() { me.begin(band) }
+    me.renew(band, step.seconds)
+    let count = me.bands[band].members.len()
+    let all = rows(me.bands[band].trail, me.bands[band].shape, me.bands[band].front, count, me.gap)
+    for id in me.bands[band].members {
+        let i = me.man(id) ?? continue
+        let (along, aside) = me.bands[band].trail.find(me.men[i].at, .Some(me.men[i].along))
+        me.men[i].along = along
+        me.men[i].aside = aside
+    }
+    if (step.number + band) % SORTS == 0 || me.bands[band].age == 0.0 { me.sort(band, all) }
+    let (late, fights, pace, next) = (0.0f32, 0u64, std.f32.INFINITY, 0u64)
+    for row in all {
+        for k in 0..row.count {
+            let i = me.man(me.bands[band].members[next]) ?? continue
+            next += 1
+            me.place(band, i, row.along, row.first + k.to_f32() * me.gap, step.seconds)
+            pace = std.f32.min(pace, me.kinds[me.men[i].kind.to_u64()].pace)
+            if me.men[i].doing == .Chases || me.men[i].doing == .Fights { fights += 1 } else { late += std.f32.max(me.men[i].late, 0.0) }
+        }
+    }
+    late /= std.num.max(count - fights, 1).to_f32()
+    me.bands[band].late = late
+    me.bands[band].fights = fights
+    me.bands[band].age += step.seconds
+    if fights * 5 > count { return }
+    let front = me.bands[band].front + pace * step.seconds * geo.clamp(1.5 - late / 3.0, 0.0, 1.0)
+    let end = me.bands[band].trail.long()
+    me.bands[band].front = std.f32.min(front, end)
+    if front >= end { if me.bands[band].ends { me.done(band) } else { me.arrive(band) } }
+}
+
+/// A goal that moves, a map that changed: the way is made anew.
+fn Field.renew(mut me: Field, band: u64, seconds: f32) {
+    if me.bands[band].age < LOOKS { return }
+    if me.bands[band].age == std.f32.INFINITY { me.begin(band); return }
+    let order = me.bands[band].row.get_cloned(0) ?? return
+    if order.whom == ecs.Entity.NONE { return }
+    let whom = me.man(order.whom) ?? { me.next(band); return }
+    let man = me.men[whom]
+    if man.side != me.bands[band].side && !me.sights[me.bands[band].side.to_u64()].sees(man.square) { return }
+    if man.at.distance_to(me.bands[band].goal) > if order.deed == .Follow { shape_room(me.bands[band].shape, me.bands[band].members.len(), me.gap) } else { 4.0 } { me.begin(band) }
+}
+
+fn shape_room(shape: Shape, count: u64, gap: f32) -> f32 { shape.depth(count, gap) * 0.5 + 6.0 + gap }
+
+/// The last order of a row is kept as the place to guard. A patrol goes on for ever.
+fn Field.done(mut me: Field, band: u64) {
+    let order = me.bands[band].row.get_cloned(0) ?? return
+    if me.bands[band].late > 1.0 { return }
+    if order.deed == .Patrol {
+        let from_ = me.bands[band].back
+        me.bands[band].back = order.to
+        me.bands[band].row[0].to = from_
+        me.begin(band)
+        return
+    }
+    if order.whom != ecs.Entity.NONE { return }
+    if me.bands[band].row.len() > 1 || order.deed != .Guard { me.next(band) }
+}
+
+fn Field.next(mut me: Field, band: u64) {
+    if me.bands[band].row.is_empty() { return }
+    let _ = me.bands[band].row.remove(0) ?? Order {}
+    if me.bands[band].row.is_empty() && me.bands[band].ends { return }
+    me.start_order(band)
+}
+
+fn Field.start_order(mut me: Field, band: u64) {
+    if me.middle(me.bands[band].members) is .Some(at) { me.bands[band].back = at }
+    me.begin(band)
+}
+
+/// What a unit does in this step: fight, go for an enemy, or take its place in the formation.
+fn Field.place(mut me: Field, band: u64, i: u64, along: f32, aside: f32, seconds: f32) {
+    let man = me.men[i]
+    let kind = me.kinds[man.kind.to_u64()]
+    let trail = me.bands[band].trail
+    let post = trail.spot(along)
+    let place = post.beside(aside)
+    man.late = along - man.along
+    if me.man(man.foe) is .Some(foe) {
+        let to = me.men[foe].at
+        let near = to.sub(man.at).flat().length() <= kind.reach
+        me.men[i].doing = if near { .Fights } else { .Chases }
+        me.men[i].aim = if near { man.at } else { to }
+        me.men[i].late = 0.0
+        return
+    }
+    let here = trail.spot(man.along)
+    let gone = place.sub(man.at).flat().length()
+    man.corner_for = std.f32.max(man.corner_for - seconds, 0.0)
+    let end = trail.long()
+    let beyond = man.along < -BESIDE || man.along > end + BESIDE
+    let outside = man.aside < -here.left - BESIDE || man.aside > here.right + BESIDE
+    if gone < me.gap * 0.5 { man.aim = place; man.doing = if me.bands[band].ends { .Stands } else { .Marches }; man.corner_for = 0.0 }
+    else if man.corner_for > 0.0 && man.corner.sub(man.at).flat().length() > 0.5 { man.aim = man.corner; man.doing = .Returns }
+    else if man.stuck > 3.0 || (outside || beyond) && !me.map.clear(man.at, place) {
+        let path = me.map.path(man.at, if outside && !beyond { here.at } else { place })
+        man.doing = if path.is_empty() { .Lost } else { .Returns }
+        man.aim = man.at
+        for corner in path { man.aim = corner; if corner.sub(man.at).flat().length() > 0.6 { break } }
+        man.corner = man.aim
+        man.corner_for = 1.5
+    } else {
+        let next = trail.spot(if along > man.along { std.f32.min(man.along + AHEAD, along) } else { std.f32.max(man.along - AHEAD, along) })
+        man.aim = next.beside(geo.clamp(aside, -next.left, next.right))
+        man.doing = if me.bands[band].ends || man.late > -1.0 { .Marches } else { .Waits }
+    }
+    me.men[i] = man
+}
