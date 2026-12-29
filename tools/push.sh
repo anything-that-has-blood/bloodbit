@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 . tools/env.sh
 log="${TMPDIR:-/tmp}/bloodbit-check.$$"
 trap 'rm -f "$log"' EXIT
-changed() { git diff --name-only origin/main HEAD; }
+# From the common commit: a fetch of another worktree can move origin/main while the checks run.
+changed() { git diff --name-only origin/main...HEAD; }
 changed_in() { changed | sed -n "s#^\($1/[^/]*\)/.*#\1#p" | sort -u | while read -r folder; do [ ! -d "$folder" ] || echo "$folder"; done; }
 tell() { grep -vE ': advice|far apart$' "$log" | tail -40; }
 limited() { if command -v timeout > /dev/null; then timeout "$@"; else shift; "$@"; fi; }
