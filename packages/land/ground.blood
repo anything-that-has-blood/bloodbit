@@ -93,10 +93,12 @@ struct Made {
     ends: Vec<(f32, f32)> = []
     /// The plants of each kind, as the card gets them.
     piles: Vec<bloodbit.Pile> = []
+    /// The heights before all changes, of the squares in `unknown`.
+    firsts: Patches = Patches {}
 }
 
-/// The work for one tile. `bare`: only the heights, for a body that nobody sees near.
-pub struct Shaping<G> { ground: G, form: Form, tile: Tile, files: Vec<Vec<u8>> = [], stamps: Vec<bloodbit.Stamp> = [], bare: bool = false, row: u64 = 0, made: Made = Made {}, evens: Vec<([f32; 2], [f32; 4])> = [] }
+/// The work for one tile. `bare`: only the heights, for a body that nobody sees near. `edits` has what somebody changed there, and `known` the heights without a rim, when the tile is made again. The squares in `unknown` tell their first heights.
+pub struct Shaping<G> { ground: G, form: Form, tile: Tile, files: Vec<Vec<u8>> = [], stamps: Vec<bloodbit.Stamp> = [], bare: bool = false, row: u64 = 0, made: Made = Made {}, evens: Vec<([f32; 2], [f32; 4])> = [], edits: Edits = Edits {}, known: Vec<f32> = [], unknown: Vec<(i32, i32)> = [] }
 
 /// Lets a tile in a box be made, when it is one of this ground. A game writes `fn job(box: u64) { let _ = land.work_on<Hills>(box) }`.
 pub fn work_on<G: Ground + std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Shaping<G>>(box) }
@@ -105,6 +107,7 @@ impl<G: Ground> bloodbit.Job for Shaping<G> {
     fn work(mut me: Shaping<G>) {
         if me.row == 0 { Ground.read<G>(mut me.ground, me.form, me.tile, std.mem.take(mut me.files)) }
         for _ in 0..ROWS { if !me.over() { me.make_row(); me.row += 1 } }
+        if me.over() { me.tell_firsts() }
         if me.over() && me.made.numbers.len() == WIDE * WIDE { me.made.numbers = inner(me.made.numbers) }
     }
     fn more(me: Shaping<G>) -> bool { !me.over() }
@@ -118,6 +121,7 @@ const EVENS: u64 = 67
 fn Shaping.make_row<G: Ground>(mut me: Shaping<G>) {
     if me.row < WIDE {
         let z = me.place(me.tile.z, me.row)
+        if !me.edits.is_first() || me.known.len() > 0 { me.make_changed_row(z); return }
         for i in 0..WIDE { me.made.numbers.push(geo.clamp(Ground.height<G>(me.ground, me.place(me.tile.x, i), z), me.form.low, me.form.high)) }
         return
     }
@@ -130,9 +134,45 @@ fn Shaping.make_row<G: Ground>(mut me: Shaping<G>) {
     for z in 0..4u64 { for x in 0..4u64 { me.made.ends.push(ends_in(me.made.numbers, x * SIDE + RIM, z * SIDE + RIM)) } }
     for stamp in me.stamps { me.made.piles.push(bloodbit.pile(stamp)) }
     for one in Ground.plants<G>(me.ground, me.form, me.tile) {
-        if one.kind.to_u64() < me.stamps.len() { me.made.piles[one.kind.to_u64()].put(at: one.at, turn: one.turn, size: one.size, colour: one.colour) }
+        if one.kind.to_u64() < me.stamps.len() { me.made.piles[one.kind.to_u64()].put(at: me.lifted(one.at), turn: one.turn, size: one.size, colour: one.colour) }
     }
 }
+
+/// A row of heights in a tile that somebody changed.
+fn Shaping.make_changed_row<G: Ground>(mut me: Shaping<G>, z: f64) {
+    let row = cell_in(me.tile, me.tile.z, me.row)
+    let own = me.known.len() > 0 && me.row >= RIM && me.row <= RIM + TILE
+    for i in 0..WIDE {
+        let height = me.edits.patches.at(cell_in(me.tile, me.tile.x, i), row) ?? {
+            if own && i >= RIM && i <= RIM + TILE { me.known[(me.row - RIM) * (TILE + 1) + i - RIM] } else { geo.clamp(Ground.height<G>(me.ground, me.place(me.tile.x, i), z), me.form.low, me.form.high) }
+        }
+        me.made.numbers.push(height)
+    }
+}
+
+fn Shaping.tell_firsts<G: Ground>(mut me: Shaping<G>) {
+    for (x, z) in me.unknown { me.made.firsts.push(x, z, firsts_in(me.ground, me.form, x, z)) }
+}
+
+/// The first heights of a square. The ground has read the files of its tile.
+fn firsts_in<G: Ground>(ground: G, form: Form, x: i32, z: i32) -> Vec<f32> {
+    let bounds = form.bounds()
+    [geo.clamp(Ground.height<G>(ground, bounds.x(x.to_i64() * PATCH + at % PATCH), bounds.z(z.to_i64() * PATCH + at / PATCH)), form.low, form.high) for at in 0..PATCHED.to_i64()]
+}
+
+/// A plant goes up and down with the ground below it.
+fn Shaping.lifted<G: Ground>(me: Shaping<G>, at: geo.Place) -> geo.Place {
+    if me.edits.is_first() { return at }
+    let (column, row) = (std.f64.floor(me.edits.bounds.column(at.x)).to_i64(), std.f64.floor(me.edits.bounds.row(at.z)).to_i64())
+    if ![(column, row), (column + 1, row), (column, row + 1), (column + 1, row + 1)].any({ one => me.edits.patches.at(one.0, one.1).is_some() }) { return at }
+    let new = me.edits.height(at.x, at.z, { x, z => me.first(x, z) })
+    let old = Edits.new(me.edits.bounds).height(at.x, at.z, { x, z => me.first(x, z) })
+    at.with_y(at.y + (new - old).to_f64())
+}
+fn Shaping.first<G: Ground>(me: Shaping<G>, x: f64, z: f64) -> f32 { geo.clamp(Ground.height<G>(me.ground, x, z), me.form.low, me.form.high) }
+
+/// The column or the row of the finest heights for one of a tile, the first one that of the rim.
+fn cell_in(tile: Tile, along: i64, one: u64) -> i64 { (along * TILE.to_i64() + one.to_i64() - RIM.to_i64()) * (1i64 << tile.level.to_i64()) }
 
 /// Metres from the middle of the world of a column or a row, the first one that of the rim. It is the same number in each tile and on each level.
 fn place_in(form: Form, tile: Tile, along: i64, one: u64) -> f64 { ((along * TILE.to_i64() + one.to_i64() - RIM.to_i64()) * (1i64 << tile.level.to_i64())).to_f64() * form.cell.to_f64() }

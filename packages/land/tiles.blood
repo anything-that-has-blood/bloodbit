@@ -13,9 +13,11 @@ const MOST_COME: u64 = 1
 const MOST_FILES: u64 = 24
 
 /// The place of a tile in the pictures.
-struct Slot { tile: Option<Tile> = Option.None, numbers: Vec<f32> = [], ends: Vec<(f32, f32)> = [] }
+/// `stale`: somebody changed the ground, and the picture is still the old one.
+struct Slot { tile: Option<Tile> = Option.None, numbers: Vec<f32> = [], ends: Vec<(f32, f32)> = [], stale: bool = false }
 
-struct Asked<G> { tile: Tile, bare: bool, away: Option<bloodbit.Away<Shaping<G>>> = Option.None }
+/// `stale`: somebody changed the ground after the other thread got it.
+struct Asked<G> { tile: Tile, bare: bool, stale: bool = false, away: Option<bloodbit.Away<Shaping<G>>> = Option.None }
 
 struct Known { path: str, bytes: Vec<u8>, used: u64 }
 
@@ -55,6 +57,9 @@ pub struct Tiles<G> {
     /// The tiles that came and went since the last turn.
     came: Vec<Tile> = []
     went: Vec<Tile> = []
+    /// What `follow` got the last time, and the first heights of its squares near the player.
+    edits: Edits
+    firsts: Edits
 }
 
 /// Shows a land of tiles: `land.Tiles.new(mut app, Hills { .. }, land.Form { levels: 6 }, [grass, rock], [tree, tuft], start)`. Call it in `Game.start`, and give it to `Game.parts`.
@@ -70,7 +75,7 @@ pub fn Tiles.new<G: Ground + std.Clone + std.Portable + std.Storable>(mut app: b
     colour_paints(mut app.scene, material, paints)
     let slots: Vec<Slot> = []
     for _ in 0..form.levels.to_u64() * ACROSS * ACROSS { slots.push(Slot {}) }
-    let me = Tiles<G> { ground: move ground, form, paints: paints.to_vec(), flora: flora.to_vec(), material, square: app.scene.geometry(square_mesh()), pictures, slots: move slots, reaches: Vec.filled(form.levels.to_u64(), 0.0f64), layer }
+    let me = Tiles<G> { ground: move ground, form, paints: paints.to_vec(), flora: flora.to_vec(), material, square: app.scene.geometry(square_mesh()), pictures, slots: move slots, reaches: Vec.filled(form.levels.to_u64(), 0.0f64), layer, edits: Edits.new(form.bounds()), firsts: Edits.new(form.bounds()) }
     for one in flora {
         let look = app.scene.shader(FLORA)
         app.scene.give(look, "rough", [one.roughness])
@@ -150,13 +155,15 @@ fn Tiles.forget_files<G>(mut me: Tiles<G>) {
 fn Tiles.ask<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, tile: Tile, bare: bool, now: bool) {
     if me.asked.any({ one => one.tile == tile && one.bare == bare }) { return }
     let files = me.bytes_for(mut app, tile) ?? return
-    me.asked.push(Asked { tile, bare, away: .Some(app.beside(Shaping { ground: me.ground.clone(), form: me.form, tile, files, stamps: me.stamps.clone(), bare }, now: now, name: "a tile")) })
+    let known: Vec<f32> = if !bare && me.has(tile) { me.slots[slot_of(tile)].numbers.clone() } else { [] }
+    me.asked.push(Asked { tile, bare, away: .Some(app.beside(Shaping { ground: me.ground.clone(), form: me.form, tile, files, stamps: me.stamps.clone(), bare, edits: me.edits_of(tile), known, unknown: me.unknown_in(tile) }, now: now, name: "a tile")) })
 }
 
 /// Asks for the tiles that the eye needs. While the land under the eye is not there at all, the picture waits for them.
 fn Tiles.look_ahead<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Tiles<G>, mut app: bloodbit.App, eye: geo.Place) {
     me.turns += 1
     if !me.stands(eye) { me.whole = false }
+    me.ask_again(mut app)
     for (_, tile) in me.wanted(eye) {
         if me.whole && me.asked.len() >= MOST_ASKED { break }
         if !me.has(tile) { me.ask(mut app, tile, false, !me.whole) }
@@ -176,8 +183,10 @@ fn Tiles.take<G: Ground + std.Portable + std.Storable>(mut me: Tiles<G>, mut app
         if me.whole && !one.bare && taken >= MOST_COME { left.push(move one); continue }
         let (shaped, _) = app.back(away) ?? { left.push(move one); continue }
         let Shaping { made, .. } = move shaped
+        me.learn(std.mem.replace(mut made.firsts, Patches {}))
+        if one.stale && (one.bare || !me.has(one.tile)) { continue }
         if one.bare { me.bares.push((one.tile, std.mem.take(mut made.numbers))); continue }
-        if me.form.far(eye, one.tile) >= me.form.reach(one.tile.level) * EARLY { continue }
+        if !me.has(one.tile) && me.form.far(eye, one.tile) >= me.form.reach(one.tile.level) * EARLY { continue }
         me.place(mut app, one.tile, move made)
         taken += 1
     }
@@ -193,9 +202,10 @@ fn Tiles.place<G>(mut me: Tiles<G>, mut app: bloodbit.App, tile: Tile, move made
     app.scene.repaint_piece(me.pictures[1], std.mem.take(mut made.slopes), x, y, side, side)
     app.scene.repaint_piece(me.pictures[2], std.mem.take(mut made.covers), x, y, side, side)
     app.scene.repaint_piece(me.pictures[3], std.mem.take(mut made.fars), x, y, side, side)
+    me.grow(mut app, slot, std.mem.take(mut made.piles))
+    if me.has(tile) { me.slots[slot].ends = std.mem.take(mut made.ends); return }
     if me.slots[slot].tile is .Some(old) { me.went.push(old) }
     me.came.push(tile)
-    me.grow(mut app, slot, std.mem.take(mut made.piles))
     me.slots[slot] = Slot { tile: .Some(tile), numbers: std.mem.take(mut made.numbers), ends: std.mem.take(mut made.ends) }
 }
 
@@ -305,7 +315,7 @@ fn phase(at: f64) -> f32 { (at - std.f64.floor(at)).to_f32() }
 fn eye_of(app: bloodbit.App) -> geo.Place { if app.scene.alive(app.scene.eye) { app.scene.world_position(app.scene.eye) } else { geo.Place.ZERO } }
 
 impl<G: Ground + std.Clone + std.Portable + std.Storable> bloodbit.Part for Tiles<G> {
-    fn about() -> bloodbit.About { bloodbit.About { name: "tiles", fits: "0.1", asks: "height X Z, size" } }
+    fn about() -> bloodbit.About { bloodbit.About { name: "tiles", fits: "0.1", asks: "height X Z, size, changed" } }
     fn before(mut me: Tiles<G>, mut app: bloodbit.App) { me.came.clear(); me.went.clear() }
     fn after(mut me: Tiles<G>, mut app: bloodbit.App) { me.look_ahead(mut app, eye_of(app)) }
 
@@ -324,6 +334,11 @@ impl<G: Ground + std.Clone + std.Portable + std.Storable> bloodbit.Part for Tile
             let plants: u64 = 0
             for one in me.grown { plants += one.pile.count() }
             return .Some("$there of ${me.slots.len()} tiles in ${me.form.levels} levels, ${me.asked.len()} on their way, ${me.drawn.len()} squares in the picture, $plants plants, ${me.footings.len()} tiles as bodies, sight ${me.form.reach(me.form.levels - 1)} m")
+        }
+        if words.len() == 1 && words[0] == "changed" {
+            let late: u64 = 0
+            for one in me.slots { if one.stale { late += 1 } }
+            return .Some("${me.edits}, $late tiles in the picture are still the old ones")
         }
         if words.len() != 3 || words[0] != "height" { return .None }
         let height = me.height(geo.place(std.num.parse_f64(words[1]) ?? return .None, 0.0, std.num.parse_f64(words[2]) ?? return .None)) ?? return .Some("no tile is there")
@@ -365,8 +380,9 @@ pub fn Tiles.carry<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: 
             let numbers = me.found(tile) ?? {
                 if !me.form.near(tile, at, 2.0) { me.ask(mut app, tile, true, false); continue }
                 let files = me.bytes_for(mut app, tile) ?? { ready = false; continue }
-                let shaping = Shaping { ground: me.ground.clone(), form: me.form, tile, files, bare: true }
+                let shaping = Shaping { ground: me.ground.clone(), form: me.form, tile, files, bare: true, edits: me.edits_of(tile), unknown: me.unknown_in(tile) }
                 while !shaping.over() { bloodbit.Job.work<Shaping<G>>(mut shaping) }
+                me.learn(std.mem.replace(mut shaping.made.firsts, Patches {}))
                 std.mem.take(mut shaping.made.numbers)
             }
             let shape = space.land(move numbers, TILE + 1, me.form.cell)

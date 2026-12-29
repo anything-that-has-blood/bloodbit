@@ -33,7 +33,7 @@ hills.cover_near(mut app.scene, at, 8.0, { _ => [0.0, 0.0, 1.0, 0.0] })         
 `land.Edits` is what somebody changed of a ground, as plain data. It needs no picture, so it can stand in a world of [`orders`](orders.md) on another thread, in a saved game and in a test.
 
 ```blood
-ground: land.Edits = land.Edits.new(first.bounds())                                   // `first: land.Field` before anything changed; `Form.bounds` for `land.Tiles`
+ground: land.Edits = land.Edits.new(first.bounds())                                   // `first: land.Field` before anything changed; `form.bounds()` for `land.Tiles`
 
 let work: land.Work = .Level { line: [a, b], brush: .{ radius: 12.0, soft: 0.5 } }    // plain data too, for an order
 let change = me.ground.work(work, { x, z => first(x, z) })                            // nothing is changed yet
@@ -58,6 +58,7 @@ for room in me.hills.follow(mut app.scene, mut me.space, ground) { ... }        
 - **A whole example is [`knoll`](../examples/knoll/village.blood)**: the order `Shape` has a price for each cubic metre and says why not (a road, a house, too steep), a house brings its own level ground, and an undo gives back the ground and the money.
 - After an order went out, show its ground until the world has done it, or the picture jumps back for a few frames: see `Given` in [`knoll`](../examples/knoll/knoll.blood).
 - `follow` gives the rooms that changed: `hills.cover_room(mut app.scene, room, paint)` for the paints, `map.refresh(space, room)` for [`ways`](ways.md). Use it or `form` for a land, not both: each square belongs to the edits as soon as they have it.
+- **A land that loads in parts** follows the same edits: [dig in it](worlds.md#dig-in-it).
 - For agents: `tools/bit GAME "land moved"` tells how much ground was moved, and `ground.tell(words, first)` gives the same from `tell` of a world.
 - Measured with `blood bench packages/land/edits_bench.blood` (1025 x 1025 heights, a brush of 32 m, one thread of a Xeon at 2.3 GHz): one picture of a drag takes 3 ms, at the end of a line of 1,200 m 6 ms, and a picture without a change 0.2 ms on a land that is changed everywhere.
 
