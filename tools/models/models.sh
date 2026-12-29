@@ -73,7 +73,7 @@ get_sounds() {
     fetch songs/vae-BF16.gguf 0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8 $songs/vae-BF16.gguf
 }
 
-get_sculpt() {
+get_sculpt() (
     get_drawing
     bash "$tools/sculpt/install.sh" "$home/sculpt"
     # The thing without its ground: BiRefNet 2, DINOv3 License.
@@ -94,7 +94,7 @@ get_sculpt() {
     fetch sculpt/code/models/ultratex/gameasset_tex_4b_decoder.pt b9a6e420cad87411d87920d4c6dca223f0ede854124f4d48aabfd0acdf7c43ec $hub/GameAsset-dev/GameAsset-Tex-4B/resolve/main/vae/gameasset_tex_4b_decoder.pt
     fetch sculpt/code/models/vae/flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 $hub/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors
     MODELS_HOME="$home/sculpt" "$home/sculpt/venv/bin/python" "$tools/sculpt/texture.py"
-}
+)
 
 alone() { # FOLDER PROGRAM WORDS...: only FOLDER can be written, and there is no network
     where=$1; shift

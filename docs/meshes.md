@@ -2,7 +2,7 @@
 
 For what is hard to build by hand: creatures, people, statues, rocks, food, plants with thick leaves. A model looks at one picture and makes the whole thing in 3D, with its colours. It uses TRELLIS.2, which is free and runs on your own computer. [Other ways to art](art.md).
 
-**Two ways, on the same card**: this page is the quick one, for most things. For the few that a player sees near, [a model in fine detail](sculpt.md) has single scales, roof tiles and window bars, and needs about half an hour.
+**Two ways, on the same card**: this page is the quick one, for most things. For the few that a player sees near, [a model in fine detail](sculpt.md) has single scales, roof tiles and window bars, and needs 30 to 50 minutes.
 
 You need an NVIDIA graphics card with about 8 GB, and some room on the disk. One model takes a few minutes, a complicated one longer. On Windows, WSL is the simplest way.
 

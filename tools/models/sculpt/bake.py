@@ -1,5 +1,5 @@
 """bake.py FOLDER OUT.glb [SIDE] [ROUGH]: 3d/painted.glb with the small forms of 3d/fine.glb as a normal map, with its dark corners, and with the colours as strong as the drawing has them. It runs on the processor."""
-import sys, time, numpy as np, trimesh, open3d as o3d; from PIL import Image; from scipy import ndimage
+import os, sys, time, numpy as np, trimesh, open3d as o3d; from PIL import Image; from scipy import ndimage
 work = sys.argv[1]; S = int((sys.argv[3:] or [4096])[0]); rough = float((sys.argv[4:] or [.8])[0]); began = time.time(); norm = lambda x: x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1e-12); T = o3d.core.Tensor; RAYS = 32; GRID = 33; LIGHT = np.array([.299, .587, .114], np.float32)
 say = lambda what: print(f"{time.time() - began:.0f} s {what}", flush=True)
 
@@ -29,6 +29,7 @@ def hued(c, cube):
 
 
 low, high = (trimesh.load(f"{work}/3d/{form}.glb", process=False, force="mesh") for form in ("painted", "fine"))
+if os.path.exists(f"{work}/3d/skin.glb"): high = trimesh.util.concatenate([high, trimesh.load(f"{work}/3d/skin.glb", process=False, force="mesh")])
 v, f, uv = np.asarray(low.vertices, np.float32), np.asarray(low.faces), np.asarray(low.visual.uv, np.float32); hv, hf = np.asarray(high.vertices, np.float32), np.asarray(high.faces); size = np.linalg.norm(np.ptp(v, axis=0)); reach = .01 * size
 _, one = np.unique(np.round(v / size * 1e6).astype(np.int64), axis=0, return_inverse=True); one = one.reshape(-1); n = smooth(np.stack([np.bincount(one, v[:, a]) / np.bincount(one) for a in range(3)], 1), one[f])[one]; hn = smooth(hv, hf); say("loaded")
 g = (np.arange(S) + .5) / S; X, Y = np.meshgrid(g, 1 - g); hit = scene_of(np.c_[uv, np.zeros(len(uv))], f).cast_rays(T(np.stack([X, Y, np.ones_like(X), 0 * X, 0 * X, -np.ones_like(X)], -1).astype(np.float32))); on = np.isfinite(hit["t_hit"].numpy()); tri = f[hit["primitive_ids"].numpy()[on]]; b = hit["primitive_uvs"].numpy()[on]; b = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1)[..., None].astype(np.float32); hit = None

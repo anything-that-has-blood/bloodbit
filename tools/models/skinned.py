@@ -12,8 +12,21 @@ bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.model)); body = next(o f
 bpy.context.view_layer.objects.active = body; body.select_set(True); bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"); bpy.ops.object.transform_apply()
 for other in [o for o in scene.objects if o != body]: bpy.data.objects.remove(other)
 
-rig = np.load(args.rig); given, seen = rig["given"], rig["vertices"]; size = np.ptp(given[:, 1]) / np.ptp(seen[:, 1])
+rig = dict(np.load(args.rig)); given, seen = rig["given"], rig["vertices"]; size = np.ptp(given[:, 1]) / np.ptp(seen[:, 1])
 at = rig["joints"] * size + (given.min(0) + given.max(0)) / 2 - (seen.min(0) + seen.max(0)) / 2 * size; over = rig["parents"].astype(int)
+
+
+def without_stubs(at, over, skin):
+    """The model for skeletons sometimes sets a bone on top of the one before it. It moves nothing and hides where a wing or a hand branches, so its skin and its children go to that one."""
+    into = np.arange(len(at)); close = np.ptp(given, axis=0).max() * .004
+    for i in range(len(at)):
+        if 0 <= over[i] != i and np.linalg.norm(at[i] - at[into[over[i]]]) < close: into[i] = into[over[i]]
+    keep = np.where(into == np.arange(len(at)))[0]; new = np.full(len(at), -1); new[keep] = np.arange(len(keep)); less = np.zeros((len(skin), len(keep)), skin.dtype)
+    for i in range(skin.shape[1]): less[:, new[into[i]]] += skin[:, i]
+    return at[keep], np.array([new[into[over[i]]] if over[i] >= 0 else -1 for i in keep]), less
+
+
+at, over, rig["skin"] = without_stubs(at, over, rig["skin"])
 below = [[j for j in range(len(at)) if over[j] == i and i != j] for i in range(len(at))]
 
 

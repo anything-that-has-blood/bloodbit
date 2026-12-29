@@ -2,9 +2,9 @@
 
 One sentence becomes a model whose scales, roof tiles and window bars are real forms: a dragon, an inn, a statue. All models run on your own computer, and games that are sold can use the result.
 
-![An inn and a dragon, both made from a sentence](pictures/sculpt.jpg)
+![A griffin, a dragon, an inn and a mill in the engine, each made from one sentence](pictures/sculpt.jpg)
 
-**Take it for the few things that a player sees near**: the boss, the house in the middle of the village. It needs about half an hour of the graphics card for each. For the rest, [`shape`](meshes.md) makes a simpler model in minutes.
+**Take it for the few things that a player sees near**: the boss, the house in the middle of the village. It needs 30 to 50 minutes of the graphics card for each. For the rest, [`shape`](meshes.md) makes a simpler model in minutes.
 
 - [The quick way](#the-quick-way)
 - [How it works](#how-it-works), with a picture of each step
@@ -32,7 +32,7 @@ sculpt | dragon   | dragon-2 | 150000 4096 |
 
 ```sh
 sh tools/models/models.sh make words.txt made dragon-1 dragon-2     # the drawings: one or two minutes each
-sh tools/models/models.sh make words.txt made dragon                # the model: about half an hour
+sh tools/models/models.sh make words.txt made dragon                # the model: 30 to 50 minutes
 tools/bit add made/dragon.glb --height 5 --texture 2048 --author "Your name" --licence CC0-1.0
 ```
 
@@ -63,23 +63,23 @@ One model cannot do all of it: those that know the whole form make it smooth, an
 | 1 Drawing | the sentence | `dragon-2.png` | [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), 4 steps | 1 to 2 min | 4.5 GB |
 | 2 Cut and clay | the drawing | `cut.png`, `clay.png` | [BiRefNet 2](https://huggingface.co/Comfy-Org/BiRefNet-v2), FLUX.2 klein 4B | 1 min | 5.0 GB |
 | 3 Coarse shape | `cut.png` | `3d/coarse.glb`, `angle` | [Pixal3D](https://huggingface.co/TencentARC/Pixal3D) with MoGe 1, 1024 cells | 1 min | 4.1 GB |
-| 4 Other sides | coarse shape, drawing | `left.png`, `back.png`, `right.png`, `top.png` | GameAsset-Tex-4B, FLUX.2 klein 4B | 6 min | 4.5 GB |
+| 4 Other sides | coarse shape, drawing | `left.png`, `back.png`, `right.png`, `top.png` | GameAsset-Tex-4B, FLUX.2 klein 4B | 7 min | 4.5 GB |
 | 5 Fine shape | coarse shape, five clay pictures | `3d/fine.glb` | [Direct3D-V3](https://huggingface.co/wushuang98/Direct3D-V3) 1.1, 512 and then 1024 cells | 9 min | 3.2 GB |
 | 6 Fewer triangles | fine shape | `3d/light.glb` | ComfyUI, [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | 1 to 2 min | 2 to 4 GB |
-| 7 Colours | drawing, fine shape | `3d/painted.glb` | [GameAsset-Tex-4B](https://huggingface.co/GameAsset-dev/GameAsset-Tex-4B), 6 views of 1536, 20 steps | 5 min | 5.3 GB |
+| 7 Colours | drawing, fine shape | `3d/painted.glb` | [GameAsset-Tex-4B](https://huggingface.co/GameAsset-dev/GameAsset-Tex-4B), 6 views of 1536, 20 steps | 6 min | 5.3 GB |
 | 8 Small forms | fine shape, painted model | `dragon.glb` | [bake.py](../tools/models/sculpt/bake.py), rays on the processor | 2 min | none |
 
-Together: **about 27 minutes** on an RTX 3070 when nobody else uses it. A large building takes some minutes more. All settings are in the files of [tools/models/sculpt](../tools/models/sculpt), one for each step.
+The times are those of the dragon on an RTX 3070: **28 minutes** together, when nobody else uses the card. A building has more cells in its fine shape and takes 40 to 50 minutes. All settings are in the files of [tools/models/sculpt](../tools/models/sculpt), one for each step.
 
 <details>
 <summary>What each step does and why</summary>
 
 1. **The drawing.** A picture model draws the sentence in 1440 x 1440. Everything later comes from here: what it does not show, another model must invent.
-2. **Cut and clay.** One model cuts the thing out. Then the picture model draws the same thing again as grey clay in hard light from the side. A model for shapes cannot tell a dark line of paint from a deep joint. In clay, each scale has a light edge and a dark one. This one step made the largest difference of all.
+2. **Cut and clay.** One model cuts the thing out. Then the picture model draws the same thing again as grey clay in hard light from the side. A model for shapes cannot tell a dark line of paint from a deep joint. In clay, each scale has a light edge and a dark one.
 3. **The coarse shape.** Pixal3D sees the cut drawing and builds the whole body, also the back that nobody drew. Then the tool turns it by a few degrees until its outline fits the drawing best (`angle`).
 4. **Its other sides in clay.** The coarse shape gets quick colours from the drawing. We look at it from the left, the right, the back and above, and the picture model draws these four views as clay too. Without them the front has scales and the back is smooth.
 5. **The fine shape.** Direct3D-V3 gets the coarse shape and all five clay pictures and cuts the small forms into it, first with 512 cells for the length of the model, then with 1024. This gives some millions of triangles.
-6. **Fewer triangles.** Small holes are closed, then the triangles become as few as you asked for, and the skin is laid out flat for the pictures.
+6. **Fewer triangles.** Small holes are closed. Where the thin skin of a wing is torn, the tool takes the missing piece from the coarse shape. Then the triangles become as few as you asked for, and the skin is laid out flat for the pictures.
 7. **Colours.** A picture model paints six sides at the same time, so that they fit each other. It sees the drawing, and the shape from each side. It paints colours without light and shadow, because the engine makes those. Where one side shows a colour that the others do not have there, the others win. It also paints too strong, so at the end the tool brings each colour back to the one in the drawing.
 8. **The small forms go into the normal map.** For each point of the light model, the tool looks up how the fine one leans there, and how deep it lies in a corner. So 150,000 triangles look like millions.
 
@@ -119,7 +119,7 @@ straight | dragon-front | dragon       |             |
 rig      | dragon-bones | dragon-front | clean       |
 ```
 
-`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring in `made/dragon-bones.glb`, and it walks without a clip:
+`straight` turns it to the front, `rig` finds its bones and names them: `hips`, `spine`, `chest`, `neck`, `head`, `tail1`, `front_upper_leg.l`, `hind_foot.r`, `wing_upper.l`, `wing_hand.l`, `wing_finger1_2.r`. The last lines of `made/dragon-bones.log` list them all. Bring in `made/dragon-bones.glb`, and it walks without a clip:
 
 ```
 app.scene.move_to(dragon, place)
@@ -149,7 +149,7 @@ Look at the finished model from all sides and as clay. This works with each GLB,
 | Smooth skin where the drawing has scales | Look at `made/NAME/clay.png`. When the scales are missing there too, name them in the sentence, with "raised edges" |
 | The back has things that nobody asked for | Look at `made/NAME/back.png`: the picture model invented them. Say what the back looks like, and begin again |
 | Dark patches in the colours | The drawing has shadows. "Flat even light without shadows" |
-| A small hole or a loose crumb | Thin parts, such as the skin of a wing, can keep a few. Say "thick" in the sentence |
+| A scar in the skin of a wing | The tool mended a torn place there. Another number for the drawing, or "thick" in the sentence, avoids it |
 | Everything is soft in the game | `tools/bit add` makes the pictures 1024 wide when you do not say `--texture 2048` |
 | Straight edges are a little bent | That is its nature. A machine or a modern house is better [from code](art.md#code-before-blender) |
 
@@ -157,7 +157,27 @@ Look at the finished model from all sides and as clay. This works with each GLB,
 
 ## What we compared
 
-COMPARE
+The same drawings went through each of them on the same card, and we looked at the results from four sides, in colours and as clay.
+
+![TRELLIS.2, the coarse shape alone and the whole way, near the camera](pictures/sculpt_compared.jpg)
+
+| For | We take | We tried too | Why it lost |
+| --- | --- | --- | --- |
+| The whole model | the way of this page | [TRELLIS.2](meshes.md), which `shape` uses: 7 minutes, 5.5 GB | Good form, and quick. But near the camera its scales and tiles are soft, and it made the dark teal of the dragon black |
+| Coarse shape | Pixal3D | TRELLIS.2 | Pixal3D fits the outline of the drawing better, so the drawing lands where it belongs |
+| | | Hunyuan3D 2.1: 9 minutes, 4.1 GB | A good body, but smooth skin without single scales. **Its licence gives no rights in the European Union, the United Kingdom and South Korea**, so we show no picture and do not use it |
+| Angle of the camera | MoGe 1 | MoGe 2 | As good, but since December 2026 its licence forbids games that are sold |
+| What the fine shape looks at | clay of five sides | the same five sides in colours | A creature becomes nearly as good. On a building the grain and the stains of the colours become rough forms: see the picture below |
+| | | clay of the front alone | The front has scales, the back is smooth |
+| Colours | GameAsset-Tex-4B | the colour model of Direct3D-V3: 27 minutes, 3.9 GB | Its colours are softer, and it takes longer |
+| Fewer triangles | PyMeshLab, after ComfyUI took the first millions away | ComfyUI alone | At 150,000 triangles it tore holes into the roofs |
+| Bones | SkinTokens: 37 seconds, 2.5 GB | [UniRig](https://github.com/VAST-AI-Research/UniRig): 220 seconds, 5.7 GB | It finds ears and a jaw, but a wing is one chain without fingers, so it cannot fold |
+
+![The fine shape of the inn, from coloured pictures on the left and from grey clay on the right](pictures/sculpt_clay.jpg)
+
+![The colours of Direct3D-V3 and of GameAsset-Tex-4B, and the bones of UniRig and of SkinTokens](pictures/sculpt_compared_steps.jpg)
+
+**What did not help**: to leave out the colours beside the edges of near parts, which changed nothing that we could see; and one formula for all colours to bring them back to the drawing, which made a white head pink. The views that vote and a small table of corrections do these two jobs now.
 
 ## Licences
 
