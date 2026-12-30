@@ -319,43 +319,59 @@ fn paint_of_corner(mesh: stage.Mesh, corner: u32) -> u32 {
     part_of(colour.x, 255.0) | part_of(colour.y, 255.0) << 8 | part_of(colour.z, 255.0) << 16 | part_of(mesh.uvs(corner).z / 8.0, 63.0) << 26
 }
 
-/// The rows of a mesh, or of one of its levels, and its box.
+/// No triangle had this corner yet.
+const NEW: u32 = 0xFFFF_FFFF
+
+/// The rows of a mesh, or of one of its levels, and its box. What triangles share, their corners, is read once.
 fn mesh_rows(mesh: stage.Mesh, with_tree: bool, bones: bool = false, level: Option<(f32, u32, u32)> = Option.None) -> (Vec<f32>, geo.Vec3, geo.Vec3) {
     let (count, start) = if level is .Some(one) { (one.2.to_u64() / 3, one.1.to_u64()) } else { (mesh.full().to_u64() / 3, 0u64) }
-    let boxes: Vec<RayBox> = Vec.with_capacity(count)
+    let boxes: Vec<RayBox> = Vec.with_capacity(if with_tree { count } else { 0 })
     let low = geo.Vec3.INF
     let high = geo.Vec3.LOWEST
-    for i in 0..count {
-        let a = mesh.place(mesh.indices[start + i * 3])
-        let b = mesh.place(mesh.indices[start + i * 3 + 1])
-        let c = mesh.place(mesh.indices[start + i * 3 + 2])
-        let one = RayBox { low: a.min(b).min(c), high: a.max(b).max(c), at: i }
-        low = low.min(one.low)
-        high = high.max(one.high)
-        boxes.push(one)
-    }
     let nodes: Vec<f32> = []
-    if with_tree { branch(mut nodes, mut boxes, 0, count, false, 0) }
-    let data: Vec<f32> = Vec.with_capacity(count * 24 + nodes.len())
-    for one in boxes {
-        for j in 0..3u64 {
-            let corner = mesh.indices[start + one.at * 3 + j]
-            row(mut data, mesh.place(corner), kept_colour(if mesh.painted { paint_of_corner(mesh, corner) } else { mesh.light(corner) }))
+    if with_tree {
+        for i in 0..count {
+            let a = mesh.place(mesh.indices[start + i * 3])
+            let b = mesh.place(mesh.indices[start + i * 3 + 1])
+            let c = mesh.place(mesh.indices[start + i * 3 + 2])
+            boxes.push(RayBox { low: a.min(b).min(c), high: a.max(b).max(c), at: i })
         }
+        branch(mut nodes, mut boxes, 0, count, false, 0)
     }
-    for one in boxes {
-        let a = mesh.place(mesh.indices[start + one.at * 3])
-        let face = mesh.place(mesh.indices[start + one.at * 3 + 2]).sub(a).cross(mesh.place(mesh.indices[start + one.at * 3 + 1]).sub(a))
+    let data: Vec<f32> = Vec.filled(count * 24, 0.0)
+    let known: Vec<u32> = Vec.filled(mesh.corners().to_u64(), NEW)
+    for i in 0..count {
+        let first = start + (if with_tree { boxes[i].at } else { i }) * 3
+        let corners = [mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]]
+        let places = [mesh.place(corners[0]), mesh.place(corners[1]), mesh.place(corners[2])]
         for j in 0..3u64 {
-            let corner = mesh.indices[start + one.at * 3 + j]
+            let corner = corners[j]
+            low = low.min(places[j])
+            high = high.max(places[j])
+            let to = (i * 3 + j) * 4
+            data[to] = places[j].x
+            data[to + 1] = places[j].y
+            data[to + 2] = places[j].z
+            let old = known[corner.to_u64()]
+            if old != NEW {
+                data[to + 3] = data[old.to_u64() + 3]
+                for k in 0..4u64 { data[count * 12 + to + k] = data[count * 12 + old.to_u64() + k] }
+                continue
+            }
+            data[to + 3] = kept_colour(if mesh.painted { paint_of_corner(mesh, corner) } else { mesh.light(corner) })
             let normal = mesh.normal(corner)
+            let flat = normal.dot(normal) < 1e-8
+            let (x, y) = folded(if flat { places[2].sub(places[0]).cross(places[1].sub(places[0])) } else { normal })
             let uvs = mesh.uvs(corner)
-            let (x, y) = folded(if normal.dot(normal) < 1e-8 { face } else { normal })
-            for number in [x, y, uvs.x, uvs.y] { data.push(number) }
+            data[count * 12 + to] = x
+            data[count * 12 + to + 1] = y
+            data[count * 12 + to + 2] = uvs.x
+            data[count * 12 + to + 3] = uvs.y
+            if !flat { known[corner.to_u64()] = to.to_u32() }
         }
     }
     for number in nodes { data.push(number) }
-    if bones { for one in boxes { for j in 0..3u64 { for number in bone_row(mesh, mesh.indices[one.at * 3 + j]) { data.push(number) } } } }
+    if bones { for i in 0..count { for j in 0..3u64 { for number in bone_row(mesh, mesh.indices[(if with_tree { boxes[i].at } else { i }) * 3 + j]) { data.push(number) } } } }
     (data, low, high)
 }
 
