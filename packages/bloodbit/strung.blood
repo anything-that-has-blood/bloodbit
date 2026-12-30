@@ -1,0 +1,194 @@
+/// Which bones a figure needs for what is seen of it. Clothes that are hidden, and bones that move no corner, cost nothing: neither the processor nor on the way to the card.
+namespace bloodbit
+
+/// The bones that move the corners of a geometry: those from `first` to before `end`.
+@derive(Copy, Eq) struct Pulled { known: bool = false, first: u32 = 0, end: u32 = 0 }
+
+/// Bones of a skeleton that stand beside each other in the picture. `at`: so many bones of the figure stand before them. `joint`: the row of the first one in `Kit.joints`.
+@derive(Copy, Eq) struct BoneSpan { skeleton: u32, first: u32, end: u32, at: u32 = 0, joint: u32 = 0 }
+
+/// All bones that a figure needs, and its meshes with shapes that are seen. `limbs` are the limbs of these bones with all that carry them, `above` says for each one where its parent is in this list, and `rows` for each bone where its limb is.
+struct BoneFit { spans: Vec<BoneSpan> = [], masks: Vec<u32> = [], bones: u64 = 0, limbs: Vec<u32> = [], above: Vec<u32> = [], rows: Vec<u64> = [] }
+
+/// The nodes that the bones of a figure move. `stale`: other ones can be seen than before. `odd`: one of them needs a bone that no shape of the model has.
+struct Strung { nodes: Vec<u32> = [], fit: BoneFit = BoneFit {}, stale: bool = true, odd: bool = false }
+
+fn BoneFit.long(me: BoneFit) -> u64 { me.bones + me.masks.len() }
+
+/// A place in the picture must have so many bones before it, because the corners count from the first bone of their skeleton, also when that is not there.
+fn BoneFit.before(me: BoneFit) -> u64 {
+    let most: u32 = 0
+    for span in me.spans { if span.first > span.at { most = std.num.max(most, span.first - span.at) } }
+    most.to_u64()
+}
+
+/// Where these bones are, counted from the first bone of the figure to where the whole skeleton would begin.
+fn base_in(spans: [BoneSpan], first: u32, skeleton: u32, one: (u32, u32)) -> Option<u32> {
+    for span in spans { if span.skeleton == skeleton && span.first <= one.0 && one.1 <= span.end { return .Some(first + span.at - span.first) } }
+    .None
+}
+
+/// Looks once at the corners of a geometry, while the scene has them.
+fn Scene.learn_pull(mut me: Scene, geometry: u32) {
+    let at = geometry.to_u64()
+    while me.pulled.len() <= at { me.pulled.push(Pulled {}) }
+    if me.pulled[at].known || me.geometries[at].unloaded() { return }
+    me.pulled[at] = bones_under(me.geometries[at])
+}
+
+fn bones_under(mesh: stage.Mesh) -> Pulled {
+    if mesh.form == .Plain || mesh.corners() == 0 { return Pulled { known: true } }
+    let (first, end): (u32, u32) = (NONE, 0)
+    for corner in 0..mesh.corners() {
+        let one = pulls_of(mesh.custom(corner))
+        for k in 0..4u64 { if one.shares[k] > 0 { if one.bones[k] < first { first = one.bones[k] }; if one.bones[k] >= end { end = one.bones[k] + 1 } } }
+    }
+    if end == 0 { Pulled { known: true } } else { Pulled { known: true, first, end } }
+}
+
+/// The geometry has another shape now.
+fn Scene.forget_pull(mut me: Scene, geometry: u32) {
+    let at = geometry.to_u64()
+    if at < me.pulled.len() && me.pulled[at].known { me.pulled[at] = Pulled {}; me.repulled.push(geometry) }
+}
+
+/// The bones of a skeleton that a geometry needs. All of them, when only the card has its corners and nobody looked at them before.
+fn Scene.pulled_by(me: Scene, geometry: u32, bones: u64) -> (u32, u32) {
+    let one = if geometry.to_u64() < me.pulled.len() { me.pulled[geometry.to_u64()] } else { Pulled {} }
+    if !one.known { return (0, bones.to_u32()) }
+    let end = std.num.min(one.end, bones.to_u32())
+    (std.num.min(one.first, end), end)
+}
+
+fn Kit.fit(kit: Kit, needs: Vec<BoneSpan>, move masks: Vec<u32>) -> BoneFit {
+    let sorted = needs.clone()
+    sorted.retain({ (one: BoneSpan) -> bool => one.first < one.end })
+    sorted.sort_by({ (a: BoneSpan, b: BoneSpan) -> std.Ordering => if a.skeleton < b.skeleton || a.skeleton == b.skeleton && a.first < b.first { .Less } else if a.skeleton == b.skeleton && a.first == b.first { .Equal } else { .Greater } })
+    let spans: Vec<BoneSpan> = []
+    for one in sorted {
+        let last = spans.len()
+        if last > 0 && spans[last - 1].skeleton == one.skeleton && one.first <= spans[last - 1].end { spans[last - 1].end = std.num.max(spans[last - 1].end, one.end) } else { spans.push(one) }
+    }
+    let fit = BoneFit { masks: move masks }
+    let carries: Vec<bool> = Vec.filled(kit.parents.len(), false)
+    for span in mut spans {
+        span.at = fit.bones.to_u32()
+        for k in 0..span.skeleton { span.joint += kit.model.skeletons[k.to_u64()].bones.len().to_u32() }
+        span.joint += span.first
+        fit.bones += (span.end - span.first).to_u64()
+        for k in span.first..span.end {
+            let limb = kit.model.skeletons[span.skeleton.to_u64()].bones[k.to_u64()]
+            while limb != NONE { if carries[limb.to_u64()] { break }; carries[limb.to_u64()] = true; limb = kit.parents[limb.to_u64()] }
+        }
+    }
+    let places: Vec<u32> = Vec.filled(kit.parents.len(), NONE)
+    for i in 0..carries.len() {
+        if !carries[i] { continue }
+        places[i] = fit.limbs.len().to_u32()
+        fit.above.push(if kit.parents[i] == NONE { NONE } else { places[kit.parents[i].to_u64()] })
+        fit.limbs.push(i.to_u32())
+    }
+    for span in spans { for k in span.first..span.end { fit.rows.push(places[kit.model.skeletons[span.skeleton.to_u64()].bones[k.to_u64()].to_u64()].to_u64()) } }
+    fit.spans = move spans
+    fit
+}
+
+/// What all shapes of a model need together. Far figures share their poses, whatever each one wears.
+fn Scene.whole_fit(mut me: Scene, model: Model) -> BoneFit {
+    let kit = model.index.to_u64()
+    let needs: Vec<BoneSpan> = []
+    for i in 0..me.kits[kit].model.limbs.len() {
+        let skeleton = me.kits[kit].model.limbs[i].skeleton ?? continue
+        for body in me.kits[kit].model.limbs[i].bodies.clone() {
+            let geometry = me.kits[kit].geometries[body.to_u64()].index
+            me.learn_pull(geometry)
+            let (first, end) = me.pulled_by(geometry, me.kits[kit].model.skeletons[skeleton.to_u64()].bones.len())
+            needs.push(BoneSpan { skeleton, first, end })
+        }
+    }
+    me.kits[kit].fit(needs, [])
+}
+
+/// Some geometries have other corners now, so nobody knows which bones their models and figures need.
+fn Scene.forget_fits(mut me: Scene, mut to: BonePicture) {
+    let news: std.Set<u32> = std.Set.new()
+    for geometry in std.mem.take(mut me.repulled) { let _ = news.insert(geometry) }
+    for model in to.lender.fits.keys_view().to_vec() {
+        if me.kit_places.has(model.index, model.age) { if !me.kits[model.index.to_u64()].geometries.any({ (one: Geometry) -> bool => news.contains(one.index) }) { continue } }
+        let _ = to.lender.fits.remove(model)
+        for i in 0..to.seats.len() { if to.seats[i].lent is .Some(at) { if to.lender.poses[at].like.model == model { to.leave(i) } } }
+        for pose in mut to.lender.poses { if pose.like.model == model { pose.idle = IDLE } }
+    }
+    to.tidy_lent()
+    for one in mut to.strung {
+        if one.odd { one.stale = true }
+        for node in one.nodes { if me.entries[node.to_u64()].what is .Mesh { geometry, .. } { if news.contains(geometry.index) { one.stale = true; break } } }
+    }
+}
+
+/// Notes which figures can show other shapes than on the last picture.
+fn Scene.find_strung(me: Scene, mut to: BonePicture) {
+    if me.unknown || to.unknown {
+        to.unknown = false
+        for one in mut to.strung { one.nodes.clear(); one.stale = true }
+        for i in 0..me.entries.len() { if me.entries[i].alive { if me.entries[i].strings is .Some(strings) { to.string(strings.puppet, i.to_u32()) } } }
+        return
+    }
+    for node in me.touched {
+        let one = me.entries[node.to_u64()]
+        if one.strings is .Some(strings) { to.string(strings.puppet, node) }
+        if one.slid { continue }
+        let at = if one.puppet is .Some(_) { node } else { one.parent.index }
+        while at != 0 {
+            if me.entries[at.to_u64()].puppet is .Some(puppet) { if puppet.to_u64() < to.strung.len() { to.strung[puppet.to_u64()].stale = true }; break }
+            at = me.entries[at.to_u64()].parent.index
+        }
+    }
+}
+
+fn BonePicture.string(mut me: BonePicture, puppet: u32, node: u32) {
+    while me.strung.len() <= puppet.to_u64() { me.strung.push(Strung {}) }
+    me.strung[puppet.to_u64()].stale = true
+    if !me.strung[puppet.to_u64()].nodes.contains(node) { me.strung[puppet.to_u64()].nodes.push(node) }
+}
+
+/// Whether a shape is seen when its figure is. One that hangs on something else counts always.
+fn Scene.seen_on(me: Scene, node: u32, puppet: u32) -> bool {
+    let (at, hidden) = (node.to_u64(), false)
+    if !me.entries[at].shown || me.entries[at].away { return false }
+    while me.entries[at].puppet != .Some(puppet) {
+        if !me.entries[at].shown || me.entries[at].away { hidden = true }
+        if !me.alive(me.entries[at].parent) { return true }
+        at = me.entries[at].parent.index.to_u64()
+    }
+    !hidden
+}
+
+/// Looks again at what a figure shows. True when it needs other bones than before.
+fn Scene.refit(mut me: Scene, puppet: u64, mut to: BonePicture) -> bool {
+    while to.strung.len() <= puppet { to.strung.push(Strung {}) }
+    if !to.strung[puppet].stale { return false }
+    let model = me.puppets[puppet].model
+    if to.lender.fits.lookup(model) is .None { let whole = me.whole_fit(model); to.lender.fits.insert(model, move whole) }
+    let old = std.mem.replace(mut to.strung[puppet], Strung { stale: false })
+    let made = Strung { stale: false }
+    let (needs, masks): (Vec<BoneSpan>, Vec<u32>) = ([], [])
+    for node in old.nodes {
+        let one = me.entries[node.to_u64()]
+        let strings = one.strings ?? continue
+        if !one.alive || strings.puppet.to_u64() != puppet { continue }
+        made.nodes.push(node)
+        let geometry = if one.what is .Mesh { geometry, .. } { geometry.index } else { continue }
+        if !me.seen_on(node, strings.puppet) { continue }
+        me.learn_pull(geometry)
+        let (first, end) = me.pulled_by(geometry, me.kits[model.index.to_u64()].model.skeletons[strings.skeleton.to_u64()].bones.len())
+        needs.push(BoneSpan { skeleton: strings.skeleton, first, end })
+        if to.lender.fits.get_view(model) is .Some(whole) { if first < end && base_in(whole.spans, whole.before().to_u32(), strings.skeleton, (first, end)) is .None { made.odd = true } }
+        if strings.mask is .Some(mask) { if !masks.contains(mask) { masks.push(mask) } }
+    }
+    masks.sort()
+    made.fit = me.kits[model.index.to_u64()].fit(needs, move masks)
+    let other = made.fit.spans != old.fit.spans || made.fit.masks != old.fit.masks
+    to.strung[puppet] = move made
+    other
+}

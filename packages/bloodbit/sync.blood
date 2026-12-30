@@ -9,8 +9,8 @@ struct Batch { kin: Kin, thing: u32, alive: bool = true, rim: bool = false, clea
 /// Which copy of which batch shows a node.
 @derive(Copy) struct Seat { batch: u32 = NONE, row: u32 = 0 }
 
-/// What the stage has of a node: its shape, its outline, whether it is among `Shown.lights`, and with which figure it is among `Shown.strung`.
-@derive(Copy) struct Seats { shape: Seat = Seat {}, rim: Seat = Seat {}, lit: bool = false, strung: u32 = NONE }
+/// What the stage has of a node: its shape, its outline, and whether it is among `Shown.lights`.
+@derive(Copy) struct Seats { shape: Seat = Seat {}, rim: Seat = Seat {}, lit: bool = false }
 
 struct Shown {
     /// What the stage has for each geometry, material and texture of the scene, with its age. An odd age is that of a free place.
@@ -50,8 +50,6 @@ struct Shown {
     unknown: bool = true
     places: Vec<Seats> = []
     lights: Vec<u32> = []
-    /// The nodes that bones move, each with its figure.
-    strung: Vec<(u32, u32)> = []
     /// The batches with copies that changed.
     busy: Vec<u32> = []
     /// The nodes whose batch is gone.
@@ -218,7 +216,7 @@ fn Scene.spare(mut me: Scene, geometry: u64) -> Option<stage.Mesh> {
 /// A copy for the stage, which soon forgets it. The scene keeps the one that is as small as its corners.
 fn Scene.lend(mut me: Scene, geometry: u64) -> stage.Mesh {
     if me.spare(geometry) is .Some(spare) { return spare }
-    if me.geometries[geometry].card_only { return take_corners(mut me.geometries[geometry]) }
+    if me.geometries[geometry].card_only { me.learn_pull(geometry.to_u32()); return take_corners(mut me.geometries[geometry]) }
     let small = me.geometries[geometry].clone()
     std.mem.replace(mut me.geometries[geometry], move small)
 }
@@ -357,7 +355,7 @@ fn Scene.write_copy(me: Scene, one: Entry, place: geo.Where, shown: Shown, mut r
 @derive(Copy) enum Sight { Nothing, Copy { kin: Kin, clear: bool, line: Option<Outline>, puppet: u32 }, Light, Flock { flock: u32 }, Gone { flock: Option<u32> } }
 
 /// What one walk over some nodes and all that they carry found, in the order of the walk. It changes nothing, so many threads can walk at the same time.
-struct Walked { sights: Vec<(u32, Sight)> = [], numbers: Vec<f32> = [], places: Vec<geo.Where> = [], looked_at: u64 = 0, trains: Vec<(u32, Train)> = [], slides: Vec<u32> = [], moved: Vec<f32> = [] }
+struct Walked { sights: Vec<(u32, Sight)> = [], numbers: Vec<f32> = [], places: Vec<geo.Where> = [], looked_at: u64 = 0, trains: Vec<(u32, Train)> = [], slides: Vec<u32> = [], moved: Vec<[f32; 12]> = [] }
 
 /// A node from which a walk begins: the place of its parent, whether that is seen, and the outline that comes from there.
 struct Start { node: u64, above: geo.Where, seen: bool, line: Option<Outline>, train: Option<u32> = Option.None }
@@ -408,9 +406,9 @@ fn Scene.walk(me: Scene, starts: [Start], shown: Shown, to: stage.Stage) -> Walk
     for one in starts {
         if !one.seen { me.vacate(one.node, shown, mut walked); continue }
         if one.train is .Some(puppet) { me.pull(one, shown.trains[puppet.to_u64()], mut walked); continue }
-        let (sights, copies) = (walked.sights.len(), walked.numbers.len())
+        let first = walked.sights.len()
         me.gather(one.node, one.above, one.line, shown, to, mut walked)
-        me.couple(one, sights, copies, mut walked)
+        me.couple(one.node, first, mut walked)
     }
     walked
 }
@@ -440,7 +438,6 @@ fn Scene.show_walked(me: Scene, walked: Walked, mut shown: Shown, mut to: stage.
                     shown.show_copy(node, true, rim.to_u32(), mut to)
                 }
                 shown.show_copy(node, false, at.to_u32(), mut to)
-                if puppet != NONE && shown.places[i].strung != puppet { shown.places[i].strung = puppet; shown.strung.push((node, puppet)) }
             }
             .Light => if !shown.places[i].lit { shown.places[i].lit = true; shown.lights.push(node); shown.lights.sort() }
             .Flock { flock } => {
@@ -502,7 +499,6 @@ fn Scene.starts(mut me: Scene, mut shown: Shown, mut to: stage.Stage) -> Vec<Sta
         shown.places = Vec.filled(me.entries.len(), Seats {})
         shown.trains = []
         shown.lights.clear()
-        shown.strung.clear()
         shown.lost.clear()
         for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { starts.push(Start { node: i, above: geo.Where.IDENTITY, seen: true, line: .None }) } }
         me.unknown = false
@@ -558,22 +554,26 @@ fn Scene.end_nodes(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
 
 /// The bones of a figure can lie elsewhere in the picture of all bones, though nobody touched it.
 fn Scene.follow_strings(me: Scene, mut shown: Shown, mut to: stage.Stage) {
-    let kept: Vec<(u32, u32)> = []
-    for (node, puppet) in std.mem.take(mut shown.strung) {
-        let i = node.to_u64()
-        if shown.places[i].strung != puppet { continue }
-        if !shown.bones.seats[puppet.to_u64()].other { kept.push((node, puppet)); continue }
-        if !me.entries[i].alive || me.entries[i].strings is .None || shown.places[i].shape.batch == NONE { shown.places[i].strung = NONE; continue }
-        kept.push((node, puppet))
-        shown.row.clear()
-        let row = std.mem.take(mut shown.row)
-        me.write_copy(me.entries[i], geo.Where.IDENTITY, shown, mut row)
-        shown.row = move row
-        let place = shown.places[i]
-        shown.show_copy(node, false, place.shape.batch, mut to)
-        if place.rim.batch != NONE { shown.show_copy(node, true, place.rim.batch, mut to) }
+    for puppet in 0..shown.bones.seats.len() {
+        if !shown.bones.seats[puppet].other || puppet >= shown.bones.strung.len() { continue }
+        for k in 0..shown.bones.strung[puppet].nodes.len() {
+            let node = shown.bones.strung[puppet].nodes[k]
+            let place = shown.places[node.to_u64()]
+            if place.shape.batch == NONE || !me.entries[node.to_u64()].alive || me.entries[node.to_u64()].strings is .None { continue }
+            let first = me.first_bone(me.entries[node.to_u64()], shown)
+            shown.show_bones(place.shape, first, mut to)
+            if place.rim.batch != NONE { shown.show_bones(place.rim, first, mut to) }
+        }
     }
-    shown.strung = move kept
+}
+
+fn Shown.show_bones(mut me: Shown, seat: Seat, first: geo.Vec4, mut to: stage.Stage) {
+    let batch = seat.batch.to_u64()
+    let (thing, at) = (me.batches[batch].thing.to_u64(), (seat.row.to_u64() + 1) * stage.INSTANCE - 4)
+    let numbers: [f32; 4] = [first.x, first.y, first.z, first.w]
+    let same = true
+    for k in 0..4u64 { if to.things[thing].instances[at + k] != numbers[k] { same = false; to.things[thing].instances[at + k] = numbers[k] } }
+    if !same { me.batches[batch].news.push(seat.row); me.note(seat.batch) }
 }
 
 /// How many nodes the last picture looked at, and the nodes whose change was the reason. For tools.

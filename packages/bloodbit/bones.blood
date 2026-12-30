@@ -12,8 +12,8 @@ struct BoneSeat {
     figure: Option<(Node, Model)> = Option.None
     first: u32 = 0
     long: u64 = 0
-    /// For each skeleton its first bone.
-    firsts: Vec<u32> = []
+    /// Which bones stand there.
+    spans: Vec<BoneSpan> = []
     /// For each mesh with shapes its place, from 1, or 0 when none of them has a say.
     masks: Vec<u32> = []
     /// Another place than on the last picture.
@@ -31,6 +31,9 @@ struct BonePicture {
     bytes: Vec<u8> = []
     /// For each figure of the scene its place.
     seats: Vec<BoneSeat> = []
+    /// For each figure what its bones move. `unknown`: nobody looked at the nodes yet.
+    strung: Vec<Strung> = []
+    unknown: bool = true
     /// The next bone that nobody ever had, and the places that are free again, by their length.
     next: u64 = 0
     free: Vec<(u64, Vec<u32>)> = []
@@ -45,11 +48,16 @@ struct BonePicture {
     moves: bool = false
 }
 
-/// The rows of a figure, which of its meshes have shapes with a say, and how many metres its bones went from where they rest.
+/// The rows of a figure, which of its meshes with shapes that are seen have a say, and how many metres its bones went from where they rest.
 struct Bent { bytes: Vec<u8>, active: Vec<bool>, reach: f32 }
 
-fn BonePicture.take(mut me: BonePicture, long: u64) -> u32 {
-    for i in 0..me.free.len() { if me.free[i].0 == long && me.free[i].1.len() > 0 { return me.free[i].1.pop() ?? 0 } }
+fn BonePicture.take(mut me: BonePicture, long: u64, before: u64) -> u32 {
+    for i in 0..me.free.len() {
+        if me.free[i].0 != long { continue }
+        let k = me.free[i].1.len()
+        while k > 0 { k -= 1; if me.free[i].1[k].to_u64() >= before { return me.free[i].1.swap_remove(k) ?? 0 } }
+    }
+    me.next = std.num.max(me.next, before)
     // A figure in one row is one small part for the card.
     if long <= BONES_ACROSS && me.next % BONES_ACROSS + long > BONES_ACROSS { me.next += BONES_ACROSS - me.next % BONES_ACROSS }
     let first = me.next
@@ -69,20 +77,8 @@ fn BonePicture.give_back(mut me: BonePicture, first: u32, long: u64) {
     me.free.push((long, [first]))
 }
 
-/// A place for the bones of a model: where it begins, how long it is, and the first bone of each skeleton.
-fn BonePicture.room_for(mut me: BonePicture, kit: Kit) -> (u32, u64, Vec<u32>) {
-    let bones: u64 = 0
-    for skeleton in kit.model.skeletons { bones += skeleton.bones.len() }
-    let long = bones + kit.features.masks.len()
-    let first = me.take(long)
-    let firsts: Vec<u32> = []
-    let at = first
-    for skeleton in kit.model.skeletons { firsts.push(at); at += skeleton.bones.len().to_u32() }
-    (first, long, firsts)
-}
-
 /// The scene is another one. The card keeps the picture.
-fn BonePicture.clear(mut me: BonePicture) { me.seats = []; me.counted = []; me.free = []; me.next = 0; me.went = []; me.lender = Lender {} }
+fn BonePicture.clear(mut me: BonePicture) { me.seats = []; me.counted = []; me.free = []; me.next = 0; me.went = []; me.lender = Lender {}; me.strung = []; me.unknown = true }
 
 fn BonePicture.half(me: BonePicture) -> u64 { me.rows * BONES_ACROSS * BONE_BYTES }
 
@@ -171,6 +167,8 @@ fn Scene.seat_bones(mut me: Scene, mut to: BonePicture) -> Vec<u64> {
     while to.seats.len() < me.puppets.len() { to.seats.push(BoneSeat {}) }
     let bent: Vec<u64> = []
     to.moves = false
+    if !me.repulled.is_empty() { me.forget_fits(mut to) }
+    me.find_strung(mut to)
     for i in 0..me.puppets.len() {
         to.seats[i].new = false
         to.seats[i].other = false
@@ -178,52 +176,59 @@ fn Scene.seat_bones(mut me: Scene, mut to: BonePicture) -> Vec<u64> {
         let model = me.puppets[i].model
         if to.seats[i].figure is .Some(old) { if !seen || old != (me.puppets[i].node, model) { to.leave(i) } }
         if !seen { continue }
-        if to.seats[i].figure is .Some(_) && !me.puppets[i].bent { continue }
+        let other = me.refit(i, mut to)
+        if to.seats[i].figure is .Some(_) && !me.puppets[i].bent && !other { continue }
         me.puppets[i].bent = false
         to.moves = true
         let kit = me.kits[model.index.to_u64()]
-        if me.likeness(i) is .Some(like) {
+        if !to.strung[i].odd && me.likeness(i) is .Some(like) {
             if to.seats[i].lent is .Some(at) { if to.lender.poses[at].like == like { continue } }
             to.leave(i)
             if to.lend(i, me.puppets[i].node, like, kit) { bent.push(i) }
             continue
         }
-        if to.seats[i].lent is .Some(_) { to.leave(i) }
+        if other || to.seats[i].lent is .Some(_) { to.leave(i) }
         if to.seats[i].figure is .None {
-            let (first, long, firsts) = to.room_for(kit)
-            to.seats[i] = BoneSeat { figure: .Some((me.puppets[i].node, model)), first, long, firsts, masks: Vec.filled(kit.features.masks.len(), 0), new: true, other: true }
+            let long = to.strung[i].fit.long()
+            let first = to.take(long, to.strung[i].fit.before())
+            to.seats[i] = BoneSeat { figure: .Some((me.puppets[i].node, model)), first, long, spans: to.strung[i].fit.spans.clone(), masks: Vec.filled(kit.features.masks.len(), 0), new: true, other: true }
         }
-        bent.push(i)
+        if to.seats[i].long > 0 { bent.push(i) }
     }
     if to.moves { to.counted = bent.clone() }
     to.tidy_lent()
     bent
 }
 
-/// Three rows of four numbers for each bone, and for each mesh with shapes six pairs: where the moves of a shape begin, and how much it counts.
-fn Scene.bend_figure(me: Scene, puppet: u64) -> Bent {
+/// Three rows of four numbers for each bone that the figure needs, and for each mesh with shapes that is seen six pairs: where the moves of a shape begin, and how much it counts.
+fn Scene.bend_figure(me: Scene, puppet: u64, fit: BoneFit) -> Bent {
     let kit = me.kits[me.puppets[puppet].model.index.to_u64()]
-    let places = me.limb_places(puppet)
-    let count = kit.features.masks.len()
-    for skeleton in kit.model.skeletons { count += skeleton.bones.len() }
-    let bytes = Vec.zeroed_u8(count * BONE_BYTES)
+    let bytes = Vec.zeroed_u8(fit.long() * BONE_BYTES)
     let active: Vec<bool> = []
-    let at: u64 = 0
-    let (joint, far) = (0u64, 0.0f32)
-    for skeleton in kit.model.skeletons {
-        for k in 0..skeleton.bones.len() {
-            let place = places[skeleton.bones[k].to_u64()]
-            let way = place.mul(skeleton.rest[k])
-            far = std.f32.max(far, place.origin.sub(kit.joints[joint]).length_squared())
-            joint += 1
+    let places: Vec<geo.Transform> = Vec.with_capacity(fit.limbs.len())
+    for i in 0..fit.limbs.len() {
+        let node = me.puppets[puppet].limbs[fit.limbs[i].to_u64()]
+        let above = if fit.above[i] != NONE { places[fit.above[i].to_u64()] } else { geo.Transform {} }
+        if !me.alive(node) { places.push(above); continue }
+        let one = me.entries[node.index.to_u64()]
+        places.push(above.mul(geo.placed(one.at.vec3(), one.turn, one.stretch)))
+    }
+    let (at, row, far) = (0u64, 0u64, 0.0f32)
+    for span in fit.spans {
+        let (rest, joint): ([geo.Transform], u64) = (kit.model.skeletons[span.skeleton.to_u64()].rest, span.joint.to_u64())
+        for k in 0..(span.end - span.first).to_u64() {
+            let place = places[fit.rows[row]]
+            let way = place.mul(rest[span.first.to_u64() + k])
+            far = std.f32.max(far, place.origin.sub(kit.joints[joint + k]).length_squared())
+            row += 1
             put_row(mut bytes, at, way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x)
             put_row(mut bytes, at + 16, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y)
             put_row(mut bytes, at + 32, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z)
             at += BONE_BYTES
         }
     }
-    for mask in kit.features.masks {
-        let pairs = me.puppets[puppet].mimic.active(mask)
+    for which in fit.masks {
+        let pairs = me.puppets[puppet].mimic.active(kit.features.masks[which.to_u64()])
         active.push(pairs.len() > 0)
         for i in 0..std.num.min(pairs.len(), MOST_ACTIVE) { bytes.put_u32_le(at + i * 8, pairs[i].0.to_bits()); bytes.put_u32_le(at + i * 8 + 4, pairs[i].1.to_bits()) }
         at += BONE_BYTES
@@ -233,19 +238,25 @@ fn Scene.bend_figure(me: Scene, puppet: u64) -> Bent {
     Bent { bytes: move bytes, active: move active, reach: std.f32.sqrt(far * size) }
 }
 
+/// The bones that belong to the place of a figure: its own ones, or all that a pose for many has.
+fn Scene.bend_seat(me: Scene, puppet: u64, bones: BonePicture) -> Bent {
+    if bones.seats[puppet].lent is .Some(_) { if bones.lender.fits.get_view(me.puppets[puppet].model) is .Some(whole) { return me.bend_figure(puppet, whole) } }
+    me.bend_figure(puppet, bones.strung[puppet].fit)
+}
+
 fn put_row(mut bytes: Vec<u8>, at: u64, x: f32, y: f32, z: f32, w: f32) { std.simd.f32x4.from_array([x, y, z, w]).store(mut bytes, at) }
 
 /// The bones of all figures that moved.
 fn Scene.bend_figures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     let figures = me.seat_bones(mut shown.bones)
-    let rows = [me.bend_figure(i) for i in figures]
+    let rows = [me.bend_seat(i, shown.bones) for i in figures]
     me.give_bones(figures, rows, mut shown, mut to)
 }
 
 /// The same on all threads.
 fn Scene.bend_figures_wide(mut me: Scene, mut shown: Shown, mut to: stage.Stage) needs { std.tasks.Tasks } {
     let figures = me.seat_bones(mut shown.bones)
-    let rows = if figures.len() < FEW_FIGURES { [me.bend_figure(i) for i in figures] } else { std.tasks.par_map_dynamic(figures, FIGURES_TOGETHER) { i => me.bend_figure(i) } }
+    let rows = if figures.len() < FEW_FIGURES { [me.bend_seat(i, shown.bones) for i in figures] } else { std.tasks.par_map_dynamic(figures, FIGURES_TOGETHER) { i => me.bend_seat(i, shown.bones) } }
     me.give_bones(figures, rows, mut shown, mut to)
 }
 
@@ -256,8 +267,9 @@ fn Scene.give_bones(me: Scene, figures: Vec<u64>, rows: Vec<Bent>, mut shown: Sh
         let i = figures[k]
         shown.bones.put(i, rows[k].bytes)
         to.reach = std.f32.max(to.reach, rows[k].reach)
-        for mask in 0..rows[k].active.len() {
-            let place = if rows[k].active[mask] { shown.bones.seats[i].first + (shown.bones.seats[i].long - rows[k].active.len() + mask + 1).to_u32() } else { 0 }
+        for n in 0..rows[k].active.len() {
+            let mask = shown.bones.strung[i].fit.masks[n].to_u64()
+            let place = if rows[k].active[n] { shown.bones.seats[i].first + (shown.bones.seats[i].long - rows[k].active.len() + n + 1).to_u32() } else { 0 }
             if shown.bones.seats[i].masks[mask] != place { shown.bones.seats[i].masks[mask] = place; shown.bones.seats[i].other = true }
         }
     }
@@ -279,7 +291,10 @@ fn Scene.first_bone(me: Scene, one: Entry, shown: Shown) -> geo.Vec4 {
     let at = strings.puppet.to_u64()
     if at >= shown.bones.seats.len() { return one.given }
     let seat = shown.bones.seats[at]
-    if strings.skeleton.to_u64() >= seat.firsts.len() { return one.given }
+    let kit = me.kits[me.puppets[at].model.index.to_u64()]
+    if strings.skeleton.to_u64() >= kit.model.skeletons.len() { return one.given }
+    let geometry = if one.what is .Mesh { geometry, .. } { geometry.index } else { return one.given }
+    let first = base_in(seat.spans, seat.first, strings.skeleton, me.pulled_by(geometry, kit.model.skeletons[strings.skeleton.to_u64()].bones.len())) ?? return one.given
     let shapes = if strings.mask is .Some(mask) { if mask.to_u64() < seat.masks.len() { seat.masks[mask.to_u64()] } else { 0 } } else { 0 }
-    geo.vec4(seat.firsts[strings.skeleton.to_u64()].to_f32(), shapes.to_f32(), 0.0, 0.0)
+    geo.vec4(first.to_f32(), shapes.to_f32(), 0.0, 0.0)
 }

@@ -86,7 +86,7 @@ A person of 36 pixels keeps the head, the clothes, the colours, the size and the
 | 500 people, one thread | 4.7 ms | 2.8 ms |
 
 Three things together do that: the far ones share poses, only the bones that changed go to the card and not also the rows between them, and a new pose of a small figure looks only at its hat and its sword and not at all limbs.
-The clips themselves cost as much as before, 9 to 12 ms for 2,000 people on one thread. What is left on the way to the stage belongs mostly to the 806 people who are near.
+The clips themselves cost as much as before, 9 to 12 ms for 2,000 people on one thread. What is left on the way to the stage belongs mostly to the 806 people who are near, and [the next part](#near-bones-only-for-what-is-seen) makes that cheaper.
 
 **Nobody sees the change**, because it comes together with a new pose. 80 people stood just behind the change, in a picture of 1280 x 720. Pixels that differ by more than 8 of 255:
 
@@ -100,6 +100,27 @@ The clips themselves cost as much as before, 9 to 12 ms for 2,000 people on one 
 - Only the picture knows of it. The limbs in the scene stand as before, so a hat or a sword stays in its place, and the rules of a game see no difference.
 - A figure keeps its own bones while anything else than one or two clips moves it: a clip for a part, `gaze`, `reach`, a limb that the game turns, a face that shows something, a fall. Clothes of `scene.wear` keep theirs too.
 - A flat picture for each figure was not made: people who all look different would need one each, and most of the work above is in the bones.
+
+### Near: bones only for what is seen
+
+A person of `square` has 76 limbs with shapes on five skeletons, 205 bones in all, and shows only a few of these shapes. Each figure has bones only for the shapes that are seen, and of these only the ones that a corner hangs on: about 20.
+A hidden head, coat or hat costs nothing, neither on the processor nor on the way to the card.
+
+The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before and after in turns, the middle of 120 turns, the median of three runs, without the drawing:
+
+| | Bones for all shapes | Only for those that are seen |
+| --- | --- | --- |
+| Bones that a turn counts | 107,010 | 10,440 |
+| Bytes of bones that go to the card in a turn | 15.1 MB | 1.8 MB |
+| The bones, one thread | 18.0 ms | 3.2 ms |
+| The places of the copies, one thread | 9.5 ms | 2.7 ms |
+| From the scene to the stage, one thread | 27.7 ms | 8.0 ms |
+| The same on 4 threads | 29.3 ms | 8.3 ms |
+| 500 people, one thread | 3.3 ms | 0.9 ms |
+
+- `scene.show` of a shape gives the figure other bones in the next picture. A game does nothing for that, and a mesh that gets other corners is looked at again.
+- In a crowd the copies of a near figure follow its node, as those of a far one do, so nobody looks at its 76 limbs in each turn.
+- The bones of clothes and body stay apart when their skeletons differ. Those of `people.model` have the same names, but each body has its own size, up to 20 cm apart.
 
 ### What each form costs
 

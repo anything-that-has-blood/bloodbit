@@ -38,7 +38,8 @@ fn Scene.choose_paces(mut me: Scene) {
     if me.guest is .Some(_) || me.alive(me.eye) { eyes.push(me.seen_through()) }
     for show in me.shows { if me.alive(show.from_) { eyes.push(me.camera_at(show.from_, 0.0)) } }
     let whole = me.sparing.whole.to_u64()
-    if figures.len() <= whole || eyes.is_empty() { for i in figures { me.puppets[i].every = 1; me.puppets[i].far = false }; return }
+    me.thronged = figures.len() > whole && !eyes.is_empty()
+    if !me.thronged { for i in figures { me.puppets[i].every = 1; me.puppets[i].far = false }; return }
     let shares: Vec<f32> = Vec.with_capacity(figures.len())
     for i in figures {
         let node = me.puppets[i].node
@@ -70,10 +71,12 @@ fn Puppet.renews(mut puppet: Puppet) -> bool {
     !puppet.still
 }
 
-/// All copies of a figure that saves poses, and where each one is, seen from the node of the figure. When only that node moves, or the figure takes a new pose, they follow without a look at all limbs. A `stiff` copy has no bones, such as a hat, so its limb says where it is.
+/// All copies of a figure in a crowd, and what moves each one. When only that node moves, or the figure takes a new pose, they follow without a look at all limbs. `Strung`: its own bones move it, so it is where the figure is. `Stiff`: it has no bones, such as a hat, so its limb says where it is. `Carried`: it is the skin of another figure that this one carries, and is where that one is.
 struct Train { ready: bool = false, rides: Vec<Ride> = [] }
 
-@derive(Copy) struct Ride { node: u32, way: geo.Transform, stiff: bool }
+@derive(Copy) enum Riding { Strung, Stiff, Carried(u32) }
+
+@derive(Copy) struct Ride { node: u32, how: Riding }
 
 /// Forgets the trains with a figure of which something else changed than its place.
 fn Scene.check_trains(me: Scene, mut shown: Shown) {
@@ -95,24 +98,17 @@ fn Scene.train_of(me: Scene, i: u64, shown: Shown) -> Option<u32> {
     if puppet.to_u64() < shown.trains.len() && shown.trains[puppet.to_u64()].ready { .Some(puppet) } else { .None }
 }
 
-/// Notes how the copies that a walk found hang on a figure that saves poses. Lines round it, lamps and flocks on it do not ride along: then each walk looks at all of it.
-fn Scene.couple(me: Scene, one: Start, first: u64, copies: u64, mut walked: Walked) {
-    let puppet = me.entries[one.node].puppet ?? return
-    if me.puppets[puppet.to_u64()].every <= 1 { return }
-    let own = me.entries[one.node]
-    let place = one.above.mul(geo.Where.of(own.at, own.turn, own.stretch)).from_place(me.middle)
-    let back = geo.Where { basis: place.basis, origin: place.origin.place() }
+/// Notes how the copies that a walk found hang on a figure in a crowd. Lines round it, lamps and flocks on it do not ride along: then each walk looks at all of it.
+fn Scene.couple(me: Scene, node: u64, first: u64, mut walked: Walked) {
+    let puppet = me.entries[node].puppet ?? return
+    if !me.thronged { return }
     let train = Train { ready: true }
-    let at = copies
     for k in first..walked.sights.len() {
-        let (node, sight) = walked.sights[k]
+        let (own, sight) = walked.sights[k]
         match sight {
-            .Copy { clear, line, .. } => {
+            .Copy { clear, line, puppet: strings, .. } => {
                 if line is .Some(_) && !clear { train.ready = false }
-                let n = walked.numbers
-                let to = geo.Where { basis: geo.Basis { x: geo.vec3(n[at], n[at + 4], n[at + 8]), y: geo.vec3(n[at + 1], n[at + 5], n[at + 9]), z: geo.vec3(n[at + 2], n[at + 6], n[at + 10]) }, origin: geo.vec3(n[at + 3], n[at + 7], n[at + 11]).place() }
-                train.rides.push(Ride { node, way: back.sees(to), stiff: me.entries[node.to_u64()].strings is .None })
-                at += stage.INSTANCE
+                train.rides.push(Ride { node: own, how: if strings == puppet { .Strung } else if strings == NONE { .Stiff } else { .Carried(me.puppets[strings.to_u64()].node.index) } })
             }
             .Gone { flock } => if flock is .Some(_) { train.ready = false }
             .Nothing => {}
@@ -122,8 +118,8 @@ fn Scene.couple(me: Scene, one: Start, first: u64, copies: u64, mut walked: Walk
     walked.trains.push((puppet, move train))
 }
 
-/// Where a copy without bones is, seen from the node of its figure.
-fn Scene.stiff_place(me: Scene, node: u32, figure: u64) -> geo.Where {
+/// Where a node is, seen from that of the figure that carries it.
+fn Scene.place_on(me: Scene, node: u32, figure: u64) -> geo.Where {
     let own = me.entries[node.to_u64()]
     let place = geo.Where.of(own.at, own.turn, own.stretch)
     let at = own.parent
@@ -132,7 +128,7 @@ fn Scene.stiff_place(me: Scene, node: u32, figure: u64) -> geo.Where {
         place = geo.Where.of(one.at, one.turn, one.stretch).mul(place)
         at = one.parent
     }
-    if own.simple { place } else { own.measured(place) }
+    place
 }
 
 /// The numbers of the places of all copies of a train.
@@ -140,14 +136,25 @@ fn Scene.pull(me: Scene, one: Start, train: Train, mut walked: Walked) {
     let own = me.entries[one.node]
     let place = one.above.mul(geo.Where.of(own.at, own.turn, own.stretch))
     walked.looked_at += 1
+    let here = place_numbers(place.from_place(me.middle))
     for ride in train.rides {
-        let to = (if ride.stiff { place.mul(me.stiff_place(ride.node, one.node)) } else { place.carry(ride.way) }).from_place(me.middle)
         walked.slides.push(ride.node)
-        for number in [to.basis.x.x, to.basis.y.x, to.basis.z.x, to.origin.x, to.basis.x.y, to.basis.y.y, to.basis.z.y, to.origin.y, to.basis.x.z, to.basis.y.z, to.basis.z.z, to.origin.z] { walked.moved.push(number) }
+        match ride.how {
+            .Strung => walked.moved.push(here)
+            .Stiff => {
+                let stiff = me.entries[ride.node.to_u64()]
+                let to = place.mul(me.place_on(ride.node, one.node))
+                walked.moved.push(place_numbers((if stiff.simple { to } else { stiff.measured(to) }).from_place(me.middle)))
+            }
+            .Carried(other) => walked.moved.push(place_numbers(place.mul(me.place_on(other, one.node)).from_place(me.middle)))
+        }
     }
 }
 
 const PLACE_NUMBERS: u64 = 12
+
+/// A place as the numbers with which a copy begins.
+fn place_numbers(to: geo.Transform) -> [f32; 12] { [to.basis.x.x, to.basis.y.x, to.basis.z.x, to.origin.x, to.basis.x.y, to.basis.y.y, to.basis.z.y, to.origin.y, to.basis.x.z, to.basis.y.z, to.basis.z.z, to.origin.z] }
 
 fn Shown.show_slides(mut me: Shown, walked: Walked, mut to: stage.Stage) {
     for k in 0..walked.slides.len() {
@@ -157,7 +164,7 @@ fn Shown.show_slides(mut me: Shown, walked: Walked, mut to: stage.Stage) {
         let thing = me.batches[batch].thing.to_u64()
         let first = seat.row.to_u64() * stage.INSTANCE
         let same = true
-        for j in 0..PLACE_NUMBERS { let number = walked.moved[k * PLACE_NUMBERS + j]; if to.things[thing].instances[first + j] != number { same = false; to.things[thing].instances[first + j] = number } }
+        for j in 0..PLACE_NUMBERS { let number = walked.moved[k][j]; if to.things[thing].instances[first + j] != number { same = false; to.things[thing].instances[first + j] = number } }
         if !same { me.batches[batch].news.push(seat.row); me.note(seat.batch) }
     }
 }
