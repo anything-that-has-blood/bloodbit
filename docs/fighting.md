@@ -89,6 +89,7 @@ The most valuable first. "Built" names the commit, "open" the issue.
 
 Small faults of the engine on the way, all repaired:
 
+- `tools/bit compare` said that the pictures of both fights were wrong on a computer without a graphics card: 1.52 of 255 apart, with a limit of 1.5. It was only the texture filter of the stone wall, which each card does in its own way. It now counts 2 x 2 pixels as one: 0.9 for this noise, and a true change stays as large as it was.
 - `geo.angle_between(0.226, 0.2259999)` gave -6.28 in place of -0.0000001, so a fighter who looked at the other shook by 7 degrees and his foot by 19 mm in each turn. [d68cdf63](https://github.com/anything-that-has-blood/bloodbit/commit/d68cdf63e560cc3c48ee8be01a4622cc6112eaca)
 - `scene.plant` on a figure whose pose stands still lifted a foot up to the hip, because it took its own result as the clip. The game asks for no `plant` while a blow holds the figure.
 - `scene.ease` and `scene.plant` in one turn counted the same bend twice, so a foot stepped a second time where it already stood. [bea58ba6](https://github.com/anything-that-has-blood/bloodbit/commit/bea58ba67116697a8467200d5075d4582638050b)
