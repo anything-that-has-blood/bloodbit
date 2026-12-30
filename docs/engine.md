@@ -173,7 +173,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `vast` is optional too: a picture larger than the card, in tiles, see [`docs/vast.md`](vast.md) and `examples/atlas`. It reads its file with `App.bytes_at`.
 `bustle` is optional too: the people of `folk`, the traffic of `roads` and the cars of `rides` as one town, see [`docs/bustle.md`](bustle.md) and `examples/crosstown`.
 `flight` is optional too: aircraft that fly by the force of the air on each strip of their wings, see [`docs/flight.md`](flight.md). It stands on `bump`, and `rides` does not know it. [airmail](../examples/airmail/airmail.blood) uses it.
-`matter` is optional too: cloth and soft bodies that meet the bodies of `bump`, see [`docs/matter.md`](matter.md).
+`matter` is optional too: cloth, soft bodies, water that flows, bodies that break and smoke, all of which meet the bodies of `bump`, see [`docs/matter.md`](matter.md).
 `heavens` is optional too: the sun, the moon and the stars for a date and a place on the Earth, see [`docs/sky.md`](sky.md#sun-moon-and-stars) and `examples/aloft`.
 `sandbox` is optional too, and a program of its own: assets and cases of a game alone in a room, see [`docs/sandbox.md`](sandbox.md). Its list comes from `packages/bit/shown.blood`.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](pixel.md). `retro` too, see [`docs/retro.md`](retro.md).

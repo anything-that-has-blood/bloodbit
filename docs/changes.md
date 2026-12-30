@@ -14,6 +14,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`app.back` gives a value of another thread back without a copy.** Before, each large job cost some milliseconds more in the turn that took it.
 - **One limp arm while the legs walk**: `scene.fall(hero, mut space, part: "upperarm.l")` lets only this limb and what it carries hang and swing, `scene.tow` takes it along, and `scene.soften` gives it back to the clip ([balance.md](balance.md#one-limp-arm)).
 - **Stained glass in soft 2D light**: `screen.haze(pane, 0.9, 0xff4030)` colours the light that passes ([pixel.md](pixel.md)).
+- **Water that flows**: `matter.Water` runs down over the bodies of a level, fills basins, goes over their edges, floats boxes, bowls and cushions and takes them along. Gates and dams can open ([matter.md](matter.md#water-that-flows), [dyeworks](../examples/dyeworks/dyeworks.blood)).
+- **Things that break anywhere**: `matter.shatter` cuts a box, a stone or a jar into pieces round the place where it was hit, with the weight kept ([matter.md](matter.md#things-that-break-anywhere)).
+- **Smoke that goes round things**: `matter.Smoke` spreads under a ceiling and goes with `scene.wind` ([matter.md](matter.md#smoke-that-goes-round-things)).
 - **Cloth and soft bodies**: the new package `matter` has flags, curtains, sails and rugs that feel `scene.wind`, hang from points and bodies, lie over bodies and tear, and cushions, tyres and jelly that a player pushes, stacks and drops. The same numbers come on each number of threads and after a save ([matter.md](matter.md)).
 - **Shadows of lamps in sharp 2D**: `board.shade`, `shade_disc` and `shade_line` of `drawn` stop the light of `board.lamp` ([drawn.md](drawn.md#light)).
 - **Figures from DragonBones**: `board.dragon(mut app, "bat")` reads its JSON with meshes, curves and pictures that change ([drawn.md](drawn.md#figures-from-dragonbones)).

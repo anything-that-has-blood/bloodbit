@@ -1,0 +1,274 @@
+/// Water that flows over the ground: for each square how deep it is, and how fast it goes over each edge between two squares. It runs down, fills what is hollow, goes over a dam, carries bodies and takes them along.
+namespace matter
+
+const HEAVY_WATER: f32 = 1000.0
+const FALLS: f32 = 9.81
+/// So much water, in metres, stays on the ground and does not run on.
+const FILM: f32 = 0.005
+/// How much the ground holds the water back.
+const ROUGH: f32 = 0.02
+const THIN: f32 = 0.00005
+/// What slow waves lose of their speed in a second, so that a pool comes to rest. A river keeps its speed.
+const SETTLES: f32 = 0.5
+/// The water of a sea or a pool rests when less than this goes over each edge, in square metres a second. Deep water counts as if it were 0.2 metres.
+const STILL: f32 = 0.0004
+
+/// Water that comes out of the ground or a pipe, in cubic metres a second. With less than 0 it is a drain.
+@derive(Copy, papers.Kept) pub struct Spring { pub at: geo.Place, pub much: f32, pub reach: f32 = 0.5 }
+
+/// A body that fell into the water in the last step, with its kilograms times metres a second: for a sound and for drops.
+@derive(Copy, std.Show, papers.Kept) pub struct Splash { pub at: geo.Place, pub hard: f32, pub body: bump.Body }
+
+/// What a body presses away.
+@derive(papers.Kept) struct Float { body: bump.Body, level: f32, cells: Vec<(u32, f32)> = [] }
+
+/// The edges of the room of a water: left and right are those of x, back and front those of z.
+@derive(Copy, papers.Kept) pub struct Edges { pub left: bool = false, pub right: bool = false, pub back: bool = false, pub front: bool = false }
+pub const Edges.ALL: Edges = Edges { left: true, right: true, back: true, front: true }
+
+/// `let water = matter.Water.over(me.space, geo.Room { at: low_corner, size: .{ x: 24.0, y: 4.0, z: 16.0 } }, 0.25)`: the bodies without weight that are there now are its ground.
+@derive(papers.Kept) pub struct Water {
+    /// The low corner. All heights count from here.
+    base: geo.Place
+    high: f32
+    across: u64
+    down: u64
+    cell: f32
+    /// Where water leaves. The other edges are walls.
+    pub open: Edges = Edges {}
+    pub springs: Vec<Spring> = []
+    pub splashes: Vec<Splash> = []
+    ground: Vec<f32>
+    deep: Vec<f32>
+    /// How high bodies press it up.
+    load: Vec<f32>
+    /// Metres a second over the left edge of each square, with one more at the end of a row.
+    right: Vec<f32>
+    /// The same over the back edge, with one more row at the end.
+    front: Vec<f32>
+    /// The first wet square of each row, and the one after the last.
+    wet: Vec<(u32, u32)>
+    floats: Vec<Float> = []
+    pressed: bool = false
+    calm: f32 = 0.0
+}
+
+pub fn Water.over(space: bump.Space, room: geo.Room, cell: f32 = 0.25, layers: u32 = 4294967295) -> Water requires cell > 0.0 && room.size.x > cell && room.size.z > cell {
+    let (across, down) = (std.f32.round(room.size.x / cell).to_u64(), std.f32.round(room.size.z / cell).to_u64())
+    let count = across * down
+    let water = Water { base: room.at, high: room.size.y, across, down, cell, ground: Vec.filled(count, 0.0f32), deep: Vec.filled(count, 0.0f32), load: Vec.filled(count, 0.0f32), right: Vec.filled(count + down, 0.0f32), front: Vec.filled(count + across, 0.0f32), wet: Vec.filled(down, (0u32, 0u32)) }
+    water.read_ground(space, room, layers)
+    water
+}
+
+/// Looks at the ground again, after a gate opened, a wall fell or somebody dug. It looks down from the top of the room, so a gate that hangs higher is no ground, and bodies with weight are none either.
+pub fn Water.read_ground(mut water: Water, space: bump.Space, room: geo.Room, layers: u32 = 4294967295) {
+    let (low, high) = (room.at.sub(water.base), room.at.sub(water.base).add(room.size))
+    for z in 0..water.down {
+        for x in 0..water.across {
+            let (a, b) = ((x.to_f32() + 0.5) * water.cell, (z.to_f32() + 0.5) * water.cell)
+            if a < low.x || a > high.x || b < low.z || b > high.z { continue }
+            water.ground[z * water.across + x] = water.ground_below(space, geo.vec3(a, std.f32.min(high.y, water.high), b), layers)
+        }
+    }
+    water.calm = 0.0
+}
+
+fn Water.ground_below(water: Water, space: bump.Space, from_: geo.Vec3, layers: u32) -> f32 {
+    let (at, but) = (from_, bump.Body.NONE)
+    for _ in 0..8 {
+        let hit = space.ray(water.base.add(at), geo.vec3(0.0, -at.y - 0.01, 0.0), layers: layers, but: but) ?? return 0.0
+        let there = hit.at.sub(water.base).y
+        if space.weight(hit.body) == 0.0 { return std.f32.max(there, 0.0) }
+        if there <= 0.0 { return 0.0 }
+        at.y = there
+        but = hit.body
+    }
+    0.0
+}
+
+/// Water up to this height wherever the ground in the room is lower.
+pub fn Water.fill(mut water: Water, level: f64, room: geo.Room) {
+    let top = (level - water.base.y).to_f32()
+    let (low, high) = (room.at.sub(water.base), room.at.sub(water.base).add(room.size))
+    for i in 0..water.deep.len() {
+        let (a, b) = (((i % water.across).to_f32() + 0.5) * water.cell, ((i / water.across).to_f32() + 0.5) * water.cell)
+        if a >= low.x && a <= high.x && b >= low.z && b <= high.z { water.deep[i] = std.f32.max(water.deep[i], top - water.ground[i]) }
+    }
+    water.find_wet()
+    water.calm = 0.0
+}
+
+/// So many cubic metres at once: a bucket, a burst tank.
+pub fn Water.pour(mut water: Water, at: geo.Place, much: f32, reach: f32 = 0.5) {
+    let _ = water.give(at, much, reach)
+    water.find_wet()
+    water.calm = 0.0
+}
+
+/// Gives or takes water round a place, and says how much it was.
+fn Water.give(mut water: Water, at: geo.Place, much: f32, reach: f32) -> f32 {
+    let here = at.sub(water.base)
+    let round = std.f32.max(reach, water.cell * 0.75)
+    let cells: Vec<u64> = []
+    let (low_x, high_x) = (water.column(here.x - round), water.column(here.x + round))
+    let (low_z, high_z) = (water.row(here.z - round), water.row(here.z + round))
+    for z in low_z..high_z + 1 {
+        for x in low_x..high_x + 1 {
+            let (a, b) = ((x.to_f32() + 0.5) * water.cell - here.x, (z.to_f32() + 0.5) * water.cell - here.z)
+            if a * a + b * b <= round * round { cells.push(z * water.across + x) }
+        }
+    }
+    if cells.is_empty() { return 0.0 }
+    let each = much / cells.len().to_f32() / (water.cell * water.cell)
+    let sum: f32 = 0.0
+    for i in cells { let more = std.f32.max(each, -water.deep[i]); water.deep[i] += more; sum += more }
+    sum * water.cell * water.cell
+}
+
+fn Water.column(water: Water, x: f32) -> u64 { geo.clamp(x / water.cell, 0.0, water.across.to_f32() - 1.0).to_u64() }
+fn Water.row(water: Water, z: f32) -> u64 { geo.clamp(z / water.cell, 0.0, water.down.to_f32() - 1.0).to_u64() }
+
+fn Water.square(water: Water, at: geo.Place) -> Option<u64> {
+    let here = at.sub(water.base)
+    if here.x < 0.0 || here.z < 0.0 || here.x >= water.across.to_f32() * water.cell || here.z >= water.down.to_f32() * water.cell { return .None }
+    .Some(water.row(here.z) * water.across + water.column(here.x))
+}
+
+/// How high the surface is there; nothing where it is dry.
+pub fn Water.level(water: Water, at: geo.Place) -> Option<f64> {
+    let i = water.square(at) ?? return .None
+    if water.deep[i] <= FILM * 1.5 { return .None }
+    .Some(water.base.y + (water.ground[i] + water.deep[i] + water.load[i]).to_f64())
+}
+/// Metres of water between the surface and the ground.
+pub fn Water.deep(water: Water, at: geo.Place) -> f32 { let i = water.square(at) ?? return 0.0; if water.deep[i] <= FILM * 1.5 { 0.0 } else { water.deep[i] } }
+/// How many metres a place lies under the surface; 0 above it. For one who swims, wades or drowns.
+pub fn Water.under(water: Water, at: geo.Place) -> f32 { std.f64.max((water.level(at) ?? return 0.0) - at.y, 0.0).to_f32() }
+/// Metres a second of the water there.
+pub fn Water.flow(water: Water, at: geo.Place) -> geo.Vec3 { let i = water.square(at) ?? return geo.Vec3.ZERO; water.flow_in(i) }
+/// All of it, in cubic metres.
+pub fn Water.volume(water: Water) -> f64 { let sum: f64 = 0.0; for deep in water.deep { sum += deep.to_f64() }; sum * water.cell.to_f64() * water.cell.to_f64() }
+/// Whether nothing moves in it. Then it costs nothing.
+pub fn Water.still(water: Water) -> bool { water.calm > CALM }
+
+fn Water.flow_in(water: Water, i: u64) -> geo.Vec3 {
+    if water.deep[i] <= FILM * 1.5 { return geo.Vec3.ZERO }
+    let f = i + i / water.across
+    geo.vec3((water.right[f] + water.right[f + 1]) * 0.5, 0.0, (water.front[i] + water.front[i + water.across]) * 0.5)
+}
+
+fn Water.find_wet(mut water: Water) {
+    for z in 0..water.down {
+        let (first, last) = (0u32, 0u32)
+        for x in 0..water.across { if water.deep[z * water.across + x] > 0.0 { if last == 0 { first = x.to_u32() }; last = x.to_u32() + 1 } }
+        water.wet[z] = (first, last)
+    }
+}
+
+/// One step, after that of the bodies and with the same seconds. It pushes the bodies that are in the water.
+pub fn Water.step(mut water: Water, mut space: bump.Space, seconds: f32) {
+    water.splashes = []
+    if seconds <= 0.0 { return }
+    let runs = false
+    for spring in water.springs { if spring.much != 0.0 && water.give(spring.at, spring.much * seconds, spring.reach) != 0.0 { runs = true } }
+    if runs { water.find_wet() }
+    let moved = water.float_all(mut space, seconds)
+    if runs || moved { water.calm = 0.0 }
+    if water.calm > CALM { return }
+    let deepest: f32 = 0.0
+    for z in 0..water.down { let (first, last) = water.wet[z]; for i in z * water.across + first.to_u64()..z * water.across + last.to_u64() { deepest = std.f32.max(deepest, water.deep[i] + water.load[i]) } }
+    let turns = std.num.clamp(std.f32.ceil(std.f32.sqrt(FALLS * deepest) * seconds / water.cell / 0.5).to_u64(), 1, 8)
+    let most: f32 = 0.0
+    for _ in 0..turns { most = water.run(seconds / turns.to_f32()) }
+    water.calm = if most < STILL { water.calm + seconds } else { 0.0 }
+}
+
+/// What goes over an edge between two squares in a second, for each metre of the edge, and how fast it is then. `a` and `b` are the heights of the two surfaces.
+fn over_edge(a: f32, b: f32, bed_a: f32, bed_b: f32, fast: f32, part: f32, h: f32) -> f32 {
+    let bed = std.f32.max(bed_a, bed_b)
+    let deep = std.f32.max(a, b) - bed
+    if deep <= FILM { return 0.0 }
+    let new = fast + (std.f32.max(a, bed) - std.f32.max(b, bed)) * part
+    new / (1.0 + ROUGH * h * std.f32.abs(new) / deep + THIN * h / (deep * deep) + SETTLES * h / (1.0 + new * new * 100.0))
+}
+
+/// Moves all water once, and gives the most that went over an edge.
+fn Water.run(mut water: Water, h: f32) -> f32 {
+    let (across, down) = (water.across, water.down)
+    let (part, limit) = (h * FALLS / water.cell, 0.4 * water.cell / h)
+    let rows: Vec<(u64, u64)> = Vec.filled(down, (0u64, 0u64))
+    for z in 0..down {
+        let (first, last) = (across, 0u64)
+        for k in z - std.num.min(z, 1)..std.num.min(z + 2, down) { let (a, b) = water.wet[k]; if b > 0 { first = std.num.min(first, a.to_u64()); last = std.num.max(last, b.to_u64()) } }
+        if last > 0 { rows[z] = (first - std.num.min(first, 1), std.num.min(last + 1, across)) }
+    }
+    let tops = water.ground.clone()
+    for z in 0..down { let (first, last) = rows[z]; for i in z * across + first..z * across + last { tops[i] = water.ground[i] + water.deep[i] + water.load[i] } }
+    // How fast it goes.
+    for z in 0..down {
+        let (first, last) = rows[z]
+        if last == 0 { continue }
+        let row = z * across
+        for x in first + 1..last {
+            let i = row + x
+            let fast = over_edge(tops[i - 1], tops[i], water.ground[i - 1], water.ground[i], water.right[i + z], part, h)
+            water.right[i + z] = std.f32.clamp(fast, -limit, limit)
+        }
+        if first == 0 && water.open.left { water.right[row + z] = -std.f32.min(over_edge(tops[row], water.ground[row], water.ground[row], water.ground[row], -water.right[row + z], part, h), limit) }
+        if last == across && water.open.right { let i = row + across - 1; water.right[i + z + 1] = std.f32.min(over_edge(tops[i], water.ground[i], water.ground[i], water.ground[i], water.right[i + z + 1], part, h), limit) }
+        if z > 0 {
+            for i in row + first..row + last {
+                let back = i - across
+                let fast = over_edge(tops[back], tops[i], water.ground[back], water.ground[i], water.front[i], part, h)
+                water.front[i] = std.f32.clamp(fast, -limit, limit)
+            }
+        } else if water.open.back { for i in first..last { water.front[i] = -std.f32.min(over_edge(tops[i], water.ground[i], water.ground[i], water.ground[i], -water.front[i], part, h), limit) } }
+        if z + 1 == down && water.open.front { for i in row + first..row + last { water.front[i + across] = std.f32.min(over_edge(tops[i], water.ground[i], water.ground[i], water.ground[i], water.front[i + across], part, h), limit) } }
+    }
+    // How much of it there is to go.
+    let share: Vec<f32> = Vec.filled(across * down, 1.0f32)
+    let most: f32 = 0.0
+    let often = h / water.cell
+    let outs: Vec<f32> = Vec.filled(across * down, 0.0f32)
+    for z in 0..down {
+        let (first, last) = rows[z]
+        for i in z * across + first..z * across + last {
+            let f = i + z
+            let out = std.f32.max(-water.right[f], 0.0) * water.through(tops, i, if i > z * across { .Some(i - 1) } else { .None })
+                + std.f32.max(water.right[f + 1], 0.0) * water.through(tops, i, if i + 1 < (z + 1) * across { .Some(i + 1) } else { .None })
+                + std.f32.max(-water.front[i], 0.0) * water.through(tops, i, if z > 0 { .Some(i - across) } else { .None })
+                + std.f32.max(water.front[i + across], 0.0) * water.through(tops, i, if z + 1 < down { .Some(i + across) } else { .None })
+            most = std.f32.max(most, if water.deep[i] > 0.2 { out * 0.2 / water.deep[i] } else { out })
+            outs[i] = out
+            if out * often > water.deep[i] { share[i] = water.deep[i] / (out * often) }
+        }
+    }
+    let news = water.deep.clone()
+    for z in 0..down {
+        let (first, last) = rows[z]
+        for i in z * across + first..z * across + last {
+            let f = i + z
+            let come: f32 = 0.0
+            if i > z * across && water.right[f] > 0.0 { come += water.right[f] * water.through(tops, i - 1, .Some(i)) * share[i - 1] }
+            if i + 1 < (z + 1) * across && water.right[f + 1] < 0.0 { come -= water.right[f + 1] * water.through(tops, i + 1, .Some(i)) * share[i + 1] }
+            if z > 0 && water.front[i] > 0.0 { come += water.front[i] * water.through(tops, i - across, .Some(i)) * share[i - across] }
+            if z + 1 < down && water.front[i + across] < 0.0 { come -= water.front[i + across] * water.through(tops, i + across, .Some(i)) * share[i + across] }
+            news[i] = std.f32.max(water.deep[i] + (come - outs[i] * share[i]) * often, 0.0)
+        }
+    }
+    water.deep = news
+    for z in 0..down {
+        let (first, last) = rows[z]
+        let (a, b) = (0u32, 0u32)
+        for x in first..last { if water.deep[z * across + x] > 0.0 { if b == 0 { a = x.to_u32() }; b = x.to_u32() + 1 } }
+        water.wet[z] = (a, b)
+    }
+    most
+}
+
+/// How deep the water is that goes from one square over an edge.
+fn Water.through(water: Water, tops: [f32], from_: u64, to: Option<u64>) -> f32 {
+    let bed = if to is .Some(other) { std.f32.max(water.ground[from_], water.ground[other]) } else { water.ground[from_] }
+    std.f32.max(tops[from_] - bed, 0.0)
+}

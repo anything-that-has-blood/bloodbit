@@ -1,0 +1,139 @@
+/// Smoke and steam that go round things: puffs that rise, go with the wind, and slide along each body that is in their way. They are for the eye only and push nothing.
+namespace matter
+
+/// Where smoke comes from: a fire, a chimney, a hot vat.
+@derive(Copy, papers.Kept) pub struct Chimney {
+    pub at: geo.Place
+    /// Puffs a second. 0 lets it end.
+    pub rate: f32 = 8.0
+    /// How wide the hole is.
+    pub reach: f32 = 0.15
+    /// Metres a second that it rises in still air, at first. It gets slower as it gets cold.
+    pub rises: f32 = 1.2
+    pub life: f32 = 5.0
+    /// The radius of a puff at first and at the end, in metres.
+    pub size: f32 = 0.12
+    pub grows: f32 = 0.6
+    /// How thick it is, from 0 to 1.
+    pub thick: f32 = 0.5
+    owed: f32 = 0.0
+}
+
+@derive(Copy, papers.Kept) struct Puff { at: geo.Place, speed: geo.Vec3, age: f32 = 0.0, life: f32, rises: f32, size: f32, grows: f32, thick: f32, side: f32 }
+
+@derive(papers.Kept, std.Default) pub struct Smoke {
+    pub chimneys: Vec<Chimney> = []
+    /// The bodies on these layers stop it.
+    pub meets: u32 = 4294967295
+    puffs: Vec<Puff> = []
+    next: u32 = 0
+}
+
+/// How fast a puff takes on the speed of the air round it.
+const TAKES_ON: f32 = 2.5
+/// So many at most: the oldest go first.
+const MOST_PUFFS: u64 = 1500
+
+pub fn Smoke.count(smoke: Smoke) -> u64 { smoke.puffs.len() }
+/// The places of the puffs, for a test or for something that must not stand in the smoke.
+pub fn Smoke.places(smoke: Smoke) -> Vec<geo.Place> { [puff.at for puff in smoke.puffs] }
+
+/// A number from 0 to 1 that is always the same for the same puff.
+fn Smoke.chance(mut smoke: Smoke) -> f32 { smoke.next = (smoke.next + 1) % 100000; geo.wrap(smoke.next.to_f32() * 0.6180340, 1.0) }
+
+pub fn Smoke.step(mut smoke: Smoke, space: bump.Space, wind: bump.Wind, seconds: f32) {
+    for i in 0..smoke.chimneys.len() {
+        let hole = smoke.chimneys[i]
+        smoke.chimneys[i].owed = hole.owed + hole.rate * seconds
+        while smoke.chimneys[i].owed >= 1.0 {
+            smoke.chimneys[i].owed -= 1.0
+            let (turn, far, side, longer) = (smoke.chance() * geo.TAU, std.f32.sqrt(smoke.chance()) * hole.reach, smoke.chance() * geo.TAU, smoke.chance())
+            smoke.puffs.push(Puff { at: hole.at.add(geo.vec3(geo.cos(turn) * far, 0.0, geo.sin(turn) * far)), speed: geo.vec3(0.0, hole.rises, 0.0), life: hole.life * (0.7 + 0.6 * longer), rises: hole.rises, size: hole.size, grows: hole.grows, thick: hole.thick, side })
+        }
+    }
+    let old = smoke.puffs.len() - std.num.min(smoke.puffs.len(), MOST_PUFFS)
+    let left: Vec<Puff> = []
+    for i in old..smoke.puffs.len() {
+        let puff = smoke.puffs[i]
+        puff.age += seconds
+        if puff.age >= puff.life { continue }
+        puff.drift(space, wind.at(puff.at), smoke.meets, seconds)
+        left.push(puff)
+    }
+    smoke.puffs = left
+}
+
+fn Puff.wide(puff: Puff) -> f32 { let part = puff.age / puff.life; puff.size + (puff.grows - puff.size) * std.f32.sqrt(part) }
+
+fn Puff.drift(mut puff: Puff, space: bump.Space, air: geo.Vec3, meets: u32, seconds: f32) {
+    let part = puff.age / puff.life
+    let own = geo.vec3(geo.cos(puff.side), 0.0, geo.sin(puff.side))
+    let curl = own.scale(geo.sin(puff.age * 1.7 + puff.side * 3.0) * 0.25)
+    let goal = air.add(curl).add(geo.vec3(0.0, puff.rises * (1.0 - part * 0.7), 0.0))
+    let speed = puff.speed.add(goal.sub(puff.speed).scale(std.f32.min(TAKES_ON * seconds, 1.0)))
+    let near = std.f32.min(puff.wide() * 0.7, 0.4)
+    let round = geo.vec3(near, near, near)
+    space.within(puff.at.back(round), puff.at.add(round), 4294967295, meets, { item =>
+        let stand = space.stand(item)
+        space.skin(item, stand.turn.inverse().apply(puff.at.sub(stand.at)), near, { gap, normal, _on =>
+            let out = stand.turn.apply(normal)
+            let into = speed.dot(out)
+            if into < 0.0 {
+                // What cannot go on spreads to the sides.
+                let side = own.sub(out.scale(own.dot(out)))
+                speed = speed.sub(out.scale(into)).add(side.scale(-into * 0.7))
+            }
+            speed = speed.add(out.scale((near - gap) * std.f32.min(seconds * 12.0, 1.0)))
+            if gap < 0.0 { puff.at = puff.at.add(out.scale(-gap)) }
+        })
+    })
+    puff.speed = speed
+    puff.at = puff.at.add(speed.scale(seconds))
+}
+
+const PUFF: str = "shader_type spatial;
+render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled, skip_vertex_transform;
+uniform vec3 light;
+uniform vec3 dark;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+varying vec4 own;
+float grit(vec2 i) { vec3 h = fract(i.xyx * 0.1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
+float grain(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y); }
+void vertex() {
+    own = INSTANCE_CUSTOM;
+    vec3 place = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
+    UV = VERTEX.xy * 2.0;
+    VERTEX = place + vec3(VERTEX.xy * own.x * 2.4, 0.0);
+}
+void fragment() {
+    float c = cos(own.z);
+    float s = sin(own.z);
+    vec2 p = vec2(UV.x * c - UV.y * s, UV.x * s + UV.y * c);
+    float cloud = grain(p * 1.6 + own.z * 7.0) * 0.6 + grain(p * 3.7 + own.z * 3.0) * 0.4;
+    float cover = smoothstep(1.0, 0.1, length(UV) + (cloud - 0.5) * 0.9);
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);
+    cover *= clamp((VERTEX.z - behind.z / behind.w) / max(own.x, 0.05), 0.0, 1.0);
+    ALBEDO = mix(dark, light, clamp(0.5 + UV.y * 0.45 + (cloud - 0.5) * 0.5, 0.0, 1.0));
+    ALPHA = cover * own.y;
+}"
+
+/// Shows a smoke: `matter.Plume.new(mut app.scene, 0xf4f4f0)` in `start`, and `show` after its step.
+@derive(Copy) pub struct Plume { pub node: bloodbit.Node }
+
+pub fn Plume.new(mut scene: bloodbit.Scene, colour: u32 = 0xe8e8e4, dark: u32 = 0x9a9a9c) -> Plume {
+    let material = scene.shader(PUFF)
+    for (name, one) in [("light", geo.hex(colour)), ("dark", geo.hex(dark))] { scene.give(material, name, [one.r, one.g, one.b]) }
+    Plume { node: scene.many(scene.geometry(stage.quad(1.0, 1.0)), material: material, shadow: false) }
+}
+
+pub fn Plume.show(plume: Plume, mut scene: bloodbit.Scene, smoke: Smoke) {
+    if smoke.puffs.is_empty() && scene.copies(plume.node) == 0 { return }
+    let base = if smoke.puffs.is_empty() { geo.Place.ZERO } else { smoke.puffs[0].at.snapped(16.0) }
+    scene.move_to(plume.node, base)
+    let copies = bloodbit.Copies {}
+    for puff in smoke.puffs {
+        let part = puff.age / puff.life
+        copies.lay(geo.Transform { basis: geo.Basis.IDENTITY, origin: puff.at.sub(base) }, geo.Colour.WHITE, geo.vec4(puff.wide(), puff.thick * std.f32.min(part * 8.0, 1.0) * (1.0 - part), puff.side + puff.age * 0.3, 0.0))
+    }
+    scene.set_copies(plume.node, mut copies)
+}

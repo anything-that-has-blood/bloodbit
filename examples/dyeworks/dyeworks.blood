@@ -1,0 +1,272 @@
+/// The yard of a dyer. Take hold of a cloth, a bale or a bowl with the mouse and pull, drag beside them to look round, or click to throw a stone, also at the jars. G shuts the gate of the upper basin until it runs over, V changes the wind, R begins again. A drag with the right button turns the camera.
+/// Shows: Matter that moves. Cloths of 300 to 500 grains hang from lines in one wind, lie over a beam and tear where a stone goes through, bales keep their volume, and water runs from basin to basin, carries bowls and goes over the edge when it cannot go on. Jars break where they were hit, and steam goes round what is in its way.
+namespace dyeworks
+
+/// Kilometres an hour are for people: these are metres a second.
+const WINDS: [(str, f32); 3] = [("Breeze", 2.6), ("Storm", 11.0), ("Calm", 0.0)]
+/// Kilograms times metres a second that break a jar.
+const CLAY_BEARS: f32 = 7.0
+const CLAY_WEIGHS: f32 = 6.0
+const DYES: [u32; 4] = [0x23318f, 0xb3261e, 0xe39a18, 0x0f7d74]
+
+@derive(Copy) struct Loose { node: bloodbit.Node, body: bump.Body }
+
+/// What the player holds: a hook on something soft, or a body.
+@derive(Copy) enum Hand { Empty, Soft(matter.Hook, f32), Hard(bump.Body, geo.Vec3, f32) }
+
+struct Dyeworks {
+    space: bump.Space = bump.Space {}
+    stuff: matter.Stuff = matter.Stuff {}
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    skins: Vec<matter.Skin> = []
+    /// The running water first, then one for each vat.
+    waters: Vec<matter.Water> = []
+    faces: Vec<matter.Surface> = []
+    loose: Vec<Loose> = []
+    jars: Vec<Loose> = []
+    shards: Vec<Loose> = []
+    stones: Vec<Loose> = []
+    hits: Vec<bump.Knock> = []
+    gate: Loose = Loose { node: bloodbit.Node.NONE, body: bump.Body.NONE }
+    shut: bool = false
+    lifted: f32 = 0.6
+    hand: Hand = Hand.Empty
+    wind: u64 = 0
+    blows: f32 = 2.6
+    /// Steam of the hot vat.
+    steam: matter.Smoke = matter.Smoke {}
+    plume: matter.Plume
+    words: bloodbit.Control = bloodbit.Control {}
+    orbit: bloodbit.Orbit = bloodbit.Orbit { fit: 1.0, distance: 12.5, target: .{ x: -0.1, y: 1.2, z: -1.2 }, turn: 0.32, lift: 0.34, farthest: 22.0, lowest: 0.05 }
+    /// How far the pointer went since it was pressed.
+    aims: Option<f32> = Option.None
+}
+
+/// Bound with thread before it went into the vat: where the thread was, the cloth stays white.
+fn tied(kind: u64) -> bloodbit.Pixels {
+    let bytes: Vec<u8> = []
+    for y in 0..128 {
+        for x in 0..128 {
+            let (u, v) = (x.to_f32() / 128.0, y.to_f32() / 128.0)
+            let wild = bloodbit.sin(u * 41.0 + bloodbit.sin(v * 23.0) * 2.0) * 0.5 + bloodbit.sin(v * 57.0 + u * 19.0) * 0.5
+            let far = match kind {
+                0 => { let (a, b) = (geo.wrap(u * 3.0, 1.0) - 0.5, geo.wrap(v * 4.0, 1.0) - 0.5); std.f32.sqrt(a * a + b * b) * 6.0 },
+                1 => (u + v) * 9.0,
+                2 => std.f32.sqrt((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)) * 13.0,
+                _ => std.f32.INFINITY,
+            }
+            let line = if far > 1000.0 { 0.0 } else { bloodbit.clamp(1.3 - std.f32.abs(geo.wrap(far + wild * 0.10, 1.0) - 0.5) * 7.0, 0.0, 1.0) }
+            // Twice as white and more than the dye: the picture is multiplied with the colour of the cloth.
+            let deep = 0.86 + wild * 0.08
+            for part in [deep + line * 0.10, deep + line * 0.10, deep + line * 0.10] { bytes.push(std.num.clamp((part * 255.0).to_i32(), 0, 255).to_u8()) }
+            bytes.push((line * 255.0).to_u8())
+        }
+    }
+    bloodbit.Pixels { width: 128, height: 128, bytes }
+}
+
+/// Cloth with a pattern where the dye did not come, and with light that shines through.
+const DYED: str = "shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D pattern : filter_linear_mipmap;
+uniform vec3 dye;
+void fragment() {
+    vec4 bound = texture(pattern, UV);
+    float thread = 0.93 + 0.07 * sin(UV.x * 900.0) * sin(UV.y * 900.0);
+    vec3 paint = mix(dye * bound.r, vec3(0.86, 0.80, 0.70), bound.a * 0.9) * thread;
+    ALBEDO = paint;
+    ROUGHNESS = 0.95;
+    BACKLIGHT = paint * 0.75;
+}"
+
+fn Dyeworks.hang(mut me: Dyeworks, mut scene: bloodbit.Scene, cloth: matter.Cloth, at: geo.Place, turn: geo.Quat, dye: u32, pattern: bloodbit.Texture) -> matter.Lump {
+    let lump = me.stuff.cloth(cloth, at, turn)
+    let colour = geo.hex(dye)
+    let material = scene.shader(DYED)
+    scene.give(material, "dye", [colour.r, colour.g, colour.b])
+    scene.give_texture(material, "pattern", pattern)
+    me.skins.push(matter.Skin.new(mut scene, me.stuff, lump, material: material))
+    lump
+}
+
+fn Dyeworks.bale(mut me: Dyeworks, mut scene: bloodbit.Scene, size: geo.Vec3, at: geo.Place, turn: f32, colour: u32) {
+    let lump = me.stuff.soft(matter.Form.block(size, 0.12, 0.13), matter.Soft { heavy: size.x * size.y * size.z * 45.0, firm: 3.5, wobble: 0.35 }, at, geo.Quat.turned(geo.Vec3.UP, turn))
+    me.skins.push(matter.Skin.new(mut scene, me.stuff, lump, colour: colour, roughness: 0.95, sheen: 0x8a7a66))
+}
+
+fn Dyeworks.clear(mut me: Dyeworks, mut scene: bloodbit.Scene) {
+    me.hand = .Empty
+    for lump in me.stuff.all() { me.stuff.remove(lump) }
+    for skin in mut me.skins { skin.show(mut scene, me.stuff) }
+    for list in [std.mem.take(mut me.loose), std.mem.take(mut me.jars), std.mem.take(mut me.shards)] { for one in list { me.space.remove(one.body); scene.remove(one.node) } }
+    me.skins = []
+    me.stones = []
+}
+
+/// A jar that is hit harder than clay bears falls into pieces of its wall.
+fn Dyeworks.break_jars(mut me: Dyeworks, mut scene: bloodbit.Scene) {
+    let i = me.jars.len()
+    while i > 0 {
+        i -= 1
+        let jar = me.jars[i]
+        let knock = me.hits.find({ (one: bump.Knock) -> bool => (one.one == jar.body || one.other == jar.body) && one.hard > CLAY_BEARS }) ?? continue
+        let _ = me.jars.remove(i) ?? return
+        for shard in matter.shatter(mut me.space, jar.body, knock.at, pieces: 9, hollow: 0.009, bursts: 0.6, seed: i.to_i32() + 1) {
+            let node = scene.mesh(scene.geometry(shard.mesh.clone()), at: me.space.at(shard.body), colour: 0xb5673c, roughness: 0.8)
+            me.shards.push(Loose { node, body: shard.body })
+        }
+        scene.remove(jar.node)
+    }
+    me.hits.clear()
+}
+
+fn Dyeworks.fresh(mut me: Dyeworks, mut scene: bloodbit.Scene) {
+    let patterns = [scene.texture(tied(kind)) for kind in 0u64..4]
+    let line = matter.Cloth { across: 1.7, down: 2.0, cell: 0.1, heavy: 0.22, tears: 2600.0 }
+    for (x, z, dye, pattern) in [(2.95f64, -3.55f64, 1u64, 0u64), (4.95, -3.55, 0, 2), (-4.75, -1.4, 2, 1)] {
+        let sheet = me.hang(mut scene, line, geo.place(x, 2.05, z), geo.Quat.IDENTITY, DYES[dye], patterns[pattern])
+        let _ = me.stuff.hang_side(sheet, .Top)
+    }
+    // It lies flat over the beam at first and falls down on both sides.
+    me.hang(mut scene, matter.Cloth { across: 1.2, down: 2.3, cell: 0.1, heavy: 0.35 }, geo.place(-1.0, 1.12, 2.3), geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI * 0.5), DYES[3], patterns[0])
+    me.bale(mut scene, geo.vec3(1.1, 0.5, 0.8), geo.place(-4.6, 0.27, 2.0), 0.1, 0xd9c7a0)
+    me.bale(mut scene, geo.vec3(1.0, 0.45, 0.75), geo.place(-4.5, 0.78, 2.05), -0.15, 0xb98a55)
+    me.bale(mut scene, geo.vec3(0.9, 0.4, 0.7), geo.place(-4.65, 1.24, 2.0), 0.3, 0xe6dcc4)
+    me.bale(mut scene, geo.vec3(0.8, 0.5, 0.8), geo.place(-3.2, 0.27, 2.7), 0.6, 0x8a4b32)
+    for (x, z, wide) in [(-2.0f64, -0.6f64, 0.28f32), (-0.6, -0.2, 0.22), (1.4, -1.4, 0.32)] {
+        let bowl = scene.cylinder(wide, 0.16, at: .{ x, y: 0.62, z }, colour: 0xa8713f, roughness: 0.7)
+        me.loose.push(Loose { node: bowl, body: scene.stone(bowl, mut me.space, wide * wide * 180.0) })
+    }
+    let clay = scene.geometry(jar())
+    for (i, x, y, z) in [(0u64, -5.55f64, 0.25f64, 0.7f64), (1, -5.5, 0.25, 0.1), (2, -5.05, 0.25, 0.45), (3, -2.5, 1.0, 0.475), (4, 2.55, 1.0, 0.475), (5, 1.25, 0.25, 2.2), (6, 0.8, 0.25, 2.6)] {
+        let node = scene.mesh(clay, at: geo.place(x, y, z), colour: if i % 3 == 0 { 0xb5673c } else if i % 3 == 1 { 0xd79a6a } else { 0x8f4a2c }, roughness: 0.75)
+        me.jars.push(Loose { node, body: scene.stone(node, mut me.space, CLAY_WEIGHS) })
+    }
+    let crate = scene.box(0.5, 0.4, 0.5, at: .{ x: 0.6, y: 0.8, z: -0.9 }, colour: 0x9a6b40, roughness: 0.85)
+    me.loose.push(Loose { node: crate, body: scene.stone(crate, mut me.space, 38.0) })
+}
+
+impl bloodbit.Game for Dyeworks {
+    fn start(mut app: bloodbit.App) -> Dyeworks {
+        app.action("gate", "Gate", keys: [.G], pad: [.West])
+        app.action("wind", "Wind", keys: [.V], pad: [.North])
+        app.action("again", "Again", keys: [.R], pad: [.Start])
+        app.scene.sun(at: .{ x: -5.0, y: 9.0, z: 6.0 }, colour: 0xfff0d2, energy: 1.75, reach: 40.0)
+        app.scene.sky = .Some(.{ top: 0x2f74b8, horizon: 0xc4dbe6, ground: 0xc9a679, energy: 0.6 })
+        let me = Dyeworks { plume: matter.Plume.new(mut app.scene, 0xf6f2ec, 0xc9c2bd) }
+        app.orbit(me.orbit)
+        app.hold_camera()
+        build_yard(mut app.scene, mut me.space)
+        for (a, b) in [(geo.place(1.95, 0.0, -3.55), geo.place(1.95, 3.1, -3.55)), (geo.place(5.95, 0.0, -3.55), geo.place(5.95, 3.1, -3.55)), (geo.place(1.95, 3.1, -3.55), geo.place(5.95, 3.1, -3.55)), (geo.place(-3.7, 0.0, -1.4), geo.place(-3.7, 3.1, -1.4)), (geo.place(-6.0, 3.1, -1.4), geo.place(-3.7, 3.1, -1.4)), (geo.place(-1.75, 1.0, 2.3), geo.place(-0.25, 1.0, 2.3)), (geo.place(-1.7, 0.0, 2.3), geo.place(-1.7, 1.0, 2.3)), (geo.place(-0.3, 0.0, 2.3), geo.place(-0.3, 1.0, 2.3))] { pole(mut app.scene, mut me.space, a, b) }
+        let board = app.scene.box(0.7, 0.36, 0.17, at: GATE.add(.{ y: 0.6 }), colour: WOOD, roughness: 0.85)
+        me.gate = Loose { node: board, body: app.scene.body(board, mut me.space) }
+        me.fresh(mut app.scene)
+        let stream = matter.Water.over(me.space, WET, 0.125)
+        stream.open = matter.Edges { right: true, front: true }
+        stream.springs.push(matter.Spring { at: geo.place(-5.3, 1.5, -4.0), much: 0.09, reach: 0.25 })
+        stream.fill(0.52, geo.Room { at: geo.place(-3.0, 0.0, -2.5), size: geo.vec3(6.0, 1.0, 2.9) })
+        stream.fill(0.97, geo.Room { at: geo.place(-1.4, 0.0, -4.3), size: geo.vec3(2.8, 1.0, 1.6) })
+        me.waters.push(stream)
+        me.faces.push(matter.Surface.new(mut app.scene, me.waters[0], app.scene.shader(matter.look(0x2a6a63, 2.2))))
+        for i in 0u64..3 {
+            let room = geo.Room { at: geo.place(1.8 + i.to_f64() * 1.6, 0.0, 1.8), size: geo.vec3(1.0, 1.0, 1.0) }
+            let vat = matter.Water.over(me.space, room, 0.1)
+            vat.fill(0.58, room)
+            me.waters.push(vat)
+            me.faces.push(matter.Surface.new(mut app.scene, me.waters[i + 1], app.scene.shader(matter.look(DYES[i], 0.18))))
+        }
+        me.steam.chimneys.push(matter.Chimney { at: geo.place(3.9, 0.7, 2.3), rate: 9.0, reach: 0.4, rises: 0.7, life: 3.5, size: 0.12, grows: 0.42, thick: 0.35 })
+        me.words = app.label("")
+        me
+    }
+
+    fn turn(mut me: Dyeworks, mut app: bloodbit.App) {
+        if app.input.did("gate") { me.shut = !me.shut }
+        if app.input.did("wind") { me.wind = (me.wind + 1) % WINDS.len() }
+        app.say(me.words, "${WINDS[me.wind].0}${if me.shut { ", the gate is shut" } else { "" }}")
+        me.blows += (WINDS[me.wind].1 - me.blows) * std.f32.min(app.seconds * 1.5, 1.0)
+        app.scene.wind.way = geo.vec3(me.blows * 0.85, 0.0, me.blows * 0.5)
+        app.scene.wind.gusts = 0.6
+        if app.input.did("again") { me.clear(mut app.scene); me.fresh(mut app.scene) }
+        me.hold(mut app)
+    }
+
+    fn bodies(mut me: Dyeworks, mut app: bloodbit.App, step: |mut bump.Space, f32| -> ()) { me.move_all(mut app, step) }
+}
+
+fn Dyeworks.move_all(mut me: Dyeworks, mut app: bloodbit.App, step: |mut bump.Space, f32| -> ()) {
+    for _ in 0..me.beat.steps(app.seconds) { me.move_gate(me.beat.each); step(mut me.space, me.beat.each); me.hits.append_copy(me.space.knocks); me.flow(app.scene.wind, me.beat.each) }
+    if me.gate.body != bump.Body.NONE { app.scene.move_to(me.gate.node, me.space.at(me.gate.body)) }
+    me.break_jars(mut app.scene)
+    for list in [me.loose.clone(), me.jars.clone(), me.shards.clone()] { for one in list { me.show(mut app.scene, one) } }
+    me.plume.show(mut app.scene, me.steam)
+    for skin in mut me.skins { skin.show(mut app.scene, me.stuff) }
+    for i in 0..me.faces.len() { me.faces[i].show(mut app.scene, me.waters[i]) }
+}
+
+fn Dyeworks.show(me: Dyeworks, mut scene: bloodbit.Scene, one: Loose) {
+    if me.space.asleep(one.body) { return }
+    scene.move_to(one.node, me.space.at(one.body))
+    scene.set_turn(one.node, me.space.turn(one.body))
+}
+
+fn Dyeworks.flow(mut me: Dyeworks, wind: bump.Wind, seconds: f32) {
+    me.stuff.step(mut me.space, wind, seconds)
+    me.steam.step(me.space, wind, seconds)
+    for water in mut me.waters { water.step(mut me.space, seconds); water.carry(mut me.stuff, seconds) }
+}
+
+fn Dyeworks.move_gate(mut me: Dyeworks, seconds: f32) {
+    let goal: f32 = if me.shut { 0.0 } else { 0.6 }
+    if me.lifted == goal { return }
+    me.lifted = geo.clamp(goal, me.lifted - seconds * 0.8, me.lifted + seconds * 0.8)
+    me.space.move_to(me.gate.body, GATE.add(geo.vec3(0.0, me.lifted, 0.0)))
+    // Looked at from just over the basin, so that a board that hangs higher is no ground.
+    if me.lifted == goal { me.waters[0].read_ground(me.space, geo.Room { at: geo.place(-0.4, 0.0, -2.8), size: geo.vec3(0.8, 1.3, 0.4) }) }
+}
+
+/// The hand of the player.
+fn Dyeworks.hold(mut me: Dyeworks, mut app: bloodbit.App) {
+    let line = app.ray()
+    if app.input.clicked(.Left) {
+        let soft = me.stuff.ray(line.from_, line.way.scale(60.0))
+        let hard = me.space.ray(line.from_, line.way.scale(60.0))
+        let near = if hard is .Some(hit) { hit.distance } else { 60.0 }
+        me.hand = .Empty
+        if soft is .Some(struck) { if struck.distance < near { me.hand = .Soft(me.stuff.hang(struck.lump, struck.at), struck.distance) } }
+        if me.hand is .Empty { if hard is .Some(hit) { if me.space.weight(hit.body) > 0.0 { me.hand = .Hard(hit.body, me.space.turn(hit.body).inverse().apply(hit.at.sub(me.space.at(hit.body))), hit.distance) } } }
+        me.aims = .Some(0.0)
+    }
+    // A short press throws, a long way pulls or turns the view.
+    if me.aims is .Some(far) {
+        me.aims = .Some(far + app.input.moved.length())
+        if !app.input.button(.Left) { me.aims = .None; if far < 8.0 { me.throw(mut app.scene, line) } }
+    }
+    if me.hand is .Empty { me.orbit.update(mut app) }
+    match me.hand {
+        .Empty => {},
+        .Soft(hook, far) => { me.stuff.move_hook(hook, line.at(far)); if !app.input.button(.Left) { me.stuff.let_go(hook); me.hand = .Empty } },
+        .Hard(body, inner, far) => {
+            let at = me.space.at(body).add(me.space.turn(body).apply(inner))
+            let way = line.at(far).sub(at).scale(6.0).sub(me.space.speed_at(body, at))
+            me.space.push(body, way.scale(me.space.weight(body) * std.f32.min(app.seconds * 12.0, 1.0)), at)
+            if !app.input.button(.Left) { me.hand = .Empty }
+        },
+    }
+}
+
+/// Not faster: in one step a stone must not get past a jar.
+const THROWN: f32 = 14.0
+
+fn Dyeworks.throw(mut me: Dyeworks, mut scene: bloodbit.Scene, line: geo.Sight) {
+    // As much higher as it falls on its way.
+    let far = if me.space.ray(line.from_, line.way.scale(30.0)) is .Some(hit) { hit.distance } else { 12.0 }
+    let rises = 9.81 * 0.5 * (far - 1.0) / THROWN
+    let node = scene.sphere(0.09, colour: 0x8d8478, roughness: 0.9)
+    let body = me.space.add(bump.Shape.Ball { radius: 0.09 }, line.at(1.0), heavy: 2.5, speed: line.way.normalized().scale(THROWN).add(geo.vec3(0.0, rises, 0.0)))
+    me.stones.push(Loose { node, body })
+    me.loose.push(Loose { node, body })
+    if me.stones.len() > 12 { let old = me.stones.remove(0) ?? return; me.space.remove(old.body); scene.remove(old.node); me.loose.retain({ (one: Loose) -> bool => one.body != old.body }) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Dyeworks>() } }

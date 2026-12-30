@@ -1,0 +1,162 @@
+/// Bodies, cloth and soft bodies in the water: it carries them by what they press away, and takes them along.
+namespace matter
+
+/// The columns of a body, across and down.
+const LEAST_COLUMNS: u64 = 3
+const MOST_COLUMNS: u64 = 8
+/// How fast a body takes on the speed of still and of fast water.
+const SLOWS: f32 = 1.2
+const DRAGS: f32 = 0.55
+/// The same up and down, where a body makes waves.
+const HEAVES: f32 = 4.0
+/// How fast the water gives way, in shares of a second. At once would let a body and its own waves drive each other.
+const YIELDS: f32 = 3.0
+
+/// The water round a body: how high it is in its middle, how that rises to x and z, and where it flows.
+@derive(Copy) struct Round { level: f32, x: f32, z: f32, flow: geo.Vec3 }
+
+/// The squares round a body, without those that it presses on.
+fn Water.round(water: Water, low: geo.Vec3, high: geo.Vec3) -> Option<Round> {
+    let (left, right) = (water.column(low.x - water.cell * 1.5), water.column(high.x + water.cell * 1.5))
+    let (back, front) = (water.row(low.z - water.cell * 1.5), water.row(high.z + water.cell * 1.5))
+    let middle = low.add(high).scale(0.5)
+    let (count, level, flow) = (0.0f32, 0.0f32, geo.Vec3.ZERO)
+    let (x_rise, x_wide, z_rise, z_wide) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for z in back..front + 1 {
+        for x in left..right + 1 {
+            if x != left && x != right && z != back && z != front { continue }
+            let i = z * water.across + x
+            if water.deep[i] <= FILM * 1.5 { continue }
+            let top = water.ground[i] + water.deep[i] + water.load[i]
+            let (a, b) = ((x.to_f32() + 0.5) * water.cell - middle.x, (z.to_f32() + 0.5) * water.cell - middle.z)
+            count += 1.0
+            level += top
+            flow = flow.add(water.flow_in(i))
+            x_rise += a * top; x_wide += a * a; z_rise += b * top; z_wide += b * b
+        }
+    }
+    if count == 0.0 { return .None }
+    // With less than half of the squares wet there is no slope to see.
+    let whole = count > (right - left + front - back).to_f32()
+    .Some(Round { level: level / count, x: if whole { slope(x_rise, x_wide) } else { 0.0 }, z: if whole { slope(z_rise, z_wide) } else { 0.0 }, flow: flow.over(count) })
+}
+
+/// A body does not feel the small slopes, which are mostly its own waves: they would let it swing for ever.
+fn slope(rise: f32, wide: f32) -> f32 {
+    let slope = if wide > 0.0 { rise / wide } else { 0.0 }
+    geo.clamp(slope - geo.clamp(slope, -0.03, 0.03), -0.5, 0.5)
+}
+
+/// Pushes all bodies in the water, and says whether one of them changes it.
+fn Water.float_all(mut water: Water, mut space: bump.Space, seconds: f32) -> bool {
+    let highest: f32 = 0.0
+    for z in 0..water.down { let (first, last) = water.wet[z]; for i in z * water.across + first.to_u64()..z * water.across + last.to_u64() { highest = std.f32.max(highest, water.ground[i] + water.deep[i] + water.load[i]) } }
+    let items: Vec<u32> = []
+    if highest > 0.0 { space.within(water.base, water.base.add(geo.vec3(water.across.to_f32() * water.cell, highest, water.down.to_f32() * water.cell)), 4294967295, 4294967295, { item => items.push(item) }) }
+    let old = std.mem.take(mut water.floats)
+    let changed = false
+    for item in items {
+        let stand = space.stand(item)
+        if stand.light == 0.0 { continue }
+        let body = space.numbered(item)
+        let before = std.slice.partition_point(old, { one => one.body.number() < item })
+        let known = before < old.len() && old[before].body == body
+        let (a, b) = space.room_of(item)
+        let (low, high) = (a.sub(water.base), b.sub(water.base))
+        let round = water.round(low, high) ?? continue
+        if stand.asleep && known {
+            if std.f32.abs(old[before].level - round.level) < 0.015 && round.flow.length() < 0.1 { water.floats.push(Float { body, level: round.level, cells: old[before].cells.clone() }); continue }
+            space.rouse(item)
+        }
+        let float = water.float(mut space, item, low, high, round, seconds)
+        if float.cells.is_empty() { continue }
+        if !known && stand.speed.y < -1.0 { water.splashes.push(Splash { at: geo.Place { x: stand.middle.x, y: water.base.y + round.level.to_f64(), z: stand.middle.z }, hard: -stand.speed.y / stand.light, body }) }
+        water.floats.push(float)
+        if !known || stand.speed.length_squared() > 0.0025 { changed = true }
+    }
+    if old.len() != water.floats.len() { changed = true }
+    if old.is_empty() && water.floats.is_empty() && !water.pressed { return changed }
+    let part = std.f32.min(YIELDS * seconds, 1.0)
+    let goals: Vec<f32> = Vec.filled(water.load.len(), 0.0f32)
+    let each = 1.0 / (water.cell * water.cell)
+    for one in water.floats { for (i, room) in one.cells { goals[i.to_u64()] += room * each } }
+    water.pressed = false
+    for i in 0..goals.len() {
+        let way = goals[i] - water.load[i]
+        if std.f32.abs(way) > 0.0005 { changed = true; water.load[i] += way * part } else { water.load[i] = goals[i] }
+        if water.load[i] != 0.0 { water.pressed = true }
+    }
+    changed
+}
+
+fn Water.float(water: Water, mut space: bump.Space, item: u32, low: geo.Vec3, high: geo.Vec3, round: Round, seconds: f32) -> Float {
+    let stand = space.stand(item)
+    let float = Float { body: space.numbered(item), level: round.level }
+    let here = stand.at.sub(water.base)
+    let heart = stand.middle.sub(water.base)
+    let size = high.sub(low)
+    let (across, down) = (columns(size.x, water.cell), columns(size.z, water.cell))
+    let (wide, long) = (size.x / across.to_f32(), size.z / down.to_f32())
+    let middle = low.add(high).scale(0.5)
+    let breadth = std.f32.max(std.f32.min(size.x, size.z), 0.05)
+    let (speed, spin) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+    for k in 0..down {
+        for i in 0..across {
+            let (x, z) = (low.x + (i.to_f32() + 0.5) * wide, low.z + (k.to_f32() + 0.5) * long)
+            let level = round.level + round.x * (x - middle.x) + round.z * (z - middle.z)
+            if level <= low.y { continue }
+            let (bottom, top) = space.column(item, x - here.x, z - here.z, low.y - here.y, high.y - here.y) ?? continue
+            let square = water.square(water.base.add(geo.vec3(x, 0.0, z))) ?? continue
+            let under = std.f32.min(top + here.y, level) - (bottom + here.y)
+            if under <= 0.0 || water.ground[square] > level { continue }
+            let room = under * wide * long
+            water.spread(mut float.cells, x / water.cell - 0.5, z / water.cell - 0.5, room)
+            let arm = geo.vec3(x, bottom + here.y + under * 0.5, z).sub(heart)
+            let way = round.flow.sub(stand.speed.add(stand.spin.cross(arm)))
+            let hard = geo.vec3(0.0, FALLS + way.y * HEAVES, 0.0).add(way.scale(std.f32.min(SLOWS + DRAGS * way.length() / breadth, 0.3 / (seconds * std.f32.max(room * HEAVY_WATER * stand.light, 1.0))))).scale(room * HEAVY_WATER * seconds)
+            speed = speed.add(hard)
+            spin = spin.add(arm.cross(hard))
+        }
+    }
+    if !float.cells.is_empty() { space.shove(item, geo.Vec3.ZERO, stand.turn, speed.scale(stand.light), stand.turn.apply(stand.ease.apply(stand.turn.inverse().apply(spin)))) }
+    float
+}
+
+/// Shares a room among the four squares round a place, so that nothing jumps when a body goes from one to the next.
+fn Water.spread(water: Water, mut cells: Vec<(u32, f32)>, x: f32, z: f32, room: f32) {
+    let (left, back) = (geo.clamp(x, 0.0, (water.across - 1).to_f32()), geo.clamp(z, 0.0, (water.down - 1).to_f32()))
+    let (i, k) = (std.num.min(left.to_u64(), water.across - 2), std.num.min(back.to_u64(), water.down - 2))
+    let (a, b) = (left - i.to_f32(), back - k.to_f32())
+    let square = k * water.across + i
+    for (at, part) in [(square, (1.0 - a) * (1.0 - b)), (square + 1, a * (1.0 - b)), (square + water.across, (1.0 - a) * b), (square + water.across + 1, a * b)] { if part > 0.0 && water.ground[at] <= water.ground[square] + 0.5 { cells.push((at.to_u32(), room * part)) } }
+}
+
+fn columns(long: f32, cell: f32) -> u64 { std.num.clamp(std.f32.ceil(long / cell).to_u64(), LEAST_COLUMNS, MOST_COLUMNS) }
+
+/// Carries the cloth and the soft bodies that are in the water: `me.water.carry(mut me.stuff, seconds)` after `me.stuff.step`.
+pub fn Water.carry(water: Water, mut stuff: Stuff, seconds: f32) {
+    for piece in mut stuff.pieces {
+        if !piece.alive { continue }
+        let off = piece.base.sub(water.base)
+        // A soft body has its own room, and a cloth is as heavy as the water in it.
+        let (room, loose) = if piece.inside is .Some(inside) { (inside.room / piece.at.len().to_f32(), 0.8f32) } else { (0.0f32, 6.0f32) }
+        let wet = false
+        for i in 0..piece.at.len() {
+            let at = off.add(piece.at[i])
+            if at.x < 0.0 || at.z < 0.0 { continue }
+            let (x, z) = ((at.x / water.cell).to_u64(), (at.z / water.cell).to_u64())
+            if x >= water.across || z >= water.down { continue }
+            let square = z * water.across + x
+            if water.deep[square] <= FILM * 1.5 { continue }
+            let under = water.ground[square] + water.deep[square] + water.load[square] - at.y
+            if under <= 0.0 { continue }
+            let flow = water.flow_in(square)
+            if piece.asleep && flow.length() < 0.05 { continue }
+            wet = true
+            let up = if room > 0.0 { room * HEAVY_WATER * piece.light[i] } else { std.f32.min(under / 0.05, 1.0) * 1.02 }
+            let way = flow.sub(piece.speed[i])
+            piece.speed[i] = piece.speed[i].add(geo.vec3(0.0, up * FALLS * seconds, 0.0)).add(way.scale(std.f32.min((loose + 2.0 * way.length()) * seconds, 0.5)))
+        }
+        if wet && piece.asleep { piece.asleep = false; piece.calm = 0.0 }
+    }
+}

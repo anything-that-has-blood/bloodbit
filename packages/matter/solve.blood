@@ -100,6 +100,7 @@ fn spin_between(from_: geo.Quat, to: geo.Quat, seconds: f32) -> geo.Vec3 {
 fn Stuff.isles(mut stuff: Stuff, space: bump.Space, wind: bump.Wind, seconds: f32) -> Vec<Isle> {
     let count = stuff.pieces.len()
     let around: Vec<Around> = []
+    let quick = space.quick(seconds, 0.04)
     for i in 0..count {
         let piece = stuff.pieces[i]
         let one = Around {}
@@ -113,6 +114,10 @@ fn Stuff.isles(mut stuff: Stuff, space: bump.Space, wind: bump.Wind, seconds: f3
             one.high = piece.base.add(high.add(room))
             let items: Vec<u32> = []
             space.within(one.low, one.high, piece.layer, piece.meets, { item => items.push(item) })
+            for (item, a, b) in quick {
+                if a.x > one.high.x || a.y > one.high.y || a.z > one.high.z || b.x < one.low.x || b.y < one.low.y || b.z < one.low.z { continue }
+                if space.meets_layers(item, piece.layer, piece.meets) && !items.contains(item) { items.push(item) }
+            }
             one.items = items
             if piece.asleep && stuff.stirs(piece, one, space, wind) { stuff.pieces[i].wake() }
         }
@@ -237,6 +242,8 @@ fn Isle.run(mut isle: Isle, space: bump.Space, wind: bump.Wind, seconds: f32) {
         loose.push(light)
     }
     let before: Vec<Vec<geo.Vec3>> = [piece.at.clone() for piece in isle.pieces]
+    // Where each small step began. What touches counts from there, also when a thread was drawn in.
+    let began: Vec<Vec<geo.Vec3>> = before.clone()
     let pressed: Vec<bool> = Vec.filled(isle.presses.len(), false)
     let rounds = isle.rounds(space)
     for turn in 0..SMALL {
@@ -244,24 +251,26 @@ fn Isle.run(mut isle: Isle, space: bump.Space, wind: bump.Wind, seconds: f32) {
         for k in 0..isle.pieces.len() {
             isle.pieces[k].fly(airs[k], isle.pulls[k], loose[k], h)
             let _ = std.slice.copy_from(mut before[k], isle.pieces[k].at)
+            let _ = std.slice.copy_from(mut began[k], isle.pieces[k].at)
             for i in 0..isle.pieces[k].at.len() { if loose[k][i] > 0.0 { isle.pieces[k].at[i] = isle.pieces[k].at[i].add(isle.pieces[k].speed[i].scale(h)) } }
             isle.hold_ties(k, space, loose[k], (turn + 1).to_f32() / SMALL.to_f32(), h)
-            isle.pieces[k].hold_links(loose[k], before[k], h)
+            isle.pieces[k].hold_links(loose[k], mut before[k], h)
             isle.pieces[k].hold_form(loose[k], before[k], h)
         }
+        let goes = [piece.goes() for piece in isle.pieces]
         for round in 0..rounds {
             if round > 0 {
                 for k in 0..isle.pieces.len() {
                     if isle.pieces[k].inside.is_some() { continue }
                     isle.hold_ties(k, space, loose[k], (turn + 1).to_f32() / SMALL.to_f32(), h)
-                    isle.pieces[k].hold_threads(loose[k], before[k], h)
+                    isle.pieces[k].hold_threads(loose[k], mut before[k], h)
                 }
             }
-            for rub in isle.rubs { isle.solve_rub(rub, loose, before, h) }
-            for i in 0..isle.presses.len() { let press = isle.presses[i]; pressed[i] = isle.solve_press(press, loose, before, h) || pressed[i] && round > 0 }
+            for k in 0..isle.pieces.len() { if isle.pieces[k].tears == 0.0 { isle.pieces[k].hold_leads(loose[k]) } }
+            for rub in isle.rubs { isle.solve_rub(rub, loose, began, h) }
+            for i in 0..isle.presses.len() { let press = isle.presses[i]; pressed[i] = isle.solve_press(press, loose, mut before, began, goes, h) || pressed[i] && round > 0 }
         }
         for k in 0..isle.pieces.len() {
-            isle.pieces[k].hold_leads(loose[k])
             for i in 0..isle.pieces[k].at.len() { isle.pieces[k].speed[i] = isle.pieces[k].at[i].sub(before[k][i]).scale(1.0 / h) }
         }
         for i in 0..isle.presses.len() { if pressed[i] { let press = isle.presses[i]; isle.calm_press(press) } }
@@ -273,6 +282,9 @@ fn Isle.run(mut isle: Isle, space: bump.Space, wind: bump.Wind, seconds: f32) {
         isle.tear(k, seconds)
     }
 }
+
+/// How fast the whole piece goes.
+fn Piece.goes(piece: Piece) -> geo.Vec3 { let sum = geo.Vec3.ZERO; for speed in piece.speed { sum = sum.add(speed) }; sum.scale(1.0 / std.num.max(piece.speed.len(), 1).to_f32()) }
 
 fn Rock.go(mut rock: Rock, h: f32) {
     let (speed, spin) = (rock.speed.add(rock.more), rock.spin.add(rock.whirl))
@@ -290,7 +302,8 @@ fn Rock.gives(rock: Rock, arm: geo.Vec3, way: geo.Vec3) -> f32 {
     rock.light + side.dot(rock.ease.apply(side))
 }
 
-fn Rock.push(mut rock: Rock, hard: geo.Vec3, arm: geo.Vec3, h: f32) {
+/// `share` is the part of the push that stays as speed.
+fn Rock.push(mut rock: Rock, hard: geo.Vec3, arm: geo.Vec3, h: f32, share: f32) {
     if rock.light == 0.0 { if rock.asleep { rock.pressed = rock.pressed.add(hard.scale(1.0 / h)) }; return }
     let (speed, spin) = (hard.scale(rock.light), rock.turn.apply(rock.ease.apply(rock.turn.inverse().apply(arm.cross(hard)))))
     rock.at = rock.at.add(speed)
@@ -298,8 +311,8 @@ fn Rock.push(mut rock: Rock, hard: geo.Vec3, arm: geo.Vec3, h: f32) {
     let half = spin.scale(0.5)
     let by = geo.Quat { x: half.x, y: half.y, z: half.z, w: 0.0 }.mul(rock.turn)
     rock.turn = geo.Quat { x: rock.turn.x + by.x, y: rock.turn.y + by.y, z: rock.turn.z + by.z, w: rock.turn.w + by.w }.normalized()
-    rock.more = rock.more.add(speed.scale(1.0 / h))
-    rock.whirl = rock.whirl.add(spin.scale(1.0 / h))
+    rock.more = rock.more.add(speed.scale(share / h))
+    rock.whirl = rock.whirl.add(spin.scale(share / h))
 }
 
 /// The wind at each grain, with the small waves that make a cloth flap; nothing when no wind can move it.
@@ -374,7 +387,7 @@ fn Isle.hold_ties(mut isle: Isle, k: u64, space: bump.Space, loose: [f32], share
             let way = away.scale(1.0 / long)
             let hard = long / (loose[grain] + isle.rocks[r].gives(arm, way))
             isle.pieces[k].at[grain] = isle.pieces[k].at[grain].sub(way.scale(hard * loose[grain]))
-            isle.rocks[r].push(way.scale(hard), arm, h)
+            isle.rocks[r].push(way.scale(hard), arm, h, 1.0)
             isle.rocks[r].touched = true
         }
     }
@@ -382,10 +395,10 @@ fn Isle.hold_ties(mut isle: Isle, k: u64, space: bump.Space, loose: [f32], share
 
 fn Isle.rock_of(isle: Isle, space: bump.Space, body: bump.Body) -> Option<u64> { for r in 0..isle.rocks.len() { if space.numbered(isle.rocks[r].item) == body { return .Some(r) } }; .None }
 
-/// How fast a thread that was drawn out gets short again, in metres a second. More of it throws back what falls into a cloth.
+/// How fast a thread that was drawn out gets short again, in metres a second. The rest of the way gives it no speed: more of it throws back what falls into a cloth.
 const BACK: f32 = 1.0
 
-fn Piece.hold_links(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) {
+fn Piece.hold_links(mut piece: Piece, loose: [f32], mut before: [geo.Vec3], h: f32) {
     let often = 1.0 / (h * h)
     for i in 0..piece.links.len() {
         let link = piece.links[i]
@@ -396,7 +409,11 @@ fn Piece.hold_links(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) 
         let long = way.length()
         if long < 1e-7 { continue }
         let off = long - link.long
-        if off > 0.0 && !link.bends { off = std.f32.min(off, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h) }
+        if off > 0.0 && !link.bends {
+            let whole = off
+            off = std.f32.min(off, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h)
+            if piece.inside.is_none() { piece.draw_in(mut before, a, b, way.scale((whole - off) / (long * sum)), loose) }
+        }
         let hard = off / (sum + link.gives * often)
         let push = way.scale(hard / long)
         piece.links[i].pull = link.pull + hard
@@ -405,8 +422,17 @@ fn Piece.hold_links(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) 
     }
 }
 
-/// Heavy bodies need more than one round to be carried by light threads: up to so many.
-const ROUNDS: u64 = 8
+/// Takes two grains to where their thread is as long as it should be. They get no speed from that.
+fn Piece.draw_in(mut piece: Piece, mut before: [geo.Vec3], a: u64, b: u64, by: geo.Vec3, loose: [f32]) {
+    let (one, other) = (by.scale(loose[a]), by.scale(loose[b]))
+    piece.at[a] = piece.at[a].sub(one)
+    before[a] = before[a].sub(one)
+    piece.at[b] = piece.at[b].add(other)
+    before[b] = before[b].add(other)
+}
+
+/// Heavy bodies need more than one round to be carried by light threads, and so does a cloth that a storm draws out: up to so many.
+const ROUNDS: u64 = 16
 
 fn Isle.rounds(isle: Isle, space: bump.Space) -> u64 {
     let most: f32 = 1.0
@@ -418,11 +444,13 @@ fn Isle.rounds(isle: Isle, space: bump.Space) -> u64 {
     for piece in isle.pieces {
         for tie in piece.ties { for rock in isle.rocks { if rock.light > 0.0 && space.numbered(rock.item) == tie.body { most = std.f32.max(most, rock.heavy * piece.light[tie.grain.to_u64()] / piece.ties.len().to_f32()) } } }
     }
-    std.num.clamp(std.f32.sqrt(most / 10.0).to_u64(), 1, ROUNDS)
+    let taut: f32 = 1.0
+    for piece in isle.pieces { if piece.inside.is_none() { for link in piece.links { if !link.bends { taut = std.f32.max(taut, piece.stretch(link)) } } } }
+    std.num.clamp(std.num.max(std.num.min(std.f32.sqrt(most / 10.0).to_u64(), 8), std.f32.min((taut - 1.0) * 20.0, 100.0).to_u64()), 1, ROUNDS)
 }
 
 /// The links along the threads once more.
-fn Piece.hold_threads(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) {
+fn Piece.hold_threads(mut piece: Piece, loose: [f32], mut before: [geo.Vec3], h: f32) {
     for i in 0..piece.links.len() {
         let link = piece.links[i]
         if link.bends { continue }
@@ -432,7 +460,9 @@ fn Piece.hold_threads(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32
         let way = piece.at[a].sub(piece.at[b])
         let long = way.length()
         if long < link.long { continue }
-        let hard = std.f32.min(long - link.long, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h) / sum
+        let off = std.f32.min(long - link.long, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h)
+        piece.draw_in(mut before, a, b, way.scale((long - link.long - off) / (long * sum)), loose)
+        let hard = off / sum
         let push = way.scale(hard / long)
         piece.links[i].pull = link.pull + hard
         piece.at[a] = piece.at[a].sub(push.scale(loose[a]))

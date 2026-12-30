@@ -1,0 +1,161 @@
+/// Bodies that break anywhere: a box or a hull is cut into smaller hulls round the place of the hit, and all of them together weigh what it weighed.
+namespace matter
+
+/// How a body breaks: `matter.shatter(mut me.space, jar, knock.at, matter.Break { pieces: 14, hollow: 0.02 })`.
+@derive(Copy) pub struct Break {
+    /// About how many pieces. A hollow thing gives some more.
+    pub pieces: u32 = 12
+    /// How near to the hit most cuts lie, from 0 for everywhere to 1 for glass that a stone went through.
+    pub near: f32 = 0.6
+    /// The thickness of the wall in metres, for a jar, a tile or a lamp. 0 for a thing that is full.
+    pub hollow: f32 = 0.0
+    /// Metres a second that the pieces fly away from the hit.
+    pub bursts: f32 = 1.0
+    /// Smaller pieces than so many cubic metres go into the ones beside them.
+    pub least: f32 = 0.00002
+    /// Another number breaks it in another way.
+    pub seed: i32 = 1
+}
+
+/// A piece that is left. Its mesh counts from the place of the body; `UV2.x` is 1 where it broke and 0 where the old skin is.
+pub struct Shard { pub body: bump.Body, pub mesh: stage.Mesh }
+
+/// A side of a block. `skin` belongs to the outside of the whole thing.
+struct Face { normal: geo.Vec3, corners: Vec<geo.Vec3>, skin: bool }
+
+/// Nearer than this two corners are one, in metres.
+const ONE: f32 = 0.0001
+
+/// Breaks a body with a weight whose shape is a box or a hull, and gives its pieces, which fly on with its speed. The body itself is gone then. Another body stays whole, and the list is empty.
+pub fn shatter(mut space: bump.Space, body: bump.Body, at: geo.Place, how: Break = Break {}) -> Vec<Shard> {
+    let shape = space.shape(body) ?? return []
+    let heavy = space.weight(body)
+    let room = space.volume(shape)
+    let whole = [Face { normal: flat.normal, corners: flat.corners.clone(), skin: true } for flat in space.flats(shape)]
+    if whole.is_empty() || heavy <= 0.0 || room <= 0.0 { return [] }
+    let (place, turn) = (space.at(body), space.turn(body))
+    let hit = turn.inverse().apply(at.sub(place))
+    let blocks: Vec<Vec<Face>> = []
+    let seeds = seeds_in(whole, hit, how)
+    for i in 0..seeds.len() {
+        let block = [Face { normal: face.normal, corners: face.corners.clone(), skin: true } for face in whole]
+        for k in 0..seeds.len() {
+            if k == i || block.is_empty() { continue }
+            let way = seeds[k].sub(seeds[i])
+            let normal = way.normalized()
+            block = cut(block, normal, seeds[i].add(way.scale(0.5)).dot(normal))
+        }
+        if block.is_empty() { continue }
+        if how.hollow > 0.0 { for face in block { if face.skin { blocks.push(wall(face, how.hollow)) } } } else { blocks.push(move block) }
+    }
+    let rooms = [room_of(block) for block in blocks]
+    let sum: f32 = 0.0
+    for one in rooms { if one >= how.least { sum += one } }
+    if sum <= 0.0 { return [] }
+    let shards: Vec<Shard> = []
+    let (layer, tag) = (space.layer(body), space.tag(body))
+    for i in 0..blocks.len() {
+        if rooms[i] < how.least { continue }
+        let middle = middle_of(blocks[i])
+        let points: Vec<geo.Vec3> = []
+        for face in blocks[i] { for corner in face.corners { points.push(corner.sub(middle)) } }
+        let there = place.add(turn.apply(middle))
+        let away = there.sub(at)
+        let part = space.hull(points)
+        let speed = space.speed_at(body, there).add(away.normalized().scale(how.bursts / (1.0 + away.length() * 2.0)))
+        let own = space.add(part, there, turn: turn, heavy: heavy * rooms[i] / sum, speed: speed, spin: space.spin(body), layer: layer, tag: tag)
+        shards.push(Shard { body: own, mesh: mesh_of(blocks[i], middle) })
+    }
+    space.remove(body)
+    shards
+}
+
+/// Places in the block, most of them near the hit.
+fn seeds_in(whole: [Face], hit: geo.Vec3, how: Break) -> Vec<geo.Vec3> {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for face in whole { for corner in face.corners { low = low.lower(corner); high = high.higher(corner) } }
+    let chance = geo.Chance.new(how.seed)
+    let seeds: Vec<geo.Vec3> = []
+    let most = std.num.max(how.pieces, 2).to_u64()
+    for _ in 0..most * 20 {
+        if seeds.len() == most { break }
+        let any = low.add(high.sub(low).mul(geo.vec3(chance.single(), chance.single(), chance.single())))
+        if chance.single() < how.near { let share = chance.single(); any = hit.lerp(any, 0.08 + share * share * 0.8) }
+        if !whole.any({ (face: Face) -> bool => any.sub(face.corners[0]).dot(face.normal) > 0.0 }) { seeds.push(any) }
+    }
+    seeds
+}
+
+/// What of a block lies behind a plane.
+fn cut(block: [Face], normal: geo.Vec3, far: f32) -> Vec<Face> {
+    let left: Vec<Face> = []
+    let rim: Vec<geo.Vec3> = []
+    let touched = false
+    for face in block {
+        let corners: Vec<geo.Vec3> = []
+        for i in 0..face.corners.len() {
+            let (a, b) = (face.corners[i], face.corners[(i + 1) % face.corners.len()])
+            let (over, next) = (a.dot(normal) - far, b.dot(normal) - far)
+            if over <= 0.0 { corners.push(a) } else { touched = true }
+            if (over < 0.0 && next > 0.0) || (over > 0.0 && next < 0.0) { let there = a.lerp(b, over / (over - next)); corners.push(there); rim.push(there) }
+            if over == 0.0 { rim.push(a) }
+        }
+        if corners.len() > 2 { left.push(Face { normal: face.normal, corners, skin: face.skin }) }
+    }
+    if !touched { return left }
+    let corners = round(rim, normal)
+    if corners.len() > 2 { left.push(Face { normal, corners, skin: false }) }
+    if left.len() > 3 { left } else { [] }
+}
+
+/// The corners of a flat side in order, to the left when somebody looks at it from outside.
+fn round(points: [geo.Vec3], normal: geo.Vec3) -> Vec<geo.Vec3> {
+    let own: Vec<geo.Vec3> = []
+    for point in points { if !own.any({ (one: geo.Vec3) -> bool => one.distance_to(point) < ONE }) { own.push(point) } }
+    if own.len() < 3 { return [] }
+    let middle = geo.Vec3.ZERO
+    for one in own { middle = middle.add(one) }
+    middle = middle.over(own.len().to_f32())
+    let x = own[0].sub(middle).normalized()
+    let y = normal.cross(x)
+    let turns = [(geo.atan2(one.sub(middle).dot(y), one.sub(middle).dot(x)), one) for one in own]
+    std.slice.sort_by_key(mut turns, { one => one.0 })
+    [one.1 for one in turns]
+}
+
+/// A piece of the wall of a hollow thing: a side of its skin with a thickness.
+fn wall(face: Face, thick: f32) -> Vec<Face> {
+    let count = face.corners.len()
+    let inner = [corner.sub(face.normal.scale(thick)) for corner in face.corners]
+    let faces: Vec<Face> = [Face { normal: face.normal, corners: face.corners.clone(), skin: true }, Face { normal: face.normal.neg(), corners: [inner[count - 1 - i] for i in 0..count], skin: true }]
+    for i in 0..count {
+        let k = (i + 1) % count
+        let normal = face.corners[k].sub(face.corners[i]).cross(face.normal).normalized()
+        faces.push(Face { normal, corners: [face.corners[i], inner[i], inner[k], face.corners[k]], skin: false })
+    }
+    faces
+}
+
+fn room_of(block: [Face]) -> f32 {
+    let base = block[0].corners[0]
+    let sum: f32 = 0.0
+    for face in block { for i in 2..face.corners.len() { sum += face.corners[0].sub(base).dot(face.corners[i - 1].sub(base).cross(face.corners[i].sub(base))) } }
+    std.f32.abs(sum) / 6.0
+}
+
+fn middle_of(block: [Face]) -> geo.Vec3 {
+    let (sum, count) = (geo.Vec3.ZERO, 0.0f32)
+    for face in block { for corner in face.corners { sum = sum.add(corner); count += 1.0 } }
+    sum.over(count)
+}
+
+fn mesh_of(block: [Face], middle: geo.Vec3) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    for face in block {
+        let x = face.corners[1].sub(face.corners[0]).normalized()
+        let y = face.normal.cross(x)
+        let names = [mesh.corner(stage.Corner { place: corner.sub(middle), normal: face.normal, uv: geo.vec2(corner.dot(x), corner.dot(y)), uv2: geo.vec2(if face.skin { 0.0 } else { 1.0 }, 0.0) }) for corner in face.corners]
+        for i in 2..names.len() { mesh.triangle(names[0], names[i], names[i - 1]) }
+    }
+    mesh
+}
