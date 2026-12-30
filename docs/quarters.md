@@ -42,7 +42,7 @@ A house has three forms from near by:
 
 1. **From outside** each pane shows a room that is not there: the look of the house works out what the eye would meet in a box behind the glass. It costs no corner and no second picture.
 2. **26 metres away its rooms are made** by another thread, when the player is slower than 12 metres a second. They wait hidden, and cost memory but no time.
-3. **While somebody can look in**, through a door or a window at most 14 metres away, the true rooms take the place of the painted ones, with their lamps, their sounds and whoever lives there. The change is as soft as the others.
+3. **While somebody can look in**, through a door or a window at most 14 metres away, the true rooms take the place of the painted ones, with their lamps (and [the shadows of these](drawing.md#shadow-pictures-of-lamps-stay)), their sounds and whoever lives there. The change is as soft as the others.
    When nobody can look in any more, all of it hides again. 45 metres away it is gone.
 
 **Doors** open by themselves before those whom `carry` names, and shut behind them. A door is a wall in the space until its rooms are in the picture, so nobody walks into a house that is not there. With a full memory it stays shut.
@@ -164,7 +164,7 @@ impl quarters.Plots for Camp {
 - All houses share one `look`. The faces of `Simple.plain` get the mean colour that the picture has at their `uv`, or that of the whole picture when they have none.
 - The [rules of `layout`](layout.md) give walls no `uv`, so a picture on them needs your own `Plots`.
 - Without files the far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
-- A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either. It would cost too much: four lamps take all 24 shadow pictures of `scene.many_lamps`, and each one is drawn again in every frame. At a place in `suburb` with 8 lamps in rooms that makes 1907 draws of 868, and half of the lamps still have none.
+- Without `scene.many_lamps = true` in `start` the lamps in rooms have no shadows, so some of their light goes through a thin wall. With it 4 of them have one, and 8 with `scene.lamp_pictures = 48`: those that count most for the camera, the lamp of its own room first. Glass throws no shadow. `shadow: false` in a `quarters.Lamp` leaves one out.
 - Bodies of the game that lie in a house, and who lives there, are the work of the game: the package `records` keeps what somebody changed.
 - A saved game does not hold the city. `start` makes it again, as it does with `land.Tiles`.
 - A browser has one thread. It makes the parts between its pictures, so there a fast ride shows simple forms for longer.

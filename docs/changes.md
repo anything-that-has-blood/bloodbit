@@ -10,6 +10,9 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Shadows of lamps cost little where nothing moves**: a shadow picture is painted again only when something in the reach of its lamp changed, and what lies beyond the reach is left out. A game does nothing for it ([drawing.md](drawing.md#shadow-pictures-of-lamps-stay)).
+- **Lamps in the rooms of `quarters` throw shadows** with `scene.many_lamps = true` in `start`, so their light stays in their room. `scene.lamp_pictures = 48` lets 8 lamps have one in place of 4 ([quarters.md](quarters.md#limits)).
+- **With `scene.many_lamps` a shadow comes and goes softly** in a third of a second, and the lamp of the room in which the camera is comes first.
 - **`gl_SampleMask` in a look**, also in browsers: a pixel takes only some of its samples, for soft edges of leaves without an order.
 - **The engine in a new game is 24 MB in place of 445**: it comes without the models, sounds and pictures of the examples ([games.md](games.md#start)). A game that exists takes the new `setup.sh` from `bloodbit/template/setup.sh`; it counts for the next clone.
 - **Pictures by name in a content file**: `picture = "sign"` in a material, in the sky, in particles and in your own structs. A wrong name is told with its line and the likely right one ([content.md](content.md#pictures-by-name)).
