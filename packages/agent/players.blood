@@ -1,0 +1,118 @@
+/// `bots players`: a clumsy, a normal and a good player, and how many of each win. They know no more than the promises of the game: each tries some ways in copies of the moment and takes the one that ends nearest to the goal.
+namespace agent
+
+/// The players with the number of ways that each tries before it goes one.
+const PLAYERS: [(str, u64); 3] = [("clumsy", 1), ("normal", 3), ("good", 8)]
+/// So far a player looks ahead, and so long it goes the way that it took, in turns.
+const AHEAD: u64 = 120
+const GOES: u64 = 40
+
+/// What somebody does from now on.
+struct Plan { bot: Bot, tape: Tape }
+
+/// A game in the hands of a player.
+struct Seat<G> { trial: bloodbit.Trial<G>, plan: Plan, ending: Option<Ending> = Option.None }
+
+fn Seat.go<G: bloodbit.Game + std.Storable>(mut me: Seat<G>, turns: u64, until: std.sync.Atomic<u64>) needs { engine.Os } {
+    until.store(std.sys.Clock.now() + HANGS, .Relaxed)
+    for _ in 0..turns {
+        let turn = me.trial.turns
+        me.plan.bot.decide(me.trial.app, turn, mut me.plan.tape)
+        let (events, _, orders) = me.plan.tape.play(turn)
+        follow_orders<G>(mut me.trial.game, mut me.trial.app, orders)
+        me.trial.turn(events)
+        let told = me.trial.promises
+        me.ending = if told.broken.len() > 0 || me.trial.troubles.len() > 0 { .Some(.Broken) } else if told.won { .Some(.Won) } else if told.lost { .Some(.Lost) } else if me.trial.app.menu.ui.closing is .Some(_) { .Some(.Quit) } else { .None }
+        if me.ending is .Some(_) { return }
+    }
+}
+
+/// How good it is to stand here: less is better.
+fn Seat.worth<G>(me: Seat<G>) -> f32 {
+    match me.ending {
+        .Some(.Won) => 0.0 - 1000000000.0 + me.trial.turns.to_f32()
+        .Some(_) => std.f32.INFINITY
+        .None => me.trial.promises.left
+    }
+}
+
+/// One session of a player that tries so many ways again and again.
+fn plays_ahead<G: bloodbit.Game + std.Storable + std.Clone>(order: Order, tries: u64, place: bloodbit.Place, until: std.sync.Atomic<u64>) -> Session needs { engine.Os } {
+    let tape = Tape.read("")
+    tape.seed = order.number + 1
+    if order.level != "" { tape.put(0, "level ${order.level}") }
+    let trial = bloodbit.trial_in<G>(place, (tape.seed % 2147483647).to_i32())
+    trial.forgiving = true
+    trial.app.unseen = true
+    let seat = Seat { trial: move trial, plan: Plan { bot: Bot.new(order.number), tape: move tape } }
+    while seat.trial.turns < order.turns && seat.ending is .None {
+        let now = seat.trial.turns
+        let best = std.f32.INFINITY
+        let chosen = seat.plan.clone()
+        for i in 0..(if tries == 1 { 0 } else { tries }) {
+            let plan = seat.plan.clone()
+            if i > 0 {
+                plan.bot.chance = geo.Chance.new(((order.number * 7919 + now * 31 + i) % 2000000000).to_i32() + 1)
+                plan.bot.next_way = now
+                plan.bot.next_deed = now
+            }
+            let other = Seat { trial: seat.trial.twin(), plan: plan.clone() }
+            other.go(AHEAD, until)
+            let worth = other.worth()
+            if worth < best { best = worth; chosen = move plan }
+        }
+        seat.plan = move chosen
+        seat.go(std.num.min(GOES, order.turns - now), until)
+    }
+    let turns = seat.trial.turns
+    Session { number: order.number, tape: seat.plan.tape.up_to(turns), turns, ending: seat.ending ?? .Time, least: if seat.trial.promises.has_goal { seat.trial.promises.left } else { 0.0 } }
+}
+
+/// What the sessions of one player came to.
+pub struct Skill { name: str, tries: u64, played: u64 = 0, won: Vec<u64> = [], lost: u64 = 0, best: str = "" }
+
+fn Skill.share(me: Skill) -> f64 { me.won.len().to_f64() / std.num.max(me.played, 1).to_f64() }
+
+/// The sessions of one player. When the time is over no new ones begin, but those that began end: else only the quick ones would count.
+fn skill_of<G: bloodbit.Game + std.Storable + std.Clone>(who: (str, u64), ask: Contest, time: u64) -> Skill needs { engine.Os } {
+    let last = std.sys.Clock.now() + time
+    let tries = who.1
+    let me = Skill { name: who.0.clone(), tries }
+    let fastest = std.u64.MAX
+    let quiet = std.sync.Atomic.new(0u64)
+    while me.played < ask.count && std.sys.Clock.now() < last {
+        let orders = [Order { number: ask.from_ + i, turns: ask.turns, level: ask.level.clone() } for i in me.played..std.num.min(me.played + std.tasks.Tasks.width(), ask.count)]
+        for one in std.tasks.par_map(orders, { order => plays_ahead<G>(order, tries, ask.place, quiet) }) {
+            me.played += 1
+            if one.ending == .Lost { me.lost += 1 }
+            if one.ending != .Won { continue }
+            if one.turns < fastest { fastest = one.turns; me.best = one.tape.clone() }
+            me.won.push(one.turns)
+        }
+    }
+    me.won.sort()
+    me
+}
+
+/// What `bots players` asks for. The step is the last one of its call: `play_on` has the door to the sessions, not the run.
+pub struct Contest { pub count: u64, pub turns: u64, pub level: str, pub from_: u64, pub time: u64, place: bloodbit.Place }
+
+/// The door calls it.
+pub fn contest<G: bloodbit.Game + std.Storable + std.Clone>(ask: Contest) -> Vec<Skill> needs { engine.Os } {
+    let last = std.sys.Clock.now() + ask.time
+    let all: Vec<Skill> = []
+    for who in PLAYERS { all.push(skill_of<G>(who, ask, (last - std.num.min(std.sys.Clock.now(), last)) / (PLAYERS.len() - all.len()))) }
+    all
+}
+
+fn Run.tell_players<G>(mut me: Run<G>, all: [Skill]) needs { std.sys.Fs } {
+    let rows: Vec<Vec<str>> = [["player", "tries", "won", "the middle one", "the fastest", "lost"]]
+    me.felt.retain({ (one: (str, f64)) -> bool => !one.0.starts_with("players.") })
+    for one in all {
+        let (middle, fastest) = if one.won.len() == 0 { ("", "") } else { (seconds_in(one.won[one.won.len() / 2]), seconds_in(one.won[0])) }
+        rows.push([one.name.clone(), if one.tries == 1 { "none" } else { "${one.tries} ways" }, "${rounded(one.share() * 100.0, 0)} % of ${one.played}", middle, fastest, "${one.lost}"])
+        me.felt.push(("players.${one.name}", one.share()))
+        if one.best != "" { me.keep_tape(one.name, one.best) }
+    }
+    me.say(table(rows))
+}

@@ -83,7 +83,6 @@ What works is in the table above. Open:
 contains nothing of them, and the engine measures while the game sets the limits. In this order:
 
 1. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)), and F12 writes a folder for any other problem ([problems.md](problems.md)). Open: to send that folder too, F12 on a page and a phone, and a tape that goes on when the game starts again from its pause menu.
-2. **Bots that know more**: clumsy, normal and good bots would give a curve of how hard a game is.
 
 ## Assets from online platforms
 

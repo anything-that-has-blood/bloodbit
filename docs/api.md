@@ -410,6 +410,16 @@ the shortest that wins: `load bots-won`, 26.1 s
   how hard the game is for somebody who does not know it. When nobody won, the other half goes on from the best moments and from new ones. `load bots-near` is the best one when still nobody won: look there for a gate
   that never opens. It is no proof that nobody can win.
 - The other half also goes on from **moments that nobody had seen**: a thing where it never was, a new level, a new button, more things than before. So they open one door after another, also in a game without a goal: behind four doors that each want another key, 300 sessions by chance never came, and 300 of these came there 7 to 27 times.
+- **How hard is it? `tools/bit GAME bots players 16`** lets three players play it: a clumsy one does things by chance, a normal one tries 3 ways for 2 s in copies of the game before it goes one of them, and a good one 8. They know the goal of `promises` and nothing else, so it needs one.
+
+  ```
+  player  tries   won         the middle one  the fastest  lost
+  clumsy  none    0 % of 16                                0
+  normal  3 ways  92 % of 12  31.7 s          20.5 s       0
+  good    8 ways  100 % of 8  17.4 s          12.5 s       0
+  ```
+
+  Three equal lines say that skill does not count. A good one that loses says that the goal needs a plan of more than 2 s, or that it is too hard. It is the last step of its call; `expect players.normal > 0.3` works in the next one, and `load bots-good` is the fastest that won.
 - Nobody looks at their pictures: `app.unseen` is true, and `pixel` paints nothing. A game that paints by itself can ask it too, but its rules must not. The step `same` plays the input once in this way and once with all pictures, so it finds rules that depend on a picture.
 - `load bots-still` is a session in which the scene stopped to move for 10 s.
 - `expect bots.won = 1` and `expect bots.faults = 0` after `bots` are limits in a test, see [`examples/coins/test.txt`](../examples/coins/test.txt).
