@@ -32,7 +32,7 @@ struct Tarn {
     world: voxel.World, kept: Kept, regions: Map<(i32, i32), Region> = Map.new()
     walk: bloodbit.Walk = bloodbit.Walk { speed: 4.6, fast: 1.55 }, walker: bump.Walker = bump.Walker {}
     sun: bloodbit.Node, near_lamps: Vec<voxel.Spot> = [], beam: bloodbit.Node, hand: bloodbit.Node, torch: bloodbit.Node, dust: bloodbit.Node
-    water: bloodbit.Material, cracks: Cracks, noises: Noises, hud: Hud, goods: Goods, mods: mods.Mods
+    water: bloodbit.Material, cracks: Cracks, weather: Weather, noises: Noises, hud: Hud, goods: Goods, mods: mods.Mods
     puffs: Vec<Puff> = [], glooms: Vec<Gloom> = [], crumbs: Vec<Crumb> = []
     /// After a bite no gloom bites for this long.
     spared: f32 = 0.0
@@ -64,8 +64,10 @@ impl bloodbit.Game for Tarn {
         let more = mods.open(mut app, "examples/tarn/mods", .{ asks: ["block"], deeds: ["put", "say"] })
         let blocks: bloodbit.Book<Block> = more.book(mut app, "blocks", std.bytes.of_str(own_blocks()))
         let goods = Goods.new(blocks, app.saved<Vec<str>>("blocks") ?? [])
+        let noises = Noises.new(mut app)
+        let weather = Weather.new(mut app, noises)
         let me = Tarn {
-            world: new_world(mut app.scene, goods), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app, goods, more), mods: move more, goods
+            world: new_world(mut app.scene, goods), kept, hand, noises, weather, hud: Hud.new(mut app, goods, more), mods: move more, goods
             sun: app.scene.sun(reach: 110.0)
             beam: app.scene.cylinder(0.3, 200.0, at: .{ y: -500.0 }, colour: 0xc4f4ff, alpha: 0.2, unlit: true, shadow: false)
             torch: app.scene.lamp(at: .{ x: 0.3, y: 0.1, z: -0.3 }, parent: app.scene.eye, energy: 0.0, shadow: false)
@@ -186,6 +188,7 @@ fn Tarn.keep(mut me: Tarn, mut app: bloodbit.App) {
     me.kept.turn = me.walk.turn
     app.save("land", me.kept)
     app.save("blocks", me.goods.names)
+    app.save("weather", me.weather.clock)
     me.mods.keep(mut app)
 }
 
@@ -279,7 +282,7 @@ fn Tarn.ledge(me: Tarn, wish: geo.Vec2) -> bool {
 
 fn Tarn.harm(mut me: Tarn, mut app: bloodbit.App, much: f32) {
     me.kept.life -= much
-    app.play(me.noises.hurt)
+    app.play(me.noises.hurt, group: me.noises.near)
     app.rumble(0.7, 0.4, 0.2)
     if me.kept.life > 0.0 { return }
     me.kept.life = LIFE
@@ -321,6 +324,7 @@ fn Tarn.begin_anew(mut me: Tarn, mut app: bloodbit.App) {
     me.puffs.clear()
     me.glooms.clear()
     me.kept = Kept { seed: app.chance.below(1000000).to_u32() }
+    me.weather.clock = 0.0
     me.mods.remember(mut app, "")
     me.bag_open = false
     app.catch_mouse(true)
@@ -357,7 +361,7 @@ fn Tarn.work(mut me: Tarn, mut app: bloodbit.App) {
     if me.dig.tap <= 0.0 {
         me.dig.tap = 0.24
         me.swing = 1.0
-        app.play(me.noises.thud, pitch: 0.9 + app.chance.single() * 0.3)
+        app.play(me.noises.thud, group: me.noises.near, pitch: 0.9 + app.chance.single() * 0.3)
         app.rumble(0.0, 0.2, 0.05)
         me.burst(mut app, found.struck.at.vec3(), what.colour, 3)
     }
@@ -385,7 +389,7 @@ fn Tarn.smash(mut me: Tarn, mut app: bloodbit.App, met: voxel.Met, middle: geo.V
         me.mods.tell("dug", [.Number(met.struck.spot.x.to_f64()), .Number(met.struck.spot.y.to_f64()), .Number(met.struck.spot.z.to_f64()), .Word(me.goods.kind(block).name.clone())])
         for i in old..me.world.parts.len() { falls = falls || me.world.parts[i].model.grid.size.y >= 4; me.topple(i) }
     }
-    app.play(me.noises.crack, pitch: 0.9 + app.chance.single() * 0.3)
+    app.play(me.noises.crack, group: me.noises.near, pitch: 0.9 + app.chance.single() * 0.3)
     if falls { app.rumble(0.7, 0.4, 0.3) } else { app.rumble(0.2, 0.6, 0.1) }
     me.burst(mut app, middle, me.goods.kind(block).colour, 16)
     let (what, count) = me.goods.yield_of(block)
@@ -434,7 +438,7 @@ fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
     me.note(at, what)
     me.mods.tell("built", [.Number(at.x.to_f64()), .Number(at.y.to_f64()), .Number(at.z.to_f64()), .Word(me.goods.kind(what).name.clone())])
     me.swing = 1.0
-    app.play(me.noises.put, pitch: 0.9 + app.chance.single() * 0.25)
+    app.play(me.noises.put, group: me.noises.near, pitch: 0.9 + app.chance.single() * 0.25)
     if what == BEACON && !me.kept.beacon { me.kept.beacon = true; app.play(me.noises.make, pitch: 0.5); me.hud.tell(mut app, "The beacon shines over all lakes!") }
 }
 
@@ -478,11 +482,15 @@ fn Tarn.shade(me: Tarn, mut app: bloodbit.App, node: bloodbit.Node, at: geo.Plac
 /// Sun, moon, sky, fog and lamps.
 fn Tarn.shine(mut me: Tarn, mut app: bloodbit.App) {
     let rests = (app.input.held(.R) || app.input.pad_held(.Back)) && me.walker.stands() && me.glooms.is_empty() && !me.bag_open
-    me.kept.day += app.seconds * (if rests { REST } else { 1.0 }) / DAY
+    let day = app.seconds * (if rests { REST } else { 1.0 }) / DAY
+    me.kept.day += day
     if me.kept.day >= 1.0 { me.kept.day -= 1.0 }
     let turn = me.kept.day * bloodbit.TAU
     let up = bloodbit.sin(turn)
     me.light = bloodbit.clamp(up * 3.0 + 0.3, 0.0, 1.0)
+    let at = me.walker.at
+    me.weather.turn(mut app, me.noises, Here { at, speed: me.walker.speed, open: me.open, top: height(at.x.to_i32(), at.z.to_i32(), me.kept.seed).to_f32(), light: me.light, seed: me.kept.seed }, day)
+    let grey = me.weather.rain
     let sunny = bloodbit.clamp(up * 5.0, 0.0, 1.0)
     let moon = bloodbit.clamp(up * -5.0, 0.0, 1.0)
     let dusk = me.light * (1.0 - sunny)
@@ -490,19 +498,20 @@ fn Tarn.shine(mut me: Tarn, mut app: bloodbit.App) {
     let from_ = geo.vec3(bloodbit.cos(turn) * high, std.f32.max(std.f32.abs(up), 0.08), 0.42)
     app.scene.move_to(me.sun, from_.scale(50.0).place())
     app.scene.look_at(me.sun, geo.Place.ZERO)
-    app.scene.set_light(me.sun, colour: if up >= 0.0 { bloodbit.blend(0xff9a5c, 0xfff0d6, sunny) } else { 0x9db4ff }, energy: 1.65 * sunny + 0.6 * moon, reach: 110.0)
+    app.scene.set_light(me.sun, colour: if up >= 0.0 { bloodbit.blend(0xff9a5c, 0xfff0d6, sunny) } else { 0x9db4ff }, energy: (1.65 * sunny + 0.6 * moon) * (1.0 - grey * 0.7), reach: 110.0)
     if app.every(0.2) {
         me.open = bloodbit.mix(me.open, me.world.bright(app.scene, me.walk.at).sky, 0.25)
         me.place_lamps(mut app)
     }
     let horizon = bloodbit.blend(bloodbit.blend(0x141a38, 0xfbeadb, me.light), 0xf08a6a, dusk * 0.8)
-    app.scene.sky = .Some(.{ top: bloodbit.blend(0x070a20, 0x3f9ad6, me.light), horizon, ground: bloodbit.blend(0x0c0d1c, 0x7a6a72, me.light), energy: bloodbit.mix(0.5, 0.85, me.light) })
+    horizon = bloodbit.blend(horizon, bloodbit.blend(0x10131f, 0xa9b8c2, me.light), grey * 0.85)
+    app.scene.sky = .Some(.{ top: bloodbit.blend(bloodbit.blend(0x070a20, 0x3f9ad6, me.light), bloodbit.blend(0x0a0c16, 0x6f8797, me.light), grey * 0.85), horizon, ground: bloodbit.blend(0x0c0d1c, 0x7a6a72, me.light), energy: bloodbit.mix(0.5, 0.85, me.light) })
     app.scene.ambient = bloodbit.blend(0x20222e, bloodbit.blend(0x0a0d1a, 0x2a3038, me.light), me.open)
     let deep = bloodbit.blend(0x04121c, 0x1f7488, me.light)
     let sinks = me.under_water(me.walk.at.vec3())
     app.scene.filters[0].on = sinks
     if sinks { app.scene.sky = .Some(.{ top: bloodbit.blend(deep, 0x8fdce0, 0.3 * me.light), horizon: deep, ground: deep, energy: 0.8 }) }
-    app.scene.fog = .Some(if sinks { .{ colour: deep, density: 0.09, glow: 0.0 } } else { .{ colour: bloodbit.blend(0x05050c, horizon, me.open), density: bloodbit.mix(0.03, 0.0046, me.open), glow: 0.3 * me.open } })
+    app.scene.fog = .Some(if sinks { .{ colour: deep, density: 0.09, glow: 0.0 } } else { .{ colour: bloodbit.blend(0x05050c, horizon, me.open), density: bloodbit.mix(0.03, 0.0046 + grey * 0.005, me.open), glow: 0.3 * me.open } })
     app.scene.exposure = bloodbit.mix(1.25, 1.0, me.light * me.open)
 }
 
