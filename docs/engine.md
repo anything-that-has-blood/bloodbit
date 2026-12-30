@@ -238,6 +238,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 ## Traps
 
+- A test that opens a device ends it: `ends_clean(mut renderer)` in `render`, `Device.end` elsewhere. Without that the program can end while a thread of the driver still makes a shader, and crash by chance.
 - Depth is reversed: near is 1 and far is 0. `gl_Position.y` turns round at the end of the vertex shader.
 - All colours are those of the screen, also in `stage.Lamp`, `Standard` and `stage.Corner`. Only `Mesh.numbers` and the shaders have them as light.
 - The corners of a mesh have three forms (`packages/stage/form.blood`). `Mesh.push`, the readers beside it, and `records` in `packages/render/renderer.blood` must agree.
