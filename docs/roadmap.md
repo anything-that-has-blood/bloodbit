@@ -78,12 +78,7 @@ What works is in the table above. Open:
 
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **A RenderDoc capture on request**, if RenderDoc is installed. Overdraw, wires, one pass alone and the validation with names are there ([games.md](games.md#the-loop)).
-
-
-**Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
-contains nothing of them, and the engine measures while the game sets the limits. In this order:
-
-1. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)), and F12 writes a folder for any other problem ([problems.md](problems.md)). Open: to send that folder too, F12 on a page and a phone, and a tape that goes on when the game starts again from its pause menu.
+- **A tape that a player sends from a true phone** ([problems.md](problems.md#players-send-it-to-you)): the page and Linux were tried, a phone was not.
 
 ## Assets from online platforms
 

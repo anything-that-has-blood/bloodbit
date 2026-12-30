@@ -119,6 +119,7 @@ again = true
 With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
 the player, and says what is in the report, also that it has all that was typed. The game stands still for so long. Nothing goes out without a click on "Send"; "Never ask again" also ends the tapes.
 
+- For any other problem the player can send a tape too, also from a page and a phone: [`problems: true`](problems.md#players-send-it-to-you).
 - It goes as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. A phone sends it by itself. On Windows, macOS and Linux the program `curl` does, which most of them have; without it the player gets the path of the file.
 - A phone may end a game that sleeps. That is no crash, and nobody asks.
 - Phones refuse `http://`, so the address of a game for players begins with `https://`.

@@ -35,7 +35,7 @@ const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
 /// Those of the numbers of `window.Ask` that a page can do.
-const ASKS = { page: 0, share: 1, send: 5 };
+const ASKS = { page: 0, share: 1, send: 5, own: 6 };
 /// Like `packages/bloodbit/letters.blood`: no text of a server is longer, and none waits longer.
 const LONGEST_TEXT = 65536;
 const LETTER_MS = 40000;
@@ -347,12 +347,15 @@ function makeGlass(waiting, canvas) {
     };
 }
 
+/// A browser refuses more than 64 KB in a request that outlives its page.
+const LONGEST_KEPT = 60000;
+
 /// Sends a file of the game to a server, or asks there for a text when there is none. The number of the answer goes into the file `answer`, and 000 when no whole answer came.
 async function sendLetter(files, address, file, answer) {
     const put = (name, text) => files.set(name, new TextEncoder().encode(text));
     try {
         const about = { credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(LETTER_MS) };
-        const reply = await fetch(address, file ? { ...about, method: "POST", keepalive: true, headers: { "content-type": "text/plain; charset=utf-8" }, body: files.get(file) } : about);
+        const reply = await fetch(address, file ? { ...about, method: "POST", keepalive: files.get(file).length < LONGEST_KEPT, headers: { "content-type": "text/plain; charset=utf-8" }, body: files.get(file) } : about);
         if (!file) {
             const parts = [];
             let size = 0;
@@ -465,13 +468,15 @@ export function windowCalls({ memory, canvas, files }) {
         for (const text of now.slice(same)) waiting.push({ kind: TEXT, text });
         before = now;
     };
+    /// Keys that the game took from the browser.
+    const owned = new Set();
     const onKey = (event) => {
         if (event.isComposing || event.key === "Unidentified" || event.key === "Process") return;
         const pressed = event.type === "keydown";
         waiting.push({ kind: KEY, key: keyOf(event), pressed: Number(pressed), echo: Number(event.repeat), ...held(event) });
         const command = event.ctrlKey || event.metaKey || event.altKey;
         if (pressed && event.key.length === 1 && !command) waiting.push({ kind: TEXT, text: event.key });
-        if (!command && !/^F\d+$/.test(event.key)) event.preventDefault();
+        if (!command && (owned.has(event.key) || !/^F\d+$/.test(event.key))) event.preventDefault();
     };
     const onButton = (event) => {
         if (performance.now() - lifted < AFTER_A_FINGER_MS) return;
@@ -639,6 +644,10 @@ export function windowCalls({ memory, canvas, files }) {
         window_ask(what, name, nameLength, title, titleLength, words, wordsLength) {
             if (what === ASKS.page) {
                 open(memory.text(name, nameLength), "_blank", "noopener");
+                return 1;
+            }
+            if (what === ASKS.own) {
+                owned.add(memory.text(name, nameLength));
                 return 1;
             }
             if (what === ASKS.send) {

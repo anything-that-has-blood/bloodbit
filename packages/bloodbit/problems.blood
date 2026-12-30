@@ -17,6 +17,12 @@ struct Problems {
     may: bool = false
     /// The game runs from its sources, so that `tools/bit` can play it.
     home: bool = false
+    /// A page or a phone: no folder there is within reach of a person, so only the tape goes out.
+    alone: bool = false
+    /// Where the player may send the tape to, empty when the maker has no server.
+    to: str = ""
+    /// The tape while the question stands there.
+    letter: str = ""
     program: str = ""
     version: str = ""
     tape: Vec<str> = []
@@ -42,6 +48,7 @@ struct Problems {
     save: Control = Control {}
     copy: Control = Control {}
     skip: Control = Control {}
+    send: Control = Control {}
 }
 
 /// Writes the folder of a problem after this turn, as F12 does: for a button in a menu of the game.
@@ -55,10 +62,14 @@ fn program_name(path: str) -> str {
 }
 
 fn App.problems_of(app: App, wish: Window, hidden: bool) -> Problems needs { std.sys.Process } {
-    let home = app.place.root == "." && !app.place.on_a_phone()
+    let phone = app.place.on_a_phone()
+    let alone = std.os.target() is .Wasm || phone
+    let home = app.place.root == "." && !alone
+    let given = app.place.variable("BLOODBIT_REPORTS")
+    let to = if given != "" { given } else if wish.problems { wish.reports.clone() } else { "" }
     let wanted = app.place.variable("BLOODBIT_PROBLEMS")
-    let may = !(std.os.target() is .Wasm) && !app.place.on_a_phone() && wanted != "0" && (wanted != "" || !hidden && (home || wish.problems))
-    Problems { may, home, program: program_name(std.sys.Process.self_path() ?? "game"), version: wish.version.clone() }
+    let may = (!phone || to != "") && wanted != "0" && (wanted != "" || !hidden && (home || wish.problems))
+    Problems { may, home, alone, to, program: program_name(std.sys.Process.self_path() ?? wish.title.replace(" ", "-")), version: wish.version.clone() }
 }
 
 /// Begins the tape. `begins` is the frame of its first turn.
@@ -82,6 +93,14 @@ fn Problems.write_down(mut me: Problems, does: [str], frame: u64) {
     me.tape.push(move lines)
 }
 
+/// The tape goes on when the game starts again: it only needs the new seed. A full one begins anew.
+fn Play.note_again<G: Game + std.Storable>(mut play: Play<G>, seed: u64, saves: Saves, turns: u64) needs { std.sys.Fs } {
+    if play.problems.may {
+        if play.problems.full() { play.problems.begin_with(play.app.tape_with(saves, Game.window<G>(), seed.to_i32()), turns) } else { play.problems.tape.push("${play.problems.turn} again $seed\n") }
+    }
+    if play.tape != "" && !(play.session && play.long > LONGEST_TAPE) { host.put_down(play.tape, "${turns - std.num.min(play.begins + 1, turns)} again $seed\n") }
+}
+
 /// Takes the key away from the game, and gives it what happened while the question stood there.
 fn Play.hear_problem<G>(mut play: Play<G>, move events: Vec<window.Event>) -> Vec<window.Event> {
     let left = std.mem.take(mut play.problems.late)
@@ -100,7 +119,7 @@ fn Play.note_time<G>(mut play: Play<G>, seconds: f64) {
     play.problems.times.push_back(Timed { turn: turns, took: Took { frame: play.machine.took, work: play.machine.worked, wait: play.machine.held_up.to_f64() / 1000000.0 } })
     while play.problems.times.len() > TIMES { let _ = play.problems.times.pop_front() }
     if turns % CHECKED_EACH == 0 && !play.problems.full() { play.problems.tape.push("$turns scene ${play.app.scene.state()}\n") }
-    if play.problems.since < GLIMPSE_EACH { return }
+    if play.problems.alone || play.problems.since < GLIMPSE_EACH { return }
     play.problems.since = 0.0
     play.problems.taken = play.problems.seconds
     play.machine.glimpse = .Some(turns)
@@ -114,8 +133,10 @@ fn Play.watch_problems<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.
     }
     let wanted = std.mem.take(mut play.problems.wanted)
     if !std.mem.take(mut play.app.problem) && !wanted || play.app.reports.waits != "" { return }
-    play.write_problem()?
-    if play.problems.folder != "" { play.open_problem() }
+    play.problems.letter = std.text.join(play.problems.tape, "")
+    if !play.problems.full() { play.problems.letter.push("${play.problems.turn + 1} scene ${play.app.scene.state()}\n") }
+    if !play.problems.alone { play.write_problem()?; if play.problems.folder == "" { return } }
+    play.open_problem()
 }
 
 fn Play.write_problem<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -127,9 +148,7 @@ fn Play.write_problem<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.U
     if there(folder) { folder = "$folder-${play.problems.turn + 1}" }
     play.problems.folder = ""
     let turns = play.problems.turn + 1
-    let tape = std.text.join(play.problems.tape, "")
-    if !play.problems.full() { tape.push("$turns scene ${play.app.scene.state()}\n") }
-    if !wrote("$folder/game.tape", std.bytes.of_str(tape)) { return }
+    if !wrote("$folder/game.tape", std.bytes.of_str(play.problems.letter)) { return }
     play.problems.folder = folder.clone()
     play.machine.look(mut play.app.menu.ui)?
     host.save_shot("$folder/screenshot.png", mut play.app.menu.ui)
@@ -197,11 +216,13 @@ fn Play.open_problem<G>(mut play: Play<G>) needs { window.Sdl } {
     play.app.menu.big(title)
     play.problems.field = play.app.menu.field(panel, play.app.own_word("problems.hint", "One line for the makers of the game"))
     play.app.menu.size(play.problems.field, 420.0, 0.0)
-    let _ = play.app.menu.text(panel, play.problems.folder, 420.0)
+    if play.problems.folder != "" { let _ = play.app.menu.text(panel, play.problems.folder, 420.0) }
+    if play.problems.to != "" { let _ = play.app.menu.text(panel, play.app.own_word("problems.about", "\"Send\" gives the makers of the game your line, the version of the game, the system, the graphics card, your saved game, and all keys and clicks since the start, also what you typed. Nothing else sends it."), 420.0) }
     let row = play.app.menu.row(panel)
-    play.problems.save = play.app.menu.button(row, play.app.own_word("problems.save", "Save"))
-    play.problems.copy = play.app.menu.button(row, play.app.own_word("problems.copy", "Save and copy for an agent"))
-    play.problems.skip = play.app.menu.button(row, play.app.own_word("problems.skip", "Without words"))
+    play.problems.send = if play.problems.to == "" { Control {} } else { play.app.menu.button(row, play.app.own_word("problems.send", "Send")) }
+    play.problems.save = if play.app.place.on_a_phone() { Control {} } else { play.app.menu.button(row, play.app.own_word("problems.save", "Save")) }
+    play.problems.copy = if play.problems.alone { Control {} } else { play.app.menu.button(row, play.app.own_word("problems.copy", "Save and copy for an agent")) }
+    play.problems.skip = play.app.menu.button(row, if play.problems.alone { play.app.own_word("problems.not_now", "Not this time") } else { play.app.own_word("problems.skip", "Without words") })
     play.app.menu.focus(play.problems.field)
 }
 
@@ -215,8 +236,10 @@ fn Play.ask_problem<G>(mut play: Play<G>, events: [window.Event], seconds: f64) 
     }
     play.app.menu.signals = play.app.menu.ui.take_signals()
     let copy = play.app.menu.clicked(play.problems.copy)
-    let save = copy || play.app.menu.clicked(play.problems.save) || play.app.menu.sent(play.problems.field) || play.app.menu.ui.closing is .Some(_)
-    if save { play.keep_note(copy) }
+    let send = play.app.menu.clicked(play.problems.send)
+    let save = copy || send || play.app.menu.clicked(play.problems.save) || play.app.menu.sent(play.problems.field) || play.app.menu.ui.closing is .Some(_)
+    if save { play.keep_note(copy, play.app.menu.clicked(play.problems.save) || play.app.menu.sent(play.problems.field)) }
+    if send { play.app.send_problem(play.problems.to, play.problems.letter) }
     if save || skip || play.app.menu.clicked(play.problems.skip) { play.close_problem() }
     play.app.menu.signals.clear()
     play.app.menu.ui.turn(seconds)
@@ -230,15 +253,24 @@ fn Play.ask_problem<G>(mut play: Play<G>, events: [window.Event], seconds: f64) 
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
 }
 
-fn Play.keep_note<G>(mut play: Play<G>, copy: bool) needs { std.sys.Fs, std.sys.Stdio } {
+fn Play.keep_note<G>(mut play: Play<G>, copy: bool, save: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let words = play.app.menu.words(play.problems.field).trim()
+    play.problems.letter = noted(play.problems.letter, words)
+    if play.problems.alone {
+        if save && !play.app.place.on_a_phone() { put_file("problems/${play.problems.program}-${std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S")}.tape", std.bytes.of_str(play.problems.letter)) }
+        return
+    }
     if words != "" { put_file("${play.problems.folder}/note.md", std.bytes.of_str("$words\n")) }
     if copy { play.app.menu.ui.screen.copied = .Some("${if words == "" { "" } else { "$words\n\n" }}A problem in ${play.problems.program}: read ${play.problems.folder}/state.md") }
 }
 
+/// A tape with the words of the player behind its first line.
+fn noted(tape: str, words: str) -> str { if words == "" || !tape.starts_with(REPORT) { tape.clone() } else { "$REPORT\nnote: $words${tape[REPORT.len()..tape.len()]}" } }
+
 /// The game goes on as after a look at another window: no key is down, also on the tape.
 fn Play.close_problem<G>(mut play: Play<G>) {
     play.problems.open = false
+    play.problems.letter = ""
     play.problems.late.insert(0, .Away) ?? {}
     play.app.menu.ui.keep_keys_in(play.problems.fence)
     play.app.menu.remove(play.problems.layer)

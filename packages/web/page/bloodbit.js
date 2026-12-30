@@ -117,6 +117,7 @@ function pageCalls(memory, files, times, given, waits) {
         },
         page_write(path, length, from, size) {
             const bytes = memory.bytes(from, size).slice();
+            if (FOR_THE_PLAYER.test(name(path, length))) { download(name(path, length), bytes); return; }
             files.set(name(path, length), bytes);
             times.set(name(path, length), Date.now());
             if (!PASSING.test(name(path, length))) keepFile(name(path, length), bytes, times.get(name(path, length)));
@@ -126,6 +127,17 @@ function pageCalls(memory, files, times, given, waits) {
             return value === null ? -1 : memory.putText(to, room, value);
         },
     };
+}
+
+/// A tape of a problem that the player saves.
+const FOR_THE_PLAYER = /^problems\/[^/]+$/;
+
+function download(path, bytes) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([bytes], { type: "text/plain" }));
+    link.download = path.replace(/^problems\//, "");
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 /// Letters to a server and their answers. The browser does not keep them.
