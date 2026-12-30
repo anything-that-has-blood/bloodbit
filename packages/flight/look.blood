@@ -1,0 +1,245 @@
+/// The picture and the sound of the aircraft: bodies whose rudders, flaps, wheels and propellers move as the numbers say.
+namespace flight
+
+struct Made { stuff: Stuff, geometry: bloodbit.Geometry, at: geo.Vec3, axis: geo.Vec3, drives: Drives }
+
+/// One kind, built once for all of it.
+struct Stock { pieces: Vec<Made> = [], motor: Option<bloodbit.Sound> = Option.None }
+
+struct Seen { body: bloodbit.Node, pieces: Vec<bloodbit.Node> = [], blades: f32 = 0.0, motor: Option<bloodbit.Voice> = Option.None, air: Option<bloodbit.Voice> = Option.None, shakes: Option<bloodbit.Voice> = Option.None, touched: f32 = 0.0, arrows: Vec<bloodbit.Node> = [] }
+
+struct Skins { paint: bloodbit.Material, dark: bloodbit.Material, glass: bloodbit.Material, disc: bloodbit.Material, arrow: bloodbit.Geometry, light: bloodbit.Material, air: bloodbit.Sound, shakes: bloodbit.Sound, chirp: bloodbit.Sound }
+
+/// `sight: flight.Sight` in the game, and in each turn `me.sight.show(mut app, me.fleet, me.space, me.beat.between())`.
+pub struct Sight {
+    pub sounds: bool = true
+    /// Materials of the game in place of the ready ones, for the painted parts and for the glass. The colour of an aircraft comes to them as `COLOR`.
+    pub paint: bloodbit.Material = bloodbit.Material.NONE
+    pub glass: bloodbit.Material = bloodbit.Material.NONE
+    /// Draws the force on each part as an arrow: blue for wings, yellow for motors, green for wheels and floats, grey for the body, and red where the air has left a wing. One metre is so many newtons for each kilogram of the aircraft.
+    pub forces: Option<f32> = Option.None
+    stock: Vec<Option<Stock>> = []
+    seen: Vec<Option<Seen>> = []
+    skins: Option<Skins> = Option.None
+}
+
+/// The node of an aircraft, for a camera or a lamp of the game. None before the first `show`.
+pub fn Sight.node(me: Sight, plane: u64) -> Option<bloodbit.Node> { if plane < me.seen.len() && me.seen[plane] is .Some(one) { .Some(one.body) } else { .None } }
+
+/// The numbers of the file have changed: all aircraft are built again.
+pub fn Sight.renew(mut me: Sight, mut app: bloodbit.App) {
+    for one in me.seen { if one is .Some(seen) { seen.leave(mut app) } }
+    for one in me.stock { if one is .Some(stock) { for piece in stock.pieces { app.scene.free_geometry(piece.geometry) } } }
+    me.seen = []
+    me.stock = []
+}
+
+fn Sight.skins_of(me: Sight, mut app: bloodbit.App) -> Skins {
+    Skins {
+        paint: if me.paint == bloodbit.Material.NONE { app.scene.material(roughness: 0.4, coat: 0.6) } else { me.paint }
+        dark: if me.paint == bloodbit.Material.NONE { app.scene.material(roughness: 0.7) } else { me.paint }
+        glass: if me.glass == bloodbit.Material.NONE { app.scene.material(colour: 0x1b2a34, roughness: 0.08, coat: 1.0) } else { me.glass }
+        disc: app.scene.material(colour: 0x2a2a2c, alpha: 0.16, clear: true, unlit: true)
+        arrow: app.scene.geometry(arrow()), light: app.scene.material(unlit: true)
+        air: app.sounds.make(rush(0.12, 11)), shakes: app.sounds.make(rumble()), chirp: app.sounds.make(chirp())
+    }
+}
+
+fn stock_of(mut app: bloodbit.App, craft: Craft, sounds: bool) -> Stock {
+    let stock = Stock {}
+    if craft.look.model == "" { for piece in craft.body() { stock.pieces.push(Made { stuff: piece.stuff, geometry: app.scene.geometry(piece.mesh.clone()), at: piece.at, axis: piece.axis, drives: piece.drives }) } }
+    if sounds && craft.motor.len() > 0 { stock.motor = .Some(app.sounds.make(motor_loop(craft.motor[0]))) }
+    stock
+}
+
+/// Shows all aircraft. `part` is how far the picture is between the last two steps: `beat.between()`.
+pub fn Sight.show(mut me: Sight, mut app: bloodbit.App, fleet: Fleet, space: bump.Space, part: f32 = 1.0) {
+    if me.skins is .None { me.skins = .Some(me.skins_of(mut app)) }
+    let skins = me.skins ?? return
+    while me.stock.len() < fleet.hangar.craft.all.len() { me.stock.push(.None) }
+    while me.seen.len() < fleet.all.len() { me.seen.push(.None) }
+    for i in 0..fleet.all.len() {
+        let plane = fleet.all[i]
+        if plane.gone { if std.mem.replace(mut me.seen[i], .None) is .Some(old) { old.leave(mut app) }; continue }
+        let at = plane.kind.to_u64()
+        if at >= fleet.hangar.craft.all.len() { continue }
+        let craft = fleet.hangar.craft.all[at]
+        if me.stock[at] is .None { me.stock[at] = .Some(stock_of(mut app, craft, me.sounds)) }
+        let stock = std.mem.replace(mut me.stock[at], .None) ?? continue
+        let seen = std.mem.replace(mut me.seen[i], .None) ?? build(mut app, craft, plane.colour ?? craft.look.colour, stock, skins)
+        let (place, turn) = fleet.between(space, i, part)
+        app.scene.move_to(seen.body, place)
+        app.scene.set_turn(seen.body, turn)
+        seen.moves(mut app, plane, craft, stock)
+        if me.sounds { seen.sing(mut app, plane, craft, stock, skins) }
+        seen.draw(mut app, plane, craft, me.forces, skins)
+        me.stock[at] = .Some(move stock)
+        me.seen[i] = .Some(move seen)
+    }
+}
+
+fn build(mut app: bloodbit.App, craft: Craft, paint: u32, stock: Stock, skins: Skins) -> Seen {
+    let seen = Seen { body: app.scene.group() }
+    if craft.look.model != "" { let _ = app.model(craft.look.model, parent: seen.body) }
+    for piece in stock.pieces {
+        let (material, colour): (bloodbit.Material, u32) = match piece.stuff { .Paint => (skins.paint, paint), .Trim => (skins.paint, craft.look.trim), .Dark => (skins.dark, if piece.drives is .Wheel { .. } { 0x35322f } else { 0x3a3532 }), .Glass => (skins.glass, if skins.glass == skins.paint { 0x1b2a34 } else { bloodbit.WHITE }), .Disc => (skins.disc, bloodbit.WHITE) }
+        seen.pieces.push(app.scene.mesh(piece.geometry, at: piece.at.place(), parent: seen.body, material: material, colour: colour, shadow: piece.stuff != .Disc))
+    }
+    seen
+}
+
+fn Seen.leave(me: Seen, mut app: bloodbit.App) {
+    app.scene.remove(me.body)
+    for voice in [me.motor, me.air, me.shakes] { if voice is .Some(one) { app.sounds.stop(one) } }
+}
+
+/// So fast blades are only a disc, in turns a minute.
+const BLURS: f32 = 500.0
+
+fn Seen.moves(mut me: Seen, mut app: bloodbit.App, plane: Plane, craft: Craft, stock: Stock) {
+    let rudders = plane.rudders
+    for i in 0..stock.pieces.len() {
+        let (piece, node) = (stock.pieces[i], me.pieces[i])
+        match piece.drives {
+            .Still => {}
+            .Hinge { moves, side, down, up } => {
+                let much = side * match moves { .Pitch => rudders.pitch, .Roll => rudders.roll, .Yaw => rudders.yaw, _ => rudders.flaps }
+                app.scene.set_turn(node, geo.Quat.turned(piece.axis, much * if much > 0.0 { down } else { up }))
+            }
+            .Plate => { app.scene.show(node, rudders.plates > 0.02); app.scene.stretch_to(node, geo.vec3(1.0, std.f32.max(rudders.plates, 0.02), 1.0)) }
+            .Wheel { leg } => {
+                let (one, foot) = (craft.leg[leg.to_u64()], plane.feet[leg.to_u64()])
+                let rests = GRAVITY / geo.pow(one.spring * geo.TAU, 2.0)
+                app.scene.move_to(node, piece.at.add(geo.vec3(0.0, geo.clamp(foot.press - rests, -rests, one.travel), 0.0)).place())
+                app.scene.set_turn(node, geo.Quat.turned(geo.Vec3.UP, -foot.steer).mul(geo.Quat.turned(geo.Vec3.RIGHT, -foot.turned)))
+            }
+            .Blades { motor } => {
+                let turns = plane.motors[motor.to_u64()].turns
+                // Faster than this the eye sees them stand still or go backwards.
+                if motor == 0 { me.blades = geo.wrap(me.blades + std.f32.min(turns / 60.0 * geo.TAU, 23.0) * app.seconds, geo.TAU) }
+                app.scene.set_turn(node, geo.Quat.turned(piece.axis, if craft.motor[motor.to_u64()].right { -me.blades } else { me.blades }))
+            }
+            .Disc { motor } => app.scene.show(node, plane.motors[motor.to_u64()].turns > BLURS)
+        }
+    }
+}
+
+/// Where the force on each part is drawn, in the order of `Plane.forces`, and its colour.
+fn Craft.spots(me: Craft) -> Vec<(geo.Vec3, u32)> {
+    let all: Vec<(geo.Vec3, u32)> = []
+    for one in me.wing { all.push((one.at.add(geo.vec3(0.0, if one.upright { one.span * 0.45 } else { 0.0 }, 0.0)), 0x2f7fd0)) }
+    for one in me.trunk { all.push((one.at.add(geo.vec3(0.0, 0.0, one.size.z * 0.4)), 0x8a8f96)) }
+    for one in me.motor { all.push((one.at, 0xf0b429)) }
+    for one in me.leg { all.push((one.at, 0x57a55a)) }
+    for one in me.float { all.push((one.at.add(geo.vec3(0.0, 0.0, one.size.z * 0.5)), 0x57a55a)) }
+    all
+}
+
+/// One metre long, from its place up.
+fn arrow() -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    mesh.join(bloodbit.cylinder(0.045, 0.8), geo.Transform { origin: geo.vec3(0.0, 0.4, 0.0) })
+    mesh.join(bloodbit.cone(0.13, 0.24), geo.Transform { origin: geo.vec3(0.0, 0.88, 0.0) })
+    mesh
+}
+
+fn Seen.draw(mut me: Seen, mut app: bloodbit.App, plane: Plane, craft: Craft, scale: Option<f32>, skins: Skins) {
+    let metre = scale ?? 0.0
+    if metre <= 0.0 { for one in me.arrows { app.scene.remove(one) }; me.arrows = []; return }
+    let spots = craft.spots()
+    while me.arrows.len() < spots.len() { me.arrows.push(app.scene.mesh(skins.arrow, parent: me.body, material: skins.light, shadow: false)) }
+    for i in 0..std.num.min(spots.len(), plane.forces.len()) {
+        let ((at, colour), force) = (spots[i], plane.forces[i])
+        let long = force.push.length() / (metre * std.f32.max(plane.heavy, 0.01))
+        app.scene.show(me.arrows[i], long > 0.05)
+        if long <= 0.05 { continue }
+        app.scene.move_to(me.arrows[i], at.place())
+        app.scene.set_turn(me.arrows[i], geo.Quat.between(geo.Vec3.UP, force.push.normalized()))
+        app.scene.stretch_to(me.arrows[i], geo.vec3(1.0, long, 1.0))
+        app.scene.paint(me.arrows[i], if force.stalled > 0.25 { 0xe0402a } else { colour })
+    }
+}
+
+/// Keeps one voice going, and starts it when it is first heard.
+fn keep(mut app: bloodbit.App, mut voice: Option<bloodbit.Voice>, sound: bloodbit.Sound, how: bloodbit.Playback) {
+    if voice is .Some(one) { app.sounds.change(one, how) } else if how.volume > 0.0 { voice = .Some(app.sounds.play(sound, how)) }
+}
+
+fn Seen.sing(mut me: Seen, mut app: bloodbit.App, plane: Plane, craft: Craft, stock: Stock, skins: Skins) {
+    if stock.motor is .Some(sound) {
+        let (spool, motor) = (plane.motors[0], craft.motor[0])
+        let (pitch, volume) = if motor.drive == .Jet { (0.45 + 0.6 * spool.turns, 0.06 + 0.4 * spool.turns) } else { (spool.turns / motor.turns, if spool.turns < 60.0 { 0.0 } else { 0.1 + 0.3 * spool.power / std.f32.max(motor.power, 1.0) }) }
+        keep(mut app, mut me.motor, sound, bloodbit.Playback { volume: if spool.runs || pitch > 0.1 { volume } else { 0.0 }, pitch: geo.clamp(pitch, 0.12, 2.0), repeat: true, from: me.body, near: 12.0, reach: 900.0, fast: true })
+    }
+    let much = geo.clamp(plane.dial / 60.0, 0.0, 1.6)
+    keep(mut app, mut me.air, skins.air, bloodbit.Playback { volume: much * much * 0.2 * (1.0 + plane.rudders.flaps * 0.5 + plane.rudders.plates), pitch: 0.6 + much * 0.7, repeat: true, from: me.body, near: 10.0, reach: 160.0 })
+    keep(mut app, mut me.shakes, skins.shakes, bloodbit.Playback { volume: geo.clamp((plane.stalled - 0.15) * 1.2, 0.0, 0.6), pitch: 0.9 + plane.stalled * 0.2, repeat: true, from: me.body, near: 10.0, reach: 160.0 })
+    let presses: f32 = 0.0
+    for foot in plane.feet { if foot.on { presses = 1.0 } }
+    if presses > me.touched && me.touched < 0.02 && plane.speed > 9.0 { let _ = app.sounds.play(skins.chirp, bloodbit.Playback { volume: geo.clamp(plane.speed / 90.0, 0.15, 0.5), from: me.body, near: 12.0, reach: 300.0 }) }
+    me.touched = if presses > 0.0 { 1.0 } else { me.touched * (1.0 - geo.clamp(app.seconds * 6.0, 0.0, 1.0)) }
+}
+
+const RATE: u32 = 44100
+
+/// Air that goes by: noise without its high part. `soft` near 0 takes more of it.
+fn rush(soft: f32, seed: u32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(RATE.to_u64() * 2)
+    let (one, two): (f32, f32) = (0.0, 0.0)
+    for i in 0..RATE * 2 {
+        one = geo.mix(one, geo.chance_at(i.to_i32(), 0, 0, seed) * 2.0 - 1.0, soft)
+        two = geo.mix(two, one, soft * 2.0)
+        out.push(geo.clamp(two * 3.2, -1.0, 1.0))
+    }
+    closed(out)
+}
+
+/// The end of a loop goes over into its start.
+fn closed(sound: Vec<f32>) -> Vec<f32> {
+    let fade = (RATE / 10).to_u64()
+    let long = sound.len() - fade
+    [if i < fade { let part = i.to_f32() / fade.to_f32(); sound[i] * part + sound[long + i] * (1.0 - part) } else { sound[i] } for i in 0..long]
+}
+
+/// The tail in the torn air of a wing that stalls: dull blows, about nine in a second.
+fn rumble() -> Vec<f32> {
+    let out = rush(0.05, 23)
+    for i in 0..out.len() {
+        let time = i.to_f32() / RATE.to_f32()
+        let beat = geo.wrap(time * 9.0, 1.0)
+        out[i] = geo.clamp(out[i] * 3.0 * (0.25 + 0.75 * geo.exp(-beat * 5.0)) + geo.sin(time * geo.TAU * 46.0) * geo.exp(-beat * 7.0) * 0.5, -1.0, 1.0)
+    }
+    out
+}
+
+/// A tyre that begins to turn.
+fn chirp() -> Vec<f32> {
+    let out: Vec<f32> = []
+    let hiss: f32 = 0.0
+    for i in 0..RATE / 4 {
+        let time = i.to_f32() / RATE.to_f32()
+        hiss = geo.mix(hiss, geo.chance_at(i.to_i32(), 2, 0, 5) * 2.0 - 1.0, 0.5)
+        out.push((geo.sin(time * geo.TAU * (980.0 - time * 1400.0)) * 0.35 + hiss * 0.5) * geo.exp(-time * 16.0) * std.f32.min(time * 200.0, 1.0))
+    }
+    out
+}
+
+/// One second of a motor at its full turns: the blows of its blades and its strokes, or the song and the breath of a jet.
+fn motor_loop(motor: Motor) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(RATE.to_u64())
+    let jet = motor.drive == .Jet
+    let blades = std.f32.round(motor.turns / 60.0 * motor.blades.to_f32())
+    let hiss: f32 = 0.0
+    for i in 0..RATE + RATE / 10 {
+        let time = i.to_f32() / RATE.to_f32()
+        hiss = geo.mix(hiss, geo.chance_at(i.to_i32(), 5, 0, 9) * 2.0 - 1.0, if jet { 0.3 } else { 0.2 })
+        if jet { out.push(geo.clamp(hiss * 1.1 + geo.sin(time * geo.TAU * 2900.0) * 0.07 + geo.sin(time * geo.TAU * 3640.0) * 0.05 + geo.sin(time * geo.TAU * 95.0) * 0.12, -1.0, 1.0)); continue }
+        let stroke = time * blades
+        let part = geo.wrap(stroke, 1.0)
+        let each = 1.0 - 0.22 * geo.chance_at((std.f32.floor(stroke) % 4.0).to_i32(), 0, 0, 3)
+        let wave: f32 = 0.0
+        for tone in 1..10 { let n = tone.to_f32(); wave += geo.sin((part * n + n * n * 0.06) * geo.TAU) / (0.4 + n * 0.75) }
+        out.push(geo.clamp((wave * 0.34 + hiss * 0.5 * (1.0 - part)) * each, -1.0, 1.0))
+    }
+    closed(out)
+}

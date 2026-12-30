@@ -1,0 +1,102 @@
+namespace airmail
+
+/// Hands that know only what the window shows: they line up with the strip, come down on a slope to its near end, and brake.
+fn land(mut trial: bloodbit.Trial<Airmail>, seconds: f32) needs { engine.Os } {
+    for _ in 0..(seconds * 60.0).to_i32() {
+        if trial.game.state != .Flies { return }
+        let plane = trial.game.fleet.all[0]
+        let (floats, sails, jet) = (trial.game.floats(), trial.game.sails(), KINDS[trial.game.kind].0 == "jet")
+        let isle = ISLES[trial.game.next]
+        let at = trial.game.fleet.at(trial.game.space, 0).vec3()
+        let speed = trial.game.space.speed(plane.body)
+        let (spot, goes) = (isle.from_strip(at), speed.dot(isle.across()))
+        let end = if floats { -isle.wide - 420.0 - 250.0 } else if jet { -LONG } else { 70.0 - LONG }
+        let far = end - spot.x
+        let (low, asks): (f32, f32) = (if floats { 0.0f32 } else { HIGH }, if sails { 25.0f32 } else if jet { 58.0 } else { 33.0 })
+        let slope = if sails { 0.09f32 } else if jet { 0.06 } else { 0.075 }
+        let above = at.y - low - far * slope
+        let wish = if far > 0.0 { geo.clamp(speed.dot(isle.way()) * -slope + (low + far * slope + 1.0 - at.y) * 0.4, -14.0, 8.0) } else { -1.0 }
+        let steep = geo.asin(geo.clamp(wish / std.f32.max(plane.speed, 10.0), -0.5, 0.5))
+        let events: Vec<window.Event> = []
+        events.append_move(trial.app.pulled("pitch", if plane.flies > 0.0 { geo.clamp(steep / geo.radians(22.0), -0.55, 1.0) } else { 0.0 }))
+        events.append_move(trial.app.pulled("roll", geo.clamp((-spot.y * 0.05 - goes * 0.35) * 0.08, -0.5, 0.5)))
+        if !sails { events.append_move(trial.app.pulled("throttle", if far < 0.0 { 0.0 } else { geo.clamp(0.3 + (asks - plane.dial) * 0.08 - above * 0.02, 0.0, 1.0) })) }
+        events.append_move(trial.app.pulled("brake", if plane.flies == 0.0 { 1.0 } else if sails || jet { geo.clamp((plane.dial - asks) * 0.25 + above * 0.03, 0.0, 1.0) } else { 0.0 }))
+        trial.turn(events)
+    }
+}
+
+test "a pilot with the four levers brings the letters to all five islands" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Airmail>()
+        trial.wait(0.1)
+        for i in 0..ISLES.len() {
+            assert trial.game.next == i && trial.game.state == .Flies
+            let full = trial.game.fleet.weight(0)
+            land(mut trial, 150.0)
+            assert trial.game.stamps.len() == i + 1 && trial.game.stamps[i] >= 2
+            if i + 1 < ISLES.len() { trial.wait(5.2); assert trial.game.fleet.weight(0) < full }
+        }
+        assert trial.game.state == .Home
+        trial.act("again")
+        assert trial.game.next == 0 && trial.game.stamps == [] && trial.game.state == .Flies
+        assert trial.app.faults == [] && trial.app.scene.troubles == []
+    }
+}
+
+test "the floats, the glider and the jet land too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Airmail>()
+        trial.wait(0.1)
+        for kind in 1..KINDS.len() {
+            while trial.game.kind != kind { trial.act("next"); trial.wait(0.05) }
+            trial.act("again")
+            land(mut trial, 260.0)
+            assert trial.game.state == .Delivered
+            trial.act("again")
+        }
+        assert trial.app.faults == []
+    }
+}
+
+test "who does nothing and gives no gas falls into the sea, and reads why" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Airmail>()
+        trial.wait(0.1)
+        trial.turn(trial.app.pulled("throttle", 0.0))
+        trial.turn(trial.app.pulled("roll", 0.8))
+        trial.turn(trial.app.pulled("pitch", -1.0))
+        for _ in 0..90 { trial.wait(1.0); if trial.game.state == .Lost { break } }
+        assert trial.game.state == .Lost && trial.game.reason() != ""
+        trial.turn(trial.app.pulled("roll", 0.0))
+        trial.act("again")
+        assert trial.game.state == .Flies
+    }
+}
+
+test "each case for the sandbox shows what its words say" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cases>()
+        for (name, _) in CASES {
+            trial.app.go_to(name)
+            trial.wait(0.2)
+            let (stalled, turned, wet, jumped, high): (f32, f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0, 0.0)
+            for _ in 0..if name == "water" { 490u32 } else if name == "crosswind" { 330u32 } else { 130u32 } {
+                trial.wait(0.1)
+                let play = trial.game.play ?? break
+                let plane = play.fleet.all[0]
+                stalled = std.f32.max(stalled, plane.stalled)
+                if plane.log.spin is .Some(_) { turned = std.f32.max(turned, plane.log.rounds) }
+                wet = std.f32.max(wet, plane.wet)
+                for foot in plane.feet { jumped = std.f32.max(jumped, foot.press) }
+                high = std.f32.max(high, play.fleet.at(play.space, 0).y.to_f32())
+                if name == "crosswind" && plane.feet[1].on && plane.speed < 3.0 { break }
+            }
+            assert trial.app.level() == name && trial.game.play is .Some(_)
+            let play = trial.game.play ?? return
+            let spot = ISLES[0].from_strip(play.fleet.at(play.space, 0).vec3())
+            assert match name { "stall" => stalled > 0.4, "spin" => turned > 1.0, "crosswind" => std.f32.abs(spot.y) < BROAD && std.f32.abs(spot.x) < LONG, "bounce" => jumped > 0.06, "water" => wet > 0.1 && high > 15.0, _ => true }
+        }
+        assert trial.app.faults == []
+    }
+}

@@ -4,11 +4,15 @@ The optional package `flight` cuts each wing into strips and asks the air for th
 
 For aeroplanes that only have to look right beside cars and boats, take [`rides`](rides.md): fewer numbers, and it cannot stall in a wrong moment. Take `flight` when flying is the game.
 
+[`airmail`](../examples/airmail/airmail.blood) is a whole game with it: letters for five islands, four aircraft, a switch for each help, and cases for the sandbox.
+
+![A light aircraft flies low over the sea to an island with a landing strip, below a large red sun](pictures/airmail.png)
+
 ```blood
 struct Post { space: bump.Space, fleet: flight.Fleet, beat: bloodbit.Steady = bloodbit.Steady {}, .. }
 
 for name in ["throttle", "pitch", "roll", "yaw", "brake"] { app.lever(name) }          // in `start`: keys, gamepads, sticks, fingers
-let fleet = flight.Fleet.of(app.content("flight"))                                     // assets/flight.toml, a copy of packages/flight/hangar.toml
+let fleet = flight.Fleet.of(app.content("flight"))                                     // assets/flight.toml, a copy of examples/airmail/hangar.toml
 let mine = fleet.add(mut space, "trainer", at, turn: turn, speed: 40.0)                // without `speed` it stands on its wheels at `at`
 
 fn parts(mut me: Post, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.fleet, mut app) }
@@ -18,13 +22,15 @@ for _ in 0..me.beat.steps(app.seconds) {
     me.fleet.step(mut me.space, app.scene.wind, me.beat.each, { at => flight.Ground.GRASS })
     me.space.step(me.beat.each)
 }
-let (place, turn) = me.fleet.between(me.space, mine, me.beat.between())                // for the camera and the model
+let (place, turn) = me.fleet.between(me.space, mine, me.beat.between())                // for the camera
+me.sight.show(mut app, me.fleet, me.space, me.beat.between())                           // `sight: flight.Sight`: the picture and the sound of all aircraft
 ```
 
 - **Units**: metres, kilograms, newtons, and degrees in the file. The front looks along -z, and `at` is on the ground below the aircraft.
 - **Step both with the same seconds**, 60 times in a second. The same stick gives the same flight on all systems, also after a save.
 - `fleet.all[mine]` has what a dial shows: `speed` through the air, `dial` (what a true dial shows, less in thin air), `angle` and `slip` of the air, `climb`, `high` above the ground, `carries` (how many times its weight the wings carry), `stalled` (the part of the wing), `motors`, `feet`.
 - `fleet.place(mut space, mine, at, turn: turn, speed: 40.0)` puts it somewhere else, `fleet.remove(mut space, mine)` takes it out.
+- A flight that begins in the air: `app.put_lever("throttle", 0.6)` puts the gas where it shall be, or the first turn takes it away.
 
 ## What the air does
 
@@ -39,20 +45,30 @@ let (place, turn) = me.fleet.between(me.space, mine, me.beat.between())         
 - **Floats** swim as deep as Archimedes says. With gas they climb over their own wave and glide on the step, and the water holds them back until the wings carry. `fleet.water = .Some(0.0)` says how high the water is.
 - **Wind**: `app.scene.wind` goes to each strip, so a gust can lift one half of the wing, and a wind from the side turns the nose. Rising air is a `bump.Draught` with a `way` up.
 
+## The picture and the sound
+
+`flight.Sight` builds each aircraft from its numbers: wings with rudders and flaps that move, wheels on their springs, floats, blades that become a disc. The motor, the wind, the rumble of a stall and the chirp of the tyres come from code too.
+
+- `[craft.NAME.look]` has the `colour` and the `trim`. `hull` and `glass` are rings from the nose to the tail, `{ at = 0.9, y = 1.2, wide = 1.1, high = 1.0, square = 0.5 }`, and `rod` is a strut that both sides get. Without rings the body is as large as its `trunk`.
+- `model = "PATH"` takes a model of yours in place of all this. Its parts do not move by themselves: `sight.node(mine)` gives the node of the aircraft.
+- `flight.Sight { paint: mine, glass: mine }` takes materials of the game, as [`airmail`](../examples/airmail/poster.blood) does for its flat inks. The colour comes to them as `COLOR`.
+- `sight.forces = .Some(4.0)` draws the force on each part as an arrow, one metre for 4 newtons on each kilogram of the aircraft: blue for wings, yellow for motors, green for wheels and floats, red where the wing has stalled.
+- After a change of the file: `if app.renew(FILE, mut me.fleet.hangar) { me.fleet.renew(); me.sight.renew(mut app) }`.
+
 ## Helps for the player
 
 Each is a switch of `fleet.all[mine].helps`, and all are on at first. They move the same stick and pedals as the player, and bend no rule of the air. `flight.Helps.NONE` is the bare aircraft.
 
 | Help | What it does |
 | --- | --- |
-| `level` | The stick says how far it leans and how steep it climbs. Let it go, and the aircraft flies level. Near the ground it comes down gently |
+| `level` | The stick says how far it leans and how steep it climbs. Let it go, and the aircraft flies level. Near the ground it comes down gently. On the water with gas it holds the nose where the floats glide best |
 | `stall` | Never lets the wings come near the angle where they stall |
-| `turns` | Moves the pedals in turns, and holds the way on the runway against the turning of the propeller |
+| `turns` | Moves the pedals in turns, and holds the way on the runway against the turning of the propeller. After a landing with wind from the side it keeps the way that the wheels came |
 | `flaps` | Takes the flaps out and in by the speed |
 
 ## A craft in the file
 
-`tools/bit api Craft`, `api Wing`, `api Foil`, `api Flap`, `api Motor` and `api Leg` list all fields with their first values. [`hangar.toml`](../packages/flight/hangar.toml) is one to copy.
+`tools/bit api Craft`, `api Wing`, `api Foil`, `api Flap`, `api Motor` and `api Leg` list all fields with their first values. [`hangar.toml`](../examples/airmail/hangar.toml) is one to copy.
 
 | Part | What it says |
 | --- | --- |
@@ -61,6 +77,7 @@ Each is a switch of `fleet.all[mine].helps`, and all are on at first. They move 
 | `foil` | `zero` (degrees without lift), `slope`, `most`, `soft` (how sudden the stall is), `drag`: from any table of wings |
 | `flap` | `moves` (`Pitch`, `Roll`, `Yaw`, `Flaps`, `Brakes`), `from` and `to` along the wing, its `part` of the depth, degrees `down` and `up` |
 | `trunk`, `motor`, `leg`, `float`, `load` | the body, propellers or jets, the wheels and skids, floats, and what it carries. A load with `fuel = true` is what the motors burn |
+| `look` | its picture: [colours, rings and rods](#the-picture-and-the-sound) |
 | `says` | what books say about it. A test flight measures the same |
 
 The loads change in the game: `fleet.all[mine].loads[1] = 80.0`. The aircraft gets lighter or its nose heavier at once.
@@ -76,7 +93,8 @@ tools/bit GAME flight fly trainer   # a test flight: the lowest speed, climb, to
 
 - **A new aircraft**: take the numbers of a book into `says`, the form from a drawing with three views, then change `most`, `drag` and `pitch` of the propeller until `flight fly` says that no number is more than 10 percent away.
 - **A weight too far back** is a fault that `tools/bit` tells at the start: such an aircraft turns over by itself.
-- `fleet.all[mine].forces` has the same numbers for a game that wants to draw them.
+- `sight.forces` draws them in a `look`, and `fleet.all[mine].forces` has the numbers for the game itself.
+- `tools/bit airmail.cases level spin wait 9 look` shows one of its cases: `stall`, `spin`, `crosswind`, `bounce`, `water`, `gusts` and `rudders`.
 
 ## Beside true aircraft
 

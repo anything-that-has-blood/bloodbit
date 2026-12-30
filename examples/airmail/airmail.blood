@@ -1,0 +1,276 @@
+/// Bring the letters to five islands. W and S move the nose down and up, A and D lean, Shift gives gas and Control takes it, Space brakes on the ground, and in the air opens the plates of the glider and the jet. Land on the strip below the red balloon and stop there.
+/// Tab takes another aircraft, R begins the way to this island again. In the pause menu each help has a switch, down to a flight without any.
+/// Shows: Flight from the force of the air. The package `flight` cuts wings into strips, and lift, stall, spin and the turning force of the propeller come from them. An aircraft is a text file with numbers.
+namespace airmail
+
+const HANGAR: str = "examples/airmail/hangar.toml"
+/// What the player can fly, in the order of Tab.
+const KINDS: [(str, str); 4] = [("trainer", "Light aircraft"), ("floater", "Aircraft on floats"), ("glider", "Glider"), ("jet", "Jet")]
+/// The wind of the day, in metres a second.
+const WIND: geo.Vec3 = geo.Vec3 { x: 3.6, y: 0.0, z: 1.6 }
+
+@derive(Copy, Eq, std.Show) enum State { Flies, Delivered, Lost, Home }
+
+struct Airmail {
+    space: bump.Space
+    fleet: flight.Fleet
+    sight: flight.Sight
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    view: bloodbit.Follow = bloodbit.Follow { lift: 0.13, behind: 2.6, soft: 0.07 }
+    kind: u64 = 0
+    /// The island that waits, and the stamps for the letters so far: three for a soft landing.
+    next: u64 = 0
+    stamps: Vec<u32> = []
+    state: State = State.Flies
+    since: f32 = 0.0
+    touch: f32 = 0.0
+    /// How far the camera stands beside the way of the aircraft, in radians.
+    aside: f32 = 0.0
+    balloon: bloodbit.Node
+    socks: Vec<bloodbit.Node> = []
+    words: bloodbit.Control
+    dial: bloodbit.Control
+    news: bloodbit.Control
+    /// The news on a phone, below the name.
+    small: bloodbit.Control
+    name_box: bloodbit.Control
+    dial_box: bloodbit.Control
+    news_box: bloodbit.Control
+    fingers: bool = false
+    bell: bloodbit.Sound
+}
+
+fn Airmail.floats(me: Airmail) -> bool { KINDS[me.kind].0 == "floater" }
+fn Airmail.sails(me: Airmail) -> bool { KINDS[me.kind].0 == "glider" }
+/// Where the aircraft shall come down.
+fn Airmail.goal(me: Airmail) -> geo.Vec3 { let isle = ISLES[me.next]; if me.floats() { isle.harbour() } else { isle.on(0.0, 0.0) } }
+
+/// Puts the player into the air on the way to the next island, in line with its strip.
+fn Airmail.begin(mut me: Airmail, mut app: bloodbit.App) {
+    let isle = ISLES[me.next]
+    let kind = KINDS[me.kind].0
+    let (far, high, speed): (f32, f32, f32) = match kind { "jet" => (5200.0, 330.0, 92.0), "glider" => (1900.0, 270.0, 27.0), _ => (2100.0, 210.0, 46.0) }
+    let goal = me.goal()
+    let at = goal.sub(isle.way().scale(far + if kind == "floater" { 200.0 } else { 0.0 })).with_y(goal.y + high)
+    let turn = geo.Quat.turned(geo.Vec3.UP, -geo.radians(isle.strip))
+    me.put(mut app, at, turn, speed)
+    app.put_lever("throttle", if kind == "jet" { 0.6 } else { 0.55 })
+}
+
+fn Airmail.put(mut me: Airmail, mut app: bloodbit.App, at: geo.Vec3, turn: geo.Quat, speed: f32) {
+    let kind = me.fleet.kind(KINDS[me.kind].0)
+    if me.fleet.all.is_empty() || me.fleet.all[0].kind != kind {
+        // Another aircraft takes the number 0.
+        for i in 0..me.fleet.all.len() { me.fleet.remove(mut me.space, i) }
+        me.sight.renew(mut app)
+        me.fleet.all = []
+        let _ = me.fleet.add(mut me.space, KINDS[me.kind].0, at.place(), turn: turn, speed: speed)
+    } else { me.fleet.place(mut me.space, 0, at.place(), turn: turn, speed: speed) }
+    // The bags get lighter with each island, and the jet comes with little fuel left, so that the strip is long enough for it.
+    let craft = me.fleet.kind_of(0)
+    for i in 0..craft.load.len() { match craft.load[i].name { "bags" => me.fleet.all[0].loads[i] = 10.0 * (ISLES.len() - me.next).to_f32(), "fuel" => me.fleet.all[0].loads[i] = std.f32.min(craft.load[i].weight, 300.0), _ => {} } }
+    me.state = .Flies
+    me.since = 0.0
+    me.touch = 0.0
+    me.view.jump()
+    me.view.turn = -geo.radians(ISLES[me.next].strip)
+}
+
+/// The next step of the world, always equally long.
+fn Airmail.step(mut me: Airmail, wind: bump.Wind, seconds: f32) {
+    me.fleet.step(mut me.space, wind, seconds, { at => ground_at(at) })
+    me.space.step(seconds)
+    let plane = me.fleet.all[0]
+    if plane.flies > 0.4 { me.touch = 0.0 } else if me.touch == 0.0 && (plane.feet.any({ (foot: flight.Foot) -> bool => foot.on }) || plane.wet > 0.02) { me.touch = std.f32.max(plane.log.touch, 0.01) }
+}
+
+fn ground_at(at: geo.Place) -> flight.Ground {
+    for isle in ISLES { let spot = isle.from_strip(at.vec3()); if std.f32.abs(spot.x) < LONG && std.f32.abs(spot.y) < BROAD { return flight.Ground.ROAD } }
+    flight.Ground.GRASS
+}
+
+/// Stamps for a landing: how fast it sank at the touch.
+fn stamps_for(touch: f32) -> u32 { if touch < 1.2 { 3 } else if touch < 2.2 { 2 } else { 1 } }
+
+/// Whether it has arrived, or will never arrive.
+fn Airmail.judge(mut me: Airmail, mut app: bloodbit.App) {
+    let plane = me.fleet.all[0]
+    let at = me.fleet.at(me.space, 0).vec3()
+    let isle = ISLES[me.next]
+    let spot = isle.from_strip(at)
+    let up = me.fleet.turn(me.space, 0).apply(geo.Vec3.UP).y
+    let there = if me.floats() { at.sub(isle.harbour()).with_y(0.0).length() < 480.0 && plane.wet > 0.02 } else { std.f32.abs(spot.x) < LONG + 20.0 && std.f32.abs(spot.y) < BROAD + 25.0 }
+    if plane.flies == 0.0 && plane.speed < 2.5 + app.scene.wind.way.length() * 1.6 && me.space.speed(plane.body).length() < if me.floats() { 3.5 } else { 1.5 } && up > 0.7 && there {
+        me.stamps.push(stamps_for(me.touch))
+        me.state = if me.stamps.len() == ISLES.len() { .Home } else { .Delivered }
+        me.since = 0.0
+        let _ = app.sounds.play(me.bell, bloodbit.Playback { volume: 0.5 })
+        return
+    }
+    let broken = if plane.log.blow is .Some(blow) { blow.speed > 4.0 } else { false }
+    let sunk = !me.floats() && at.y < 0.2
+    if broken || sunk || plane.flies == 0.0 && up < 0.3 { me.state = .Lost; me.since = 0.0 }
+}
+
+impl bloodbit.Game for Airmail {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Airmail" } }
+    fn start(mut app: bloodbit.App) -> Airmail {
+        let me = build(mut app, app.content(HANGAR))
+        me.begin(mut app)
+        me
+    }
+
+    fn parts(mut me: Airmail, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.fleet, mut app) }
+
+    fn turn(mut me: Airmail, mut app: bloodbit.App) {
+        if app.renew(HANGAR, mut me.fleet.hangar) { me.fleet.renew(); me.sight.renew(mut app) }
+        if app.input.did("next") { me.kind = (me.kind + 1) % KINDS.len(); me.begin(mut app) }
+        if app.input.did("again") { if me.state == .Home { me.stamps = []; me.next = 0 }; me.begin(mut app) }
+        if me.state == .Flies { me.judge(mut app) }
+        me.since += app.seconds
+        if me.state == .Delivered && me.since > 5.0 { me.next += 1; me.begin(mut app) }
+        me.fly(mut app)
+        me.tell(mut app)
+    }
+}
+
+/// Reads the stick, moves the world and shows it.
+fn Airmail.fly(mut me: Airmail, mut app: bloodbit.App) {
+    me.fleet.all[0].helps = flight.Helps { level: app.chosen("level"), stall: app.chosen("stall"), turns: app.chosen("turns"), flaps: app.chosen("flaps") }
+    let stick = if me.state == .Flies { flight.stick_of(app) } else { flight.Stick { brake: 1.0 } }
+    // In the air the brake opens the plates in the wings, for those that have some.
+    me.fleet.all[0].stick = flight.Stick { plates: stick.brake, ..stick }
+    me.go(mut app)
+}
+
+fn Airmail.go(mut me: Airmail, mut app: bloodbit.App) {
+    let wind = app.scene.wind.clone()
+    for _ in 0..me.beat.steps(app.seconds) { me.step(wind, me.beat.each) }
+    let part = me.beat.between()
+    me.sight.show(mut app, me.fleet, me.space, part)
+    let (at, turn) = me.fleet.between(me.space, 0, part)
+    let craft = me.fleet.kind_of(0)
+    let long = if craft.wing.is_empty() { 10.0 } else { std.f32.max(craft.wing[0].span, 9.0) }
+    let ahead = turn.apply(geo.Vec3.FORWARD)
+    if std.f32.abs(ahead.y) < 0.9 { me.view.heading = .Some(geo.atan2(-ahead.x, -ahead.z) + me.aside) }
+    me.view.distance = long * 1.05 + me.fleet.all[0].speed * 0.035
+    me.view.above = geo.vec3(0.0, 2.9, 0.0)
+    me.view.lift = geo.mix(me.view.lift, 0.13 - geo.asin(geo.clamp(ahead.y, -1.0, 1.0)) * 0.45, 1.0 - geo.exp(-app.seconds * 3.0))
+    me.view.update(mut app, at)
+    me.view.avoid(mut app, me.space, but: me.fleet.all[0].body)
+    let goal = me.goal()
+    app.scene.move_to(me.balloon, goal.add(geo.vec3(0.0, 118.0 + geo.sin(app.time * 0.6) * 3.0, 0.0)).place())
+    for i in 0..me.socks.len() {
+        let blows = app.scene.wind.at(ISLES[i].on(-LONG + 60.0, -32.0, HIGH + 9.0).place())
+        app.scene.set_turn(me.socks[i], geo.Quat.between(geo.Vec3.UP, blows.add(geo.vec3(0.0, -1.6, 0.0)).normalized()))
+    }
+}
+
+/// Where something is, seen from the seat.
+fn side_of(turn: geo.Quat, way: geo.Vec3) -> str {
+    let own = turn.inverse().apply(way)
+    let angle = geo.atan2(own.x, -own.z)
+    if std.f32.abs(angle) < 0.2 { "ahead" } else if std.f32.abs(angle) > 2.4 { "behind you" } else if angle > 0.0 { "to the right" } else { "to the left" }.clone()
+}
+
+fn Airmail.tell(mut me: Airmail, mut app: bloodbit.App) {
+    if me.fingers != app.fingers() {
+        // The stick and the buttons on the glass lie over the foot of the poster.
+        me.fingers = app.fingers()
+        app.menu.anchor(me.name_box, if me.fingers { .TopLeft } else { .BottomLeft }, 13.0)
+        app.menu.show(me.dial_box, !me.fingers)
+        app.menu.letters(me.words, if me.fingers { 18 } else { 24 }, 0x13293a)
+    }
+    let plane = me.fleet.all[0]
+    let (at, turn) = (me.fleet.at(me.space, 0).vec3(), me.fleet.turn(me.space, 0))
+    let way = me.goal().sub(at)
+    let far = way.with_y(0.0).length()
+    let much = if far < 950.0 { "${(far / 50.0).round().to_i32() * 50} m" } else { "${(far / 100.0).round() / 10.0} km" }
+    let name = if me.state == .Home { "All letters are there" } else { "${ISLES[me.next].name}   $much ${side_of(turn, way)}" }
+    let gas = if me.sails() { "" } else { "      Gas ${(plane.stick.gas * 100.0).round().to_i32()} %" }
+    let dial = "${(plane.dial * 3.6).round().to_i32()} km/h      ${std.num.max(at.y.round().to_i32(), 0)} m$gas"
+    app.menu.say(me.words, if me.fingers { "$name\n$dial" } else { name })
+    app.menu.say(me.dial, if me.fingers { "" } else { dial })
+    let sum: u32 = 0
+    for one in me.stamps { sum += one }
+    let words = match me.state {
+        .Delivered => "${ISLES[me.next].name} has its letters. ${["", "A hard landing: one stamp", "A good landing: two stamps", "A soft landing: three stamps"][me.stamps[me.stamps.len() - 1].to_u64()]}"
+        .Home => "All five islands have their letters: $sum of 15 stamps. R flies again"
+        .Lost => "The letters are lost. ${me.reason()} R tries again"
+        .Flies => if plane.log.spin is .Some(_) { "Spin: take the gas away, pedal against the turn, and then let the nose go down" } else if plane.stalled > 0.3 && plane.flies > 0.5 { "Stall: push the nose down and give gas" } else if me.stamps.is_empty() && me.since < 9.0 { if me.floats() { "Bring the letters to ${ISLES[me.next].name}: touch the water under the red balloon" } else { "Bring the letters to ${ISLES[me.next].name}: land softly under the red balloon" } } else { "" }
+    }
+    app.menu.say(if me.fingers { me.small } else { me.news }, words)
+    app.menu.show(me.news_box, words != "" && !me.fingers)
+    app.menu.show(me.small, words != "" && me.fingers)
+}
+
+/// Why it fell, in one sentence for the player.
+fn Airmail.reason(me: Airmail) -> str {
+    let log = me.fleet.all[0].log
+    if log.stall is .Some(stall) { if me.fleet.time - stall.until < 8.0 { return "The wing stalled at ${(stall.dial * 3.6).round().to_i32()} km/h." } }
+    if log.dry is .Some(_) { return "The fuel was gone." }
+    if me.touch > 4.0 { return "It came down with ${me.touch.round().to_i32()} m/s." }
+    "It hit something."
+}
+
+fn build(mut app: bloodbit.App, move hangar: flight.Hangar) -> Airmail {
+    for (name, words) in [("roll", "Lean"), ("pitch", "Nose"), ("throttle", "Gas"), ("yaw", ""), ("brake", "Brake")] { if name == "brake" { app.lever(name, words, more: [.Space]) } else { app.lever(name, words) } }
+    app.action("next", "Aircraft", keys: [.Tab], pad: [.North])
+    app.action("again", "Again", keys: [.R], pad: [.West])
+    app.option("level", "Help: the stick says how far it leans and climbs")
+    app.option("stall", "Help: the wing never stalls")
+    app.option("turns", "Help: the pedals move by themselves")
+    app.option("flaps", "Help: the flaps move by themselves")
+    app.menu.style(bloodbit.Style { words: 0x13293a, box: 0xf4e6c6, clear: 0.0, button: 0xe2cfa4, mark: 0xc8452c, corner: 0, size: 16 })
+    app.hints(true, at: .TopLeft, names: false)
+    app.pause_menu()
+    app.scene.camera(angle: 52.0, near: 0.4, far: 30000.0)
+    app.scene.wind = .{ way: WIND, gusts: 0.25, size: 160.0 }
+    let inks = inks_of(mut app)
+    let space = bump.Space {}
+    build_isles(mut app.scene, mut space, inks)
+    let balloon = app.scene.group()
+    app.scene.sphere(17.0, parent: balloon, material: inks.ink, colour: 0xd9432a, shadow: false)
+    app.scene.cylinder(17.3, 5.0, parent: balloon, material: inks.ink, colour: 0xf6e7c4, shadow: false)
+    app.scene.cone(8.0, 9.0, at: .{ y: -18.0 }, turn: .{ x: bloodbit.PI }, parent: balloon, material: inks.ink, colour: 0xd9432a, shadow: false)
+    app.scene.box(6.0, 4.0, 6.0, at: .{ y: -27.0 }, parent: balloon, material: inks.ink, colour: 0x6b3b24, shadow: false)
+    let socks: Vec<bloodbit.Node> = []
+    for isle in ISLES {
+        let top = isle.on(-LONG + 60.0, -32.0, HIGH + 9.0)
+        app.scene.cylinder(0.14, 9.0, at: top.add(geo.vec3(0.0, -4.5, 0.0)).place(), material: inks.ink, colour: 0xf6e7c4)
+        let sock = app.scene.group(at: top.place())
+        for i in 0..5 { app.scene.cylinder(0.85 - i.to_f32() * 0.1, 1.1, at: .{ y: 0.6 + i.to_f64() * 1.1 }, parent: sock, material: inks.ink, colour: if i % 2 == 0 { 0xd9432a } else { 0xf6e7c4 }) }
+        socks.push(sock)
+    }
+    let left = app.menu.panel(.BottomLeft, 13.0, 9.0)
+    let right = app.menu.panel(.BottomRight, 13.0, 9.0)
+    let middle = app.menu.panel(.Top, 34.0, 10.0)
+    let (words, dial, news) = (app.menu.label(left, ""), app.menu.label(right, ""), app.menu.text(middle, "", 620.0))
+    for one in [words, dial] { app.menu.letters(one, 24, 0x13293a) }
+    app.menu.letters(news, 19, 0x13293a)
+    let small = app.menu.text(left, "", 262.0)
+    app.menu.letters(small, 16, 0x13293a)
+    app.menu.show(small, false)
+    let fleet = flight.Fleet.of(move hangar)
+    fleet.water = .Some(0.0)
+    let me = Airmail { space: move space, fleet: move fleet, sight: flight.Sight { paint: inks.ink, glass: inks.ink }, balloon, socks: move socks, words, dial, news, small, name_box: left, dial_box: right, news_box: middle, bell: app.sounds.make(bell()) }
+    me
+}
+
+/// Two strokes of a small bell.
+fn bell() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(66150)
+    for i in 0..66150i32 {
+        let time = i.to_f32() / 44100.0
+        let sum: f32 = 0.0
+        for (from_, tone) in [(0.0f32, 880.0f32), (0.22, 1174.7)] {
+            if time < from_ { continue }
+            let own = time - from_
+            sum += (geo.sin(own * geo.TAU * tone) + 0.4 * geo.sin(own * geo.TAU * tone * 2.76) * geo.exp(-own * 5.0)) * geo.exp(-own * 3.5) * std.f32.min(own * 300.0, 1.0)
+        }
+        out.push(geo.clamp(sum * 0.35, -1.0, 1.0))
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Airmail>() } }

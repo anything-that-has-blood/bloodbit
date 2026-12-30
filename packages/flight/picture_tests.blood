@@ -1,0 +1,109 @@
+/// The picture of an aircraft and what moves on it.
+namespace flight
+
+struct Field { space: bump.Space = bump.Space {}, fleet: Fleet = Fleet {}, sight: Sight = Sight { sounds: false } }
+
+impl bloodbit.Game for Field {
+    fn start(mut app: bloodbit.App) -> Field { app.lever("throttle"); app.lever("pitch"); Field {} }
+    fn turn(mut me: Field, mut app: bloodbit.App) {
+        me.fleet.step(mut me.space, bump.Wind {}, BEAT, { _ => Ground.ROAD })
+        me.space.step(BEAT)
+        me.sight.show(mut app, me.fleet, me.space)
+    }
+}
+
+/// The number of the first piece that such a thing moves.
+fn moved_by(pieces: Vec<Piece>, what: |Drives| -> bool) -> u64 {
+    for i in 0..pieces.len() { if what(pieces[i].drives) { return i } }
+    pieces.len()
+}
+
+test "each aircraft gets a body from its numbers, as wide as its wings and with all that moves" {
+    provide { std.sys.Host } {
+        for craft in hangar().craft.all {
+            let (wide, wheels, blades, hinges): (f32, u64, u64, u64) = (0.0, 0, 0, 0)
+            for piece in craft.body() {
+                assert !piece.mesh.numbers.is_empty()
+                wide = std.f32.max(wide, piece.mesh.high.x + piece.at.x)
+                match piece.drives { .Wheel { .. } => { wheels += 1 }, .Blades { .. } => { blades += 1 }, .Hinge { .. } => { hinges += 1 }, _ => {} }
+            }
+            assert std.f32.abs(wide * 2.0 - craft.wing[0].span) < 0.35
+            assert wheels == craft.leg.len() && hinges >= 4
+            assert blades == [one for one in craft.motor if one.drive != .Jet].len()
+        }
+    }
+}
+
+test "the elevator goes up when the stick comes back, a wheel stands on its spring, and one that is gone has no picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Field>()
+        let floor = bump.Shape.Box { size: geo.vec3(800.0, 2.0, 800.0) }
+        let _ = trial.game.space.add(floor, geo.place(0.0, -1.0, 0.0))
+        trial.game.fleet = Fleet.of(hangar())
+        let _ = trial.game.fleet.add(mut trial.game.space, "trainer", geo.place(0.0, 0.0, 0.0))
+        trial.wait(2.0)
+        let craft = trial.game.fleet.kind_of(0)
+        let pieces = craft.body()
+        let body = trial.game.sight.node(0) ?? return
+        let nodes = trial.app.scene.children(body)
+        assert nodes.len() == pieces.len()
+        let wheel = moved_by(pieces, { one => one is .Wheel { .. } })
+        // It rests where its numbers say, and carries the aircraft there.
+        assert std.f64.abs(trial.app.scene.position(nodes[wheel]).y - pieces[wheel].at.y.to_f64()) < 0.06
+        let elevator = moved_by(pieces, { one => match one { .Hinge { moves, .. } => moves == .Pitch, _ => false } })
+        trial.game.fleet.all[0].helps = Helps.NONE
+        trial.game.fleet.all[0].stick.pitch = 1.0
+        trial.wait(1.0)
+        assert trial.app.scene.turn(nodes[elevator]).apply(geo.vec3(0.0, 0.0, 1.0)).y > 0.2
+        trial.game.fleet.remove(mut trial.game.space, 0)
+        trial.wait(0.1)
+        assert trial.game.sight.node(0) is .None && !trial.app.scene.alive(body)
+    }
+}
+
+test "arrows show the forces, longer for more" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Field>()
+        trial.game.fleet = Fleet.of(hangar())
+        trial.game.sight.forces = .Some(4.0)
+        let _ = trial.game.fleet.add(mut trial.game.space, "trainer", geo.place(0.0, 500.0, 0.0), speed: 50.0)
+        trial.wait(0.2)
+        let craft = trial.game.fleet.kind_of(0)
+        let body = trial.game.sight.node(0) ?? return
+        let nodes = trial.app.scene.children(body)
+        let first = craft.body().len()
+        assert nodes.len() == first + craft.spots().len()
+        // The wing carries the weight: about 9.8 newtons for each kilogram, 4 for a metre.
+        let long = trial.app.scene.size(nodes[first]).y
+        assert long > 1.8 && long < 3.2
+        trial.game.sight.forces = .None
+        trial.wait(0.1)
+        assert trial.app.scene.children(body).len() == first
+    }
+}
+
+test "a throttle begins where the game puts it, and a stick that springs back does not" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Field>()
+        trial.app.put_lever("throttle", 0.6)
+        trial.app.put_lever("pitch", 0.6)
+        trial.wait(0.1)
+        assert std.f32.abs(stick_of(trial.app).gas - 0.6) < 0.001 && stick_of(trial.app).pitch == 0.0
+    }
+}
+
+test "after a touch with the nose in the wind the wheels keep the way of the strip" {
+    provide { std.sys.Host } {
+        let trial = hangar().trial("trainer", 27.0, 1.6)
+        let wind = bump.Wind { way: geo.vec3(6.0, 0.0, 0.0) }
+        trial.fleet.all[0].helps.turns = true
+        trial.fleet.all[0].helps.level = true
+        trial.fleet.all[0].stick = Stick { flaps: 1.0, pitch: -0.1 }
+        // It points into the wind and goes along the strip.
+        let body = trial.fleet.all[0].body
+        trial.space.put(body, trial.at().place(), geo.Quat.turned(geo.Vec3.UP, -0.2))
+        for _ in 0..900 { trial.fleet.all[0].stick.brake = if trial.fleet.all[0].feet[1].on { 0.6 } else { 0.0 }; trial.go(BEAT, wind) }
+        let at = trial.at()
+        assert trial.fleet.all[0].speed < 12.0 && std.f32.abs(at.x) < 5.0 && at.z < -200.0
+    }
+}

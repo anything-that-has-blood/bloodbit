@@ -1,0 +1,263 @@
+/// The picture of an aircraft, made from its numbers: a skin over rings, wings with rudders that turn, wheels, floats and propellers.
+namespace flight
+
+@derive(Copy, Eq) enum Stuff { Paint, Trim, Dark, Glass, Disc }
+
+/// What moves a piece.
+@derive(Copy) enum Drives {
+    Still
+    /// A flap at the end of a line. With 1 it goes down as the stick says, with -1 the other way, so many radians down and up.
+    Hinge { moves: Moves, side: f32, down: f32, up: f32 }
+    /// A plate that comes out of a wing.
+    Plate
+    Wheel { leg: u32 }
+    /// The blades of a motor, and the disc that they become.
+    Blades { motor: u32 }
+    Disc { motor: u32 }
+}
+
+/// A piece with its place and the axis that it turns round. Its mesh counts from that place.
+struct Piece { stuff: Stuff, mesh: stage.Mesh, at: geo.Vec3 = geo.Vec3.ZERO, axis: geo.Vec3 = geo.Vec3.RIGHT, drives: Drives = Drives.Still }
+
+/// Half the cut through a wing: how far back, and how high above and below, as parts of its depth.
+const CUT: [(f32, f32, f32); 7] = [(0.0, 0.0, 0.0), (0.03, 0.026, -0.018), (0.12, 0.056, -0.03), (0.3, 0.076, -0.038), (0.55, 0.062, -0.034), (0.8, 0.03, -0.018), (1.0, 0.002, -0.002)]
+const AROUND: u64 = 20
+
+/// Four corners in a plane that looks to `out`.
+fn tile(mut mesh: stage.Mesh, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3, out: geo.Vec3) {
+    if c.sub(a).cross(b.sub(a)).add(d.sub(a).cross(c.sub(a))).dot(out) > 0.0 { mesh.quad(a, b, c, d) } else { mesh.quad(a, d, c, b) }
+}
+
+/// The upper and the lower side of a wing at a part of its depth.
+fn thick_at(back: f32) -> (f32, f32) {
+    for i in 1..CUT.len() {
+        if back > CUT[i].0 { continue }
+        let part = (back - CUT[i - 1].0) / (CUT[i].0 - CUT[i - 1].0)
+        return (geo.mix(CUT[i - 1].1, CUT[i].1, part), geo.mix(CUT[i - 1].2, CUT[i].2, part))
+    }
+    (0.0, 0.0)
+}
+
+/// A place in a half of a wing: `out` goes from its middle to its end, `back` from its front to its rear edge, `high` is a part of its depth.
+fn Wing.spot(me: Wing, side: f32, out: f32, back: f32, high: f32) -> geo.Vec3 {
+    let half = if me.upright { me.span } else { me.span * 0.5 }
+    let lean = geo.radians(me.lean) * side
+    let (along, up) = if me.upright { (geo.Vec3.UP, geo.Vec3.LEFT) } else { (geo.vec3(geo.cos(lean), geo.sin(lean), 0.0), geo.vec3(-geo.sin(lean), geo.cos(lean), 0.0)) }
+    let far = out * half
+    let deep = geo.mix(me.deep, me.end, out)
+    // The corners of the ends are round.
+    let rim = geo.clamp((out - 0.95) / 0.05, 0.0, 1.0)
+    let own = deep * (1.0 - rim * rim * 0.4)
+    let (front, top) = tilted(geo.Vec3.FORWARD, up, geo.radians(me.set + me.twist * out))
+    let from_ = me.at.add(along.scale(if side < 0.0 { -far } else { far })).add(geo.vec3(0.0, 0.0, far * geo.tan(geo.radians(me.sweep))))
+    from_.add(front.scale(deep * 0.25 - (deep - own) * 0.4 - back * own)).add(top.scale(high * own * (1.0 - rim * 0.6)))
+}
+
+/// The skin of a wing between two places along it and two along its depth, closed all round.
+fn Wing.skin(me: Wing, mut mesh: stage.Mesh, side: f32, span: (f32, f32), back: (f32, f32)) {
+    let stops: Vec<f32> = [back.0]
+    for cut in CUT { if cut.0 > back.0 + 0.005 && cut.0 < back.1 - 0.005 { stops.push(cut.0) } }
+    stops.push(back.1)
+    let middle = me.spot(side, (span.0 + span.1) * 0.5, (back.0 + back.1) * 0.5, 0.0)
+    for i in 1..stops.len() {
+        let (one, two) = (stops[i - 1], stops[i])
+        for over in [true, false] {
+            let (a, b) = if over { (thick_at(one).0, thick_at(two).0) } else { (thick_at(one).1, thick_at(two).1) }
+            let (p, q, r, s) = (me.spot(side, span.0, one, a), me.spot(side, span.0, two, b), me.spot(side, span.1, two, b), me.spot(side, span.1, one, a))
+            tile(mut mesh, p, q, r, s, p.add(r).scale(0.5).sub(me.spot(side, (span.0 + span.1) * 0.5, (one + two) * 0.5, 0.0)))
+        }
+        for out in [span.0, span.1] {
+            let ((a, c), (b, d)) = (thick_at(one), thick_at(two))
+            let p = me.spot(side, out, one, a)
+            tile(mut mesh, p, me.spot(side, out, two, b), me.spot(side, out, two, d), me.spot(side, out, one, c), p.sub(middle))
+        }
+    }
+    for end in [back.0, back.1] {
+        if end < 0.01 || end > 0.99 { continue }
+        let (a, b) = thick_at(end)
+        let p = me.spot(side, span.0, end, a)
+        tile(mut mesh, p, me.spot(side, span.0, end, b), me.spot(side, span.1, end, b), me.spot(side, span.1, end, a), p.sub(middle))
+    }
+}
+
+/// From this part of the span on the ends of the first wing have the second colour.
+const TIP: f32 = 0.84
+
+fn Wing.pieces(me: Wing, first: bool, mut all: Vec<Piece>) {
+    let (paint, trim) = (stage.Mesh {}, stage.Mesh {})
+    for side in if me.upright { [0.0f32].to_vec() } else { [-1.0f32, 1.0].to_vec() } {
+        let stops: Vec<f32> = [0.0, TIP, 0.95, 0.98, 1.0]
+        for flap in me.flap { if flap.moves != .Brakes { stops.push(flap.from); stops.push(flap.to) } }
+        stops.sort_by { (a: f32, b: f32) -> std.Ordering => (a * 10000.0).to_i32().cmp((b * 10000.0).to_i32()) }
+        for i in 1..stops.len() {
+            let (from_, to) = (stops[i - 1], stops[i])
+            if to - from_ < 0.002 { continue }
+            let rear: f32 = 1.0
+            for flap in me.flap { if flap.moves != .Brakes && flap.from < to - 0.001 && flap.to > from_ + 0.001 { rear = std.f32.min(rear, 1.0 - flap.part) } }
+            if first && from_ >= TIP - 0.001 { me.skin(mut trim, side, (from_, to), (0.0, rear)) } else { me.skin(mut paint, side, (from_, to), (0.0, rear)) }
+        }
+        for flap in me.flap {
+            if flap.moves == .Brakes {
+                let (a, b) = (me.spot(side, flap.from, 0.45, 0.05), me.spot(side, flap.to, 0.45, 0.05))
+                let mesh = stage.box(geo.vec3(b.sub(a).length(), flap.part * me.deep, 0.03))
+                all.push(Piece { stuff: .Trim, mesh: move mesh, at: a.lerp(b, 0.5), drives: .Plate })
+                continue
+            }
+            let hinge = 1.0 - flap.part
+            let (a, b) = (me.spot(side, flap.from, hinge, 0.0), me.spot(side, flap.to, hinge, 0.0))
+            let whole = stage.Mesh {}
+            let gap: f32 = 0.002
+            for i in 1..stops.len() {
+                let (from_, to) = (std.f32.max(stops[i - 1], flap.from), std.f32.min(stops[i], flap.to))
+                if to - from_ > 0.002 { me.skin(mut whole, side, (from_ + if from_ == flap.from { gap } else { 0.0 }, to - if to == flap.to { gap } else { 0.0 }), (hinge + 0.004, 1.0)) }
+            }
+            let mesh = stage.Mesh {}
+            mesh.join(whole, geo.Transform { origin: a.neg() })
+            let turns = if flap.moves == .Roll { -side } else if flap.moves == .Pitch { -1.0 } else { 1.0f32 }
+            let axis = b.sub(a).normalized().scale(if side < 0.0 { -1.0 } else { 1.0 })
+            all.push(Piece { stuff: if flap.moves == .Yaw || flap.moves == .Pitch { .Trim } else { .Paint }, mesh: move mesh, at: a, axis, drives: .Hinge { moves: flap.moves, side: turns, down: geo.radians(flap.down), up: geo.radians(flap.up) } })
+        }
+    }
+    all.push(Piece { stuff: .Paint, mesh: move paint })
+    if !trim.empty() { all.push(Piece { stuff: .Trim, mesh: move trim }) }
+}
+
+/// A power that keeps the sign.
+fn bent(much: f32, by: f32) -> f32 { if much == 0.0 { 0.0 } else { geo.pow(std.f32.abs(much), by) * if much < 0.0 { -1.0 } else { 1.0 } } }
+
+/// A place on a ring, and the way that its skin looks there.
+fn Ring.spot(me: Ring, part: f32) -> (geo.Vec3, geo.Vec3) {
+    let (x, y) = (geo.cos(part * geo.TAU), geo.sin(part * geo.TAU))
+    let bend = 1.0 - me.square * 0.62
+    let round = 2.0 - bend
+    (geo.vec3(bent(x, bend) * me.wide * 0.5, me.y + bent(y, bend) * me.high * 0.5, me.at), geo.vec3(bent(x, round) / std.f32.max(me.wide, 0.01), bent(y, round) / std.f32.max(me.high, 0.01), 0.0).normalized())
+}
+
+fn quad_of(mut mesh: stage.Mesh, four: [(geo.Vec3, geo.Vec3); 4]) {
+    let at: [u32; 4] = [0, 0, 0, 0]
+    for i in 0..4u64 { at[i] = mesh.corner(stage.Corner { place: four[i].0, normal: four[i].1 }) }
+    let turned = four[2].0.sub(four[0].0).cross(four[1].0.sub(four[0].0)).add(four[3].0.sub(four[0].0).cross(four[2].0.sub(four[0].0))).dot(four[0].1.add(four[2].1)) > 0.0
+    if turned { mesh.triangle(at[0], at[1], at[2]); mesh.triangle(at[0], at[2], at[3]) } else { mesh.triangle(at[0], at[2], at[1]); mesh.triangle(at[0], at[3], at[2]) }
+}
+
+/// The skin over rings. With a band it has a stripe along each side and the first ring in the second colour.
+fn skin_of(rings: [Ring], mut paint: stage.Mesh, mut trim: stage.Mesh, band: bool) {
+    for i in 1..rings.len() {
+        let (one, two) = (rings[i - 1], rings[i])
+        // How steeply the skin gets wider leans its normals to the front.
+        let rises = ((one.wide + one.high) - (two.wide + two.high)) * 0.25 / std.f32.max(two.at - one.at, 0.01)
+        for k in 0..AROUND {
+            let (from_, to) = ((k.to_f32() + 0.5) / AROUND.to_f32(), (k.to_f32() + 1.5) / AROUND.to_f32())
+            let four = [one.spot(from_), one.spot(to), two.spot(to), two.spot(from_)]
+            for i in 0..4u64 { four[i].1 = four[i].1.add(geo.vec3(0.0, 0.0, rises)).normalized() }
+            let striped = band && (i == 1 || k == AROUND - 1 || k == AROUND / 2 - 1)
+            if striped { quad_of(mut trim, four) } else { quad_of(mut paint, four) }
+        }
+    }
+    for end in [0u64, rings.len() - 1] {
+        let ring = rings[end]
+        let out = geo.vec3(0.0, 0.0, if end == 0 { -1.0 } else { 1.0 })
+        let middle = geo.vec3(0.0, ring.y, ring.at)
+        for k in 0..AROUND {
+            let (a, b) = (ring.spot((k.to_f32() + 0.5) / AROUND.to_f32()).0, ring.spot((k.to_f32() + 1.5) / AROUND.to_f32()).0)
+            if b.sub(middle).cross(a.sub(middle)).dot(out) > 0.0 { if band { trim.facet(middle, a, b) } else { paint.facet(middle, a, b) } } else if band { trim.facet(middle, b, a) } else { paint.facet(middle, b, a) }
+        }
+    }
+}
+
+/// A body from a trunk alone.
+fn Trunk.rings(me: Trunk) -> Vec<Ring> {
+    let (y, z) = (me.at.y, me.at.z)
+    [(0.0f32, 0.35f32, 0.0f32), (0.08, 0.75, 0.0), (0.25, 1.0, 0.0), (0.5, 0.95, 0.02), (1.0, 0.18, 0.18)].to_vec().map { (one: (f32, f32, f32)) -> Ring => Ring { at: z + one.0 * me.size.z, y: y + one.2 * me.size.y, wide: me.size.x * one.1, high: me.size.y * one.1 } }
+}
+
+fn rod(mut mesh: stage.Mesh, from_: geo.Vec3, to: geo.Vec3, thick: f32) {
+    let way = to.sub(from_)
+    if way.length() < 0.01 { return }
+    mesh.join(bloodbit.cylinder(thick * 0.5, way.length()), geo.transform(geo.Quat.between(geo.Vec3.UP, way.normalized()).basis(), from_.lerp(to, 0.5)))
+}
+
+/// A cut through a float: its keel, and then round it. `after` is behind the step.
+fn Float.cut(me: Float, part: f32, after: bool) -> [geo.Vec3; 5] {
+    let keel = geo.tan(geo.radians(me.keel)) * me.size.x * 0.5
+    let bow = geo.clamp(1.0 - part / 0.3, 0.0, 1.0)
+    let wide = me.size.x * 0.5 * (1.0 - bow * bow * 0.75) * (1.0 - std.f32.max(part - me.step, 0.0) * 0.7)
+    let low = bow * bow * me.size.y * 0.62 + if after { 0.08 + (part - me.step) * me.size.z * geo.tan(geo.radians(me.rises)) } else { 0.0 }
+    let deck = me.size.y * (1.0 - bow * bow * 0.12)
+    let (z, side) = (me.at.z + part * me.size.z, std.f32.min(low + keel, deck - 0.02))
+    [geo.vec3(me.at.x, me.at.y + low, z), geo.vec3(me.at.x + wide, me.at.y + side, z), geo.vec3(me.at.x + wide * 0.8, me.at.y + deck, z), geo.vec3(me.at.x - wide * 0.8, me.at.y + deck, z), geo.vec3(me.at.x - wide, me.at.y + side, z)]
+}
+
+/// A deck, two sides and a bottom with a keel, a bow that rises and a step.
+fn Float.mesh(me: Float, mut paint: stage.Mesh, mut trim: stage.Mesh) {
+    let stops: [(f32, bool); 9] = [(0.0, false), (0.06, false), (0.15, false), (0.3, false), (me.step, false), (me.step, true), (0.7, true), (0.85, true), (1.0, true)]
+    for i in 1..stops.len() {
+        let (one, two) = (me.cut(stops[i - 1].0, stops[i - 1].1), me.cut(stops[i].0, stops[i].1))
+        let middle = one[0].lerp(two[2].lerp(two[3], 0.5), 0.5)
+        for k in 0..5u64 {
+            let next = (k + 1) % 5
+            let out = one[k].add(two[next]).scale(0.5).sub(middle)
+            if k == 0 || k == 4 { tile(mut trim, one[k], one[next], two[next], two[k], out) } else { tile(mut paint, one[k], one[next], two[next], two[k], out) }
+        }
+    }
+    for (end, out) in [(me.cut(0.0, false), geo.Vec3.FORWARD), (me.cut(1.0, true), geo.Vec3.BACK)] { tile(mut paint, end[1], end[2], end[3], end[4], out); tile(mut paint, end[0], end[1], end[4], end[0], out) }
+}
+
+fn Leg.wheel(me: Leg) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let lies = geo.Transform { basis: geo.Basis.from_euler(geo.vec3(0.0, 0.0, geo.PI * 0.5)) }
+    mesh.join(bloodbit.cylinder(me.radius, me.broad), lies)
+    mesh.join(build.coloured(bloodbit.cylinder(me.radius * 0.5, me.broad * 1.12), geo.hex(0xc9c6ba)), lies)
+    mesh
+}
+
+/// A place on the front or the rear edge of a blade.
+fn Motor.edge(me: Motor, round: geo.Quat, part: f32, side: f32) -> geo.Vec3 {
+    let far = geo.mix(0.06, 0.5, part) * me.across
+    let steep = geo.atan2(me.pitch, geo.TAU * far)
+    let wide = me.broad * 0.5 * (1.0 - 0.55 * part * part)
+    round.apply(geo.vec3(wide * side * geo.cos(steep), far, wide * side * geo.sin(steep) * if me.right { 1.0 } else { -1.0 }))
+}
+
+/// Blades that are twisted as their pitch asks, and the cone before them. They turn round z.
+fn Motor.blades(me: Motor) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let steps: u32 = 6
+    for blade in 0..me.blades {
+        let round = geo.Quat.turned(geo.Vec3.BACK, blade.to_f32() * geo.TAU / me.blades.to_f32())
+        for i in 0..steps {
+            let (a, b) = (i.to_f32() / steps.to_f32(), (i + 1).to_f32() / steps.to_f32())
+            for out in [geo.Vec3.FORWARD, geo.Vec3.BACK] { tile(mut mesh, me.edge(round, a, -1.0), me.edge(round, a, 1.0), me.edge(round, b, 1.0), me.edge(round, b, -1.0), out) }
+        }
+    }
+    let nose = geo.Transform { origin: geo.vec3(0.0, 0.0, -0.1), basis: geo.Basis.from_euler(geo.vec3(-geo.PI * 0.5, 0.0, 0.0)) }
+    mesh.join(build.coloured(bloodbit.cone(me.across * 0.09, me.across * 0.2), geo.hex(0xd8d4c6)), nose)
+    mesh
+}
+
+/// All pieces of the picture.
+fn Craft.body(me: Craft) -> Vec<Piece> {
+    let all: Vec<Piece> = []
+    let (paint, trim, dark, glass) = (stage.Mesh {}, stage.Mesh {}, stage.Mesh {}, stage.Mesh {})
+    if me.look.hull.len() > 1 { skin_of(me.look.hull, mut paint, mut trim, true) } else { for one in me.trunk { skin_of(one.rings(), mut paint, mut trim, true) } }
+    if me.look.glass.len() > 1 { let none = stage.Mesh {}; skin_of(me.look.glass, mut glass, mut none, false) }
+    for one in me.look.rod { for side in if one.from.x == 0.0 && one.to.x == 0.0 { [1.0f32].to_vec() } else { [-1.0f32, 1.0].to_vec() } { rod(mut paint, one.from.mul(geo.vec3(side, 1.0, 1.0)), one.to.mul(geo.vec3(side, 1.0, 1.0)), one.thick) } }
+    for one in me.float { one.mesh(mut paint, mut trim) }
+    for i in 0..me.wing.len() { me.wing[i].pieces(i == 0, mut all) }
+    for i in 0..me.leg.len() {
+        let leg = me.leg[i]
+        let hub = leg.at.add(geo.vec3(0.0, leg.radius, 0.0))
+        all.push(Piece { stuff: .Dark, mesh: leg.wheel(), at: hub, drives: .Wheel { leg: i.to_u32() } })
+        if std.f32.abs(leg.at.x) < 0.1 && leg.at.y + leg.radius * 2.0 < 0.6 { rod(mut paint, hub.add(geo.vec3(0.0, 0.0, 0.0)), geo.vec3(0.0, leg.radius * 2.0 + 0.45, leg.at.z), 0.08) }
+    }
+    for i in 0..me.motor.len() {
+        let motor = me.motor[i]
+        if motor.drive == .Jet { dark.join(bloodbit.cylinder(0.24, 0.1), geo.Transform { origin: motor.at.add(geo.vec3(0.0, 0.08, 1.0)), basis: geo.Basis.from_euler(geo.vec3(geo.PI * 0.5, 0.0, 0.0)) }); continue }
+        all.push(Piece { stuff: .Dark, mesh: motor.blades(), at: motor.at, axis: geo.Vec3.BACK, drives: .Blades { motor: i.to_u32() } })
+        let disc = stage.Mesh {}
+        disc.join(bloodbit.cylinder(motor.across * 0.5, 0.01), geo.Transform { basis: geo.Basis.from_euler(geo.vec3(geo.PI * 0.5, 0.0, 0.0)) })
+        all.push(Piece { stuff: .Disc, mesh: move disc, at: motor.at, drives: .Disc { motor: i.to_u32() } })
+    }
+    for (stuff, mesh) in [(Stuff.Paint, move paint), (.Trim, move trim), (.Dark, move dark), (.Glass, move glass)] { if !mesh.empty() { all.push(Piece { stuff, mesh: mesh.clone() }) } }
+    all
+}

@@ -27,6 +27,7 @@ app.grip("steer", push: -load, spring: 0.2, damper: 0.1)       // what the hands
 | `throttle` | 0 to 1, stays where it is | Shift, Control | both triggers |
 
 - Another name says it itself: `app.lever("flaps", "Flaps", less: [.F], more: [.R], rest: .Some(.Stays))`. `rest` tells where the lever goes when nobody touches it: `.Middle`, `.End` or `.Stays`.
+- `app.put_lever("throttle", 0.6)` puts a lever that stays, for example when a flight begins in the air.
 - The strongest of all things that pull a lever counts. So a wheel, pedals from another maker and a handbrake work together, and the keys still do.
 - A pedal may rest at either end of its axis or in the middle: the place where it stood at the start is nothing. Nothing jumps when somebody plugs a thing in or pulls it out.
 - The first guess is the usual order of the axes. It is wrong for some things, so give the player the settings: `app.pause_menu()` or `app.settings(panel)`.
