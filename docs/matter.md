@@ -121,7 +121,7 @@ for knock in me.space.knocks {
 
 The corners of a broken face have 1 in `UV2.x`, so a shader can give them the colour of the inside. Twelve pieces need 1.0 ms, 24 need 4.7 ms and 48 need 16 ms, once.
 For houses that fall and burn take [`wreck`](wreck.md), for a land that a player digs [`voxel`](voxel.md).
-A body with a hollow form, an arch for example, is a group of hulls: break each of them alone. A body that is moved farther than its own size in one step can pass another one without a knock, so do not throw a stone at a jar faster than about 15 m/s.
+A body with a hollow form, an arch for example, is a group of hulls: break each of them alone. Throw stones with `quick: true`: a stone at 60 m/s that is not quick passes three of four jars without a knock.
 
 ## Smoke that goes round things
 

@@ -147,6 +147,7 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - **Give the aim from the turn that the upper limb should have, not from the one that it has.** Else each limb pushes the one before it away from its aim, and the row falls over.
 - **Take 240 steps in a second** for a row of joints that carries weight: `bloodbit.Steady { each: 1.0 / 240.0 }`. At 60 a person of 77 kg stands softly, and the joints open by centimetres.
 - **A blade is thin and fast**: add it with `quick: true`, so that it also stops at bodies with weight. Without it, 5 of 40 swings jumped over a shield; with it none, up to 43 radians a second.
+- **A stone, a ball or a bullet with a body of its own** needs `quick: true` too, when it must hit bodies that can move. Without it, 75 of 100 stones at 60 m/s jumped over a box of 30 cm; with it none.
 - **A clip moves the blade**: then nothing has weight, and `space.swing` finds the place where it touches first. See [steel](../examples/steel/duel.blood).
 
 ## How it works
