@@ -1,0 +1,203 @@
+/// Cloth and soft bodies: grains with weight, held together by links, in many small steps. They meet the bodies of a `bump.Space`, push them and are pushed.
+namespace matter
+
+/// So many small steps make one step of the game. More of them make all of it stiffer.
+const SMALL: u64 = 8
+/// Slower than this for `CALM` seconds a piece falls asleep, in metres a second.
+const SLOW: f32 = 0.05
+const CALM: f32 = 0.6
+
+/// The name of one cloth or one soft body. It stays the same as long as the piece is there, also after a save.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Lump { index: u32 = 4294967295, age: u32 = 0 }
+pub const Lump.NONE: Lump = Lump { index: 4294967295, age: 0 }
+
+/// Two grains with so many metres between them. `gives` is how many metres a newton draws it out, `pull` what drew at it in this step.
+@derive(Copy, papers.Kept) struct Link { one: u32, other: u32, long: f32, gives: f32, pull: f32 = 0.0, bends: bool = false }
+
+/// A grain that hangs at a place, or on a body: then `inner` counts from the place of the body and turns with it.
+@derive(Copy, papers.Kept) struct Tie { grain: u32, body: bump.Body, at: geo.Place, inner: geo.Vec3 = geo.Vec3.ZERO, name: u32 = 0 }
+
+/// What a soft body has more than a cloth.
+@derive(Copy, papers.Kept) struct Inside { firm: f32, loss: f32, room: f32, turn: geo.Quat = geo.Quat.IDENTITY }
+
+@derive(papers.Kept) struct Piece {
+    age: u32 = 0
+    alive: bool = true
+    tag: u64 = 0
+    layer: u32 = 1
+    meets: u32 = 4294967295
+    grip: f32 = 0.6
+    round: f32 = 0.01
+    /// Kilograms for each square metre.
+    dense: f32 = 0.2
+    /// The grains count from here.
+    base: geo.Place = geo.Place.ZERO
+    at: Vec<geo.Vec3> = []
+    speed: Vec<geo.Vec3> = []
+    /// One divided by the weight of a grain.
+    light: Vec<f32> = []
+    rest: Vec<geo.Vec3> = []
+    marks: Vec<geo.Vec2> = []
+    corners: Vec<u32> = []
+    links: Vec<Link> = []
+    ties: Vec<Tie> = []
+    /// For each grain the tie that it hangs on, and how many metres of cloth lie between: it never gets farther away.
+    leads: Vec<(u32, f32)> = []
+    inside: Option<Inside> = Option.None
+    /// Newtons for each metre of its width that tear it, or 0.
+    tears: f32 = 0.0
+    stiff: f32 = 0.3
+    calm: f32 = 0.0
+    asleep: bool = false
+    /// Where the small waves of the wind are.
+    flap: f32 = 0.0
+    /// Another number when its triangles are other ones.
+    form: u32 = 0
+    ties_made: u32 = 0
+}
+
+/// Where a body was at the end of the last step.
+@derive(Copy, papers.Kept) struct Seen { body: bump.Body, at: geo.Place, turn: geo.Quat, pressed: bool = false }
+
+/// A place where a cloth tore in the last step, for a sound.
+@derive(Copy, std.Show, papers.Kept) pub struct Rip { pub lump: Lump, pub at: geo.Place }
+
+/// All cloth and all soft bodies of a world. Keep it beside the `bump.Space` whose bodies it meets.
+@derive(papers.Kept, std.Default) pub struct Stuff {
+    pieces: Vec<Piece> = []
+    free: Vec<u32> = []
+    seen: Vec<Seen> = []
+    /// Rooms that a piece left: what slept on it wakes.
+    left: Vec<geo.Room> = []
+    pub rips: Vec<Rip> = []
+}
+
+fn Stuff.add(mut stuff: Stuff, move piece: Piece) -> Lump {
+    piece.middle_base()
+    if !stuff.free.is_empty() {
+        let index = stuff.free.pop() ?? 0
+        piece.age = stuff.pieces[index.to_u64()].age + 1
+        let age = piece.age
+        stuff.pieces[index.to_u64()] = piece
+        return Lump { index, age }
+    }
+    stuff.pieces.push(piece)
+    Lump { index: (stuff.pieces.len() - 1).to_u32(), age: 0 }
+}
+
+fn Stuff.piece(stuff: Stuff, lump: Lump) -> Option<u64> {
+    let index = lump.index.to_u64()
+    if index < stuff.pieces.len() && stuff.pieces[index].alive && stuff.pieces[index].age == lump.age { .Some(index) } else { .None }
+}
+
+pub fn Stuff.remove(mut stuff: Stuff, lump: Lump) {
+    let index = stuff.piece(lump) ?? return
+    let (low, high) = stuff.pieces[index].box()
+    let more = geo.vec3(0.05, 0.05, 0.05)
+    stuff.left.push(geo.Room { at: stuff.pieces[index].base.add(low.sub(more)), size: high.sub(low).add(more.scale(2.0)) })
+    stuff.pieces[index] = Piece { alive: false, age: lump.age }
+    stuff.free.push(lump.index)
+}
+
+/// All that are there.
+pub fn Stuff.all(stuff: Stuff) -> Vec<Lump> { [Lump { index: i.to_u32(), age: stuff.pieces[i].age } for i in 0..stuff.pieces.len() if stuff.pieces[i].alive] }
+/// False after `remove`.
+pub fn Stuff.is_there(stuff: Stuff, lump: Lump) -> bool { stuff.piece(lump).is_some() }
+pub fn Stuff.tag(stuff: Stuff, lump: Lump) -> u64 { stuff.pieces[stuff.piece(lump) ?? return 0].tag }
+pub fn Stuff.asleep(stuff: Stuff, lump: Lump) -> bool { stuff.pieces[stuff.piece(lump) ?? return false].asleep }
+/// Lets a piece move again, for example when the ground under it is another one now.
+pub fn Stuff.wake(mut stuff: Stuff, lump: Lump) { let i = stuff.piece(lump) ?? return; stuff.pieces[i].wake() }
+
+fn Piece.wake(mut piece: Piece) { piece.asleep = false; piece.calm = 0.0 }
+
+/// The middle of its weight.
+pub fn Stuff.at(stuff: Stuff, lump: Lump) -> geo.Place { let i = stuff.piece(lump) ?? return geo.Place.ZERO; stuff.pieces[i].base.add(stuff.pieces[i].middle()) }
+/// How a soft body is turned since it was made.
+pub fn Stuff.turn(stuff: Stuff, lump: Lump) -> geo.Quat { let i = stuff.piece(lump) ?? return geo.Quat.IDENTITY; if stuff.pieces[i].inside is .Some(inside) { inside.turn } else { geo.Quat.IDENTITY } }
+/// Metres a second, of the whole piece.
+pub fn Stuff.speed(stuff: Stuff, lump: Lump) -> geo.Vec3 {
+    let i = stuff.piece(lump) ?? return geo.Vec3.ZERO
+    let (sum, heavy) = (geo.Vec3.ZERO, 0.0f32)
+    for k in 0..stuff.pieces[i].at.len() { let one = 1.0 / stuff.pieces[i].light[k]; sum = sum.add(stuff.pieces[i].speed[k].scale(one)); heavy += one }
+    sum.over(heavy)
+}
+/// Kilograms.
+pub fn Stuff.weight(stuff: Stuff, lump: Lump) -> f32 { let sum: f32 = 0.0; for light in stuff.pieces[stuff.piece(lump) ?? return 0.0].light { sum += 1.0 / light }; sum }
+/// Cubic metres of a soft body as it is pressed now.
+pub fn Stuff.volume(stuff: Stuff, lump: Lump) -> f32 { let i = stuff.piece(lump) ?? return 0.0; if stuff.pieces[i].inside is .Some(_) { stuff.pieces[i].room() } else { 0.0 } }
+/// The places of all its grains.
+pub fn Stuff.grains(stuff: Stuff, lump: Lump) -> Vec<geo.Place> { let i = stuff.piece(lump) ?? return []; [stuff.pieces[i].base.add(at) for at in stuff.pieces[i].at] }
+
+fn Piece.middle(piece: Piece) -> geo.Vec3 { weighed(piece.at, piece.light) }
+
+/// Keeps the numbers of the grains small.
+fn Piece.middle_base(mut piece: Piece) {
+    let middle = piece.middle()
+    if middle.length_squared() < 1600.0 { return }
+    piece.base_on(piece.base.add(middle).snapped(16.0))
+}
+
+fn Piece.base_on(mut piece: Piece, base: geo.Place) {
+    let by = piece.base.sub(base)
+    if by == geo.Vec3.ZERO { return }
+    for at in mut piece.at { at = at.add(by) }
+    piece.base = base
+}
+
+fn Piece.box(piece: Piece) -> (geo.Vec3, geo.Vec3) {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for at in piece.at { low = low.lower(at); high = high.higher(at) }
+    let round = geo.vec3(piece.round, piece.round, piece.round)
+    (low.sub(round), high.add(round))
+}
+
+/// The sum over the pyramids from one grain to each triangle.
+fn Piece.room(piece: Piece) -> f32 {
+    let sum: f32 = 0.0
+    let base = piece.at[0]
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let a = piece.at[piece.corners[i].to_u64()].sub(base)
+        sum += a.dot(piece.at[piece.corners[i + 1].to_u64()].sub(base).cross(piece.at[piece.corners[i + 2].to_u64()].sub(base)))
+        i += 3
+    }
+    -sum / 6.0
+}
+
+/// A line of a mouse or a bullet: how far away it meets the first piece.
+@derive(Copy, std.Show) pub struct Struck { pub lump: Lump, pub distance: f32, pub at: geo.Place, pub normal: geo.Vec3 }
+
+pub fn Stuff.ray(stuff: Stuff, from_: geo.Place, way: geo.Vec3) -> Option<Struck> {
+    let best: Option<Struck> = Option.None
+    let (long, longest) = (way.length(), 1.0f32)
+    for index in 0..stuff.pieces.len() {
+        let piece = stuff.pieces[index]
+        if !piece.alive { continue }
+        let line = geo.Ray { from_: from_.sub(piece.base), way }
+        let i: u64 = 0
+        while i + 2 < piece.corners.len() {
+            let (a, b, c) = (piece.at[piece.corners[i].to_u64()], piece.at[piece.corners[i + 1].to_u64()], piece.at[piece.corners[i + 2].to_u64()])
+            i += 3
+            let met = line.meets_triangle(a, b, c) ?? continue
+            if met.x > longest { continue }
+            longest = met.x
+            let normal = b.sub(a).cross(c.sub(a)).normalized()
+            if normal.dot(way) > 0.0 { normal = normal.neg() }
+            best = .Some(Struck { lump: Lump { index: index.to_u32(), age: piece.age }, distance: longest * long, at: from_.add(way.scale(longest)), normal })
+        }
+    }
+    best
+}
+
+/// Pushes the grains within `reach` metres of a place, together with so many kilograms times metres a second: a hit, a blast, a hand.
+pub fn Stuff.push(mut stuff: Stuff, lump: Lump, hard: geo.Vec3, at: geo.Place, reach: f32 = 0.3) {
+    let index = stuff.piece(lump) ?? return
+    let here = at.sub(stuff.pieces[index].base)
+    let parts = [std.f32.max(1.0 - stuff.pieces[index].at[i].distance_to(here) / std.f32.max(reach, 0.001), 0.0) / stuff.pieces[index].light[i] for i in 0..stuff.pieces[index].at.len()]
+    let sum: f32 = 0.0
+    for part in parts { sum += part }
+    if sum <= 0.0 { return }
+    stuff.pieces[index].wake()
+    for i in 0..parts.len() { stuff.pieces[index].speed[i] = stuff.pieces[index].speed[i].add(hard.scale(parts[i] / sum * stuff.pieces[index].light[i])) }
+}
+

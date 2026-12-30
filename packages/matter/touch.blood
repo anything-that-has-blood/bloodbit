@@ -1,0 +1,218 @@
+/// What the grains touch in a step: the sides of bodies, and the skins of other pieces.
+namespace matter
+
+/// Finds for each grain, and for each triangle that something pokes from between them, the sides of bodies that it can meet in this step.
+fn Isle.find_presses(mut isle: Isle, space: bump.Space, seconds: f32) {
+    let presses: Vec<Press> = []
+    for k in 0..isle.pieces.len() {
+        let piece = isle.pieces[k]
+        let fall = isle.pulls[k].length() * seconds * seconds
+        for r in 0..isle.rocks.len() {
+            let rock = isle.rocks[r]
+            let body = space.numbered(rock.item)
+            if piece.ties.any({ (tie: Tie) -> bool => tie.body == body }) && piece.inside.is_none() && rock.light > 0.0 { continue }
+            let back = rock.turn.inverse()
+            let stand = space.stand(rock.item)
+            // From the place of the body to the middle of its weight.
+            let inner = stand.turn.inverse().apply(stand.middle.sub(stand.at))
+            let own = rock.speed.scale(seconds).length() + rock.spin.length() * seconds * 0.5
+            let (low, high) = space.room_of(rock.item)
+            let more = own + fall + piece.round + 0.03
+            let (low, high) = (low.sub(piece.base).sub(geo.vec3(more, more, more)), high.sub(piece.base).add(geo.vec3(more, more, more)))
+            let sides: Vec<geo.Vec3> = Vec.filled(piece.at.len(), geo.Vec3.ZERO)
+            for i in 0..piece.at.len() {
+                let at = piece.at[i]
+                let way = piece.speed[i].length() * seconds
+                if at.x < low.x - way || at.y < low.y - way || at.z < low.z - way || at.x > high.x + way || at.y > high.y + way || at.z > high.z + way { continue }
+                let here = back.apply(at.sub(rock.at)).add(inner)
+                space.skin(rock.item, here, piece.round + piece.speed[i].sub(rock.speed).length() * seconds + rock.spin.length() * here.length() * seconds + fall + 0.01, { _gap, normal, on =>
+                    sides[i] = normal
+                    presses.push(Press { piece: k.to_u32(), grains: [i.to_u32(); 3], shares: geo.Vec3.RIGHT, rock: r.to_u32(), inner: on.sub(inner), normal, round: piece.round })
+                })
+            }
+            let i: u64 = 0
+            while i + 2 < piece.corners.len() {
+                let grains = [piece.corners[i], piece.corners[i + 1], piece.corners[i + 2]]
+                i += 3
+                let (a, b, c) = (piece.at[grains[0].to_u64()], piece.at[grains[1].to_u64()], piece.at[grains[2].to_u64()])
+                let (least, most) = (a.lower(b).lower(c), a.higher(b).higher(c))
+                if most.x < low.x || most.y < low.y || most.z < low.z || least.x > high.x || least.y > high.y || least.z > high.z { continue }
+                let (n, m, l) = (sides[grains[0].to_u64()], sides[grains[1].to_u64()], sides[grains[2].to_u64()])
+                if n.dot(m) > 0.98 && m.dot(l) > 0.98 { continue }
+                let (x, y, z) = (back.apply(a.sub(rock.at)).add(inner), back.apply(b.sub(a)), back.apply(c.sub(a)))
+                let fast = piece.speed[grains[0].to_u64()].sub(rock.speed).length() * seconds
+                space.skin(rock.item, x, piece.round + fast + fall + 0.01, { gap, normal, on =>
+                    let shares = shares_of(on.add(normal.scale(gap)).sub(x), y, z)
+                    let (normal, on) = (normal, on)
+                    // Something small that is more than half in a soft body still goes out through the skin that it came in by.
+                    if piece.inside.is_some() {
+                        let out = z.cross(y).normalized()
+                        if normal.dot(out) > 0.0 { if space.farthest(rock.item, out.neg()) is .Some(tip) { normal = out.neg(); on = tip; shares = shares_of(tip.sub(x), y, z) } }
+                    }
+                    if shares.x > 0.03 && shares.y > 0.03 && shares.z > 0.03 || shares.x > 0.12 && shares.y + shares.z > 0.12 || shares.y > 0.12 && shares.z > 0.12 {
+                        presses.push(Press { piece: k.to_u32(), grains, shares, rock: r.to_u32(), inner: on.sub(inner), normal, round: piece.round })
+                    }
+                }, y, z)
+            }
+        }
+    }
+    isle.presses = presses
+}
+
+/// The shares of the corners 0, `y` and `z` that make the place of their triangle nearest to `at`.
+fn shares_of(at: geo.Vec3, y: geo.Vec3, z: geo.Vec3) -> geo.Vec3 {
+    let (yy, yz, zz, ay, az) = (y.dot(y), y.dot(z), z.dot(z), at.dot(y), at.dot(z))
+    if ay <= 0.0 && az <= 0.0 { return geo.Vec3.RIGHT }
+    if ay >= yy && az - yz <= ay - yy { return geo.Vec3.UP }
+    if az >= zz && ay - yz <= az - zz { return geo.Vec3.BACK }
+    let size = yy * zz - yz * yz
+    let (v, w) = (ay * zz - az * yz, az * yy - ay * yz)
+    if w <= 0.0 && ay >= 0.0 { let part = geo.clamp(ay / yy, 0.0, 1.0); return geo.vec3(1.0 - part, part, 0.0) }
+    if v <= 0.0 && az >= 0.0 { let part = geo.clamp(az / zz, 0.0, 1.0); return geo.vec3(1.0 - part, 0.0, part) }
+    if v + w >= size { let way = z.sub(y); let part = geo.clamp(at.sub(y).dot(way) / std.f32.max(way.dot(way), 1e-12), 0.0, 1.0); return geo.vec3(0.0, 1.0 - part, part) }
+    geo.vec3(1.0 - (v + w) / size, v / size, w / size)
+}
+
+/// Finds for each grain the nearest triangle of the other pieces.
+fn Isle.find_rubs(mut isle: Isle, seconds: f32) {
+    let rubs: Vec<Rub> = []
+    for k in 0..isle.pieces.len() {
+        for m in 0..isle.pieces.len() {
+            if k == m { continue }
+            let one = isle.pieces[k]
+            let other = isle.pieces[m]
+            if one.layer & other.meets == 0 || other.layer & one.meets == 0 { continue }
+            let fast: f32 = 0.0
+            for speed in one.speed { fast = std.f32.max(fast, speed.length_squared()) }
+            for speed in other.speed { fast = std.f32.max(fast, speed.length_squared()) }
+            let near = one.round + other.round + std.f32.min(std.f32.sqrt(fast) * seconds * 2.0, 0.5) + 0.02
+            let room = geo.vec3(near, near, near)
+            let (low, high) = one.box()
+            let (other_low, other_high) = other.box()
+            let (low, high) = (low.higher(other_low).sub(room), high.lower(other_high).add(room))
+            if low.x > high.x || low.y > high.y || low.z > high.z { continue }
+            let soft = other.inside.is_some()
+            let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
+            let names: Vec<u64> = []
+            let i: u64 = 0
+            while i + 2 < other.corners.len() {
+                let (a, b, c) = (other.at[other.corners[i].to_u64()], other.at[other.corners[i + 1].to_u64()], other.at[other.corners[i + 2].to_u64()])
+                let (least, most) = (a.lower(b).lower(c), a.higher(b).higher(c))
+                if !(most.x < low.x || most.y < low.y || most.z < low.z || least.x > high.x || least.y > high.y || least.z > high.z) { boxes.push((least, most)); names.push(i) }
+                i += 3
+            }
+            if boxes.is_empty() { continue }
+            let tree = bump.Tree.of(boxes)
+            // A grain that is deep in a soft body looks farther for the skin.
+            let deep = if soft { room.scale(2.0).add(geo.vec3(0.05, 0.05, 0.05)) } else { room }
+            for i in 0..one.at.len() {
+                let at = one.at[i]
+                if at.x < low.x || at.y < low.y || at.z < low.z || at.x > high.x || at.y > high.y || at.z > high.z { continue }
+                let best = std.f32.INFINITY
+                let found: Option<Rub> = Option.None
+                tree.near(at.sub(deep), at.add(deep), { item =>
+                    let t = names[item.to_u64()]
+                    let corners = [other.corners[t], other.corners[t + 1], other.corners[t + 2]]
+                    let (a, b, c) = (other.at[corners[0].to_u64()], other.at[corners[1].to_u64()], other.at[corners[2].to_u64()])
+                    let (y, z) = (b.sub(a), c.sub(a))
+                    let shares = shares_of(at.sub(a), y, z)
+                    let way = at.sub(a.add(y.scale(shares.y)).add(z.scale(shares.z)))
+                    let normal = z.cross(y).normalized()
+                    let side = way.dot(normal)
+                    let far = way.length()
+                    if far < best && (side >= 0.0 || !soft || far < 0.06) {
+                        best = far
+                        if !soft && side < 0.0 { normal = normal.neg() }
+                        found = .Some(Rub { one: k.to_u32(), grain: i.to_u32(), other: m.to_u32(), corners, shares, normal, round: one.round + other.round })
+                    }
+                })
+                if found is .Some(rub) { if best < near || soft { rubs.push(rub) } }
+            }
+        }
+    }
+    isle.rubs = rubs
+}
+
+/// The fastest way out of a body in which a grain began, in metres a second, and the same for an edge that lies in a triangle.
+const OUT: f32 = 1.0
+const EDGE_OUT: f32 = 0.2
+/// The part of the way out that an edge in a triangle goes in one small step. The whole way makes the grains round it tremble, because they carry the same body.
+const EDGE_SHARE: f32 = 0.3
+
+/// True when it presses.
+fn Isle.solve_press(mut isle: Isle, press: Press, loose: [Vec<f32>], before: [Vec<geo.Vec3>], h: f32) -> bool {
+    let (p, r) = (press.piece.to_u64(), press.rock.to_u64())
+    let rock = isle.rocks[r]
+    let (arm, normal) = (rock.turn.apply(press.inner), rock.turn.apply(press.normal))
+    let (at, was, gives) = isle.pieces[p].place_of(press.grains, press.shares, loose[p], before[p])
+    let on = rock.at.add(arm)
+    let gap = at.sub(on).dot(normal) - press.round
+    if gap >= 0.0 { return false }
+    let sum = gives + rock.gives(arm, normal)
+    if sum <= 0.0 { return false }
+    let ground = rock.speed.add(rock.more).add(rock.spin.add(rock.whirl).cross(arm)).scale(h)
+    let slid = at.sub(was).sub(ground)
+    let into = slid.dot(normal)
+    let edge = press.shares.x != 1.0
+    let deep = if edge { std.f32.min(-gap, EDGE_OUT * h - into) * EDGE_SHARE } else { std.f32.min(-gap, OUT * h - into) }
+    if deep <= 0.0 { return false }
+    let hard = normal.scale(deep / sum)
+    // What slides is held as long as that needs less than the grip gives.
+    let along = slid.sub(normal.scale(into))
+    let long = along.length()
+    let grip = std.f32.sqrt(isle.pieces[p].grip * rock.grip) * deep
+    if long > 1e-9 {
+        let way = along.scale(1.0 / long)
+        let sideways = gives + rock.gives(arm, way)
+        hard = hard.sub(way.scale(std.f32.min(long, grip) / sideways))
+    }
+    isle.pieces[p].move_by(press.grains, press.shares, loose[p], hard)
+    isle.rocks[r].push(hard.neg(), arm, h)
+    isle.rocks[r].touched = true
+    true
+}
+
+/// What was pushed out of a body does not fly away from it: only the form of the piece can do that.
+fn Isle.calm_press(mut isle: Isle, press: Press) {
+    let (p, rock) = (press.piece.to_u64(), isle.rocks[press.rock.to_u64()])
+    let (arm, normal) = (rock.turn.apply(press.inner), rock.turn.apply(press.normal))
+    let ground = rock.speed.add(rock.more).add(rock.spin.add(rock.whirl).cross(arm)).dot(normal)
+    let parts = [press.shares.x, press.shares.y, press.shares.z]
+    for k in 0u64..3 {
+        if parts[k] == 0.0 { continue }
+        let i = press.grains[k].to_u64()
+        let away = isle.pieces[p].speed[i].dot(normal) - ground
+        if away > 0.0 { isle.pieces[p].speed[i] = isle.pieces[p].speed[i].sub(normal.scale(away * parts[k])) }
+    }
+}
+
+fn Piece.place_of(piece: Piece, grains: [u32; 3], shares: geo.Vec3, loose: [f32], before: [geo.Vec3]) -> (geo.Vec3, geo.Vec3, f32) {
+    let a = grains[0].to_u64()
+    if shares.x == 1.0 { return (piece.at[a], before[a], loose[a]) }
+    let (b, c) = (grains[1].to_u64(), grains[2].to_u64())
+    (piece.at[a].scale(shares.x).add(piece.at[b].scale(shares.y)).add(piece.at[c].scale(shares.z)), before[a].scale(shares.x).add(before[b].scale(shares.y)).add(before[c].scale(shares.z)), loose[a] * shares.x * shares.x + loose[b] * shares.y * shares.y + loose[c] * shares.z * shares.z)
+}
+
+fn Piece.move_by(mut piece: Piece, grains: [u32; 3], shares: geo.Vec3, loose: [f32], hard: geo.Vec3) {
+    let parts = [shares.x, shares.y, shares.z]
+    for k in 0u64..3 { let i = grains[k].to_u64(); if parts[k] > 0.0 { piece.at[i] = piece.at[i].add(hard.scale(loose[i] * parts[k])) } }
+}
+
+fn Isle.solve_rub(mut isle: Isle, rub: Rub, loose: [Vec<f32>], before: [Vec<geo.Vec3>], h: f32) {
+    let (one, other, i) = (rub.one.to_u64(), rub.other.to_u64(), rub.grain.to_u64())
+    let (on, on_was, gives) = isle.pieces[other].place_of(rub.corners, rub.shares, loose[other], before[other])
+    let at = isle.pieces[one].at[i]
+    let gap = at.sub(on).dot(rub.normal) - rub.round
+    let sum = loose[one][i] + gives
+    if gap >= 0.0 || sum <= 0.0 { return }
+    let slid = at.sub(before[one][i]).sub(on.sub(on_was))
+    let into = slid.dot(rub.normal)
+    let deep = std.f32.min(-gap, OUT * h - into)
+    if deep <= 0.0 { return }
+    let hard = rub.normal.scale(deep / sum)
+    let along = slid.sub(rub.normal.scale(into))
+    let long = along.length()
+    if long > 1e-9 { hard = hard.sub(along.scale(std.f32.min(1.0, std.f32.sqrt(isle.pieces[one].grip * isle.pieces[other].grip) * deep / long) / sum)) }
+    isle.pieces[one].at[i] = at.add(hard.scale(loose[one][i]))
+    isle.pieces[other].move_by(rub.corners, rub.shares, loose[other], hard.neg())
+}

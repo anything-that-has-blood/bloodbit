@@ -1,0 +1,122 @@
+/// Where cloth and soft bodies hang: at a place of the world or on a body.
+namespace matter
+
+/// A place where a piece hangs. `NONE` when there was nothing to hang.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Hook { lump: Lump, name: u32 }
+pub const Hook.NONE: Hook = Hook { lump: Lump { index: 4294967295, age: 0 }, name: 0 }
+
+/// The sides of a cloth as it was made.
+@derive(Copy, Eq, std.Show) pub enum Side { Top, Bottom, Left, Right, TopCorners }
+
+/// The grain nearest to this place stays where it is now, whatever pulls at it, until `move_hook` or `let_go`.
+pub fn Stuff.hang(mut stuff: Stuff, lump: Lump, near: geo.Place) -> Hook {
+    let index = stuff.piece(lump) ?? return Hook.NONE
+    let grain = stuff.pieces[index].nearest(near)
+    stuff.tie_grains(index, [grain], .None)
+}
+
+/// It hangs on a body, and pulls at it when the body has a weight: a flag on a mast, a sack on a rope.
+pub fn Stuff.tie(mut stuff: Stuff, lump: Lump, near: geo.Place, space: bump.Space, body: bump.Body) -> Hook {
+    let index = stuff.piece(lump) ?? return Hook.NONE
+    let grain = stuff.pieces[index].nearest(near)
+    stuff.tie_grains(index, [grain], .Some((body, space.at(body), space.turn(body))))
+}
+
+/// A whole side of a cloth stays where it is.
+pub fn Stuff.hang_side(mut stuff: Stuff, lump: Lump, side: Side) -> Hook { let index = stuff.piece(lump) ?? return Hook.NONE; let grains = stuff.pieces[index].along(side); stuff.tie_grains(index, grains, .None) }
+
+/// A whole side of a cloth hangs on a body.
+pub fn Stuff.tie_side(mut stuff: Stuff, lump: Lump, side: Side, space: bump.Space, body: bump.Body) -> Hook {
+    let index = stuff.piece(lump) ?? return Hook.NONE
+    let grains = stuff.pieces[index].along(side)
+    stuff.tie_grains(index, grains, .Some((body, space.at(body), space.turn(body))))
+}
+
+/// Takes what hangs at a place of the world to another one: a hand, a mouse, the end of a line.
+pub fn Stuff.move_hook(mut stuff: Stuff, hook: Hook, to: geo.Place) {
+    let index = stuff.piece(hook.lump) ?? return
+    let by: Option<geo.Vec3> = Option.None
+    for tie in mut stuff.pieces[index].ties {
+        if tie.name != hook.name || tie.body != bump.Body.NONE { continue }
+        if by is .None { by = .Some(to.sub(tie.at)) }
+        if by is .Some(way) { tie.at = tie.at.add(way) }
+    }
+    if by is .Some(way) { if way != geo.Vec3.ZERO { stuff.pieces[index].wake() } }
+}
+
+pub fn Stuff.let_go(mut stuff: Stuff, hook: Hook) {
+    let index = stuff.piece(hook.lump) ?? return
+    stuff.pieces[index].ties = [tie for tie in stuff.pieces[index].ties if tie.name != hook.name]
+    stuff.pieces[index].find_leads()
+    stuff.pieces[index].wake()
+}
+
+fn Stuff.tie_grains(mut stuff: Stuff, index: u64, grains: [u64], on: Option<(bump.Body, geo.Place, geo.Quat)>) -> Hook {
+    let name = stuff.pieces[index].ties_made + 1
+    stuff.pieces[index].ties_made = name
+    for grain in grains {
+        if stuff.pieces[index].ties.any({ (tie: Tie) -> bool => tie.grain.to_u64() == grain }) { continue }
+        let at = stuff.pieces[index].base.add(stuff.pieces[index].at[grain])
+        let tie = Tie { grain: grain.to_u32(), body: bump.Body.NONE, at, name }
+        if on is .Some((body, stands, turn)) { tie.body = body; tie.inner = turn.inverse().apply(at.sub(stands)) }
+        stuff.pieces[index].ties.push(tie)
+    }
+    stuff.pieces[index].find_leads()
+    stuff.pieces[index].wake()
+    Hook { lump: Lump { index: index.to_u32(), age: stuff.pieces[index].age }, name }
+}
+
+fn Piece.nearest(piece: Piece, near: geo.Place) -> u64 {
+    let here = near.sub(piece.base)
+    let best: u64 = 0
+    let far = std.f32.INFINITY
+    for i in 0..piece.at.len() { let long = piece.at[i].distance_to(here); if long < far { best = i; far = long } }
+    best
+}
+
+fn Piece.along(piece: Piece, side: Side) -> Vec<u64> {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for at in piece.rest { low = low.lower(at); high = high.higher(at) }
+    let near = (high.x - low.x + high.y - low.y) * 0.0001
+    [i for i in 0..piece.rest.len() if (match side {
+        .Top => piece.rest[i].y > high.y - near,
+        .Bottom => piece.rest[i].y < low.y + near,
+        .Left => piece.rest[i].x < low.x + near,
+        .Right => piece.rest[i].x > high.x - near,
+        .TopCorners => piece.rest[i].y > high.y - near && (piece.rest[i].x < low.x + near || piece.rest[i].x > high.x - near),
+    })]
+}
+
+/// How much longer than the cloth between them the way from a tie to a grain may be.
+const SPARE: f32 = 1.02
+
+/// The way through the cloth from the nearest tie to each grain, for ties that nothing can pull away.
+fn Piece.find_leads(mut piece: Piece) {
+    piece.leads = []
+    if piece.tears > 0.0 || piece.inside.is_some() { return }
+    let leads: Vec<(u32, f32)> = Vec.filled(piece.at.len(), (0u32, std.f32.INFINITY))
+    let next: Vec<(u32, f32)> = []
+    for i in 0..piece.ties.len() { if piece.ties[i].body == bump.Body.NONE { leads[piece.ties[i].grain.to_u64()] = (i.to_u32(), 0.0); next.push((piece.ties[i].grain, 0.0)) } }
+    if next.is_empty() { return }
+    let starts: Vec<u32> = Vec.filled(piece.at.len() + 1, 0u32)
+    for link in piece.links { starts[link.one.to_u64() + 1] += 1; starts[link.other.to_u64() + 1] += 1 }
+    for i in 1..starts.len() { starts[i] += starts[i - 1] }
+    let (ends, places) = (Vec.filled(piece.links.len() * 2, (0u32, 0.0f32)), starts.clone())
+    for link in piece.links {
+        for (a, b) in [(link.one, link.other), (link.other, link.one)] { ends[places[a.to_u64()].to_u64()] = (b, link.long); places[a.to_u64()] += 1 }
+    }
+    // In rounds: each grain that got nearer tells those round it.
+    while !next.is_empty() {
+        let later: Vec<(u32, f32)> = []
+        for (grain, long) in next {
+            let (tie, now) = leads[grain.to_u64()]
+            if long > now { continue }
+            for k in starts[grain.to_u64()].to_u64()..starts[grain.to_u64() + 1].to_u64() {
+                let (other, more) = ends[k]
+                if now + more < leads[other.to_u64()].1 { leads[other.to_u64()] = (tie, now + more); later.push((other, now + more)) }
+            }
+        }
+        next = later
+    }
+    piece.leads = leads
+}

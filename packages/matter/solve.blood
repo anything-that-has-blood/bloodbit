@@ -1,0 +1,520 @@
+/// One step of cloth and soft bodies: what hangs together or touches is solved alone, so threads give the same numbers.
+namespace matter
+
+/// A body that pieces touch in this step. Places count from the base of the isle, `inner` from the middle of its weight.
+@derive(Copy) struct Rock {
+    item: u32
+    at: geo.Vec3
+    turn: geo.Quat
+    light: f32
+    ease: geo.Basis
+    grip: f32
+    /// How it moves by itself in this step.
+    speed: geo.Vec3
+    spin: geo.Vec3
+    /// What the pieces give it.
+    more: geo.Vec3 = geo.Vec3.ZERO
+    whirl: geo.Vec3 = geo.Vec3.ZERO
+    way: geo.Vec3 = geo.Vec3.ZERO
+    asleep: bool = false
+    touched: bool = false
+    /// How hard the pieces press one that sleeps, in kilograms times metres a second.
+    pressed: geo.Vec3 = geo.Vec3.ZERO
+    heavy: f32 = 0.0
+}
+
+/// Grains that a body presses. A side of the body goes with it: `inner` is on it, `normal` shows out of it, both in the body.
+@derive(Copy) struct Press { piece: u32, grains: [u32; 3], shares: geo.Vec3, rock: u32, inner: geo.Vec3, normal: geo.Vec3, round: f32 }
+
+/// A grain of one piece on a triangle of another one.
+@derive(Copy) struct Rub { one: u32, grain: u32, other: u32, corners: [u32; 3], shares: geo.Vec3, normal: geo.Vec3, round: f32 }
+
+/// Pieces that touch each other or the same moving body.
+struct Isle { names: Vec<u32> = [], pieces: Vec<Piece> = [], pulls: Vec<geo.Vec3> = [], rocks: Vec<Rock> = [], presses: Vec<Press> = [], rubs: Vec<Rub> = [], rips: Vec<Rip> = [] }
+
+/// Moves all pieces by this time. Do it after `space.step`, with the same time: `me.stuff.step(mut me.space, app.scene.wind, app.seconds)`.
+pub fn Stuff.step(mut stuff: Stuff, mut space: bump.Space, wind: bump.Wind, seconds: f32) {
+    if seconds <= 0.0 { return }
+    stuff.wake_left(mut space)
+    let isles = stuff.isles(space, wind, seconds)
+    for isle in mut isles { isle.run(space, wind, seconds) }
+    stuff.take_back(mut isles, mut space)
+}
+
+/// The same on all threads, with the same numbers, for many pieces that do not touch.
+pub fn Stuff.step_wide(mut stuff: Stuff, mut space: bump.Space, wind: bump.Wind, seconds: f32) needs { std.tasks.Tasks } {
+    if seconds <= 0.0 { return }
+    stuff.wake_left(mut space)
+    let isles = stuff.isles(space, wind, seconds)
+    let load: u64 = 0
+    for isle in isles { for piece in isle.pieces { load += piece.links.len() } }
+    if load < 2000 || isles.len() < 2 { for isle in mut isles { isle.run(space, wind, seconds) } } else {
+        isles = std.tasks.par_map_dynamic(isles, 1) { isle => let own = isle.clone(); own.run(space, wind, seconds); own }
+    }
+    stuff.take_back(mut isles, mut space)
+}
+
+fn Stuff.wake_left(mut stuff: Stuff, mut space: bump.Space) {
+    let items: Vec<u32> = []
+    for room in stuff.left { space.within(room.at, room.end(), 4294967295, 4294967295, { item => items.push(item) }) }
+    stuff.left.clear()
+    for item in items { space.rouse(item) }
+}
+
+/// What stands near a piece in this step.
+struct Around { items: Vec<u32> = [], low: geo.Place = geo.Place.ZERO, high: geo.Place = geo.Place.ZERO }
+
+fn Stuff.seen_at(stuff: Stuff, body: bump.Body) -> Option<u64> {
+    let i = std.slice.partition_point(stuff.seen, { (one: Seen) -> bool => one.body.number() < body.number() })
+    if i < stuff.seen.len() && stuff.seen[i].body == body { .Some(i) } else { .None }
+}
+
+/// How far a body can go in one step before it counts as put somewhere else.
+const JUMP: f32 = 3.0
+
+fn Stuff.rock(stuff: Stuff, space: bump.Space, item: u32, base: geo.Place, seconds: f32) -> Rock {
+    let now = space.stand(item)
+    let turned = now.turn.inverse()
+    let inner = turned.apply(now.middle.sub(now.at))
+    let (at, turn, speed, spin) = (now.middle.back(now.speed.scale(seconds)), now.turn, now.speed, now.spin)
+    if stuff.seen_at(space.numbered(item)) is .Some(i) {
+        let seen = stuff.seen[i]
+        let middle = seen.at.add(seen.turn.apply(inner))
+        let way = now.middle.sub(middle)
+        if way.length_squared() < JUMP * JUMP {
+            at = middle
+            turn = seen.turn
+            speed = way.over(seconds)
+            spin = spin_between(seen.turn, now.turn, seconds)
+        }
+    }
+    Rock { item, at: at.sub(base), turn, light: if now.asleep { 0.0 } else { now.light }, ease: now.ease, grip: now.grip, speed, spin, asleep: now.asleep, heavy: space.weight(space.numbered(item)) }
+}
+
+fn spin_between(from_: geo.Quat, to: geo.Quat, seconds: f32) -> geo.Vec3 {
+    let by = to.mul(from_.inverse())
+    geo.vec3(by.x, by.y, by.z).scale((if by.w < 0.0 { -2.0 } else { 2.0f32 }) / seconds)
+}
+
+/// Wakes what must move, and sorts the pieces that are awake into isles.
+fn Stuff.isles(mut stuff: Stuff, space: bump.Space, wind: bump.Wind, seconds: f32) -> Vec<Isle> {
+    let count = stuff.pieces.len()
+    let around: Vec<Around> = []
+    for i in 0..count {
+        let piece = stuff.pieces[i]
+        let one = Around {}
+        if piece.alive {
+            let (low, high) = piece.box()
+            let fast: f32 = 0.0
+            for speed in piece.speed { fast = std.f32.max(fast, speed.length_squared()) }
+            let more = std.f32.min(std.f32.sqrt(fast) * seconds, 1.0) + 0.05
+            let room = geo.vec3(more, more, more)
+            one.low = piece.base.add(low.sub(room))
+            one.high = piece.base.add(high.add(room))
+            let items: Vec<u32> = []
+            space.within(one.low, one.high, piece.layer, piece.meets, { item => items.push(item) })
+            one.items = items
+            if piece.asleep && stuff.stirs(piece, one, space, wind) { stuff.pieces[i].wake() }
+        }
+        around.push(one)
+    }
+    let above = [i.to_u32() for i in 0..count]
+    let again = true
+    while again {
+        again = false
+        for i in 0..count {
+            for k in i + 1..count {
+                if !stuff.pieces[i].alive || !stuff.pieces[k].alive || !around[i].meets(around[k]) { continue }
+                if stuff.pieces[i].layer & stuff.pieces[k].meets == 0 || stuff.pieces[k].layer & stuff.pieces[i].meets == 0 { continue }
+                if stuff.pieces[i].asleep && stuff.pieces[k].asleep { continue }
+                if stuff.pieces[i].asleep { stuff.pieces[i].wake(); again = true }
+                if stuff.pieces[k].asleep { stuff.pieces[k].wake(); again = true }
+                join(mut above, i, k)
+            }
+        }
+    }
+    let owners: std.Map<u32, u64> = std.Map.new()
+    for i in 0..count {
+        if !stuff.pieces[i].alive || stuff.pieces[i].asleep { continue }
+        for item in around[i].items {
+            if space.stand(item).light == 0.0 { continue }
+            let other = owners.get(item) ?? i
+            if other != i { join(mut above, i, other) } else { let _ = owners.insert(item, i) }
+        }
+    }
+    let places: std.Map<u32, u64> = std.Map.new()
+    let isles: Vec<Isle> = []
+    for i in 0..count {
+        if !stuff.pieces[i].alive || stuff.pieces[i].asleep { continue }
+        let top = top_of(above, i.to_u32())
+        let at = places.get(top) ?? { isles.push(Isle {}); let _ = places.insert(top, isles.len() - 1); isles.len() - 1 }
+        let piece = std.mem.replace(mut stuff.pieces[i], Piece { age: stuff.pieces[i].age })
+        if isles[at].pieces.len() > 0 { let base = isles[at].pieces[0].base; piece.base_on(base) }
+        isles[at].names.push(i.to_u32())
+        isles[at].pulls.push(space.pull_at(piece.base.add(piece.middle())))
+        for item in around[i].items {
+            if isles[at].rocks.any({ (rock: Rock) -> bool => rock.item == item }) { continue }
+            isles[at].rocks.push(stuff.rock(space, item, piece.base, seconds))
+        }
+        isles[at].pieces.push(piece)
+    }
+    isles
+}
+
+fn Around.meets(a: Around, b: Around) -> bool { a.low.x <= b.high.x && a.low.y <= b.high.y && a.low.z <= b.high.z && b.low.x <= a.high.x && b.low.y <= a.high.y && b.low.z <= a.high.z }
+
+fn top_of(above: [u32], from_: u32) -> u32 { let at = from_; while above[at.to_u64()] != at { at = above[at.to_u64()] }; at }
+fn join(mut above: Vec<u32>, one: u64, other: u64) {
+    let (a, b) = (top_of(above, one.to_u32()), top_of(above, other.to_u32()))
+    if a < b { above[b.to_u64()] = a } else { above[a.to_u64()] = b }
+}
+
+/// Whether something near a sleeping piece moves, or the wind can.
+fn Stuff.stirs(stuff: Stuff, piece: Piece, around: Around, space: bump.Space, wind: bump.Wind) -> bool {
+    if piece.inside.is_none() && !wind.calm() && wind.at(piece.base.add(piece.middle())).length_squared() > 0.25 { return true }
+    for item in around.items {
+        let now = space.stand(item)
+        if now.light > 0.0 && !now.asleep { return true }
+        let i = stuff.seen_at(space.numbered(item)) ?? return true
+        if stuff.seen[i].at != now.at || stuff.seen[i].turn != now.turn { return true }
+    }
+    false
+}
+
+fn Stuff.take_back(mut stuff: Stuff, mut isles: Vec<Isle>, mut space: bump.Space) {
+    stuff.rips.clear()
+    let seen: Vec<Seen> = []
+    for isle in mut isles {
+        let calm = std.f32.INFINITY
+        for k in 0..isle.pieces.len() { calm = std.f32.min(calm, isle.pieces[k].calm) }
+        for r in 0..isle.rocks.len() {
+            let rock = isle.rocks[r]
+            let body = space.numbered(rock.item)
+            if rock.light > 0.0 && rock.touched {
+                space.shove(rock.item, rock.way, rock.turn, rock.more, rock.whirl)
+                if space.speed(body).length() > SLOW * 3.0 || space.spin(body).length() > SLOW * 6.0 { calm = 0.0 }
+            }
+            // It slept on something that gives way or is gone now.
+            if rock.asleep {
+                let before = if stuff.seen_at(body) is .Some(i) { stuff.seen[i].pressed } else { false }
+                if rock.pressed.length() > rock.heavy * 0.35 || before && !rock.touched { space.rouse(rock.item) }
+            }
+        }
+        let rests = calm > CALM
+        for r in 0..isle.rocks.len() {
+            let rock = isle.rocks[r]
+            let body = space.numbered(rock.item)
+            if rests && rock.light > 0.0 && rock.touched { space.rest(body) }
+            let now = space.stand(rock.item)
+            seen.push(Seen { body, at: now.at, turn: now.turn, pressed: rock.touched })
+        }
+        stuff.rips.append_copy(isle.rips)
+        for k in 0..isle.pieces.len() {
+            let own = std.mem.replace(mut isle.pieces[k], Piece {})
+            if rests { own.asleep = true; for speed in mut own.speed { speed = geo.Vec3.ZERO } }
+            own.middle_base()
+            stuff.pieces[isle.names[k].to_u64()] = own
+        }
+    }
+    // What sleeping pieces touch stays known, so that they feel when it goes.
+    for one in stuff.seen { if space.alive(one.body) { seen.push(Seen { pressed: one.pressed, ..one }) } }
+    std.slice.sort_by_key(mut seen, { (one: Seen) -> u32 => one.body.number() })
+    stuff.seen = []
+    for one in seen { if stuff.seen.len() == 0 || stuff.seen[stuff.seen.len() - 1].body != one.body { stuff.seen.push(one) } }
+}
+
+fn Isle.run(mut isle: Isle, space: bump.Space, wind: bump.Wind, seconds: f32) {
+    let h = seconds / SMALL.to_f32()
+    isle.find_presses(space, seconds)
+    isle.find_rubs(seconds)
+    let airs: Vec<Vec<geo.Vec3>> = []
+    for piece in mut isle.pieces { airs.push(piece.air(wind, seconds)) }
+    let loose: Vec<Vec<f32>> = []
+    for piece in mut isle.pieces {
+        let light = piece.light.clone()
+        for tie in piece.ties { if isle.rocks.all({ (rock: Rock) -> bool => rock.light == 0.0 || space.numbered(rock.item) != tie.body }) { light[tie.grain.to_u64()] = 0.0 } }
+        for link in mut piece.links { link.pull = 0.0 }
+        loose.push(light)
+    }
+    let before: Vec<Vec<geo.Vec3>> = [piece.at.clone() for piece in isle.pieces]
+    let pressed: Vec<bool> = Vec.filled(isle.presses.len(), false)
+    let rounds = isle.rounds(space)
+    for turn in 0..SMALL {
+        for rock in mut isle.rocks { rock.go(h) }
+        for k in 0..isle.pieces.len() {
+            isle.pieces[k].fly(airs[k], isle.pulls[k], loose[k], h)
+            let _ = std.slice.copy_from(mut before[k], isle.pieces[k].at)
+            for i in 0..isle.pieces[k].at.len() { if loose[k][i] > 0.0 { isle.pieces[k].at[i] = isle.pieces[k].at[i].add(isle.pieces[k].speed[i].scale(h)) } }
+            isle.hold_ties(k, space, loose[k], (turn + 1).to_f32() / SMALL.to_f32(), h)
+            isle.pieces[k].hold_links(loose[k], before[k], h)
+            isle.pieces[k].hold_form(loose[k], before[k], h)
+        }
+        for round in 0..rounds {
+            if round > 0 {
+                for k in 0..isle.pieces.len() {
+                    if isle.pieces[k].inside.is_some() { continue }
+                    isle.hold_ties(k, space, loose[k], (turn + 1).to_f32() / SMALL.to_f32(), h)
+                    isle.pieces[k].hold_threads(loose[k], before[k], h)
+                }
+            }
+            for rub in isle.rubs { isle.solve_rub(rub, loose, before, h) }
+            for i in 0..isle.presses.len() { let press = isle.presses[i]; pressed[i] = isle.solve_press(press, loose, before, h) || pressed[i] && round > 0 }
+        }
+        for k in 0..isle.pieces.len() {
+            isle.pieces[k].hold_leads(loose[k])
+            for i in 0..isle.pieces[k].at.len() { isle.pieces[k].speed[i] = isle.pieces[k].at[i].sub(before[k][i]).scale(1.0 / h) }
+        }
+        for i in 0..isle.presses.len() { if pressed[i] { let press = isle.presses[i]; isle.calm_press(press) } }
+    }
+    for k in 0..isle.pieces.len() {
+        let sum: f32 = 0.0
+        for speed in isle.pieces[k].speed { sum += speed.length_squared() }
+        isle.pieces[k].calm = if sum < SLOW * SLOW * isle.pieces[k].speed.len().to_f32() { isle.pieces[k].calm + seconds } else { 0.0 }
+        isle.tear(k, seconds)
+    }
+}
+
+fn Rock.go(mut rock: Rock, h: f32) {
+    let (speed, spin) = (rock.speed.add(rock.more), rock.spin.add(rock.whirl))
+    rock.at = rock.at.add(speed.scale(h))
+    rock.way = rock.way.add(rock.more.scale(h))
+    let half = spin.scale(h * 0.5)
+    let by = geo.Quat { x: half.x, y: half.y, z: half.z, w: 0.0 }.mul(rock.turn)
+    rock.turn = geo.Quat { x: rock.turn.x + by.x, y: rock.turn.y + by.y, z: rock.turn.z + by.z, w: rock.turn.w + by.w }.normalized()
+}
+
+/// How much a push of 1 along `way` at `arm` from its middle moves this place of the body.
+fn Rock.gives(rock: Rock, arm: geo.Vec3, way: geo.Vec3) -> f32 {
+    if rock.light == 0.0 { return 0.0 }
+    let side = rock.turn.inverse().apply(arm.cross(way))
+    rock.light + side.dot(rock.ease.apply(side))
+}
+
+fn Rock.push(mut rock: Rock, hard: geo.Vec3, arm: geo.Vec3, h: f32) {
+    if rock.light == 0.0 { if rock.asleep { rock.pressed = rock.pressed.add(hard.scale(1.0 / h)) }; return }
+    let (speed, spin) = (hard.scale(rock.light), rock.turn.apply(rock.ease.apply(rock.turn.inverse().apply(arm.cross(hard)))))
+    rock.at = rock.at.add(speed)
+    rock.way = rock.way.add(speed)
+    let half = spin.scale(0.5)
+    let by = geo.Quat { x: half.x, y: half.y, z: half.z, w: 0.0 }.mul(rock.turn)
+    rock.turn = geo.Quat { x: rock.turn.x + by.x, y: rock.turn.y + by.y, z: rock.turn.z + by.z, w: rock.turn.w + by.w }.normalized()
+    rock.more = rock.more.add(speed.scale(1.0 / h))
+    rock.whirl = rock.whirl.add(spin.scale(1.0 / h))
+}
+
+/// The wind at each grain, with the small waves that make a cloth flap; nothing when no wind can move it.
+fn Piece.air(mut piece: Piece, wind: bump.Wind, seconds: f32) -> Vec<geo.Vec3> {
+    if wind.calm() { return if piece.inside.is_some() { [] } else { Vec.filled(piece.at.len(), geo.Vec3.ZERO) } }
+    let (low, high) = piece.box()
+    let size = high.sub(low).higher(geo.vec3(0.001, 0.001, 0.001))
+    let ends = [wind.at(piece.base.add(low.add(geo.vec3(if k & 1 == 0 { 0.0 } else { size.x }, if k & 2 == 0 { 0.0 } else { size.y }, if k & 4 == 0 { 0.0 } else { size.z })))) for k in 0u64..8]
+    let middle = ends[0].lerp(ends[7], 0.5)
+    let fast = middle.length()
+    if fast < 0.01 && ends.all({ (one: geo.Vec3) -> bool => one.length_squared() < 0.0001 }) { return Vec.filled(piece.at.len(), geo.Vec3.ZERO) }
+    let along = middle.scale(1.0 / std.f32.max(fast, 0.01))
+    let side = geo.vec3(along.z, 0.0, -along.x)
+    piece.flap = geo.wrap(piece.flap + fast * 0.6 * seconds * 5.0, geo.TAU * 100.0)
+    let phase = piece.flap
+    let waves = if piece.inside.is_some() { 0.0 } else { fast * 0.35 }
+    [{
+        let part = at.sub(low)
+        let (x, y, z) = (part.x / size.x, part.y / size.y, part.z / size.z)
+        let one = ends[0].lerp(ends[1], x).lerp(ends[2].lerp(ends[3], x), y).lerp(ends[4].lerp(ends[5], x).lerp(ends[6].lerp(ends[7], x), y), z)
+        let far = at.dot(along)
+        let wave = geo.sin(far * 5.0 - phase + at.y * 1.3) + 0.6 * geo.sin(far * 9.0 - phase * 1.7 - at.y * 3.1)
+        one.add(side.scale(wave * waves)).add(geo.vec3(0.0, geo.sin(far * 6.3 - phase * 1.3) * waves * 0.5, 0.0))
+    } for at in piece.at]
+}
+
+/// Weight and wind for a small step.
+fn Piece.fly(mut piece: Piece, air: [geo.Vec3], pull: geo.Vec3, loose: [f32], h: f32) {
+    let slower = 1.0 / (1.0 + h * 0.4)
+    let fall = pull.scale(h)
+    for i in 0..piece.speed.len() { piece.speed[i] = if loose[i] > 0.0 { piece.speed[i].scale(slower).add(fall) } else { geo.Vec3.ZERO } }
+    if air.is_empty() { return }
+    let soft = piece.inside.is_some()
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (a, b, c) = (piece.corners[i].to_u64(), piece.corners[i + 1].to_u64(), piece.corners[i + 2].to_u64())
+        i += 3
+        let wide = piece.at[c].sub(piece.at[a]).cross(piece.at[b].sub(piece.at[a])).scale(0.5)
+        let area = wide.length()
+        if area < 1e-9 { continue }
+        let way = air[a].add(air[b]).add(air[c]).sub(piece.speed[a].add(piece.speed[b]).add(piece.speed[c])).scale(1.0 / 3.0)
+        let normal = wide.scale(1.0 / area)
+        let meets = way.dot(normal)
+        if soft && meets > 0.0 { continue }
+        // Half the weight of the air that meets it, and a little of that along the cloth.
+        let hard = 0.5 * bump.AIR * way.length() * area * h
+        let weight = piece.dense * area
+        let share = hard / (weight + hard)
+        let push = normal.scale(meets * share * 1.2).add(way.scale(share * 0.04)).scale(weight / 3.0)
+        for k in [a, b, c] { piece.speed[k] = piece.speed[k].add(push.scale(loose[k])) }
+    }
+}
+
+fn Isle.hold_ties(mut isle: Isle, k: u64, space: bump.Space, loose: [f32], share: f32, h: f32) {
+    for tie in isle.pieces[k].ties {
+        let grain = tie.grain.to_u64()
+        if tie.body == bump.Body.NONE { let to = tie.at.sub(isle.pieces[k].base); isle.pieces[k].at[grain] = isle.pieces[k].at[grain].lerp(to, if share >= 1.0 { 1.0 } else { 0.5 }); continue }
+        let place = isle.rock_of(space, tie.body)
+        if place is .None {
+            if space.alive(tie.body) { isle.pieces[k].at[grain] = space.at(tie.body).add(space.turn(tie.body).apply(tie.inner)).sub(isle.pieces[k].base) }
+            continue
+        }
+        if place is .Some(r) {
+            let now = space.stand(isle.rocks[r].item)
+            let inner = tie.inner.sub(now.turn.inverse().apply(now.middle.sub(now.at)))
+            let arm = isle.rocks[r].turn.apply(inner)
+            let to = isle.rocks[r].at.add(arm)
+            if isle.rocks[r].light == 0.0 { isle.pieces[k].at[grain] = to; continue }
+            let away = isle.pieces[k].at[grain].sub(to)
+            let long = away.length()
+            if long < 1e-6 { continue }
+            let way = away.scale(1.0 / long)
+            let hard = long / (loose[grain] + isle.rocks[r].gives(arm, way))
+            isle.pieces[k].at[grain] = isle.pieces[k].at[grain].sub(way.scale(hard * loose[grain]))
+            isle.rocks[r].push(way.scale(hard), arm, h)
+            isle.rocks[r].touched = true
+        }
+    }
+}
+
+fn Isle.rock_of(isle: Isle, space: bump.Space, body: bump.Body) -> Option<u64> { for r in 0..isle.rocks.len() { if space.numbered(isle.rocks[r].item) == body { return .Some(r) } }; .None }
+
+/// How fast a thread that was drawn out gets short again, in metres a second. More of it throws back what falls into a cloth.
+const BACK: f32 = 1.0
+
+fn Piece.hold_links(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) {
+    let often = 1.0 / (h * h)
+    for i in 0..piece.links.len() {
+        let link = piece.links[i]
+        let (a, b) = (link.one.to_u64(), link.other.to_u64())
+        let sum = loose[a] + loose[b]
+        if sum == 0.0 { continue }
+        let way = piece.at[a].sub(piece.at[b])
+        let long = way.length()
+        if long < 1e-7 { continue }
+        let off = long - link.long
+        if off > 0.0 && !link.bends { off = std.f32.min(off, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h) }
+        let hard = off / (sum + link.gives * often)
+        let push = way.scale(hard / long)
+        piece.links[i].pull = link.pull + hard
+        piece.at[a] = piece.at[a].sub(push.scale(loose[a]))
+        piece.at[b] = piece.at[b].add(push.scale(loose[b]))
+    }
+}
+
+/// Heavy bodies need more than one round to be carried by light threads: up to so many.
+const ROUNDS: u64 = 8
+
+fn Isle.rounds(isle: Isle, space: bump.Space) -> u64 {
+    let most: f32 = 1.0
+    for press in isle.presses {
+        let rock = isle.rocks[press.rock.to_u64()]
+        let piece = isle.pieces[press.piece.to_u64()]
+        if piece.inside.is_none() && rock.light > 0.0 { most = std.f32.max(most, rock.heavy * piece.light[press.grains[0].to_u64()]) }
+    }
+    for piece in isle.pieces {
+        for tie in piece.ties { for rock in isle.rocks { if rock.light > 0.0 && space.numbered(rock.item) == tie.body { most = std.f32.max(most, rock.heavy * piece.light[tie.grain.to_u64()] / piece.ties.len().to_f32()) } } }
+    }
+    std.num.clamp(std.f32.sqrt(most / 10.0).to_u64(), 1, ROUNDS)
+}
+
+/// The links along the threads once more.
+fn Piece.hold_threads(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) {
+    for i in 0..piece.links.len() {
+        let link = piece.links[i]
+        if link.bends { continue }
+        let (a, b) = (link.one.to_u64(), link.other.to_u64())
+        let sum = loose[a] + loose[b]
+        if sum == 0.0 { continue }
+        let way = piece.at[a].sub(piece.at[b])
+        let long = way.length()
+        if long < link.long { continue }
+        let hard = std.f32.min(long - link.long, std.f32.max(piece.at[a].sub(before[a]).sub(piece.at[b].sub(before[b])).dot(way) / long, 0.0) + BACK * h) / sum
+        let push = way.scale(hard / long)
+        piece.links[i].pull = link.pull + hard
+        piece.at[a] = piece.at[a].sub(push.scale(loose[a]))
+        piece.at[b] = piece.at[b].add(push.scale(loose[b]))
+    }
+}
+
+fn Piece.hold_leads(mut piece: Piece, loose: [f32]) {
+    for i in 0..piece.leads.len() {
+        let (tie, long) = piece.leads[i]
+        if long == std.f32.INFINITY || loose[i] == 0.0 { continue }
+        let from_ = piece.at[piece.ties[tie.to_u64()].grain.to_u64()]
+        let way = piece.at[i].sub(from_)
+        let far = way.length()
+        if far > long * SPARE { piece.at[i] = from_.add(way.scale(long * SPARE / far)) }
+    }
+}
+
+/// The room of a soft body, and then its form: the nearest turn of the skin as it rests, and each grain goes a part of the way there.
+fn Piece.hold_form(mut piece: Piece, loose: [f32], before: [geo.Vec3], h: f32) {
+    let inside = piece.inside ?? return
+    let ways: Vec<geo.Vec3> = Vec.filled(piece.at.len(), geo.Vec3.ZERO)
+    let base = piece.at[0]
+    let sum: f32 = 0.0
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (a, b, c) = (piece.corners[i].to_u64(), piece.corners[i + 1].to_u64(), piece.corners[i + 2].to_u64())
+        i += 3
+        let (x, y, z) = (piece.at[a].sub(base), piece.at[b].sub(base), piece.at[c].sub(base))
+        let (one, two, three) = (z.cross(y), x.cross(z), y.cross(x))
+        sum += x.dot(one)
+        ways[a] = ways[a].add(one)
+        ways[b] = ways[b].add(two)
+        ways[c] = ways[c].add(three)
+    }
+    let weight: f32 = 0.0
+    for k in 0..ways.len() { weight += ways[k].length_squared() * loose[k] }
+    if weight > 0.0 {
+        let hard = geo.clamp(inside.room * 6.0 - sum, -inside.room, inside.room) / weight
+        for k in 0..ways.len() { piece.at[k] = piece.at[k].add(ways[k].scale(hard * loose[k])) }
+    }
+    let middle = piece.middle()
+    let (x, y, z) = (geo.Vec3.ZERO, geo.Vec3.ZERO, geo.Vec3.ZERO)
+    for k in 0..piece.at.len() {
+        let way = piece.at[k].sub(middle).scale(1.0 / piece.light[k])
+        let rest = piece.rest[k]
+        x = x.add(way.scale(rest.x))
+        y = y.add(way.scale(rest.y))
+        z = z.add(way.scale(rest.z))
+    }
+    let turn = turn_of(geo.Basis { x, y, z }, inside.turn)
+    piece.inside = .Some(Inside { turn, ..inside })
+    let was = weighed(before, piece.light)
+    let (often, basis, basis_was) = (geo.TAU * inside.firm * h, turn.basis(), inside.turn.basis())
+    let (spring, brake) = (often * often, 2.0 * inside.loss * often)
+    let share = 1.0 / (1.0 + spring + brake)
+    for k in 0..piece.at.len() {
+        if loose[k] == 0.0 { continue }
+        // The brake works against the change of the form only, not against the way and the spin of the whole.
+        let (goal, goal_was) = (middle.add(basis.apply(piece.rest[k])), was.add(basis_was.apply(piece.rest[k])))
+        let off = piece.at[k].sub(goal)
+        piece.at[k] = piece.at[k].sub(off.scale(spring).add(off.sub(before[k].sub(goal_was)).scale(brake)).scale(share))
+    }
+}
+
+fn weighed(at: [geo.Vec3], light: [f32]) -> geo.Vec3 {
+    let (sum, heavy) = (geo.Vec3.ZERO, 0.0f32)
+    for i in 0..at.len() { let one = 1.0 / light[i]; sum = sum.add(at[i].scale(one)); heavy += one }
+    if heavy > 0.0 { sum.over(heavy) } else { geo.Vec3.ZERO }
+}
+
+/// The turn that is nearest to a basis, from the one of the step before.
+fn turn_of(basis: geo.Basis, before: geo.Quat) -> geo.Quat {
+    let turn = before
+    for _ in 0..6 {
+        let now = turn.basis()
+        let way = now.x.cross(basis.x).add(now.y.cross(basis.y)).add(now.z.cross(basis.z))
+        let size = std.f32.abs(now.x.dot(basis.x) + now.y.dot(basis.y) + now.z.dot(basis.z))
+        let by = way.scale(1.0 / (size + 1e-9))
+        let angle = by.length()
+        if angle < 1e-6 { break }
+        turn = geo.Quat.turned(by.scale(1.0 / angle), std.f32.min(angle, 1.0)).mul(turn).normalized()
+    }
+    turn
+}

@@ -1,0 +1,90 @@
+/// What cloth, soft bodies and water of another package must know of the bodies that they touch, and how they push them: see the package `matter`.
+namespace bump
+
+/// A body as it stands now. `middle` is the middle of its weight. One without weight has 0 for `light` and `ease`, and nothing pushes it.
+@derive(Copy) pub struct Stand {
+    pub at: geo.Place
+    pub turn: geo.Quat
+    pub middle: geo.Place
+    pub speed: geo.Vec3 = geo.Vec3.ZERO
+    pub spin: geo.Vec3 = geo.Vec3.ZERO
+    pub light: f32 = 0.0
+    pub ease: geo.Basis = NO_BASIS
+    pub grip: f32 = 0.6
+    pub asleep: bool = false
+}
+
+/// The number of a body for `stand`, `skin` and `shove`.
+pub fn Body.number(body: Body) -> u32 { body.index }
+/// The body with that number.
+pub fn Space.numbered(space: Space, item: u32) -> Body { space.body(item) }
+
+pub fn Space.stand(space: Space, item: u32) -> Stand {
+    let held = space.held[item.to_u64()]
+    let mover = if held.mover == 0 { Mover {} } else { space.movers[held.mover.to_u64()] }
+    if mover.light == 0.0 { return Stand { at: held.at, turn: held.turn, middle: held.at, grip: held.grip } }
+    Stand { at: held.at, turn: held.turn, middle: mover.middle, speed: mover.motion.speed, spin: mover.motion.spin, light: mover.light, ease: mover.ease, grip: held.grip, asleep: mover.asleep }
+}
+
+/// Calls `see` with each body whose room meets this one, in a fixed order.
+pub fn Space.within(space: Space, low: geo.Place, high: geo.Place, layer: u32, meets: u32, see: |u32|) {
+    let found: Vec<u32> = []
+    space.tree.near(low, high, { item => found.push(item) })
+    std.slice.sort_unstable(mut found)
+    for item in found {
+        let held = space.held[item.to_u64()]
+        if held.layer & meets == 0 || held.meets & layer == 0 { continue }
+        let (a, b) = space.room(held)
+        if a.x <= high.x && a.y <= high.y && a.z <= high.z && low.x <= b.x && low.y <= b.y && low.z <= b.z { see(item) }
+    }
+}
+
+/// The room of a body in the world.
+pub fn Space.room_of(space: Space, item: u32) -> (geo.Place, geo.Place) { space.room(space.held[item.to_u64()]) }
+
+/// The nearest skins of a body to a point, or to a triangle when `x` and `y` say where its other corners are. All counts from the place of the body and turns with it. Land pushes only up.
+pub fn Space.skin(space: Space, item: u32, at: geo.Vec3, spare: f32, see: |f32, geo.Vec3, geo.Vec3|, x: geo.Vec3 = geo.Vec3.ZERO, y: geo.Vec3 = geo.Vec3.ZERO) {
+    let held = space.held[item.to_u64()]
+    let core = if x == geo.Vec3.ZERO { Core { kind: .Point, at } } else { Core { kind: .Triangle, at, x, y } }
+    if held.shape.many() is .Some(index) {
+        let solid = space.solids[index]
+        if solid.land is .Some(land) {
+            let below = land.part_below(at)
+            if below is .Some(part) {
+                let normal = part.x.cross(part.y).normalized()
+                if normal.y < 0.0 { normal = normal.neg() }
+                let gap = at.sub(part.at).dot(normal)
+                if gap < 0.0 && gap > -2.0 { see(gap, normal, at.sub(normal.scale(gap))); return }
+            }
+        }
+        let found = solid.around(core, spare, space.solids)
+        for i in 0..found.count { see(found.list[i].gap, found.list[i].normal, found.list[i].at) }
+    } else if held.shape.core(geo.Vec3.ZERO, geo.Quat.IDENTITY) is .Some(other) {
+        let one = near(core, other, space.solids)
+        if one.gap <= spare { see(one.gap, one.normal, one.at) }
+    }
+}
+
+/// The place of a body that is farthest along a way, in the body; nothing for triangles and groups.
+pub fn Space.farthest(space: Space, item: u32, way: geo.Vec3) -> Option<geo.Vec3> {
+    let core = space.held[item.to_u64()].shape.core(geo.Vec3.ZERO, geo.Quat.IDENTITY) ?? return .None
+    .Some(core.tip(way, space.solids).add(way.scale(core.round)))
+}
+
+/// Moves a body with weight a little after a step and gives it more speed. What touches it feels the new place in the next step.
+pub fn Space.shove(mut space: Space, item: u32, way: geo.Vec3, turn: geo.Quat, speed: geo.Vec3, spin: geo.Vec3) {
+    let index = item.to_u64()
+    let at = space.held[index].mover.to_u64()
+    if at == 0 || space.movers[at].light == 0.0 { return }
+    let mover = space.movers[at]
+    space.movers[at].middle = mover.middle.step(way)
+    space.movers[at].motion.turn = turn
+    space.movers[at].motion.speed = mover.motion.speed.add(speed)
+    space.movers[at].motion.spin = mover.motion.spin.add(spin)
+    space.held[index].turn = turn
+    space.held[index].at = space.movers[at].middle.step(turn.apply(mover.inner).neg())
+    space.lay(index)
+}
+
+/// Lets a body that slept move again.
+pub fn Space.rouse(mut space: Space, item: u32) { let at = space.held[item.to_u64()].mover.to_u64(); if at != 0 { space.wake(at) } }

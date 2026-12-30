@@ -1,0 +1,115 @@
+/// Soft bodies: a closed skin of grains that wants its form and its room back.
+namespace matter
+
+/// A closed skin: each three of `corners` are a triangle, clockwise when seen from outside.
+pub struct Form { pub points: Vec<geo.Vec3> = [], pub corners: Vec<u32> = [] }
+
+/// A cushion, a tyre, a slime, a loaf: `stuff.soft(matter.Form.block(size), matter.Soft { heavy: 6.0 }, at)`.
+@derive(Copy) pub struct Soft {
+    /// In kilograms.
+    pub heavy: f32 = 10.0
+    /// How often in a second it swings back into its form: 1 is jelly, 3 a cushion, 8 a tyre.
+    pub firm: f32 = 3.0
+    /// How long it goes on swinging, from 0 for dough to 1 for jelly.
+    pub wobble: f32 = 0.3
+    pub grip: f32 = 0.7
+    /// How far it stays away from what it lies on, in metres.
+    pub thick: f32 = 0.01
+    pub layer: u32 = 1
+    pub meets: u32 = 4294967295
+    pub tag: u64 = 0
+}
+
+/// A load presses a part of the grains only, about a quarter of them, so each one swings this much faster than the whole.
+const SKIN: f32 = 2.0
+
+/// A box with round edges. `cell` is about the way between two grains.
+pub fn Form.block(size: geo.Vec3, round: f32 = 0.08, cell: f32 = 0.12) -> Form requires size.x > 0.0 && size.y > 0.0 && size.z > 0.0 && cell > 0.0 {
+    let half = size.scale(0.5)
+    let r = std.f32.min(round, std.f32.min(half.x, std.f32.min(half.y, half.z)))
+    Form.lattice(size, cell, { at => let inner = at.lower(half.sub(geo.vec3(r, r, r))).higher(geo.vec3(r, r, r).sub(half)); inner.add(at.sub(inner).normalized().scale(r)) })
+}
+
+pub fn Form.ball(radius: f32, cell: f32 = 0.12) -> Form requires radius > 0.0 && cell > 0.0 {
+    let size = geo.vec3(radius, radius, radius).scale(1.6)
+    // The squares of the box get nearly the same size on the ball.
+    Form.lattice(size, cell, { at => let part = at.scale(1.0 / (radius * 0.8)); geo.vec3(geo.tan(part.x * 0.7853982), geo.tan(part.y * 0.7853982), geo.tan(part.z * 0.7853982)).normalized().scale(radius) })
+}
+
+/// The skin of a box of cells, each place moved by `to`.
+fn Form.lattice(size: geo.Vec3, cell: f32, to: geo.Vec3 -> geo.Vec3) -> Form {
+    let count = [std.f32.max(std.f32.round(long / cell), 1.0).to_u32() for long in [size.x, size.y, size.z]]
+    let form = Form {}
+    let names: std.Map<(u32, u32, u32), u32> = std.Map.new()
+    for axis in 0u64..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3)
+        for far in [false, true] {
+            for i in 0..count[u] {
+                for k in 0..count[v] {
+                    let square = [0u32; 4]
+                    for (corner, i_more, k_more) in [(0u64, 0u32, 0u32), (1, 1, 0), (2, 1, 1), (3, 0, 1)] {
+                        let at = [0u32; 3]
+                        at[axis] = if far { count[axis] } else { 0 }
+                        at[u] = i + i_more
+                        at[v] = k + k_more
+                        let key = (at[0], at[1], at[2])
+                        square[corner] = names.get(key) ?? {
+                            let new = form.points.len().to_u32()
+                            form.points.push(to(geo.vec3((at[0].to_f32() / count[0].to_f32() - 0.5) * size.x, (at[1].to_f32() / count[1].to_f32() - 0.5) * size.y, (at[2].to_f32() / count[2].to_f32() - 0.5) * size.z)))
+                            let _ = names.insert(key, new)
+                            new
+                        }
+                    }
+                    let (a, b, c, d) = (square[0], square[1], square[2], square[3])
+                    let turned = (i + k) % 2 == 0
+                    let list = if turned { [a, b, c, a, c, d] } else { [a, b, d, b, c, d] }
+                    for t in 0u64..2 { let (x, y, z) = (list[t * 3], list[t * 3 + 1], list[t * 3 + 2]); for corner in (if far { [x, z, y] } else { [x, y, z] }) { form.corners.push(corner) } }
+                }
+            }
+        }
+    }
+    form
+}
+
+/// Any closed skin of triangles. Corners at one place become one.
+pub fn Form.of(points: [geo.Vec3], corners: [u32]) -> Form {
+    let form = Form {}
+    let names: std.Map<(i64, i64, i64), u32> = std.Map.new()
+    let new: Vec<u32> = []
+    for point in points {
+        let key = (tenths(point.x), tenths(point.y), tenths(point.z))
+        new.push(names.get(key) ?? { let name = form.points.len().to_u32(); form.points.push(point); let _ = names.insert(key, name); name })
+    }
+    let i: u64 = 0
+    while i + 2 < corners.len() {
+        let (a, b, c) = (new[corners[i].to_u64()], new[corners[i + 1].to_u64()], new[corners[i + 2].to_u64()])
+        if a != b && b != c && c != a { for one in [a, b, c] { form.corners.push(one) } }
+        i += 3
+    }
+    form
+}
+
+pub fn Stuff.soft(mut stuff: Stuff, form: Form, soft: Soft, at: geo.Place, turn: geo.Quat = geo.Quat.IDENTITY) -> Lump requires soft.heavy > 0.0 && soft.firm > 0.0 && form.points.len() > 3 && form.corners.len() > 11 {
+    let piece = Piece { base: at.snapped(16.0), layer: soft.layer, meets: soft.meets, tag: soft.tag, grip: soft.grip, round: soft.thick, inside: .Some(Inside { firm: soft.firm * SKIN, loss: 1.0, room: 0.0 }), rest: form.points.clone(), corners: form.corners.clone(), dense: 1.0 }
+    piece.at = piece.rest.clone()
+    piece.finish()
+    let all: f32 = 0.0
+    for light in piece.light { all += 1.0 / light }
+    piece.dense = soft.heavy / all
+    piece.weigh()
+    piece.link()
+    let middle = piece.middle()
+    let off = at.sub(piece.base)
+    let room = piece.room()
+    if room < 0.0 { room = -room; let i: u64 = 0; while i + 2 < piece.corners.len() { let one = piece.corners[i]; piece.corners[i] = piece.corners[i + 1]; piece.corners[i + 1] = one; i += 3 } }
+    piece.inside = .Some(Inside { firm: soft.firm * SKIN, loss: 1.5 * geo.pow(0.1, geo.clamp(soft.wobble, 0.0, 1.0)), room, turn })
+    for i in 0..piece.rest.len() {
+        piece.at[i] = off.add(turn.apply(piece.rest[i]))
+        piece.rest[i] = piece.rest[i].sub(middle)
+        piece.marks.push(geo.vec2(piece.rest[i].x + piece.rest[i].z, piece.rest[i].y - piece.rest[i].z))
+    }
+    stuff.add(move piece)
+}
+
+/// A length in tenths of a millimetre.
+fn tenths(metres: f32) -> i64 { std.f32.round(metres * 10000.0).to_i64() }

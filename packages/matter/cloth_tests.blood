@@ -1,0 +1,144 @@
+namespace matter
+
+const TICK: f32 = 1.0 / 60.0
+
+fn floor() -> bump.Space {
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(40.0, 1.0, 40.0) }, geo.place(0.0, -0.5, 0.0))
+    space
+}
+
+fn run(mut stuff: Stuff, mut space: bump.Space, wind: bump.Wind, seconds: f32) {
+    for _ in 0..(seconds * 60.0).to_i32() { space.step(TICK); stuff.step(mut space, wind, TICK) }
+}
+
+/// How much longer than at rest the longest thread is.
+fn Stuff.longest(stuff: Stuff, lump: Lump) -> f32 {
+    let piece = stuff.pieces[stuff.piece(lump) ?? return 0.0]
+    let most: f32 = 0.0
+    for link in piece.links { if !link.bends { most = std.f32.max(most, piece.at[link.one.to_u64()].distance_to(piece.at[link.other.to_u64()]) / link.long) } }
+    most
+}
+
+fn Stuff.lowest(stuff: Stuff, lump: Lump) -> f32 { let low = std.f32.INFINITY; for at in stuff.grains(lump) { low = std.f32.min(low, at.y.to_f32()) }; low }
+
+test "a curtain hangs from its top, keeps its length and comes to rest" {
+    let (space, stuff) = (floor(), Stuff {})
+    let curtain = stuff.cloth(Cloth { across: 1.0, down: 1.6, cell: 0.1 }, geo.place(0.0, 3.0, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, 1.2))
+    let _ = stuff.hang_side(curtain, .Top)
+    let top = stuff.grains(curtain)[0]
+    assert std.f32.abs(stuff.weight(curtain) - 0.32) < 0.001
+    run(mut stuff, mut space, bump.Wind {}, 1.0)
+    run(mut stuff, mut space, bump.Wind {}, 14.0)
+    assert stuff.grains(curtain)[0] == top
+    assert stuff.longest(curtain) < 1.03
+    assert std.f64.abs(top.y - stuff.lowest(curtain).to_f64() - 1.6) < 0.04
+    assert stuff.asleep(curtain)
+}
+
+test "a flag flies with the wind, and hangs without it" {
+    let (space, stuff) = (floor(), Stuff {})
+    let flag = stuff.cloth(Cloth { across: 1.8, down: 1.2, cell: 0.12 }, geo.place(0.9, 5.0, 0.0))
+    let _ = stuff.hang_side(flag, .Left)
+    run(mut stuff, mut space, bump.Wind { way: geo.vec3(8.0, 0.0, 0.0) }, 5.0)
+    let flying = stuff.at(flag)
+    let moves: f32 = 0.0
+    for _ in 0..60 { run(mut stuff, mut space, bump.Wind { way: geo.vec3(8.0, 0.0, 0.0) }, 0.02); moves = std.f32.max(moves, stuff.speed(flag).length()) }
+    run(mut stuff, mut space, bump.Wind { way: geo.vec3(0.0, 0.0, -8.0) }, 5.0)
+    let turned = stuff.at(flag)
+    run(mut stuff, mut space, bump.Wind {}, 8.0)
+    let hanging = stuff.at(flag)
+    assert flying.x > 0.7 && turned.z < -0.7 && hanging.x < 0.5 && hanging.y < flying.y - 0.2
+}
+
+test "a cloth lies over a ball, a capsule, a box and a hull, and nothing comes through" {
+    for k in 0u64..4 {
+        let (space, stuff) = (floor(), Stuff {})
+        let box = [geo.vec3(if i % 2 == 0 { -0.4 } else { 0.4 }, if i / 2 % 2 == 0 { -0.4 } else { 0.4 }, if i / 4 == 0 { -0.4 } else { 0.4 }) for i in 0u32..8]
+        let shape = match k { 0 => bump.Shape.Ball { radius: 0.5 }, 1 => bump.Shape.Capsule { radius: 0.3, height: 1.2 }, 2 => bump.Shape.Box { size: geo.vec3(0.8, 0.8, 0.8) }, _ => space.hull(box) }
+        let _ = space.add(shape, geo.place(0.0, 0.6, 0.0))
+        let sheet = stuff.cloth(Cloth { across: 2.0, down: 2.0, cell: 0.1, stiff: 0.1 }, geo.place(0.03, 1.6, 0.02), geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0))
+        run(mut stuff, mut space, bump.Wind {}, 6.0)
+        let (deepest, high) = (0.0f32, 0.0f32)
+        for at in stuff.grains(sheet) {
+            space.touches(bump.Shape.Ball { radius: 0.001 }, at, { touch => deepest = std.f32.max(deepest, touch.deep) })
+            high = std.f32.max(high, at.y.to_f32())
+        }
+        assert deepest < 0.004 && high > 0.9
+    }
+}
+
+test "a cloth between four posts carries a ball, and the same numbers come after a save and on all threads" {
+    let (space, stuff) = (floor(), Stuff {})
+    let lumps: Vec<Lump> = []
+    for i in 0..6 {
+        let at = geo.place(i.to_f64() * 4.0, 2.0, 0.0)
+        let sheet = stuff.cloth(Cloth { across: 1.6, down: 1.6, cell: 0.1, heavy: 0.5 }, at, geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0))
+        for side in [Side.Top, .Bottom, .Left, .Right] { let _ = stuff.hang_side(sheet, side) }
+        let _ = space.add(bump.Shape.Ball { radius: 0.2 }, at.add(geo.vec3(0.1, 0.8, 0.05)), heavy: 4.0)
+        lumps.push(sheet)
+        lumps.push(stuff.soft(Form.ball(0.3, 0.1), Soft { heavy: 3.0 }, at.add(geo.vec3(0.0, -1.2, 0.3))))
+    }
+    let wind = bump.Wind { way: geo.vec3(3.0, 0.0, 1.0), gusts: 0.4 }
+    run(mut stuff, mut space, wind, 1.0)
+    let paper = papers.read_paper("matter", std.bytes.of_str(papers.text_of(stuff)))
+    let back = papers.Kept.read<Stuff>(mut paper, 0)
+    assert paper.faults == [] && papers.text_of(back) == papers.text_of(stuff)
+    let paper = papers.read_paper("space", std.bytes.of_str(papers.text_of(space)))
+    let space_back = papers.Kept.read<bump.Space>(mut paper, 0)
+    let (wide, space_wide) = (stuff.clone(), space.clone())
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..60 {
+            space.step(TICK); stuff.step(mut space, wind, TICK)
+            space_back.step(TICK); back.step(mut space_back, wind, TICK)
+            space_wide.step(TICK); wide.step_wide(mut space_wide, wind, TICK)
+        }
+    }
+    assert papers.text_of(stuff) == papers.text_of(back) && papers.text_of(stuff) == papers.text_of(wide)
+    assert papers.text_of(space) == papers.text_of(space_back) && papers.text_of(space) == papers.text_of(space_wide)
+    for i in 0..6 { assert space.at(bump.Body { index: i.to_u32() + 1, age: 0 }).y > 1.0 }
+}
+
+test "a cloth tears where the load is more than it bears, and not before" {
+    for heavy in [5.0f32, 60.0] {
+        let (space, stuff) = (floor(), Stuff {})
+        let sheet = stuff.cloth(Cloth { across: 1.0, down: 1.0, cell: 0.1, tears: 400.0 }, geo.place(0.0, 3.0, 0.0))
+        let _ = stuff.hang_side(sheet, .Top)
+        let load = space.add(bump.Shape.Box { size: geo.vec3(1.0, 0.1, 0.1) }, geo.place(0.0, 2.45, 0.0), heavy: heavy)
+        let _ = stuff.tie_side(sheet, .Bottom, space, load)
+        let rips: u64 = 0
+        for _ in 0..240 { run(mut stuff, mut space, bump.Wind {}, 0.02); rips += stuff.rips.len() }
+        if heavy < 10.0 { assert rips == 0 && space.at(load).y > 2.3 } else { assert rips > 5 && space.at(load).y < 0.2 && stuff.grains(sheet).len() > 121 }
+    }
+}
+
+test "a sheet carries a heavy ball that falls on it, and throws it back only a little" {
+    let (space, stuff) = (floor(), Stuff {})
+    let at = geo.place(0.0, 2.0, 0.0)
+    let sheet = stuff.cloth(Cloth { across: 1.6, down: 1.6, cell: 0.1, heavy: 0.5 }, at, geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0))
+    for side in [Side.Top, .Bottom, .Left, .Right] { let _ = stuff.hang_side(sheet, side) }
+    let ball = space.add(bump.Shape.Ball { radius: 0.2 }, at.add(geo.vec3(0.1, 0.8, 0.05)), heavy: 4.0)
+    run(mut stuff, mut space, bump.Wind {}, 0.5)
+    let highest: f64 = 0.0
+    for _ in 0..250 { run(mut stuff, mut space, bump.Wind {}, 0.02); highest = std.f64.max(highest, space.at(ball).y) }
+    assert highest < 2.6 && space.at(ball).y > 1.95 && space.at(ball).y < 2.2 && space.speed(ball).length() < 0.5
+}
+
+test "a mesh has the triangles of the piece and normals of length one, and a hole takes some away" {
+    let (space, stuff) = (floor(), Stuff {})
+    let sheet = stuff.cloth(Cloth { across: 1.0, down: 1.0 }, geo.place(3.0, 2.0, 1.0))
+    let mesh = stuff.mesh(sheet)
+    assert mesh.corners() == 121 && mesh.indices.len() == 600
+    assert mesh.numbers[3] == 0.0 && mesh.numbers[4] == 0.0 && mesh.numbers[5] == 1.0
+    assert stuff.ray(geo.place(3.0, 2.0, 4.0), geo.vec3(0.0, 0.0, -9.0)) is .Some(_)
+    stuff.hole(sheet, geo.place(3.0, 2.0, 1.0), 0.2)
+    assert stuff.mesh(sheet).indices.len() < 570 && stuff.ray(geo.place(3.0, 2.0, 4.0), geo.vec3(0.0, 0.0, -9.0)) is .None
+    let hook = stuff.hang(sheet, geo.place(2.5, 2.5, 1.0))
+    run(mut stuff, mut space, bump.Wind {}, 1.0)
+    stuff.move_hook(hook, geo.place(2.5, 3.5, 1.0))
+    run(mut stuff, mut space, bump.Wind {}, 1.0)
+    assert stuff.grains(sheet)[0] == geo.place(2.5, 3.5, 1.0)
+    stuff.let_go(hook)
+    run(mut stuff, mut space, bump.Wind {}, 6.0)
+    assert stuff.at(sheet).y < 0.3
+}

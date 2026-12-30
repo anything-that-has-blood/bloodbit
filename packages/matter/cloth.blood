@@ -1,0 +1,107 @@
+/// Cloth: a sheet of grains with links along the threads, across them, and from each triangle to the next against folds.
+namespace matter
+
+/// A flag, a sail, a curtain, a rug. `stuff.cloth(matter.Cloth { across: 3.0, down: 2.0 }, at, turn)`: it stands in x and y with its front to z, and `at` is its middle.
+@derive(Copy) pub struct Cloth {
+    /// In metres.
+    pub across: f32 = 2.0
+    pub down: f32 = 1.5
+    /// The way between two grains. Half of it needs four times the work.
+    pub cell: f32 = 0.1
+    /// Kilograms for each square metre: 0.05 is silk, 0.2 a flag, 0.6 a sail, 3 a rug.
+    pub heavy: f32 = 0.2
+    /// How hard it is to fold, from 0 for silk to 1 for leather.
+    pub stiff: f32 = 0.3
+    /// Newtons that tear a piece one metre wide; 0 never. A strong wind draws a flag with some hundred.
+    pub tears: f32 = 0.0
+    pub grip: f32 = 0.6
+    /// How far it stays away from what it lies on, in metres.
+    pub thick: f32 = 0.015
+    /// The layer it is on, and the layers of the bodies that it meets.
+    pub layer: u32 = 1
+    pub meets: u32 = 4294967295
+    pub tag: u64 = 0
+}
+
+pub fn Stuff.cloth(mut stuff: Stuff, cloth: Cloth, at: geo.Place, turn: geo.Quat = geo.Quat.IDENTITY) -> Lump requires cloth.across > 0.0 && cloth.down > 0.0 && cloth.cell > 0.0 && cloth.heavy > 0.0 {
+    let (columns, rows) = (std.num.max(std.f32.round(cloth.across / cloth.cell), 1.0).to_u32(), std.num.max(std.f32.round(cloth.down / cloth.cell), 1.0).to_u32())
+    let piece = Piece { base: at.snapped(16.0), layer: cloth.layer, meets: cloth.meets, tag: cloth.tag, grip: cloth.grip, round: cloth.thick, dense: cloth.heavy, tears: cloth.tears, stiff: cloth.stiff }
+    let off = at.sub(piece.base)
+    for row in 0..rows + 1 {
+        for column in 0..columns + 1 {
+            let (u, v) = (column.to_f32() / columns.to_f32(), row.to_f32() / rows.to_f32())
+            let rest = geo.vec3((u - 0.5) * cloth.across, (0.5 - v) * cloth.down, 0.0)
+            piece.rest.push(rest)
+            piece.marks.push(geo.vec2(u, v))
+            piece.at.push(off.add(turn.apply(rest)))
+        }
+    }
+    let wide = columns + 1
+    for row in 0..rows {
+        for column in 0..columns {
+            let a = row * wide + column
+            let (b, c, d) = (a + 1, a + wide, a + wide + 1)
+            for corner in (if (row + column) % 2 == 0 { [a, b, d, a, d, c] } else { [a, b, c, b, d, c] }) { piece.corners.push(corner) }
+        }
+    }
+    piece.finish()
+    stuff.add(move piece)
+}
+
+/// Any sheet of triangles as a cloth, for a dress, a tent, a net: `rest` is its form without folds, and each three of `corners` are a triangle.
+pub fn Stuff.sheet(mut stuff: Stuff, cloth: Cloth, rest: [geo.Vec3], corners: [u32], at: geo.Place, turn: geo.Quat = geo.Quat.IDENTITY) -> Lump requires cloth.heavy > 0.0 && corners.len() >= 3 && corners.len() % 3 == 0 && within(corners, rest.len()) {
+    let piece = Piece { base: at.snapped(16.0), layer: cloth.layer, meets: cloth.meets, tag: cloth.tag, grip: cloth.grip, round: cloth.thick, dense: cloth.heavy, tears: cloth.tears, stiff: cloth.stiff }
+    let off = at.sub(piece.base)
+    for one in rest { piece.rest.push(one); piece.marks.push(geo.vec2(one.x, -one.y)); piece.at.push(off.add(turn.apply(one))) }
+    for corner in corners { piece.corners.push(corner) }
+    piece.finish()
+    stuff.add(move piece)
+}
+
+fn within(corners: [u32], count: u64) -> bool { for corner in corners { if corner.to_u64() >= count { return false } }; true }
+
+/// Weight, speeds and links from the triangles as they rest.
+fn Piece.finish(mut piece: Piece) {
+    piece.speed = Vec.filled(piece.at.len(), geo.Vec3.ZERO)
+    piece.weigh()
+    piece.link()
+    piece.form += 1
+}
+
+fn Piece.weigh(mut piece: Piece) {
+    let parts: Vec<f32> = Vec.filled(piece.at.len(), 0.0f32)
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (a, b, c) = (piece.rest[piece.corners[i].to_u64()], piece.rest[piece.corners[i + 1].to_u64()], piece.rest[piece.corners[i + 2].to_u64()])
+        let area = b.sub(a).cross(c.sub(a)).length() / 6.0
+        for k in i..i + 3 { parts[piece.corners[k].to_u64()] += area }
+        i += 3
+    }
+    piece.light = [1.0 / std.f32.max(part * piece.dense, 0.000001) for part in parts]
+}
+
+/// One link for each edge, and one across each edge between two triangles.
+fn Piece.link(mut piece: Piece) {
+    let edges: Vec<(u32, u32, u32)> = []
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (a, b, c) = (piece.corners[i], piece.corners[i + 1], piece.corners[i + 2])
+        for (one, other, tip) in [(a, b, c), (b, c, a), (c, a, b)] { edges.push((std.num.min(one, other), std.num.max(one, other), tip)) }
+        i += 3
+    }
+    std.slice.sort_unstable(mut edges)
+    let links: Vec<Link> = []
+    let folds: Vec<Link> = []
+    let gives = if piece.inside is .Some(inside) { let often = geo.TAU * 5.0 * inside.firm; let sum: f32 = 0.0; for light in piece.light { sum += light }; sum / piece.light.len().to_f32() / (often * often) } else { geo.pow(10.0, 1.0 - 5.0 * piece.stiff) }
+    for k in 0..edges.len() {
+        let (one, other, tip) = edges[k]
+        if k > 0 && edges[k - 1].0 == one && edges[k - 1].1 == other {
+            let last = edges[k - 1].2
+            if last != tip { folds.push(Link { one: last, other: tip, long: piece.rest[last.to_u64()].distance_to(piece.rest[tip.to_u64()]), gives, bends: true }) }
+            continue
+        }
+        links.push(Link { one, other, long: piece.rest[one.to_u64()].distance_to(piece.rest[other.to_u64()]), gives: if piece.inside.is_some() { gives } else { 0.0 } })
+    }
+    links.append_copy(folds)
+    piece.links = links
+}
