@@ -29,7 +29,7 @@ A night is dark, as it is without lamps. `scene.exposure`, or `scene.adaptation`
 - `land`: the colour of the ground where the scene has nothing, as seen from far above.
 - `centre`: the middle of a round planet, and `radius` from there to the sea. Without a centre, up is up everywhere, and the ground is flat.
 
-For a round world around the start, with the sea at height 0: `.Some(.{ centre: .Some(.{ y: -6360000.0 }) })`. Places of the world are exact at such distances ([worlds.md](worlds.md)).
+For a round world around the start, with the sea at height 0: `.Some(.{ centre: .Some(.{ y: -6360000.0 }) })`. Places of the world are exact at such distances ([worlds.md](worlds.md)). A whole planet with ground is the package [`globe`](globe.md), and `shape.air(eye)` there gives its air.
 
 ## Sun, moon and stars
 

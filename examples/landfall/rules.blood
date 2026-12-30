@@ -1,0 +1,81 @@
+/// The rules of the planet: lands and seas, mountains and lakes, and what grows where. The seed makes another one.
+namespace landfall
+
+/// A lake that lies in a bowl of its own: its middle, its radius in metres, and the height of its water.
+@derive(Copy, std.Show) struct Lake { way: geo.Place, radius: f64, high: f64 }
+
+struct World { seed: u32, lakes: Vec<Lake> = [] }
+
+fn smooth(low: f64, high: f64, at: f64) -> f64 { let part = std.f64.clamp((at - low) / (high - low), 0.0, 1.0); part * part * (3.0 - 2.0 * part) }
+fn mix(a: f64, b: f64, part: f64) -> f64 { a + (b - a) * part }
+
+/// The planet of a seed with its lakes.
+fn world(seed: u32) -> World {
+    let made = World { seed }
+    for (lat, lon, radius) in LAKES {
+        let way = globe.Spot { lat, lon }.way()
+        made.lakes.push(Lake { way, radius, high: made.land(globe.Site { way, radius: globe.Shape.EARTH.wide, step: 1000.0 }) })
+    }
+    made
+}
+
+/// The height without the lakes.
+fn World.land(me: World, site: globe.Site) -> f64 {
+    let at = site.place()
+    let lands = globe.Swell { seed: me.seed, metres: 7000000.0, layers: 11, gain: 0.52 }.at(at, site.step) * 2.6 - 0.12
+    if lands < -0.25 { return mix(-180.0, -4600.0, smooth(-0.25, -0.75, lands)) + globe.Swell { seed: me.seed + 40, metres: 90000.0, layers: 8 }.at(at, site.step) * 300.0 }
+    // The land rises from the beach at once, and then slowly.
+    let base = if lands < 0.0 { lands * 720.0 - 7.0 * smooth(0.0, -0.0004, lands) } else { lands * 900.0 + 7.0 * smooth(0.0, 0.0004, lands) }
+    let inland = smooth(0.0, 0.12, lands)
+    let hills = globe.Swell { seed: me.seed + 60, metres: 9000.0, layers: 11, gain: 0.52 }.at(at, site.step)
+    let high = smooth(-0.02, 0.34, globe.Swell { seed: me.seed + 80, metres: 2600000.0, layers: 3 }.at(at, site.step)) * smooth(0.002, 0.05, lands)
+    let peaks = if high > 0.0 { globe.Swell { seed: me.seed + 100, metres: 52000.0, layers: 14, gain: 0.55 }.ridges(at, site.step) * 8600.0 * high } else { 0.0 }
+    let dunes = globe.Swell { seed: me.seed + 140, metres: 40.0, layers: 5, gain: 0.45 }.at(at, site.step)
+    base + hills * (8.0 + 420.0 * inland) + peaks + dunes * (0.7 + 1.6 * inland)
+}
+
+/// How much of the bowl of a lake is here: 1 in its middle, 0 beyond its rim. The shore is not round.
+fn World.bowl(me: World, site: globe.Site) -> (f64, f64) {
+    let at = site.place()
+    for lake in me.lakes {
+        let (x, y, z) = (at.x - lake.way.x * site.radius, at.y - lake.way.y * site.radius, at.z - lake.way.z * site.radius)
+        let away = std.f64.sqrt(x * x + y * y + z * z) / lake.radius
+        if away > 3.0 { continue }
+        let bent = away * (1.0 + globe.Swell { seed: me.seed + 160, metres: 2600.0, layers: 7 }.at(at, site.step) * 0.9)
+        if bent < 2.2 { return (1.0 - smooth(0.3, 2.2, bent), lake.high) }
+    }
+    (0.0, 0.0)
+}
+
+impl globe.Ground for World {
+    fn height(me: World, site: globe.Site) -> f32 {
+        let high = me.land(site)
+        let (bowl, water) = me.bowl(site)
+        if bowl > 0.0 { high = mix(high, water - 60.0 * (bowl - 0.45), smooth(0.0, 0.25, bowl)) }
+        high.to_f32()
+    }
+
+    fn water(me: World, site: globe.Site) -> f32 { let (bowl, water) = me.bowl(site); if bowl > 0.25 && water > 0.0 { water.to_f32() } else { 0.0 } }
+
+    fn look(me: World, site: globe.Site, height: f32, slope: f32) -> globe.Look {
+        let at = site.place()
+        let patches = globe.Swell { seed: me.seed + 200, metres: 30000.0, layers: 12, gain: 0.6 }.at(at, site.step).to_f32()
+        let pole = std.f64.abs(site.way.y).to_f32()
+        // Degrees at the sea, and colder with the height.
+        let warm = 29.0 - 52.0 * pole * pole * pole - std.f32.max(height, 0.0) * 0.0058 + patches * 9.0
+        let wet = globe.Swell { seed: me.seed + 220, metres: 3500000.0, layers: 7 }.at(at, site.step).to_f32() * 1.8 + 0.3 + patches * 0.4
+        let sand = geo.hex(0xc9b283)
+        if height < 0.0 { return painted(sand.lerp(geo.hex(0x3c4a48), geo.clamp(-height / 25.0 + patches * 0.3, 0.0, 1.0)), 0.9, 0.3) }
+        let dry = geo.smooth_step(0.12, -0.3, wet) * geo.smooth_step(9.0, 18.0, warm)
+        let grass = geo.hex(0x5c7034).lerp(geo.hex(0x2d4420), geo.clamp(wet * 0.9 + patches, 0.0, 1.0)).lerp(geo.hex(0x7d7a50), geo.smooth_step(9.0, 1.0, warm))
+        let ground = grass.lerp(geo.hex(0xb98d57).lerp(sand, geo.clamp(patches + 0.5, 0.0, 1.0)), dry)
+        let stone = geo.hex(0x6e675e).lerp(geo.hex(0x8d8376), geo.clamp(patches * 1.5 + 0.5, 0.0, 1.0))
+        let bare = geo.smooth_step(0.42, 0.7, slope + patches * 0.35)
+        let beach = geo.smooth_step(3.4, 1.8, height + patches * 2.0)
+        let colour = ground.lerp(sand, beach).lerp(stone, bare)
+        let snow = geo.smooth_step(-2.0, -6.0, warm) * geo.smooth_step(1.1, 0.6, slope)
+        painted(colour.lerp(geo.hex(0xe9eef2), snow), 0.95 - 0.3 * snow, std.f32.lerp(0.45 + bare * 0.55, 0.1, snow))
+    }
+}
+
+fn painted(colour: geo.Colour, roughness: f32, grain: f32) -> globe.Look { globe.Look { colour: colour.number(), roughness, grain } }

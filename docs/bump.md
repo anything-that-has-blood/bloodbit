@@ -117,7 +117,7 @@ me.space.pull_at(place)                                                         
 - **The camera**: `view.up = walker.up` before `view.update` of a `bloodbit.Follow`. `view.over_ground(app.input.way())` is the way in the world for the keys. The picture turns over as softly as `view.soft` says and does not twist after a walk round the planet. `Walk.step` for first person does all of this by itself.
 - The numbers of a game without `pulls` stay the same to the last bit.
 - `scene.plant` and `scene.act` still know only one "down", that of y. On a planet leave `plant` out.
-- The sky, the fog and `land` are flat. A round world with a horizon comes with [#108](https://github.com/anything-that-has-blood/bloodbit/issues/108).
+- The fog, the clouds and `land` are flat. A round world with a horizon is the package `globe`, see [globe.md](globe.md).
 
 ### Bodies with weight on all threads
 

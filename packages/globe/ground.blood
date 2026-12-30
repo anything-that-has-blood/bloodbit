@@ -1,0 +1,265 @@
+/// The ground of a planet as plain data: rules or files say how high each place is, and the other threads make tiles of it.
+namespace globe
+
+/// So many squares of two triangles lie along one side of a tile.
+const SIDE: i64 = 32
+/// Pixels of a tile in the pictures, two for each square, with one more on both sides.
+const PIXELS: i64 = SIDE * 2 + 3
+/// Heights along a side of a tile, with all that the lean of the rim needs.
+const LINE: i64 = SIDE * 2 + 5
+const ROW: u64 = 33
+/// A tile has so many times finer places than its squares are wide. With it the sums of the card are exact.
+const FINEST: f64 = 1024.0
+
+/// What all tiles of a planet have in common.
+@derive(Copy, std.Show) pub struct Form {
+    /// About so many metres lie between two corners of the finest ground: the nearest of the widths that halves of the planet give.
+    pub cell: f32 = 1.0
+    /// No ground is higher, and no ground or water that somebody sees is lower. Both say how far the horizon is, so do not make them larger than needed.
+    pub low: f32 = -500.0
+    pub high: f32 = 9000.0
+    /// The most tiles at once. Each one costs about 130 KB on the card. When they are not enough, only the finest ground ends nearer to the eye.
+    /// With 1 metre between corners a walker needs 1500 to 1700. Only at eight places of a planet, such as 35.26 N 45 E, does the eye need 2400.
+    pub room: u32 = 1800
+}
+
+/// One place of the ground, as rules see it.
+@derive(Copy, std.Show) pub struct Site {
+    /// The way up there, one long, in the axes of the planet: y to the north pole, x to the longitude 0.
+    pub way: geo.Place
+    /// Metres from the middle of the planet to the equator.
+    pub radius: f64
+    /// Metres between two corners of the tile that asks. Leave out what is narrower: the ground is calmer from far away, and made faster. The same place must have one height for one step.
+    pub step: f32
+}
+
+/// The place in metres from the middle of the planet, in its own axes: for `Swell`.
+pub fn Site.place(me: Site) -> geo.Place { times(me.way, me.radius) }
+pub fn Site.spot(me: Site) -> Spot { Spot.of_way(me.way) }
+
+/// What the ground looks like at one place.
+@derive(Copy, std.Show) pub struct Look {
+    pub colour: u32 = 0x808080
+    pub roughness: f32 = 0.95
+    /// How much small grain the ground has near the eye, from 0 for smooth snow to 1 for gravel.
+    pub grain: f32 = 0.5
+}
+
+/// Who says what a planet looks like: rules of the game with a seed, or files. Each tile is made by a clone on another thread, so keep it small.
+pub trait Ground {
+    /// The files that a tile needs. They are read first, and `read` gets their bytes in the same order. A file that is not there is empty.
+    fn files(me: Self, tile: Tile) -> Vec<str> { [] }
+    fn read(mut me: Self, tile: Tile, move files: Vec<Vec<u8>>) {}
+    /// Metres of the ground over the sea, or below 0 under it. It must depend on nothing but the place and the step, or the tiles do not fit together.
+    fn height(me: Self, site: Site) -> f32
+    /// The height of the water there, also under ground that is higher. The sea has 0. A lake has its own height some way beyond its shore. `globe.DRY` is a place without water.
+    fn water(me: Self, site: Site) -> f32 { 0.0 }
+    /// `slope` is 0 on flat ground, 1 at 45 degrees, and more where it is steeper. Under water it is the look of the bottom.
+    fn look(me: Self, site: Site, height: f32, slope: f32) -> Look { Look {} }
+}
+
+/// The height of the water where there is none.
+pub const DRY: f32 = -1000000.0
+
+/// How deep the tiles go: `step` metres between two corners, halved with each level.
+fn deepest(shape: Shape, form: Form) -> u32 {
+    let (deep, step) = (0u32, width(0) * shape.wide / SIDE.to_f64())
+    while deep < DEEPEST && step > form.cell.to_f64() * 1.4142 { step *= 0.5; deep += 1 }
+    deep
+}
+fn step_of(shape: Shape, deep: u32) -> f64 { width(deep) * shape.wide / SIDE.to_f64() }
+
+/// The smallest step between two places of a tile, a power of two.
+fn grid_of(shape: Shape, deep: u32) -> f64 {
+    let (grid, wish) = (1.0f64, step_of(shape, deep) / FINEST)
+    while grid > wish { grid *= 0.5 }
+    while grid * 2.0 <= wish { grid *= 2.0 }
+    grid
+}
+fn on_grid(at: geo.Place, grid: f64) -> geo.Place { geo.place(std.f64.floor(at.x / grid + 0.5) * grid, std.f64.floor(at.y / grid + 0.5) * grid, std.f64.floor(at.z / grid + 0.5) * grid) }
+
+/// What the other thread made of a tile.
+struct Made {
+    /// The place from which the corners count.
+    origin: geo.Place = geo.Place.ZERO
+    mesh: stage.Mesh = stage.Mesh {}
+    /// How the ground leans from the way up, and how rough it is.
+    leans: Vec<u8> = []
+    /// Its colour, and its grain.
+    colours: Vec<u8> = []
+    /// The heights of the corners, row by row.
+    heights: Vec<f32> = []
+    /// The lowest and the highest of what somebody sees: ground or water.
+    low: f32 = std.f32.INFINITY
+    high: f32 = std.f32.NEG_INFINITY
+    /// Whether some of it lies under water, and whether all of it does.
+    wet: bool = false
+    sunk: bool = true
+    /// For a body: the corners of the ground.
+    points: Vec<geo.Vec3> = []
+}
+
+/// The places of a tile and of the one above it in the pictures.
+@derive(Copy, Eq) struct Seat { own: u32, above: u32, across: u32 }
+fn Seat.corner(me: Seat, slot: u32) -> (f32, f32) { ((slot % me.across).to_f32() * PIXELS.to_f32() + 1.0, (slot / me.across).to_f32() * PIXELS.to_f32() + 1.0) }
+
+/// The work for one tile. `bare`: only the corners, for a body.
+pub struct Shaping<G> {
+    ground: G
+    shape: Shape
+    tile: Tile
+    seat: Seat
+    files: Vec<Vec<u8>> = []
+    bare: bool = false
+    row: i64 = 0
+    made: Made = Made {}
+    ways: Vec<geo.Place> = []
+    heights: Vec<f32> = []
+    places: Vec<geo.Vec3> = []
+    /// The corners as the tile above has them, with their heights over the water.
+    wide: Vec<(geo.Place, f32)> = []
+}
+
+/// Lets a tile in a box be made, when it is one of this ground. A game writes `fn job(box: u64) { let _ = globe.work_on<Hills>(box) }`.
+pub fn work_on<G: Ground + std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Shaping<G>>(box) }
+
+impl<G: Ground> bloodbit.Job for Shaping<G> {
+    fn work(mut me: Shaping<G>) {
+        if me.row == 0 {
+            Ground.read<G>(mut me.ground, me.tile, std.mem.take(mut me.files))
+            me.made.origin = on_grid(me.shape.over(me.tile.way(1, 1, 2), 0.0), grid_of(me.shape, me.tile.deep))
+        }
+        for _ in 0..16u32 { if me.more() { if me.bare { me.make_bare() } else { me.make_row() }; me.row += 1 } }
+    }
+    fn more(me: Shaping<G>) -> bool { me.row < (if me.bare { SIDE + 1 } else { LINE + PIXELS + SIDE / 2 + 1 + SIDE + 1 }) }
+}
+
+fn Shaping.site<G>(me: Shaping<G>, way: geo.Place, wider: bool) -> Site { Site { way, radius: me.shape.wide, step: (step_of(me.shape, me.tile.deep) * (if wider { 2.0 } else { 1.0 })).to_f32() } }
+
+/// The place of a corner from the origin of the tile.
+fn Shaping.corner<G>(me: Shaping<G>, way: geo.Place, height: f32, grid: f64) -> geo.Place { minus(on_grid(me.shape.over(way, height.to_f64()), grid), me.made.origin) }
+
+fn Shaping.make_bare<G: Ground>(mut me: Shaping<G>) {
+    let grid = grid_of(me.shape, me.tile.deep)
+    for i in 0..=SIDE {
+        let way = me.tile.way(i, me.row, SIDE)
+        let height = Ground.height<G>(me.ground, me.site(way, false))
+        me.made.heights.push(height)
+        me.made.points.push(me.corner(way, height, grid).vec3())
+    }
+}
+
+fn Shaping.make_row<G: Ground>(mut me: Shaping<G>) {
+    if me.row < LINE {
+        for i in 0..LINE {
+            let way = me.tile.way(i - 2, me.row - 2, SIDE * 2)
+            let height = Ground.height<G>(me.ground, me.site(way, false))
+            me.ways.push(way)
+            me.heights.push(height)
+            me.places.push(minus(me.shape.over(way, height.to_f64()), me.made.origin).vec3())
+        }
+        return
+    }
+    let row = me.row - LINE
+    if row < PIXELS { me.paint(row); return }
+    row -= PIXELS
+    if row <= SIDE / 2 { me.widen(row); return }
+    row -= SIDE / 2 + 1
+    for i in 0..=SIDE { me.put(i, row) }
+    if row == SIDE { me.close() }
+}
+
+/// One row of both pictures.
+fn Shaping.paint<G: Ground>(mut me: Shaping<G>, row: i64) {
+    for i in 0..PIXELS {
+        let at = ((row + 1) * LINE + i + 1).to_u64()
+        let line = LINE.to_u64()
+        let normal = me.places[at + 1].sub(me.places[at - 1]).cross(me.places[at + line].sub(me.places[at - line])).normalized()
+        let up = me.shape.out(me.ways[at]).vec3()
+        let rise = std.f32.clamp(normal.dot(up), -1.0, 1.0)
+        if rise < 0.0 { normal = normal.neg(); rise = -rise }
+        let lean = normal.sub(up.scale(rise))
+        let slope = std.f32.min(lean.length() / std.f32.max(rise, 0.001), 1000.0)
+        let look = Ground.look<G>(me.ground, me.site(me.ways[at], false), me.heights[at], slope)
+        for part in [lean.x, lean.y, lean.z] { me.made.leans.push((part * 127.0 + 128.5).to_u8()) }
+        me.made.leans.push(byte_of(look.roughness))
+        for byte in [(look.colour >> 16 & 255).to_u8(), (look.colour >> 8 & 255).to_u8(), (look.colour & 255).to_u8(), byte_of(look.grain)] { me.made.colours.push(byte) }
+    }
+}
+fn byte_of(share: f32) -> u8 { (std.f32.clamp(share, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+/// One row of the corners that this tile shares with the one above it, as they are there. A side of the planet has nothing above it.
+fn Shaping.widen<G: Ground>(mut me: Shaping<G>, row: i64) {
+    let top = me.tile.deep == 0
+    let grid = grid_of(me.shape, if top { 0 } else { me.tile.deep - 1 })
+    for i in 0..=SIDE / 2 {
+        let way = me.ways[((row * 4 + 2) * LINE + i * 4 + 2).to_u64()]
+        let site = me.site(way, !top)
+        let height = Ground.height<G>(me.ground, site)
+        me.wide.push((me.corner(way, height, grid), over(height, Ground.water<G>(me.ground, site), site.step)))
+    }
+}
+
+/// How high the ground is over the water. Without water it is above a surface that lies well below it.
+fn over(height: f32, water: f32, step: f32) -> f32 { if water == DRY { std.f32.max(step, 1.0) } else { height - water } }
+
+fn Shaping.put<G: Ground>(mut me: Shaping<G>, i: i64, j: i64) {
+    let at = ((j * 2 + 2) * LINE + i * 2 + 2).to_u64()
+    let (way, height) = (me.ways[at], me.heights[at])
+    let site = me.site(way, false)
+    let above = over(height, Ground.water<G>(me.ground, site), site.step)
+    let place = me.corner(way, height, grid_of(me.shape, me.tile.deep))
+    let (goal, goal_above) = me.wide[(j / 2 * (SIDE / 2 + 1) + i / 2).to_u64()]
+    if me.tile.deep == 0 { goal = place; goal_above = above }
+    let (x, y) = me.seat.corner(me.seat.own)
+    let (left, top) = me.seat.corner(me.seat.above)
+    let uvs = geo.vec4(x + (i * 2).to_f32(), y + (j * 2).to_f32(), left + i.to_f32() + (me.tile.x % 2 * 32).to_f32(), top + j.to_f32() + (me.tile.y % 2 * 32).to_f32())
+    let odd = (i % 2 * 255).to_u32() | (j % 2 * 255).to_u32() << 8 | me.tile.deep << 16 | 0xff000000
+    me.made.mesh.push(place.vec3(), geo.vec3(above, goal_above, scale_at(way, me.tile.deep).to_f32()), odd, uvs, minus(goal, place).vec3().with_w(height))
+    me.made.heights.push(height)
+    // The surface of the water belongs to the room of the mesh as well.
+    let up = me.shape.out(way).vec3()
+    let water = place.vec3().sub(up.scale(above))
+    me.made.mesh.low = me.made.mesh.low.min(water)
+    me.made.mesh.high = me.made.mesh.high.max(water)
+    let seen = std.f32.max(height, height - above)
+    me.made.low = std.f32.min(me.made.low, seen)
+    me.made.high = std.f32.max(me.made.high, seen)
+    if above < 0.0 || goal_above < 0.0 { me.made.wet = true }
+    if above >= 0.0 || goal_above >= 0.0 { me.made.sunk = false }
+}
+
+fn Shaping.close<G>(mut me: Shaping<G>) {
+    me.made.mesh.exact = true
+    me.made.mesh.card_only = true
+    me.made.mesh.indices = corners_of()
+    me.ways = []
+    me.heights = []
+    me.places = []
+    me.wide = []
+}
+
+/// The two triangles of each square, clockwise from above.
+fn corners_of() -> Vec<u32> {
+    let all: Vec<u32> = Vec.with_capacity((SIDE * SIDE * 6).to_u64())
+    let row = ROW.to_u32()
+    for j in 0..SIDE.to_u32() { for i in 0..SIDE.to_u32() {
+        let at = j * row + i
+        for one in [at, at + row + 1, at + 1, at, at + row, at + row + 1] { all.push(one) }
+    } }
+    all
+}
+
+/// The height between the corners of a tile, as a body meets it. `x` and `y` go from 0 to 1 through the tile.
+fn height_in(heights: [f32], x: f64, y: f64) -> f32 {
+    let (i, u) = square(x)
+    let (j, v) = square(y)
+    let first = j * ROW + i
+    let (near, far) = (heights[first], heights[first + ROW + 1])
+    if u > v { let side = heights[first + 1]; near + (side - near) * u + (far - side) * v } else { let side = heights[first + ROW]; near + (side - near) * v + (far - side) * u }
+}
+fn square(part: f64) -> (u64, f32) {
+    let at = std.f64.clamp(part, 0.0, 1.0) * SIDE.to_f64()
+    let whole = std.f64.min(std.f64.floor(at), SIDE.to_f64() - 1.0)
+    (whole.to_u64(), (at - whole).to_f32())
+}

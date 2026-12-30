@@ -36,6 +36,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
 - **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
+- **A round world**: a planet from space to the ground in tiles from rules, with latitude and longitude, seas, lakes and bodies ([globe.md](globe.md)).
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, the sun, the moon and the stars for a date and a place, and clouds to fly through from a map of the weather ([sky.md](sky.md)).
@@ -200,7 +201,7 @@ Core, because many games use them:
 
 Optional packages and a tool. They wait until a game needs them:
 
-- **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe`, tiles from the whole planet to a runway.
+- **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe` goes from space to the ground, with seas, lakes, degrees and bodies ([globe.md](globe.md)). Left: plants over its tiles, ground that the player changes, and the times on true cards.
 - **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): the package `flight` has propellers, jets, gliders and floats, tested beside the books of four aircraft ([flight.md](flight.md)). Left: an example.
 - **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers, houses, also for `layout`, and pictures from above ([maps.md](maps.md)). Left: tiles in degrees for a round world, bridges that no map marks.
 
@@ -225,6 +226,7 @@ Optional packages:
 - **Cloth and soft bodies** ([matter.md](matter.md)): all in Tarn is made of blocks, and its land is a grid of voxels, not a `bump.Space`. First decide with a picture whether a flag or a cushion looks good beside its blocks.
 - **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
 - **True land** ([maps.md](maps.md)): Tarn is made of blocks and of no true place. `examples/engadin` shows it.
+- **A round world** ([globe.md](globe.md)): the land of Tarn is made of blocks in straight rows, which do not fit on a ball. `examples/landfall` shows it.
 - **A town with zones, taxes and services**, as in `balsa`: the villages of `tarn` are made of blocks and nobody rules them.
 - **Its village and its far hills in parts** ([quarters.md](quarters.md)): a village of `tarn` has few houses, and all of them are blocks of the world. It fits when a world of blocks can give its far parts as one mesh.
 - **Villages from rules** (`layout`) need houses of blocks that a player can break. `layout` knows the height of the ground under streets and houses now, but it makes walls of boxes.

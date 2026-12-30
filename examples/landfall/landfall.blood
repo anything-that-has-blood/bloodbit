@@ -1,0 +1,127 @@
+/// From space down to a beach, on a planet as large as the Earth. It goes by itself until somebody moves; then W, A, S, D and the mouse fly, faster the higher you are. F walks and flies, N goes to the next place, and a click drops a box.
+/// Shows: A round world. One planet of tiles from space to the grain of the sand, made of rules on other threads: with latitude and longitude, seas and lakes that are round too, and a body from the same tiles.
+namespace landfall
+
+const SEED: u32 = 7
+/// The beach where the way ends. It lies in the middle of the world, so that up is y there.
+const HOME: globe.Spot = globe.Spot { lat: 30.41, lon: 2.7894 }
+/// Degrees to the north and to the east, and metres.
+const LAKES: [(f64, f64, f64); 1] = [(30.35, 3.9, 2500.0)]
+/// So many seconds take the way down.
+const WAY: f32 = 60.0
+
+struct Landfall {
+    planet: globe.Globe<World>
+    heavens: heavens.Heavens
+    space: bump.Space = bump.Space {}
+    walk: bloodbit.Walk
+    walker: bump.Walker
+    boxes: Vec<(bloodbit.Node, bump.Body)> = []
+    /// How far the way down is, in seconds; nothing when somebody flies.
+    falls: Option<f32> = Option.Some(0.0)
+    /// How many places N has shown.
+    places: u64 = 0
+    moment: heavens.Moment = heavens.Moment.at(2026, 6, 20, 8.0)
+}
+
+/// A browser has less memory, so there the finest ground is coarser.
+fn form_here() -> globe.Form { if std.os.target() is .Wasm { globe.Form { cell: 4.0, low: -100.0, high: 8000.0, room: 1200 } } else { globe.Form { low: -100.0, high: 8000.0 } } }
+
+fn shape_here() -> globe.Shape { globe.Shape.EARTH.standing(HOME) }
+
+impl bloodbit.Game for Landfall {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Landfall" } }
+    fn job(box: u64) { let _ = globe.work_on<World>(box) }
+    fn parts(mut me: Landfall, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.planet, mut app) }
+
+    fn start(mut app: bloodbit.App) -> Landfall {
+        app.hints(true, way: "Fly")
+        app.action("walk", "Walk or fly", keys: [.F], pad: [.North])
+        app.action("next", "Next place", keys: [.N], pad: [.East])
+        let shape = shape_here()
+        let at = shape.place(.{ lat: HOME.lat - 20.0, lon: HOME.lon + 26.0, high: 14000000.0 })
+        app.scene.camera(at: at, angle: 55.0, near: 0.2, far: 100000000.0)
+        app.scene.exposure = 1.0
+        app.scene.air = .Some(shape.air(at))
+        Landfall {
+            planet: globe.Globe.new(mut app, world(SEED), shape, form_here(), at)
+            heavens: heavens.Heavens.new(mut app.scene, .{ colour: 0xffffff, energy: 2.0, reach: 400.0 })
+            walk: bloodbit.Walk { at, flies: true }, walker: bump.Walker { at }
+        }
+    }
+
+    fn turn(mut me: Landfall, mut app: bloodbit.App) {
+        if app.input.way().length() > 0.0 || app.input.did("walk") { me.falls = .None }
+        if me.falls is .Some(gone) { me.fall(gone); me.falls = .Some(gone + app.seconds) }
+        if app.input.did("next") { me.next_place() }
+        me.go(mut app)
+        me.light(mut app)
+    }
+}
+
+fn Landfall.next_place(mut me: Landfall) {
+    let all = cases()
+    me.look(all[me.places % all.len()])
+    me.walk.flies = true
+    me.falls = .None
+    me.places += 1
+}
+
+/// The height of the ground or of the sea below a place, from the rules: right also where the tiles are still coarse.
+fn Landfall.ground(me: Landfall, at: geo.Place) -> f64 { std.f64.max(globe.Ground.height<World>(me.planet.ground, me.planet.site(at)).to_f64(), 0.0) }
+
+/// The way down: round the planet at first, and always slower towards the ground.
+fn Landfall.fall(mut me: Landfall, gone: f32) {
+    let shape = me.planet.shape
+    let part = geo.clamp(gone / WAY, 0.0, 1.0).to_f64()
+    let left = 1.0 - part
+    let round = left * left * left
+    let there = globe.Spot { lat: HOME.lat - 20.0 * round, lon: HOME.lon + 26.0 * round }
+    let ground = me.ground(shape.place(there))
+    there.high = ground + 1.7 + 14000000.0 * std.f64.pow(left, 6.0) + 900.0 * left * left
+    me.walk.at = shape.place(there)
+    me.walk.turn = 1.1 - 0.9 * part.to_f32()
+    me.walk.lift = -1.5 * geo.smooth_step(0.05, 0.75, left.to_f32())
+}
+
+/// One turn of a flight, or of a walk on the ground.
+fn Landfall.go(mut me: Landfall, mut app: bloodbit.App) {
+    let shape = me.planet.shape
+    let (up, high) = (shape.up(me.walk.at), shape.high(me.walk.at))
+    let ground = me.ground(me.walk.at)
+    if app.input.did("walk") {
+        me.walk.flies = !me.walk.flies
+        me.walker = bump.Walker { at: me.walk.at.add(up.scale(-1.7)), up, steepest: 0.9 }
+    }
+    me.space.pulls = [shape.pull(me.walk.at)]
+    let places: Vec<geo.Place> = [me.space.at(one.1) for one in me.boxes]
+    if high - ground < 200.0 { places.push(me.walk.at) }
+    let ready = me.planet.carry(mut app, mut me.space, places)
+    if app.input.clicked(.Left) && app.mouse_caught() || app.input.pad_pressed(.West) { me.drop(mut app) }
+    if me.walk.flies {
+        me.walk.up = up
+        me.walk.speed = 6.0 + (high - ground).to_f32() * 0.5
+        me.walk.update(mut app)
+        let low = me.ground(me.walk.at) + 1.0
+        let now = shape.high(me.walk.at)
+        if now < low || now > 30000000.0 { me.walk.at = shape.at_height(me.walk.at, std.f64.clamp(now, low, 30000000.0)); app.scene.move_to(app.scene.eye, me.walk.at) }
+    } else if ready { me.walk.speed = 5.0; me.walk.step(mut app, me.space, mut me.walker) }
+    if ready { me.space.step(app.seconds) }
+    for (node, body) in me.boxes { app.scene.move_to(node, me.space.at(body)); app.scene.set_turn(node, me.space.turn(body)) }
+}
+
+/// A box that falls before the eyes.
+fn Landfall.drop(mut me: Landfall, mut app: bloodbit.App) {
+    let shape = me.planet.shape
+    let at = me.walk.at.add(me.walk.turn().apply(geo.Vec3.FORWARD).scale(5.0)).add(shape.up(me.walk.at).scale(3.0))
+    let turn = shape.stand(at, me.boxes.len().to_f32())
+    me.boxes.push((app.scene.box(1.0, 1.0, 1.0, at: at, colour: [0xc2543au32, 0x3f78a8, 0xd9a441, 0x5d8a4c][me.boxes.len() % 4]), me.space.add(.Box { size: geo.vec3(1.0, 1.0, 1.0) }, at, turn: turn, heavy: 60.0, grip: 0.7)))
+}
+
+/// The sun and the air for the place of the eyes.
+fn Landfall.light(mut me: Landfall, mut app: bloodbit.App) {
+    app.scene.air = .Some(me.planet.shape.air(me.walk.at))
+    me.heavens.show(mut app.scene, me.moment, heavens.Spot { north: HOME.lat, east: HOME.lon })
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Landfall>() } }

@@ -1,0 +1,162 @@
+namespace globe
+
+struct Hills { seed: u32 = 5 }
+
+impl Ground for Hills {
+    fn height(me: Hills, site: Site) -> f32 { (Swell { seed: me.seed, metres: 2000000.0, layers: 14 }.at(site.place(), site.step) * 2500.0).to_f32() }
+    fn look(me: Hills, site: Site, height: f32, slope: f32) -> Look { Look { colour: 0x55aa33 } }
+}
+
+const TRY: Form = Form { cell: 8.0, high: 2000.0, room: 1400 }
+
+fn shaped(tile: Tile, shape: Shape = Shape.EARTH) -> Made {
+    let shaping = Shaping { ground: Hills {}, shape, tile, seat: Seat { own: 0, above: 1, across: 2 } }
+    loop { bloodbit.Job.work<Shaping<Hills>>(mut shaping); if !bloodbit.Job.more<Shaping<Hills>>(shaping) { break } }
+    std.mem.replace(mut shaping.made, Made {})
+}
+
+test "a tile has its corners, its pictures and its heights" {
+    let made = shaped(tile_of(Spot { lat: 47.0, lon: 8.0 }.way(), 17))
+    assert made.mesh.corners() == 1089 && made.leans.len() == 67 * 67 * 4 && made.heights.len() == 1089
+}
+
+struct Trip { globe: Globe<Hills>, space: bump.Space = bump.Space {}, at: geo.Place, ready: bool = false, stands: bool = false }
+
+const START: Spot = Spot { lat: 46.6, lon: 8.0, high: 3000.0 }
+const LANDED: Shape = Shape.EARTH
+
+impl bloodbit.Game for Trip {
+    fn start(mut app: bloodbit.App) -> Trip {
+        app.scene.camera(near: 0.1, far: 100000000.0)
+        let at = LANDED.place(START)
+        Trip { globe: Globe.new(mut app, Hills {}, LANDED, TRY, at), at }
+    }
+    fn job(box: u64) { let _ = work_on<Hills>(box) }
+    fn parts(mut me: Trip, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.globe, mut app) }
+    fn turn(mut me: Trip, mut app: bloodbit.App) {
+        if me.stands { me.space.pulls = [me.globe.shape.pull(me.at)]; me.ready = me.globe.carry(mut app, mut me.space, [me.at]) }
+        app.scene.move_to(app.scene.eye, me.at)
+    }
+}
+
+/// What `vertex()` does with a corner, in the same numbers of 32 bits: its place from the middle of the picture.
+fn moved(globe: Globe<Hills>, mesh: stage.Mesh, i: u32, base: geo.Vec3, middle: geo.Place, deep: u32) -> geo.Vec3 {
+    let at = mesh.place(i).add(base)
+    let (centre, custom) = (globe.shape.centre.sub(middle), mesh.custom(i))
+    let pole = globe.shape.y.vec3()
+    let way = at.sub(centre).normalized()
+    let flat = (globe.shape.wide * globe.shape.wide / (globe.shape.tall * globe.shape.tall) - 1.0).to_f32()
+    let up = way.add(pole.scale(way.dot(pole) * flat)).normalized()
+    let far = at.sub(up.scale(custom.w)).sub(globe.eye.sub(middle)).length()
+    let share = if deep == 0 { 0.0 } else { std.f32.clamp(far / std.f32.max(globe.reaches[deep.to_u64()].to_f32() * mesh.normal(i).z, 0.001) * 6.9 - 5.865, 0.0, 1.0) }
+    at.add(geo.vec3(custom.x, custom.y, custom.z).scale(share))
+}
+
+@derive(Copy, Eq, Hash) struct Edge { a: geo.Vec3, b: geo.Vec3 }
+
+/// Every edge between two triangles has them on both sides, to the last bit. Those that have only one are the rim, which must lie below the horizon.
+fn check_gaps(mut trip: bloodbit.Trial<Trip>) {
+    let middle = trip.app.scene.picture_middle()
+    let edges: std.Map<Edge, u32> = std.Map.new()
+    let drawn: u64 = 0
+    for slot in trip.game.globe.slots {
+        if !slot.seen[0] && !slot.seen[1] { continue }
+        drawn += 1
+        let tile = slot.tile ?? continue
+        let made = shaped(tile, trip.game.globe.shape)
+        let base = made.origin.sub(middle)
+        let places = [moved(trip.game.globe, made.mesh, i, base, middle, tile.deep) for i in 0..made.mesh.corners()]
+        for t in 0..made.mesh.indices.len() / 3 {
+            let (a, b, c) = (places[made.mesh.indices[t * 3].to_u64()], places[made.mesh.indices[t * 3 + 1].to_u64()], places[made.mesh.indices[t * 3 + 2].to_u64()])
+            if a == b || b == c || c == a { continue }
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                if (edges.lookup(Edge { a: q, b: p }) ?? 0) > 0 { let _ = edges.remove(Edge { a: q, b: p }) } else { let _ = edges.insert(Edge { a: p, b: q }, 1) }
+            }
+        }
+    }
+    assert drawn > 0
+    let eye = trip.game.at
+    let (_, high) = trip.game.globe.shape.under(eye)
+    let sight = std.f64.sqrt(std.f64.max(high + 500.0, 0.0) * 2.0 * 6335000.0)
+    let nearest = std.f64.INFINITY
+    edges.for_each { edge, _ => nearest = std.f64.min(nearest, apart(edge.a.place().add(geo.Vec3.ZERO), eye.sub(middle).place())) }
+    assert nearest > sight * 0.98
+}
+
+test "no gap from space to the ground, on each side of the cube and at its corner, with all tiles and with late ones" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trip = bloodbit.trial<Trip>()
+        for (lat, lon, high) in [(46.6f64, 8.0f64, 20000000.0f64), (46.6, 18.0, 800000.0), (35.2644, 45.0, 30000.0), (35.2644, 45.0, 900.0), (-89.99, 0.0, 1500.0), (3.0, -135.0, 700.0)] {
+            trip.game.at = LANDED.place(Spot { lat, lon, high })
+            trip.turn([])
+            check_gaps(mut trip)
+            for _ in 0..20 { trip.turn([]) }
+            check_gaps(mut trip)
+            for _ in 0..100 { if !trip.game.globe.whole { trip.turn([]) } }
+            for _ in 0..20 { trip.turn([]) }
+            check_gaps(mut trip)
+            assert trip.game.globe.whole && trip.game.globe.asked.is_empty()
+            // Eight places on the planet need more tiles than this room has: there only the finest ground ends nearer.
+            let reaches = trip.game.globe.reaches
+            assert trip.game.globe.missed == 0 || high == 900.0 && reaches[reaches.len() - 4] > 0.0
+        }
+    }
+}
+
+test "no corner trembles: the place that the card counts for it is right to a tenth of a millimetre, near and far from the middle of the world" {
+    let spot = Spot { lat: 51.2, lon: -0.6, high: 0.0 }
+    for shape in [Shape.EARTH, Shape.EARTH.standing(spot), Shape.EARTH.standing(Spot { lat: 51.2, lon: 9.4 }), Shape.ball(3389500.0)] {
+        let tile = tile_of(spot.way(), deepest(shape, Form {}))
+        let made = shaped(tile, shape)
+        let ground = shape.place(Spot { high: made.heights[0].to_f64(), ..Spot.of_way(tile.way(0, 0, SIDE)) })
+        let (scene, last) = (bloodbit.Scene {}, geo.Vec3.ZERO)
+        scene.camera()
+        for step in 0..200u32 {
+            // Somebody steps back from the first corner, one millimetre with each picture.
+            let eye = ground.add(shape.up(ground).scale(1.7)).add(shape.north(ground).scale(step.to_f32() * 0.001))
+            scene.move_to(scene.eye, eye)
+            let middle = scene.picture_middle()
+            let seen = made.origin.sub(middle).add(made.mesh.place(0)).sub(eye.sub(middle))
+            let true_way = minus(plus(made.origin, made.mesh.place(0).place()), eye)
+            assert apart(seen.place(), true_way) < 0.0001
+            if step > 0 { assert std.f32.abs(seen.sub(last).length() - 0.001) < 0.0001 }
+            last = seen
+        }
+    }
+}
+
+test "from space to the ground in a minute: always a planet, never more than the room, few tiles in each turn, and a box falls and rests" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trip = bloodbit.trial<Trip>()
+        let spot = Spot { lat: 46.6, lon: 8.0, high: 3000000.0 }
+        trip.game.at = LANDED.place(spot)
+        for _ in 0..30 { trip.turn([]) }
+        let most: u64 = 0
+        let ground: f64 = 0.0
+        for _ in 0..3600u32 {
+            ground = std.f64.max((trip.game.globe.height(trip.game.at) ?? 0.0).to_f64(), 0.0)
+            spot.high = std.f64.max(ground + 1.7, ground + (spot.high - ground) * 0.996)
+            trip.game.at = LANDED.place(spot)
+            let before = trip.game.globe.slots.len()
+            trip.turn([])
+            assert trip.game.globe.slots.any({ one => one.seen[0] || one.seen[1] })
+            assert trip.game.globe.slots.len() - before <= MOST_ASKED + 4 && trip.game.globe.missed == 0
+            most = std.num.max(most, held(trip.app))
+        }
+        assert spot.high - ground < 2.0 && trip.game.globe.reaches[trip.game.globe.deepest.to_u64()] > 0.0
+        assert most > 100000000 && most < 400000000
+        trip.game.stands = true
+        trip.turn([])
+        assert trip.game.ready
+        let shape = trip.game.globe.shape
+        let start = shape.at_height(trip.game.at, spot.high + 8.0)
+        let box = trip.game.space.add(.Box { size: geo.vec3(1.0, 1.0, 1.0) }, start, turn: shape.stand(start), heavy: 20.0)
+        for _ in 0..600 { trip.turn([]); trip.game.space.step(1.0 / 60.0) }
+        let there = trip.game.space.at(box)
+        let height = (trip.game.globe.height(there) ?? 0.0).to_f64()
+        let over = shape.high(there) - height
+        assert over > 0.45 && over < 0.6 && trip.game.space.speed(box).length() < 0.01
+    }
+}
+
+fn held(app: bloodbit.App) -> u64 { let sum: u64 = 0; for one in app.holdings() { sum += one.memory + one.card }; sum }

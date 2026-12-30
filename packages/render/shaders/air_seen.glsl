@@ -42,21 +42,38 @@ float engine_air_clear(vec3 way) {
     return textureLod(sampler2D(engine_air_map, engine_tint_sampler), pixel / vec2(textureSize(engine_air_map, 0)), 0.0).a;
 }
 
+// Between two distances of the picture the air gets thicker. From far above that is most of all air, so there a place counts by how thick it is, after a height of 8 km.
+float engine_air_part(float start, float rise, float far, float near, float next) {
+    if (start > 0.0) {
+        vec3 high = vec3(engine_air_height(engine_air.x, engine_air.y, rise, start + near), engine_air_height(engine_air.x, engine_air.y, rise, start + far), engine_air_height(engine_air.x, engine_air.y, rise, start + next));
+        vec3 thick = exp(max(high, vec3(0.0)) * -0.125);
+        if (thick.z - thick.x > 0.000001) return clamp((thick.y - thick.x) / (thick.z - thick.x), 0.0, 1.0);
+    }
+    return clamp((far - near) / (next - near), 0.0, 1.0);
+}
+
 // What the air before a place brings of its own light, and how much of the light of the place it lets through.
 void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through) {
     light = vec3(0.0);
     through = vec3(1.0);
     if (engine_air.z <= 0.0) return;
     float rise = clamp(dot(way, engine_air_up.xyz), -1.0, 1.0);
-    float far = clamp(metres * 0.001 - engine_air_enter(engine_air.x, engine_air.y, rise), 0.0, engine_air.z), share = sqrt(far / engine_air.z);
+    float start = engine_air_enter(engine_air.x, engine_air.y, rise), long_way = engine_air_long(engine_air.z, engine_air.x, engine_air.y);
+    float far = clamp(metres * 0.001 - start, 0.0, long_way), share = sqrt(far / long_way);
     float angle = asin(rise), horizon = engine_air_horizon(engine_air.x, engine_air.y);
     float row = engine_air_row(angle, horizon, ENGINE_AIR_BEFORE.w, false);
-    through = exp(-far * engine_air_read(ENGINE_AIR_DEPTH.xy + vec2(0.5 + share * (ENGINE_AIR_DEPTH.z - 1.0), row)));
+    if (start > 0.0) {
+        float column = min(floor(share * (ENGINE_AIR_DEPTH.z - 1.0)), ENGINE_AIR_DEPTH.z - 2.0);
+        vec2 between = vec2(column, column + 1.0) / (ENGINE_AIR_DEPTH.z - 1.0);
+        between *= between * long_way;
+        vec3 before = between.x * engine_air_read(ENGINE_AIR_DEPTH.xy + vec2(0.5 + column, row)), after = between.y * engine_air_read(ENGINE_AIR_DEPTH.xy + vec2(1.5 + column, row));
+        through = exp(-mix(before, after, engine_air_part(start, rise, far, between.x, between.y)));
+    } else through = exp(-far * engine_air_read(ENGINE_AIR_DEPTH.xy + vec2(0.5 + share * (ENGINE_AIR_DEPTH.z - 1.0), row)));
     vec2 at = ENGINE_AIR_BEFORE.xy + vec2(0.5 + engine_air_side(way, engine_air_up.xyz, engine_air_sun.xyz) * (ENGINE_AIR_BEFORE.z - 1.0), row);
     float slice = min(floor(share * ENGINE_AIR_SLICES), ENGINE_AIR_SLICES - 1.0);
     vec2 ends = vec2(slice, slice + 1.0) / ENGINE_AIR_SLICES;
-    ends *= ends * engine_air.z;
-    float part = clamp((far - ends.x) / (ends.y - ends.x), 0.0, 1.0);
+    ends *= ends * long_way;
+    float part = engine_air_part(start, rise, far, ends.x, ends.y);
     vec3 near_light = slice < 0.5 ? vec3(0.0) : engine_air_read(at + vec2(mod(slice - 1.0, 8.0), floor((slice - 1.0) / 8.0)) * ENGINE_AIR_BEFORE.zw);
     light = mix(near_light, engine_air_read(at + vec2(mod(slice, 8.0), floor(slice / 8.0)) * ENGINE_AIR_BEFORE.zw), part);
 }

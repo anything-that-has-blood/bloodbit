@@ -1,0 +1,105 @@
+# A round world
+
+The optional package `globe` shows a whole planet, from space down to the grain of the sand, without a stop. It is a ball of tiles: wide ones for all that lies above the horizon, and finer ones towards the eye. The rules of a game say how high each place is and how it looks; the tiles come from the other threads. Each place has a latitude, a longitude and a height, for the true shape of the Earth and for a simple ball.
+
+![A planet from space, with seas, deserts and the rim of its air](pictures/globe.png)
+
+[`examples/landfall`](../examples/landfall/landfall.blood) is a whole program: it falls from 14,000 km to a beach in a minute. `tools/bit landfall.cases open` has the moments to judge. No true card compared these pictures yet.
+
+For a land that ends somewhere take [`land`](land.md), for a walk without an end `land.World` ([worlds.md](worlds.md)): both are flat, and cheaper. For a small round world that is one mesh, `moonlet` needs no tiles ([bump.md](bump.md#gravity-of-a-place)).
+
+```blood
+struct Rules { seed: u32 }
+
+impl globe.Ground for Rules {
+    fn height(me: Rules, site: globe.Site) -> f32 { (globe.Swell { seed: me.seed, metres: 7000000.0, layers: 18 }.at(site.place(), site.step) * 9000.0).to_f32() }
+    fn look(me: Rules, site: globe.Site, height: f32, slope: f32) -> globe.Look { globe.Look { colour: if height < 3.0 { 0xc9b283 } else { 0x4f6b32 } } }
+}
+
+struct Planet { globe: globe.Globe<Rules>, space: bump.Space, .. }
+
+fn job(box: u64) { let _ = globe.work_on<Rules>(box) }                                                     // the tiles are made on other threads
+fn parts(mut me: Planet, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.globe, mut app) }
+
+let shape = globe.Shape.EARTH.standing(.{ lat: 47.26, lon: 11.35 })                                        // in `start`
+app.scene.camera(near: 0.2, far: 100000000.0)
+let planet = globe.Globe.new(mut app, Rules { seed: 7 }, shape, at: shape.place(.{ lat: 47.26, lon: 11.35, high: 600.0 }))
+
+app.scene.air = .Some(me.globe.shape.air(eye))                                                             // in `turn`, and once in `start`
+me.space.pulls = [me.globe.shape.pull(eye)]
+if me.globe.carry(mut app, mut me.space, [eye]) { me.space.step(app.seconds) }                             // bodies stand on it here
+```
+
+## Where something is
+
+`globe.Shape` knows no picture and no game, so rules and tests can use it alone.
+
+| Call | Is |
+| --- | --- |
+| `Shape.EARTH` | the true shape of the Earth (WGS84), 21 km flatter at its poles |
+| `Shape.ball(1737400.0)` | a simple ball, such as the Moon |
+| `shape.standing(spot)` | the same planet, moved and turned so that this spot is the middle of the world, with y up, x east and -z north. Take it: the numbers near the player are small, and all that looks for `y` works there |
+| `shape.place(.{ lat, lon, high })` | latitude, longitude and metres over the sea as a place of the world |
+| `shape.spot(place)` | and back |
+| `shape.high(place)`, `shape.at_height(place, 100.0)` | metres over the sea, and the place above or below with that height |
+| `shape.up(place)`, `north`, `east` | the ways there, each one metre long |
+| `shape.frame(place, turn)`, `shape.stand(place, turn)` | to put something upright: a place with its turn, or only the turn. `turn` 0 looks north, and 1.57 looks east |
+| `shape.pull(place)` | the gravity for `space.pulls` |
+| `shape.air(eye)` | the air of the planet for `scene.air`, with the horizon at the right place also where the Earth is flatter |
+
+Heights are over the ellipsoid. Maps count from the mean sea, which lies up to 107 m away from it; `globe` does not know that difference.
+
+The tests compare `EARTH` with the published example of the IOGP (guidance note 7-2, method 9602) to a millimetre.
+
+## The ground
+
+A type with the trait `globe.Ground` says it all. It runs on other threads, and the same place must always give the same answer.
+
+| Function | Says |
+| --- | --- |
+| `height(site)` | metres over the sea |
+| `water(site)` | the height of the water there: 0 for the sea, another number for a lake, `globe.DRY` for none. Water shows where it is higher than the ground, and is as round as the planet |
+| `look(site, height, slope)` | `globe.Look`: colour, roughness, and how much small grain the ground has near the eye |
+| `files(tile)`, `read(bytes)` | the files that a tile needs, see [Tiles from files](#tiles-from-files) |
+
+- `site.way` is the way out of the planet, `site.place()` the same in metres for noise, `site.spot()` in degrees. `site.step` is how far the corners of this tile lie apart.
+- **Give `site.step` to each noise.** `globe.Swell { seed, metres, layers, gain }.at(place, step)` leaves out the waves that are too small for the tile. So far tiles do not flicker and cost less. `ridges` makes mountains with sharp edges.
+- A lake: raise the ground round it and answer its height in `water`, a bit over its shore too. `World.bowl` in [rules.blood](../examples/landfall/rules.blood) does it.
+
+`globe.Form` is the last choice of `Globe.new`:
+
+- `cell`: about so many metres between two corners of the finest ground, 1 at first. 4 needs two levels less.
+- `low` and `high`: between them lies all ground. They say how far mountains look over the horizon, so do not make them larger than needed.
+- `room`: the most tiles, 1800 at first. A walker needs 1500 to 1700 of them, at eight places of a planet (such as 35.26 N 45 E) 2400. With less only the finest ground ends nearer to the eye, and a body can then stand a bit over or in the ground that is seen. A tile takes about 250 KB in both memories together.
+
+### Tiles from files
+
+`files(tile)` names what a tile needs, in the words of `app.bytes`: files of the game, of a [pack](packs.md) or a [mod](mods.md). The tile waits until they are read, and `read(tile, files)` gets their bytes on the other thread, before `height` is asked. One that is not there comes empty. `tile.degrees(rim)` is the box in degrees round a tile, with so much more at each side.
+
+The corners of a tile also slide to the heights of the tile above it, so name the files for a box with a rim, and let `height` depend on the place and the step alone.
+
+## Bodies
+
+`me.globe.carry(mut app, mut space, places)` puts the finest tiles below these places into the space, and answers whether all are there. Name the player and each thing that moves, and step the space only when it says yes. The triangles are those of the picture, to the bit.
+A body gets its gravity from `space.pulls`, also far from the start, and `bump.Walker { up: shape.up(at) }` with `Follow.up` walks round the whole planet.
+
+`me.globe.height(place)` is the height of the ground from the finest tile that is there. For a place that has no fine tile yet, ask the rules: `globe.Ground.height<Rules>(me.globe.ground, me.globe.site(place))`.
+
+## For agents
+
+- `tools/bit GAME "globe where"`: the eye in degrees, over the sea and over the ground.
+- `tools/bit GAME "globe tiles"`: for each level how many tiles it needs, has and shows, how far it reaches, and why no farther.
+- `tools/bit GAME "globe size"`: the same in one line. "Without room" above 0 means that `room` is too small here.
+- `tools/bit GAME "globe height 46.6 8.0"`: the height there, and how far apart its corners lie.
+
+## How it works
+
+A cube is blown up to a ball. Each side is one tile, each tile has four parts, and so on, 18 or 19 times to one metre. A tile has 32 x 32 squares and a picture of its slopes and colours.
+
+- **No gap and no jump.** Before a level ends, its corners slide to those of the wider one, on the card. Two tiles that meet use the same numbers for the places between them, to the last bit, also over the edges of the cube. A test takes all triangles of a view and looks for an edge that only one of them has.
+- **Nothing trembles.** Each tile counts from a middle of its own, and the engine takes the camera away from it before the card sees it. A test goes back from a corner one millimetre with each picture, near and far from the middle of the world: the mistake is under 0.1 mm.
+- **A turn stays short.** At most 16 tiles are asked for and 4 come in one turn. A tile that is late only makes the reach of its level shorter. After a jump to a far place all come at once, coarse ones first.
+
+A tile with 18 layers of noise took 9.4 ms on one thread of an Intel Xeon at 2.3 GHz that was busy with other work (`blood bench packages/globe/globe_bench.blood`). The test from 3,000 km to the ground holds less than 400 MB with 1400 tiles, memory and card together.
+
+**What it cannot do**: caves and cliffs that hang over, ground that the player changes, plants and stones over the tiles, and waves that move a ship. The clouds and `land` stay flat.

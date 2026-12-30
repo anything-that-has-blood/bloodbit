@@ -1,0 +1,472 @@
+/// A planet in the scene. Tiles of it come from other threads while the player moves: wide ones for all that lies above the horizon, and finer ones towards the eye.
+/// How far the tiles of a level reach depends on those that are there, so a late tile makes the ground coarser for a moment and never leaves a gap.
+namespace globe
+
+/// How far the tiles of a level reach, in the width of one. With less two levels meet that do not fit together.
+const REACH: f64 = 4.15
+/// The corners of a level begin to slide to the wider one at this part of its reach. The looks have the same number.
+const SLIDES: f64 = 0.85
+/// Tiles are asked for this much before they are drawn.
+const EARLY: f64 = 1.1
+/// So many tiles are with the other threads at once, and so many go to the card in one frame.
+const MOST_ASKED: u64 = 16
+const MOST_COME: u64 = 4
+/// Files that are kept for the next tiles.
+const MOST_FILES: u64 = 64
+
+/// The place of a tile in the pictures. A new tile takes that of one that nobody needs any more.
+struct Slot {
+    tile: Option<Tile> = Option.None
+    /// The other thread has made it.
+    here: bool = false
+    /// The last turn that needed it.
+    used: u64 = 0
+    /// The ball round the sea of this tile, and the angle from its middle to its corners, seen from the middle of the planet.
+    centre: geo.Place = geo.Place.ZERO
+    round: f64 = 0.0
+    way: geo.Place = geo.Place.ZERO
+    angle: f64 = 0.0
+    /// How large its parts are beside those in the middle of a side of the cube.
+    scale: f64 = 1.0
+    /// The lowest and the highest of its ground and water.
+    low: f32 = 0.0
+    high: f32 = 0.0
+    wet: bool = false
+    sunk: bool = false
+    heights: Vec<f32> = []
+    geometry: Option<bloodbit.Geometry> = Option.None
+    ground: bloodbit.Node = bloodbit.Node.NONE
+    water: bloodbit.Node = bloodbit.Node.NONE
+    /// Whether the picture shows its ground, and its water.
+    seen: [bool; 2] = [false, false]
+}
+
+struct Asked<G> { tile: Tile, seat: Seat, bare: bool, away: Option<bloodbit.Away<Shaping<G>>> = Option.None }
+struct Known { path: str, bytes: Vec<u8>, used: u64 }
+/// The finest ground below a place of `carry`, as a body.
+struct Footing { tile: Tile, body: bump.Body, shape: bump.Shape, used: u64 }
+
+pub struct Globe<G> {
+    pub ground: G
+    pub shape: Shape
+    form: Form
+    deepest: u32
+    across: u32
+    material: bloodbit.Material
+    water: bloodbit.Material
+    leans: bloodbit.Texture
+    colours: bloodbit.Texture
+    slots: Vec<Slot> = []
+    places: std.Map<Tile, u32> = std.Map.new()
+    asked: Vec<Asked<G>> = []
+    files: Vec<Known> = []
+    /// How far the tiles of each level reach now, in metres.
+    reaches: Vec<f64>
+    /// How far they could with the tiles that are there in this turn.
+    can_reach: Vec<f64> = []
+    /// How high the eye counts as being over the ground, and the place on the sea below it, so much higher.
+    above: f64 = 0.0
+    eye: geo.Place = geo.Place.ZERO
+    last: geo.Place = geo.Place.ZERO
+    /// The tiles that the last turn needed.
+    needed: u64 = 0
+    footings: Vec<Footing> = []
+    bares: Vec<(Tile, geo.Place, Vec<geo.Vec3>)> = []
+    layer: u32
+    turns: u64 = 0
+    /// Every tile that the first view needs was there once.
+    whole: bool = false
+    /// Tiles that found no room in this turn.
+    missed: u64 = 0
+}
+
+/// Shows a planet: `globe.Globe.new(mut app, Rules { .. }, globe.Shape.EARTH, at: start)`. Call it in `Game.start`, and give it to `Game.parts`.
+pub fn Globe.new<G: Ground + std.Clone + std.Portable + std.Storable>(mut app: bloodbit.App, move ground: G, shape: Shape, form: Form = Form {}, at: geo.Place = geo.Place.ZERO, layer: u32 = 1) -> Globe<G> requires form.cell > 0.0 && form.high > form.low && form.room >= 400 && form.room <= 3600 {
+    let across = std.f64.ceil(std.f64.sqrt(form.room.to_f64())).to_u32()
+    let side = across * PIXELS.to_u32()
+    let size = side.to_u64() * side.to_u64() * 4
+    let leans = app.scene.texture(bloodbit.Pixels { width: side, height: side, bytes: Vec.filled(size, 128u8), single: true })
+    let colours = app.scene.texture(bloodbit.Pixels { width: side, height: side, bytes: Vec.filled(size, 128u8), single: true })
+    let (material, water) = (app.scene.shader(ground_text()), app.scene.shader(water_text()))
+    let deep = deepest(shape, form)
+    for look in [material, water] {
+        app.scene.give_texture(look, "leans", leans)
+        app.scene.give_texture(look, "colours", colours)
+        app.scene.give(look, "size", [side.to_f32(), (step_of(shape, 0)).to_f32()])
+    }
+    let me = Globe<G> { ground: move ground, shape, form, deepest: deep, across, material, water, leans, colours, reaches: Vec.filled(deep.to_u64() + 1, 0.0f64), layer }
+    for face in 0..6u32 { let _ = me.bytes_for(mut app, Tile { face }) }
+    for level in 0..=deep { let _ = me.bytes_for(mut app, tile_of(shape.under(at).0, level)) }
+    me
+}
+
+pub fn Globe.form<G>(me: Globe<G>) -> Form { me.form }
+
+/// Metres between two corners of the finest ground.
+pub fn Globe.cell<G>(me: Globe<G>) -> f64 { step_of(me.shape, me.deepest) }
+
+/// How far the tiles of a level reach when all are there. From space the eye needs few of them, so there they can be finer.
+fn Globe.reach<G>(me: Globe<G>, deep: u32) -> f64 { REACH * me.finer() * width(deep) * me.shape.wide }
+fn Globe.finer<G>(me: Globe<G>) -> f64 { let part = std.f64.clamp(me.above / (me.shape.wide * 0.15), 0.0, 1.0); 1.0 + part * (2.0 - part) }
+
+/// How far a place on the sea lies below the horizon at most when somebody so high sees something so high over it, as an angle at the middle of the planet.
+fn Globe.horizon<G>(me: Globe<G>, high: f64) -> f64 {
+    let ball = me.shape.tall * me.shape.tall / me.shape.wide + me.form.low.to_f64()
+    std.f64.acos(std.f64.clamp(ball / (ball + std.f64.max(high - me.form.low.to_f64(), 0.0)), 0.0, 1.0))
+}
+
+fn Slot.deep(me: Slot) -> u32 { if me.tile is .Some(tile) { tile.deep } else { 0 } }
+
+/// Metres from the eye to the ground of a tile: over the sea, as if there were no mountains, and as if its parts were as large as in the middle of a side.
+fn Slot.away(me: Slot, eye: geo.Place) -> f64 { std.f64.max(long(minus(me.centre, eye)) - me.round, 0.0) / me.scale }
+
+/// What a turn knows of its eye.
+@derive(Copy) struct Eye { way: geo.Place, high: f64, horizon: f64 }
+
+fn Globe.sees<G>(me: Globe<G>, eye: Eye, slot: Slot) -> bool {
+    let spare = std.f64.min(step_of(me.shape, slot.deep()) * 0.5, std.f64.max(me.form.high.to_f64() - slot.high.to_f64(), 0.0))
+    let angle = std.f64.acos(std.f64.clamp(dot(eye.way, slot.way), -1.0, 1.0))
+    angle < slot.angle + eye.horizon + me.horizon(slot.high.to_f64() + spare)
+}
+
+/// The places of the four parts of a tile, when all of them have one.
+fn Globe.parts_of<G>(me: Globe<G>, tile: Tile) -> Option<[u32; 4]> {
+    let four = [0u32; 4]
+    for i in 0..4u64 { four[i] = me.places.lookup(tile.child(i))? }
+    .Some(four)
+}
+fn Globe.all_here<G>(me: Globe<G>, four: [u32; 4]) -> bool { !four.any({ one => !me.slots[one.to_u64()].here }) }
+
+/// The files of a tile, when all of them are read.
+fn Globe.bytes_for<G: Ground>(mut me: Globe<G>, mut app: bloodbit.App, tile: Tile) -> Option<Vec<Vec<u8>>> {
+    let all: Vec<Vec<u8>> = []
+    let paths = Ground.files<G>(me.ground, tile)
+    for path in paths {
+        let at = me.known(path)
+        if at is .None { if app.bytes(path) is .Some(bytes) { me.files.push(Known { path: path.clone(), bytes, used: me.turns }); at = .Some(me.files.len() - 1) } }
+        if at is .Some(i) { me.files[i].used = me.turns; all.push(me.files[i].bytes.clone()) }
+    }
+    if all.len() == paths.len() { .Some(move all) } else { .None }
+}
+
+fn Globe.known<G>(me: Globe<G>, path: str) -> Option<u64> { for i in 0..me.files.len() { if me.files[i].path == path { return .Some(i) } }; .None }
+
+/// Files that no tile wanted for the longest time go.
+fn Globe.forget_files<G>(mut me: Globe<G>) {
+    while me.files.len() > MOST_FILES {
+        let old: u64 = 0
+        for i in 1..me.files.len() { if me.files[i].used < me.files[old].used { old = i } }
+        if me.files[old].used == me.turns { return }
+        let _ = me.files.remove(old) ?? return
+    }
+}
+
+/// A place in the pictures that is free, or that of the tile that nobody needed for the longest time. A tile above others goes after them. When the eye needs all, the finest and farthest one goes, so a small room only makes the finest ground end nearer.
+fn Globe.free<G>(mut me: Globe<G>, mut app: bloodbit.App, deep: u32, away: f64) -> Option<u32> {
+    if me.slots.len() < me.form.room.to_u64() { me.slots.push(Slot {}); return .Some((me.slots.len() - 1).to_u32()) }
+    let best: Option<u64> = Option.None
+    let worst: (u64, u32, f64) = (0, 0, 0.0)
+    for i in 0..me.slots.len() {
+        let one = me.slots[i]
+        let tile = one.tile ?? return .Some(i.to_u32())
+        if one.used == me.turns {
+            let far = one.away(me.eye)
+            if tile.deep > worst.1 || tile.deep == worst.1 && far > worst.2 { worst = (i, tile.deep, far) }
+            continue
+        }
+        if best is .Some(b) { if one.used > me.slots[b].used || one.used == me.slots[b].used && tile.deep <= me.slots[b].deep() { continue } }
+        best = .Some(i)
+    }
+    let at = best ?? {
+        if worst.1 < deep || worst.1 == deep && worst.2 < away + width(deep) * me.shape.wide * 2.0 { return .None }
+        let above = me.places.lookup(me.slots[worst.0].tile?.parent()?)?
+        me.can_reach[worst.1.to_u64()] = std.f64.min(me.can_reach[worst.1.to_u64()], me.slots[above.to_u64()].away(me.eye))
+        worst.0
+    }
+    me.drop_tile(mut app, at)
+    .Some(at.to_u32())
+}
+
+/// Takes a tile out of its place. The nodes and the shape stay for the next one.
+fn Globe.drop_tile<G>(mut me: Globe<G>, mut app: bloodbit.App, at: u64) {
+    if me.slots[at].tile is .Some(tile) { let _ = me.places.remove(tile) }
+    me.show(mut app, at, [false, false])
+    me.slots[at].tile = .None
+    me.slots[at].here = false
+}
+
+fn Globe.show<G>(mut me: Globe<G>, mut app: bloodbit.App, at: u64, seen: [bool; 2]) {
+    let old = me.slots[at].seen
+    if old == seen { return }
+    if old[0] != seen[0] { app.scene.show(me.slots[at].ground, seen[0]) }
+    if old[1] != seen[1] { app.scene.show(me.slots[at].water, seen[1]) }
+    me.slots[at].seen = seen
+}
+
+/// Gives a tile a place and asks the other threads for it.
+fn Globe.ask<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, tile: Tile, now: bool, away: f64 = 0.0) -> bool {
+    if me.places.contains(tile) { return true }
+    let above: Option<u32> = if tile.parent() is .Some(parent) { .Some(me.places.lookup(parent) ?? return false) } else { .None }
+    let files = me.bytes_for(mut app, tile) ?? return false
+    let own = me.free(mut app, tile.deep, away) ?? { me.missed += 1; return false }
+    let way = tile.way(1, 1, 2)
+    let centre = me.shape.over(way, 0.0)
+    let (round, angle, scale) = (0.0f64, 0.0f64, scale_at(way, tile.deep + 1))
+    for (i, j) in [(0i64, 0i64), (1, 0), (0, 1), (1, 1)] {
+        let corner = tile.way(i, j, 1)
+        round = std.f64.max(round, long(minus(me.shape.over(corner, 0.0), centre)))
+        angle = std.f64.max(angle, std.f64.acos(std.f64.clamp(dot(way, corner), -1.0, 1.0)))
+        scale = std.f64.max(scale, scale_at(corner, tile.deep + 1))
+    }
+    let high = if above is .Some(one) { me.slots[one.to_u64()].high } else { me.form.high }
+    let slot = std.mem.replace(mut me.slots[own.to_u64()], Slot {})
+    me.slots[own.to_u64()] = Slot { tile: .Some(tile), used: me.turns, centre, round: round * 1.0001, way, angle, scale: scale * 1.0001, low: me.form.low, high, geometry: slot.geometry, ground: slot.ground, water: slot.water }
+    let _ = me.places.insert(tile, own)
+    let seat = Seat { own, above: above ?? own, across: me.across }
+    me.asked.push(Asked { tile, seat, bare: false, away: .Some(app.beside(Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat, files }, now: now, name: "a tile of the planet")) })
+    true
+}
+
+/// How high the eye counts as being over the ground: near a cliff it is that over its edge.
+fn Globe.height_over<G>(me: Globe<G>, eye: Eye) -> f64 {
+    let least = std.f64.max(eye.high, 0.0)
+    for deep in 0..=me.deepest {
+        let at = me.places.lookup(tile_of(eye.way, deep)) ?? break
+        if !me.slots[at.to_u64()].here { break }
+        least = std.f64.min(least, std.f64.max(eye.high - me.slots[at.to_u64()].high.to_f64(), width(deep) * me.shape.wide * 0.5))
+    }
+    least
+}
+
+/// Whether the eye is in quite another place than in the last turn, so that the tiles of all levels are asked for at once.
+fn Globe.far_from<G>(me: Globe<G>, at: geo.Place) -> bool { long(minus(at, me.last)) > 1000.0 + me.above * 0.5 }
+
+/// Marks what the eye needs, asks for what is missing, and says how far each level can reach with the tiles that are there.
+fn Globe.look_ahead<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, at: geo.Place, seconds: f32) {
+    me.turns += 1
+    me.missed = 0
+    let (way, high) = me.shape.under(at)
+    let eye = Eye { way, high, horizon: me.horizon(high) }
+    let goal = me.height_over(eye)
+    if me.far_from(at) { me.whole = false }
+    me.last = at
+    me.above = if me.whole { goal + (me.above - goal) * std.f64.max(1.0 - seconds.to_f64() * 5.0, 0.0) } else { goal }
+    me.eye = me.shape.over(way, me.above)
+    for face in 0..6u32 { let _ = me.ask(mut app, Tile { face }, true) }
+
+    me.can_reach = [me.reach(deep) for deep in 0..=me.deepest]
+    let wants: Vec<(f64, Tile)> = []
+    let open: Vec<u32> = []
+    me.needed = 0
+    for face in 0..6u32 { if me.places.lookup(Tile { face }) is .Some(one) { open.push(one) } }
+    while !open.is_empty() {
+        let one = open.pop() ?? break
+        let index = one.to_u64()
+        me.needed += 1
+        me.slots[index].used = me.turns
+        let tile = me.slots[index].tile ?? continue
+        if tile.deep == me.deepest || !me.sees(eye, me.slots[index]) { continue }
+        let away = me.slots[index].away(me.eye)
+        let next = tile.deep.to_u64() + 1
+        if away >= me.reach(tile.deep + 1) * EARLY { continue }
+        // All that is there stays marked, also when one of the four is still missing.
+        let missing = false
+        for i in 0..4u64 {
+            let part = me.places.lookup(tile.child(i)) ?? { missing = true; continue }
+            if me.slots[part.to_u64()].here || !me.whole { open.push(part) } else { me.slots[part.to_u64()].used = me.turns }
+            if !me.slots[part.to_u64()].here { me.can_reach[next] = std.f64.min(me.can_reach[next], away) }
+        }
+        if missing { me.can_reach[next] = std.f64.min(me.can_reach[next], away); wants.push((away, tile)) }
+    }
+    wants.sort_by({ (a: (f64, Tile), b: (f64, Tile)) -> std.Ordering => if a.1.deep != b.1.deep { if a.1.deep < b.1.deep { .Less } else { .Greater } } else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    for (away, tile) in wants {
+        if me.asked.len() >= MOST_ASKED || me.missed > 0 { break }
+        for i in 0..4u64 { let _ = me.ask(mut app, tile.child(i), false, away) }
+    }
+    if me.missed > 0 {
+        me.missed = 0
+        for (_, tile) in wants { for i in 0..4u64 { if !me.places.contains(tile.child(i)) { me.missed += 1 } } }
+    }
+    if !me.whole && (wants.is_empty() || me.missed > 0) && me.asked.is_empty() { me.whole = true }
+    me.stretch(seconds)
+    me.forget_files()
+}
+
+/// Two neighbours fit together only when a level ends well before the one above it begins to change.
+fn Globe.stretch<G>(mut me: Globe<G>, seconds: f32) {
+    me.reaches[0] = std.f64.INFINITY
+    for deep in 1..=me.deepest.to_u64() {
+        let goal = me.can_reach[deep]
+        if me.whole { goal = std.f64.min(goal, me.reaches[deep] + me.reach(deep.to_u32()) * 2.0 * seconds.to_f64()) }
+        if deep > 1 { goal = std.f64.min(goal, me.reaches[deep - 1] * SLIDES - 1.43 * width(deep.to_u32() - 1) * me.shape.wide) }
+        me.reaches[deep] = std.f64.max(goal, 0.0)
+    }
+}
+
+/// Takes tiles back from the other threads.
+fn Globe.take<G: Ground + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App) {
+    let taken: u64 = 0
+    let left: Vec<Asked<G>> = []
+    for one in move std.mem.take(mut me.asked) {
+        let away = one.away ?? continue
+        if me.whole && !one.bare && taken >= MOST_COME { left.push(move one); continue }
+        let (shaped, _) = app.back(away) ?? { left.push(move one); continue }
+        let Shaping { made, .. } = move shaped
+        if one.bare { me.bares.push((one.tile, made.origin, std.mem.take(mut made.points))); continue }
+        if me.places.lookup(one.tile) != Option.Some(one.seat.own) { continue }
+        if one.tile.parent() is .Some(parent) { if me.places.lookup(parent) != Option.Some(one.seat.above) { me.drop_tile(mut app, one.seat.own.to_u64()); continue } }
+        me.place(mut app, one.seat.own, move made)
+        taken += 1
+    }
+    me.asked = move left
+}
+
+fn Globe.place<G>(mut me: Globe<G>, mut app: bloodbit.App, own: u32, move made: Made) {
+    let side = PIXELS.to_u32()
+    let (x, y) = (own % me.across * side, own / me.across * side)
+    app.scene.repaint_piece(me.leans, std.mem.take(mut made.leans), x, y, side, side)
+    app.scene.repaint_piece(me.colours, std.mem.take(mut made.colours), x, y, side, side)
+    let at = own.to_u64()
+    let mesh = std.mem.replace(mut made.mesh, stage.Mesh {})
+    if me.slots[at].geometry is .Some(geometry) { app.scene.reshape(geometry, move mesh) } else {
+        let geometry = app.scene.geometry(move mesh)
+        me.slots[at].geometry = .Some(geometry)
+        me.slots[at].ground = app.scene.mesh(geometry, material: me.material)
+        me.slots[at].water = app.scene.mesh(geometry, material: me.water, shadow: false)
+        for node in [me.slots[at].ground, me.slots[at].water] { app.scene.show(node, false) }
+    }
+    app.scene.move_to(me.slots[at].ground, made.origin)
+    app.scene.move_to(me.slots[at].water, made.origin)
+    me.slots[at].low = made.low
+    me.slots[at].high = made.high
+    me.slots[at].wet = made.wet
+    me.slots[at].sunk = made.sunk
+    me.slots[at].heights = std.mem.take(mut made.heights)
+    me.slots[at].here = true
+}
+
+/// Shows the tiles for an eye, and tells the looks what they must know of it.
+fn Globe.lay<G>(mut me: Globe<G>, mut app: bloodbit.App, at: geo.Place) {
+    let (way, high) = me.shape.under(at)
+    let eye = Eye { way, high, horizon: me.horizon(high) }
+    let show: Vec<[bool; 2]> = Vec.filled(me.slots.len(), [false, false])
+    let open: Vec<u32> = []
+    for face in 0..6u32 { if me.places.lookup(Tile { face }) is .Some(one) { open.push(one) } }
+    while !open.is_empty() {
+        let one = open.pop() ?? break
+        let slot = me.slots[one.to_u64()]
+        let tile = slot.tile ?? continue
+        if !slot.here || !me.sees(eye, slot) { continue }
+        if tile.deep < me.deepest && slot.away(me.eye) < me.reaches[tile.deep.to_u64() + 1] {
+            if me.parts_of(tile) is .Some(four) { if me.all_here(four) { for part in four { open.push(part) }; continue } }
+        }
+        show[one.to_u64()] = [!slot.sunk, slot.wet]
+    }
+    for i in 0..show.len() { me.show(mut app, i, show[i]) }
+
+    let middle = app.scene.picture_middle()
+    let (low, centre) = (me.eye.sub(middle), me.shape.centre.sub(middle))
+    let flat = me.shape.wide * me.shape.wide / (me.shape.tall * me.shape.tall) - 1.0
+    let told: Vec<f32> = [std.f64.min(reach, 1.0e30).to_f32() for reach in me.reaches]
+    while told.len() < 28 { told.push(0.0) }
+    for look in [me.material, me.water] {
+        app.scene.give(look, "eye", [low.x, low.y, low.z])
+        app.scene.give(look, "centre", [centre.x, centre.y, centre.z])
+        app.scene.give(look, "pole", [me.shape.y.x.to_f32(), me.shape.y.y.to_f32(), me.shape.y.z.to_f32(), flat.to_f32()])
+        app.scene.give(look, "phase", [phase(middle.x), phase(middle.y), phase(middle.z)])
+        app.scene.give(look, "reaches", told)
+    }
+    app.scene.give(me.water, "hour", [app.time % 1000.0])
+}
+
+/// The small grain of the ground repeats after so many metres.
+const GRAIN: f64 = 64.0
+fn phase(at: f64) -> f32 { (at - std.f64.floor(at / GRAIN) * GRAIN).to_f32() }
+
+fn eye_of(app: bloodbit.App) -> geo.Place { if app.scene.alive(app.scene.eye) { app.scene.world_position(app.scene.eye) } else { geo.Place.ZERO } }
+
+impl<G: Ground + std.Clone + std.Portable + std.Storable> bloodbit.Part for Globe<G> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "globe", fits: "0.1", asks: "where, tiles, size, height LAT LON" } }
+    fn after(mut me: Globe<G>, mut app: bloodbit.App) { me.look_ahead(mut app, eye_of(app), app.seconds) }
+    fn worked(mut me: Globe<G>, mut app: bloodbit.App) { me.take(mut app); me.lay(mut app, eye_of(app)) }
+    fn answer(mut me: Globe<G>, mut app: bloodbit.App, words: [str]) -> Option<str> { me.told(eye_of(app), words) }
+}
+
+/// The height of the ground over the sea at a place, from the finest tile that is there: exactly as a body meets it near the eye, and coarser far away.
+pub fn Globe.height<G>(me: Globe<G>, at: geo.Place) -> Option<f32> { me.height_of(me.shape.under(at).0) }
+
+fn Globe.height_of<G>(me: Globe<G>, way: geo.Place) -> Option<f32> {
+    let slot = me.finest(way)?
+    let tile = me.slots[slot.to_u64()].tile?
+    let (x, y) = tile.inside(way)
+    .Some(height_in(me.slots[slot.to_u64()].heights, x, y))
+}
+
+/// A place as the rules of the ground see it for the finest tiles, so that a game asks them where no tile is yet: `globe.Ground.height<World>(planet.ground, planet.site(at))`.
+pub fn Globe.site<G>(me: Globe<G>, at: geo.Place) -> Site { Site { way: me.shape.under(at).0, radius: me.shape.wide, step: me.cell().to_f32() } }
+
+/// The place of the finest tile that is there.
+fn Globe.finest<G>(me: Globe<G>, way: geo.Place) -> Option<u32> {
+    let found: Option<u32> = Option.None
+    for deep in 0..=me.deepest {
+        let one = me.places.lookup(tile_of(way, deep)) ?? break
+        if !me.slots[one.to_u64()].here { break }
+        found = .Some(one)
+    }
+    found
+}
+
+/// Keeps the ground as a body so many metres round each of these places, and takes it away behind them. Call it in each turn, before the bodies move.
+/// It is false as long as a file for the ground below one of the places is not read: let nothing fall there until then.
+pub fn Globe.carry<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, mut space: bump.Space, places: [geo.Place], radius: f32 = 10.0) -> bool {
+    let ready = true
+    for at in places {
+        let way = me.shape.under(at).0
+        let (first, ways) = (tile_of(way, me.deepest), me.shape.frame(at).basis)
+        for (x, z) in [(0.0f32, 0.0f32), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-0.7, -0.7), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7)] {
+            let tile = if x == 0.0 && z == 0.0 { first } else { tile_of(me.shape.under(at.add(ways.x.scale(x * radius)).add(ways.z.scale(z * radius))).0, me.deepest) }
+            if !me.stands_on(tile, mut space) && !me.tread(mut app, mut space, tile, tile == first) && tile == first { ready = false }
+        }
+    }
+    let kept: Vec<Footing> = []
+    for one in move std.mem.take(mut me.footings) { if one.used + 60 >= me.turns && !places.is_empty() { kept.push(move one) } else { space.remove(one.body); space.forget(one.shape) } }
+    me.footings = move kept
+    me.bares.clear()
+    ready
+}
+
+/// Whether a tile is a body already, or can be one from what came back.
+fn Globe.stands_on<G>(mut me: Globe<G>, tile: Tile, mut space: bump.Space) -> bool {
+    for i in 0..me.footings.len() { if me.footings[i].tile == tile { me.footings[i].used = me.turns; return true } }
+    for i in 0..me.bares.len() {
+        if me.bares[i].0 != tile { continue }
+        let (_, origin, points) = me.bares.remove(i) ?? return false
+        me.foot(mut space, tile, origin, move points)
+        return true
+    }
+    false
+}
+
+fn Globe.foot<G>(mut me: Globe<G>, mut space: bump.Space, tile: Tile, origin: geo.Place, move points: Vec<geo.Vec3>) {
+    let shape = space.solid(move points, corners_of())
+    me.footings.push(Footing { tile, shape, body: space.add(shape, origin, layer: me.layer, grip: 0.8), used: me.turns })
+}
+
+/// Asks for a tile as a body, or makes it at once when something stands on it.
+fn Globe.tread<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, mut space: bump.Space, tile: Tile, now: bool) -> bool {
+    if !now && me.asked.any({ one => one.bare && one.tile == tile }) { return false }
+    let files = me.bytes_for(mut app, tile) ?? return false
+    let seat = Seat { own: 0, above: 0, across: 1 }
+    let shaping = Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat, files, bare: true }
+    if !now { me.asked.push(Asked { tile, seat, bare: true, away: .Some(app.beside(move shaping, name: "ground to stand on")) }); return false }
+    loop { bloodbit.Job.work<Shaping<G>>(mut shaping); if !bloodbit.Job.more<Shaping<G>>(shaping) { break } }
+    me.foot(mut space, tile, shaping.made.origin, std.mem.take(mut shaping.made.points))
+    true
+}
+
+/// Takes the planet out of the scene. `carry` with no places takes its bodies away before.
+pub fn Globe.leave<G>(move me: Globe<G>, mut scene: bloodbit.Scene) {
+    for slot in me.slots { if slot.geometry is .Some(geometry) { scene.remove(slot.ground); scene.remove(slot.water); scene.free_geometry(geometry) } }
+    for look in [me.material, me.water] { scene.free_material(look) }
+    for texture in [me.leans, me.colours] { scene.free_texture(texture) }
+}
