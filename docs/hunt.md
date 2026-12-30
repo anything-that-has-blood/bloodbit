@@ -20,7 +20,7 @@ for event in me.hunt.take_events() { ... }                                   // 
 
 A mark is whatever the file names: a coat, a face, a car and its colour, a number plate, or `wear(who, "company", "two others")`. `inside` says from how far each is seen when somebody sits in a car.
 
-The package has no picture and no body. `goal(who)` says where a guard wants to be and how fast, `task` and `words` what for, and the game moves them. Guards out of a post move by themselves, until the game calls `put` for them. The rules do not care who moves a guard and whether they walk or drive.
+The package has no picture and no body. `goal(who)` says where a guard wants to be and how fast, `task` and `words` what for, and the game moves them. Guards out of a post move by themselves, until the game calls `put` for them. The rules do not care who moves a guard and whether they walk or drive. The pace is `walks` on the way back and in an old search, but who still has more than 60 m to go runs there.
 
 **Guards in cars, and guards who are people of a town**: the package `patrol` does all that a search wants with the cars and people of a town of [`bustle`](bustle.md). The cars have weight and can hit somebody, drive through the traffic, stand across a road with bars beside them that a car can run over, open them for each other, and leave their lane to ram who flees in a car.
 

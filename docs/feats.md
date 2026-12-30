@@ -156,6 +156,7 @@ me.mover.show(mut app.scene, figure, me.space, app.seconds)                     
 | --- | --- |
 | lower than `walker.step` | walks up |
 | up to the shoulders, and there is room on it | goes onto it |
+| a little higher, so low that the feet of who hangs there would be in the ground | goes onto it too |
 | up to the shoulders and thin, and it runs | jumps over it, without losing its speed |
 | as high as the hands come with a jump | hangs on it |
 
