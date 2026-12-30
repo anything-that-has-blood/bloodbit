@@ -1107,11 +1107,12 @@ void main() {
 #ifdef UNSHADED
     painted_albedo = vec4(0.0);
 #else
-    painted_albedo = vec4(ALBEDO * (1.0 - METALLIC), 1.0);
+    // Metal keeps the colour of its shine and has no alpha; all else keeps its matt colour, and how much of its light the fog lets through.
+    painted_albedo = METALLIC > 0.9 ? vec4(ALBEDO, 0.0) : vec4(ALBEDO * (1.0 - METALLIC), 1.0);
 #ifndef NO_FOG
-    painted_albedo.rgb *= 1.0 - fog.a;
+    painted_albedo *= 1.0 - fog.a;
 #ifdef AIR
-    painted_albedo.rgb *= air_through;
+    painted_albedo *= vec4(air_through, dot(air_through, vec3(1.0 / 3.0)));
 #endif
 #endif
 #endif

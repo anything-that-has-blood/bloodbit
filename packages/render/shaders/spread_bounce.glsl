@@ -10,6 +10,9 @@ layout(set = 0, binding = 4) uniform texture2D albedo;
 #endif
 layout(location = 0) out vec4 painted;
 
+// Metal has no alpha there: its colour is that of its shine.
+vec3 matt_of(vec4 kept) { return kept.a > 0.0 ? kept.rgb : vec3(0.0); }
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float depth = texelFetch(depths, pixel, 0).r;
@@ -31,6 +34,6 @@ void main() {
             total += weight;
         }
     }
-    painted = vec4(texelFetch(albedo, pixel, 0).rgb * sum / max(total, 0.001), 1.0);
+    painted = vec4(matt_of(texelFetch(albedo, pixel, 0)) * sum / max(total, 0.001), 1.0);
 }
 #endif

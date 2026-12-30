@@ -35,7 +35,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
-- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen. In rays: the paint in the corners of voxels, and a word from `tools/bit` when a shader looks otherwise there.
+- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen. In rays: the paint in the corners of voxels, and a word from `tools/bit` when a shader looks otherwise there. Up to 256 sampled lamps that also shine on metal and lacquer.
 - **A round world**: a planet from space to the ground in tiles from rules or from files, with latitude and longitude, seas, lakes and bodies ([globe.md](globe.md)).
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
@@ -328,7 +328,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
 8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
-   - Models play their clips in it, smooth mirrors follow what they show, and blocks of voxels have their colours. Still open: glass and mirrors in mirrors that follow what they show, shaders of a game beyond that, and earlier light for shiny things in the filter of the ordinary renderer.
+   - Models play their clips in it, smooth mirrors follow what they show, and blocks of voxels have their colours. Still open: glass and mirrors in mirrors that follow what they show, and shaders of a game beyond that.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.

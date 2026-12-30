@@ -210,7 +210,8 @@ void main() {
     light.rgb = only_finite(light.rgb);
 #ifdef LAMPS
     if (texelFetch(sunlight, at, 0).a > UNSEEN) {
-        Coat coat = Coat(texelFetch(albedo, at, 0).rgb, max(weight, vec3(0.04)), max(0.02, axis.w * axis.w));
+        vec4 kept = texelFetch(albedo, at, 0);
+        Coat coat = Coat(kept.a > 0.0 ? kept.rgb : vec3(0.0), max(weight, vec3(0.04)), max(0.02, axis.w * axis.w));
         shade.rgb = only_finite(lamp_shade(place, normalize(axis.xyz * 2.0 - 1.0), transpose(mat3(screen_world)) * eye, coat, start));
     }
 #endif

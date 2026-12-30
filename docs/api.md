@@ -153,7 +153,9 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   so objects outside the view and hidden surfaces can leak light. With `app.scene.hybrid = true` and a card with ray queries, rays find these shadows, also of what the camera does not see.
   Each pixel tries eight lamps and reconsiders the previous winner, with rays also those of three neighbours. Motion, depth and normals guide reuse.
   The filter averages up to twelve frames of weight and can lag rapid changes. Set `app.scene.filter_light = false` for raw samples and to clear history.
-  [Relight](../examples/relight/relight.blood) switches with **1**. These lighting demos can freeze slower devices.
+  Set `app.scene.sampled_shine = true` when these lamps shall also shine on smooth things and metal, which is black under them otherwise. Then a lamp counts as much as the eye sees of its light, matt and shiny together, and the shine has pictures of its own:
+  16 bytes of the card for each pixel, 32 MiB at 1920×1080. In a test with 64 lamps over metal and lacquer the mean difference to the path tracer falls from 19 to 3 of 255, and to 2 with `hybrid`. What is left are things that mirror each other. It works in browsers too.
+  [Relight](../examples/relight/relight.blood) switches the filter with **1** and shows smooth balls with **2**. These lighting demos can freeze slower devices.
 - Set `app.scene.hybrid = true` for soft shadows of the sun and of all lamps, and rough reflections on solid surfaces. The camera still draws your materials, glass and post effects as usual.
   On Vulkan with ray queries, the rays share the mesh trees of the path tracer, including moving models. A reflection sees one hit with standard material fields and direct light.
   Misses and very rough surfaces keep the environment. Moving reflections can look grainy. Set `app.scene.filter_light = false` to skip reuse between frames.

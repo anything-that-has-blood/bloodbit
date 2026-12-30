@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Up to 256 more lamps that also shine on metal and lacquer**: `scene.sampled_shine = true` beside `scene.sampled_lights` ([api.md](api.md)). [relight](../examples/relight/relight.blood) shows it with key 2.
 - **`map.path` takes a tenth less**: the search asks for no door that leads back to a plate it has left. All ways stay the same ([ways.md](ways.md)).
 - **A shape that changes in each picture costs less with rays**: the rows of a mesh for `scene.ray_tracing` and `scene.hybrid` take 2.0 ms in place of 4.2 for 66,000 triangles that share their corners, and 3.9 in place of 4.7 when each has its own (one thread of an Intel Xeon at 2.30 GHz).
 - **The same state on each system, also for houses, planets and the sky**: `layout`, `quarters`, `roads`, `land`, `globe`, `heavens`, `drawn`, `retro` and `lobby` take their angles and powers from `geo`. New there: `geo.fine_sin`, `fine_cos`, `fine_tan`, `fine_atan2`, `fine_atan`, `fine_acos`, `fine_exp`, `fine_ln` and `fine_pow`, with all digits of `f64` ([api.md](api.md)).
