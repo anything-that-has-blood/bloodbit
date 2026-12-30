@@ -4,6 +4,10 @@ One sentence becomes a model whose scales, roof tiles and window bars are real f
 
 ![A griffin, a dragon, an inn and a mill in the engine, each made from one sentence](pictures/sculpt.jpg)
 
+**[Turn the models, see their triangles and compare them with their drawings](https://anything-that-has-blood.github.io/bloodbit/docs/sculpt/compare/)**, at the same angle and step by step.
+
+[![The drawing of the tortoise on the left, and its model on the right](pictures/sculpt_page.jpg)](https://anything-that-has-blood.github.io/bloodbit/docs/sculpt/compare/)
+
 **Take it for the few things that a player sees near**: the boss, the house in the middle of the village. It needs 30 to 50 minutes of the graphics card for each. For the rest, [`shape`](meshes.md) makes a simpler model in minutes.
 
 - [The quick way](#the-quick-way)

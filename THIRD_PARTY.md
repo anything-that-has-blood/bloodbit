@@ -23,6 +23,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn | BSD 3-Clause | the places, the brightness and the colours of 2,061 stars from its `stars.6.json`, in another form | `packages/heavens/stars.blood`, only in a game that uses `heavens` |
 | [Holographic Radiance Cascades](https://arxiv.org/abs/2505.02041), a paper of Freeman, Sannikov and Margel | (a paper) | its method, with code of our own | `packages/pixel/cascade.blood` |
 | [three.js](https://github.com/mrdoob/three.js) | MIT | small parts ported to GLSL | the neutral tone mapping in `packages/render/shaders/finish.glsl`, the light of the sky on smooth surfaces in `packages/render/shaders/surface_end.glsl` |
+| three.js 0.188.0, with the decoder of [meshoptimizer](https://github.com/zeux/meshoptimizer) in it | MIT | copy, made small | `docs/sculpt/viewer.js`, only on one page of the site and in no game |
 | [Open Sans](https://github.com/googlefonts/opensans) | SIL OFL 1.1 | copy | `packages/engine/theme/OpenSans_SemiBold.ttf` |
 | [Noto Sans SC](https://github.com/notofonts/noto-cjk) | SIL OFL 1.1 | some letters of it | `examples/bazaar/noto_sans_sc.ttf` |
 | [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |
