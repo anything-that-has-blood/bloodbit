@@ -222,6 +222,7 @@ Optional packages:
 - **Light from walls outside the picture** (`scene.diffuse_rays`): rays see the colours of its blocks now. First measure on a card what it costs while the land comes and goes, and compare a mine with a torch.
 - **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
 - **True land** ([maps.md](maps.md)): Tarn is made of blocks and of no true place. `examples/engadin` shows it.
+- **A sky with another light** (`Sky.light`): tried with two pictures of the same evening. With a neutral light the grass turned cold and the ground darker, and the warm evening on grass and trees was gone. Tarn keeps the light of its sky.
 - **A round world** ([globe.md](globe.md)): the land of Tarn is made of blocks in straight rows, which do not fit on a ball. `examples/landfall` shows it.
 - **A town with zones, taxes and services**, as in `balsa`: the villages of `tarn` are made of blocks and nobody rules them.
 - **Its village and its far hills in parts** ([quarters.md](quarters.md)): a village of `tarn` has few houses, and all of them are blocks of the world. It fits when a world of blocks can give its far parts as one mesh.
@@ -229,10 +230,8 @@ Optional packages:
 - **Land that loads in parts** ([worlds.md](worlds.md#land-that-loads-in-parts)) is made of heights, and Tarn is made of blocks with caves. Its blocks need tiles of their own before it can lose its rim.
 - **Statistics and settings** (`tally`): Tarn has no levels to end. First decide what its maker wants to know, such as when somebody finds the first cave.
 - **Local reflection probes** could show caves in polished ore. First choose bounded rooms as the player travels and refresh only the captures affected by digging or a change of light.
-- **Words with an outline** (`Style.outline`): the words of Tarn stand on panels. First try with pictures by day and in a cave whether they read as well without them.
 - **Muscles, limbs that come off and stains** ([fighting.md](fighting.md)) could let the things of the night fall apart. They are made of blocks and have no bones, so give them bones first.
 - **Models from code** (`build.bevelled`, `build.Clay`) could give Tarn its tools and animals. Its look is made of blocks, so first decide with a picture which things may be round.
-- **A sky with another light** (`Sky.light`): the evening of Tarn colours its grass and stone now. First decide with a picture whether they should keep their colours.
 - **Fog by the distance and ranges**: Tarn hides the end of its land with thick fog already, and `scene.range` or `Thing.beyond` can show simpler plants far away when its pieces of land have a second form.
 - **Focused light** needs a small emitter and refracting surfaces. Tarn uses a raster water shader and the extra paths would cost too much on a phone.
 - **A look of your own and tracks for a large land** (`land.look`, `land.press`): Tarn is made of voxels and has no `land`. A far land behind its last blocks could use it. Tracks on blocks need squares of a texture for each piece of the voxels.
@@ -257,7 +256,7 @@ Optional packages:
   Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 below): a view of more than 200 metres.
-- **Already in the engine, not yet in the game**: `scene.occlusion`, `scene.surroundings` for copper and crystal, `ways` for creatures that go far (its maps stand on bodies, and Tarn makes those only 2 m round the player; puffs find berries over the blocks themselves),
+- **Already in the engine, not yet in the game**: `scene.occlusion`, `scene.surroundings` for copper and crystal (both are matt blocks now, so first give them a smooth material and look at a cave on a true card), `ways` for creatures that go far (its maps stand on bodies, and Tarn makes those only 2 m round the player; puffs find berries over the blocks themselves),
   models with clips for the creatures.
 - **No end** (`World.follow`): the land is an island of 4096 x 4096 blocks now, and its rim, its villages and its saved games know that size.
 - **Timber that breaks under its load** (`Paint.strong`): it changes how one builds and mines there, so a person should judge first how far a beam may reach.
