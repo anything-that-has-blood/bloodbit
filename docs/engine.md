@@ -88,7 +88,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
 - `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. `tools/bit state within 600 NAME` waits longer for a page. The CI compares all systems with it.
 - `tools/bit serve FOLDER port 8123 slow 100 lost 10`: a server for files on this computer with a bad network (the package `fileserver`, which the tests use too), for a game that gets its packs from a server, see [packs.md](packs.md#try-a-bad-network).
-- `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
+- `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`. The mean counts each square of 2 x 2 pixels as one, so the fine noise of the texture filter of another card is no fault. Without names it compares those of all examples; a picture for a guide only needs a name that no example has.
 - [The loop](games.md#the-loop): `tools/bit` to see, test and measure an example.
 
 ## Rules
