@@ -1,4 +1,4 @@
-/// A land of lakes, 4096 x 4096 blocks, made while you walk. W, A, S, D walk, Shift is fast, Space jumps and swims. The left button digs and hits, the right one builds and eats.
+/// A land of lakes, 4096 x 4096 blocks, made while you walk. W, A, S, D walk, Shift is fast, Space jumps and swims. The left button digs and hits, the right one builds, plants, eats and opens doors.
 /// The keys 1 to 9 or the wheel choose, E opens the bag, R rests until it is lighter, Escape lets the mouse go. A gamepad and a phone work too. A trunk that you cut falls, and glooms come at night.
 /// Shows: All of the engine in one game. A voxel land that is made while you walk, with light, water, sound, physics, saves and menus.
 namespace tarn
@@ -37,6 +37,8 @@ struct Tarn {
     /// After a bite no gloom bites for this long.
     spared: f32 = 0.0
     dig: Dig = Dig {}, bag_open: bool = false, swing: f32 = 0.0, wait: f32 = 0.0, fell: f64 = 0.0, steps: f32 = 0.0
+    /// How much of a day the fields wait for the next time that they may grow.
+    ripens: f32 = 0.0
     /// How much daylight there is, and how much sky the player sees.
     light: f32 = 1.0, open: f32 = 1.0, wet: bool = false
 }
@@ -219,6 +221,7 @@ fn Tarn.enter(mut me: Tarn, mut app: bloodbit.App, x: i32, z: i32) {
         let at = spot_of((x, z), edit.cell)
         me.world.ground.grid.set(at, edit.block)
         if me.goods.lamps.contains(edit.block) { area.lamps.push(at) }
+        if me.goods.kind(edit.block).grows != 0 { area.fields.push(at) }
     }
     me.regions.insert((x, z), move area)
 }
@@ -235,6 +238,8 @@ fn Tarn.note(mut me: Tarn, at: voxel.Spot, block: u8) {
     if me.regions.remove(key) is .Some(area) {
         area.lamps.retain { spot => spot != at }
         if me.goods.lamps.contains(block) { area.lamps.push(at) }
+        area.fields.retain { spot => spot != at }
+        if me.goods.kind(block).grows != 0 { area.fields.push(at) }
         me.regions.insert(key, move area)
     }
 }
@@ -384,6 +389,7 @@ fn Tarn.smash(mut me: Tarn, mut app: bloodbit.App, met: voxel.Met, middle: geo.V
     while me.world.parts.len() > 40 { me.world.remove(mut app.scene, 0) }
     if met.part is .Some(part) { let _ = me.world.hit_part(mut app.scene, part, middle.place(), 0.45) } else {
         let old = me.world.parts.len()
+        if me.goods.kind(block).tall { let other = me.half(met.struck.spot); me.world.ground.grid.set(other, 0); me.note(other, 0) }
         let _ = me.world.hit(mut app.scene, middle.place(), 0.45, 0.0)
         me.note(met.struck.spot, 0)
         me.mods.tell("dug", [.Number(met.struck.spot.x.to_f64()), .Number(met.struck.spot.y.to_f64()), .Number(met.struck.spot.z.to_f64()), .Word(me.goods.kind(block).name.clone())])
@@ -410,11 +416,31 @@ fn Tarn.topple(mut me: Tarn, part: u64) {
     me.world.space.push(body, away.scale(heavy * 1.6), corner.vec3().add(geo.vec3(size.x.to_f32() * 0.5, size.y.to_f32() * 0.95, size.z.to_f32() * 0.5)).place())
 }
 
+/// The other half of a block that is two high.
+fn Tarn.half(me: Tarn, at: voxel.Spot) -> voxel.Spot {
+    let block = me.world.ground.grid.get(at)
+    let below = 0i32
+    while me.world.ground.grid.get(at.add(voxel.spot(0, -1 - below, 0))) == block { below += 1 }
+    at.add(voxel.spot(0, if below % 2 == 0 { 1 } else { -1 }, 0))
+}
+
+/// Opens or closes both halves, unless the player stands between them.
+fn Tarn.use_door(mut me: Tarn, mut app: bloodbit.App, at: voxel.Spot) {
+    let next = me.goods.kind(me.world.ground.grid.get(at)).opens
+    let both: Vec<voxel.Spot> = if me.goods.kind(next).tall { [at, me.half(at)] } else { [at] }
+    for one in both { if !me.free_of(one) { return } }
+    for one in both { me.world.ground.grid.set(one, next); me.note(one, next) }
+    me.swing = 1.0
+    let _ = app.play(me.noises.put, group: me.noises.near, pitch: if me.goods.kind(next).passes { 0.75 } else { 0.55 })
+}
+
 /// Whether a block can stand there: there is air, and not the player.
-fn Tarn.has_room(me: Tarn, at: voxel.Spot) -> bool {
+fn Tarn.has_room(me: Tarn, at: voxel.Spot) -> bool { me.world.ground.grid.holds(at) && me.world.ground.grid.get(at) == 0 && me.free_of(at) }
+
+fn Tarn.free_of(me: Tarn, at: voxel.Spot) -> bool {
     let feet = me.walker.at.vec3()
     let beside = std.f32.abs(at.x.to_f32() + 0.5 - feet.x) > 0.5 + me.walker.radius || std.f32.abs(at.z.to_f32() + 0.5 - feet.z) > 0.5 + me.walker.radius
-    me.world.ground.grid.holds(at) && me.world.ground.grid.get(at) == 0 && (beside || at.y.to_f32() + 1.0 <= feet.y + 0.02 || at.y.to_f32() >= feet.y + me.walker.height)
+    beside || at.y.to_f32() + 1.0 <= feet.y + 0.02 || at.y.to_f32() >= feet.y + me.walker.height
 }
 
 /// Puts the block of the hand there, or eats a berry.
@@ -428,14 +454,19 @@ fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
         return
     }
     let found = met ?? return
-    if !is_block(what) || found.part.is_some() { return }
+    if found.part.is_some() { return }
+    if me.goods.kind(found.struck.paint).opens != 0 { me.use_door(mut app, found.struck.spot); return }
+    if !is_block(what) { return }
     let n = found.struck.normal
     let at = found.struck.spot.add(voxel.spot(n.x.to_i32(), n.y.to_i32(), n.z.to_i32()))
-    if !me.has_room(at) { return }
+    if !me.has_room(at) || me.goods.kind(what).tall && !me.has_room(at.add(voxel.spot(0, 1, 0))) { return }
+    let ground = me.goods.kind(what).stands_on.clone()
+    if ground.len() > 0 && !ground.contains(me.world.ground.grid.get(at.add(voxel.spot(0, -1, 0)))) { me.hud.tell(mut app, "${me.goods.kind(what).name} want turf or loam below them."); return }
     let _ = me.kept.bag.take(what, 1)
     let what = me.goods.turned(what, me.walk.turn)
     me.world.ground.grid.set(at, what)
     me.note(at, what)
+    if me.goods.kind(what).tall { me.world.ground.grid.set(at.add(voxel.spot(0, 1, 0)), what); me.note(at.add(voxel.spot(0, 1, 0)), what) }
     me.mods.tell("built", [.Number(at.x.to_f64()), .Number(at.y.to_f64()), .Number(at.z.to_f64()), .Word(me.goods.kind(what).name.clone())])
     me.swing = 1.0
     app.play(me.noises.put, group: me.noises.near, pitch: 0.9 + app.chance.single() * 0.25)
@@ -491,6 +522,7 @@ fn Tarn.shine(mut me: Tarn, mut app: bloodbit.App) {
     let at = me.walker.at
     me.weather.turn(mut app, me.noises, Here { at, speed: me.walker.speed, open: me.open, top: height(at.x.to_i32(), at.z.to_i32(), me.kept.seed).to_f32(), light: me.light, seed: me.kept.seed }, day)
     let grey = me.weather.rain
+    me.ripen(mut app, day * (1.0 + grey))
     let sunny = bloodbit.clamp(up * 5.0, 0.0, 1.0)
     let moon = bloodbit.clamp(up * -5.0, 0.0, 1.0)
     let dusk = me.light * (1.0 - sunny)

@@ -263,7 +263,7 @@ Optional packages:
 - **Timber that breaks under its load** (`Paint.strong`): it changes how one builds and mines there, so a person should judge first how far a beam may reach.
 - **Fire that spreads**: the package `wreck` breaks models, and the houses of `tarn` are blocks of the land. A fire there must take blocks away one by one.
 - **Together over a network** (14 below): build with friends.
-- **The game itself**: doors, seeds and fields, more creatures, a map, more than one land to keep.
+- **The game itself**: more creatures, a map, more than one land to keep.
 
 Known problems of `tarn`:
 
