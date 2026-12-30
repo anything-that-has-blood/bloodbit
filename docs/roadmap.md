@@ -158,7 +158,6 @@ In optional packages, when a game needs it:
 - **In two dimensions** ([pixel.md](pixel.md)):
   - soft light (`screen.radiance`): many threads or the graphics card for large pictures, and glass that colours the light;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
-- **Sharp 2D** ([drawn.md](drawn.md)): lamps with shadows.
 
 ## Worlds that live
 

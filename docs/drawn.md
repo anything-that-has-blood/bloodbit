@@ -47,7 +47,10 @@ A game puts everything again in each turn, as with `pixel`. What is not on the w
 
 ## Light
 
-`board.dark = .Some(0x8f8aa8)` is the light where no lamp shines. Then `board.lamp(mut app, at, reach: 600.0, colour: 0xffe2b0)` in each turn. A layer with `lit` false shines by itself. Lamps have no shadows here.
+`board.dark = .Some(0x8f8aa8)` is the light where no lamp shines. Then `board.lamp(mut app, at, reach: 600.0, colour: 0xffe2b0)` in each turn. A layer with `lit` false shines by itself. `tools/bit stroll.cases open` shows light, bends and the bat alone.
+
+**Shadows**: `board.shade(corners)`, `board.shade_disc(at, radius)` and `board.shade_line(a, b)` say in each turn what lamps do not shine through. The thing is lit itself, and its shadow begins behind it. They draw nothing: put the picture as before.
+At most 24 lamps have shadows at once, each for one shadow picture; `shadow: false` in `board.lamp` shines through all. Without a `shade` in the turn no lamp costs more than before.
 
 ## Figures made of limbs
 
