@@ -175,7 +175,7 @@ From `mayor`, a city with 60 free models that took many rounds:
 - Trait functions cannot have `needs`. What a game wants from the machine it asks of `app`, and the loop does it. `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
 - The game needs the package `bloodbit` in its `package.blood`, `geo` and `stage` when its own functions name a `geo.Vec3` or a `stage.Mesh`, and one `Dep` for each optional package.
 - **Before you write Blood, read [its skill](../.claude/skills/blood/SKILL.md)**: it comes with the engine and fits its version of Blood. For an error of the compiler or a trap, search `references/errors.md` and `references/traps.md` beside it.
-- `blood guide` explains the language on one page, after `. bloodbit/tools/env.sh`. What it leaves out: `std.num.min` for whole numbers and `std.f32.min` for others, `std.f32.pow`, `std.text.join(list, ", ")`,
+- `blood guide` explains the language on one page, after `. bloodbit/tools/env.sh`. What it leaves out: `std.num.min` for whole numbers and `std.f32.min` for others, `bloodbit.pow` in place of `std.f32.pow` ([the same on each system](api.md)), `std.text.join(list, ", ")`,
   `list.remove(i) ?? return` because it gives an `Option`, `let _ = app.play(sound)` when a call that gives a value is the last thing in an `if` or a function, a type for a list of plain numbers (`let all: Vec<f32> = [1.0, 2.0]`), and a closure that uses a name from outside cannot be kept in a variable: make it a function.
 
 ## A finished game

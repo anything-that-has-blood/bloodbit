@@ -101,6 +101,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
     inside another program (Blender). Keep it as small as possible, and say in the commit why it is not Blood.
   - When you change an old tool in another language, move it to Blood if the step is small. First run both on the same input, also on broken input, and compare the answers.
     The old one goes in the same commit, with all places that call it. What is left stands in `docs/roadmap.md` under "More of it in Blood".
+- **Rules never use the angles and powers of the system** (`std.f32.sin`, `atan2`, `pow`, `exp`, `ln` ...), because these have another last digit on each system: `geo` has its own. `tools/bit api --check` names a new use in `packages`. What only draws, sounds or makes files stands in [`packages/bit/maths.blood`](../packages/bit/maths.blood) with its reason.
 - A game names only what differs: good first values everywhere, and code that repeats in the examples moves into the engine. Short is not cryptic: full words, and one way to do each thing.
 - A feature is done when agents can find it: a line in [api.md](api.md) or a page of its own in `docs`, and in both cases a line in
   [tasks.md](tasks.md) in the words of somebody who wants to make a game ("inventory", "checkpoint"), because `tools/bit how` answers from there. `tools/check.sh` fails for a public name

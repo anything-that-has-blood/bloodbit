@@ -22,7 +22,7 @@ app.scene.move_to(me.disc, on_table(me.match_.now.disc))                  // dra
 ```
 
 - A `Hand` is where the stick or the keys point (`hand.way()`), and which actions of the list are held (`hand.holds(0)`). `peers.aimed(way)` makes one for `think`.
-- A rule asks no clock, no `app`, and takes chance only from a `geo.Chance` in the struct. `bloodbit.sin` and `cos` are the same on all systems; `exp`, `pow` and `atan2` of `std` can differ.
+- A rule asks no clock, no `app`, and takes chance only from a `geo.Chance` in the struct. `bloodbit.sin`, `cos`, `atan2`, `exp` and `pow` are the same on all systems, those of `std` can differ.
 - `step` can run up to 30 times in one frame, so it must be fast, and it can take back what the player saw. Play a sound when a counter of the state grew, as `puck` does.
 - `match_.seat` is the seat of this computer, `alone` says that nobody else is here, `waits` that the others are late by more than half a second, and `again` how many turns were played twice.
 - The computers compare their states each second. `match_.apart` is the first turn in which they differ: a fault in the rules.

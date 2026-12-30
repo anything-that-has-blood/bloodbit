@@ -313,7 +313,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
   Without words (`""`) an action has no hint. `input.bind("jump", keys: [.J])` gives it other keys, for example from the settings.
 - Keys (`Key`): `input.any_pressed()` is the key that was pressed now, for a menu that changes keys. `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1. `input.repeated(.Equal)` is also true each time the system says a held key again, for one step after another. `Key.shown` gives what stands on a key, and `@derive(papers.Kept)` keeps a key by its name.
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`. One finger is the left button, and two give `input.pinch`:
-  `distance *= std.f32.exp(-app.input.pinch)` goes near as they part. `app.orbit` does this by itself.
+  `distance *= bloodbit.exp(-app.input.pinch)` goes near as they part. `app.orbit` does this by itself.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it, or the phone when there is none.
 - Tilt of a phone: `app.tilts()` in `start`, then `input.tilt()` is as `input.way()`: x to the right, y away from the player, at most 1 long. How the player holds the phone at that moment is level; call it again
@@ -412,7 +412,7 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 
 **The same state everywhere.** `app.scene.state()` is a number for where all nodes are, how they are turned, and their colours: two computers that play the same game compare it. Cameras are
 not in it, because they follow the shape of the window; `state(true)` has them. `tools/bit state coins` plays the built game for 10,000 turns, with keys of its actions by chance, and says where
-the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower`, `puck` and `tram` on Linux, Windows, macOS and in a browser. The entities of a `Crowd` count too, and for what neither the scene nor they have, a game gives a number: `fn state_beside(me: Self) -> u64`. Use `bloodbit.sin`, `cos`, `atan2`, `exp` and `pow`, or `geo` with `tan`, `atan`, `asin`, `acos` and `ln` too, not those of `std`: these can differ in the last bit, and after some seconds people stand somewhere else.
+the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower`, `puck` and `tram` on Linux, Windows, macOS and in a browser. The entities of a `Crowd` count too, and for what neither the scene nor they have, a game gives a number: `fn state_beside(me: Self) -> u64`. Use `bloodbit.sin`, `cos`, `atan2`, `exp` and `pow`, or `geo` with `tan`, `atan`, `asin`, `acos` and `ln` too, not those of `std`: these can differ in the last bit, and after some seconds people stand somewhere else. For places on a planet or in the sky `geo.fine_sin`, `fine_cos`, `fine_tan`, `fine_atan2`, `fine_atan`, `fine_acos`, `fine_exp`, `fine_ln` and `fine_pow` do the same with all digits of `f64`.
 
 **Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
 common keys and the mouse.
