@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Roads and bodies from another thread**: `land.Excerpt` is a copy of the heights of a part of the land for a job ([worlds.md](worlds.md#land-that-loads-in-parts)), and `bump.Triangles.of` makes the tree of a body of triangles there, so that `space.settle` keeps it at once ([bump.md](bump.md)). `engadin` makes the roads of a square so. Before, a town held up the picture for up to 0.08 seconds.
+- **Coarse geometries in a browser** come over several frames, about 3 ms of work in each. Before, one frame made all of them.
 - **Quiet mirrors in moving games with `scene.ray_tracing`**: a smooth metal mirror follows what it shows, for one more ray in each of its pixels ([api.md](api.md)). `tools/bit rays.cases open` shows it.
 - **Blocks of voxels have their colours in rays** (`ray_tracing`, `hybrid`, `diffuse_rays`), and so has each mesh with `stage.Mesh.painted`. `tools/bit GAME look` says which shader of a game the rays do not see as it is ([api.md](api.md)).
 - **`report` and `check` count no job that a player does not wait for**: a hidden game waits for jobs that have time, and these milliseconds are not in `frame`, `processor` and the slow frames any more ([jobs.md](jobs.md#what-the-threads-did)). A tile of a `vast` picture that a rule paints comes in 36 small parts, so a page in a browser goes on meanwhile.
