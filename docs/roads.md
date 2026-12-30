@@ -92,6 +92,7 @@ if net.on_road(at.sub(town)) { 0 } else { 1 }                                   
 
 In a turn, somebody whose `trails.link(0, who)` is a crossing waits as long as `may_walk` is false, and then `trails.step` goes over it.
 `traffic.may_walk(net, crossing)` asks for more: also that no car is so near that it cannot stop with ease.
+At a junction without lights cars and people go in turn: a car that waited 10 s for people gets a gap in which nobody steps on the road, and people who stood 20 s at a kerb (`asks` in their `Thing`) get one in which no car drives on. So neither holds the other for ever.
 
 ### What stands on the road
 

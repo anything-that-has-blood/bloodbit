@@ -10,6 +10,13 @@ const PASSES: f32 = 6.0
 const TURNS: f32 = 3.5
 const PATIENCE: f32 = 24.0
 const COURTESY: f32 = 7.0
+/// At a junction without lights a car that waited so long for people gets a gap: nobody steps on the road for some seconds. People who stood so long at a kerb get one too.
+const HELD: f32 = 10.0
+const STOOD: f64 = 20.0
+const CARS_GO: f64 = 7.0
+const PEOPLE_GO: f64 = 9.0
+/// Then both go as they can for so long.
+const FREE: f64 = 6.0
 /// Seconds that cars look ahead for people.
 const SOON: f32 = 2.5
 /// Half of a car, and some room beside it.
@@ -41,6 +48,68 @@ fn Thing.soon(me: Thing) -> Thing {
 /// A piece of a lane that is not free, in metres along its edge.
 @derive(Copy) struct Block { from_: f32, to: f32, speed: f32, asks: bool, stays: bool, thing: u32 }
 
+/// Until `cars` nobody steps on the road at this junction, until `people` no car drives on it, and until `ends` no car gets another gap.
+@derive(papers.Kept, Copy, Eq, std.Show) struct Turn { node: u32 = NONE, cars: f64 = 0.0, people: f64 = 0.0, ends: f64 = 0.0 }
+
+@derive(papers.Kept, Copy, Eq, std.Show) struct Kerb { at: geo.Vec3 = geo.Vec3.ZERO, since: f64 = 0.0 }
+
+/// Whether the cars have their gap at a junction now.
+fn Traffic.cars_go(me: Traffic, node: u32) -> bool {
+    for one in me.turns { if one.node == node { return me.time < one.cars } }
+    false
+}
+
+/// Whether the people have theirs.
+fn Traffic.people_go(me: Traffic, node: u32) -> bool {
+    for one in me.turns { if one.node == node { return me.time < one.people && me.time >= one.cars } }
+    false
+}
+
+fn Traffic.gives_gap(me: Traffic, net: Net, at: geo.Vec3) -> bool {
+    for one in me.turns { if me.time < one.cars && net.nodes[one.node.to_u64()].at.distance_to(at) < net.cut(one.node) + 6.0 { return true } }
+    false
+}
+
+/// Lets cars and people go in turn where the one would hold the other for ever.
+fn Traffic.take_turns(mut me: Traffic, net: Net) {
+    let time = me.time
+    me.turns.retain({ (one: Turn) -> bool => time < one.ends })
+    let kerbs: Vec<Kerb> = []
+    for thing in me.things {
+        if !thing.asks { continue }
+        let since = time
+        for one in me.kerbs { if one.at.distance_to(thing.at) < 0.8 { since = std.num.min(since, one.since) } }
+        kerbs.push(Kerb { at: thing.at, since })
+    }
+    me.kerbs = move kerbs
+    if me.things.is_empty() { return }
+    for car in me.cars {
+        if car.waits < HELD || car.into == NONE && net.ends(car.edge) - car.along > 4.0 { continue }
+        let node = net.end_of(car.edge)
+        if !me.shares(net, node) || me.turn_at(node) is .Some(_) { continue }
+        let (at, near) = (net.nodes[node.to_u64()].at, net.cut(node) + 6.0)
+        let held = false
+        for thing in me.things { if !thing.stays && thing.at.distance_to(at) < near { held = true; break } }
+        if held { me.turns.push(Turn { node, cars: time + CARS_GO, people: 0.0, ends: time + CARS_GO + FREE }) }
+    }
+    for k in 0..me.kerbs.len() {
+        if time - me.kerbs[k].since < STOOD { continue }
+        let node = net.node_at(me.kerbs[k].at, "road", 24.0) ?? continue
+        if !me.shares(net, node) { continue }
+        if me.turn_at(node) is .Some(i) {
+            if time >= me.turns[i].cars && time >= me.turns[i].people + FREE { me.turns[i].people = time + PEOPLE_GO; me.turns[i].ends = time + PEOPLE_GO }
+        } else { me.turns.push(Turn { node, people: time + PEOPLE_GO, ends: time + PEOPLE_GO }) }
+    }
+}
+
+/// A junction where nobody says who goes.
+fn Traffic.shares(me: Traffic, net: Net, node: u32) -> bool { !net.is_free(node) && !net.nodes[node.to_u64()].lights }
+
+fn Traffic.turn_at(me: Traffic, node: u32) -> Option<u64> {
+    for i in 0..me.turns.len() { if me.turns[i].node == node { return .Some(i) } }
+    .None
+}
+
 /// Puts all things on the lanes and the junctions where they are.
 fn Traffic.place_things(mut me: Traffic, net: Net) {
     while me.blocks.len() < me.rows.len() { me.blocks.push([]) }
@@ -51,6 +120,8 @@ fn Traffic.place_things(mut me: Traffic, net: Net) {
     me.blocked_nodes = []
     for i in 0..me.things.len() {
         let thing = me.things[i].soon()
+        // Who only asks to cross waits until the cars had their gap.
+        if thing.asks && me.gives_gap(net, thing.at) { continue }
         for way in net.about(thing.at) {
             if net.kinds.all[net.law(way)].net != "road" { continue }
             let one = net.ways[way.to_u64()]
@@ -351,7 +422,7 @@ pub fn Traffic.join(mut me: Traffic, net: Net, car: Car, at: geo.Vec3, ahead: ge
 
 /// Whether somebody who starts now comes over a road in peace: the cars have red, and who comes stands already or can stop with ease. Nobody starts before a car with a siren.
 pub fn Traffic.may_walk(me: Traffic, net: Net, crossing: Crossing) -> bool {
-    if !net.may_walk(crossing, me.time) { return false }
+    if !net.may_walk(crossing, me.time) || me.cars_go(crossing.node) { return false }
     let node = crossing.node
     let over = flat(crossing.to.sub(crossing.from_)).normalized()
     let side = geo.vec3(over.z, 0.0, -over.x)
