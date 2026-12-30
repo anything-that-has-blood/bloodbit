@@ -37,7 +37,7 @@ me.sight.show(mut app, me.fleet, me.space, me.beat.between())                   
 - **Wings**: each strip feels the way of the air where it is: the flight, the turning of the aircraft, the wind there, the stream behind the propeller, and what the other wings pull down. When one half stalls first, it drops, and with the pedals held that becomes a spin.
 - **Flaps and rudders** are parts of a strip. They give lift, cost drag and turn the nose, as thin wings do in theory.
 - **Propellers** are wings that turn: five places on each blade at four places of the round. The turning force on the aircraft, the pull to the left while the nose is high, the stream over the tail, the brake of a dead motor and the force of a gyroscope come from there.
-- **Jets** need seconds from idle to full, push less when they fly fast, and less high up.
+- **Jets** need seconds from idle to full, push less when they fly fast, and less high up, above 11,000 m as fast as the air gets thin.
 - **Near the ground** a wing carries more and pays less for it, so an aircraft that comes in too fast floats along the runway.
 - **Thin air**: the standard air of ICAO, colder and thinner with the height. `fleet.air.sea` says how high the sea is in the world, `fleet.air.warmer` makes a hot day. Motors lose power in it.
 - **The body** takes speed, is pushed from the side, and wants to turn across, which the tail must hold.
@@ -112,6 +112,8 @@ The four ready kinds have the form and the numbers of true aircraft. Tests fly e
 | Until it stands | 175 m, here 173 | | 600 m, here 598 | 179 m of water, here 190 |
 
 More tests beside numbers: the trainer cruises in 2,590 m at 124 knots and hardly climbs in 4,267 m, the jet makes 750 km/h in 5,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
+
+The ceiling of the jet: Aero gives 11,500 m, and here it still climbs 0.5 m/s in 12,350 m, 7 percent higher, at 70 m/s on the dial with full tanks. The likely reason: the page does not say for which weight and which climb its number is, and a true motor loses more of its push in very thin air than the simple rule here.
 
 Where the numbers are from:
 
