@@ -256,5 +256,5 @@ while IFS="$tab" read -r name here kind asked places number; do
 done < "$work/numbered" | sort -f > "$work/said"
 for state in new unknown old; do
     awk -F '\t' -v state="$state" '$2 == state { count++; text = text "  " $1 ": here " $3 ", " (state == "unknown" ? "" : "newest ") $4 " (" $5 ")\n" }
-        END { printf "%s: %d\n%s", state == "new" ? "The newest is here" : state == "old" ? "A newer one is there" : "Not known", count, text }' "$work/said"
+        END { printf "%s: %d\n%s", (state == "new" ? "The newest is here" : (state == "old" ? "A newer one is there" : "Not known")), count, text }' "$work/said"
 done
