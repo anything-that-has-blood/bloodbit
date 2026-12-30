@@ -139,6 +139,8 @@ me.feel.tell_shots(mut app, me.fight, me.guns, hero)
 
 `feats.Feel.new(mut app)` in `start` and `me.feel.tell(mut app, me.fight, hero)` after `Fight.turn`: air that a blade cuts, a dull hit, iron on iron, sparks, dust, a shake of the camera and of the gamepad. The sounds (`feel.noises`) are made from numbers and need no file: put your own into its fields. The short stop at a hit is `stop` of the move.
 
+`Fight` also bends the limb that was hit, the arm behind a shield, and the arm that struck, without a line in the game: `scene.jolt` and `scene.give_way` over the clip. A figure without limbs stays as it is. A game with rules of its own calls `feats.give(mut scene, event, own, foe)` for each event, with the names of the limbs in `feats.Limbs`, and `scene.give_way(figure)` in each turn.
+
 ## Over walls
 
 ```blood
