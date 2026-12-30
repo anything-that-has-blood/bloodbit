@@ -35,7 +35,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
-- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen.
+- **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen. In rays: the paint in the corners of voxels, and a word from `tools/bit` when a shader looks otherwise there.
 - **A round world**: a planet from space to the ground in tiles from rules or from files, with latitude and longitude, seas, lakes and bodies ([globe.md](globe.md)).
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
@@ -221,7 +221,7 @@ Optional packages:
 - **A sky with true air** ([sky.md](sky.md)): Tarn has a day, a night and thick fog in colours of its own that hide the end of its land. First decide with a picture whether its blocks look good in true colours.
 - **One wind and gravity of a place** ([sky.md](sky.md#wind)): nothing in Tarn hangs, grows or flies for long, only the dust of digging. First decide with a picture whether its leaves of blocks may bend in a shader with `bloodbit.WIND`. Its land has one "down".
 - **Cloth, soft bodies, water that flows and smoke** ([matter.md](matter.md)): all in Tarn is made of blocks, and its land is a grid of voxels, not a `bump.Space`. First decide with a picture whether a flag or a cushion looks good beside its blocks, and let `matter.Water` read its ground from a grid of voxels, so that its water runs into a mine.
-- **Light from walls outside the picture** (`scene.diffuse_rays`): the shader of its blocks takes their colours from its own numbers, and rays do not see those yet ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)).
+- **Light from walls outside the picture** (`scene.diffuse_rays`): rays see the colours of its blocks now. First measure on a card what it costs while the land comes and goes, and compare a mine with a torch.
 - **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
 - **True land** ([maps.md](maps.md)): Tarn is made of blocks and of no true place. `examples/engadin` shows it.
 - **A round world** ([globe.md](globe.md)): the land of Tarn is made of blocks in straight rows, which do not fit on a ball. `examples/landfall` shows it.
@@ -328,7 +328,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
 8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
-   - Models play their clips in it. Still open are shaders of a game, and the way of what a mirror shows, for less noise in it.
+   - Models play their clips in it, smooth mirrors follow what they show, and blocks of voxels have their colours. Still open: glass and mirrors in mirrors that follow what they show, shaders of a game beyond that, and earlier light for shiny things in the filter of the ordinary renderer.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.

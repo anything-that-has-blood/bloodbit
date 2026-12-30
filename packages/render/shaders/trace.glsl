@@ -9,6 +9,7 @@ layout(set = 0, binding = 5) uniform texture2D panorama;
 #ifndef HYBRID
 layout(location = 0) out vec4 light;
 // The normal folded into two numbers, the name of the copy, and how far it is: below zero for mirrors and glass.
+// Where a smooth mirror shows a thing, the normal is that of the thing, and the name is below zero and of both.
 layout(location = 1) out vec4 guide;
 // How many pixels the place moved since the last picture, how far it was then, and how little its light depends on the eye.
 layout(location = 2) out vec4 drift;
@@ -30,6 +31,7 @@ const int GLASSY = 8;
 const int BOTH = 16;
 const int BENT = 32;
 const int LAMP = 64;
+const int PAINTED = 128;
 
 // With air its texts stand here, see `Texts.part`.
 
@@ -108,8 +110,10 @@ float cover(Hit hit) {
     if (layer == 0.0) return min(alpha, 1.0);
     int corners = corners_of(at, hit.triangle);
     vec2 uv = snapped(at, layer, place_on_picture(at, corners + 3 * int(rows[at+5].y), hit.bary));
-    alpha *= corner_colours(corners, hit.bary).a * textureLod(sampler2DArray(pictures, tiled), vec3(uv, layer - 1.0), 0.0).a;
-    return cut_out(alpha, int(rows[at+9].w), rows[at+11].w);
+    int kind = int(rows[at+9].w);
+    alpha *= textureLod(sampler2DArray(pictures, tiled), vec3(uv, layer - 1.0), 0.0).a;
+    if ((kind & PAINTED) == 0) alpha *= corner_colours(corners, hit.bary).a;
+    return cut_out(alpha, kind, rows[at+11].w);
 }
 
 #ifdef HARDWARE_RAYS
@@ -457,6 +461,14 @@ Surface surface_at(int at, int triangle, vec2 bary, vec3 way, vec3 face, vec3 no
     Surface found = Surface(paint.rgb * tint.rgb, 1.0, glow.rgb, glow.w, clamp(paint.w, 0.0, 1.0), 1.0, normal);
     int kind = int(rows[at+9].w);
     if ((kind & (THIN | GLASSY)) != 0 || more.w > 0.0) found.alpha = min(rows[at+9].x * tint.a, 1.0);
+    if ((kind & PAINTED) != 0) {
+        found.alpha = 1.0;
+        if ((kind & (THIN | GLASSY)) != 0) found.alpha = min(rows[at+9].x, 1.0);
+        vec2 stuff = place_on_picture(at, normals, bary);
+        found.rough = stuff.x;
+        found.metal = clamp(stuff.y, 0.0, 1.0);
+        found.glow = found.paint * tint.a * 8.0;
+    }
     if (layers == vec4(0.0)) return found;
     vec2 uv = place_on_picture(at, normals, bary);
     // How the picture runs over the surface, and how much of it the pixel covers.
@@ -568,6 +580,76 @@ vec3 caustic(int lamp, vec3 receiver, vec3 normal, bool air) {
     return sum * (4.0 * (1.0 - cone.w) / (float(samples) * radius * radius));
 }
 
+// Where a place of a thing was in the last picture.
+vec3 place_before(int at, Hit hit, vec3 point) {
+    vec4 place = vec4(to_mesh(at, vec4(point, 1.0)), 1.0);
+    if ((int(rows[at+9].w) & BENT) != 0) {
+        int old = corners_of(at, hit.triangle) + int(rows[at+5].z);
+        place.xyz = blend(rows[old].xyz, rows[old+1].xyz, rows[old+2].xyz, hit.bary);
+    }
+    return vec3(dot(rows[at+6], place), dot(rows[at+7], place), dot(rows[at+8], place));
+}
+
+// How fast the normal of a mirror turns with each metre: above zero for a ball seen from outside.
+float bend_of(int at, int triangle, vec3 normal) {
+    int corners = corners_of(at, triangle), normals = corners + 3 * int(rows[at+5].y);
+    vec3 sides = vec3(0.0), n = vec3(0.0);
+    float turns = 0.0, ways = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        int j = (i + 1) % 3;
+        vec3 one = unfolded(rows[normals+i].xy);
+        vec3 side = rows[corners+j].xyz - rows[corners+i].xyz;
+        turns += dot(unfolded(rows[normals+j].xy) - one, side);
+        ways += dot(side, side);
+        n += one;
+    }
+    return turns / max(ways, 1e-12) * length(rows[at].xyz) * (dot(normal_to_world(at, n), normal) < 0.0 ? -1.0 : 1.0);
+}
+
+// A smooth mirror that the eye sees, now and in the last picture.
+struct Mirror { float name, bend; vec3 way, normal, old_place, old_normal; };
+
+// Where the last picture had what a mirror shows now. A bent mirror brings its picture nearer and makes it smaller, more so along the way of the light.
+vec3 image_before(Mirror mirror, float far, vec3 old_seen) {
+    float slope = max(-dot(mirror.way, mirror.normal), 0.05), near = 1.0 / far;
+    float across = near / max(near + 2.0 * mirror.bend * slope, 0.02 * near);
+    float along = near / max(near + 2.0 * mirror.bend / slope, 0.02 * near);
+    vec3 side = cross(mirror.way, mirror.normal);
+    side = dot(side, side) < 1e-8 ? normalize(cross(mirror.way, abs(mirror.way.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0))) : normalize(side);
+    vec3 up = cross(side, mirror.way);
+    vec3 out_ = reflect(old_seen - mirror.old_place, mirror.old_normal);
+    return mirror.old_place + mirror.way * dot(out_, mirror.way) * 0.5 * (across + along) + side * dot(out_, side) * across + up * dot(out_, up) * along;
+}
+
+// Takes what a smooth mirror shows in the place of the mirror, for the filter. It looks without the blur of the mirror, so that a pixel at an edge does not change what it shows.
+void look_into(Mirror mirror, vec3 origin, float spread, float width) {
+    vec3 way = reflect(mirror.way, mirror.normal), old_seen, normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0);
+    float far = 1e4, name = 1000000.0, steady = 1.0;
+    Hit hit = cast_ray(origin, way, 1e20, SEEN);
+    if (hit.copy >= 0) {
+        int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
+        vec3 face;
+        bool inside;
+        Surface here = hit_surface(hit, way, width + spread * hit.distance, face, inside);
+        float rough = clamp(here.rough * here.rough, 0.001, 1.0);
+        if ((kind & (THIN | GLASSY)) != 0 || rows[at+11].w > 0.0 || (here.metal > 0.5 && rough < 0.06)) return;
+        vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(mix(vec3(0.04), here.paint, here.metal), sqrt(rough), max(-dot(here.normal, way), 0.0001));
+        float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
+        steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
+        colour = max(matt + shine + here.glow, vec3(0.01));
+        normal = here.normal;
+        far = hit.distance;
+        name = rows[at+9].z;
+        old_seen = place_before(at, hit, origin + way * far);
+    } else old_seen = mirror.old_place + way * far;
+    vec4 before = screen_before * vec4(image_before(mirror, far, old_seen), 1.0);
+    if (before.w <= 0.0) return;
+    guide.xyz = vec3(folded(normal), mirror.name - name);
+    // The lamps shine on the mirror itself too, and lie at another depth than what it shows, so no old picture counts without a look at those round it.
+    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, min(steady, 0.25));
+    surface.rgb *= colour;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float frames = rows[0].w;
@@ -657,15 +739,17 @@ void main() {
 #endif
             float far = perspective ? rows[7].x - dot(point - (screen_world * vec4(near, 1.0)).xyz, way) * view_ray.z : dot(point - (screen_world * vec4(near, 1.0)).xyz, way);
             guide = vec4(folded(normal), rows[at+9].z, clear || (here.metal > 0.5 && rough < 0.06) ? -far : far);
-            vec4 place = vec4(to_mesh(at, vec4(point, 1.0)), 1.0);
-            if ((kind & BENT) != 0) {
-                int old = corners_of(at, hit.triangle) + int(rows[at+5].z);
-                place.xyz = blend(rows[old].xyz, rows[old+1].xyz, rows[old+2].xyz, hit.bary);
-            }
-            vec4 before = screen_before * vec4(dot(rows[at+6], place), dot(rows[at+7], place), dot(rows[at+8], place), 1.0);
+            vec3 old_place = place_before(at, hit, point);
+            vec4 before = screen_before * vec4(old_place, 1.0);
             if (before.w > 0.0) drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, perspective ? before.w : far, mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * part)));
             if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
             surface.a = clearness;
+            if (!clear && !thin && here.metal > 0.5 && rough < 0.006) {
+                vec3 own = to_mesh(at, vec4(normal, 0.0));
+                vec3 old_normal = normalize(vec3(dot(rows[at+6].xyz, own), dot(rows[at+7].xyz, own), dot(rows[at+8].xyz, own)));
+                Mirror mirror = Mirror(-1.0 - floor(fract(rows[at+9].z * 0.61803399) * 16.0) / 16.0, bend_of(at, hit.triangle, normal), way, normal, old_place, old_normal);
+                look_into(mirror, point + face * bias, spread, width);
+            }
         }
 #ifdef AIR
         else if (background) {

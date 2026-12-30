@@ -71,7 +71,7 @@ void main() {
         ivec2 at = base + step;
         if (any(lessThan(at, ivec2(0))) || any(greaterThan(at, last))) continue;
         vec4 there = texelFetch(old_guides, at, 0);
-        if (there.z != here.z || there.w * here.w <= 0.0 || abs(abs(there.w) - drift.z) > 0.03 * drift.z || dot(unfolded(there.xy), normal) < 0.8) continue;
+        if (there.z != here.z || there.w * here.w <= 0.0 || (here.z >= 0.0 && abs(abs(there.w) - drift.z) > 0.03 * drift.z) || dot(unfolded(there.xy), normal) < 0.8) continue;
         float w = (step.x == 1 ? part.x : 1.0 - part.x) * (step.y == 1 ? part.y : 1.0 - part.y);
         old += texelFetch(old_light, at, 0) * w;
         old_square += texelFetch(old_moments, at, 0).rg * w;
@@ -80,7 +80,7 @@ void main() {
     if (total < 0.01) return;
     old /= total;
     old_square /= total;
-    bool mirror = here.w < 0.0;
+    bool mirror = here.w < 0.0 && here.z >= 0.0;
     bool quiet = rows[2].w > 0.0 && !mirror;
     // The light itself may have changed, so what the pictures before say must be near what the rays say now.
     if (!quiet) old.rgb = clamp(old.rgb, mean - 0.5 * spread, mean + 0.5 * spread);

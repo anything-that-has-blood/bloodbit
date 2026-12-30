@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Quiet mirrors in moving games with `scene.ray_tracing`**: a smooth metal mirror follows what it shows, for one more ray in each of its pixels ([api.md](api.md)). `tools/bit rays.cases open` shows it.
+- **Blocks of voxels have their colours in rays** (`ray_tracing`, `hybrid`, `diffuse_rays`), and so has each mesh with `stage.Mesh.painted`. `tools/bit GAME look` says which shader of a game the rays do not see as it is ([api.md](api.md)).
 - **The moves of `feats` for a fight with rules of its own**: `feats.answering`, `feats.within`, `Move.strikes` and `feats.moves_faults`. The two fighters of `steel` stand in a file of moves now, where a new value needs no compiler ([feats.md](feats.md#the-moves)).
 - **The sounds of `steel` and `sinew` for all fights**: `feats.Noises`, which `feats.Feel` plays by itself, with three kinds of each blow. `noises.tell(mut app, event, node)` plays an event of a game with rules of its own.
 - **One list of events for all fights**: `feats.Deed` has `Clash`, `Blow`, `Sever`, `Bash`, `Scrape`, `Thump` and `Step` too, for rules of your own ([feats.md](feats.md)). A `match` over all deeds needs an arm for them, or `_ =>`.

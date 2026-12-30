@@ -173,13 +173,17 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   A GPU shader traces up to six hits per pixel, with the sun and up to 320 ordinary and sampled lamps combined.
   With more than 8 lamps a ray picks among those that reach the place where it ends, up to 160 m round the camera, so hundreds of lamps in a street bring no bright dots into what glossy things mirror. The lists take 57 KB of the card.
   Light from the pictures before follows each thing and the camera. A still view gathers up to 512 pictures, a moving camera 64 (fewer on smooth surfaces, because their shine moves with the eye), and a moving thing or lamp 10, so light that
-  changes fast comes a little late. What mirrors and glass show keeps 8 pictures while something moves, so it has more noise then. With samples on, the edges get SMAA. `Gathered` and `Learned` count as `Sharpened` with rays.
+  changes fast comes a little late. A smooth metal mirror (`metalness` above 0.5, `roughness` below about 0.08) follows what it shows: one more ray for each of its pixels finds that place, so its light keeps and the filter smooths it.
+  In a test with a flat mirror the grain on a wall in it goes from 1.3 to 0.7 of 255 while a ball rolls, and from 1.1 to 0.6 while the camera goes. A mirror in a mirror, rougher metal and glass keep 8 pictures while something moves, so they have more noise then.
+  `tools/bit rays.cases open` has the ball before the mirror and the camera alone. With samples on, the edges get SMAA. `Gathered` and `Learned` count as `Sharpened` with rays.
   `app.scene.filter_light = false` disables accumulation and smoothing. Debug views still use rasterisation.
   Rays read all of `bloodbit.Standard`: colour, `picture`, `normal`, `orm` and `glow` with `repeat` and `sharp`, `emission`, `metalness`, `roughness`, `unlit`, and the colours of corners.
   The sun and lamps give rough metal its light, and all surfaces and glass their shine, with the same formula as without rays. Smooth surfaces also mirror what is around them.
   Rays go through the holes of `cutoff`, and with `clear: true` through a picture as far as its alpha says, also for shadows. `alpha` without a picture is glass that bends light. The sky may be a picture.
   The card keeps the pictures of all traced materials in one size, that of the largest (at most 2048 pixels, all together 192 MB, 256 pictures), so one very large picture makes the others smaller when there are many.
-  A shader of your own gives only the textures and numbers that have the names of `Standard`. Rays skip decals, motion blur and screen-space occlusion.
+  **What rays see** of a shader of your own, with `ray_tracing`, `hybrid` and `diffuse_rays`: they do not run it. They read the textures and numbers that have the names of `Standard`, and the colours of corners. `tools/bit GAME look` says which shader writes something else.
+  A mesh that holds its paint in its corners sets `stage.Mesh.painted`: then rays take the colour from `CUSTOM0` (as light), roughness and metal from `UV` and the glow, up to 8, from `UV2.x`. The meshes of `voxel` do, so blocks have their colours in rays: in Tarn without its fog the traced picture is 10 of 255 from the ordinary one, before 57.
+  What a shader adds to such paint (a pattern in each block, the light of lamps in `COLOR`) stays out. Rays skip decals, motion blur and screen-space occlusion.
 - For a still picture, `let light = scene.direct(256, 144, lamps)` traces white diffuse surfaces from the camera on the CPU. Give it a list of point lights
   (`Light` with world-space `at`, `colour`, `energy`, `reach` and `shadow`). It uses the geometry of `scene.cast`. All visible meshes block rays, even glass.
   It ignores materials, sky and scene lights. Each pixel takes `samples` (default 2), each choosing one of `tries` random candidates (8) by brightness. The same `seed` (1) repeats the picture.
