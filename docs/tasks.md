@@ -259,7 +259,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A jellyfish, a slime, a ghost, a blob** (no legs, tentacles, squash, stretch, float, wobble): `scene.stretch_to` and `scene.sway`, see [rigging.md](rigging.md#without-legs), [prowl](../examples/prowl/prowl.blood)
 - **Feet that slide, a hard change between clips** (foot sliding, foot lock, tween, blend, transition, stop, jolt, inertia): `scene.stride`, then `scene.plant`; `tools/bit GAME check motion` finds them, see [rigging.md](rigging.md#from-one-clip-to-the-next), [keeper](../examples/keeper/keeper.blood)
 - **A fighting game** (brawler, platform fighter, smash, versus, knockback, combo): [ruckus](../examples/ruckus/ruckus.blood), rules apart from the picture in [bout.blood](../examples/ruckus/bout.blood)
-- **Pixel art** (retro, sprite, 8 bit, tilemap, 2d light): the packages `pixel` and `flat`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), soft light [glow](../examples/glow/glow.blood)
+- **Pixel art** (retro, sprite, 8 bit, tilemap, 2d light): the packages `pixel` and `flat`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), soft light, smoke and stained glass (coloured glass, church window) [glow](../examples/glow/glow.blood)
 - **The look of old computers** (racing, road, 256 colours, chiptune, vga): the package `retro`, see [retro.md](retro.md), [drive](../examples/drive/drive.blood), [chick](../examples/chick/chick.blood)
 
 ## Sound

@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Stained glass in soft 2D light**: `screen.haze(pane, 0.9, 0xff4030)` colours the light that passes ([pixel.md](pixel.md)).
 - **Cloth and soft bodies**: the new package `matter` has flags, curtains, sails and rugs that feel `scene.wind`, hang from points and bodies, lie over bodies and tear, and cushions, tyres and jelly that a player pushes, stacks and drops. The same numbers come on each number of threads and after a save ([matter.md](matter.md)).
 - **Shadows of lamps in sharp 2D**: `board.shade`, `shade_disc` and `shade_line` of `drawn` stop the light of `board.lamp` ([drawn.md](drawn.md#light)).
 - **Figures from DragonBones**: `board.dragon(mut app, "bat")` reads its JSON with meshes, curves and pictures that change ([drawn.md](drawn.md#figures-from-dragonbones)).
