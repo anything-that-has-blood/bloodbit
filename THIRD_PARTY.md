@@ -2,10 +2,11 @@
 
 bloodbit itself is under the MIT licence in [LICENSE](LICENSE). The works below keep their own licences.
 A program that you make with bloodbit contains all of this, so give both files with it.
+`sh tools/versions.sh` tells which of these works have a newer version, and where ours is written. A commit stands here with its first seven letters, and whole in the script.
 
 | Work | Licence | How it is used | Where |
 | --- | --- | --- | --- |
-| [Godot Engine](https://github.com/godotengine/godot) | MIT | ported to Blood | `packages/engine`, `packages/stage/levels.blood`, `packages/sound`, `packages/engine/theme` (signs, `theme.txt`), the tones ACES and Hable in `packages/render/shaders/finish.glsl`, names of the shading language |
+| [Godot Engine](https://github.com/godotengine/godot) 4.8 | MIT | ported to Blood | `packages/engine`, `packages/stage/levels.blood`, `packages/sound`, `packages/engine/theme` (signs, `theme.txt`), the tones ACES and Hable in `packages/render/shaders/finish.glsl`, names of the shading language |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | ported to Blood | `packages/stage/simplify.blood`, `packages/bring/meshopt.blood` |
 | [Bloodshot](https://github.com/anomalyco/bloodshot) by Anomaly | MIT | its way to bevel, changed for the meshes here | `packages/build/bevel.blood` |
 | [ARM optimized routines](https://github.com/ARM-software/optimized-routines) | MIT | ported to Blood | `packages/geo/sincos.blood` |
@@ -26,24 +27,26 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [Noto Sans SC](https://github.com/notofonts/noto-cjk) | SIL OFL 1.1 | some letters of it | `examples/bazaar/noto_sans_sc.ttf` |
 | [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |
 | [Geist](https://github.com/vercel/geist-font), [IBM Plex Mono](https://github.com/IBM/plex), [Jersey 10](https://github.com/scfried/soft-type-jersey) | SIL OFL 1.1 | copies of the Latin letters, from Fontsource 6.0.0 | `packages/bit/site`, only on the site and in no game. The licence is `fonts-licence.txt` there |
-| [NRI](https://github.com/NVIDIA-RTX/NRI) | MIT | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
-| [SDL](https://github.com/libsdl-org/SDL) | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
-| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | fetched by `tools/setup.sh` on macOS and by the iOS packer, included in each Apple build with its licence | not in this repository |
-| [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | MIT | a changed copy of one of its templates; `tools/models/models.sh` fetches the program | `tools/models/attack.dgl`, in no game |
-| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) in the [version for small cards](https://github.com/IgorAherne/TRELLIS.2-stableprojectorz), [CuMesh](https://github.com/JeffreyXiang/CuMesh), [FlexGEMM](https://github.com/JeffreyXiang/FlexGEMM) | MIT | fetched by `tools/models/models.sh get shapes`; a small change for one of them is in `tools/models/shapes/flex_gemm.patch` | not in this repository, in no game |
-| [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) and [DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | MIT, DINOv3 License | models that TRELLIS.2 needs, fetched in the same way | not in this repository, in no game |
-| [ComfyUI](https://github.com/comfyanonymous/ComfyUI) with [its change for Direct3D-V3](https://github.com/Comfy-Org/ComfyUI/pull/18720) | GPL 3.0 | runs the models of the `sculpt` lines as a program of its own, fetched by `tools/models/models.sh get sculpt`; a small change for less memory is in `tools/models/sculpt/direct3d.patch` | not in this repository, in no game |
-| [Pixal3D](https://huggingface.co/TencentARC/Pixal3D), [Direct3D-V3](https://huggingface.co/wushuang98/Direct3D-V3) 1.1, [MoGe](https://huggingface.co/Ruicheng/moge-vitl) 1 | MIT | models that make the shapes for the `sculpt` lines, fetched in the same way | not in this repository, in no game |
+| [NRI](https://github.com/NVIDIA-RTX/NRI) v192 | MIT | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
+| [SDL](https://github.com/libsdl-org/SDL) 3.4.20 | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
+| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) 1.4.2 | Apache 2.0 | fetched by `tools/setup.sh` on macOS and by the iOS packer, included in each Apple build with its licence | not in this repository |
+| Google Play In-App Review 2.0.2 (`com.google.android.play:review`) | [Play Core SDK Terms of Service](https://developer.android.com/guide/playcore/license) | fetched by Gradle, a part of each app for Android | not in this repository |
+| Google Play Games Services 22.1.0 (`play-services-games-v2`), Google Play Billing 9.2.1 (`com.android.billingclient:billing`) | [Android SDK License](https://developer.android.com/studio/terms.html) | fetched by Gradle, a part of an app for Android that has achievements or sells something | not in this repository |
+| [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) master-1307-0a45f1e | MIT | a changed copy of one of its templates; `tools/models/models.sh` fetches the program | `tools/models/attack.dgl`, in no game |
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) in the [version for small cards](https://github.com/IgorAherne/TRELLIS.2-stableprojectorz) `e725261`, its models [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) `af44b45` and [TRELLIS-image-large](https://huggingface.co/microsoft/TRELLIS-image-large) `25e0d31`, [CuMesh](https://github.com/JeffreyXiang/CuMesh) `12289e1`, [FlexGEMM](https://github.com/JeffreyXiang/FlexGEMM) `6dd94a8` | MIT | fetched by `tools/models/models.sh get shapes`; a small change for one of them is in `tools/models/shapes/flex_gemm.patch` | not in this repository, in no game |
+| [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) `ee8863f` and [DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) (the file `extra-models` of [the version for small cards](https://github.com/IgorAherne/TRELLIS.2-stableprojectorz)) | MIT, DINOv3 License | models that TRELLIS.2 needs, fetched in the same way | not in this repository, in no game |
+| [ComfyUI](https://github.com/comfyanonymous/ComfyUI) `dfabfe4` with [its change for Direct3D-V3](https://github.com/Comfy-Org/ComfyUI/pull/18720) | GPL 3.0 | runs the models of the `sculpt` lines as a program of its own, fetched by `tools/models/models.sh get sculpt`; a small change for less memory is in `tools/models/sculpt/direct3d.patch` | not in this repository, in no game |
+| [Pixal3D](https://huggingface.co/TencentARC/Pixal3D), [Direct3D-V3](https://huggingface.co/wushuang98/Direct3D-V3) 1.1, [MoGe](https://huggingface.co/Ruicheng/moge-vitl) 1, as files for ComfyUI: [Pixal3D](https://huggingface.co/Comfy-Org/Pixal3D), [Direct3D-v3](https://huggingface.co/Comfy-Org/Direct3D-v3), [MoGe](https://huggingface.co/Comfy-Org/MoGe) | MIT | models that make the shapes for the `sculpt` lines, fetched in the same way | not in this repository, in no game |
 | [GameAsset-Tex-4B](https://huggingface.co/GameAsset-dev/GameAsset-Tex-4B) with [FLUX.2 klein base 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4b-fp8) | Apache 2.0 | models that paint the `sculpt` lines, fetched in the same way | not in this repository, in no game |
 | [BiRefNet 2](https://huggingface.co/Comfy-Org/BiRefNet-v2) and [DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | DINOv3 License | models that the `sculpt` lines need, fetched in the same way | not in this repository, in no game |
-| [SkinTokens](https://github.com/VAST-AI-Research/SkinTokens) and the settings of [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | MIT, Apache 2.0 | finds the bones for the `rig` lines, fetched in the same way | not in this repository, in no game |
-| [Kimodo](https://github.com/nv-tlabs/kimodo), its [model](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), [Qwen3 Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) and [the adapter between them](https://huggingface.co/ubaada/kimodo-qwen3-0.6b-adapter) | Apache 2.0, NVIDIA Open Model License for the model | makes movements for the `say` lines, fetched by `tools/models/models.sh get moves`. NVIDIA claims no rights in what it makes | not in this repository, in no game; clips made with it are in `examples/mime/mole.model` and `examples/keeper/keeper.model` |
-| [Kirin](https://github.com/briannlongzhao/kirin), its [model](https://huggingface.co/briannlongzhao/kirin) and [DistilBERT](https://huggingface.co/distilbert/distilbert-base-uncased) | MIT, Apache 2.0 | makes poses of animals for the `say` lines, fetched in the same way | not in this repository, in no game; two clips made with it are in `examples/prowl/fox.model` |
-| [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
+| [SkinTokens](https://github.com/VAST-AI-Research/SkinTokens) `273b691`, its [model](https://huggingface.co/VAST-AI/SkinTokens) `79736ca` and the settings of [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) `c1899de` | MIT, Apache 2.0 | finds the bones for the `rig` lines, fetched in the same way | not in this repository, in no game |
+| [Kimodo](https://github.com/nv-tlabs/kimodo) `e1c219c`, its [model](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2) `0e3c890`, [Qwen3 Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) `97b0c61` and [the adapter between them](https://huggingface.co/ubaada/kimodo-qwen3-0.6b-adapter) `96a6b9e` | Apache 2.0, NVIDIA Open Model License for the model | makes movements for the `say` lines, fetched by `tools/models/models.sh get moves`. NVIDIA claims no rights in what it makes | not in this repository, in no game; clips made with it are in `examples/mime/mole.model` and `examples/keeper/keeper.model` |
+| [Kirin](https://github.com/briannlongzhao/kirin) `252a5ec`, its [model](https://huggingface.co/briannlongzhao/kirin) `c3a9114` and [DistilBERT](https://huggingface.co/distilbert/distilbert-base-uncased) `12040ac` | MIT, Apache 2.0 | makes poses of animals for the `say` lines, fetched in the same way | not in this repository, in no game; two clips made with it are in `examples/prowl/fox.model` |
+| [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) 2025.7.post1 | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
 | [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.26/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
-| [Blood packages `image`, `svg`, `xml`, `color`, `lua`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
+| [Blood](https://github.com/anomalyco/blood) 0.0.26 and its packages `image`, `svg`, `xml`, `color`, `lua` | MIT | fetched and linked by `blood` | not in this repository |
 | [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.16.0) 0.16.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
-| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
+| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) 0.0.26 | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
 [`reader`](https://github.com/anything-that-has-blood/bloodbit/releases/tag/reader) has the finished program with the texts of their licences. They are not in this
@@ -51,15 +54,41 @@ repository, and never in a game.
 
 | Work | Licence | For |
 | --- | --- | --- |
-| [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 | MIT | glTF and GLB that are packed |
-| [ufbx](https://github.com/ufbx/ufbx) 0.25.0 | MIT or public domain | FBX |
-| [Draco](https://github.com/google/draco) 1.5.9 | Apache 2.0 | packed meshes in glTF |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | packed meshes in glTF |
-| [stb_image, stb_truetype](https://github.com/nothings/stb) | MIT or public domain | pictures in packed models; the reader of OTF curves in `packages/bring/font.blood` follows stb_truetype |
-| [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
-| [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR in FBX files and packed models, and EXR packed with HTJ2K |
-| [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 in FBX files and models packed with Draco, and its kinds beside ETC1S and UASTC |
-| [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS and KTX2 in FBX files and packed models; `packages/bring/blocks.blood` follows it |
+| [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 `360db1a` | MIT | glTF and GLB that are packed |
+| [ufbx](https://github.com/ufbx/ufbx) 0.25.0 `29903ab` | MIT or public domain | FBX |
+| [Draco](https://github.com/google/draco) 1.5.9 `5546288` | Apache 2.0 | packed meshes in glTF |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 `9e1f07b` | MIT | packed meshes in glTF |
+| [stb_image, stb_truetype](https://github.com/nothings/stb) `2186693` | MIT or public domain | pictures in packed models; the reader of OTF curves in `packages/bring/font.blood` follows stb_truetype |
+| [libwebp](https://github.com/webmproject/libwebp) 1.6.0 `4fa2191` | BSD 3-Clause | WebP |
+| [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 `b950240` | BSD 3-Clause | EXR in FBX files and packed models, and EXR packed with HTJ2K |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 `9bebe16` | Apache 2.0 | KTX2 in FBX files and models packed with Draco, and its kinds beside ETC1S and UASTC |
+| [bcdec](https://github.com/iOrange/bcdec) `80859ed` | MIT or public domain | DDS and KTX2 in FBX files and packed models; `packages/bring/blocks.blood` follows it |
+
+Only our scripts and the CI fetch these works. None of them is in this repository, and none is in a game except where a line says so. A file that comes from an address has its SHA-256 in the script. These have none:
+SDL, NRI and DLSS, which come by their Git tag, the file `extra-models` with DINOv3, the Python packages, and Visual Studio.
+
+| Work | Licence | For |
+| --- | --- | --- |
+| [DLSS](https://github.com/NVIDIA/DLSS) 310.9.16 | [NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), closed | `tools/dlss.sh accept`, only by the wish of the user. **A game that is built with it contains it** and follows that licence |
+| Gradle 9.9.4, Android Gradle plugin 9.5.3 | Apache 2.0 | apps for Android, `tools/mobile/android.sh` |
+| Android NDK 27.2.12479018, Android SDK platform 36, Android SDK build tools 36.0.0 | [Android SDK License](https://developer.android.com/studio/terms.html) | the same. The user installs them, and small parts of the NDK are in each app |
+| [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.49.1 | MIT | the test with fingers on iOS, `tools/mobile/touch` |
+| [cache](https://github.com/actions/cache) 6.1.0 `55cc834`, [checkout](https://github.com/actions/checkout) 7.0.1 `3d3c42e`, [deploy-pages](https://github.com/actions/deploy-pages) 5.0.1 `368f825`, [download-artifact](https://github.com/actions/download-artifact) 8.0.2 `9000827`, [upload-artifact](https://github.com/actions/upload-artifact) 7.0.2 `cf430e0`, [upload-pages-artifact](https://github.com/actions/upload-pages-artifact) 5.0.1 `184611a` | MIT | GitHub Actions of the CI |
+| LLVM for the ready libraries 18, [LLVM](https://github.com/llvm/llvm-project) 20.1.8 on Windows | Apache 2.0 with LLVM exceptions | the compiler in `ready.yml` and `tools/windows/tools.ps1` |
+| Vulkan loader of LunarG 1.4.370.0, [Mesa for Windows](https://github.com/pal1000/mesa-dist-win) 25.2.8 | Apache 2.0, MIT | Windows without a graphics card, `tools/software-vulkan.ps1` |
+| [Git for Windows](https://github.com/git-for-windows/git) 2.56.1.windows.2, [7-Zip](https://github.com/ip7z/7zip) 26.06, [PowerShell](https://github.com/PowerShell/PowerShell) 7.7.1 | GPL 2.0, LGPL 2.1 with parts under BSD licences and the limit of unRAR, MIT | Windows at home, `tools/windows/tools.ps1` |
+| Visual Studio Build Tools 17, Windows Server 2025 for tests 26100.1742.240906 | licences of Microsoft, Windows as an evaluation for 180 days | the same, and `tools/on.sh` |
+| [glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) `2bac6f8`, the fox | CC0 1.0 and CC BY 4.0 | a test in `assets.yml` |
+| [glslang](https://github.com/KhronosGroup/glslang) 16.7.0 | BSD 3-Clause and others | nothing fetches it: the compiler of shaders writes its instructions in the same order, see [engine.md](docs/engine.md#the-compiler-of-shaders) |
+| [FLUX.2 klein 4B](https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF), [its decoder](https://huggingface.co/Comfy-Org/flux2-klein-4B), [Qwen3 4B](https://huggingface.co/unsloth/Qwen3-4B-GGUF) | Apache 2.0 | draws, `tools/models/models.sh` |
+| [Qwen-Image-Edit 2511](https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF), [its fast form](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning), [its decoder](https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI), [Qwen2.5-VL 7B](https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF) | Apache 2.0 | changes a pose, in the same script |
+| Wan 2.2 [5B](https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF) and [14B](https://huggingface.co/QuantStack/Wan2.2-I2V-A14B-GGUF), [its fast form](https://huggingface.co/lightx2v/Wan2.2-Distill-Loras), [UMT5](https://huggingface.co/city96/umt5-xxl-encoder-gguf) | Apache 2.0 | moves a picture, in the same script |
+| [sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp) `872172d` with [Stable Audio 3 small sfx](https://huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF) and [T5Gemma](https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF) | MIT, Stability AI Community License, Gemma Terms of Use | sounds, in the same script. The licence of Stability AI is free up to one million dollars of revenue a year |
+| [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp) `dea01b4` with [ACE-Step 1.5](https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF) | MIT | songs, in the same script |
+| [FlashAttention](https://github.com/adithyaxx/flash-attention) 2.8.3, [utils3d](https://github.com/EasternJournalist/utils3d) `9a4eb15` | BSD 3-Clause, MIT | `tools/models/shapes/packages.lock` |
+| The Python packages in `tools/models/moves/packages.lock`, `sculpt/packages.lock` and `shapes/packages.lock`, each with its exact version there | most MIT, BSD or Apache 2.0. Those of CUDA (`nvidia-*`, `cuda-toolkit`) have the licence of NVIDIA. GPL 3.0: `pymeshlab`, `plyfile`, `comfyui-embedded-docs`. LGPL 3.0: `easydict`. MPL 2.0: `certifi`, a part of `tqdm` | the models above. They run as programs of their own |
+
+What comes from the system has the version of that system: clang, CMake, Ninja, the headers of Wayland and X11, Mesa and the browser of the CI on `ubuntu-24.04`, `windows-2025`, `macos-15` and `macos-26`.
 
 These assets are in the examples:
 

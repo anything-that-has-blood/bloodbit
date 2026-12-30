@@ -10,6 +10,7 @@ grep -q "toolchain: \"$(cat .claude/skills/blood/.version)\"" workspace.blood ||
 if [ "${part%/*}" = 1 ]; then
     tools/bit api --check
     tools/bit sizes
+    sh tools/versions_test.sh
     blood check
     blood lint
 fi

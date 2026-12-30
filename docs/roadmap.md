@@ -108,7 +108,7 @@ and it works on all four systems. In this order, because the first ones cost lit
 1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `web`, so nobody needs Python for the engine any more.
    The two tools for the web are Blood too: `tools/bit browser` plays a page in Chrome, and a game compiles its shaders for browsers itself (`bloodbit.web_shaders`), so nobody needs Node either.
    `tools/bit web` makes the page of a game on Windows too, where the shell script before it could not.
-   `tools/bit pack` makes a finished game on Linux, macOS and Windows; before it a shell script and a PowerShell one did the same twice. The apps for phones are still made by shell scripts (`tools/mobile`).
+   `tools/bit pack` makes a finished game on Linux, macOS and Windows; before it a shell script and a PowerShell one did the same twice. The apps for phones are still made by shell scripts (`tools/mobile`), and `tools/versions.sh` asks for new versions of libraries in shell and awk.
    `bricks.py` goes when somebody paints that picture again.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
