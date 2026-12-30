@@ -110,7 +110,7 @@ All fields with their first values: `tools/bit api MarkText`, `LevelText`, `Kind
 
 The last known place is the beginning. From there the places where somebody can be grow along the floors and the roads, as fast as one runs or drives, round a house and not through it. A place that a guard sees is closed, and opens again only from an open one beside it: so guards who watch a gap keep everybody behind it. Each guard takes a place that is near, where nobody else goes, and where nobody looked for a long time.
 
-`ground.add_roads(net)` takes the streets of the package `roads`, `ground.spot` and `ground.join` anything else. Guards with `moves = "road"` stay on roads. `places(who)` gives the open places for a map in the game.
+`ground.add_roads(net)` takes the streets of the package `roads`, `ground.add_land(low, high, { at => .. })` open land such as a park, without the places where nobody can stand, `ground.spot` and `ground.join` anything else. Guards with `moves = "road"` stay on roads. `places(who)` gives the open places for a map in the game.
 
 With the levels some guards do more than run and search. **Cut**: one goes to a place ahead that they reach first. **Block**: one with `blocks` shuts a road on a way out before the one can be there; `stands(who)` says when they are in place, and the game puts the barrier. Who shuts a road stays there, also when the one comes. **Wait**: one stands at an exit. They leave a place that no way out goes through any more.
 
