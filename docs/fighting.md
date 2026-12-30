@@ -47,6 +47,15 @@ These two fights and the package [`feats`](feats.md), which [bailey](../examples
 | The sweep of a blade | `feats.swung`: `space.swing` along the arc of an arm, in four parts for each turn. `feats` had a measure of its own for rods, which is gone: this one meets all shapes and is the one that stops a sword at a shield | steel: 14 of 20 the same, 6 changed, because the blade went along a straight line inside of a turn before. The middle fight lasts 63.6 s after 60.6 s, the first side wins 12 after 13. bailey: a hero who stands still or holds the shield gets the same number of blows |
 | The events | one `feats.Event`: `by` did `deed` to `to`, at this `zone`. `fray.Show` tells it, and `fray.zone_of` and `fray.limb_of` change a limb into its name and back | the same to the last bit in both games |
 
+**The opponent stays apart.** `fray.Mind` steers `steel` and `sinew`, and it was tried for the warriors of `bailey`, who only wait 1.3 to 2.9 s between two blows. It made that game worse for this reason: a warrior has no shield and long moves. What `Mind` does against a blow, a shield or a dodge, becomes a step back, and a player who presses only one button breaks off what is left. Two runs of measures, 60 s each, with a player who strikes 2.5 times in a second:
+
+| The warriors | Blows of theirs | The player falls | Warriors felled |
+| --- | --- | --- | --- |
+| as they are, 24 fights | 21.6 | 0.9 | 2.0 |
+| with `Mind`, the best of 14 settings, the same 24 fights | 6.5 | 0.2 | 2.8 |
+
+The settings were a skill from 0 to 0.95, a pause between blows, a guard with the move `block`, a blow back at once after a hit, and no answer to a threat. The best one looked as good as the old warriors in the 12 fights that chose it (the player fell 0.9 times), and not in the 24 new ones: judge a setting by fights that did not choose it. `Mind` needs a fighter with a shield, so first give the warriors one, as a change of the game that a person judges.
+
 ## How it is built
 
 - **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.ease`.
