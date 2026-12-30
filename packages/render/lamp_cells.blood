@@ -1,0 +1,100 @@
+/// Which lamps reach each part of the world, so that a ray that lights what it hits picks among those and not among all. `trace.glsl` reads the same rows.
+namespace render
+
+/// The rows: the low corner with the side of a cell, how many cells there are along each axis, where the list of each cell begins with its length, and the lists.
+const LAMP_CELLS: u64 = 2048
+const LAMP_LISTS: u64 = 24576
+const LAMP_CELL_ROWS: u64 = 2 + LAMP_CELLS / 4 + LAMP_LISTS / 8
+/// Farther from the camera a ray picks among all lamps.
+const LAMP_FAR: f32 = 160.0
+/// With so few lamps each ray looks at all of them.
+const LAMP_FEW: u64 = 8
+
+@derive(Copy) struct RayLamp { at: geo.Vec3, reach: f32, way: geo.Vec3, cone: f32 }
+
+/// The lamps as they stand in the numbers of `ray_lighting`.
+fn lamps_of(lighting: [f32]) -> Vec<RayLamp> {
+    let lamps: Vec<RayLamp> = []
+    let i: u64 = 28
+    while i + 24 < lighting.len() {
+        lamps.push(RayLamp { at: geo.vec3(lighting[i], lighting[i + 1], lighting[i + 2]), reach: lighting[i + 7], way: geo.vec3(lighting[i + 8], lighting[i + 9], lighting[i + 10]), cone: lighting[i + 11] })
+        i += 12
+    }
+    lamps
+}
+
+/// Whether light of the lamp can come into a ball.
+fn RayLamp.touches(lamp: RayLamp, middle: geo.Vec3, radius: f32) -> bool {
+    if lamp.reach < 0.0 { return true }
+    let to = middle.sub(lamp.at)
+    let away = to.length()
+    if away > lamp.reach + radius + std.f32.max(-2.0 - lamp.cone, 0.0) { return false }
+    if lamp.cone <= 0.0 || away <= radius { return true }
+    let along = to.dot(lamp.way)
+    let across = std.f32.sqrt(std.f32.max(away * away - along * along, 0.0))
+    across * lamp.cone - along * std.f32.sqrt(1.0 - lamp.cone * lamp.cone) <= radius
+}
+
+/// The rows, or only an empty first one when each ray looks at all lamps.
+fn lamp_cells(lamps: [RayLamp], eye: geo.Vec3) -> Vec<f32> {
+    let none: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    if lamps.len() <= LAMP_FEW { return none }
+    let low = geo.vec3(1e9, 1e9, 1e9)
+    let high = low.neg()
+    for lamp in lamps {
+        if lamp.reach < 0.0 { continue }
+        let reach = geo.vec3(lamp.reach, lamp.reach, lamp.reach)
+        low = low.min(lamp.at.sub(reach))
+        high = high.max(lamp.at.add(reach))
+    }
+    let far = geo.vec3(LAMP_FAR, LAMP_FAR, LAMP_FAR)
+    low = low.max(eye.sub(far))
+    high = high.min(eye.add(far))
+    let size = high.sub(low)
+    if size.x <= 0.0 || size.y <= 0.0 || size.z <= 0.0 { return none }
+    let side = std.f32.max(size.x, std.f32.max(size.y, size.z)) / 24.0
+    for _ in 0..24 {
+        let many = [std.f32.ceil(size.x / side).to_u64(), std.f32.ceil(size.y / side).to_u64(), std.f32.ceil(size.z / side).to_u64()]
+        if many[0] * many[1] * many[2] <= LAMP_CELLS && lists_of(lamps, low, side, many) is .Some(rows) { return rows }
+        side *= 1.2
+    }
+    none
+}
+
+fn lists_of(lamps: [RayLamp], low: geo.Vec3, side: f32, many: [u64; 3]) -> Option<Vec<f32>> {
+    let cells: Vec<Vec<u32>> = [[] for _ in 0..many[0] * many[1] * many[2]]
+    let kept: u64 = 0
+    for number in 0..lamps.len() {
+        let lamp = lamps[number]
+        let from_: [u64; 3] = [0, 0, 0]
+        let to = many
+        if lamp.reach >= 0.0 {
+            let reach = lamp.reach + std.f32.max(-2.0 - lamp.cone, 0.0)
+            let off = lamp.at.sub(low)
+            for axis in 0..3u64 {
+                let middle = [off.x, off.y, off.z][axis]
+                from_[axis] = geo.clamp(std.f32.floor((middle - reach) / side), 0.0, many[axis].to_f32()).to_u64()
+                to[axis] = geo.clamp(std.f32.floor((middle + reach) / side) + 1.0, 0.0, many[axis].to_f32()).to_u64()
+            }
+        }
+        for y in from_[1]..to[1] { for z in from_[2]..to[2] { for x in from_[0]..to[0] {
+            let middle = low.add(geo.vec3(x.to_f32() + 0.5, y.to_f32() + 0.5, z.to_f32() + 0.5).scale(side))
+            if !lamp.touches(middle, side * 0.867) { continue }
+            cells[(y * many[2] + z) * many[0] + x].push(number.to_u32())
+            kept += 1
+        } } }
+        if kept > LAMP_LISTS { return .None }
+    }
+    let rows: Vec<f32> = [low.x, low.y, low.z, side, many[0].to_f32(), many[1].to_f32(), many[2].to_f32(), 0.0]
+    let start: u64 = 0
+    for i in 0..LAMP_CELLS {
+        let count = if i < cells.len() { cells[i].len() } else { 0 }
+        rows.push((start * 512 + count).to_f32())
+        start += count
+    }
+    let half: Option<u32> = Option.None
+    for cell in cells { for number in cell { if half is .Some(first) { rows.push((first + number * 512).to_f32()); half = .None } else { half = .Some(number) } } }
+    if half is .Some(first) { rows.push(first.to_f32()) }
+    while rows.len() % 4 != 0 { rows.push(0.0) }
+    .Some(rows)
+}

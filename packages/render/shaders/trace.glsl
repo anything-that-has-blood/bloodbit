@@ -17,7 +17,8 @@ layout(location = 3) out vec4 surface;
 #endif
 
 const int SIZES = 1024;
-const int COPIES = 1292;
+const int LAMP_CELLS = 1292;
+const int COPIES = 4878;
 const int COPY = 12;
 const int SEEN = 1;
 const int DARK = 2;
@@ -335,7 +336,17 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) sun *= engine_air_sunlight(point);
 #endif
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(point, rows[1].xyz, 1e20) : 1.0);
-    int count = int(rows[0].z);
+    int count = int(rows[0].z), first = -1;
+    vec4 cells = rows[LAMP_CELLS];
+    if (cells.w > 0.0) {
+        ivec3 cell = ivec3(floor((point - cells.xyz) / cells.w)), many = ivec3(rows[LAMP_CELLS + 1].xyz);
+        if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, many))) {
+            int at = (cell.y * many.z + cell.z) * many.x + cell.x;
+            int list = int(rows[LAMP_CELLS + 2 + at / 4][at % 4]);
+            first = list / 512;
+            count = list % 512;
+        }
+    }
     if (count == 0) return light_here;
     // Keep one weighted light and trace one shadow ray, even for hundreds of lamps.
     vec3 chosen = vec3(0.0), direction = vec3(0.0);
@@ -343,7 +354,12 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     bool shadow = false, focused = false;
     int tries = min(8, count);
     for (int i = 0; i < tries; ++i) {
-        int at = 8 + 3 * (count <= 8 ? i : int(random_value() * float(count)));
+        int number = count <= 8 ? i : min(int(random_value() * float(count)), count - 1);
+        if (first >= 0) {
+            int place = first + number, two = int(rows[LAMP_CELLS + 514 + place / 8][place / 2 % 4]);
+            number = place % 2 == 0 ? two % 512 : two / 512;
+        }
+        int at = 8 + 3 * number;
         vec4 lamp = rows[at], colour = rows[at+1], cone = rows[at+2];
         vec3 way = lamp.xyz;
         float reach = 1e20, fall = 1.0;
