@@ -169,6 +169,7 @@ From `mayor`, a city with 60 free models that took many rounds:
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
   picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
 - Files of your own go into the folder `assets` beside `game`: `pack` and `web` take all of it into the finished game, and `app.content("levels")` finds `assets/levels.toml`.
+  A path to any other folder, such as `packages/...` or the model of another example, works only beside the sources. `web`, `pack` and the step `check` name each such file with its place in the code: copy it into `assets`.
 - `app.bytes(path)` gives the bytes of a file of your own, `.None` until the engine has read it. In `start` they are there at once: the engine runs `start` a second time.
 - Weapons, levels, prices: a text file and `app.content("weapons")`, no reader of your own. [`docs/content.md`](content.md) has it on one page, `examples/golf` uses it.
 - Trait functions cannot have `needs`. What a game wants from the machine it asks of `app`, and the loop does it. `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
