@@ -863,62 +863,13 @@ vec4 engine_fog_before(vec3 place) {
 }
 
 #if defined(SOLID) && !defined(DEPTH_ONLY)
-float engine_grain(ivec2 cell, int cells) {
-    uvec2 at = uvec2((cell % cells + cells) % cells);
-    uint n = at.x * 1597334677u ^ at.y * 3812015801u;
-    n = (n ^ (n >> 15)) * 2246822519u;
-    return float((n ^ (n >> 13)) >> 8) / 16777216.0;
-}
-
-// Soft hills that repeat after so many cells.
-float engine_hills(vec2 at, int cells) {
-    ivec2 cell = ivec2(floor(at));
-    vec2 f = fract(at);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(engine_grain(cell, cells), engine_grain(cell + ivec2(1, 0), cells), f.x), mix(engine_grain(cell + ivec2(0, 1), cells), engine_grain(cell + ivec2(1, 1), cells), f.x), f.y);
-}
-
-// How the rings of falling drops lean the water of a puddle.
-vec2 engine_drops(vec2 at, float much) {
-    vec2 lean = vec2(0.0);
-    for (int layer = 0; layer < 2; layer++) {
-        vec2 grid = at * 4.0 + vec2(0.5) * float(layer);
-        ivec2 cell = ivec2(floor(grid));
-        float chance = engine_grain(cell + ivec2(layer * 57), 1024);
-        float time = engine_moment.x * 1.3 + chance * 7.0;
-        float turn = floor(time);
-        if (engine_grain(cell + ivec2(int(turn) % 97, layer), 1024) > much) continue;
-        vec2 to = fract(grid) - 0.5 - (vec2(engine_grain(cell + ivec2(int(turn) % 89, 311), 1024), engine_grain(cell + ivec2(433, int(turn) % 83), 1024)) - 0.5) * 0.4;
-        float way = length(to), age = time - turn, ring = way - age * 0.3;
-        lean += to / max(way, 0.001) * sin(ring * 60.0) * exp(-ring * ring * 900.0) * (1.0 - age) * 0.35;
-    }
-    return lean;
-}
-
-// Water makes what has pores darker and all things smoother, and lies in puddles where the ground is level.
 void engine_wetted() {
     float wet = clamp(engine_rain.x * WETNESS, 0.0, 1.0);
     if (wet <= 0.0) return;
-    vec3 up = mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
-    float level = dot(engine_flat_normal, up);
-    wet *= clamp(level * 0.5 + 0.7, 0.0, 1.0);
-    ALBEDO *= mix(1.0, 0.45, wet * clamp(ROUGHNESS * 1.6 - 0.5, 0.0, 1.0) * (1.0 - METALLIC));
-    ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.12 + 0.35 * ROUGHNESS), wet);
-    if (level < 0.96 || wet < 0.4) return;
-    vec2 at = (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xz + engine_rain.zw;
-    float hills = 0.65 * engine_hills(at * 0.5, 128) + 0.35 * engine_hills(at * 2.0, 512);
-    float line = mix(0.25, 0.55, (wet - 0.4) / 0.6);
-    float deep = smoothstep(line, line - 0.09, hills) * smoothstep(0.96, 0.99, level);
-    if (deep <= 0.0) return;
-    ALBEDO *= mix(1.0, 0.8, deep);
-    ROUGHNESS = mix(ROUGHNESS, 0.04, deep);
-    METALLIC *= 1.0 - deep;
-    SPECULAR = mix(SPECULAR, 0.35, deep);
-    NORMAL = normalize(mix(NORMAL, engine_flat_normal, deep));
-    if (engine_rain.y <= 0.0) return;
-    // Far rings are smaller than a pixel.
-    vec2 lean = engine_drops(at, engine_rain.y) * (deep * clamp(1.5 - length(seen_place) / 12.0, 0.0, 1.0));
-    NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(lean.x, 0.0, lean.y));
+    mat3 view = mat3(VIEW_MATRIX);
+    vec3 water = engine_water(wet, dot(engine_flat_normal, view * vec3(0.0, 1.0, 0.0)), (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xz + engine_rain.zw, engine_rain.y, engine_moment.x, length(seen_place), ALBEDO, ROUGHNESS, METALLIC, SPECULAR);
+    if (water.x > 0.0) NORMAL = normalize(mix(NORMAL, engine_flat_normal, water.x));
+    if (water.yz != vec2(0.0)) NORMAL = normalize(NORMAL + view * vec3(water.y, 0.0, water.z));
 }
 #endif
 

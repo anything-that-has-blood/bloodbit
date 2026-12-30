@@ -24,7 +24,6 @@ fn goes_through(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Nati
             let thin = slab(mut renderer, mut scene, 0.05, wax)?
             let thick = slab(mut renderer, mut scene, 0.2, wax)?
             let block = slab(mut renderer, mut scene, 1.5, wax)?
-            let _ = dbg((name.clone(), hybrid, [one.to_u32() for one in [solid[0], thin[0], thin[1], thick[0], block[0]]]))
             assert solid[0] < 4 && thin[0] > 60 && thin[0] - thin[1] > 30
             assert thick[0] < thin[0] - 20 && thick[0] > 20 && thick[1] < thin[1] - 20 && block[0] < 6
         }
@@ -45,7 +44,6 @@ fn sheets_light_up(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.N
         for _ in 0..2 {
             let _ = hybrid_middle(mut renderer, mut scene)?
             let seen = hybrid_middle(mut renderer, mut scene)?
-            let _ = dbg((hybrid, seen[0], seen[1]))
             assert seen[1] > 60 && seen[1] > seen[0] + 30
             scene.set_instances(sheet, turned.clone())
         }
@@ -72,19 +70,86 @@ fn gets_wet(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, 
     scene.effects.drops = 1.0
     let rain = renderer.whole(mut scene, 96, 96)?
     let (a, b) = (sum_of(dry), sum_of(damp))
-    let _ = dbg((a, b, sum_of(wet)))
     assert b < a * 95 / 100 && wet != damp && rain != wet
     // The middle of the scene goes on, and the puddles stay: 256 metres are one round.
     scene.effects.wet_at = geo.vec2(256.0, 0.0)
     scene.effects.drops = 0.0
     let moved = renderer.whole(mut scene, 96, 96)?
-    let _ = dbg(farthest(moved, wet))
     assert farthest(moved, wet) <= 2
     let shelter = scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.5); ROUGHNESS = 0.9; WETNESS = 0.0; }\n"))
     let _ = scene.still(stage.box(geo.vec3(20.0, 0.1, 20.0)), shelter)
     scene.show(floor, false)
     assert renderer.whole(mut scene, 96, 96)? == dry
     assert renderer.new_complaints().is_empty()
+}
+
+/// The same place of a scene without rays and in the path tracer, after so many pictures.
+fn beside_paths(mut renderer: Renderer, mut scene: stage.Stage, side: u32, pictures: u32) -> (Vec<u8>, Vec<u8>) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = false
+    let plain = renderer.whole(mut scene, side, side)?
+    scene.ray_tracing = true
+    for _ in 0..pictures { let _ = renderer.whole(mut scene, side, side)? }
+    let traced = renderer.whole(mut scene, side, side)?
+    scene.ray_tracing = false
+    (move plain, move traced)
+}
+
+/// What rays know of a material: the names and the numbers of `Standard`.
+const LETS_THROUGH: str = "shader_type spatial;\nrender_mode cull_disabled, specular_disabled;\nuniform vec4 colour;\nuniform vec4 through;\nuniform vec4 coat;\nuniform float roughness;\nvoid fragment() { ALBEDO = colour.rgb; SPECULAR = 0.0; ROUGHNESS = roughness; WETNESS = 1.0 - coat.w; if (through.a > 0.0) { SSS_TRANSMITTANCE_COLOR = vec4(through.rgb, 1.0); SSS_TRANSMITTANCE_DEPTH = through.a; } else BACKLIGHT = through.rgb; }\n"
+
+fn paths_let_light_through(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ambient_energy = 0.0
+    scene.background = geo.Colour.BLACK
+    scene.sun = stage.Sun { way: geo.vec3(0.0, 0.0, -1.0), energy: 0.0, shadow: true }
+    let look = scene.look(LETS_THROUGH)
+    let lamp = stage.Lamp { at: geo.vec3(0.0, 0.0, -2.0), energy: 12.0, reach: 20.0, shadow: true }
+    let none: Vec<stage.Lamp> = []
+    for (thick, through) in [(0.0f32, [0.1f32, 0.6, 0.1, 0.0]), (0.05, [0.6, 0.1, 0.05, 0.1]), (0.2, [0.6, 0.1, 0.05, 0.1]), (1.5, [0.6, 0.1, 0.05, 0.1]), (0.05, [0.0, 0.0, 0.0, 0.0])] {
+        let material = scene.material(look)
+        scene.set(material, "colour", [0.9, 0.9, 0.9, 1.0])
+        scene.set(material, "through", through)
+        scene.set(material, "roughness", [0.9])
+        let thing = scene.still(if thick == 0.0 { stage.quad(2.0, 2.0) } else { stage.box(geo.vec3(2.0, 2.0, thick)) }, material)
+        for (energy, lamps) in [(2.0f32, none.clone()), (0.0, [lamp])] {
+            scene.sun.energy = energy
+            scene.lamps = lamps.clone()
+            let (plain, traced) = beside_paths(mut renderer, mut scene, 48, 40)?
+            let at: u64 = (24 * 48 + 24) * 4
+            for i in 0..3u64 { assert std.num.max(plain[at + i], traced[at + i]) - std.num.min(plain[at + i], traced[at + i]) < 5 }
+        }
+        scene.show(thing, false)
+    }
+    assert renderer.new_complaints().is_empty()
+}
+
+fn paths_get_wet(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(0.0, 4.0, 4.0), geo.Quat.turned(geo.Vec3.RIGHT, -0.785), geo.Vec3.ONE), perspective: true, size: 60.0, near: 0.1, far: 100.0 }
+    scene.background = geo.rgb(0.2, 0.3, 0.5)
+    scene.ambient_energy = 0.0
+    scene.sun = stage.Sun { way: geo.vec3(0.3, 1.0, -0.3), energy: 2.0, shadow: false }
+    let materials = [scene.material(scene.look(LETS_THROUGH.replace("SPECULAR = 0.0; ", "").replace(", specular_disabled", ""))), scene.material(scene.look(LETS_THROUGH.replace("SPECULAR = 0.0; ", "").replace(", specular_disabled", "")))]
+    for i in 0..2u64 {
+        scene.set(materials[i], "colour", [0.5, 0.5, 0.5, 1.0])
+        scene.set(materials[i], "roughness", [0.9])
+        scene.set(materials[i], "coat", [0.0, 0.0, 0.0, i.to_f32()])
+        let _ = scene.still(stage.box(geo.vec3(10.0, 0.1, 20.0)), materials[i])
+    }
+    scene.set_instances(scene.things.len().to_u32() - 1, at_side(10.0))
+    scene.set_instances(scene.things.len().to_u32() - 2, at_side(0.0))
+    let far: Vec<f64> = []
+    for wet in [0.0f32, 1.0] {
+        scene.effects.wet = wet
+        let (plain, traced) = beside_paths(mut renderer, mut scene, 96, 60)?
+        far.push(between(plain, traced))
+    }
+    assert far[0] < 1.0 && far[1] < 1.5
+    assert renderer.new_complaints().is_empty()
+}
+
+fn at_side(x: f32) -> Vec<f32> {
+    let copies: Vec<f32> = []
+    stage.push_instance(mut copies, geo.placed(geo.vec3(x - 5.0, 0.0, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.Colour.WHITE, geo.Vec4.ZERO)
+    copies
 }
 
 fn sum_of(pixels: [u8]) -> u64 { let sum: u64 = 0; for one in pixels { sum += one.to_u64() }; sum }
@@ -112,6 +177,24 @@ test "rain makes the ground dark and smooth, with puddles that stay in their pla
         let renderer = a_renderer("wet")?
         let old = stage.Stage {}
         gets_wet(mut renderer, mut a_stage(mut old))?
+        ends_clean(mut renderer)
+    }
+}
+
+test "the path tracer lets the same light through sheets and bodies" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("paths")?
+        let old = stage.Stage {}
+        paths_let_light_through(mut renderer, mut a_stage(mut old))?
+        ends_clean(mut renderer)
+    }
+}
+
+test "the path tracer makes the ground wet and leaves dry what is dry" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("paths")?
+        let old = stage.Stage {}
+        paths_get_wet(mut renderer, mut a_stage(mut old))?
         ends_clean(mut renderer)
     }
 }

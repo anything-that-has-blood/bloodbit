@@ -18,12 +18,14 @@ void main() {
     int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
     if (inside && (kind & BOTH) == 0) { found.a = 0.0; return; }
     vec3 place = probe.xyz + hit.distance * way;
+    wetted(COPIES + COPY * hit.copy, place, distance(place, screen_world[3].xyz), here);
     // The light of a panel or a tube is there already.
     vec3 value = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
     if ((kind & UNLIT) != 0) value += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
     else {
         vec3 matt = here.paint * (1.0 - here.metal);
-        value += direct_light(place + face * max(0.001, 0.000002 * length(place)), here.normal, -way, Coat(matt, vec3(0.0), 1.0));
+        float bias = max(0.001, 0.000002 * length(place));
+        value += direct_light(place + face * bias, here.normal, -way, coat_of(COPIES + COPY * hit.copy, matt, vec3(0.0), 1.0, face, bias));
         value += rows[3].rgb * matt * here.open;
 #ifdef LATTICE_LIGHT
         // Walls as white as nothing is would keep old light for seconds.

@@ -46,12 +46,14 @@ void gather(inout Reservoir r, vec3 start, vec3 n) {
     int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
     if (inside && (kind & BOTH) == 0) { r.count++; return; }
     vec3 place = start + hit.distance * way;
+    wetted(COPIES + COPY * hit.copy, place, distance(place, screen_world[3].xyz), here);
     // The light of a panel or a tube is there already.
     vec3 value = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
     if ((kind & UNLIT) != 0) value += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
     else {
-        Coat coat = Coat(here.paint * (1.0 - here.metal), vec3(0.0), 1.0);
-        value += direct_light(place + face * max(0.0003, 0.000002 * length(place)), here.normal, -way, coat);
+        float bias = max(0.0003, 0.000002 * length(place));
+        Coat coat = coat_of(COPIES + COPY * hit.copy, here.paint * (1.0 - here.metal), vec3(0.0), 1.0, face, bias);
+        value += direct_light(place + face * bias, here.normal, -way, coat);
         value += rows[3].rgb * coat.matt * here.open;
 #ifdef CACHE
         value += cached_light(probes, irradiance, place, here.normal) * coat.matt * here.open;

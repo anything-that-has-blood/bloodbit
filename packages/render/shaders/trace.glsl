@@ -19,8 +19,10 @@ layout(location = 3) out vec4 surface;
 
 const int SIZES = 1024;
 const int LAMP_CELLS = 1292;
-const int COPIES = 4878;
-const int COPY = 12;
+// How wet all things are, how much rain falls and where the middle of the scene lies, then the seconds of the rings.
+const int RAIN = 4878;
+const int COPIES = 4880;
+const int COPY = 13;
 const int SEEN = 1;
 const int DARK = 2;
 const int CLEAR = 4;
@@ -301,7 +303,15 @@ vec2 folded(vec3 n) {
 const float UNSEEN = 0.00002;
 
 // What a surface does with light: the colour of its matt part, the colour of its shine straight from before, and how rough it is.
-struct Coat { vec3 matt; vec3 base; float rough; };
+// `through` is the colour of the light that goes through it, and after how many metres it has this colour: 0 for a sheet, whose other side lies `across`.
+struct Coat { vec3 matt; vec3 base; float rough; vec4 through; vec3 across; };
+
+Coat a_coat(vec3 matt, vec3 base, float rough) { return Coat(matt, base, rough, vec4(0.0), vec3(0.0)); }
+
+Coat coat_of(int at, vec3 matt, vec3 base, float rough, vec3 face, float bias) {
+    vec4 through = rows[at+12];
+    return Coat(matt, base, rough, through, through.a > 0.0 ? vec3(0.0) : face * (-2.0 * bias));
+}
 
 vec3 shine_from(vec3 base, float to_half) { return base + (1.0 - base) * pow(clamp(1.0 - to_half, 0.0, 1.0), 5.0); }
 
@@ -309,11 +319,33 @@ vec3 shine_from(vec3 base, float to_half) { return base + (1.0 - base) * pow(cla
 vec3 thrown(Coat coat, vec3 n, vec3 eye, vec3 way) {
     if (coat.rough < 0.0) return coat.matt * (1.0 / 12.5663706);
     float to_light = dot(n, way);
-    if (to_light <= 0.0) return vec3(0.0);
+    vec3 sheet = coat.through.a > 0.0 ? vec3(0.0) : coat.through.rgb;
+    if (to_light <= 0.0) return coat.matt * sheet;
     vec3 half_way = normalize(way + eye);
     vec3 shine = shine_from(coat.base, dot(eye, half_way));
     float mirrors = engine_mirrors(to_light, max(dot(n, eye), 0.0001), max(dot(n, half_way), 0.0), coat.rough * coat.rough);
-    return (coat.matt * (1.0 - shine) + shine * (3.141592654 * mirrors)) * to_light;
+    return (coat.matt * (1.0 - shine) + shine * (3.141592654 * mirrors)) * to_light + coat.matt * (1.0 - (1.0 - shine) * to_light) * sheet;
+}
+
+// A sheet does not hide the light from itself.
+vec3 lit_from(Coat coat, vec3 point, vec3 way) { return dot(coat.across, way) > 0.0 ? point + coat.across : point; }
+
+vec3 left_after(Coat coat, float depths) { return pow(clamp(coat.through.rgb, 0.0001, 0.9999), vec3(depths)); }
+
+// The most light that goes through a body from its other side to the eye, as `engine_far_side` and `engine_left_after` in `surface_end.glsl`.
+vec3 thrown_through(Coat coat, vec3 n, vec3 way) { return coat.through.a > 0.0 ? coat.matt * left_after(coat, 0.4) * clamp(0.3 - dot(n, way), 0.0, 1.0) : vec3(0.0); }
+
+// The part of it that is left after the way through the body.
+vec3 part_through(Coat coat, vec3 point, vec3 way, float limit) {
+    float most = max(coat.through.r, max(coat.through.g, coat.through.b));
+    float reach = min(coat.through.a * min(4.6 / -log(clamp(most, 0.0001, 0.9)), 12.0), limit);
+    vec3 side = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0)));
+    float angle = 6.2831853 * random_value();
+    // Light spreads in the body, so the shadow of its own shape is soft.
+    vec3 start = point + (cos(angle) * side + sin(angle) * cross(way, side)) * (coat.through.a * 0.5 * sqrt(random_value())) + way * reach;
+    float open = visibility(start, way, limit - reach);
+    if (open <= 0.0) return vec3(0.0);
+    return open * left_after(coat, (reach - cast_ray(start, -way, reach, DARK | CLEAR).distance) / coat.through.a);
 }
 
 // Entry and optical depth through a homogeneous box, or the whole view for unbounded fog.
@@ -339,7 +371,15 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     // The light outside of the air, and what the air and the clouds leave of it here.
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) sun *= engine_air_sunlight(point);
 #endif
-    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(point, rows[1].xyz, 1e20) : 1.0);
+    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(lit_from(coat, point, rows[1].xyz), rows[1].xyz, 1e20) : 1.0);
+    bool thick = coat.through.a > 0.0;
+    if (thick && rows[1].w > 0.0) {
+        vec3 inner = SUN_LIGHT * thrown_through(coat, n, rows[1].xyz);
+#ifdef AIR
+        inner *= engine_air_sunlight(point);
+#endif
+        if (max(inner.r, max(inner.g, inner.b)) > UNSEEN) light_here += inner * part_through(coat, point, rows[1].xyz, 1e20) * exp(-medium(point, rows[1].xyz, 1e20).y);
+    }
     int count = int(rows[0].z), first = -1;
     vec4 cells = rows[LAMP_CELLS];
     if (cells.w > 0.0) {
@@ -353,7 +393,7 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     }
     if (count == 0) return light_here;
     // Keep one weighted light and trace one shadow ray, even for hundreds of lamps.
-    vec3 chosen = vec3(0.0), direction = vec3(0.0);
+    vec3 chosen = vec3(0.0), chosen_inner = vec3(0.0), direction = vec3(0.0);
     float total = 0.0, distance = 0.0, target = 0.0;
     bool shadow = false, focused = false;
     int tries = min(8, count);
@@ -386,11 +426,13 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
             else if (dot(-way, cone.xyz) < cone.w) continue;
         }
         vec3 value = colour.rgb * thrown(coat, n, eye, way) * fall;
-        float weight = dot(value, vec3(0.2126, 0.7152, 0.0722));
+        vec3 inner = thick && lamp.w > 0.0 ? colour.rgb * thrown_through(coat, n, way) * fall : vec3(0.0);
+        float weight = dot(value + inner, vec3(0.2126, 0.7152, 0.0722));
         if (weight <= UNSEEN) continue;
         total += weight;
         if (random_value() * total < weight) {
             chosen = value;
+            chosen_inner = inner;
             target = weight;
             direction = way;
             distance = reach;
@@ -399,8 +441,9 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
         }
     }
     if (target > 0.0) {
-        float open = shadow ? transmission(point, direction, distance, focused) : 1.0;
+        float open = shadow && chosen != vec3(0.0) ? transmission(lit_from(coat, point, direction), direction, distance, focused) : 1.0;
         light_here += chosen * (open * total / target * float(count) / float(tries)) * exp(-medium(point, direction, distance).y);
+        if (chosen_inner != vec3(0.0)) light_here += chosen_inner * part_through(coat, point, direction, distance) * (total / target * float(count) / float(tries) * exp(-medium(point, direction, distance).y));
     }
     return light_here;
 }
@@ -451,14 +494,27 @@ vec3 sky(vec3 way, bool seen, bool clear) {
 }
 
 // What the pictures of a material say at a hit.
-struct Surface { vec3 paint; float alpha; vec3 glow; float rough; float metal; float open; vec3 normal; };
+// `flat_normal` is the normal without bumps, and `gloss` how much the matt part shines, as SPECULAR says it.
+struct Surface { vec3 paint; float alpha; vec3 glow; float rough; float metal; float open; vec3 normal; vec3 flat_normal; float gloss; };
+
+vec3 base_of(Surface here) { return mix(vec3(0.16 * here.gloss * here.gloss), here.paint, here.metal); }
+
+// The rain on a solid thing, as `engine_wetted` in `surface_end.glsl` has it. Gives how deep the water stands there.
+float wetted(int at, vec3 point, float far, inout Surface here) {
+    vec4 rain = rows[RAIN];
+    float kind = rows[at+9].w, wet = rain.x * (1.0 - fract(kind) * 1.001);
+    if (wet < 0.001 || (int(kind) & (UNLIT | THIN | GLASSY)) != 0) return 0.0;
+    vec3 water = engine_water(min(wet, 1.0), here.flat_normal.y, point.xz + rain.zw, rain.y, rows[RAIN + 1].x, far, here.paint, here.rough, here.metal, here.gloss);
+    if (water.x > 0.0) here.normal = normalize(mix(here.normal, here.flat_normal, water.x) + vec3(water.y, 0.0, water.z));
+    return water.x;
+}
 
 Surface surface_at(int at, int triangle, vec2 bary, vec3 way, vec3 face, vec3 normal, float width) {
     int corners = corners_of(at, triangle);
     int normals = corners + 3 * int(rows[at+5].y);
     vec4 tint = corner_colours(corners, bary);
     vec4 paint = rows[at+3], glow = rows[at+4], layers = rows[at+10], more = rows[at+11];
-    Surface found = Surface(paint.rgb * tint.rgb, 1.0, glow.rgb, glow.w, clamp(paint.w, 0.0, 1.0), 1.0, normal);
+    Surface found = Surface(paint.rgb * tint.rgb, 1.0, glow.rgb, glow.w, clamp(paint.w, 0.0, 1.0), 1.0, normal, normal, 0.5);
     int kind = int(rows[at+9].w);
     if ((kind & (THIN | GLASSY)) != 0 || more.w > 0.0) found.alpha = min(rows[at+9].x * tint.a, 1.0);
     if ((kind & PAINTED) != 0) {
@@ -515,7 +571,7 @@ Surface hit_surface(Hit hit, vec3 way, float width, out vec3 face, out bool insi
         face = unfolded(hit.bary);
         inside = dot(face, way) > 0.0;
         if (inside) face = -face;
-        return Surface(rows[at+3].rgb, rows[at+9].x, rows[at+4].rgb, rows[at+4].w, rows[at+3].w, 1.0, face);
+        return Surface(rows[at+3].rgb, rows[at+9].x, rows[at+4].rgb, rows[at+4].w, rows[at+3].w, 1.0, face, face, 0.5);
     }
     int corners = corners_of(at, hit.triangle);
     int normals = corners + 3 * int(rows[at+5].y);
@@ -631,9 +687,10 @@ void look_into(Mirror mirror, vec3 origin, float spread, float width) {
         vec3 face;
         bool inside;
         Surface here = hit_surface(hit, way, width + spread * hit.distance, face, inside);
+        wetted(at, origin + way * hit.distance, distance(origin + way * hit.distance, screen_world[3].xyz), here);
         float rough = clamp(here.rough * here.rough, 0.001, 1.0);
         if ((kind & (THIN | GLASSY)) != 0 || rows[at+11].w > 0.0 || (here.metal > 0.5 && rough < 0.06)) return;
-        vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(mix(vec3(0.04), here.paint, here.metal), sqrt(rough), max(-dot(here.normal, way), 0.0001));
+        vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
         float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
         steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
         colour = max(matt + shine + here.glow, vec3(0.01));
@@ -684,7 +741,7 @@ void main() {
             float through = exp(-span.y);
             float depth = -log(1.0 - random_value() * (1.0 - through));
             vec3 sample_at = origin + way * (span.x + depth / fog.w);
-            result += energy * (1.0 - through) * direct_light(sample_at, way, -way, Coat(fog.rgb, vec3(0.0), -1.0));
+            result += energy * (1.0 - through) * direct_light(sample_at, way, -way, a_coat(fog.rgb, vec3(0.0), -1.0));
             if (focused > 0 && bounce == 0) result += energy * (1.0 - through) * fog.rgb * caustic(focused, sample_at, way, true) / 12.5663706;
             energy *= through;
             if (!met) clearness *= through;
@@ -711,6 +768,7 @@ void main() {
         bool inside;
         width += spread * hit.distance;
         Surface here = hit_surface(hit, way, width, face, inside);
+        float water = wetted(at, point, distance(point, screen_world[3].xyz), here);
         vec3 normal = here.normal;
         int kind = int(rows[at+9].w);
         bool thin = (kind & THIN) != 0 || rows[at+11].w > 0.0;
@@ -723,7 +781,7 @@ void main() {
         float rough = clamp(here.rough * here.rough, 0.001, 1.0);
         float to_eye = max(-dot(normal, way), 0.0001);
         // After a rough surface a small shine would be met by few rays, so it gets wider.
-        Coat coat = Coat(here.paint * (1.0 - here.metal), mix(vec3(0.04), here.paint, here.metal), clamp(max(rough, 0.01 + spread), 0.0, 1.0));
+        Coat coat = coat_of(at, here.paint * (1.0 - here.metal), base_of(here), clamp(max(rough, 0.01 + spread), 0.0, 1.0), face, bias);
         vec3 shine = engine_shine_of(coat.base, sqrt(rough), to_eye);
         // How often a ray follows the shine and not the matt part.
         float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722)), matt = dot(coat.matt, vec3(0.2126, 0.7152, 0.0722));
@@ -742,6 +800,8 @@ void main() {
             vec3 old_place = place_before(at, hit, point);
             vec4 before = screen_before * vec4(old_place, 1.0);
             if (before.w > 0.0) drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, perspective ? before.w : far, mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * part)));
+            // The rings in a puddle turn its shine in each picture.
+            if (water > 0.0 && rows[RAIN].y > 0.0) drift.w = min(drift.w, 0.1);
             if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
             surface.a = clearness;
             if (!clear && !thin && here.metal > 0.5 && rough < 0.006) {
@@ -805,6 +865,16 @@ void main() {
                 spread = max(spread, 0.5);
                 way = hemisphere(normal);
                 energy *= coat.matt * (1.0 - shine) / (1.0 - part);
+                if (coat.through.a <= 0.0 && coat.through.rgb != vec3(0.0)) {
+                    float share = clamp(dot(coat.through.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.05, 0.9);
+                    bool crosses = random_value() < share;
+                    energy *= crosses ? coat.through.rgb / share : (1.0 - coat.through.rgb) / (1.0 - share);
+                    if (crosses) {
+                        way = hemisphere(-normal);
+                        face = -face;
+                        origin = point + face * bias;
+                    }
+                }
             }
             if (max(energy.r, max(energy.g, energy.b)) < 0.0001) break;
             way -= 2.0 * min(dot(way, face), 0.0) * face;

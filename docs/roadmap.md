@@ -330,7 +330,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
-   - There are leaves, paper, skin and wax that let light through (`through`, `through_depth`), wet ground with puddles (`scene.wet`), fur, and hair of strands. Still open: both in the path tracer, and light that spreads sideways in skin, so that pores and small bumps get soft.
+   - There are leaves, paper, skin and wax that let light through (`through`, `through_depth`), wet ground with puddles (`scene.wet`), fur, and hair of strands. The path tracer knows both. Still open: light that spreads sideways in skin, so that pores and small bumps get soft.
 
 #### Rendering work by example
 

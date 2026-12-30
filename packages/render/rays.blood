@@ -26,7 +26,9 @@ fn put_solids(mut header: Vec<f32>, scene: stage.Stage, placed: [Placed]) {
 const RAY_SIZES: u64 = 1024
 const RAY_AIR: u64 = 1280
 const RAY_LAMPS: u64 = 1292
-const RAY_START: u64 = 4878
+/// How wet things are, and the seconds of the rings in the puddles.
+const RAY_RAIN: u64 = 4878
+const RAY_START: u64 = 4880
 const MAX_COPIES: u64 = 65536
 const MAX_MESH_ROWS: u64 = 7000000
 /// The most rows that a triangle takes, with its part of the tree.
@@ -35,8 +37,8 @@ const TRIANGLE: u64 = 10
 const CORNERS: u64 = 6
 /// The rows of a copy: the way from the world to the mesh, the colour with the metal, the glow with the roughness,
 /// where the mesh is, the way back to the world on the last picture, the cover with the name of the copy and what is special,
-/// the layers of its pictures, and how often they repeat with the depth of the bumps and the least cover.
-const COPY: u64 = 12
+/// the layers of its pictures, how often they repeat with the depth of the bumps and the least cover, and the light that goes through it.
+const COPY: u64 = 13
 /// The numbers of a copy for the card.
 const ENTRY: u64 = 16
 
@@ -144,6 +146,7 @@ struct RayScene {
     grove: Grove
     pictures: RayPictures = RayPictures {}
     lighting: Vec<f32> = []
+    rain: Vec<f32> = []
     eye: geo.Matrix = geo.Matrix {}
     /// The pictures since the start, since anything changed, and since more than the camera changed.
     frames: u32 = 0
@@ -424,6 +427,9 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
     let depth = material_number(material.numbers, "normal_depth", 1.0)
     let cutoff = material_number(material.numbers, "cutoff", 0.0)
     let layers = rays.pictures.layers_of(scene, placed.material)
+    let through = material_colour(material.numbers, "through", geo.rgba(0.0, 0.0, 0.0, 0.0))
+    // A part of the number of what is special: how little the rain reaches it.
+    let dry = geo.clamp(material_colour(material.numbers, "coat", geo.rgba(0.0, 0.0, 0.0, 0.0)).a, 0.0, 1.0) * 0.999
     let kind = if look.mode("unshaded") { UNLIT } else { 0u32 }
     if look.both_sides { kind = kind | BOTH }
     if scene.meshes[placed.mesh.to_u64()].painted { kind = kind | PAINTED }
@@ -463,8 +469,9 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
         put(mut rays.copies, at, [b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z])
         put(mut rays.copies, at + 12, [paint.r, paint.g, paint.b, metal, emission.r, emission.g, emission.b, rough])
         put(mut rays.copies, at + 20, [start.to_f32(), mesh.triangles.to_f32(), mesh.end.to_f32(), if turned == 0.0 || placed.analytic { 0.0 } else { placed.mask.to_f32() }])
+        put(mut rays.copies, at + 48, [through.r, through.g, through.b, through.a])
         let name = 1 + (placed.thing.to_u64() * 131 + one) % 2039
-        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -index } else if turned == 0.0 { 0.0 } else { index }, name.to_f32(), (if wide.len() > 0 && is_glass_of(wide, place.apply(middle)) { kind | LAMP } else { kind }).to_f32()])
+        put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -index } else if turned == 0.0 { 0.0 } else { index }, name.to_f32(), (if wide.len() > 0 && is_glass_of(wide, place.apply(middle)) { kind | LAMP } else { kind }).to_f32() + dry])
         put(mut rays.copies, at + 40, layers)
         put(mut rays.copies, at + 44, [repeat.x, repeat.y, depth, if layers[0] > 0.0 { cutoff } else { 0.0 }])
         let went = false
@@ -816,11 +823,16 @@ fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage
     let changed = rays.sync_copies(mut device, scene, bent)
     if scene.effects.irradiance_cache > 0 && rays.cache_reach != scene.effects.indirect { changed = true; rays.cache_reach = scene.effects.indirect }
     let lighting = ray_lighting(scene, rays.pictures.panorama is .Some(_), air)
+    let rain = [scene.effects.wet, scene.effects.drops, scene.effects.wet_at.x, scene.effects.wet_at.y].to_vec()
+    let rings = scene.effects.wet > 0.4 && scene.effects.drops > 0.0
+    if rain != rays.rain { changed = true }
+    if rain != rays.rain || rings { device.write_floats(rays.buffer, RAY_RAIN * 16, [rain[0], rain[1], rain[2], rain[3], scene.clock, 0.0, 0.0, 0.0]) }
+    rays.rain = move rain
     if lighting != rays.lighting || rays.pictures.repainted { changed = true }
     rays.pictures.changed = false
     rays.pictures.repainted = false
     rays.quiet = if changed { 0 } else { rays.quiet + 1 }
-    rays.still = if changed || rays.eye != seen || rays.air_seen != airy { 0 } else { rays.still + 1 }
+    rays.still = if changed || rings && scene.ray_tracing || rays.eye != seen || rays.air_seen != airy { 0 } else { rays.still + 1 }
     if !scene.filter_light { rays.frames = 0 }
     rays.eye = seen
     rays.air_seen = airy

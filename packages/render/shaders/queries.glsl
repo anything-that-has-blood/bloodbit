@@ -143,12 +143,13 @@ vec3 reflected(vec3 start, vec3 way, float rough, vec3 weight, vec3 sky_light) {
         int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
         vec3 point = origin + hit.distance * way;
         float bias = max(0.0003, 0.000002 * length(point));
+        wetted(COPIES + COPY * hit.copy, point, distance(point, screen_world[3].xyz), here);
         if (here.alpha < 0.01 || (inside && (kind & BOTH) == 0)) { origin = point - face * bias; continue; }
         // The camera's renderer mirrors a panel or a tube already.
         vec3 result = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
         if ((kind & UNLIT) != 0) result += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
         else {
-            Coat coat = Coat(here.paint * (1.0 - here.metal), mix(vec3(0.04), here.paint, here.metal), max(0.02 + rough, here.rough * here.rough));
+            Coat coat = coat_of(COPIES + COPY * hit.copy, here.paint * (1.0 - here.metal), base_of(here), max(0.02 + rough, here.rough * here.rough), face, bias);
             result += direct_light(point + face * bias, here.normal, -way, coat);
             result += ((rows[4].w > 2.5 ? vec3(0.0) : rows[3].rgb) + (rows[4].w > 0.0 ? sky(here.normal, false, false) : vec3(0.0))) * coat.matt * here.open;
         }
@@ -211,7 +212,7 @@ void main() {
 #ifdef LAMPS
     if (texelFetch(sunlight, at, 0).a > UNSEEN) {
         vec4 kept = texelFetch(albedo, at, 0);
-        Coat coat = Coat(kept.a > 0.0 ? kept.rgb : vec3(0.0), max(weight, vec3(0.04)), max(0.02, axis.w * axis.w));
+        Coat coat = a_coat(kept.a > 0.0 ? kept.rgb : vec3(0.0), max(weight, vec3(0.04)), max(0.02, axis.w * axis.w));
         shade.rgb = only_finite(lamp_shade(place, normalize(axis.xyz * 2.0 - 1.0), transpose(mat3(screen_world)) * eye, coat, start));
     }
 #endif

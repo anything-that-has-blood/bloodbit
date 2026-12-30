@@ -57,11 +57,12 @@ void main() {
         int kind = int(rows[COPIES + COPY * hit.copy + 9].w);
         if (here.alpha < 0.01 || (inside && (kind & BOTH) == 0)) continue;
         vec3 p = start + hit.distance * way;
+        wetted(COPIES + COPY * hit.copy, p, distance(p, screen_world[3].xyz), here);
         vec3 value = (kind & LAMP) != 0 ? vec3(0.0) : here.glow;
         if ((kind & UNLIT) != 0) value += (kind & LAMP) != 0 ? vec3(0.0) : here.paint;
         else {
             if (next_probe.w == 0.0) next_probe = probe_at(p, here.normal);
-            Coat coat = Coat(here.paint * (1.0 - here.metal), vec3(0.0), 1.0);
+            Coat coat = coat_of(COPIES + COPY * hit.copy, here.paint * (1.0 - here.metal), vec3(0.0), 1.0, face, 0.001);
             value += direct_light(p + face * 0.001, here.normal, -way, coat);
             vec3 incoming = rows[3].rgb;
             if (keep) incoming += cached_light(places, values, p, here.normal);
