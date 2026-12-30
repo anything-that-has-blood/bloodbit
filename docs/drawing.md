@@ -14,6 +14,22 @@ What the renderer does so that a game can be large, what it cost, and what comes
 - With `scene.many_lamps = true` it has up to 4,096, on every platform. The picture is cut into 20 × 12 × 24 cells, each knows the lamps that reach it, and a pixel asks only those. So a lamp costs where its light falls: give each a `reach` that is no longer than it must be.
 - Many large meshes of your own in one frame: `shapes` says how many, `shape(number)` makes one on any thread, and `shaped` gets them all, still before the picture.
 
+
+## Shadow pictures of lamps stay
+
+A shadow picture of a lamp stays as long as the lamp stands still and nothing in its reach changes. A game does nothing for it. What paints one again, in the same frame:
+
+- the lamp moves, turns, or gets another `reach` or `angle`. Its colour and its energy cost nothing;
+- something in its light moves, comes, goes, hides, changes its shape or its material. Of a `scene.many` with up to 512 copies only the copies that changed count;
+- a look whose shadow moves by itself: a shader with `TIME`, bones, a hole that depends on the camera, or a picture that the game paints. Its room is painted in each frame, so give `shadow: false` to what sways far from anybody;
+- the camera comes so near that the triangles in the picture are too coarse.
+
+What lies beyond the `reach` of a lamp is not in its pictures, so a short reach saves twice.
+
+**Something moves before much that stands**: after three frames a second set of pictures keeps what stands, and only what moves is drawn over a copy of it. That set takes 64 MB more with pictures of 4,096 pixels (`screen.lamp_size`), only while it is needed: it goes after 600 frames without use. On a card without room for it all is painted each time.
+
+`tools/bit GAME report` tells how many of these pictures a frame painted. `tools/bit suburb.cases level lamps look` shows eight rooms with a lamp in each.
+
 ## Now: the card picks the copies
 
 Things with the same geometry and the same material are one draw. Before each frame a compute shader (`packages/render/shaders/sieve.glsl`) looks at

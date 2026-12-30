@@ -1,0 +1,355 @@
+/// Who has the shadow pictures of the lamps, and which of them are painted now: a picture stays as long as nothing in it changes.
+/// Where something moves before many things that stand, a second picture keeps those that stand, and what moves comes over a copy of it.
+namespace render
+
+/// The second picture is worth its memory when it saves so many draws or triangles in a frame. It keeps what stands after something moved for so many frames in a row, and goes when nobody needed it for so many.
+const SAVED_DRAWS: u64 = 16
+const SAVED_TRIANGLES: u64 = 100000
+const BUSY: u32 = 3
+const UNUSED: u64 = 600
+/// When the camera comes so much nearer, the triangles in a picture may be too coarse.
+const NEARER: f32 = 0.7
+/// A thing with at most so many copies knows which of them changed, as long as these are few.
+const KNOWN_COPIES: u64 = 512
+const FEW_CHANGES: u64 = 32
+/// A shadow comes and goes in so many seconds, and its lamp keeps it until another one counts so much more.
+const SHADE_SECONDS: f32 = 0.35
+const LOYAL: f32 = 1.2
+/// The name of the picture from above, and where the names of lamps begin that have none of their own.
+const RAIN_NAME: u32 = 0xffffffff
+const NAMELESS: u32 = 0x80000000
+
+/// Who wants how many pictures. The highest rank gets them first.
+@derive(Copy) struct Wanting { name: u32, many: u64, rank: f32 = 1.0 }
+/// Who has pictures, from `first` on. `share`: how much of the shadow is there. Without `wanted` it fades, and without `lit` nobody sees it and it waits for its lamp to come back.
+@derive(Copy) struct Holder { name: u32, first: u64, many: u64, share: f32 = 1.0, wanted: bool = true, lit: bool = true }
+
+/// One shadow picture. `known`: it was painted from here. `good`: it shows all as it is. `still`: the second picture has all but the `movers`, which changed in the picture with the number beside them.
+struct Tile {
+    view: LampView = LampView { view: geo.Matrix {}, projection: geo.Matrix {} }
+    used: bool = false
+    known: bool = false
+    good: bool = false
+    still: bool = false
+    movers: Vec<(u32, u64)> = []
+    busy: u32 = 0
+    painted: u64 = 0
+    /// How coarse the triangles may be that it shows.
+    fine: f32 = 0.0
+}
+
+/// What is painted in this frame: the place, and whether the second picture is painted, or lies below.
+@derive(Copy, Eq) struct TilePaint { tile: u64, still: bool = false, over: bool = false }
+
+/// All that the shadow of a thing in a picture depends on.
+@derive(Copy, Eq) struct ShadeKey { cast: CastKey = CastKey {}, pipeline: u64 = 0, pictures: u32 = 0, there: bool = false }
+struct Shade { key: ShadeKey = ShadeKey {}, room: geo.Aabb = geo.Aabb {}, restless: bool = false, copies: Vec<(geo.Aabb, u64)> = [] }
+/// Something changed here. `there`: the thing is still there, `fresh`: it was not there before.
+@derive(Copy) struct Stir { thing: u32, room: geo.Aabb, there: bool, fresh: bool }
+
+/// Gives the pictures to those who count most. `soft`: a shadow comes and goes slowly, and a loser keeps it until it is gone.
+fn Lamps.share_out(mut lamps: Lamps, wishes: [Wanting], soft: bool, step: f32, most: u64 = stage.LAMP_VIEWS) {
+    lamps.soft = soft
+    if lamps.most != most { lamps.most = most; lamps.side = std.num.min(lamps.side, side_for(most)); lamps.lay_again() }
+    let order: Vec<(f32, u64)> = []
+    for i in 0..wishes.len() { order.push((if soft && lamps.holder(wishes[i].name) is .Some(held) && lamps.holders[held].wanted { wishes[i].rank * LOYAL } else { wishes[i].rank }, i)) }
+    if soft { order.sort_by(|a, b| if a.0 > b.0 || a.0 == b.0 && a.1 < b.1 { .Less } else if a == b { .Equal } else { .Greater }) }
+    let chosen: Vec<Wanting> = []
+    lamps.holders = [one for one in lamps.holders if !wishes.any(|wish| wish.name == one.name && wish.many != one.many)]
+    let count: u64 = 0
+    for (_, i) in order { if wishes[i].many > 0 && count + wishes[i].many <= most { chosen.push(wishes[i]); count += wishes[i].many } }
+    let needed = count
+    for holder in mut lamps.holders {
+        holder.lit = wishes.any(|one| one.name == holder.name)
+        holder.wanted = holder.lit && chosen.any(|one| one.name == holder.name)
+        if !holder.lit || !soft { holder.share = 1.0; if !holder.wanted { holder.lit = false }; continue }
+        holder.share = if holder.wanted { std.f32.min(holder.share + step, 1.0) } else { holder.share - step }
+    }
+    lamps.holders = [one for one in lamps.holders if one.share > 0.0]
+    for one in lamps.holders { if one.lit && !one.wanted { needed += one.many } }
+    let side = side_for(std.num.min(needed, most))
+    if soft && lamps.holders.any(|one| one.lit) { side = std.num.max(side, std.num.min(lamps.side, side_for(most))) }
+    if side != lamps.side { lamps.side = side; lamps.lay_again() }
+    for one in chosen {
+        if lamps.holder(one.name) is .Some(_) { continue }
+        let first = lamps.place_for(one.many) ?? continue
+        lamps.holders.push(Holder { name: one.name, first, many: one.many, share: if soft && lamps.shone.contains(one.name) { std.f32.min(step, 1.0) } else { 1.0 } })
+    }
+    lamps.shone = [one.name for one in wishes]
+}
+
+fn Lamps.holder(lamps: Lamps, name: u32) -> Option<u64> {
+    for i in 0..lamps.holders.len() { if lamps.holders[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// How many pictures there is room for.
+fn Lamps.room(lamps: Lamps) -> u64 { std.num.min((lamps.side * lamps.side).to_u64(), lamps.most) }
+
+fn Lamps.free_at(lamps: Lamps, first: u64, many: u64) -> bool { !lamps.holders.any(|one| one.first < first + many && first < one.first + one.many) }
+
+/// A free place, with many lamps those with one picture from the end. Those whom nobody sees make room.
+fn Lamps.place_for(mut lamps: Lamps, many: u64) -> Option<u64> {
+    while true {
+        let room = lamps.room()
+        for i in 0..(room + 1).saturating_sub(many) { let first = if many > 1 || !lamps.soft { i } else { room - 1 - i }; if lamps.free_at(first, many) { return .Some(first) } }
+        let taken: u64 = many
+        let idle: Option<u64> = .None
+        for i in 0..lamps.holders.len() { if lamps.holders[i].lit { taken += lamps.holders[i].many } else if idle is .None { idle = .Some(i) } }
+        if taken > room { return .None }
+        if idle is .Some(at) { lamps.holders = [lamps.holders[i] for i in 0..lamps.holders.len() if i != at] } else { lamps.lay_again() }
+    }
+    .None
+}
+
+/// Puts the pictures side by side again without a gap. All of them are painted again.
+fn Lamps.lay_again(mut lamps: Lamps) {
+    let old = [one for one in lamps.holders if one.lit]
+    lamps.holders.clear()
+    for one in old { if lamps.place_for(one.many) is .Some(first) { lamps.holders.push(Holder { first, ..one }) } }
+    lamps.forget()
+}
+
+/// Nothing is painted any more, but everybody keeps the place.
+fn Lamps.forget(mut lamps: Lamps) {
+    lamps.tiles = [Tile {} for _ in 0..stage.MOST_LAMP_VIEWS]
+    lamps.shades.clear()
+}
+
+/// Puts the ways of a holder to see the world into its pictures.
+fn Lamps.look(mut lamps: Lamps, first: u64, views: [LampView]) {
+    for k in 0..views.len() {
+        let at = first + k
+        if lamps.tiles[at].used && lamps.tiles[at].view == views[k] { continue }
+        lamps.tiles[at] = Tile { view: views[k], used: true }
+    }
+}
+
+fn LampView.sight(view: LampView) -> Sight {
+    let behind = geo.vec4(-view.view.x.z, -view.view.y.z, -view.view.z.z, -view.view.w.z - view.far)
+    Sight { sides: sides_of(view.projection.mul(view.view)), step: if view.far > 0.0 { .Some([behind, behind, behind, behind]) } else { .None } }
+}
+
+/// The place of a copy with all that the shadow reads of it.
+@overflow(wrap) fn mark_of(rows: [f32], copy: u64, many: u64) -> u64 {
+    let sum: u64 = 14695981039346656037
+    for n in 0..many { sum = (sum ^ std.f32.to_bits(rows[copy * stage.INSTANCE + n]).to_u64()) * 1099511628211 }
+    sum
+}
+
+@overflow(wrap) fn Renderer.pictures_of(me: Renderer, material: stage.Material) -> u32 {
+    let sum: u32 = 1
+    for one in material.pictures { if one is .Some(at) { if me.pictures[at.to_u64()] is .Some(shown) { sum = (sum * 31 + shown.version) * 31 + shown.made } } }
+    sum
+}
+
+/// Whether the shadow of a look depends on more than the places of its copies.
+fn shaped(look: stage.Look) -> bool { look.has_vertex || look.code.contains("discard") || look.code.contains("ALPHA_SCISSOR_THRESHOLD") }
+
+/// Finds what changed since the last time that somebody asked.
+fn Renderer.find_stirs(mut me: Renderer, scene: stage.Stage) -> Vec<Stir> {
+    let stirs: Vec<Stir> = []
+    let shades = std.mem.take(mut me.lamps.shades)
+    while shades.len() < scene.things.len() { shades.push(Shade {}) }
+    for i in 0..shades.len() {
+        let cast = me.caster_key(scene, i)
+        if !cast.there && !shades[i].key.there { continue }
+        let thing = i.to_u32()
+        let old = shades[i].key
+        if !cast.there {
+            stirs.push(Stir { thing, room: shades[i].room, there: false, fresh: false })
+            shades[i] = Shade {}
+            continue
+        }
+        let material = scene.materials[scene.things[i].material.to_u64()]
+        let look = scene.looks[material.look.to_u64()]
+        let form = (me.shapes[cast.mesh.to_u64()] ?? continue).form
+        let pipeline = if me.pipeline(material.look, form, true) is .Some(made) { made.raw } else { 0 }
+        let known = old.there && old.cast.material == cast.material && old.pipeline == pipeline
+        let holed = if known { old.pictures > 0 } else { shaped(look) }
+        let key = ShadeKey { cast, pipeline, pictures: if holed { std.num.max(me.pictures_of(material), 1) } else { 0 }, there: true }
+        if key == old && !shades[i].restless { continue }
+        let held = me.held[i] ?? continue
+        let restless = if known { shades[i].restless } else { holed && (restless(look, scene.globals) || look.textures.any(|slot| slot.source != .Given)) }
+        let room = if look.mode("by_bones") { held.room.grow(scene.reach) } else { held.room }
+        let copies: Vec<(geo.Aabb, u64)> = []
+        let numbers = if holed { stage.INSTANCE } else { 12u64 }
+        let count = held.instance_count.to_u64()
+        if !restless && !look.has_vertex && scene.things[i].room is .None && count <= KNOWN_COPIES && old.there { for copy in 0..count { copies.push((scene.room_of(thing, copy), mark_of(scene.things[i].instances, copy, numbers))) } }
+        let own: Vec<Stir> = []
+        let few = copies.len() > 0 && shades[i].copies.len() > 0 && ShadeKey { cast: CastKey { copies: cast.copies, ..old.cast }, ..old } == key
+        if few { for k in 0..std.num.max(copies.len(), shades[i].copies.len()) {
+            let before: Option<(geo.Aabb, u64)> = if k < shades[i].copies.len() { .Some(shades[i].copies[k]) } else { .None }
+            let now: Option<(geo.Aabb, u64)> = if k < copies.len() { .Some(copies[k]) } else { .None }
+            if before == now { continue }
+            for one in [before, now] { if one is .Some((at, _)) { own.push(Stir { thing, room: at, there: true, fresh: false }) } }
+            if own.len() > FEW_CHANGES { few = false; break }
+        } }
+        if few { stirs.append_copy(own) } else {
+            if old.there && shades[i].room != room { stirs.push(Stir { thing, room: shades[i].room, there: true, fresh: false }) }
+            stirs.push(Stir { thing, room, there: true, fresh: !old.there })
+        }
+        shades[i] = Shade { key, room, restless, copies: move copies }
+    }
+    me.lamps.shades = move shades
+    stirs
+}
+
+/// Takes what changed into the pictures where one sees it.
+fn Lamps.stir(mut lamps: Lamps, stirs: [Stir], now: u64) {
+    for tile in mut lamps.tiles {
+        if !tile.used || !tile.known { continue }
+        let sight = tile.view.sight()
+        for one in stirs {
+            if !sight.catches(one.room) { continue }
+            tile.good = false
+            let at = tile.movers.len()
+            for k in 0..tile.movers.len() { if tile.movers[k].0 == one.thing { at = k } }
+            if at < tile.movers.len() { if one.there { tile.movers[at].1 = now } else { tile.movers = [other for other in tile.movers if other.0 != one.thing] }; continue }
+            if !one.fresh { tile.still = false }
+            if one.there { tile.movers.push((one.thing, now)) }
+        }
+        // What rests goes among those that stand.
+        for (thing, last) in tile.movers {
+            if now - last >= CALM && thing.to_u64() < lamps.shades.len() && lamps.shades[thing.to_u64()].key.there && sight.catches(lamps.shades[thing.to_u64()].room) { tile.still = false }
+        }
+        tile.movers = [one for one in tile.movers if now - one.1 < CALM]
+    }
+}
+
+/// How coarse the triangles may be that the camera sees in the light of a lamp: it needs finer ones as it comes nearer.
+fn coarse_in(view: LampView, scene: stage.Stage, metres: f32) -> f32 {
+    if !scene.camera.perspective || view.far <= 0.0 { return metres * scene.coarse }
+    metres * scene.coarse * (std.f32.max(view.at.distance_to(scene.camera.place.origin) - view.far, 0.0) + view.far * 0.5)
+}
+
+/// With more things that move it is quicker to paint all.
+const MOST_MOVERS: u64 = 256
+
+/// How many draws and triangles the second picture saves here in each frame.
+fn Renderer.saved(me: Renderer, scene: stage.Stage, tile: Tile) -> (u64, u64) {
+    if tile.busy < BUSY || tile.movers.is_empty() || tile.movers.len() > MOST_MOVERS { return (0, 0) }
+    let sight = tile.view.sight()
+    let (draws, triangles) = (0u64, 0u64)
+    for i in 0..me.lamps.shades.len() {
+        if !me.lamps.shades[i].key.there || !sight.catches(me.lamps.shades[i].room) || tile.movers.any(|one| one.0.to_u64() == i) { continue }
+        // What goes over everything counts on the order of all.
+        if scene.looks[scene.materials[scene.things[i].material.to_u64()].look.to_u64()].through { return (0, 0) }
+        draws += 1
+        triangles += scene.meshes[scene.things[i].mesh.to_u64()].full().to_u64() / 3 * std.num.min((scene.things[i].instances.len() / stage.INSTANCE), 64)
+    }
+    (draws, triangles)
+}
+
+/// Decides which shadow pictures are painted in this frame.
+fn Renderer.sync_shades(mut me: Renderer, scene: stage.Stage, metres: f32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    me.lamps.paints.clear()
+    if me.lamps.holders.is_empty() { return }
+    let now = me.pictures_drawn
+    let stirs = me.find_stirs(scene)
+    me.lamps.stir(stirs, now)
+    let saved = (0u64, 0u64)
+    for holder in me.lamps.holders.clone() {
+        if !holder.lit { continue }
+        for at in holder.first..holder.first + holder.many {
+            let coarse = coarse_in(me.lamps.tiles[at].view, scene, metres)
+            if coarse < me.lamps.tiles[at].fine * NEARER { me.lamps.tiles[at].known = false }
+            if !me.lamps.tiles[at].known {
+                me.lamps.tiles[at] = Tile { view: me.lamps.tiles[at].view, used: true, fine: coarse }
+                me.lamps.paints.push(TilePaint { tile: at })
+                continue
+            }
+            if me.lamps.tiles[at].good { continue }
+            me.lamps.tiles[at].busy = if me.lamps.tiles[at].painted + 2 >= now { me.lamps.tiles[at].busy + 1 } else { 0 }
+            let (draws, triangles) = if me.lamps.no_second { (0u64, 0u64) } else { me.saved(scene, me.lamps.tiles[at]) }
+            saved = (saved.0 + draws, saved.1 + triangles)
+            me.lamps.paints.push(TilePaint { tile: at, still: draws > 1 && !me.lamps.tiles[at].still, over: draws > 1 })
+        }
+    }
+    me.lamps.paints.sort_by_key { one => one.tile }
+    if me.lamps.second is .None && saved.0 < SAVED_DRAWS && saved.1 < SAVED_TRIANGLES { for one in mut me.lamps.paints { one = TilePaint { tile: one.tile } } }
+    if me.lamps.paints.any(|one| one.over) {
+        me.lamps.over_last = now
+        if me.lamps.second is .None { me.make_second() }
+        if me.lamps.no_second { for one in mut me.lamps.paints { one = TilePaint { tile: one.tile } } }
+    } else if now > me.lamps.over_last + UNUSED { me.drop_second() }
+}
+
+/// A card without room for the second picture paints all things each time.
+fn Renderer.make_second(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
+    try {
+        let map = shadow_map(mut me.device, me.quality.lamp_size)?
+        let group = me.device.group(me.device.group_layout([.Exact])?, [.View(map.view)])?
+        me.lamps.second = .Some((map, group))
+        me.lamps.second_new = true
+    } catch { gpu.Error { .. } => { me.lamps.no_second = true } }
+}
+
+fn Renderer.drop_second(mut me: Renderer) {
+    let (map, group) = me.lamps.second ?? return
+    me.device.free_group(group)
+    me.device.free_picture(map)
+    me.lamps.second = .None
+    for tile in mut me.lamps.tiles { tile.still = false }
+}
+
+/// Lays a part of the second picture into the first one.
+fn Renderer.layer_over(mut me: Renderer) -> gpu.Pipeline needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.lamps.over is .Some(made) { return made }
+    let text = me.texts.file("still")
+    let layout = me.device.layout([me.device.group_layout([.Exact])?.slots()])?
+    let made = me.device.pipeline(gpu.PipelineShape { layout, vertex: me.device.shader(me.texts.before("still", text))?, fragment: .Some(me.device.shader(gpu.Source { stage: .Fragment, name: "still", code: text })?), depth: .WriteAlways })?
+    me.lamps.over = .Some(made)
+    made
+}
+
+fn Renderer.draw_lamp_shadows(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let paints = me.lamps.paints.clone()
+    let map = me.lamps.map ?? return
+    if paints.is_empty() { return }
+    let (side, tile) = (me.lamps.side, me.quality.lamp_size / me.lamps.side)
+    for one in paints { let view = me.lamps.tiles[one.tile].view; me.write_eye(scene, me.lamps.eyes[one.tile], view.view, geo.Matrix {}, view.projection, [], tile, tile, .Light) }
+    let first = me.seat.sun_steps.len() + 1
+    if paints.any(|one| one.still) && me.lamps.second is .Some((second, _)) {
+        let fresh = std.mem.replace(mut me.lamps.second_new, false)
+        let wipe = me.wipe()?
+        let pass = me.device.pass([], .Some(gpu.DepthPaint { view: second.view, clear: fresh }))
+        for i in 0..paints.len() {
+            if !paints[i].still { continue }
+            let at = paints[i].tile
+            pass.part(at.to_u32() % side * tile, at.to_u32() / side * tile, tile, tile)
+            pass.group(0, me.lamps.eyes[at].group)
+            if !fresh { pass.pipeline(wipe); pass.draw(3, 1, 0) }
+            me.lamps.among = [one.0 for one in me.lamps.tiles[at].movers]
+            me.draw(mut pass, scene, Sight { casts: .Besides, ..me.seat.sights[first + i] }, detail, false, true, .Some(first + i))
+            me.lamps.tiles[at].still = true
+        }
+        pass.end()
+    }
+    let whole = true
+    for i in 0..me.lamps.tiles.len() { if me.lamps.tiles[i].used && me.lamps.tiles[i].known && !paints.any(|one| one.tile == i) { whole = false } }
+    let wipe: Option<gpu.Pipeline> = if whole { .None } else { .Some(me.wipe()?) }
+    let over: Option<gpu.Pipeline> = if paints.any(|one| one.over) { .Some(me.layer_over()?) } else { .None }
+    let pass = me.device.pass([], .Some(gpu.DepthPaint { view: map.view, clear: whole }))
+    for i in 0..paints.len() {
+        let at = paints[i].tile
+        pass.part(at.to_u32() % side * tile, at.to_u32() / side * tile, tile, tile)
+        if paints[i].over && over is .Some(over) && me.lamps.second is .Some((_, below)) {
+            pass.pipeline(over)
+            pass.group(0, below)
+            pass.draw(3, 1, 0)
+            pass.group(0, me.lamps.eyes[at].group)
+            me.lamps.among = [one.0 for one in me.lamps.tiles[at].movers]
+            me.draw(mut pass, scene, Sight { casts: .Among, ..me.seat.sights[first + i] }, detail, false, true, .Some(first + i))
+        } else {
+            pass.group(0, me.lamps.eyes[at].group)
+            if wipe is .Some(wipe) { pass.pipeline(wipe); pass.draw(3, 1, 0) }
+            me.draw(mut pass, scene, me.seat.sights[first + i], detail, false, true, .Some(first + i))
+        }
+        me.painted_lamps += 1
+        me.lamps.tiles[at].known = true
+        me.lamps.tiles[at].good = true
+        me.lamps.tiles[at].painted = me.pictures_drawn
+    }
+    pass.end()
+}

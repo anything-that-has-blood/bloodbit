@@ -1,0 +1,157 @@
+namespace render
+
+const LEAVES: str = "shader_type spatial;\nvoid fragment() { if (UV.x > 0.5) discard; ALBEDO = vec3(0.8); }\n"
+const SWAYS: str = "shader_type spatial;\nvoid vertex() { VERTEX.x += sin(TIME * 20.0) * 0.5; }\nvoid fragment() { ALBEDO = vec3(0.8); }\n"
+
+fn standing(at: geo.Vec3, size: geo.Vec3 = geo.Vec3.ONE) -> Vec<f32> { let rows: Vec<f32> = []; stage.push_instance(mut rows, geo.placed(at, geo.Quat.turned(geo.Vec3.UP, 0.4), size), geo.Colour.WHITE, geo.Vec4 {}); rows }
+
+/// Two rooms with a wall between them, a lamp in each one, and a spot over the first. Things: 0 the floor, 1 the walls, 2 a box, 3 leaves, 4 to 15 posts.
+fn two_rooms(mut old: stage.Stage) -> stage.Stage {
+    let scene = a_stage(mut old)
+    scene.background = geo.Colour.BLACK
+    scene.sun = stage.Sun { energy: 0.0, shadow: false }
+    scene.ambient_energy = 0.0
+    let grey = scene.material(scene.look(YARD_LOOK))
+    let _ = scene.still(stage.box(geo.vec3(20.0, 0.2, 20.0)), grey)
+    let walls = scene.still(stage.box(geo.Vec3.ONE), grey)
+    let rows: Vec<f32> = []
+    for (at, size) in [(geo.vec3(0.0, 1.5, 0.0), geo.vec3(0.2, 3.0, 8.0)), (geo.vec3(-4.0, 1.5, 0.0), geo.vec3(0.2, 3.0, 8.0)), (geo.vec3(4.0, 1.5, 0.0), geo.vec3(0.2, 3.0, 8.0)), (geo.vec3(0.0, 1.5, -4.0), geo.vec3(8.0, 3.0, 0.2))] { stage.push_instance(mut rows, geo.placed(at, geo.Quat.IDENTITY, size), geo.Colour.WHITE, geo.Vec4 {}) }
+    scene.set_instances(walls, move rows)
+    let box = scene.still(stage.box(geo.vec3(0.6, 0.6, 0.6)), grey)
+    scene.set_instances(box, standing(geo.vec3(-2.0, 0.5, 0.5)))
+    let leaves = scene.still(stage.box(geo.vec3(0.8, 0.8, 0.8)), scene.material(scene.look(LEAVES)))
+    scene.set_instances(leaves, standing(geo.vec3(2.0, 0.6, 0.5)))
+    for i in 0u32..12 { let post = scene.still(stage.box(geo.vec3(0.1, 1.0 + i.to_f32() * 0.1, 0.1)), grey); scene.set_instances(post, standing(geo.vec3(-3.6 + i.to_f32() * 0.65, 0.7, -2.5))) }
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(0.0, 9.0, 6.0), geo.Quat.turned(geo.Vec3.RIGHT, -0.95), geo.Vec3.ONE), perspective: true, size: 60.0, near: 0.1, far: 100.0 }
+    scene.lamps = [stage.Lamp { name: 1, at: geo.vec3(-2.0, 2.4, -1.0), energy: 4.0, reach: 7.0, shadow: true }, stage.Lamp { name: 2, at: geo.vec3(2.0, 2.4, -1.0), energy: 4.0, reach: 7.0, shadow: true }, stage.Lamp { name: 3, kind: .Spot, at: geo.vec3(-2.0, 6.0, 1.0), energy: 10.0, reach: 9.0, shadow: true }]
+    scene
+}
+
+/// The same picture with all shadows painted anew, in a map of its own.
+fn Renderer.anew(mut me: Renderer, mut other: Lamps, mut scene: stage.Stage) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    std.mem.swap(mut me.lamps, mut other)
+    me.bindings += 1
+    me.lamps.forget()
+    let seen = me.pixels_of(mut scene)?
+    std.mem.swap(mut me.lamps, mut other)
+    me.bindings += 1
+    seen
+}
+
+fn Renderer.end_with(mut me: Renderer, mut other: Lamps) needs { gpu.Native, std.Unsafe } {
+    std.mem.swap(mut me.lamps, mut other)
+    me.drop_lamps()
+    std.mem.swap(mut me.lamps, mut other)
+    ends_clean(mut me)
+}
+
+/// How many shadow pictures the last frame painted, how many of them over the second picture, and how many second pictures.
+fn Renderer.painted(me: Renderer) -> (u64, u64, u64) { (me.lamps.paints.len(), me.lamps.paints.fold(0u64, |sum, one| if one.over { sum + 1 } else { sum }), me.lamps.paints.fold(0u64, |sum, one| if one.still { sum + 1 } else { sum })) }
+
+test "each change shows in the shadows of lamps at once, as if all of them were painted anew" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades")?
+        let old = stage.Stage {}
+        let scene = two_rooms(mut old)
+        let other = Lamps {}
+        let grey: u32 = 0
+        let swaying = scene.material(scene.look(SWAYS))
+        let before: Vec<u8> = []
+        for turn in 0u32..150 {
+            let moves = turn < 40 && turn % 13 != 0
+            if moves { scene.set_instances(2, standing(geo.vec3(-2.6 + turn.to_f32() * 0.03, 0.5, 0.8))) }
+            let changes = true
+            match turn {
+                // Hidden, there again, without a shadow, and seen by nobody but the lamps.
+                70 => scene.show(2, false),
+                71 => scene.show(2, true),
+                72 => { scene.things[2].shadow = false }
+                73 => { scene.things[2].shadow = true }
+                // Another shape, another look, another copy, the first copy gone.
+                74 => scene.reshape(2, stage.box(geo.vec3(0.3, 1.6, 0.3))),
+                75 => { let _ = scene.still(stage.box(geo.vec3(0.3, 0.3, 0.9)), grey); scene.set_instances(16, standing(geo.vec3(-1.2, 0.8, 1.2))) }
+                76 => scene.add_copies(16, standing(geo.vec3(1.2, 0.8, 1.2))),
+                77 => scene.set_instances(16, standing(geo.vec3(1.2, 0.8, 1.2))),
+                78 => scene.remove(16),
+                79 => { scene.things[3].material = grey; scene.things[3].version += 1; scene.things[3].whole = scene.things[3].version }
+                // The lamps: moved, a longer reach, off, on, a wider spot. Another order in the list changes nothing.
+                80 => { scene.lamps[0].at.x += 0.5 }
+                81 => { scene.lamps[1].reach = 9.0 }
+                82 => { scene.lamps[1].shadow = false }
+                83 => { scene.lamps[1].shadow = true }
+                84 => { let first = scene.lamps.remove(0) ?? { assert false; return }; scene.lamps.push(first); changes = false }
+                85 => { scene.lamps[1].cone = 0.9 }
+                // A thing that only its shader moves, for 25 pictures.
+                90 => { let _ = scene.still(stage.box(geo.vec3(0.4, 0.8, 0.4)), swaying); scene.set_instances(16, standing(geo.vec3(-1.0, 0.7, 1.5))) }
+                115 => scene.show(16, false),
+                _ => { changes = false }
+            }
+            scene.time = turn.to_f32() / 60.0
+            let now = renderer.pixels_of(mut scene)?
+            let (count, over, still) = renderer.painted()
+            let all = renderer.anew(mut other, mut scene)?
+            assert now == all
+            if changes { assert now != before && count > 0 }
+            let sways = turn > 90 && turn < 115
+            if !changes && !moves && !sways && turn > 0 { assert count == 0 && now == before }
+            // A box that goes through the first room is painted over what stands, only by the pictures that see it, and what stands only once.
+            if turn > 5 && turn < 13 { assert over > 0 && count < 13 && still == 0 }
+            if sways && turn > 95 { assert over > 0 && count < 13 && still == 0 }
+            before = move now
+        }
+        renderer.end_with(mut other)
+    }
+}
+
+test "what stands behind the reach of a lamp is not painted, and the second picture goes when nobody needs it" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades far")?
+        let old = stage.Stage {}
+        let scene = two_rooms(mut old)
+        let _ = renderer.pixels_of(mut scene)?
+        let near = renderer.drawn_calls
+        let grey: u32 = 0
+        for i in 0..20u32 { let far = scene.still(stage.box(geo.vec3(1.0, 1.0 + i.to_f32() * 0.1, 1.0)), grey); scene.set_instances(far, standing(geo.vec3(-60.0, 0.5, -30.0 + 3.0 * i.to_f32()))) }
+        renderer.lamps.forget()
+        let _ = renderer.pixels_of(mut scene)?
+        assert renderer.drawn_calls == near
+        for turn in 0u32..8 { scene.set_instances(2, standing(geo.vec3(-2.0 + turn.to_f32() * 0.05, 0.5, 0.8))); let _ = renderer.pixels_of(mut scene)? }
+        assert renderer.lamps.second is .Some(_) && renderer.drawn_calls < near
+        for _ in 0..UNUSED + 2 { let _ = renderer.look_at_two(mut scene, 8)? }
+        assert renderer.lamps.second is .None && renderer.painted() == (0, 0, 0)
+        ends_clean(mut renderer)
+    }
+}
+
+test "of too many lamps the ones that count most throw shadows, and these come and go in small steps" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades many")?
+        let old = stage.Stage {}
+        let scene = two_rooms(mut old)
+        let _ = scene.still(stage.box(geo.vec3(100.0, 0.2, 4.0)), 0)
+        // Six lamps in a row, each with a post beside it.
+        scene.lamps = [stage.Lamp { name: i + 1, at: geo.vec3(i.to_f32() * 7.0 - 14.0, 2.4, 0.5), energy: 3.0, reach: 6.0, shadow: true } for i in 0u32..6]
+        scene.many_lamps = true
+        let posts: Vec<f32> = []
+        for i in 0u32..6 { for number in standing(geo.vec3(i.to_f32() * 7.0 - 13.4, 0.8, 0.5), geo.vec3(0.4, 2.0, 0.4)) { posts.push(number) } }
+        scene.set_instances(1, move posts)
+        let last: Vec<u8> = []
+        let shone: Vec<u32> = []
+        let changed: u64 = 0
+        for turn in 0u32..200 {
+            scene.time = turn.to_f32() / 60.0
+            // The camera stands in one place, then in another one.
+            scene.camera.place.origin = geo.vec3(-14.0 + std.f32.min(turn.to_f32() * 0.15, 21.0), 6.0, 9.0)
+            let _ = renderer.pixels_of(mut scene)?
+            let shares = [if i < renderer.lamps.parts.len() && renderer.lamps.firsts[i] >= 0 { (renderer.lamps.list[i].name, renderer.lamps.parts[i]) } else { (renderer.lamps.list[i].name, 0.0f32) } for i in 0..renderer.lamps.list.len()]
+            shares.sort_by_key { one => one.0 }
+            let now = [std.f32.round(one.1 * 100.0).to_u8() for one in shares]
+            // Those that the camera sees in both pictures change by a step at most.
+            if turn > 0 { for i in 0..now.len() { if now[i] != last[i] { changed += 1; assert std.num.max(now[i], last[i]) - std.num.min(now[i], last[i]) <= 6 || !shone.contains(i.to_u32() + 1) || !renderer.lamps.shone.contains(i.to_u32() + 1) } } }
+            shone = renderer.lamps.shone.clone()
+            last = move now
+        }
+        assert changed > 10
+        ends_clean(mut renderer)
+    }
+}

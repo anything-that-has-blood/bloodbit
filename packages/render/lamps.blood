@@ -1,12 +1,13 @@
 /// The lamps of a scene and their shadows. All shadows lie side by side in one picture.
 namespace render
 
-/// How a lamp sees the world in one of its shadow pictures.
-@derive(Copy) struct LampView { view: geo.Matrix, projection: geo.Matrix }
+/// How a lamp sees the world in one of its shadow pictures: from `at` as far as `far`, or without an end where that is 0.
+@derive(Copy, Eq) struct LampView { view: geo.Matrix, projection: geo.Matrix, at: geo.Vec3 = geo.Vec3.ZERO, far: f32 = 0.0 }
 
 struct Lamps {
     map: Option<gpu.Picture> = Option.None
     eyes: Vec<Eye> = []
+    /// What each place in the map shows.
     views: Vec<LampView> = []
     /// The lamps that shine: those of the stage, or with many the most important ones first.
     list: Vec<stage.Lamp> = []
@@ -14,10 +15,29 @@ struct Lamps {
     firsts: Vec<i32> = []
     /// How much of its shadow each lamp throws, only with many.
     parts: Vec<f32> = []
+    /// Shadows come and go slowly.
+    soft: bool = false
     /// How many pictures lie side by side.
     side: u32 = 1
+    /// As many as there can be.
+    most: u64 = stage.LAMP_VIEWS
     /// The place behind that of the picture from above, for what stays dry under a roof, or 0 without one.
     roofs: u64 = 0
+    holders: Vec<Holder> = []
+    tiles: Vec<Tile> = []
+    /// The lamps that could throw a shadow in the last picture, and when that was.
+    shone: Vec<u32> = []
+    shared: f32 = 0.0
+    shades: Vec<Shade> = []
+    paints: Vec<TilePaint> = []
+    /// The things that `Casts.Among` takes and `Casts.Besides` leaves out.
+    among: Vec<u32> = []
+    /// The picture of what stands still, how it goes below what moves, and when somebody needed it last.
+    second: Option<(gpu.Picture, gpu.Group)> = Option.None
+    second_new: bool = false
+    no_second: bool = false
+    over: Option<gpu.Pipeline> = Option.None
+    over_last: u64 = 0
 }
 
 const NEAR: f32 = 0.05
@@ -29,24 +49,16 @@ const PANEL_TANGENT: f32 = 3.0
 fn seen_from(at: geo.Vec3, way: geo.Vec3, tangent: f32, reach: f32, near: f32 = NEAR) -> LampView {
     let turn = geo.Quat.looking(way, geo.Vec3.UP)
     let place = geo.placed(at, turn, geo.Vec3.ONE)
-    LampView { view: place.inverse().matrix(), projection: geo.Matrix.perspective(2.0 * std.f32.atan2(tangent, 1.0), 1.0, near, std.f32.max(reach, near * 2.0)) }
+    let far = std.f32.max(reach, near * 2.0)
+    LampView { view: place.inverse().matrix(), projection: geo.Matrix.perspective(2.0 * std.f32.atan2(tangent, 1.0), 1.0, near, far), at, far }
 }
 
 fn tangent_of(lamp: stage.Lamp) -> f32 { if lamp.kind == .Point || lamp.kind == .Tube { WIDER } else if lamp.kind == .Panel { PANEL_TANGENT } else { std.f32.tan(geo.clamp(lamp.cone, 0.01, 1.4)) * WIDER } }
 
-/// The shadow pictures of all lamps, and for each lamp its first one. Lamps that come too late get none.
-fn planned(lamps: [stage.Lamp], most: u64 = stage.LAMPS) -> (Vec<LampView>, Vec<i32>) {
-    let views: Vec<LampView> = []
-    let firsts: Vec<i32> = []
-    for i in 0..std.num.min(lamps.len(), most) {
-        let lamp = lamps[i]
-        let needed = lamp.views()
-        if needed == 0 || views.len() + needed > stage.LAMP_VIEWS { firsts.push(-1); continue }
-        firsts.push(views.len().to_i32())
-        if lamp.kind == .Spot || lamp.kind == .Panel { views.push(seen_from(lamp.at, lamp.way, tangent_of(lamp), lamp.reach, near_of(lamp))); continue }
-        for way in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] { views.push(seen_from(lamp.at, way, tangent_of(lamp), lamp.reach, near_of(lamp))) }
-    }
-    (views, firsts)
+/// The shadow pictures of a lamp.
+fn views_of(lamp: stage.Lamp) -> Vec<LampView> {
+    if lamp.kind == .Spot || lamp.kind == .Panel { return [seen_from(lamp.at, lamp.way, tangent_of(lamp), lamp.reach, near_of(lamp))] }
+    [seen_from(lamp.at, way, tangent_of(lamp), lamp.reach, near_of(lamp)) for way in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD]]
 }
 
 /// What is nearer throws no shadow: the bars of a window hide only a little of it, and a tube has a glass.
@@ -79,25 +91,61 @@ fn side_for(pictures: u64) -> u32 {
 fn Renderer.drop_lamp_map(mut me: Renderer) {
     if me.lamps.map is .Some(map) { me.device.free_picture(map) }
     me.lamps.map = .None
+    me.drop_second()
+    me.lamps.no_second = false
+    me.lamps.forget()
     me.bindings += 1
 }
 
+/// The lamps with a name for each one.
+fn named(lamps: [stage.Lamp]) -> Vec<stage.Lamp> { [if lamps[i].name > 0 { lamps[i] } else { stage.Lamp { name: NAMELESS + i.to_u32(), ..lamps[i] } } for i in 0..lamps.len()] }
+
 fn Renderer.sync_lamps(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let (views, firsts) = if scene.many_lamps { me.sync_crowd(scene) } else { me.lamps.list = scene.lamps.clone(); planned(scene.lamps) }
-    me.lamps.roofs = 0
-    if roofed(scene) && views.len() < stage.LAMP_VIEWS {
-        views.push(from_above(scene, me.quality.lamp_size / side_for(views.len() + 1)))
-        me.lamps.roofs = views.len()
+    let soft = scene.many_lamps
+    let wishes: Vec<Wanting> = []
+    let rain = roofed(scene)
+    if soft {
+        let (list, weights) = important(named(scene.lamps), scene.camera, me.aspect, stage.MANY_LAMPS)
+        if rain { wishes.push(Wanting { name: RAIN_NAME, many: 1, rank: std.f32.INFINITY }) }
+        for i in 0..list.len() { if list[i].views() > 0 && weights[i] > 0.0 { wishes.push(Wanting { name: list[i].name, many: list[i].views(), rank: weights[i] * nearness(list[i], scene.camera) }) } }
+        me.lamps.list = move list
+    } else {
+        me.lamps.list = named(scene.lamps)
+        for i in 0..std.num.min(me.lamps.list.len(), stage.LAMPS) { if me.lamps.list[i].views() > 0 { wishes.push(Wanting { name: me.lamps.list[i].name, many: me.lamps.list[i].views() }) } }
+        if rain { wishes.push(Wanting { name: RAIN_NAME, many: 1 }) }
     }
-    me.lamps.side = side_for(views.len())
-    me.lamps.views = move views
-    me.lamps.firsts = move firsts
-    if me.lamps.views.len() == 0 { return }
+    if me.lamps.tiles.is_empty() { me.lamps.forget() }
+    let passed = scene.time - me.lamps.shared
+    me.lamps.shared = scene.time
+    me.lamps.share_out(wishes, soft, (if passed > 0.0 { std.f32.min(passed, 0.1) } else { 1.0 / 60.0 }) / SHADE_SECONDS, if soft { std.num.clamp(scene.lamp_views, 1, stage.MOST_LAMP_VIEWS) } else { stage.LAMP_VIEWS })
+    me.lamps.firsts.clear()
+    me.lamps.parts.clear()
+    me.lamps.roofs = 0
+    let used: u64 = 0
+    for i in 0..me.lamps.list.len() {
+        if !soft && i >= stage.LAMPS { break }
+        let held = if me.lamps.list[i].views() == 0 { Option<u64>.None } else { me.lamps.holder(me.lamps.list[i].name) }
+        if held is .Some(at) && me.lamps.holders[at].lit {
+            let holder = me.lamps.holders[at]
+            me.lamps.firsts.push(holder.first.to_i32())
+            me.lamps.parts.push(holder.share)
+            me.lamps.look(holder.first, views_of(me.lamps.list[i]))
+            used = std.num.max(used, holder.first + holder.many)
+        } else { me.lamps.firsts.push(-1); me.lamps.parts.push(1.0) }
+    }
+    if me.lamps.holder(RAIN_NAME) is .Some(at) && me.lamps.holders[at].lit {
+        let first = me.lamps.holders[at].first
+        me.lamps.look(first, [from_above(scene, me.quality.lamp_size / me.lamps.side)])
+        me.lamps.roofs = first + 1
+        used = std.num.max(used, first + 1)
+    }
+    me.lamps.views = [one.view for one in me.lamps.tiles[0..used]]
+    if used == 0 { return }
     if me.lamps.map is .None {
         me.lamps.map = .Some(shadow_map(mut me.device, me.quality.lamp_size)?)
         me.bindings += 1
     }
-    while me.lamps.eyes.len() < me.lamps.views.len() {
+    while me.lamps.eyes.len() < used {
         let numbers = me.device.buffer(gpu.UNIFORM, FRAME * 4)?
         me.lamps.eyes.push(Eye { numbers, group: me.device.group(me.frame_layout, me.lit_by_nothing(numbers))? })
     }
@@ -132,15 +180,6 @@ fn Renderer.push_lamp(me: Renderer, i: u64, view: geo.Matrix, whole: bool, mut n
     for number in [at.x, at.y, at.z, kind, way.x, way.y, way.z, rim, colour.r, colour.g, colour.b, lamp.reach, 1.0 / std.f32.max(inner - rim, 0.0001), first, 2.0 * tangent_of(lamp) / tile, lamp.falls] { numbers.push(number) }
 }
 
-/// Chooses the lamps of this picture and their shadows.
-fn Renderer.sync_crowd(mut me: Renderer, scene: stage.Stage) -> (Vec<LampView>, Vec<i32>) {
-    let (list, weights) = important(scene.lamps, scene.camera, me.aspect, stage.MANY_LAMPS)
-    let (views, firsts, parts) = planned_many(list, weights, if roofed(scene) { stage.LAMP_VIEWS - 1 } else { stage.LAMP_VIEWS })
-    me.lamps.list = move list
-    me.lamps.parts = move parts
-    (views, firsts)
-}
-
 /// The light of the sky and of the lamps, as the camera sees them.
 fn Renderer.push_lights(me: Renderer, scene: stage.Stage, view: geo.Matrix, mut numbers: Vec<f32>, cells: bool = false) {
     let count = std.num.min(std.num.min(me.lamps.firsts.len(), me.lamps.list.len()), stage.LAMPS)
@@ -169,25 +208,6 @@ fn Renderer.push_dome(me: Renderer, scene: stage.Stage, mut numbers: Vec<f32>) {
     for light in sides {
         for number in [light.r, light.g, light.b, if apart { 1.0 } else { 0.0 }] { numbers.push(number) }
     }
-}
-
-fn Renderer.draw_lamp_shadows(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } {
-    let count = me.lamps.views.len()
-    if count == 0 { return }
-    let map = me.lamps.map ?? return
-    let tile = me.quality.lamp_size / me.lamps.side
-    for i in 0..count {
-        let one = me.lamps.views[i]
-        me.write_eye(scene, me.lamps.eyes[i], one.view, geo.Matrix {}, one.projection, [], tile, tile, .Light)
-    }
-    let pass = me.device.pass([], .Some(gpu.DepthPaint { view: map.view, clear: true }))
-    for i in 0..count {
-        pass.part(i.to_u32() % me.lamps.side * tile, i.to_u32() / me.lamps.side * tile, tile, tile)
-        pass.group(0, me.lamps.eyes[i].group)
-        let at = me.seat.sun_steps.len() + 1 + i
-        me.draw(mut pass, scene, me.seat.sights[at], detail, false, true, .Some(at))
-    }
-    pass.end()
 }
 
 /// Camera-space positions and linear colours. A negative radius skips the shadow test.

@@ -12,7 +12,7 @@ struct Eye {
     vec4 pixel;
 };
 
-layout(std140, set = 0, binding = EYES_AT) uniform Eyes { Eye eyes[29]; };
+layout(std140, set = 0, binding = EYES_AT) uniform Eyes { Eye eyes[53]; };
 // The camera, the squares of the picture and its pixels; from `hide.glsl`.
 layout(std140, set = 0, binding = HIDE_AT) uniform Hide { mat4 seen_as; uvec4 size; uvec4 late; };
 layout(std430, set = 0, binding = SQUARES_AT) buffer Squares { float squares[]; };

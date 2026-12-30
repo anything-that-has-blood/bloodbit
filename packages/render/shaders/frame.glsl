@@ -68,7 +68,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_sky_ground;
     // Four for each lamp: place and kind; the way to it and the cosine of the rim; colour and reach; the softness, the first shadow picture, the size of its pixels.
     vec4 engine_lamps[256];
-    mat4 engine_lamp_views[24];
+    mat4 engine_lamp_views[48];
     // From the world to where it was on the last picture.
     mat4 engine_before;
     // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun, and where fog by distance ends.
