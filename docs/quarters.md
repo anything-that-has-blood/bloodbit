@@ -123,7 +123,7 @@ quarters.Quarters.new(mut app, street, quarters.Form { look })          // `shap
 ```
 
 The colour of a corner and the picture are multiplied, near by and far away. Bricks go into the picture of a block as far as its texels show them, and farther away the wall has their mean colour. The far form takes the same smaller copies of the picture that the card shows near by, so a wall keeps its colour when a block becomes houses.
-It costs no memory more. `tools/bit suburb.cases open` shows a street of bricks. For files of your own, give `quarters.write` the pixels too: `quarters.write(street, form, folder, [], app.texels(look.picture))`.
+It costs no memory more, but each far part takes about three times as long to make, which a [finished game](#far-parts-in-files) does not do. `tools/bit suburb.cases open` shows a street of bricks. For files of your own, give `quarters.write` the pixels too: `quarters.write(street, form, folder, [], app.texels(look.picture))`.
 
 ## Ask it
 
@@ -164,7 +164,7 @@ impl quarters.Plots for Camp {
 - All houses share one `look`. The faces of `Simple.plain` get the mean colour that the picture has at their `uv`, or that of the whole picture when they have none.
 - The [rules of `layout`](layout.md) give walls no `uv`, so a picture on them needs your own `Plots`.
 - Without files the far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
-- A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either.
+- A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either. It would cost too much: four lamps take all 24 shadow pictures of `scene.many_lamps`, and each one is drawn again in every frame. At a place in `suburb` with 8 lamps in rooms that makes 1907 draws of 868, and half of the lamps still have none.
 - Bodies of the game that lie in a house, and who lives there, are the work of the game: the package `records` keeps what somebody changed.
 - A saved game does not hold the city. `start` makes it again, as it does with `land.Tiles`.
 - A browser has one thread. It makes the parts between its pictures, so there a fast ride shows simple forms for longer.
