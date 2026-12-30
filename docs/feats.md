@@ -39,6 +39,7 @@ for event in me.fight.events { .. }                                             
 
 - **`Fight.turn` is the last line**: it measures where the limbs are, and a picture shows them there. A line after it that bends a limb makes both differ.
 - **`way`** is the wish of the player, as far as the move leaves it, with the way of the move and the push of a blow. It goes to the walker, so a wall stops a dodge. **`yaw`** is the angle: to the target, and no turn while the blade is sharp.
+- **Nobody stands in somebody else.** Two who live come no nearer than `fight.apart`, 0.9 m from middle to middle: `way` takes away what leads into the other one, also from a dodge and from the push of a blow, and leaves the way past him. Two who began in one place part slowly. 0 turns it off. For several opponents let each go round to a side of his own, as `Bailey.think` does, or one stands behind the other.
 - **An opponent of the computer calls the same `ask`.** Set `fight.all[foe].target = .Some(hero)`.
 - **`events`**: `Swing`, `Cut`, `Block`, `Parry`, `Slip` (a dodge saved it), `Break` (the guard is broken) and `Fall`, with who, whom, the zone, the place, the way of the blade and the harm. A game with rules of its own fills `feats.Event` itself and has more words for it: `Clash` (blade on blade), `Blow` (it cuts nothing), `Sever`, `Bash` (with the shield), `Scrape`, `Thump` (a body on the ground) and `Step`.
 - **Life, breath and side** are fields of `fight.all[who]`. `fight.revive(mut scene, who, 100.0)` brings one back.

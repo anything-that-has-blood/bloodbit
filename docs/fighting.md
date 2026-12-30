@@ -49,7 +49,7 @@ These two fights and the package [`feats`](feats.md), which [bailey](../examples
 | The sounds | `feats.Noises`, the 13 sounds of these two games. `noises.tell` has one sound and one loudness for each deed, and `fray.Show` and `feats.Feel` both call it. `bailey` had five simple ones before, and its start takes a fraction of a second longer now | the same to the last bit in all three games |
 | Hits on the body | `feats.give`: `scene.jolt` for the limb that was met, for the arm behind the shield and for the arm that struck, with the strengths of `steel`. `Fight` calls it and `scene.give_way` by itself | steel: the same to the last bit. bailey: each blow comes at the same moment. A player who only strikes falls 0.7 times in a minute after 0.9, in 24 fights, which is inside of what chance does |
 
-**The opponent stays apart.** `fray.Mind` steers `steel` and `sinew`, and it was tried for the warriors of `bailey`, who only wait 1.3 to 2.9 s between two blows. It made that game worse for this reason: a warrior has no shield and long moves. What `Mind` does against a blow, a shield or a dodge, becomes a step back, and a player who presses only one button breaks off what is left. Two runs of measures, 60 s each, with a player who strikes 2.5 times in a second:
+**The opponent stays apart.** `fray.Mind` steers `steel` and `sinew`, and it was tried for the warriors of `bailey`, who only waited 1.3 to 2.9 s between two blows then. It made that game worse for this reason: a warrior has no shield and long moves. What `Mind` does against a blow, a shield or a dodge, becomes a step back, and a player who presses only one button breaks off what is left. Two runs of measures, 60 s each, with a player who strikes 2.5 times in a second:
 
 | The warriors | Blows of theirs | The player falls | Warriors felled |
 | --- | --- | --- | --- |
@@ -57,6 +57,16 @@ These two fights and the package [`feats`](feats.md), which [bailey](../examples
 | with `Mind`, the best of 14 settings, the same 24 fights | 6.5 | 0.2 | 2.8 |
 
 The settings were a skill from 0 to 0.95, a pause between blows, a guard with the move `block`, a blow back at once after a hit, and no answer to a threat. The best one looked as good as the old warriors in the 12 fights that chose it (the player fell 0.9 times), and not in the 24 new ones: judge a setting by fights that did not choose it. `Mind` needs a fighter with a shield, so first give the warriors one, as a change of the game that a person judges.
+
+**Nobody stands in somebody else in `bailey`.** The walkers knew only walls, so the two warriors came to one place and stood there in each other. `Fight.way` keeps all who live 0.9 m apart now, and each warrior goes round the player to a side of his own. That alone made the fights easier, because one warrior stood further away and 50 % of the blows hit in place of 59 %. So their blows go 0.2 m further, and they wait 1.2 to 2.7 s in place of 1.3 to 2.9. 72 fights before and 72 after, 60 s each, 2.5 strikes in a second:
+
+| The player | Turns in each other, of 3,600 | Blows of theirs | The player falls | Warriors felled |
+| --- | --- | --- | --- | --- |
+| only strikes, without a lock | 826, now 0 | 21.7, now 20.2 | 2.3, now 1.9 | 0, now 0 |
+| only strikes, with the lock | 5, now 0 | 2.3, now 2.8 | 0, now 0.06 | 10.2, now 10.5 |
+| lifts the shield when a blow comes | 409, now 0 | 8.9, now 9.1 | 0.97, now 0.94 | 3.7, now 2.8 |
+
+A player with the lock who only strikes still wins against both: that is the weak place of `bailey`.
 
 ## What the tests show
 
