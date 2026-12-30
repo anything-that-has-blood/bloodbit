@@ -1,0 +1,74 @@
+/// Saves that stop no picture: the turn gives a copy away, and another thread writes its text.
+namespace bloodbit
+
+/// A save under way: the box with the copy, and later the text.
+struct Scribe { copy: u64, text: Option<Vec<u8>> = Option.None }
+
+impl Job for Scribe { fn work(mut me: Scribe) {} }
+
+/// `name` is empty when a newer save took its place.
+struct Copying { name: str, away: Away<Scribe> }
+
+/// Writes the text of a copy, when it has this type. A game with `app.save_copy` has it among its jobs: `fn job(box: u64) { let _ = bloodbit.write_on<City>(box) }`.
+pub fn write_on<T: papers.Kept + std.Portable + std.Storable>(box: u64) -> bool {
+    while true {
+        match move std.hot.try_box_claim<Load<Scribe>>(box) {
+            .Claimed { value: load } => {
+                if load.value.text is .None {
+                    load.value.text = std.hot.try_with_box<T, Vec<u8>>(load.value.copy) { copy => std.bytes.of_str(papers.text_of<T>(copy)) }
+                    if load.value.text is .Some(_) { let _ = std.hot.try_box_drop<T>(load.value.copy) }
+                }
+                let done = load.value.text is .Some(_)
+                std.hot.box_put(box, move load)
+                return done
+            }
+            .Busy => {}
+            _ => return false
+        }
+    }
+    false
+}
+
+/// Keeps a value as text in a file of its own, and no picture waits for it: `app.save_copy("city.save", me.city.clone())`. `app.load_copy` has it at once.
+/// The turn costs only the copy. Another thread writes the text, for which `Game.job` calls `bloodbit.write_on`. A large file goes to the disk in parts over some turns and takes the place of the old one when it is whole.
+pub fn App.save_copy<T: papers.Kept + std.Portable + std.Storable>(mut app: App, name: str, move value: T) {
+    app.saves.no_copy(name)
+    app.saves.copies.push(Copying { name: name.clone(), away: app.beside(Scribe { copy: std.hot.box_new_shared(move value) }, name: "a save") })
+}
+
+/// The value that `save_copy` kept last under this name: `me.city = app.load_copy<City>("city.save") ?? return`. Nothing when there is none, or when its text is wrong: `app.faults` says where.
+pub fn App.load_copy<T: papers.Kept + std.Portable + std.Storable>(mut app: App, name: str) -> Option<T> {
+    let bytes = app.saved_file(name) ?? []
+    for one in app.saves.copies { if one.name == name { let _ = write_on<T>(one.away.box); bytes = (one.away.look { scribe => scribe.text.clone() } ?? .None) ?? [] } }
+    if bytes.is_empty() { return .None }
+    let paper = papers.read_paper(name, bytes)
+    let value: T = papers.at_spot(mut paper, 0)
+    for fault in paper.faults { app.fault(fault) }
+    if paper.faults.is_empty() { .Some(move value) } else { .None }
+}
+
+/// Whether a save of `save_copy` is still on its way to its text or to the disk.
+pub fn App.is_saving(app: App) -> bool { !app.saves.copies.is_empty() || !app.saves.slow.is_empty() }
+
+/// What is under way with this name is old now.
+fn Saves.no_copy(mut saves: Saves, name: str) { for one in mut saves.copies { if one.name == name { one.name = "" } } }
+
+/// Takes the texts that are ready.
+fn App.take_copies(mut app: App) {
+    for one in std.mem.take(mut app.saves.copies) {
+        if move app.back(one.away) is .Some(back) { let (scribe, _) = move back; app.keep_text(one.name, move scribe) } else { app.saves.copies.push(one.clone()) }
+    }
+}
+
+/// Before the game ends or begins again: writes here what no other thread began, and waits for the rest.
+fn App.end_copies<G: Game + std.Storable>(mut app: App) {
+    for one in std.mem.take(mut app.saves.copies) {
+        do_job<G>(one.away.box)
+        if move one.away.take() is .Some(scribe) { app.keep_text(one.name, move scribe) }
+    }
+}
+
+fn App.keep_text(mut app: App, name: str, move scribe: Scribe) {
+    if name == "" { return }
+    if move scribe.text is .Some(text) { app.save_file(name, move text) } else { app.fault("`$name` is not saved: `job` of the game must call `bloodbit.write_on` with the type of `save_copy`") }
+}

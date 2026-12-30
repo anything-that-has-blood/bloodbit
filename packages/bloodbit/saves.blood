@@ -5,6 +5,8 @@ namespace bloodbit
 struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [], safe: bool = true
     /// Files of the game with their names, those that are new or gone since the last write, and those that nobody reads again.
     files: std.Map<str, Vec<u8>> = std.Map.new(), new_files: Vec<str> = [], gone: Vec<str> = [], out: Vec<(str, Vec<u8>)> = []
+    /// What `save_copy` gave away, and large files on their way to the disk, with how much of each is there.
+    copies: Vec<Copying> = [], slow: Vec<(str, u64)> = []
 }
 
 const SAVE_MARK: str = "bloodbit save 1\n"
@@ -42,6 +44,7 @@ const A_FILE: str = "files/"
 /// Keeps bytes in a file of their own under a name with an ending: `app.save_file("one.save", bytes)`. For what is too large for `save`, which writes all its values again each time.
 /// The files lie in a folder beside the other saves. The engine reads them before the game starts, so `saved_file` has them at once.
 pub fn App.save_file(mut app: App, name: str, move bytes: Vec<u8>) {
+    app.saves.no_copy(name)
     let _ = app.saves.files.insert(name.clone(), move bytes)
     if !app.saves.new_files.contains(name) { app.saves.new_files.push(name.clone()) }
     app.saves.gone.retain({ (one: str) -> bool => one != name })
@@ -52,10 +55,16 @@ pub fn App.save_file(mut app: App, name: str, move bytes: Vec<u8>) {
 pub fn App.saved_file(app: App, name: str) -> Option<Vec<u8>> { .Some((app.saves.files.lookup_str(name) ?? return .None).clone()) }
 
 /// The names of the kept files, in the order of the alphabet.
-pub fn App.saved_files(app: App) -> Vec<str> { let names = [one.clone() for one in app.saves.files.keys()]; names.sort(); names }
+pub fn App.saved_files(app: App) -> Vec<str> {
+    let names = [one.clone() for one in app.saves.files.keys()]
+    for one in app.saves.copies { if one.name != "" && !names.contains(one.name) { names.push(one.name.clone()) } }
+    names.sort()
+    names
+}
 
 /// Takes a kept file away.
 pub fn App.unsave_file(mut app: App, name: str) {
+    app.saves.no_copy(name)
     if app.saves.files.remove(name).is_none() { return }
     app.saves.new_files.retain({ (one: str) -> bool => one != name })
     app.saves.gone.push(name.clone())
@@ -188,6 +197,30 @@ fn wrote(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     } catch { std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("The game cannot save into `$path`: $kind"); false } }
 }
 
+/// So many bytes of a large file go to the disk in one turn.
+const PART: u64 = 262144
+
+/// Writes the next part of the first large file. It stands beside the old one until it is whole, so a game that breaks off here keeps the old one. `all`: the whole rest, for the end of the game.
+fn Saves.write_on(mut saves: Saves, all: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    while true {
+        if saves.slow.is_empty() { return }
+        let (name, begin) = saves.slow[0].clone()
+        let bytes = saves.files.lookup_str(name) ?? { let _ = saves.slow.remove(0) ?? return; continue }
+        let (place, end) = (saves.place_of(name), if all { bytes.len() } else { std.num.min(begin + PART, bytes.len()) })
+        let there = try {
+            if begin == 0 { std.sys.Fs.make_dir_all(folder_of(place))? }
+            let file = std.sys.Fs.open("$place.part", if begin == 0 { .Truncate } else { .Append })?
+            let whole = try { std.sys.Fs.write_all(file, bytes[begin..end])?; true } catch { std.sys.IoError { .. } => false }
+            std.sys.Fs.close(move file)?
+            if whole && end == bytes.len() { std.sys.Fs.rename("$place.part", place)? }
+            if !whole { std.sys.Stdio.eprintln("The game cannot save into `$place`: is the disk full?") }
+            whole
+        } catch { std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("The game cannot save into `$path`: $kind"); false } }
+        if there && end < bytes.len() { saves.slow[0].1 = end } else { let _ = saves.slow.remove(0) ?? return }
+        if !all { return }
+    }
+}
+
 fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
     for (name, bytes) in std.mem.take(mut saves.out) { if saves.path != "" { put_file(saves.place_of(name), bytes) } }
     let fresh = std.mem.take(mut saves.fresh)
@@ -199,7 +232,8 @@ fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
         if !saves.cloud.contains(name) { saves.cloud.push(name.clone()) }
     }
     for name in new_files {
-        if saves.files.lookup_str(name) is .Some(bytes) { put_file(saves.place_of(name), bytes) }
+        saves.slow.retain({ (one: (str, u64)) -> bool => one.0 != name })
+        if saves.files.lookup_str(name) is .Some(bytes) { if bytes.len() > PART && !(std.os.target() is .Wasm) { saves.slow.push((name.clone(), 0)) } else { put_file(saves.place_of(name), bytes) } }
         if !saves.cloud.contains("$A_FILE$name") { saves.cloud.push("$A_FILE$name") }
     }
     if !saves.cloud.contains("") { saves.cloud.push("") }

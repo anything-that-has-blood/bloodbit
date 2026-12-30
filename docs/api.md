@@ -33,6 +33,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Things that stop each other are bodies of a `bump.Space`: balls, boxes, capsules, free convex shapes (`space.hull(points)`), groups and triangles, see [bodies](bump.md#how-to-use-it).
 - Hundreds of bodies with weight: `fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ())` of the game comes after `turn`, and `step(mut me.space, app.seconds)` runs on all threads: [bodies](bump.md#bodies-with-weight-on-all-threads).
 - The picture of the game for a save or a photo: `app.snap()`, then `app.snapped()` some turns later, `picture.resized(480, 270)`, `picture.png()`, `bloodbit.pixels_of(bytes)`. The clock of the player: `app.now`, `app.zone`.
+- The rules of a large world as a file, without a picture that waits: `app.save_copy("city.save", me.city.clone())`, `app.load_copy<City>("city.save")`, `app.is_saving()`, with `bloodbit.write_on<City>(box)` in `job`, see [saving.md](saving.md#the-rules-alone)
 - Files of your own: `app.save_file("one.save", bytes)`, `app.saved_file`, `app.saved_files`, `app.unsave_file`, and `app.write_file` for a photo, see [saving.md](saving.md#files-of-your-own).
 - What stays for the next start: `app.save("best", 12)`, and `app.saved<i64>("best")` also in `start` (`.None` at first). A struct needs `@derive(bind.Pack)`, which is part
   of Blood. `app.unsave("best")` throws it away. It lies in one file of the system, in a browser in the storage of the page.

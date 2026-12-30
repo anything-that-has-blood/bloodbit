@@ -1,0 +1,98 @@
+namespace bloodbit
+
+@derive(papers.Kept) struct Hoard { name: str = "", coins: Vec<u32> = [] }
+struct Dragon { hoard: Hoard = Hoard {}, wakes: bool = false }
+
+impl Game for Dragon {
+    fn start(mut app: App) -> Dragon { app.pause_menu(); Dragon {} }
+    fn job(box: u64) { let _ = write_on<Hoard>(box) }
+    fn turn(mut me: Dragon, mut app: App) {
+        me.hoard.coins.push(me.hoard.coins.len().to_u32() * 7)
+        if app.input.pressed(.S) || app.quitting() { app.save_copy("hoard.save", me.hoard.clone()) }
+        if me.wakes { me.wakes = false; app.save_copy("hoard.save", me.hoard.clone()); me.hoard.coins = []; me.hoard = app.load_copy<Hoard>("hoard.save") ?? Hoard { name: "lost" } }
+    }
+}
+
+fn wealth(count: u64) -> Hoard { Hoard { name: "gold", coins: [(i * 48271 % 2147483647).to_u32() for i in 0..count] } }
+
+test "a copy is saved as it was in that turn, also when it is read in the same one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Dragon>()
+        for _ in 0..3u32 { trial.turn([]) }
+        trial.down(.S)
+        assert trial.game.hoard.coins.len() == 4 && !trial.app.is_saving()
+        trial.up(.S)
+        let back: Hoard = trial.app.load_copy<Hoard>("hoard.save") ?? Hoard {}
+        assert back.coins == [0u32, 7, 14, 21] && trial.app.saved_files() == ["hoard.save"]
+        assert trial.app.saved_file("hoard.save") == .Some(std.bytes.of_str(papers.text_of(back)))
+        trial.game.wakes = true
+        trial.turn([])
+        assert trial.game.hoard.coins.len() == 6 && trial.app.faults == []
+        let none: Option<Hoard> = trial.app.load_copy<Hoard>("other.save")
+        assert none is .None
+    }
+}
+
+test "the newest copy wins, and what no thread began is written before the end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = App { menu: a_menu() }
+        app.save_copy("a.save", wealth(3))
+        app.save_copy("b.save", wealth(4))
+        app.save_copy("a.save", wealth(5))
+        app.save_copy("c.save", wealth(6))
+        app.save_file("c.save", [1u8])
+        assert app.is_saving() && app.saved_file("a.save") is .None
+        assert (app.load_copy<Hoard>("a.save") ?? Hoard {}).coins.len() == 5
+        app.end_copies<Dragon>()
+        assert !app.is_saving() && app.saved_file("c.save") == .Some([1u8])
+        assert (app.load_copy<Hoard>("a.save") ?? Hoard {}).coins.len() == 5 && (app.load_copy<Hoard>("b.save") ?? Hoard {}).coins.len() == 4
+        app.save_file("a.save", std.bytes.of_str("coins = 3 4\n"))
+        let broken: Option<Hoard> = app.load_copy<Hoard>("a.save")
+        assert broken is .None && app.faults.len() > 0
+    }
+}
+
+test "a game that names no scribe hears that nothing is saved" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = App { menu: a_menu() }
+        app.save_copy("a.save", wealth(3))
+        app.end_copies<Quarry>()
+        assert app.saved_file("a.save") is .None && app.faults.len() == 1 && app.faults[0].contains("write_on")
+    }
+}
+
+test "a large file takes the place of the old one when it is whole, and a broken off one leaves it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let folder = ".cache/test/large"
+        if there(folder) { std.sys.Fs.remove_tree(folder)? }
+        let app = App { menu: a_menu() }
+        app.saves = Saves.read("$folder/Game.save")
+        let (one, two) = ([(i % 251).to_u8() for i in 0..PART * 3 + 5], [(i % 13).to_u8() for i in 0..PART * 3])
+        app.save_file("city.save", one.clone())
+        for _ in 0..5u32 { app.saves.write(); app.saves.write_on(false) }
+        assert !app.is_saving() && std.sys.Fs.read("$folder/Game/city.save")? == one
+        app.save_file("city.save", two.clone())
+        for _ in 0..2u32 { app.saves.write(); app.saves.write_on(false) }
+        assert app.is_saving()
+        let next = App { menu: a_menu() }
+        next.saves = Saves.read("$folder/Game.save")
+        assert next.saved_file("city.save") == .Some(one.clone())
+        app.save_file("city.save", one[0..PART + 9].to_vec())
+        app.saves.write()
+        app.saves.write_on(true)
+        assert !app.is_saving() && std.sys.Fs.read("$folder/Game/city.save")? == one[0..PART + 9].to_vec() && !there("$folder/Game/city.save.part")
+    }
+}
+
+test "who leaves from the pause menu gives the game its last turn, in which it saves" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Dragon>()
+        trial.press(.Escape)
+        let coins = trial.game.hoard.coins.len()
+        for _ in 0..3u32 { trial.turn([]) }
+        assert trial.app.pause.open && trial.game.hoard.coins.len() == coins && trial.app.saved_files() == []
+        trial.app.menu.focus(trial.app.pause.quit)
+        trial.press(.Enter)
+        assert trial.app.quitting() && (trial.app.load_copy<Hoard>("hoard.save") ?? Hoard {}).coins.len() > coins
+    }
+}

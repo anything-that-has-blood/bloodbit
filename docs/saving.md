@@ -1,11 +1,12 @@
 # Saving
 
-Four ways, from small to large.
+Five ways, from small to large.
 
 | What | How |
 | --- | --- |
 | One value, such as the best score or the options | `app.save("best", 12)` and `app.saved<i64>("best")` |
 | The whole game: the scene, the camera, the bodies and your struct | `app.save_game("quick", me)` and `app.load_game("quick", mut me)` |
+| The rules of a large world, and no picture waits | `app.save_copy("city.save", me.city.clone())` and `app.load_copy<City>("city.save")` |
 | Bytes of your own: a large world, a picture of it | `app.save_file("one.save", bytes)` and `app.saved_file("one.save")` |
 | What the player pressed, to play it again | `tools/bit GAME save NAME`, `BLOODBIT_TAPE` |
 
@@ -24,7 +25,7 @@ if app.saved_file("company1.save") is .Some(bytes) { ... }                    //
 - `bloodbit.pixels_of(bytes)` gives the picture back, for `menu.image`.
 - `app.write_file("photos/harbour.png", bytes)` writes a file for the player: the game does not read it again.
 - `app.now` and `app.zone` are the clock of the player for the date of a save: `std.time.at_offset(app.now, app.zone)`. Without a window it always says the same.
-- `app.quitting()` is true in the last turn, after the player closed the window. What is saved there still comes to the disk.
+- `app.quitting()` is true in the last turn, after the player closed the window. What is saved there still comes to the disk. The game gets this turn also when its player leaves from the pause menu.
 
 ## The whole game
 
@@ -49,22 +50,26 @@ After `load_game` all nodes, materials, geometries and bodies have the names tha
 
 ## The rules alone
 
-A town of thousands of people needs no scene in its save, because the picture follows from the rules. The packages `papers` and `app.save_file` do it:
+A town of thousands of people needs no scene in its save, because the picture follows from the rules. `app.save_copy` does it, and no picture waits:
 
 ```blood
-app.save_file("city.save", std.bytes.of_str(papers.text_of(me.town)))
+fn job(box: u64) { let _ = bloodbit.write_on<Town>(box) }                    // among the jobs of the game, joined with ||
 
-let paper = papers.read_paper("city.save", app.saved_file("city.save") ?? return)
-let town: Town = papers.at_spot(mut paper, 0)
-if !paper.faults.is_empty() { return }                                       // the file is broken: `faults` says where
+app.save_copy("city.save", me.town.clone())                                  // the town of this turn
+
+let town = move app.load_copy<Town>("city.save") ?? return                   // nothing saved, or a broken file: `app.faults` says where
 papers.stay_within(mut town, mut me.town)                                    // texts of files and maps of ways come from the town of today
 me.town = move town
 ```
 
+- **The turn pays only for the copy.** The city of `downtown` needs 2 ms for it, where the text of 4.4 MB took about 110 ms of one frame (Intel Xeon at 2.30 GHz, busy). Another thread writes the text, and a file of more than 256 KB goes to the disk in parts, one in each turn.
+- The save is the moment of the call. `load_copy` has it at once, also in the same turn, and `app.is_saving()` says whether it is still on its way. The old file stays until the new one is whole, so a crash in between loses only the new one. A game that ends waits for its saves.
+- In a browser there is one thread, so there the text is written in one piece after a turn.
+- Without `write_on` for this type in `job` nothing is saved, and `app.faults` says so.
 - `roads.Net` with its `Traffic`, `folk.Folk`, `goods.Goods` and `hunt.Hunt` go on after it exactly as without the save: the jams and the ways of the cars, who walks where, who talks and who thinks next. A town of `bustle` has all of them in it.
 - Cars of a save find their way when a street is gone since, and people keep the names of their deeds when their file changed.
 - `me.town` can be a [simulation of `orders`](orders.md): it is `papers.Kept` when the world and its orders are.
-- A save of the world alone is enough too: [`balsa`](../examples/balsa/town.blood) writes its `Town`, reads it with `read_town` and gives it to the simulation with `me.town.change(town)`. Its test runs a town and its copy from the save side by side, and their texts stay the same.
+- A save of the world alone is enough too: [`balsa`](../examples/balsa/town.blood) writes its `Town` with `save_copy`, also when the player leaves, and gives it to the simulation with `me.town.change(town)`. Its test runs a town and its copy from the save side by side, and their texts stay the same.
 - [`downtown`](../examples/downtown/downtown.blood) saves its whole district in this way: streets with their traffic, people, the search of the police, jobs, hour and weather.
 
 ## The file

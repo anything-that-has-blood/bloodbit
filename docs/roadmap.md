@@ -182,7 +182,7 @@ Optional packages:
 
 An example:
 
-- **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet. [downtown](../examples/downtown/downtown.blood) has them. Left: 60 pictures in a second at 2560 x 1440 on a true graphics card, a limit for its memory, sessions of bots, and a save that stops no picture: all of the district is one text now.
+- **Downtown** ([#87](https://github.com/anything-that-has-blood/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet. [downtown](../examples/downtown/downtown.blood) has them. Left: 60 pictures in a second at 2560 x 1440 on a true graphics card, a limit for its memory, and sessions of bots.
 
 ## A world the size of a planet
 

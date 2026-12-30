@@ -126,7 +126,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Numbers and levels in text files** (data, config, balance, toml, tuning, hot reload, materials, textures and pictures by name, colours, light, sky and fog as text): `app.content`, see [content.md](content.md), [golf](../examples/golf/golf.blood)
 - **High score and achievements** (score, best, leaderboard, trophy, statistics): `app.save("best", ..)`, `app.score`, `app.award`, see [shipping.md](shipping.md), [coins](../examples/coins/coins.blood)
 - **Things for money** (purchase, in-app purchase, buy, price, restore, store, unlock, premium): `app.offers`, `app.buy`, `app.owns`, see [shipping.md](shipping.md#things-for-money), [bazaar](../examples/bazaar/bazaar.blood)
-- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, only the rules of a town or a world `papers.text_of`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
+- **Save and checkpoint** (autosave, load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, only the rules of a town or a world, without a stop, `app.save_copy`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
 - **A world that remembers** (persistent, open world, chest stays open, differences): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
 - **Mods** (modding, addons, content packs, texture pack, resource pack, user content, players add content, replace models, scripting, lua, sandbox for code): the package `mods`, see [mods.md](mods.md), [tarn](../examples/tarn/kinds.blood)
 
