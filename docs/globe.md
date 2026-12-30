@@ -51,6 +51,13 @@ Heights are over the ellipsoid. Maps count from the mean sea, which lies up to 1
 
 The tests compare `EARTH` with the published example of the IOGP (guidance note 7-2, method 9602) to a millimetre.
 
+## Sky and shadows
+
+- `heavens` ([sky.md](sky.md#sun-moon-and-stars)) turns with the middle of the world: give `show` the spot of `standing`, and `shape.up(eye)` as its last value.
+- The shadows of the sun reach as far as its `reach`. On the ground 400 m keep those of small things sharp; from an aeroplane those of mountains count. So let it grow with the height, as `Landfall.light` does: `me.heavens.sun.reach = geo.clamp(over_the_ground * 3.0, 400.0, 100000.0)`.
+- The sun does not have `pages: true` here ([pages.md](pages.md)): the corners of the ground slide with the eye, so the pages would be painted anew in each picture.
+- Set `scene.air` once in `start` too, or a page in a browser does not have its shader.
+
 ## The ground
 
 A type with the trait `globe.Ground` says it all. It runs on other threads, and the same place must always give the same answer.

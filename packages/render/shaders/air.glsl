@@ -26,8 +26,12 @@ float engine_air_enter(float height, float radius, float rise) {
     return under <= 0.0 ? 0.0 : more / (sqrt(under) - half_way);
 }
 
-// The longest way through the air that the picture has. For an eye above the air it ends where a way touches the ground at the horizon.
-float engine_air_long(float farthest, float height, float radius) { return height > ENGINE_AIR_HIGH ? min(farthest, sqrt(ENGINE_AIR_HIGH * (2.0 * radius + ENGINE_AIR_HIGH))) : farthest; }
+// The longest way through the air that the picture has. For an eye above the air each way has its own: to the ground, or past it to its lowest place. So the ground always lies at the end of the picture.
+float engine_air_long(float farthest, float height, float radius, float rise, float start) {
+    if (start <= 0.0) return farthest;
+    float past = (radius + height) * sqrt(max(1.0 - rise * rise, 0.0));
+    return max(-(radius + height) * rise - start - sqrt(max((radius - past) * (radius + past), 0.0)), 0.001);
+}
 
 // Rows lie close together at the horizon. `apart`: the sky ends at the horizon, so its two halves do not mix.
 float engine_air_row(float angle, float horizon, float rows, bool apart) {

@@ -58,8 +58,8 @@ void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through)
     through = vec3(1.0);
     if (engine_air.z <= 0.0) return;
     float rise = clamp(dot(way, engine_air_up.xyz), -1.0, 1.0);
-    float start = engine_air_enter(engine_air.x, engine_air.y, rise), long_way = engine_air_long(engine_air.z, engine_air.x, engine_air.y);
-    float far = clamp(metres * 0.001 - start, 0.0, long_way), share = sqrt(far / long_way);
+    float start = engine_air_enter(engine_air.x, engine_air.y, rise), long_way = engine_air_long(engine_air.z, engine_air.x, engine_air.y, rise, start);
+    float gone = max(metres * 0.001 - start, 0.0), far = min(gone, long_way), share = sqrt(far / long_way);
     float angle = asin(rise), horizon = engine_air_horizon(engine_air.x, engine_air.y);
     float row = engine_air_row(angle, horizon, ENGINE_AIR_BEFORE.w, false);
     if (start > 0.0) {
@@ -76,5 +76,11 @@ void engine_air_before(vec3 way, float metres, out vec3 light, out vec3 through)
     float part = engine_air_part(start, rise, far, ends.x, ends.y);
     vec3 near_light = slice < 0.5 ? vec3(0.0) : engine_air_read(at + vec2(mod(slice - 1.0, 8.0), floor((slice - 1.0) / 8.0)) * ENGINE_AIR_BEFORE.zw);
     light = mix(near_light, engine_air_read(at + vec2(mod(slice, 8.0), floor(slice / 8.0)) * ENGINE_AIR_BEFORE.zw), part);
+    // Behind the lowest place of a way the air is as thick again.
+    if (start > 0.0) {
+        float more = clamp(gone / long_way - 1.0, 0.0, 1.0);
+        light += light * through * more;
+        through = pow(through, vec3(1.0 + more));
+    }
 }
 #endif

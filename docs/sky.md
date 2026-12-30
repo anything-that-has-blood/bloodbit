@@ -42,7 +42,7 @@ sky.show(mut app.scene, heavens.Moment.at(2026, 9, 24, 18.5), heavens.Spot { nor
 
 - `new` makes the sun of the scene, so do not make another one. Call `show` in each turn, after the camera has moved.
 - The hours are those of Greenwich (UTC). `moment.later(seconds)` is a time after it, and it goes back with a number below 0.
-- In the scene x is east, y is up, and north is -z.
+- In the scene x is east, y is up, and north is -z. On a [round world](globe.md) the spot is the middle of the world, and `up: shape.up(eye)` as the last value of `show` says where the eye has its night.
 - The moon has its true phase, and at night its light takes the place of that of the sun. `moonlight` is brighter than in nature, `starlight` says how bright the stars are, and `moon_size` makes the moon larger, as painters do.
 - `moment.view(spot)` only gives the ways and how much of the moon is lit, for a sundial, a calendar or a tide.
 - The stars are the 2,061 brightest ones in their places and colours. Planets, the band of the Milky Way and eclipses are not there. The air bends no light, so the sun sets some minutes earlier than in a calendar.

@@ -183,12 +183,6 @@ float beside_sun(float side, float rise, float sun_rise) {
     return clamp(rise * sun_rise + sqrt(max((1.0 - rise * rise) * (1.0 - sun_rise * sun_rise), 0.0)) * (1.0 - 2.0 * side * side), -1.0, 1.0);
 }
 
-// From above the air a way ends at the ground, or the thick air below it would count.
-float before_ground(float far, float height, float rise, float start) {
-    float ground = start > 0.0 ? to_ball(height, rise, 0.0, true) : -1.0;
-    return ground > 0.0 ? min(far, ground) : far;
-}
-
 void main() {
     vec2 pixel = gl_FragCoord.xy;
     float height = planet.z, farthest = planet.w, sun_rise = ozone.w;
@@ -227,8 +221,8 @@ void main() {
         float share = (at.x - 0.5) / (ENGINE_AIR_DEPTH.z - 1.0);
         float rise = sin(engine_air_angle(at.y, horizon, ENGINE_AIR_DEPTH.w, false));
         float start = engine_air_enter(height, planet.x, rise), eye = engine_air_height(height, planet.x, rise, start);
-        float own_rise = ((planet.x + height) * rise + start) / (planet.x + eye), far = max(share * share * engine_air_long(farthest, height, planet.x), 0.00001);
-        painted.rgb = depth_along(eye, own_rise, before_ground(far, eye, own_rise, start), 32) / far;
+        float own_rise = ((planet.x + height) * rise + start) / (planet.x + eye), far = max(share * share * engine_air_long(farthest, height, planet.x, rise, start), 0.00001);
+        painted.rgb = depth_along(eye, own_rise, far, 32) / far;
         return;
     }
     vec2 at = pixel - ENGINE_AIR_BEFORE.xy;
@@ -238,10 +232,9 @@ void main() {
     float share = (tile.x + tile.y * 8.0 + 1.0) / ENGINE_AIR_SLICES;
     float rise = sin(engine_air_angle(at.y, horizon, ENGINE_AIR_BEFORE.w, false));
     float ahead = beside_sun((at.x - 0.5) / (ENGINE_AIR_BEFORE.z - 1.0), rise, sun_rise);
-    float far = share * share * engine_air_long(farthest, height, planet.x);
-    float start = engine_air_enter(height, planet.x, rise), eye = engine_air_height(height, planet.x, rise, start), there = planet.x + eye;
+    float start = engine_air_enter(height, planet.x, rise), far = share * share * engine_air_long(farthest, height, planet.x, rise, start), eye = engine_air_height(height, planet.x, rise, start), there = planet.x + eye;
     float own_rise = ((planet.x + height) * rise + start) / there;
-    Seen seen = look(eye, own_rise, before_ground(far, eye, own_rise, start), ((planet.x + height) * sun_rise + start * ahead) / there, ahead, 32);
+    Seen seen = look(eye, own_rise, far, ((planet.x + height) * sun_rise + start * ahead) / there, ahead, 32);
     painted = vec4(seen.light * sun_light.rgb, 1.0);
 }
 #endif
