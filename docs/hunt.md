@@ -39,7 +39,9 @@ for event in me.hunt.take_events() { me.police.follow(mut me.town, me.hunt, even
 
 - `flees` names somebody who drives and is no player: the number in the search, and the car. `rams` and `gives_up` say how near a car must be to be rammed.
 - `police.all` has each car with its `bars`, for the picture. `police.has(id)` says whether a car is one of them.
-- Whose car does not drive any more is out of the search, and so is one on foot who lies hurt: `hunt.lose(who)` does it. The post sends another one when it has more.
+- Whose car does not drive any more is out of the search, and so is one on foot who lies hurt: `hunt.lose(who)` does it, and `hunt.guard` brings one of the game back. The post sends another one when it has more.
+- With `foot: "watch"` two officers (`crew`) get out where a car can go no nearer to somebody on foot, run after them, and get in again when it is over. `watch` is a `[kind]` of the search, and a group and a day of the town. When the car has to shut a road or to follow a car, it drives on without them.
+- With `siren: true` the cars are faster on the way to somebody, no light at a junction stops them or those before them, and nobody steps on the crossing before them.
 - The bars fit the road: from the car in its middle to the edge, also on an avenue with four lanes.
 
 [`night.blood`](../examples/dragnet/night.blood) and [`police.blood`](../examples/downtown/police.blood) use it. Without `bustle` the traffic of [`roads`](roads.md) alone does some of it, with `traffic.send`, `traffic.lead` and `traffic.things`, but nothing has weight then.
@@ -100,7 +102,7 @@ All fields with their first values: `tools/bit api MarkText`, `LevelText`, `Kind
 
 - **A witness** keeps for each mark what they saw from there, in this light and from this side. `tell(from_, to)` gives it on, so a witness who never reaches a guard does no harm.
 - **Guards** tell each other what they know within `calls` metres. The level rises only for crimes that a guard knows of.
-- **A guard makes a wager**: somebody at the last place just now is likely the one, somebody at a place where they can be a little, anybody else hardly. Each mark that fits makes it likelier (`same`), each other one less likely (`other`), and an old description says less. From `sure` (0.7) on the guard runs after them, from `doubt` (0.36) on they go nearer and ask. An innocent person is asked once: `Asked`.
+- **A guard makes a wager**: somebody at the last place just now is likely the one, somebody at a place where they can be a little, anybody else hardly. Each mark that fits makes it likelier (`same`), each other one less likely (`other`), and an old description says less. From `sure` (0.7) on the guard runs after them, from `doubt` (0.36) on they go nearer and ask. An innocent person is asked once: `Asked`. Who cannot come near, for example in a car at a bar, looks at others after 6 seconds, and clears nobody by that.
 - **Who changes the coat while a guard looks** has not changed anything. The guard now knows the new coat.
 - `set_light(0.3)` makes the night, `lamps` are places with light, and a `lamp` of a kind is light that guards bring.
 

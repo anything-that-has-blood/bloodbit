@@ -78,6 +78,7 @@ way street 0 1 # Long Lane          # a kind of the net, the numbers of its plac
 
 - They take the fastest way, with the time that each road takes now. A closed road or a new one changes the way of all.
 - They keep their distance, change to a free lane, take the lane for their turn, and enter a junction only when they can leave it. The way with the higher speed goes first. `set_lights` gives a junction lights, and `net.green(edge, time)` says which.
+- `traffic.rush(number, true)` gives a car a siren: it is faster, red lights count neither for it nor for those before it in the row, and `may_walk` keeps people at the kerb.
 - Full roads that wait for each other in a ring go on together, so no jam lasts for ever. `send` refuses more cars than a road can take.
 
 ### People who cross

@@ -99,6 +99,7 @@ When all districts together want more than `most`, each gets its part of it. Car
 - `town.lead(id, to, end)` sends the driver of a car to a place. There it goes on by chance, waits (`.Waits`) or leaves the town (`.Leaves`). `town.send_on(id)` gives it another goal by chance, when the way is shut.
 - `town.ram(id, .Some(place))` in each step makes a body of a car, whose driver leaves the lane and drives at the place with all force: a car of the police behind somebody who flees. With `.None` they find back to the road. It is false when the car does not drive any more.
 - `town.stand(id, at, ahead)` lets a car stand anywhere with its driver, such as across a road, and `town.take_away(id, why)` takes it out at once. [`examples/dragnet`](../examples/dragnet/dragnet.blood) does all four with the police of [`hunt`](hunt.md), by the package `patrol`.
+- `town.rush(id, true)` gives a car a siren, see [roads.md](roads.md). `town.let_out(i, group, day)` lets somebody get out who sat beside the driver, and `town.let_in(who)` takes them out of the streets again.
 - `town.things` has more that stands on the roads, such as a fence.
 - `town.weigh(i)` gives weight to a car at once, for example before a blast: `town.rides.blast(...)` then finds it. `town.push(i, speed)` also throws it.
 - `town.unseen(at)` says whether something can come or go at a place.
