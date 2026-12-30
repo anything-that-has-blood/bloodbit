@@ -77,7 +77,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_fog_shape;
     vec4 engine_fog_centre;
     vec4 engine_fog_extent;
-    // The seconds of the scene; z: the TIME of the picture before.
+    // The seconds of the scene; z: the TIME of the picture before; w: 1 more than the shadow picture that sees all from above for the rain, 0 without one.
     vec4 engine_moment;
     // Where the picture of the surroundings was taken, and half the size of the room; w: 0 without one, 1 far away, 2 in a room, -1 while it is taken.
     vec4 engine_around_at;

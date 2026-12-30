@@ -863,11 +863,38 @@ vec4 engine_fog_before(vec3 place) {
 }
 
 #if defined(SOLID) && !defined(DEPTH_ONLY)
+// How much rain falls to a place: none under a roof.
+float engine_rained_on(vec3 world) {
+    int tile = int(engine_moment.w) - 1;
+    if (tile < 0) return 1.0;
+    float side = engine_counts.y, pixel = 1.0 / (engine_counts.z * side), open = 0.0;
+    float metre = 0.5 * length(vec3(engine_lamp_views[tile][0].x, engine_lamp_views[tile][1].x, engine_lamp_views[tile][2].x)) / side;
+    // The rain does not fall quite straight: the rim is a quarter of a metre wide to each side.
+    float reach = max(0.25 * metre, pixel);
+    // A little out of the surface, so that no wall and no slope is its own roof.
+    vec3 out_of = mat3(INV_VIEW_MATRIX) * engine_flat_normal;
+    world += vec3(out_of.xz * (reach + pixel) / metre, 0.12 + 0.12 * out_of.y).xzy;
+    vec3 seen = (engine_lamp_views[tile] * vec4(world, 1.0)).xyz;
+    float near = clamp((1.0 - max(abs(seen.x), abs(seen.y))) * 10.0, 0.0, 1.0);
+    if (near <= 0.0) return 1.0;
+    vec2 low = vec2(tile % int(side), tile / int(side)) / side, high = low + 1.0 / side - pixel * 0.5;
+    vec2 at = low + (seen.xy * vec2(0.5, -0.5) + 0.5) / side;
+    low += pixel * 0.5;
+    for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 2.39996323;
+        open += engine_lamp_at(at + vec2(cos(angle), sin(angle)) * (sqrt((float(i) + 0.5) / 8.0) * reach), low, high, seen.z);
+    }
+    return mix(1.0, open / 8.0, near);
+}
+
 void engine_wetted() {
     float wet = clamp(engine_rain.x * WETNESS, 0.0, 1.0);
     if (wet <= 0.0) return;
+    vec3 world = (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xyz;
+    wet *= engine_rained_on(world);
+    if (wet <= 0.0) return;
     mat3 view = mat3(VIEW_MATRIX);
-    vec3 water = engine_water(wet, dot(engine_flat_normal, view * vec3(0.0, 1.0, 0.0)), (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xz + engine_rain.zw, engine_rain.y, engine_moment.x, length(seen_place), ALBEDO, ROUGHNESS, METALLIC, SPECULAR);
+    vec3 water = engine_water(wet, dot(engine_flat_normal, view * vec3(0.0, 1.0, 0.0)), world.xz + engine_rain.zw, engine_rain.y, engine_moment.x, length(seen_place), ALBEDO, ROUGHNESS, METALLIC, SPECULAR);
     if (water.x > 0.0) NORMAL = normalize(mix(NORMAL, engine_flat_normal, water.x));
     if (water.yz != vec2(0.0)) NORMAL = normalize(NORMAL + view * vec3(water.y, 0.0, water.z));
 }

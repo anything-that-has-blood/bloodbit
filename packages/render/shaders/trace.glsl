@@ -19,7 +19,7 @@ layout(location = 3) out vec4 surface;
 
 const int SIZES = 1024;
 const int LAMP_CELLS = 1292;
-// How wet all things are, how much rain falls and where the middle of the scene lies, then the seconds of the rings.
+// How wet all things are, how much rain falls and where the middle of the scene lies, then the seconds of the rings and whether a roof keeps things dry.
 const int RAIN = 4878;
 const int COPIES = 4880;
 const int COPY = 13;
@@ -504,6 +504,12 @@ float wetted(int at, vec3 point, float far, inout Surface here) {
     vec4 rain = rows[RAIN];
     float kind = rows[at+9].w, wet = rain.x * (1.0 - fract(kind) * 1.001);
     if (wet < 0.001 || (int(kind) & (UNLIT | THIN | GLASSY)) != 0) return 0.0;
+    if (rows[RAIN + 1].y > 0.0) {
+        float angle = 6.2831853 * random_value();
+        vec2 slant = vec2(cos(angle), sin(angle)) * 0.1 * sqrt(random_value());
+        if (dot(slant, here.flat_normal.xz) < 0.0) slant = -slant;
+        if (cast_ray(point + here.flat_normal * 0.01, normalize(vec3(slant.x, 1.0, slant.y)), 200.0, DARK).copy >= 0) return 0.0;
+    }
     vec3 water = engine_water(min(wet, 1.0), here.flat_normal.y, point.xz + rain.zw, rain.y, rows[RAIN + 1].x, far, here.paint, here.rough, here.metal, here.gloss);
     if (water.x > 0.0) here.normal = normalize(mix(here.normal, here.flat_normal, water.x) + vec3(water.y, 0.0, water.z));
     return water.x;
