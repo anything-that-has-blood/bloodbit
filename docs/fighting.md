@@ -45,6 +45,7 @@ These two fights and the package [`feats`](feats.md), which [bailey](../examples
 | --- | --- | --- |
 | The moves | a file such as [moves.toml](../examples/steel/moves.toml) with `feats.Move`: clip, times, breath, harm. `feats.answering` finds the move for a press, also the second strike after the first | the same to the last bit |
 | The sweep of a blade | `feats.swung`: `space.swing` along the arc of an arm, in four parts for each turn. `feats` had a measure of its own for rods, which is gone: this one meets all shapes and is the one that stops a sword at a shield | steel: 14 of 20 the same, 6 changed, because the blade went along a straight line inside of a turn before. The middle fight lasts 63.6 s after 60.6 s, the first side wins 12 after 13. bailey: a hero who stands still or holds the shield gets the same number of blows |
+| The events | one `feats.Event`: `by` did `deed` to `to`, at this `zone`. `fray.Show` tells it, and `fray.zone_of` and `fray.limb_of` change a limb into its name and back | the same to the last bit in both games |
 
 ## How it is built
 
