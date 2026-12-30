@@ -278,5 +278,13 @@ Soft light, one thread, release, on an AMD Ryzen 7 5700X: `blood build glow.meas
 - A `poly` is convex and has up to eight corners. Weld some for other forms.
 - Only a `wall` stops light: sprites and maps do not by themselves. A light has 1024 rays, so the shadows of very far ones (more than 300 pixels) get steps.
 - Soft light knows the picture and 16 cells round it (32 pixels). A lamp farther out gives no light. `screen.around = 100.0` counts so many pixels round it, for the time of a picture that is larger by that. Haze has no colour of its own. A wall gives back light in one mean colour, and all walls are dull: no mirrors.
-- One thread does the steps. `step` runs inside `turn`, and a `turn` cannot share its work among threads. A game with several thousand moving bodies can give its whole space to another thread with `app.beside`.
+- One thread does the steps. A heap in which all bodies move takes 2.7 ms for 1,000 bodies, 8 ms for 3,000 and 41 ms for 10,000 (Xeon with 2.3 GHz, busy). From about 2,000 on, let the whole space step while the picture is drawn. Then the turn costs nothing, and the game sees each step one turn later:
+
+```blood
+struct Steps { space: flat.Space }
+impl bloodbit.Job for Steps { fn work(mut me: Steps) { me.space.step(1.0 / 60.0) } }
+fn job(box: u64) { let _ = bloodbit.work_on<Steps>(box) }                    // in the game
+if move me.away is .Some(away) { if move app.back(away) is .Some(back) { let (steps, _) = move back; me.space = move steps.space; me.away = .None } }   // first in `turn`
+me.away = .Some(app.beside(Steps { space: std.mem.replace(mut me.space, flat.Space {}) }, next: true))                                                 // last in `turn`
+```
 - `bump` and `flat` do not know each other: a body is in one of them.

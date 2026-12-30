@@ -153,7 +153,7 @@ In optional packages, when a game needs it:
 
 - **In two dimensions** ([pixel.md](pixel.md)):
   - soft light (`screen.radiance`) on the graphics card pays only for pictures that are much larger than those of `pixel`: on four threads 480x270 takes 3 to 8 ms, and the light would have to come back, because the game and the walls read it;
-  - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
+  - a step on many threads does not pay: a heap of 3,000 bodies that all move takes 8 ms on one thread, and the [whole space can step beside the picture](pixel.md#limits). With 10,000 it is 41 ms, and threads could share only a part of that, the search for contacts. It waits for a game with so many.
 
 ## Worlds that live
 
