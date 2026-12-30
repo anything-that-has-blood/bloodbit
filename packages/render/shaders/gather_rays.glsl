@@ -31,6 +31,8 @@ void main() {
     moments = vec2(bright, bright * bright);
     if (rows[7].z == 0.0 || here.w == 0.0) return;
     if (rows[7].w > 0.0) {
+        // A glint has a name of its own while the camera moves, and another colour in `surface`.
+        if (texelFetch(old_guides, pixel, 0).z != here.z) return;
         vec4 old = texelFetch(old_light, pixel, 0);
         float age = min(old.w + 1.0, 512.0);
         light = vec4(mix(old.rgb, now, 1.0 / age), age);

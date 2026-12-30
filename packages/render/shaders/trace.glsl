@@ -364,6 +364,12 @@ vec2 medium(vec3 start, vec3 way, float limit) {
     return vec2(enter, density * max(0.0, leave - enter));
 }
 
+float brightness_of(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
+
+// The way to the lamp or the sun that gives the most in the last `direct_light`, how far it is, and how bright without any shadow. Chance chooses among more than 8 lamps, so they are not in it.
+vec4 glint_from = vec4(0.0);
+float glint = 0.0;
+
 vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     vec3 light_here = vec3(0.0);
     vec3 sun = SUN_LIGHT * thrown(coat, n, eye, rows[1].xyz);
@@ -372,6 +378,8 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) sun *= engine_air_sunlight(point);
 #endif
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(lit_from(coat, point, rows[1].xyz), rows[1].xyz, 1e20) : 1.0);
+    glint_from = vec4(rows[1].xyz, 1e4);
+    glint = brightness_of(light_here);
     bool thick = coat.through.a > 0.0;
     if (thick && rows[1].w > 0.0) {
         vec3 inner = SUN_LIGHT * thrown_through(coat, n, rows[1].xyz);
@@ -430,6 +438,7 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
         float weight = dot(value + inner, vec3(0.2126, 0.7152, 0.0722));
         if (weight <= UNSEEN) continue;
         total += weight;
+        if (weight > glint && count <= 8) { glint_from = vec4(way, reach); glint = weight; }
         if (random_value() * total < weight) {
             chosen = value;
             chosen_inner = inner;
@@ -669,7 +678,7 @@ float bend_of(int at, int triangle, vec3 normal) {
 }
 
 // A smooth mirror that the eye sees, now and in the last picture.
-struct Mirror { float name, bend; vec3 way, normal, old_place, old_normal; };
+struct Mirror { float bend; vec3 way, normal, old_place, old_normal; };
 
 // Where the last picture had what a mirror shows now. A bent mirror brings its picture nearer and makes it smaller, more so along the way of the light.
 vec3 image_before(Mirror mirror, float far, vec3 old_seen) {
@@ -683,31 +692,91 @@ vec3 image_before(Mirror mirror, float far, vec3 old_seen) {
     return mirror.old_place + mirror.way * dot(out_, mirror.way) * 0.5 * (across + along) + side * dot(out_, side) * across + up * dot(out_, up) * along;
 }
 
-// Takes what a smooth mirror shows in the place of the mirror, for the filter. It looks without the blur of the mirror, so that a pixel at an edge does not change what it shows.
-void look_into(Mirror mirror, vec3 origin, float spread, float width) {
-    vec3 way = reflect(mirror.way, mirror.normal), old_seen, normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0);
-    float far = 1e4, name = 1000000.0, steady = 1.0;
-    Hit hit = cast_ray(origin, way, 1e20, SEEN);
-    if (hit.copy >= 0) {
-        int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
-        vec3 face;
-        bool inside;
-        Surface here = hit_surface(hit, way, width + spread * hit.distance, face, inside);
-        wetted(at, origin + way * hit.distance, distance(origin + way * hit.distance, screen_world[3].xyz), here);
-        float rough = clamp(here.rough * here.rough, 0.001, 1.0);
-        if ((kind & (THIN | GLASSY)) != 0 || rows[at+11].w > 0.0 || (here.metal > 0.5 && rough < 0.06)) return;
-        vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
-        float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
-        steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
-        colour = max(matt + shine + here.glow, vec3(0.01));
-        normal = here.normal;
-        far = hit.distance;
-        name = rows[at+9].z;
-        old_seen = place_before(at, hit, origin + way * far);
-    } else old_seen = mirror.old_place + way * far;
-    vec4 before = screen_before * vec4(image_before(mirror, far, old_seen), 1.0);
+Mirror a_mirror(int at, Hit hit, vec3 way, vec3 normal, vec3 old_place) {
+    vec3 own = to_mesh(at, vec4(normal, 0.0));
+    return Mirror(bend_of(at, hit.triangle, normal), way, normal, old_place, normalize(vec3(dot(rows[at+6].xyz, own), dot(rows[at+7].xyz, own), dot(rows[at+8].xyz, own))));
+}
+
+// A fainter light on a mirror is no glint.
+const float GLINT = 0.05;
+
+// A glint on a mirror or a glass moves like the picture of its lamp, and not like what the mirror shows. With a name of its own it leaves no tail there. A still picture has no tail and needs none of this.
+void follow_glint(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 plain) {
+    vec4 before = screen_before * vec4(image_before(a_mirror(at, hit, way, normal, place_before(at, hit, point)), glint_from.w, point + reflect(way, normal) * glint_from.w), 1.0);
     if (before.w <= 0.0) return;
-    guide.xyz = vec3(folded(normal), mirror.name - name);
+    guide.xyz = vec3(folded(normal), -60000.0);
+    surface.rgb = plain;
+    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, 0.25);
+}
+
+// Takes what a smooth mirror shows in the place of the mirror, for the filter. It looks without the blur of the mirror, so that a pixel at an edge does not change what it shows.
+// It goes on through clear things that do not bend the light, and over up to three mirrors.
+void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface here, float spread, float width) {
+    Mirror mirrors[3];
+    float fars[3];
+    int count = 0;
+    // The last mirror, or the first clear thing, and the straight line from there.
+    vec3 from = point, old_from = place_before(COPIES + COPY * hit.copy, hit, point), along = way;
+    vec3 normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0), old_seen = vec3(0.0);
+    float far = 1e4, name = 1000000.0, kinds = 0.0, steady = 1.0;
+    for (int i = 0; i < 9; ++i) {
+        int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
+        float rough = clamp(here.rough * here.rough, 0.001, 1.0), bias = max(0.0003, 0.000002 * length(point));
+        vec3 origin = point - face * bias;
+        bool thin = (kind & THIN) != 0;
+        if (thin && (here.alpha < 0.01 || (inside && (kind & BOTH) == 0))) {}
+        else if (thin && here.alpha < 0.4) kinds = fract(kinds + rows[at+9].z * 0.61803399);
+        else if (thin || rows[at+11].w > 0.0) return;
+        else if ((kind & GLASSY) != 0 && here.alpha < 1.0) {
+            float index = abs(rows[at+9].y);
+            way = refract(way, here.normal, inside ? index : 1.0 / index);
+            if (dot(way, way) < 0.5) return;
+            colour *= mix(vec3(1.0), here.paint, here.alpha);
+            kinds = fract(kinds + rows[at+9].z * 0.61803399);
+        } else if (here.metal > 0.5 && rough < 0.06) {
+            if (count == 3 || rough >= 0.006 || dot(way, along) < 0.9995) return;
+            old_from = place_before(at, hit, point) + from + along * dot(point - from, along) - point;
+            if (count > 0) fars[count - 1] = dot(point - from, along);
+            mirrors[count] = a_mirror(at, hit, along, here.normal, old_from);
+            ++count;
+            if (i > 0) colour *= engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
+            kinds = fract(kinds + rows[at+9].z * 0.61803399);
+            way = reflect(way, here.normal);
+            from = point;
+            along = way;
+            origin = point + face * bias;
+        } else {
+            if (i == 0 || dot(way, along) < 0.9995) return;
+            vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
+            float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
+            steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
+            colour *= max(matt + shine + here.glow, vec3(0.01));
+            normal = here.normal;
+            far = dot(point - from, along);
+            name = rows[at+9].z;
+            // A pane of glass shows a thing a little beside its place.
+            old_seen = place_before(at, hit, point) + from + along * far - point;
+            break;
+        }
+        if (i == 8) return;
+        hit = cast_ray(origin, way, 1e20, SEEN);
+        if (hit.copy < 0) {
+            if (dot(way, along) < 0.9995) return;
+            old_seen = old_from + along * far;
+            break;
+        }
+        point = origin + way * hit.distance;
+        width += spread * hit.distance;
+        here = hit_surface(hit, way, width, face, inside);
+        wetted(COPIES + COPY * hit.copy, point, distance(point, screen_world[3].xyz), here);
+    }
+    for (int i = count - 1; i >= 0; --i) {
+        old_seen = image_before(mirrors[i], far, old_seen);
+        if (i > 0) far = fars[i - 1] + distance(old_seen, mirrors[i].old_place);
+    }
+    vec4 before = screen_before * vec4(old_seen, 1.0);
+    if (before.w <= 0.0) return;
+    guide.xyz = vec3(folded(normal), -1.0 - floor(kinds * 16.0) / 16.0 - name);
     // The lamps shine on the mirror itself too, and lie at another depth than what it shows, so no old picture counts without a look at those round it.
     drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, min(steady, 0.25));
     surface.rgb *= colour;
@@ -810,12 +879,7 @@ void main() {
             if (water > 0.0 && rows[RAIN].y > 0.0) drift.w = min(drift.w, 0.1);
             if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
             surface.a = clearness;
-            if (!clear && !thin && here.metal > 0.5 && rough < 0.006) {
-                vec3 own = to_mesh(at, vec4(normal, 0.0));
-                vec3 old_normal = normalize(vec3(dot(rows[at+6].xyz, own), dot(rows[at+7].xyz, own), dot(rows[at+8].xyz, own)));
-                Mirror mirror = Mirror(-1.0 - floor(fract(rows[at+9].z * 0.61803399) * 16.0) / 16.0, bend_of(at, hit.triangle, normal), way, normal, old_place, old_normal);
-                look_into(mirror, point + face * bias, spread, width);
-            }
+            if (clear || (!thin && here.metal > 0.5 && rough < 0.006)) look_beyond(way, hit, point, face, inside, here, spread, width);
         }
 #ifdef AIR
         else if (background) {
@@ -843,7 +907,10 @@ void main() {
             result += energy * coat.matt * (1.0 - coat.base) * caustic(focused, point, normal, false);
             focused = 0;
         }
-        if (!glass || !inside) result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat));
+        if (!glass || !inside) {
+            result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat));
+            if (bounce == 0 && guide.z < 0.0 && rows[7].w <= 0.0 && glint > GLINT && visibility(origin, glint_from.xyz, glint_from.w) > 0.0) follow_glint(at, hit, way, normal, point, clear ? vec3(1.0) : max(coat.matt + shine + here.glow, vec3(0.01)));
+        }
         if (glass) {
             vec3 transmitted = refract(way, normal, inside ? index : 1.0 / index);
             float fresnel = reflection(index, -dot(way, normal));
