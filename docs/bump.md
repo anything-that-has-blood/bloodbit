@@ -171,7 +171,7 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - Joints between bodies that are tens of metres apart hold too: a light body that a long arm pulls hard is harder to turn in that step, and a joint that was torn apart comes back with at most 8 metres a second.
   Two welds between the same two bodies, or a ring of them, can tremble a little and then never sleep: take one.
 - On all threads: each body looks for its contacts alone, and they come together in the order of the bodies. Heaps that do not touch each other share nothing, so each thread takes some of them, with their joints.
-  One heap that has nearly all contacts is solved by one thread, because each group of contacts needs what the one before it left. The end of a step, with the tree of the boxes, runs on one thread too.
+  One heap that has nearly all contacts is solved by one thread, because each group of contacts needs what the one before it left. At the end of a step all threads look where each body is, and one thread changes the tree of the boxes.
 - The contacts are solved eight at a time. `grouped` in `eight.blood` puts them in groups that share no body with weight, so the order in a group
   does not matter, and each system gets the same groups. Box2D 3 and [Fletch](https://jonathanperis.dev/fletch/) do it in this way too.
 - A space keeps the pairs of bodies that are near each other, and asks the tree only about bodies that got another place in it. The pairs change
@@ -215,6 +215,8 @@ While other programs use all threads of the computer, a step in `bodies` can als
 
 Where the time of one thread goes in a heap: about 60 % for the search and the contacts, about 30 % for the pushes. In chains that touch nothing it is half for the joints and 40 % for the end of the step.
 Vehicles of [rides](rides.md) are cheap here: 100 that drive take 0.14 ms in `space.step`, and 0.9 ms in `rides.step`, which runs on one thread.
+
+3,200 bodies in 400 heaps on an Intel Xeon at 2.30 GHz that other programs used at the same time: a step on one thread takes 5.2 ms. 1.1 ms of it cannot go to other threads: the places in the tree, the pairs and contacts in their order, and who hangs together with whom. So eight threads can make it about three times as fast at most.
 
 Two things made the tree four times faster: `if a < b { a } else { b }` in place of `std.f32.min`, which also has rules for numbers that
 are none, and no loop over a list of three tuples in the innermost function.

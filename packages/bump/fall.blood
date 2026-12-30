@@ -379,22 +379,38 @@ fn Pair.push(mut pair: Pair, hard: geo.Vec3, at_one: geo.Vec3, at_other: geo.Vec
     if other != 0 { motions[other.to_u64()] = pair.other }
 }
 
-/// Puts the bodies where they went. A fast one stops at the first body without weight on its way.
-fn Space.finish(mut space: Space, motions: Vec<Motion>) {
-    for i in 1..motions.len() {
-        let mover = space.movers[i]
-        if mover.held == NOTHING || mover.asleep { continue }
-        let index = mover.held.to_u64()
-        let motion = motions[i]
-        let way = motion.way
-        if mover.light > 0.0 && way.length() > mover.thin * 0.5 { way = way.scale(space.free_share(index, mover, way)) }
-        let middle = mover.middle.step(way)
-        space.movers[i].middle = middle
-        space.movers[i].motion = Motion { speed: if mover.carried { geo.Vec3.ZERO } else { motion.speed }, spin: if mover.carried { geo.Vec3.ZERO } else { motion.spin }, way: geo.Vec3.ZERO, turn: motion.turn }
-        space.held[index].turn = motion.turn
-        space.held[index].at = middle.step(motion.turn.apply(mover.inner).neg())
-        space.lay(index)
-    }
+/// Puts the bodies where they went.
+fn Space.finish(mut space: Space, motions: Vec<Motion>) { for i in 1..motions.len() { if space.ends(i, motions[i]) is .Some(end) { space.end(i, end) } } }
+
+/// The box of a body in the tree reaches ahead by its way of so many steps, up to this far, so that a fast one gets another place in the tree more seldom.
+const AHEAD: f32 = 4.0
+const REACH: geo.Vec3 = geo.Vec3 { x: 0.29, y: 0.29, z: 0.29 }
+
+/// Where a body is after the step. `stays`: its place in the tree is still right.
+@derive(Copy) struct End { middle: geo.Place, motion: Motion, at: geo.Place, room: (geo.Place, geo.Place), ahead: geo.Vec3, stays: bool }
+
+/// A fast one stops at the first body without weight on its way. No other body that moves counts, so all threads can ask for some of them.
+fn Space.ends(space: Space, i: u64, motion: Motion) -> Option<End> {
+    let mover = space.movers[i]
+    if mover.held == NOTHING || mover.asleep { return .None }
+    let index = mover.held.to_u64()
+    let way = motion.way
+    if mover.light > 0.0 && way.length() > mover.thin * 0.5 { way = way.scale(space.free_share(index, mover, way)) }
+    let middle = mover.middle.step(way)
+    let at = middle.step(motion.turn.apply(mover.inner).neg())
+    let room = space.room(Held { at, turn: motion.turn, ..space.held[index] })
+    let still = Motion { speed: if mover.carried { geo.Vec3.ZERO } else { motion.speed }, spin: if mover.carried { geo.Vec3.ZERO } else { motion.spin }, way: geo.Vec3.ZERO, turn: motion.turn }
+    .Some(End { middle, motion: still, at, room, ahead: way.scale(AHEAD).max(REACH.neg()).min(REACH), stays: space.tree.fits(space.held[index].leaf, room.0, room.1, SPARE) })
+}
+
+fn Space.end(mut space: Space, i: u64, end: End) {
+    let index = space.movers[i].held.to_u64()
+    space.movers[i].middle = end.middle
+    space.movers[i].motion = end.motion
+    space.held[index].turn = end.motion.turn
+    space.held[index].at = end.at
+    space.rooms[index] = end.room
+    if !end.stays && space.tree.shifts(space.held[index].leaf, end.room.0, end.room.1, SPARE, end.ahead) { space.stir(index.to_u32()) }
 }
 
 fn Space.free_share(space: Space, index: u64, mover: Mover, way: geo.Vec3) -> f32 {

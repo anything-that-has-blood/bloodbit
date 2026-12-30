@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Many bodies fall faster**: a step of 3,200 bodies in 400 heaps takes 5.2 ms in place of 6.6 on one thread (Intel Xeon at 2.30 GHz), and the part that only one thread can do 1.1 ms in place of 1.8. All threads look where each body is at the end of a step, and a fast body changes its place in the tree more seldom ([bump.md](bump.md#measured)). All bodies are at the same places as before, to the last bit.
 - **Roads and bodies from another thread**: `land.Excerpt` is a copy of the heights of a part of the land for a job ([worlds.md](worlds.md#land-that-loads-in-parts)), and `bump.Triangles.of` makes the tree of a body of triangles there, so that `space.settle` keeps it at once ([bump.md](bump.md)). `engadin` makes the roads of a square so. Before, a town held up the picture for up to 0.08 seconds.
 - **Coarse geometries in a browser** come over several frames, about 3 ms of work in each. Before, one frame made all of them.
 - **Quiet mirrors in moving games with `scene.ray_tracing`**: a smooth metal mirror follows what it shows, for one more ray in each of its pixels ([api.md](api.md)). `tools/bit rays.cases open` shows it.
