@@ -39,7 +39,7 @@ def chain(i):
 def beast(name, root):
     """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail, toes and wings."""
     low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; end = lambda i: at[chain(i)[-1]]; aside = lambda i: np.hypot(*(end(i) - at[i])[[0, 2]]) - (at[i] - end(i))[1]; paws = lambda i: sorted((j for j in below[i] if end(j)[1] < low), key=aside)[:2]
-    trunk = next((j for j in below[root] if len(paws(chain(j)[-1])) == 2), None)
+    trunk = next((j for j in below[root] if at[chain(j)[-1]][1] > low and len(paws(chain(j)[-1])) == 2), None)
     if len([j for j in below[root] if end(j)[1] < low]) == 4: return stiff(name, root, low)
     if len(paws(root)) != 2 or trunk is None: return crawler(name, root)
     name[root] = "hips"; row = chain(trunk); shoulders = row[-1]; side = lambda i: "l" if end(i)[0] > at[root][0] else "r"
@@ -51,7 +51,7 @@ def beast(name, root):
         for leg in paws(top):
             for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{place}_{word}.{side(leg)}"
             ends(chain(leg)[-1], f"{place}_toe")
-    rest = [j for j in below[shoulders] if j not in paws(shoulders)]; wings = [j for j in rest if len(rest) > 2 and below[chain(j)[-1]]]
+    rest = [j for j in below[shoulders] if j not in paws(shoulders)]; middle = min(rest, key=lambda j: abs(end(j)[0] - at[root][0]), default=None); wings = [j for j in rest if len(rest) > 2 and j != middle and below[chain(j)[-1]]]
     for wing in wings:
         for i, word in zip(chain(wing), ("upper", "lower", "hand") if len(chain(wing)) > 2 else ("upper", "hand")): name[i] = f"wing_{word}.{side(wing)}"
         ends(chain(wing)[-1], "wing_finger")
@@ -180,8 +180,22 @@ def near(skin, points, lines):
     skin[lost, far[lost].argmin(1)] = 1; return skin
 
 
+def own_leg(skin, points):
+    """Feet that stand close together share skin at times. A corner of one leg takes the bones of that leg."""
+    def limb(i): return [i] + [k for j in below[i] for k in limb(j)]
+    legs = [limb(i) for i in name if name[i].startswith(("front_upper_leg", "hind_upper_leg"))]
+    if len(legs) < 2: return skin
+    far = np.stack([away(points, b) for b in range(len(at))], 1); reach = np.stack([far[:, leg].min(1) for leg in legs], 1); nearest = reach.argmin(1)
+    for k, leg in enumerate(legs):
+        for other in range(len(legs)):
+            wrong = np.where((nearest == other) & (reach[:, k] > reach[:, other] * 1.6) & (skin[:, leg].sum(1) > .02))[0]
+            if other == k or not len(wrong): continue
+            to = np.array(legs[other])[far[np.ix_(wrong, legs[other])].argmin(1)]; skin[wrong, to] += skin[np.ix_(wrong, leg)].sum(1); skin[np.ix_(wrong, leg)] = 0
+    return skin
+
+
 def clean(points):
-    skin = learned(points); number = {name[i]: i for i in name}; trunk = [number[n] for n in ("hips", "spine", "chest", "upper_chest") if n in number]
+    skin = own_leg(learned(points), points); number = {name[i]: i for i in name}; trunk = [number[n] for n in ("hips", "spine", "chest", "upper_chest") if n in number]
     for side in ("l", "r"):
         if f"upper_arm.{side}" not in number: continue
         hand = number[f"hand.{side}"]; fingers = [f for f in (chain(i) for i in below[hand]) if len(f) == 3]; paths = [np.array([at[i] for i in f] + [at[f[2]] + (at[f[2]] - at[f[1]]) * 1.2]) for f in fingers]

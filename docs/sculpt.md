@@ -165,6 +165,31 @@ pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Mach
 
 Turn a wing after `prowl`, once in each turn: `if app.scene.find(dragon, "wing_upper.l") is .Some(wing) { ... app.scene.set_turn(wing, ...) }`. [More about bones and clips](rigging.md).
 
+### Clips for a monster
+
+One more line gives it nine movements: `Idle`, `Walk`, `Run`, `Bite`, `Claw`, `Roar`, `Hit`, `Die` and `Fly`. It takes about 15 seconds on the processor and no other model:
+
+```
+acts     | dragon-moves | dragon-bones | 1.2         |
+```
+
+![The dragon and the griffin walk, bite, strike with a paw, roar, fly and die](pictures/sculpt_moves.jpg)
+
+The number is the pace: 1 for a wolf, 1.2 for a dragon, 1.8 for a giant tortoise. Bring `made/dragon-moves.glb` in with `tools/bit add` as above, then:
+
+```
+app.scene.play(me.dragon, "Idle")
+app.scene.play(me.dragon, "Bite", once: true)
+```
+
+- **`tools/models/acts.py` calculates the clips from the lengths of the bones**, so they fit each body on four legs that `rig` named. Feet that stand stay where they are. A creature with short legs takes shorter steps by itself, and `made/dragon-moves.log` says so for each clip.
+- Without wings there is no `Fly`. A stiff body, such as a tortoise, has no `Run` and no `Claw`.
+- **Let `prowl` do the way over the ground**: its feet follow stones and slopes. `Walk` and `Run` stay in one place, for a menu or for a creature far away.
+- `Bite` and `Roar` keep the mouth closed, because the skeleton has no jaw. When you need an open mouth, write "mouth open" into the sentence of the picture.
+- [Turn the three creatures and try each clip](https://anything-that-has-blood.github.io/bloodbit/docs/sculpt/compare/), with their bones.
+
+When a drawing hides a leg, the skeleton can miss it. `rig` looks for feet without bones and adds the legs: "LEGS 2 new" in the log. The griffin came to its front legs in this way.
+
 ## When it goes wrong
 
 Look at the finished model from all sides and as clay. This works with each GLB, on the processor:

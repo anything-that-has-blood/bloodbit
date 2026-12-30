@@ -7,7 +7,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 const { models: MODELS, captions: TEXT } = await (await fetch("words.json")).json();
 const $ = (id) => document.getElementById(id);
-const state = { model: "dragon", left: "drawing", right: "final", view: "side", wipe: 50, zoom: 1, x: 0, y: 0, turning: false, mesh: false };
+const state = { model: "dragon", left: "drawing", right: "final", view: "side", wipe: 50, zoom: 1, x: 0, y: 0, turning: false, mesh: false, bones: false, move: "Still" };
 
 const stage = $("stage"), over = $("over"), picture = $("picture"), line = $("line"), wait = $("wait");
 const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: $("canvas"), preserveDrawingBuffer: true });
@@ -33,7 +33,11 @@ controls.maxDistance = 6;
 const lines = new THREE.MeshBasicMaterial({ wireframe: true, transparent: true, depthWrite: false });
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const loaded = new Map();
-let shown = null, asked = 0, queued = false;
+const boneShape = new THREE.OctahedronGeometry(1).scale(0.09, 0.5, 0.09).translate(0, 0.5, 0);
+const bonePaint = new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.9, depthTest: false });
+const clock = new THREE.Timer();
+const ONCE = ["Bite", "Claw", "Roar", "Hit", "Die"];
+let shown = null, asked = 0, queued = false, playing = null;
 
 const shine = () => {
   const c = MODELS[state.model].camera;
@@ -48,18 +52,52 @@ const draw = () => {
   requestAnimationFrame(() => {
     queued = false;
     const moving = state.view === "side" && controls.update();
+    clock.update();
+    playing?.getMixer().update(Math.min(clock.getDelta(), 0.1));
+    if (state.bones && shown?.userData.bones) placeBones(shown);
     shine();
     renderer.render(scene, camera);
-    if (moving || state.turning) draw();
+    if (moving || state.turning || playing) draw();
   });
 };
 controls.addEventListener("change", draw);
+
+const upward = new THREE.Vector3(0, 1, 0), from = new THREE.Vector3(), to = new THREE.Vector3(), scale = new THREE.Vector3(), spin = new THREE.Quaternion(), place = new THREE.Matrix4();
+const placeBones = ({ userData: { bones, pairs } }) => {
+  bones.parent.updateMatrixWorld(true);
+  pairs.forEach(([a, b], i) => {
+    from.setFromMatrixPosition(a.matrixWorld);
+    to.setFromMatrixPosition(b.matrixWorld).sub(from);
+    const long = to.length();
+    bones.setMatrixAt(i, place.compose(from, spin.setFromUnitVectors(upward, to.normalize()), scale.set(Math.min(long, 0.09), long, Math.min(long, 0.09))));
+  });
+  bones.instanceMatrix.needsUpdate = true;
+};
+const play = (name) => {
+  const clip = shown?.animations.find((a) => a.name === name);
+  const before = playing;
+  playing = null;
+  if (!clip) { shown?.userData.mixer?.stopAllAction(); draw(); return; }
+  const { mixer } = shown.userData, once = ONCE.includes(name), next = mixer.clipAction(clip);
+  next.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity).setEffectiveWeight(1).play();
+  next.clampWhenFinished = true;
+  if (before && before !== next && before.getMixer() === mixer) next.crossFadeFrom(before, 0.25, false);
+  playing = next;
+  clock.update();
+  draw();
+};
+const settle = ({ action }) => {
+  if (action !== playing || action.getClip().name === "Die") return;
+  state.move = "Idle";
+  press();
+  play("Idle");
+};
 
 const clay = (map) => new THREE.MeshStandardMaterial({ color: 0x8d8d8d, roughness: 0.62, metalness: 0, normalMap: map?.normalMap ?? null, aoMap: map?.aoMap ?? null });
 const fetchFile = async (model, file) => {
   const id = `${model}-${file}`;
   if (!loaded.has(id)) {
-    const { scene: root } = await loader.loadAsync(`${id}.glb`);
+    const { scene: root, animations } = await loader.loadAsync(`${id}.glb`);
     root.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
@@ -74,7 +112,20 @@ const fetchFile = async (model, file) => {
     root.traverse((o) => { if (o.isMesh) meshes.push(o); });
     for (const mesh of meshes) {
       for (const material of [mesh.material, mesh.userData.clay]) if (material) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-      const over = new THREE.Mesh(mesh.geometry, lines);
+      const over = mesh.isSkinnedMesh ? new THREE.SkinnedMesh(mesh.geometry, lines) : new THREE.Mesh(mesh.geometry, lines);
+      if (mesh.isSkinnedMesh) {
+        over.bind(mesh.skeleton, mesh.bindMatrix);
+        over.frustumCulled = mesh.frustumCulled = false;
+        const pairs = mesh.skeleton.bones.flatMap((bone) => bone.children.filter((child) => child.isBone).map((child) => [bone, child]));
+        const bones = new THREE.InstancedMesh(boneShape, bonePaint, pairs.length);
+        Object.assign(bones, { frustumCulled: false, renderOrder: 9, visible: false });
+        bones.userData.lines = true;
+        root.add(bones);
+        const mixer = new THREE.AnimationMixer(root);
+        mixer.addEventListener("finished", settle);
+        root.animations = animations;
+        Object.assign(root.userData, { mixer, bones, pairs });
+      }
       over.userData.lines = true;
       over.visible = false;
       mesh.add(over);
@@ -92,7 +143,9 @@ const forget = (model) => {
         material.dispose();
       }
       o.geometry.dispose();
+      o.skeleton?.dispose();
     });
+    root.userData.bones?.dispose();
     loaded.delete(id);
   }
 };
@@ -166,14 +219,22 @@ for (const box of [$("frame"), stage]) {
   box.addEventListener("dblclick", () => { if (flat()) { unzoom(); fit(); } });
 }
 
-const show = async () => {
-  const mine = ++asked, m = MODELS[state.model];
-  if (state.view === "wipe" && state.left === "sides") state.left = "drawing";
+const press = () => {
   for (const b of document.querySelectorAll("[data-set]")) {
     const [key, value] = b.dataset.set.split(":");
     b.setAttribute("aria-pressed", String(state[key] === value));
     if (value === "sides") b.disabled = state.view === "wipe";
+    if (key === "move") b.hidden = value !== "Still" && !MODELS[state.model].moves?.includes(value);
   }
+  $("mesh").setAttribute("aria-pressed", String(state.mesh));
+  $("bones").setAttribute("aria-pressed", String(state.bones));
+  $("moves").hidden = !MODELS[state.model].moves;
+};
+const show = async () => {
+  const mine = ++asked, m = MODELS[state.model];
+  if (state.view === "wipe" && state.left === "sides") state.left = "drawing";
+  if (!["Still", ...(m.moves ?? [])].includes(state.move)) state.move = m.moves ? "Idle" : "Still";
+  press();
   document.body.dataset.view = state.view;
   controls.enabled = state.view === "side";
   picture.src = $("overPicture").src = `${state.model}-${state.left}.jpg`;
@@ -181,7 +242,7 @@ const show = async () => {
   $("leftText").innerHTML = TEXT.left[state.left];
   $("rightText").innerHTML = TEXT.right[state.right].replace("{n}", m.numbers[state.right === "clay" ? "final" : state.right].toLocaleString("en-GB"));
   if (state.mesh) $("rightText").innerHTML += TEXT.mesh[state.right];
-  $("mesh").setAttribute("aria-pressed", String(state.mesh));
+  if (m.moves && (state.bones || state.move !== "Still")) $("rightText").innerHTML += TEXT.bones.replace("{n}", m.numbers.bones) + (m.bones ? ` ${m.bones}` : "");
   $("words").textContent = m.words;
   $("good").textContent = m.good;
   $("weak").textContent = m.weak;
@@ -192,15 +253,17 @@ const show = async () => {
   const root = await fetchFile(state.model, file).catch(() => null);
   if (!root) { if (mine === asked) wait.textContent = "The model did not load. Choose it again."; return; }
   if (mine !== asked) return;
+  if (shown && shown !== root) { play("Still"); scene.remove(shown); }
   forget(state.model);
-  if (shown) scene.remove(shown);
   shown = root;
+  if (root.userData.bones) root.userData.bones.visible = state.bones;
+  if ((playing?.getClip().name ?? "Still") !== state.move) play(state.move);
   root.traverse((o) => { if (o.isMesh && !o.userData.lines && file === "final") o.material = state.right === "clay" ? o.userData.clay : o.userData.painted; });
   const grey = state.right !== "final";
   scene.environmentIntensity = grey ? 0.42 : 0.62;
   sun.intensity = grey ? 2.4 : 1.4;
   scene.add(root);
-  root.traverse((o) => { if (o.userData.lines) o.visible = state.mesh; });
+  root.traverse((o) => { if (o.userData.lines && !o.isInstancedMesh) o.visible = state.mesh; });
   lines.color.set(grey ? 0x0b2a6b : 0xffffff);
   lines.opacity = grey ? 0.6 : 0.5;
   wait.hidden = true;
@@ -212,11 +275,21 @@ const turn = (on) => { state.turning = controls.autoRotate = on; $("turn").setAt
 for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("click", () => {
   const [key, value] = b.dataset.set.split(":");
   state[key] = value;
+  if (key === "move") {
+    if (state.right !== "clay") state.right = "final";
+    if (shown?.animations.length) play(value);
+  }
+  if (key === "right" && ["coarse", "dense"].includes(value)) Object.assign(state, { move: "Still", bones: false });
   if (key === "model" || key === "view") { unzoom(); turn(false); aim(); }
   show();
 });
 for (const b of document.querySelectorAll("[data-look]")) b.addEventListener("click", () => { turn(false); look(b.dataset.look === "top" ? "top" : Number(b.dataset.look)); });
 $("mesh").addEventListener("click", () => { state.mesh = !state.mesh; show(); });
+$("bones").addEventListener("click", () => {
+  state.bones = !state.bones;
+  if (state.bones && state.right !== "clay") state.right = "final";
+  show();
+});
 $("turn").addEventListener("click", () => turn(!state.turning));
 new ResizeObserver(fit).observe(stage);
 aim();

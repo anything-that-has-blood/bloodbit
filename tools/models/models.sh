@@ -167,8 +167,13 @@ clay() { # PICTURE RESULT: the same thing in grey clay, where each small form ha
 rig() {
     work=$folder/$name; mkdir -p "$work"; rm -f "$work/$name.rig.npz"; cp "$folder/$from.glb" "$work/$name.glb"
     [ -z "$words" ] || BLOODBIT_MODELS="$home" blender -b --factory-startup --python-exit-code 1 -P "$tools/evened.py" -- "$folder/$from.glb" "$work/$name.glb" --triangles $words || return 1
-    card 3500 learned rig.py "$work" "$work/$name.glb" && blender -b --factory-startup --python-exit-code 1 -P "$tools/skinned.py" -- "$work/$name.glb" "$work/$name.rig.npz" "$folder/$name.glb" --weights "${size:-clean}"
+    rm -f "$work/$name.bones.npz"; card 3500 learned rig.py "$work" "$work/$name.glb" && learned legged.py "$work" "$work/$name.glb" || return 1
+    [ -e "$work/$name.rig.npz" ] || card 3500 learned rig.py "$work" "$work/$name.glb" || return 1
+    blender -b --factory-startup --python-exit-code 1 -P "$tools/skinned.py" -- "$work/$name.glb" "$work/$name.rig.npz" "$folder/$name.glb" --weights "${size:-clean}"
 }
+
+# Gives a creature that `rig` made its clips. `size` is the pace, more than 1 is slower.
+acts() { blender -b --factory-startup --python-exit-code 1 -P "$tools/acts.py" -- "$folder/$from.glb" "$folder/$name.glb" --pace "${size:-1}"; }
 
 # Turns a creature to the front, before its bones are made. `size` is the angle, or nothing when the tool shall find it.
 straight() { blender -b --factory-startup --python-exit-code 1 -P "$tools/straight.py" -- "$folder/$from.glb" "$folder/$name.glb" ${size:+--turn "$size"}; }
@@ -230,14 +235,14 @@ make() { # LIST FOLDER NAME...
         seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
         kind=$(echo $kind); began=$(date +%s); kit=shapes
-        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
+        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|acts|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in
             stand) "$tools/../bit" sprites stand "$folder/$from.png" "$folder/$name.png" "$size" ;;
             move|attack) mkdir -p "$folder/$name"; case $words in *background*) ;; *) words="$words $STILL" ;; esac; $kind > "$folder/$name/log" 2>&1 < /dev/null || { tail -5 "$folder/$name/log" >&2; echo "$name failed" >&2; exit 1; } ;;
             draw) card 4600 draw > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            change|sound|song|shape|sculpt|straight|rig|say|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, say, figure, sound, song" >&2; exit 1 ;;
+            change|sound|song|shape|sculpt|straight|rig|acts|say|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, acts, say, figure, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
     done 3< "$list" 4>&2

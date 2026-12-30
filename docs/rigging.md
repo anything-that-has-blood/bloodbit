@@ -191,6 +191,7 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 2. **Clips of another figure** without a card, or for the style of a toy: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
 3. **[Poses in words](poses.md)** for fists and fingers, and for figures that are no person and no animal: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
 4. **`scene.prowl`** for everything on four and more legs, and [a sentence](#an-animal-from-a-sentence) for what an animal does when it rests.
+5. **The line `acts`** for a monster on four legs that `rig` named: nine clips such as `Bite`, `Roar` and `Die`, calculated in 15 seconds without a card, see [clips for a monster](sculpt.md#clips-for-a-monster).
 
 **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
 
