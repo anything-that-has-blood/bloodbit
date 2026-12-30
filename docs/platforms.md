@@ -33,7 +33,8 @@ Blood itself needs glibc 2.27. ARM: Blood has a build for it, bloodbit was not t
 **Windows.** Git, LLVM and the Visual Studio Build Tools; the top of `tools/bloodbit.ps1` has the line for `winget`. Windows 10 or 11 with a Vulkan 1.2 driver; the drivers of NVIDIA, AMD and Intel bring it. Blood calls its Windows
 support [experimental](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md). A finished game brings the C runtime of Microsoft.
 A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds of lavapipe (25.3.6 to 26.3.3) crash in their own
-compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
+compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build. On an AMD processor with AVX-512 that one makes wrong code from
+the shaders of rays, so the script sets `GALLIUM_OVERRIDE_CPU_CAPS=avx` there: then the pixels are those of Linux.
 
 **macOS.** macOS 15 on Apple silicon. First `xcode-select --install`, then `sh tools/setup.sh`. `tools/env.sh` takes the
 SDK of the chosen Xcode; for another one set `SDKROOT`. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
