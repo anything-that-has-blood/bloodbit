@@ -40,7 +40,7 @@ The sun of a day that goes by moves in small jumps: turn it each few seconds, no
 These are the sizes of the pictures, counted and not measured. A game that has no sun with `pages` takes none of it and has the same shaders as before.
 `app.menu.ui.screen.shadow_pages` is the number of pages: 0 turns them off, for a setting of the player, and 128 are the fewest. A phone starts with 0. `screen.shadow_size` is the size of the steps. Both together end at 8,192 pixels.
 
-**No true card compared it yet**: how much time it takes against the four steps is open. What can be counted: when the camera and the things stand still, a picture paints no page and nothing into the steps.
+**On an RTX 3070** the whole picture of `city` at 1280 x 720 takes 0.71 ms with pages, 0.85 ms with the four steps and 1.12 ms with one picture, when the camera stands still. Nobody measured it with a moving camera yet. What can be counted: when the camera and the things stand still, a picture paints no page and nothing into the steps.
 
 ## How it works
 

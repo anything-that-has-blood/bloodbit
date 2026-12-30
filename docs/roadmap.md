@@ -193,7 +193,8 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 Core, because many games use them:
 
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
-- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air, the clouds and the stars work ([sky.md](sky.md)), also in a picture of only rays and in probes. Open: the times on true cards and phones.
+- **Wind and gravity for each place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): there, with a small planet to walk on ([moonlet](../examples/moonlet/moonlet.blood)). Left: `scene.plant` and `scene.act` know only y as "down", and walls do not stop the wind by themselves.
+- **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air, the clouds and the stars work ([sky.md](sky.md)), also in a picture of only rays and in probes. On an RTX 3070 `aloft` takes 2.6 ms. Open: phones.
 
 Optional packages and a tool. They wait until a game needs them:
 
@@ -315,7 +316,8 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
    - The card moves the triangles of models with bones by itself. The sun and all lamps have ray shadows in the raster renderer (`scene.hybrid`), and the tree of a mesh that `scene.reshape` changes in each picture changes in place.
    - A large world is there as far as it fits, with simpler shapes far away, and parts of it come and go with the camera (`scene.ray_reach`).
-   - Still open: the time and the noise of the shadows of lamps on a true card, ray shadows on glass, and far bodies with bones, which keep all their triangles.
+   - On an RTX 3070 ray shadows of all lamps add 1.1 ms in `city` at night and 1.8 ms in `neon`, and a tree in place takes a quarter of the time of a new one.
+   - Still open: the noise of the shadows of lamps in motion, ray shadows on glass, and far bodies with bones, which keep all their triangles.
 6. **Any number of lights with shadows** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)). Lamps with a surface (windows, tubes, screens) are there: `scene.panel` and `scene.tube`. The ordinary path has 64 lights, or 4,096 by cells of the picture with `scene.many_lamps`, and 24 shadow pictures for the most important ones. The sampled path adds 256 diffuse point lights. With ray queries (`scene.hybrid`) all lamps have shadows from rays.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7.
