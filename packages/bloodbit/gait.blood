@@ -6,6 +6,10 @@ namespace bloodbit
 @derive(Eq, std.Show, papers.Kept) pub struct Gait { pub ground: bool = true, pub stand: str = "", pub walk: str = "", pub run: str = "", pub jump: str = "", pub fall: str = "", pub land: str = "", pub back: str = "", pub left: str = "", pub right: str = "" }
 
 const FADE: f32 = 0.15
+/// So much slower and faster than the whole clip a moment of it may go.
+const SLOWER: f32 = 0.45
+const FASTER: f32 = 1.8
+const SOFT: f32 = 40.0
 const NOT_AHEAD: [str; 15] = ["back", "bwd", "left", "right", "strafe", "aim", "crouch", "sit", "shoot", "attack", "carry", "turn", "jump", "start", "stop"]
 const NOT_STANDING: [str; 13] = ["jump", "aim", "crouch", "sit", "lie", "attack", "block", "shoot", "swim", "climb", "fall", "sword", "2h"]
 const NOT_UP: [str; 6] = ["idle", "loop", "land", "fall", "end", "run"]
@@ -25,6 +29,8 @@ const NOT_UP: [str; 6] = ["idle", "loop", "land", "fall", "end", "run"]
     run_speed: f32 = 0.0
     flies: bool = false
     away: f32 = 0.0
+    /// How much faster than the whole clip this moment of it goes.
+    haste: f32 = 1.0
 }
 
 struct Want { clip: u64, share: f32 = 1.0, speed: f32 = 1.0, once: bool = false, paced: bool = false }
@@ -77,8 +83,10 @@ fn Scene.learn(mut me: Scene, puppet: u64, gait: Gait) {
         for clip in [paces.walk, me.clip_of(puppet, gait.back), me.clip_of(puppet, gait.left), me.clip_of(puppet, gait.right)] { if clip is .Some(clip) { row.push((clip, std.f32.max(me.foot_speed(kit, clip), 0.2))) } }
         if row.len() == 4 { paces.ways = row } else { me.trouble("a walk in guard needs a clip for each way: scene.stride(node, speed, walk: \"...\", back: \"...\", left: \"...\", right: \"...\")") }
     }
+    let (walks, runs) = (paces.walk, paces.run)
     if paces.walk is .None && paces.run is .None { me.trouble("the model has no clip that walks or runs; name them: scene.stride(node, speed, walk: \"...\")") }
     me.puppets[puppet].paces = .Some(move paces)
+    for clip in [walks, runs] { if clip is .Some(clip) { if me.kits[kit].treads.lookup(clip) is .None { let tread = me.kits[kit].model.tread(clip); me.kits[kit].treads.insert(clip, move tread) } } }
 }
 
 /// Lets a character stand, walk, run, jump and fall as fast as it moves, so that its feet do not slide. Call it in each turn with its speed in the scene:
@@ -98,7 +106,40 @@ pub fn Scene.stride(mut me: Scene, node: Node, speed: geo.Vec3, move gait: Gait 
     let wants = me.wants(puppet, paces, own.with_y(if up.y > 0.99 { speed.y } else { speed.dot(up) }), away)
     me.puppets[puppet].paces = .Some(move paces)
     for player in me.puppets[puppet].players { if player.once && !player.gait && !player.adds && player.part is .None && player.goal > 0.0 && player.time < me.length(puppet, player.clip) { return } }
+    if ground && gait.back == "" { me.keep_feet(puppet, mut wants, own.flat().length()) }
     me.follow(puppet, wants)
+}
+
+/// Turns the clips as fast as the foot that stands now needs, because the feet of a clip do not go back evenly.
+fn Scene.keep_feet(mut me: Scene, puppet: u64, mut wants: Vec<Want>, speed: f32) {
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let (phase, most, feet): (f32, f32, u64) = (0.0, -1.0, 0)
+    for player in me.puppets[puppet].players { if player.paired && player.share > most { most = player.share; phase = player.time / std.f32.max(me.length(puppet, player.clip), 0.001) } }
+    let (rounds, near): (f32, f32) = (0.0, 0.0)
+    for want in wants {
+        if !want.paced { continue }
+        let tread = me.kits[kit].treads.lookup(want.clip) ?? return
+        if tread.feet == 0 { return }
+        feet = tread.feet
+        near = tread.near
+        rounds = want.speed / std.f32.max(me.length(puppet, want.clip), 0.001)
+    }
+    if feet == 0 || rounds == 0.0 { return }
+    let part = phase + rounds * (me.lap * 0.5 + 1.0 / SOFT)
+    let (low, back): (f32, f32) = (std.f32.INFINITY, 0.0)
+    for foot in 0..feet {
+        let (high, goes): (f32, f32) = (0.0, 0.0)
+        for want in wants { if want.paced { if me.kits[kit].treads.lookup(want.clip) is .Some(tread) { let one = tread.at(foot, part); high += one.0 * want.share; goes += one.1 * want.share } } }
+        if high < low { low = high; back = goes }
+    }
+    let wish = if low > near { 1.0 } else { clamp(speed / std.f32.max(back * std.f32.abs(rounds), 0.001), SLOWER, FASTER) }
+    let paces = std.mem.replace(mut me.puppets[puppet].paces, Option.None) ?? return
+    // A run treads evenly by itself, and its limbs are too fast for more.
+    let runs: f32 = 0.0
+    for want in wants { if want.paced && paces.walk != .Some(want.clip) { runs += want.share } }
+    paces.haste = mix(paces.haste, mix(wish, 1.0, std.f32.min(runs, 1.0)), 1.0 - geo.exp(-me.lap * SOFT))
+    for want in mut wants { if want.paced { want.speed *= paces.haste } }
+    me.puppets[puppet].paces = .Some(move paces)
 }
 
 fn Scene.wants(me: Scene, puppet: u64, paces: Paces, way: geo.Vec3, away: f32) -> Vec<Want> {

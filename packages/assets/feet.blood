@@ -2,6 +2,8 @@
 namespace assets
 
 const MOMENTS: u64 = 48
+/// A foot stands when it is no higher above the lowest place than this part of the height of the figure.
+const STANDS: f32 = 0.05
 const FEET: [str; 6] = ["foot", "toe", "ankle", "hoof", "paw", "ball"]
 const NO_FEET: [str; 5] = ["control", "pole", "target", "ik", "roll"]
 
@@ -32,9 +34,29 @@ pub fn Model.foot_speed(model: Model, clip: u64) -> f32 { model.foot_way(clip).l
 /// The speed of the figure in a clip that stays at its place, with its way: a step to the side goes along x.
 pub fn Model.foot_way(model: Model, clip: u64) -> geo.Vec3 {
     if model.clips[clip].facts is .Some(facts) { return facts.pace }
+    let rows = model.foot_rows(clip) ?? return geo.Vec3.ZERO
+    let floor = lowest(rows)
+    let steps: Vec<(f32, geo.Vec3)> = []
+    let (low, high): (f32, f32) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for k in 0..MOMENTS {
+        let best = standing(rows, k)
+        let tall = (rows[k][best].y + rows[k + 1][best].y) * 0.5
+        low = std.f32.min(low, tall)
+        high = std.f32.max(high, tall)
+        steps.push((tall, rows[k + 1][best].sub(rows[k][best]).with_y(0.0)))
+    }
+    let sum = geo.Vec3.ZERO
+    let count: f32 = 0.0
+    let near = std.f32.max(low + (high - low) * 0.2, floor + model.height() * STANDS)
+    for (tall, way) in steps { if tall <= near { sum = sum.add(way); count += 1.0 } }
+    sum.scale(-MOMENTS.to_f32() / model.clips[clip].length / std.f32.max(count, 1.0))
+}
+
+/// Where the feet are in the moments of a clip that stays at its place. None without feet.
+fn Model.foot_rows(model: Model, clip: u64) -> Option<Vec<Vec<geo.Vec3>>> {
     let feet = model.feet()
     let length = model.clips[clip].length
-    if feet.len() == 0 || length <= 0.0 { return geo.Vec3.ZERO }
+    if feet.len() == 0 || length <= 0.0 { return .None }
     let mover = model.mover(clip)
     let rows: Vec<Vec<geo.Vec3>> = []
     for k in 0..=MOMENTS {
@@ -45,19 +67,54 @@ pub fn Model.foot_way(model: Model, clip: u64) -> geo.Vec3 {
         for foot in feet { row.push(places[foot].origin.sub(way)) }
         rows.push(move row)
     }
-    let steps: Vec<(f32, geo.Vec3)> = []
-    let low: f32 = 1.0e9
-    let high: f32 = -1.0e9
+    .Some(move rows)
+}
+
+/// The foot that is lowest between a moment and the next one.
+fn standing(rows: [Vec<geo.Vec3>], k: u64) -> u64 {
+    let best: u64 = 0
+    for f in 1..rows[k].len() { if rows[k][f].y + rows[k + 1][f].y < rows[k][best].y + rows[k + 1][best].y { best = f } }
+    best
+}
+
+fn lowest(rows: [Vec<geo.Vec3>]) -> f32 {
+    let low = std.f32.INFINITY
+    for row in rows { for foot in row { low = std.f32.min(low, foot.y) } }
+    low
+}
+
+fn Model.height(model: Model) -> f32 {
+    let (low, high): (f32, f32) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for place in model.places(model.rests()) { low = std.f32.min(low, place.origin.y); high = std.f32.max(high, place.origin.y) }
+    std.f32.max(high - low, 0.0)
+}
+
+/// How each foot treads in a clip that walks or runs: in equal moments of it, how high it is above the lowest place of all, and how fast it goes back under the body, in metres for a whole round.
+/// A step is seldom even: a heel that lands goes back twice as fast as the same foot a moment later.
+pub struct Tread { pub feet: u64 = 0, pub high: Vec<f32> = [], pub back: Vec<f32> = [], pub near: f32 = 0.0 }
+
+pub fn Model.tread(model: Model, clip: u64) -> Tread {
+    // The tracks of a clip in pieces are not here yet.
+    if model.clips[clip].facts is .Some(_) { return Tread {} }
+    let rows = model.foot_rows(clip) ?? return Tread {}
+    let ahead = model.foot_way(clip).normalized()
+    let floor = lowest(rows)
+    let made = Tread { feet: rows[0].len(), near: model.height() * 0.1 }
     for k in 0..MOMENTS {
-        let best: u64 = 0
-        for f in 1..feet.len() { if rows[k][f].y + rows[k + 1][f].y < rows[k][best].y + rows[k + 1][best].y { best = f } }
-        let tall = (rows[k][best].y + rows[k + 1][best].y) * 0.5
-        low = std.f32.min(low, tall)
-        high = std.f32.max(high, tall)
-        steps.push((tall, rows[k + 1][best].sub(rows[k][best]).with_y(0.0)))
+        for f in 0..made.feet {
+            made.high.push((rows[k][f].y + rows[k + 1][f].y) * 0.5 - floor)
+            made.back.push(rows[k][f].sub(rows[k + 1][f]).dot(ahead) * MOMENTS.to_f32())
+        }
     }
-    let sum = geo.Vec3.ZERO
-    let count: f32 = 0.0
-    for (tall, way) in steps { if tall <= low + (high - low) * 0.2 { sum = sum.add(way); count += 1.0 } }
-    sum.scale(-MOMENTS.to_f32() / length / std.f32.max(count, 1.0))
+    made
+}
+
+/// How high a foot is and how fast it goes back, at a part of the round from 0 to 1.
+pub fn Tread.at(me: Tread, foot: u64, part: f32) -> (f32, f32) {
+    let all = me.high.len() / me.feet
+    let place = (part - std.f32.floor(part)) * all.to_f32() + all.to_f32() - 0.5
+    let k = place.to_u64()
+    let share = place - k.to_f32()
+    let (a, b) = (k % all * me.feet + foot, (k + 1) % all * me.feet + foot)
+    (me.high[a] + (me.high[b] - me.high[a]) * share, me.back[a] + (me.back[b] - me.back[a]) * share)
 }
