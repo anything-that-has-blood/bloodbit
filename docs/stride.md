@@ -16,7 +16,7 @@ me.space.step(1.0 / 240.0)
 - **The legs need `space.limb`**, with `bump.Bends.HIP`, `KNEE` and `ANKLE`. With a `pin` the feet spin round themselves.
 - `bump.Gait` says how it goes: `strong` (1 awake, 0.5 hurt, 0 falls), `tall`, `apart`, `ahead` (one foot before the other, as a fighter stands), `splay`, `step` in seconds and `lift` in metres.
 - `me.legs.swing` is the foot in the air (0 right, 1 left, 2 none): for the sound of a step. `me.legs.yaw` is where it wants its front.
-- After something else moved the legs, such as a fall, `me.legs.wake(me.space, yaw)`.
+- After something else moved the legs, such as a fall, `me.legs.wake(me.space, yaw)`. The body must be nearly at rest: one that was handed over while its hips went at 2 m/s fell again and again, and below 0.8 m/s it stood.
 - It is plain data with a text of its own (`papers.Kept`): the same input gives the same steps on each number of threads and after a save.
 
 ## A hidden hand, and how to see it
