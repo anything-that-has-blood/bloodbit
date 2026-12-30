@@ -1,0 +1,81 @@
+/// Pictures that bend: a limb cut into triangles, whose corners follow more than one limb.
+namespace drawn
+
+/// How much of a corner goes with a limb, and where the corner is on that limb.
+@derive(Copy, std.Show) struct Hold { limb: u64, part: f32, at: geo.Vec2 }
+
+/// A corner with its place in the picture, from 0 to 1.
+@derive(std.Show) struct Corner { cut: geo.Vec2, holds: Vec<Hold> }
+
+@derive(std.Show) struct Skin { corners: Vec<Corner> = [], sides: Vec<(u64, u64, u64)> = [] }
+
+/// Cells of a picture that bends, along each joint and across.
+const CELLS_ALONG: u64 = 8
+const CELLS_ACROSS: u64 = 3
+
+fn back(place: geo.Transform2, at: geo.Vec2) -> geo.Vec2 {
+    let far = at.sub(place.origin)
+    let room = place.x.cross(place.y)
+    if std.f32.abs(room) < 0.000001 { return geo.Vec2.ZERO }
+    geo.vec2(far.cross(place.y) / room, place.x.cross(far) / room)
+}
+
+fn way_from(a: geo.Vec2, b: geo.Vec2) -> geo.Vec2 { let way = b.sub(a); if way.length() < 0.001 { geo.vec2(0.0, 1.0) } else { way.scale(1.0 / way.length()) } }
+
+/// Lets a picture on the first limb of a chain bend at the joints of the others. `places` are the limbs at rest, `soft` is how long a bend is, and 0 finds it from the lengths.
+fn bent_skin(art: Art, chain: [u64], places: [geo.Transform2], soft: f32) -> Skin {
+    let joints: Vec<geo.Vec2> = [back(places[chain[0]], places[limb].origin) for limb in chain]
+    let long = joints[joints.len() - 1].sub(joints[0])
+    let (across, down) = if std.f32.abs(long.x) > std.f32.abs(long.y) { (CELLS_ALONG * (chain.len - 1), CELLS_ACROSS) } else { (CELLS_ACROSS, CELLS_ALONG * (chain.len - 1)) }
+    let skin = Skin {}
+    for y in 0..down + 1 { for x in 0..across + 1 {
+        let cut = geo.vec2(x.to_f32() / across.to_f32(), y.to_f32() / down.to_f32())
+        let at = art.size.mul(cut).sub(art.middle)
+        let holds: Vec<Hold> = [Hold { limb: chain[0], part: 1.0, at }]
+        for k in 1..chain.len {
+            let before = joints[k].sub(joints[k - 1])
+            let after = if k + 1 < chain.len { joints[k + 1].sub(joints[k]) } else { before }
+            let way = way_from(geo.Vec2.ZERO, way_from(geo.Vec2.ZERO, before).add(way_from(geo.Vec2.ZERO, after)))
+            let room = std.f32.max(if soft > 0.0 { soft } else { std.f32.min(before.length(), after.length()) * 0.4 }, 0.001)
+            let part = geo.smooth_step(-room, room, at.sub(joints[k]).dot(way))
+            if part <= 0.0 { continue }
+            for hold in mut holds { hold.part *= 1.0 - part }
+            holds.push(Hold { limb: chain[k], part, at: back(places[chain[k]], over(places[chain[0]], at)) })
+        }
+        holds.retain { hold => hold.part > 0.0 }
+        skin.corners.push(Corner { cut, holds })
+        if x == across || y == down { continue }
+        let first = y * (across + 1) + x
+        let below = first + across + 1
+        skin.sides.push((first, first + 1, below))
+        skin.sides.push((below + 1, below, first + 1))
+    } }
+    skin
+}
+
+/// A place in the picture as a whole number of 15 bits.
+fn fine(value: f32) -> i32 { std.f32.round(geo.clamp(value, 0.0, 1.0) * 32767.0).to_i32() }
+
+/// The places of three corners in a picture as four numbers below 0, which `look_of` reads again.
+fn packed(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> geo.Vec4 {
+    let (bx, by) = (fine(b.x), fine(b.y))
+    geo.Vec4 { x: folded(fine(a.x), bx & 255), y: folded(fine(a.y), bx >> 8), z: folded(fine(c.x), by & 255), w: folded(fine(c.y), by >> 8) }
+}
+
+fn folded(low: i32, high: i32) -> f32 { -(low + (high << 15) + 2).to_f32() }
+
+/// Puts the triangles of a picture where its limbs are.
+fn Board.skin(mut me: Board, art: Art, skin: Skin, places: [geo.Transform2], axes: geo.Transform2, lay: Lay) {
+    let whole = geo.vec2(art.cut.z - art.cut.x, art.cut.w - art.cut.y)
+    let corners: Vec<(geo.Vec2, geo.Vec2)> = Vec.with_capacity(skin.corners.len())
+    for corner in skin.corners {
+        let at = geo.Vec2.ZERO
+        for hold in corner.holds { at = at.add(over(places[hold.limb], hold.at).scale(hold.part)) }
+        corners.push((over(axes, at), geo.vec2(art.cut.x, art.cut.y).add(corner.cut.mul(whole))))
+    }
+    for (i, k, n) in skin.sides {
+        let ((a, cut_a), (b, cut_b), (c, cut_c)) = (corners[i], corners[k], corners[n])
+        let (x, y) = (b.sub(a), c.sub(a))
+        me.put_place(art.sheet, geo.Transform2 { x, y, origin: a.add(x.scale(0.5)).add(y.scale(0.5)) }, lay, packed(cut_a, cut_b, cut_c))
+    }
+}

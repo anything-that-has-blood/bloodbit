@@ -72,4 +72,20 @@ arm = { turn = [[0, 26], [0.5, -24], [1, 26]] }
 - `hero.play("walk", speed: 1.2)`, `hero.turn(app.seconds)`, `board.puppet(hero, at, flip: true)`. A new clip begins softly (`fade`).
 - `hero.aim("head", 0.3)` turns a limb more than the clip does, `hero.wear("hat", art)` gives it another picture, `hero.limb("hand", point)` is where it is, from the place of the figure.
 
-This is a form of our own. Files of Spine need a licence of their makers for each developer, and files of DragonBones are not read. Limbs do not bend: each one is a flat picture.
+**Limbs that bend**: a cape, a tail, a sleeve without a seam. One picture hangs on the first limb and bends at the joints of others, which have no `art`:
+
+```toml
+[limbs.cape]
+on = "hips"
+art = "cape"
+bend = ["cape-middle", "cape-end"]
+joint = { at = [-6, -160] }
+
+[limbs.cape-middle]
+on = "cape"
+joint = { at = [-14, 72] }
+```
+
+Clips turn `cape-middle` like any limb. `soft = 20` says how long each bend is; without it a bend takes less than half of the shorter limb. A bend is 48 triangles, all in the same draw.
+
+This is a form of our own. Files of Spine need a licence of their makers for each developer, and files of DragonBones are not read.
