@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **`map.path` takes a tenth less**: the search asks for no door that leads back to a plate it has left. All ways stay the same ([ways.md](ways.md)).
 - **A shape that changes in each picture costs less with rays**: the rows of a mesh for `scene.ray_tracing` and `scene.hybrid` take 2.0 ms in place of 4.2 for 66,000 triangles that share their corners, and 3.9 in place of 4.7 when each has its own (one thread of an Intel Xeon at 2.30 GHz).
 - **Many bodies fall faster**: a step of 3,200 bodies in 400 heaps takes 5.2 ms in place of 6.6 on one thread (Intel Xeon at 2.30 GHz), and the part that only one thread can do 1.1 ms in place of 1.8. All threads look where each body is at the end of a step, and a fast body changes its place in the tree more seldom ([bump.md](bump.md#measured)). All bodies are at the same places as before, to the last bit.
 - **Roads and bodies from another thread**: `land.Excerpt` is a copy of the heights of a part of the land for a job ([worlds.md](worlds.md#land-that-loads-in-parts)), and `bump.Triangles.of` makes the tree of a body of triangles there, so that `space.settle` keeps it at once ([bump.md](bump.md)). `engadin` makes the roads of a square so. Before, a town held up the picture for up to 0.08 seconds.
