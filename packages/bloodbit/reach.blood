@@ -158,6 +158,33 @@ fn Hold.keeps(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy
     geo.vec3(0.0, up, 0.0)
 }
 
+/// The same for a walk in guard, where the way changes from one moment to the next: the clip says when a foot steps and where to, but one foot always stands.
+/// `busy`: another foot is in the air, so this one waits.
+fn Hold.walks(mut me: Hold, at: geo.Place, floor: f64, long: f32, lap: f32, busy: bool, carried: geo.Vec3, heading: f32) -> geo.Vec3 {
+    let high = (at.y - floor).to_f32() - me.rest
+    let way = at.sub(me.was).with_y(0.0).scale(1.0 / std.f32.max(lap, 0.001))
+    let glides = carried.length() > long * 0.15 && way.sub(carried).length() < carried.length() * 0.6
+    me.lead = me.lead.lerp(if glides { carried.scale(std.f32.min(0.12, long * 0.2 / carried.length())) } else { geo.Vec3.ZERO }, 1.0 - geo.exp(-lap * 20.0))
+    me.was = at
+    if me.held {
+        me.sink = geo.mix(me.sink, high, 1.0 - geo.exp(-lap * 16.0))
+        let gap = me.spot.sub(at).with_y(-me.sink)
+        let far = gap.with_y(0.0).length()
+        me.twist = geo.angle_between(heading, me.heading)
+        let wants = high > long * 0.02 || far > long * 0.18 || std.f32.abs(me.twist) > TWISTS
+        if !wants || busy && far < long * 0.45 { return gap }
+        me.held = false
+        me.gap = gap
+        me.step = 0.0
+    }
+    me.step = std.f32.min(me.step + lap / clamp(long * 0.36 / std.f32.max(carried.length(), 0.01), 0.12, 0.2), 1.0)
+    me.twist = me.twist * (1.0 - me.step)
+    let lift = std.f32.max(geo.sin(std.f32.sqrt(me.step) * PI) * clamp(me.gap.with_y(0.0).length() * 0.5, long * 0.05, long * 0.07) - high, 0.0)
+    let shift = me.gap.scale(1.0 - eased(me.step)).add(me.lead.scale(eased(me.step))).with_y(me.gap.y * std.f32.max(1.0 - me.step * 5.0, 0.0) + lift)
+    if me.step >= 0.7 && high < long * 0.04 { me.held = true; me.heading = heading; me.spot = at.add(shift); me.sink = -shift.y; me.raised = 0.0; me.step = 1.0 }
+    shift
+}
+
 /// Puts the feet on the ground that is really there, on steps and on slopes, and makes the hips softly follow: `scene.plant(hero, me.space, layers: YARD)`.
 /// A foot that stands does not slide, also while one clip changes to another and when the character stops or turns. A character that the game moves in a clip that
 /// only stands, such as a guard, takes steps.
@@ -174,7 +201,9 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
     if std.f32.abs(step) < 0.5 && !flies { footing.hang -= step }
     footing.floor = floor
     let far = me.world_position(node).distance_to(footing.place) > 1.0
-    let flows = me.puppets[puppet].paces is .Some(_)
+    let strides = me.strides(puppet)
+    let guards = (if me.puppets[puppet].paces is .Some(paces) { paces.ways.len() == 4 } else { false })
+    let flows = strides && !guards
     let rests = far || me.lap <= 0.0 || flows
     let gone = me.world_position(node).sub(footing.place).with_y(0.0)
     let own = if me.puppets[puppet].rises is .Some(rises) { 1.0 - eased(rises.left) } else { 1.0 }
@@ -193,12 +222,12 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         let climb = (me.world_position(first).y - floor).to_f32()
         let hold = footing.holds[i]
         if far { hold.held = false; hold.step = 1.0; hold.twist = 0.0 }
-        let (busy, alone) = (false, true)
-        for k in 0..footing.holds.len() { if k != i { if footing.holds[k].step < 1.0 || !footing.holds[k].held && !flows { busy = true }; if footing.holds[k].held { alone = false } } }
+        let (busy, alone, up) = (false, true, false)
+        for k in 0..footing.holds.len() { if k != i { if footing.holds[k].step < 1.0 || !footing.holds[k].held && !flows { busy = true }; if footing.holds[k].held { alone = false } else { up = true } } }
         let sole = me.world_position(me.puppets[puppet].limbs[hold.sole.to_u64()])
         let arm = sole.sub(footing.place).with_y(0.0)
         let carried = if rests { geo.Vec3.ZERO } else { gone.add(arm.sub(back.apply(arm))).scale(1.0 / me.lap) }
-        let shift = hold.keeps(sole, floor, climb, me.lap, busy, alone && !flows, flies, carried, heading)
+        let shift = if guards && !flies { hold.walks(sole, floor, climb, me.lap, up, carried, heading) } else { hold.keeps(sole, floor, climb, me.lap, busy, alone && !flows, flies, carried, heading) }
         footing.holds[i] = hold
         let twist = geo.Quat.turned(geo.Vec3.UP, hold.twist * own)
         let at = sole.add(twist.apply(me.world_position(foot).sub(sole))).add(shift)
@@ -229,6 +258,13 @@ pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Ask
         me.set_turn(foot, me.world_turn(me.parent(foot)).inverse().mul(onto).mul(turn).normalized())
     }
     me.puppets[puppet].footing = .Some(move footing)
+}
+
+/// The clips of `stride` move the figure now and no other one does.
+fn Scene.strides(me: Scene, puppet: u64) -> bool {
+    if me.puppets[puppet].paces is .None { return false }
+    for player in me.puppets[puppet].players { if !player.gait && !player.adds && player.part is .None && player.goal > 0.0 { return false } }
+    true
 }
 
 /// The feet are limbs with the name of a foot and two joints above, one for each leg. The hips are the lowest limb that carries them all.

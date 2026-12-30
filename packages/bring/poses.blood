@@ -14,8 +14,8 @@ struct Goal { place: geo.Vec3, on: Option<u64> = Option.None }
 /// A hand that holds something which points to a place, or that shows its back: a sword, a torch, a shield on the arm.
 @derive(Copy, Eq) struct Aim { hand: u64, shows: bool }
 
-/// One moment: how each limb is turned away from the first pose, how far the body went, where the held ends are, and where the hands aim.
-struct Moment { time: f32, turns: Vec<geo.Quat>, moves: geo.Vec3 = geo.Vec3.ZERO, places: Vec<Option<Goal>> = [], aims: Vec<Option<geo.Vec3>> = [] }
+/// One moment: how each limb is turned away from the first pose, how far the body went, where the held ends are, where the hands aim, and how far the feet walk on the spot.
+struct Moment { time: f32, turns: Vec<geo.Quat>, moves: geo.Vec3 = geo.Vec3.ZERO, places: Vec<Option<Goal>> = [], aims: Vec<Option<geo.Vec3>> = [], walk: geo.Vec3 = geo.Vec3.ZERO }
 
 /// The figure before it moves, and what its bones are.
 struct Doll { model: assets.Model, base: Vec<assets.Stand>, places: Vec<geo.Transform>, turns: Vec<geo.Quat>, bones: Option<Bones>, hips: u64, tall: f32, front: f32, helds: Vec<Held> = [], aims: Vec<Aim> = [] }
@@ -232,13 +232,21 @@ fn Doll.spot_on(me: Doll, word: str, limb: u64) -> Option<Goal> {
 /// Reads one order, such as `upper_arm.r forward 80`, `hand.r at 0.1 0.7 0.3`, `move down 0.1`, `head turn left 30` or `fist.r 1`.
 fn Doll.order(mut me: Doll, words: [str], line: u64, mut moment: Moment) fails { assets.Broken } {
     let first = words[0].clone()
-    let most: u64 = match first { "rest" => 1, "move" => 3, _ => if first.starts_with("fist") { 2 } else if words.len < 2 { 3 } else { match words[1] { "turn" => 4, "at" | "by" | "holds" | "shows" => 5, _ => 3 } } }
+    let most: u64 = match first { "rest" => 1, "move" | "walk" => 3, _ => if first.starts_with("fist") { 2 } else if words.len < 2 { 3 } else { match words[1] { "turn" => 4, "at" | "by" | "holds" | "shows" => 5, _ => 3 } } }
     if words.len > most { fail bad(line, "\"${words[most]}\" is too much; a comma comes between two orders") }
     if first == "rest" { return }
     if first == "move" {
         if words.len < 3 { fail bad(line, "write `move down 0.1`: a way and a part of the height") }
         let way = me.named_way(words[1], me.hips) ?? fail bad(line, "\"${words[1]}\" is no way; there are: forward back left right up down")
         moment.moves = moment.moves.add(way.scale(number(line, words, 2)? * me.tall))
+        return
+    }
+    if first == "walk" {
+        if words.len < 3 { fail bad(line, "write `walk forward 0.4`: a way and how far one round goes, in parts of the height") }
+        if me.bones is .None || [held.limb for held in me.helds if held.foot].len() != 2 { fail bad(line, "only a person walks by words; for others write where each foot goes with `by`") }
+        let way = me.named_way(words[1], me.hips) ?? geo.Vec3.UP
+        if way.y != 0.0 { fail bad(line, "\"${words[1]}\" is no way to walk; there are: forward back left right") }
+        moment.walk = moment.walk.add(way.scale(number(line, words, 2)? * me.tall))
         return
     }
     if first == "fist" || first.starts_with("fist.") {
@@ -351,7 +359,7 @@ fn times_of_poses(text: str) -> Vec<str> {
 /// An order for both sides becomes one for each, with the names that the model has.
 fn Doll.sided(me: Doll, order: [str]) -> Vec<Vec<str>> {
     let names: Vec<str> = if order[0] == "fist" { ["fist.l", "fist.r"] } else { me.limbs(order[0]).map({ (limb: u64) -> str => me.model.limbs[limb].name.clone() }) }
-    if names.is_empty() || order[0] == "move" { return [order.to_vec()] }
+    if names.is_empty() || order[0] == "move" || order[0] == "walk" { return [order.to_vec()] }
     names.map({ (name: str) -> Vec<str> => { let one = order.to_vec(); one[0] = name.clone(); one } })
 }
 
@@ -465,6 +473,8 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
         }
         aims.push((ways, shares))
     }
+    let walks = moments.to_vec().map({ (moment: Moment) -> geo.Vec3 => moment.walk })
+    let spine = if me.bones is .Some(bones) { if bones.spine.len() > 0 { bones.spine[0] } else { 0 } } else { 0 }
     let tracks: Vec<assets.Track> = []
     for i in 1..count { tracks.push(assets.Track { limb: i.to_u32(), path: .Turn }) }
     let path = assets.Track { limb: me.hips.to_u32(), path: .Place }
@@ -474,10 +484,15 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
         let stands = me.base.clone()
         if under is .Some(clip) { clip.pose(time, mut stands) }
         let (places, turns) = if moving { let now = me.model.places(stands); let ways: Vec<geo.Quat> = []; for place in now { ways.push(turn_of(place)) }; (now, ways) } else { (me.places.clone(), me.turns.clone()) }
+        let walk = flowing_place(times, walks, time)
+        let phase = time / std.f32.max(length, 0.001)
+        let sway = me.sway(walk, phase)
+        let upright = geo.Quat.IDENTITY
         let (changes, worlds): (Vec<geo.Quat>, Vec<geo.Quat>) = ([], [])
         for i in 0..count {
             let own = if moved[i] { geo.quat(flowing(times, rows[i][0], time), flowing(times, rows[i][1], time), flowing(times, rows[i][2], time), flowing(times, rows[i][3], time)).normalized() } else { geo.Quat.IDENTITY }
             if moving && moved[i] { let since = turns[i].mul(me.turns[i].inverse()); own = since.mul(own).mul(since.inverse()).normalized() }
+            if i == me.hips { upright = own.inverse().mul(sway.turn.inverse()).mul(own); own = sway.turn.mul(own) } else if i == spine { own = upright.mul(own) }
             let (change, above) = if me.model.limbs[i].parent is .Some(parent) { (changes[parent.to_u64()].mul(own), worlds[parent.to_u64()]) } else { (own, geo.Quat.IDENTITY) }
             let world = change.mul(turns[i]).normalized()
             if i > 0 { stands[i].turn = above.inverse().mul(world).normalized() }
@@ -485,7 +500,18 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
             worlds.push(if i > 0 { world } else { turn_of(geo.placed(stands[0].at, stands[0].turn, geo.Vec3.ONE)) })
         }
         let above = if me.model.limbs[me.hips].parent is .Some(parent) { places[parent.to_u64()] } else { geo.Transform {} }
-        stands[me.hips].at = above.inverse().apply(places[me.hips].origin.add(flowing_place(times, moves, time)))
+        let hips = places[me.hips].origin.add(flowing_place(times, moves, time)).add(sway.moves)
+        stands[me.hips].at = above.inverse().apply(hips)
+        let sinks: f32 = 0.0
+        let goes: Vec<(geo.Vec3, geo.Quat)> = []
+        for k in 0..me.helds.len() {
+            let held = me.helds[k]
+            goes.push(if held.foot && walk != geo.Vec3.ZERO { me.stepped(held, walk, phase) } else { (geo.Vec3.ZERO, geo.Quat.IDENTITY) })
+            if !held.foot || walk == geo.Vec3.ZERO { continue }
+            let own = if moving && !moments.to_vec().any({ (moment: Moment) -> bool => k < moment.places.len() && moment.places[k].is_some() }) { places[held.limb].origin } else { flowing_place(times, goals[k].0.map({ (goal: Goal) -> geo.Vec3 => goal.place }), time) }
+            sinks = std.f32.max(sinks, me.sinks(stands, held, own.add(goes[k].0)))
+        }
+        if sinks > 0.0 { stands[me.hips].at = above.inverse().apply(hips.sub(.{ y: sinks })) }
         for k in 0..me.helds.len() {
             let held = me.helds[k]
             let share = flowing(times, goals[k].1, time)
@@ -495,8 +521,8 @@ fn Doll.clip(me: Doll, name: str, moments: [Moment], under: Option<assets.Clip>)
             let ways: Vec<geo.Vec3> = []
             let free = held.foot && !moments.to_vec().any({ (moment: Moment) -> bool => k < moment.places.len() && moment.places[k].is_some() })
             for goal in goals[k].0 { ways.push(if goal.on is .Some(on) { stand[on].apply(me.places[on].inverse().apply(goal.place)) } else { goal.place }) }
-            let turn: Option<geo.Quat> = if held.foot { .Some(geo.quat(flowing(times, rows[held.limb][0], time), flowing(times, rows[held.limb][1], time), flowing(times, rows[held.limb][2], time), flowing(times, rows[held.limb][3], time)).normalized().mul(turns[held.limb])) } else { .None }
-            me.bend(mut stands, held, if moving && free { places[held.limb].origin } else { now.origin.lerp(flowing_place(times, ways, time), share) }, turn)
+            let turn: Option<geo.Quat> = if held.foot { .Some(goes[k].1.mul(geo.quat(flowing(times, rows[held.limb][0], time), flowing(times, rows[held.limb][1], time), flowing(times, rows[held.limb][2], time), flowing(times, rows[held.limb][3], time)).normalized().mul(turns[held.limb]))) } else { .None }
+            me.bend(mut stands, held, (if moving && free { places[held.limb].origin } else { now.origin.lerp(flowing_place(times, ways, time), share) }).add(goes[k].0), turn)
         }
         for k in 0..me.aims.len() { let share = flowing(times, aims[k].1, time); if share > 0.001 { me.point(mut stands, me.aims[k], flowing_place(times, aims[k].0, time), share) } }
         path.times.push(time)

@@ -1,6 +1,6 @@
 # Movement from words
 
-Write a few poses, get a clip. It works for a person, an animal and anything else with bones, and it needs no other program and no graphics card. Good for what stands and does something: bow, sit, point, wave, look round, get hit, and for hands that must be at an exact place. For walking, and when a person should move like a real one, take [a sentence, clips or `prowl`](rigging.md#movement).
+Write a few poses, get a clip. It works for a person, an animal and anything else with bones, and it needs no other program and no graphics card. Good for what stands and does something: bow, sit, point, wave, look round, get hit, and for hands that must be at an exact place. For a walk in guard or with something in the hands there is [`walk`](#a-walk-in-guard). For all other walking, and when a person should move like a real one, take [a sentence, clips or `prowl`](rigging.md#movement).
 
 ```
 # bow.poses
@@ -36,6 +36,7 @@ A line is a time in seconds, then orders with commas between them. Each line sta
 | `hand.r on belly` | The hand lies on this part of the body and goes along when the body bends: `belly chest mouth eyes ear head hip knee`. Persons only |
 | `hind_foot.l by 0.0 0.3 0.2` | The foot or hand goes this far away from where it is: to the right, up, to the front, in parts of the length of its own leg. `hips by 0 -0.4 0` moves the body the same way. So one file fits a fox and a horse |
 | `move down 0.2` | Moves the whole body, in parts of the height. **The feet stay where they stand**, so the knees bend |
+| `walk forward 0.5` | The feet of a person [walk on the spot](#a-walk-in-guard): `forward back left right`, and how far one round goes, in parts of the height |
 | `fist.r 1` | Closes the hand: 0 as before, 1 a fist |
 | `hand.r holds 0 1 0.3` | A stick, a sword or a torch in this fist points there: to the right, up, to the front. The hand and the lower arm turn for it. Give it with `at` |
 | `hand.l shows 0 0 1` | The back of the hand, and a shield on that arm, looks there, as far as the lower arm can turn |
@@ -55,6 +56,32 @@ clip fist with punch
 ```
 
 One pose is enough: it holds for the whole clip. With more poses, the change grows and goes away. Give the new clip its own name.
+
+### A walk in guard
+
+`walk` moves the feet and the hips, and all above them stays as the pose has it: a shield up, a rifle at the shoulder, a tray in both hands. From the first pose to the last one each foot takes one step, so the last pose is `same`:
+
+```
+clip GuardAhead over Guard
+0    walk forward 0.6, foot.l by 0 0 -0.08, foot.r by -0.02 0 0.1
+0.57 same
+
+clip GuardLeft over Guard
+0    walk left 0.42, foot.l by -0.05 0 -0.04, foot.r by 0.04 0 0.03
+0.5  same
+```
+
+- **How fast it goes** is the way through the time: 0.6 of 1.8 m in 0.57 s are 1.9 m/s.
+- **The feet step round the places that they have in the pose.** Far apart, with `foot.l by`, they follow each other to the side and do not cross. Close together, or with a longer way, they cross, one before the other.
+- The hips go up and down, over the foot that stands, and turn with a step ahead. They sink by themselves when a leg is too short for the step. A foot that stands goes with one speed.
+- The left foot begins in each clip, so clips for all ways stay in step. `scene.stride` mixes them by the speed, and `scene.plant` lets the feet take turns when the way changes:
+
+```
+app.scene.stride(hero, walker.speed, stand: "Guard", walk: "GuardAhead", back: "GuardBack", left: "GuardLeft", right: "GuardRight")
+app.scene.plant(hero, me.space)
+```
+
+[steel.poses](../examples/steel/make/steel.poses) has all four, and `tools/bit steel.cases level walk open` shows them.
 
 ### Places for a hand
 

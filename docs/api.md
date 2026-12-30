@@ -242,7 +242,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `scene.playing`, `scene.clips` (names and seconds), `scene.find(fox, "Head")` is a limb as a node, `scene.name_of`, `scene.room` (the box round it). For a model that code makes:
   `scene.keep_model` and `scene.model`.
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
-  that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
+  that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). With `back`, `left` and `right` too it walks in guard, all ways while it looks ahead, see [poses.md](poses.md#a-walk-in-guard). Then, over the clip:
   `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes and holds a foot that stands, also while clips change and when the hero stops, and lets a figure step that glides along in a clip that stands (a guard), `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
 - Animals without clips: `scene.prowl(fox, me.space)` in each turn, after `move_to` and `set_turn`, lets two, four, six and more legs walk, trot and gallop by how far the node went (`Prowl`: `legs`, `high`, `lively`, `low`, `ground`, and `share`, which goes to 0 while a clip has the legs).
   `scene.trod(fox)` is true when a foot comes down.

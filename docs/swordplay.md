@@ -39,6 +39,7 @@ The order of one turn, in `Steel.turn`:
 8. **Death.** The clip plays for 0.24 s, so that the knees bend. Then `scene.fall` lets go, with the push of the blow. Sword and shield become bodies of their own.
 
 - **The poses are words** ([steel.poses](../examples/steel/make/steel.poses), [poses.md](poses.md)). Say where the hand is **and** where the blade points (`hand.r holds 0.25 0.02 1`). The place of the hand alone leaves the sword anywhere.
+- **The walk in guard is four clips of one round**, from the order [`walk`](poses.md#a-walk-in-guard). `scene.stride` mixes them by how fast the fighter really went (`Knight.went`), so nobody treads on the spot at a wall. The way changes each 0.2 to 0.9 s, so the clips alone let the feet slide 20 %: `scene.plant` keeps one foot down until the other one stands.
 - **Keep the two apart.** A clip knows nothing of the other fighter. At 0.95 m an arm went through a shield. At 1.25 m no limb stands in the other one in 14,000 turns.
 - **Read the poses after `plant` and `give_way`**, and change nothing after the contact. A line that bends a limb later makes picture and physics differ.
 
@@ -106,7 +107,7 @@ The faults that cost the most time. [The full list](fighting.md#gaps-that-these-
 | The blade is on the other side of the shield | only bodies without weight stopped a fast body | `quick: true` for bodies, `space.swing` for clips |
 | After a block the sword jumps through the shield | the clip went on from where it would have been | hold the pose, then `scene.ease` |
 | The swing comes long after the mouse | the muscle got the present place of the hand | `led`: plan the way and aim ahead |
-| Feet slide while a fighter goes round the other | a clip for standing on a body that moves | `scene.plant` takes steps |
+| Feet slide while a fighter goes round the other | a clip for standing on a body that moves | `scene.plant` takes steps, and a clip for each way walks |
 | A fighter shakes by 7 degrees while he looks at the other | `geo.angle_between` gave a whole turn for almost nothing | repaired in `geo` |
 | A foot steps two times to the same place | `ease` and `plant` both counted the same bend | each now knows what the other did |
 | The dead have a leg in the air | the knee had one limit for all ways | tendons in the knee; for new bodies take `space.limb` |
