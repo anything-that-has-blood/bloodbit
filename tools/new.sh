@@ -12,9 +12,12 @@ mkdir -p "$to"
 to=$(cd "$to" && pwd)
 git init -q "$to"
 version="$BLOODBIT_VERSION"
-# The newest commit alone is much smaller than all of them. Another version needs them all.
-[ -n "$version" ] && depth= || depth="--depth 1"
-git -C "$to" submodule add -q $depth "$from" bloodbit
+# Without the models, sounds and pictures of the examples: a game needs none of them, and they are nine tenths of the engine.
+git clone -q --no-checkout --filter=blob:none "$from" "$to/bloodbit"
+light=$(git -C "$to/bloodbit" show HEAD:tools/light.txt 2> /dev/null) && echo "$light" | git -C "$to/bloodbit" sparse-checkout set --no-cone --stdin
+git -C "$to/bloodbit" checkout -q
+git -C "$to" submodule add -q "$from" bloodbit
+git -C "$to" submodule -q absorbgitdirs bloodbit
 case "$version" in [0-9]*.*.*) version="v$version" ;; esac
 [ -z "$version" ] || git -C "$to/bloodbit" checkout -q "$version"
 # The template belongs to the engine that the game gets.

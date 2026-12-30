@@ -7,6 +7,8 @@ For a game that uses bloodbit. For work on bloodbit itself see [engine.md](engin
 `sh tools/new.sh ../my-game` in a checkout of bloodbit makes a game of its own: a Git repository with the engine as the submodule `bloodbit`. A game does not go into `examples`: those show the engine.
 `sh tools/new.sh ../my-game shooter` begins with a [recipe](#recipes) in place of an empty floor. After a fresh clone `sh run.sh` or `make` gets all that is missing, and starts it. The other commands are in the `README.md` of the game.
 
+The engine in a game comes without the models, sounds and pictures of its examples (`tools/light.txt`): 24 MB in place of 445. Their code and all documents are there. `git -C bloodbit sparse-checkout disable` gets the rest too, for example to play an example there.
+
 The game keeps the version of the engine that it has. `bloodbit/tools/bit update` brings it to the newest one: it shows [what is new](changes.md), names each changed call that the code of the game has with its line, and compiles the game.
 It changes nothing when `bloodbit` has changes of its own, and it says how to go back. `update 0.2.0` takes that version.
 
@@ -60,7 +62,7 @@ A feature is missing, broken or only half there. First `tools/bit how` with othe
 1. **Suggest a pull request to [bloodbit](https://github.com/anything-that-has-blood/bloodbit) to the user**, as soon as you know it and again in your last answer: what is missing or broken, the smallest case, what you would change, and how the game goes on until then.
    Do not hide it behind a way round it, and do not open the pull request before the user says yes.
 2. **Go on with the game** meanwhile. A way round it gets a line under "Decisions" in the `AGENTS.md` of the game, so that somebody takes it out later.
-3. **After a yes**: work in the submodule on a branch (`git -C bloodbit switch -c NAME origin/main`) by [engine.md](engine.md), until `sh tools/check.sh` there is good. Then `gh pr create`; without the right to push, `gh repo fork --remote` first.
+3. **After a yes**: get the whole engine with `git -C bloodbit sparse-checkout disable`, work in the submodule on a branch (`git -C bloodbit switch -c NAME origin/main`) by [engine.md](engine.md), until `sh tools/check.sh` there is good. Then `gh pr create`; without the right to push, `gh repo fork --remote` first.
    In a game this takes the place of `tools/push.sh`.
 4. **After the merge**: `git -C bloodbit fetch && git -C bloodbit checkout origin/main`, test the game, take out the way round, and commit `bloodbit`. A commit of the game must never name an engine commit that is only on your computer: nobody else could get it.
 
