@@ -12,14 +12,20 @@ const BEND_STEPS: [str; 2] = ["BEND", "BOX"]
 /// What the copies of a thing were moved by.
 @derive(Copy, Eq) struct Pose { bones: Layer, moves: Layer, version: u32 }
 
-/// The moved triangles of all copies of a thing, one copy behind the other.
+/// The moved triangles of one copy of a thing: which copy, its first row, and whether it has the simpler shape for what is far away.
+@derive(Copy) struct BentCopy { copy: u32, first: u64, coarse: bool }
+
+/// The moved triangles of the copies of a thing that rays find, one copy behind the other.
 struct Bent {
     mesh: u32
     mesh_version: u32
     count: u64
+    /// The number of the choice of `near.blood`, or 0 when rays find all copies.
+    choice: u32
     first: u64
-    /// The rows of one copy.
+    /// The rows of all copies.
     rows: u64
+    copies: Vec<BentCopy> = []
     trees: Vec<gpu.Tree> = []
     /// Nothing when the thing was not on the last picture.
     pose: Option<Pose> = .None
@@ -48,7 +54,7 @@ fn bone_row(mesh: stage.Mesh, corner: u32) -> [f32; 4] {
 fn RayScene.drop_bent(mut rays: RayScene, mut device: gpu.Device, at: u64) {
     if std.mem.take(mut rays.bent[at]) is .Some(old) {
         for tree in old.trees { device.free_tree(tree) }
-        rays.shelf.give(old.first - rays.room.first(), old.rows * old.count)
+        rays.shelf.give(old.first - rays.room.first(), old.rows)
     }
 }
 
@@ -57,11 +63,23 @@ fn RayScene.sync_bent(mut rays: RayScene, scene: stage.Stage) -> bool {
     for i in 0..scene.things.len() {
         let thing = scene.things[i]
         if rays.bent[i] is .Some(_) || !rays.finds(scene, i) || !bony(scene, thing) { continue }
-        let mesh = rays.meshes[thing.mesh.to_u64()] ?? continue
         let count = thing.instances.len() / stage.INSTANCE
-        let rows = mesh.end + bent_rows(mesh.triangles)
-        let place = rays.shelf.take(rows * count) ?? return false
-        rays.bent[i] = .Some(Bent { mesh: thing.mesh, mesh_version: mesh.version, count, first: rays.room.first() + place, rows })
+        let choice: u32 = 0
+        let chosen: Vec<u32> = if rays.near is .Some(near) { choice = near.things[i].choice; near.things[i].copies.clone() } else { [copy.to_u32() * 2 for copy in 0..count] }
+        let copies: Vec<BentCopy> = []
+        let rows: u64 = 0
+        let missing = false
+        for one in chosen {
+            let coarse = one % 2 == 1
+            if (if coarse { rays.coarse[thing.mesh.to_u64()] } else { rays.meshes[thing.mesh.to_u64()] }) is .Some(mesh) {
+                copies.push(BentCopy { copy: one / 2, first: rows, coarse })
+                rows += mesh.end + bent_rows(mesh.triangles)
+            } else { missing = true }
+        }
+        if missing || rows == 0 { continue }
+        let first = rays.room.first() + (rays.shelf.take(rows) ?? return false)
+        for one in mut copies { one.first += first }
+        rays.bent[i] = .Some(Bent { mesh: thing.mesh, mesh_version: scene.meshes[thing.mesh.to_u64()].version, count, choice, first, rows, copies: move copies })
     }
     true
 }
@@ -94,12 +112,12 @@ fn Renderer.bend(mut me: Renderer, mut rays: RayScene, scene: stage.Stage) -> bo
         let bent = std.mem.take(mut rays.bent[i]) ?? continue
         let thing = scene.things[i]
         let pose: Option<Pose> = if thing.shown { me.pose_of(scene, thing) } else { .None }
-        if pose is .Some(now) && rays.meshes[bent.mesh.to_u64()] is .Some(mesh) {
+        if pose is .Some(now) {
             let moves = bent.pose != pose
             if moves { changed.push(i) }
             if moves || bent.moved {
                 let fresh = bent.pose is .None
-                rays.push_chunks(now, mesh, bent, thing, fresh)
+                rays.push_chunks(now, bent, thing, fresh)
                 bent.moved = moves && !fresh
                 work = true
             }
@@ -131,15 +149,16 @@ fn bender_for(mut device: gpu.Device, texts: Texts) -> Bender needs { gpu.Native
     Bender { layout: move layout, bend: made[0], box: made[1] }
 }
 
-fn RayScene.push_chunks(mut rays: RayScene, pose: Pose, mesh: RayMesh, bent: Bent, thing: stage.Thing, fresh: bool) {
+fn RayScene.push_chunks(mut rays: RayScene, pose: Pose, bent: Bent, thing: stage.Thing, fresh: bool) {
     let at = rays.bends.len()
     for i in 0..rays.bends.len() { if rays.bends[i].bones.same_picture(pose.bones) && rays.bends[i].moves.same_picture(pose.moves) { at = i } }
     if at == rays.bends.len() { rays.bends.push(BendSet { bones: pose.bones, moves: pose.moves }) }
-    for copy in 0..bent.count {
-        let custom = copy * stage.INSTANCE + 16
+    for copy in bent.copies {
+        let mesh = (if copy.coarse { rays.coarse[bent.mesh.to_u64()] } else { rays.meshes[bent.mesh.to_u64()] }) ?? continue
+        let custom = copy.copy.to_u64() * stage.INSTANCE + 16
         let first: u64 = 0
         while first < mesh.triangles {
-            for number in [mesh.first, bent.first + copy * bent.rows, mesh.triangles, mesh.end - mesh.triangles * 6] { rays.bends[at].chunks.push(number.to_u32()) }
+            for number in [mesh.first, copy.first, mesh.triangles, mesh.end - mesh.triangles * 6] { rays.bends[at].chunks.push(number.to_u32()) }
             for number in [(thing.instances[custom] + 0.5).to_u32(), (thing.instances[custom + 1] + 0.5).to_u32(), first.to_u32(), if fresh { 1 } else { 0 }] { rays.bends[at].chunks.push(number) }
             first += BEND_CHUNK
         }
@@ -183,11 +202,10 @@ fn RayScene.drop_bends(mut rays: RayScene, mut device: gpu.Device, pictures: [Op
 /// Builds the trees of a thing from the corners that the card has just moved.
 fn RayScene.build_bent(mut rays: RayScene, mut device: gpu.Device, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let bent = std.mem.take(mut rays.bent[at]) ?? return
-    if rays.meshes[bent.mesh.to_u64()] is .Some(mesh) {
-        for copy in 0..bent.count {
-            let place = (bent.first + copy * bent.rows) * 16
-            if copy < bent.trees.len() { device.rebuild_tree(bent.trees[copy], rays.buffer, place, mesh.triangles.to_u32()) } else { bent.trees.push(device.tree(rays.buffer, place, mesh.triangles.to_u32(), true)?) }
-        }
+    for i in 0..bent.copies.len() {
+        let copy = bent.copies[i]
+        let mesh = (if copy.coarse { rays.coarse[bent.mesh.to_u64()] } else { rays.meshes[bent.mesh.to_u64()] }) ?? continue
+        if i < bent.trees.len() { device.rebuild_tree(bent.trees[i], rays.buffer, copy.first * 16, mesh.triangles.to_u32()) } else { bent.trees.push(device.tree(rays.buffer, copy.first * 16, mesh.triangles.to_u32(), true)?) }
     }
     rays.bent[at] = .Some(move bent)
 }

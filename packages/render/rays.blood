@@ -374,7 +374,7 @@ fn mesh_rows(mesh: stage.Mesh, with_tree: bool, bones: bool = false, level: Opti
         }
     }
     for number in nodes { data.push(number) }
-    if bones { for i in 0..count { for j in 0..3u64 { for number in bone_row(mesh, mesh.indices[(if with_tree { boxes[i].at } else { i }) * 3 + j]) { data.push(number) } } } }
+    if bones { for i in 0..count { for j in 0..3u64 { for number in bone_row(mesh, mesh.indices[start + (if with_tree { boxes[i].at } else { i }) * 3 + j]) { data.push(number) } } } }
     (data, low, high)
 }
 
@@ -437,24 +437,20 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
     for slot in look.textures { for part in PARTS { if slot.name == part && !slot.linear { kind = kind | SHARP } } }
     let glows = std.f32.max(glow.r, std.f32.max(glow.g, glow.b)) * glow.a > 0.0 || kind & UNLIT != 0
     let wide: Vec<stage.Lamp> = if glows && scene.many_lamps { [lamp for lamp in scene.lamps if lamp.kind == .Panel || lamp.kind == .Tube] } else { [] }
-    let first = all.first
-    let step: u64 = 0
     let middle = all.low.add(all.high).scale(0.5)
     let half = all.high.sub(all.low).scale(0.5)
     if rays.bent[placed.thing.to_u64()] is .Some(bent) {
         kind = kind | BENT
-        first = bent.first
-        step = bent.rows
         // Only the card knows where the corners are now. The box of the mesh has room for all clips, and a doll may reach further.
         let whole = scene.meshes[placed.mesh.to_u64()]
         middle = whole.low.add(whole.high).scale(0.5)
         half = whole.high.sub(whole.low).scale(0.75)
     }
-    let trees: Vec<gpu.Tree> = if rays.bent[placed.thing.to_u64()] is .Some(bent) { bent.trees.clone() } else { [] }
+    let (trees, bodies): (Vec<gpu.Tree>, Vec<BentCopy>) = if rays.bent[placed.thing.to_u64()] is .Some(bent) { (bent.trees.clone(), bent.copies.clone()) } else { ([], []) }
     let n = thing.instances
     for (from_copy, to_copy) in parts { for i in from_copy..to_copy {
         let (one, mesh) = if rays.near is .None { (i, all) } else { (chosen[i].to_u64() / 2, (if chosen[i] % 2 == 1 { coarse } else { fine }) ?? all) }
-        let start = if step > 0 { first + one * step } else { mesh.first }
+        let start = if bodies.len() > 0 { bodies[i].first } else { mesh.first }
         let from_ = one * stage.INSTANCE
         let copy = placed.first + i
         let at = copy * COPY * 4
@@ -469,11 +465,11 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
         put(mut rays.copies, at, [b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z])
         put(mut rays.copies, at + 12, [paint.r, paint.g, paint.b, metal, emission.r, emission.g, emission.b, rough])
         put(mut rays.copies, at + 20, [start.to_f32(), mesh.triangles.to_f32(), mesh.end.to_f32(), if turned == 0.0 || placed.analytic { 0.0 } else { placed.mask.to_f32() }])
-        put(mut rays.copies, at + 48, [through.r, through.g, through.b, through.a])
         let name = 1 + (placed.thing.to_u64() * 131 + one) % 2039
         put(mut rays.copies, at + 36, [if look.blend == .Over || cutoff > 0.0 { paint.a } else { 1.0 }, if turned < 0.0 { -index } else if turned == 0.0 { 0.0 } else { index }, name.to_f32(), (if wide.len() > 0 && is_glass_of(wide, place.apply(middle)) { kind | LAMP } else { kind }).to_f32() + dry])
         put(mut rays.copies, at + 40, layers)
         put(mut rays.copies, at + 44, [repeat.x, repeat.y, depth, if layers[0] > 0.0 { cutoff } else { 0.0 }])
+        put(mut rays.copies, at + 48, [through.r, through.g, through.b, through.a])
         let went = false
         for j in 0..12u64 {
             let was = if i < known { rays.places[copy * 12 + j] } else { n[from_ + j] }
@@ -484,7 +480,7 @@ fn RayScene.put_copies(mut rays: RayScene, scene: stage.Stage, placed: Placed, p
         if went { rays.went.push(copy) }
         let seen = turned != 0.0 && !placed.analytic && placed.mask > 0
         if rays.world is .Some(_) {
-            let tree: Option<gpu.Tree> = if trees.len() > 0 { .Some(trees[one]) } else { mesh.tree }
+            let tree: Option<gpu.Tree> = if trees.len() > 0 { .Some(trees[i]) } else { mesh.tree }
             if seen && tree is .Some(tree) { rays.put_card(copy, placed.mask, tree.handle) } else { rays.put_card(copy, 0, 0) }
             continue
         }
@@ -630,26 +626,26 @@ fn RayScene.sync_meshes(mut rays: RayScene, mut device: gpu.Device, scene: stage
             if near.things[i].coarse { far[thing.mesh.to_u64()] = true }
         } else if traced { used[thing.mesh.to_u64()] = true }
         if moves { bones[thing.mesh.to_u64()] = true }
-        if rays.bent[i] is .Some(old) { if !moves || old.mesh != thing.mesh || old.mesh_version != scene.meshes[thing.mesh.to_u64()].version || old.count != thing.instances.len() / stage.INSTANCE { rays.drop_bent(mut device, i) } }
+        if rays.bent[i] is .Some(old) { if !moves || old.mesh != thing.mesh || old.mesh_version != scene.meshes[thing.mesh.to_u64()].version || old.count != thing.instances.len() / stage.INSTANCE || old.choice != (if rays.near is .Some(near) { near.things[i].choice } else { 0u32 }) { rays.drop_bent(mut device, i) } }
     }
     for i in 0..used.len() {
         if rays.meshes[i] is .Some(old) { if !used[i] || (bones[i] && !old.bones) { rays.drop_mesh(mut device, i) } else if old.version != scene.meshes[i].version && !rays.bend_mesh(mut device, i, scene.meshes[i])? { rays.drop_mesh(mut device, i) } }
     }
     let fresh = if rays.near is .Some(_) && rays.placed.len() > 0 { FRESH } else { std.u64.MAX }
     for i in 0..used.len() {
-        if rays.coarse[i] is .Some(old) { if !far[i] || old.version != scene.meshes[i].version { rays.drop_coarse(mut device, i) } }
+        if rays.coarse[i] is .Some(old) { if !far[i] || bones[i] && !old.bones || old.version != scene.meshes[i].version { rays.drop_coarse(mut device, i) } }
         if !far[i] || rays.coarse[i] is .Some(_) || fresh == 0 { continue }
         let mesh = scene.meshes[i]
         let level = coarse_level(mesh) ?? continue
         let triangles = level.2.to_u64() / 3
-        let (data, low, high) = mesh_rows(mesh, rays.world is .None, false, .Some(level))
+        let (data, low, high) = mesh_rows(mesh, rays.world is .None, bones[i], .Some(level))
         let rows = data.len() / 4
         let place = rays.shelf.take(rows) ?? return false
         let first = rays.room.first() + place
         device.write_floats(rays.buffer, first * 16, data)
         let tree: Option<gpu.Tree> = .None
         if rays.world is .Some(_) { tree = .Some(device.tree(rays.buffer, first * 16, triangles.to_u32())?) }
-        rays.coarse[i] = .Some(RayMesh { version: mesh.version, first, rows, triangles, end: rows, bones: false, low, high, tree })
+        rays.coarse[i] = .Some(RayMesh { version: mesh.version, first, rows, triangles, end: if bones[i] { rows - triangles * BONE_ROWS } else { rows }, bones: bones[i], low, high, tree })
         fresh -= std.num.min(fresh, triangles)
     }
     for i in 0..used.len() {
@@ -683,11 +679,12 @@ fn RayScene.sync_copies(mut rays: RayScene, mut device: gpu.Device, scene: stage
             if near.things[i].fine && rays.meshes[thing.mesh.to_u64()] is .None || near.things[i].coarse && rays.coarse[thing.mesh.to_u64()] is .None { continue }
             choice = near.things[i].choice
         }
+        let body = if rays.bent[i] is .Some(own) { own.first } else if rays.near is .Some(_) && bony(scene, thing) { continue } else { 0 }
         let look = scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]
         let dark = if !thing.shadow || !look.shadow { 0u32 } else if look.blend == .Over || material_number(scene.materials[thing.material.to_u64()].numbers, "cutoff", 0.0) > 0.0 { CLEAR } else { DARK }
         let analytic = rays.near is .None && count <= remaining && scene.meshes[thing.mesh.to_u64()].solid is .Some(_) && rays.bent[i] is .None
         if analytic { remaining -= count }
-        now.push(Placed { analytic, thing: i.to_u32(), version: thing.version, mesh: thing.mesh, mesh_version: scene.meshes[thing.mesh.to_u64()].version, material: thing.material, material_version: scene.materials[thing.material.to_u64()].version, mask: dark | (if thing.seen { SEEN } else { 0 }), first: 0, count, bent: if rays.bent[i] is .Some(own) { own.first } else { 0 }, choice })
+        now.push(Placed { analytic, thing: i.to_u32(), version: thing.version, mesh: thing.mesh, mesh_version: scene.meshes[thing.mesh.to_u64()].version, material: thing.material, material_version: scene.materials[thing.material.to_u64()].version, mask: dark | (if thing.seen { SEEN } else { 0 }), first: 0, count, bent: body, choice })
     }
     let old = std.mem.take(mut rays.placed)
     for copy in std.mem.take(mut rays.went) {
@@ -823,14 +820,14 @@ fn RayScene.write(mut rays: RayScene, mut device: gpu.Device, scene: stage.Stage
     let changed = rays.sync_copies(mut device, scene, bent)
     if scene.effects.irradiance_cache > 0 && rays.cache_reach != scene.effects.indirect { changed = true; rays.cache_reach = scene.effects.indirect }
     let lighting = ray_lighting(scene, rays.pictures.panorama is .Some(_), air)
+    if lighting != rays.lighting || rays.pictures.repainted { changed = true }
+    rays.pictures.changed = false
+    rays.pictures.repainted = false
     let rain = [scene.effects.wet, scene.effects.drops, scene.effects.wet_at.x, scene.effects.wet_at.y].to_vec()
     let rings = scene.effects.wet > 0.4 && scene.effects.drops > 0.0
     if rain != rays.rain { changed = true }
     if rain != rays.rain || rings { device.write_floats(rays.buffer, RAY_RAIN * 16, [rain[0], rain[1], rain[2], rain[3], scene.clock, 0.0, 0.0, 0.0]) }
     rays.rain = move rain
-    if lighting != rays.lighting || rays.pictures.repainted { changed = true }
-    rays.pictures.changed = false
-    rays.pictures.repainted = false
     rays.quiet = if changed { 0 } else { rays.quiet + 1 }
     rays.still = if changed || rings && scene.ray_tracing || rays.eye != seen || rays.air_seen != airy { 0 } else { rays.still + 1 }
     if !scene.filter_light { rays.frames = 0 }
