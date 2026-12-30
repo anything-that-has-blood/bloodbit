@@ -35,6 +35,7 @@ A rule is a `vast.Painter`: `paint(me, level, x, y, wide)` gives the pixels of a
 
 - **The two coarsest levels are always there.** A tile that is late shows the next coarser one, so there is never a hole, only a part that gets sharp some pictures later. Coarse tiles come first, then near ones.
 - **Too few places** make all of the picture a little coarser, until the tiles have room. `Form.most` is the number of places, 256 without a word.
+- **No tile holds up a turn**: another thread paints it in 36 parts, and a browser with its one thread does for 5 ms of them in each picture, the coarse tiles first.
 - **What nobody saw for the longest time** gives its place to a new tile.
 - **The processor finds the tiles**, from the triangles of the mesh and from the main camera. Nothing is read back from the card, so it is the same in a browser and on a phone. A mirror and other cameras see the tiles that are there for the main one.
 - A tile has a rim of 4 pixels from its neighbours, and at a flat angle a pixel takes four looks, so no line shows where tiles meet.

@@ -53,12 +53,12 @@ me.market.flow.way(me.map, at)                                               // 
 `app.beside(value, name: "ways to the gates")` gives a job a name for `tools/bit GAME report`:
 
 ```
-jobs       26 ms for which only this report waits, and a picture in a window does not: ways to the gates 60 %, ways to the market 40 %
+jobs       26 ms that have time. A picture in a window does not wait for them, so no time of a frame here has them: ways to the gates 60 %, ways to the market 40 %
 threads    2 did 2 jobs in 1 frame: 2 60 %, of the game 40 %
 last       `ways to the gates` 100 % of these frames
 ```
 
-`last` is the job for which the picture waited longest, and what that one waited for.
+`last` is the job for which the picture waited longest, and what that one waited for. Without a window the game waits for jobs that have time too, and for coarse geometries, but the times of `frame`, `processor`, the slow frames and `check` leave that out: no player sees it.
 
 ## What the engine does on all threads by itself
 
