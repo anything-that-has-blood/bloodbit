@@ -159,7 +159,7 @@ In optional packages, when a game needs it:
 
 For large role-playing games, colonies, cities and factories. **Optional packages**, and the rules of a game stay in the game. The order counts.
 
-- **A whole city builder** ([#77](https://github.com/anything-that-has-blood/bloodbit/issues/77)): [balsa](../examples/balsa/balsa.blood) has all of these together. Left: a saved game, which `roads` and `folk` can do now, families that move from one home to another, and the time of a full town on a true graphics card.
+- **A whole city builder** ([#77](https://github.com/anything-that-has-blood/bloodbit/issues/77)): [balsa](../examples/balsa/balsa.blood) has all of these together. Left: families that move from one home to another, and the time of a full town on a true graphics card.
 
 ## Action, films, vehicles
 
