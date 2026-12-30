@@ -11,8 +11,10 @@ from="${BLOODBIT_FROM:-https://github.com/anything-that-has-blood/bloodbit.git}"
 mkdir -p "$to"
 to=$(cd "$to" && pwd)
 git init -q "$to"
-git -C "$to" submodule add -q "$from" bloodbit
 version="$BLOODBIT_VERSION"
+# The newest commit alone is much smaller than all of them. Another version needs them all.
+[ -n "$version" ] && depth= || depth="--depth 1"
+git -C "$to" submodule add -q $depth "$from" bloodbit
 case "$version" in [0-9]*.*.*) version="v$version" ;; esac
 [ -z "$version" ] || git -C "$to/bloodbit" checkout -q "$version"
 # The template belongs to the engine that the game gets.

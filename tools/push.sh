@@ -1,6 +1,6 @@
 #!/bin/sh
 # Puts the commits of this checkout on `main`: takes the work of others, checks everything, and pushes only when all is good.
-# `sh tools/push.sh site` first puts the pages of the changed examples online, before the checks: see tools/site.sh.
+# After the push it builds the pages of the changed examples here and puts them online, see tools/site.sh. All other pages wait for the build of the night on GitHub.
 # It also builds the examples that the commits change, and some more when they touch what paints, and compares their pictures.
 # `sh tools/push.sh part` is for one of several agents at once: before it pushes it compiles, asks the linter and the check of the documents about the changed files, runs the tests of the changed packages, and compares the pictures of the changed examples.
 # The CI and the lead check the rest for all. See "Several agents at once" in docs/engine.md.
@@ -13,6 +13,11 @@ trap 'rm -f "$log"' EXIT
 changed() { git diff --name-only origin/main...HEAD; }
 changed_in() { changed | sed -n "s#^\($1/[^/]*\)/.*#\1#p" | sort -u | while read -r folder; do [ ! -d "$folder" ] || echo "$folder"; done; }
 tell() { grep -vE ': advice|far apart$' "$log" | tail -40; }
+# The pages of the changed examples. When they fail, the push stays good.
+pages() {
+    [ -n "$shown" ] || return 0
+    limited 1200 sh tools/site.sh $shown || echo "The pages did not go online from here: $(echo $shown). The build of the night on GitHub makes them, or \`sh tools/site.sh NAMES\`."
+}
 limited() { if command -v timeout > /dev/null; then timeout "$@"; else shift; "$@"; fi; }
 if [ "$1" = part ]; then
     tried=
@@ -44,7 +49,7 @@ if [ "$1" = part ]; then
             fi
             tried=yes
         fi
-        git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1), the whole check is still to come"; [ -z "$left" ] || echo "Still to try:$left"; exit 0; }
+        git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1), the whole check is still to come"; [ -z "$left" ] || echo "Still to try:$left"; pages; exit 0; }
     done
     echo "Not pushed: others were faster five times."
     exit 1
@@ -54,20 +59,19 @@ if command -v flock > /dev/null; then
     flock -n 9 || { echo "Another push runs its checks on this computer. This one waits for it."; flock 9; }
 fi
 painted=
-site="$1"
 for _ in 1 2 3 4 5; do
     git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
-    if [ "$site" = site ]; then sh tools/site.sh 9>&- || echo "The pages did not go online from here. The push does it later."; site=; fi
     sh tools/check.sh > "$log" 2>&1 9>&- || { tell; echo "Not pushed: the check failed."; exit 1; }
     if [ -z "$painted" ]; then
         shown=$(changed_in examples | sed 's|.*/||')
-        if changed | grep -qE '^packages/(render|stage|gpu|host|window|bloodbit|engine)/.*\.(blood|glsl|c)$'; then shown=$(printf '%s\n' $shown coins materials mist paint | sort -u); fi
-        if [ -n "$shown" ]; then
-            sh tools/look.sh $shown > "$log" 2>&1 9>&- || { tell; echo "Not pushed: a picture differs or is missing. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
+        looked=$shown
+        if changed | grep -qE '^packages/(render|stage|gpu|host|window|bloodbit|engine)/.*\.(blood|glsl|c)$'; then looked=$(printf '%s\n' $shown coins materials mist paint | sort -u); fi
+        if [ -n "$looked" ]; then
+            sh tools/look.sh $looked > "$log" 2>&1 9>&- || { tell; echo "Not pushed: a picture differs or is missing. When the new one is right, paint it again with tools/pictures.sh and commit it."; exit 1; }
         fi
         painted=yes
     fi
-    git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1)"; exit 0; }
+    git push -q origin HEAD:main 2> /dev/null && { echo "pushed $(git log --oneline -1)"; exec 9>&-; pages; exit 0; }
 done
 echo "Not pushed: others were faster five times."
 exit 1

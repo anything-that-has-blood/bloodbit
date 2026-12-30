@@ -14,7 +14,7 @@ Another system, such as a console: [porting.md](porting.md) lists each call that
 
 `.github/workflows/check.yml` does this on Linux and Windows and `check-macos.yml` on macOS after each push: build, tests, a picture of each example, a comparison
 with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. On Windows also a page, played in Chrome. `site.yml` builds the
-pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://anything-that-has-blood.github.io/bloodbit).
+pages of the examples each night, plays `cube` in Chrome, and puts them on [the site](https://anything-that-has-blood.github.io/bloodbit).
 
 ## Real cards and software
 
