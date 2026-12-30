@@ -1,0 +1,339 @@
+/// Ground from files: true places from map data, or land that another program made. Each file is a sheet of heights for one part of the planet, so a planet may be larger than the memory.
+namespace globe
+
+/// Squares along a sheet, and how many heights it has beyond each side.
+const CELLS: i64 = 128
+const RIM: i64 = 3
+const ACROSS: i64 = CELLS + RIM * 2 + 1
+
+/// Heights are whole numbers of this many parts of a metre, so two sheets have the same ones at the side that they share.
+const PARTS: f64 = 32.0
+/// At the side of a sheet without a neighbour the ground of the rules takes over within so many squares.
+const FADE: f32 = 12.0
+
+/// What a map knows of one place. `share`: how much it counts there, from 0 to 1; the rest comes from coarser sheets and from the rules of the game.
+@derive(Copy, std.Show) pub struct Point { pub height: f32, pub water: f32 = 0.0, pub covers: land.Use = land.Use.Unknown, pub share: f32 = 1.0 }
+
+/// One file. `waters` and `shares` are empty when the sea is everywhere and all counts.
+struct Sheet { tile: Tile, heights: Vec<f32> = [], waters: Vec<f32> = [], uses: Vec<u8> = [], shares: Vec<u8> = [] }
+
+/// A ground from the files that `cut` or `tools/bit maps` made: `globe.Sheets.of("assets/alps", app.bytes("assets/alps/sheets.txt") ?? [])`.
+/// It can be the ground of a planet alone. A game that has rules too puts it into a `Ground` of its own and mixes both with `share`.
+pub struct Sheets {
+    pub folder: str
+    /// Each sheet that there is, as `key` makes it, in order. The lowest bit says that all of it counts.
+    known: Vec<u64> = []
+    open: Vec<Sheet> = []
+}
+
+fn key(tile: Tile) -> u64 { tile.deep.to_u64() << 52 | tile.face.to_u64() << 49 | tile.x.to_u64() << 25 | tile.y.to_u64() << 1 }
+
+fn sheet_path(folder: str, tile: Tile) -> str { "$folder/${tile.deep}.${tile.face}.${tile.x}.${tile.y}.sheet" }
+
+/// `index` is the file `sheets.txt` of the folder: a line for each sheet, with its level, its side of the planet, its place there, and `whole` or `part`.
+pub fn Sheets.of(folder: str, index: [u8]) -> Sheets {
+    let known: Vec<u64> = []
+    for line in std.text.from_utf8_lossy(index).lines() {
+        let words: Vec<str> = [word.clone() for word in line.trim().split(" ") if word != ""]
+        if words.len() != 5 || words[0].starts_with("#") { continue }
+        let numbers: Vec<u32> = []
+        for word in words[0..4] { numbers.push(std.num.min(std.num.parse_u64(word) ?? 0xffffff, 0xffffff).to_u32()) }
+        if numbers[0] > DEEPEST || numbers[1] > 5 { continue }
+        known.push(key(Tile { face: numbers[1], deep: numbers[0], x: numbers[2], y: numbers[3] }) | (if words[4] == "whole" { 1u64 } else { 0 }))
+    }
+    known.sort()
+    Sheets { folder: folder.clone(), known: move known }
+}
+
+/// Whether there is a sheet, and whether all of it counts.
+fn Sheets.has(me: Sheets, tile: Tile) -> Option<bool> {
+    let wish = key(tile)
+    let (low, high) = (0u64, me.known.len())
+    while low < high { let half = (low + high) / 2; if me.known[half] < wish { low = half + 1 } else { high = half } }
+    if low < me.known.len() && me.known[low] & 0xfffffffffffffffe == wish { .Some(me.known[low] & 1 == 1) } else { .None }
+}
+
+/// The level of the sheets for a tile: they have a height for each half of its squares.
+fn sheets_for(deep: u32) -> u32 { std.num.max(deep, 1) - 1 }
+
+/// The sheets that a tile needs for its own corners and for those of the tile above it. The coarsest comes last.
+fn Sheets.needed(me: Sheets, tile: Tile) -> Vec<Tile> {
+    let found: Vec<Tile> = []
+    let at = tile
+    while at.deep > sheets_for(tile.deep) { at = at.parent() ?? break }
+    let enough = sheets_for(std.num.max(tile.deep, 1) - 1)
+    while true {
+        if me.has(at) is .Some(whole) {
+            found.push(at)
+            if whole && at.deep <= enough { break }
+        }
+        at = at.parent() ?? break
+    }
+    found
+}
+
+/// What the sheets know of a place, from the finest one that fits to the step of the site. `share` 0: nothing.
+pub fn Sheets.at(me: Sheets, site: Site) -> Point {
+    let level = sheets_for(std.f64.round(std.f64.log2(width(0) * site.radius / SIDE.to_f64() / site.step.to_f64())).to_u32())
+    let point = Point { height: 0.0, share: 0.0 }
+    for i in 0..me.open.len() {
+        let sheet = me.open[me.open.len() - 1 - i]
+        if sheet.tile.deep > level { continue }
+        let (x, y) = sheet.cell(site.way)
+        let share = sheet.share(x, y)
+        if share <= 0.0 { continue }
+        let old = point.share * (1.0 - share)
+        point.height = (point.height * old + sheet.height(x, y) * share) / (old + share)
+        point.share = old + share
+        if share >= 0.5 { let (water, covers) = sheet.nearest(x, y); point.water = water; point.covers = covers }
+    }
+    point
+}
+
+/// How much of the ground each use has round a place, soft from height to height, in the order of `land.USES`.
+pub fn Sheets.shares(me: Sheets, site: Site) -> [f32; 11] {
+    let level = sheets_for(std.f64.round(std.f64.log2(width(0) * site.radius / SIDE.to_f64() / site.step.to_f64())).to_u32())
+    let all = [0.0f32; 11]
+    for sheet in me.open {
+        if sheet.tile.deep > level || sheet.uses.is_empty() { continue }
+        let (x, y) = sheet.cell(site.way)
+        if sheet.share(x, y) < 0.5 { continue }
+        for (at, much) in sheet.four(x, y) { let one = sheet.uses[at].to_u64(); if one < 11 { all[one] += much } }
+        return all
+    }
+    all[0] = 1.0
+    all
+}
+
+/// Where a way goes through a sheet, counted in its squares, also a little beyond its sides. Rounded to a millionth of a square, so that two sheets agree about the side that they share.
+fn Sheet.cell(me: Sheet, way: geo.Place) -> (f64, f64) {
+    let (u, v) = through(me.tile.face, way)
+    let count = (1u64 << me.tile.deep.to_u64()).to_f64()
+    (cell_in(u, count, me.tile.x), cell_in(v, count, me.tile.y))
+}
+fn cell_in(at: f64, count: f64, tile: u32) -> f64 { std.f64.floor((((at + 1.0) * 0.5 * count - tile.to_f64()) * CELLS.to_f64() + RIM.to_f64()) * 1048576.0 + 0.5) / 1048576.0 }
+
+fn kept_in(at: i64) -> u64 { std.num.clamp(at, 0, ACROSS - 1).to_u64() }
+fn place_of(i: i64, j: i64) -> u64 { kept_in(j) * ACROSS.to_u64() + kept_in(i) }
+
+/// The four heights round a place with their shares.
+fn Sheet.four(me: Sheet, x: f64, y: f64) -> [(u64, f32); 4] {
+    let (left, top) = (std.f64.floor(x), std.f64.floor(y))
+    let (u, v) = ((x - left).to_f32(), (y - top).to_f32())
+    let (i, j) = (left.to_i64(), top.to_i64())
+    [(place_of(i, j), (1.0 - u) * (1.0 - v)), (place_of(i + 1, j), u * (1.0 - v)), (place_of(i, j + 1), (1.0 - u) * v), (place_of(i + 1, j + 1), u * v)]
+}
+
+fn Sheet.share(me: Sheet, x: f64, y: f64) -> f32 {
+    if me.shares.is_empty() { return 1.0 }
+    let sum: f32 = 0.0
+    for (at, much) in me.four(x, y) { sum += me.shares[at].to_f32() * much }
+    sum / 255.0
+}
+
+/// The water and the use of the nearest height. Water goes on to the end of its square, so that the ground ends it and not the map.
+fn Sheet.nearest(me: Sheet, x: f64, y: f64) -> (f32, land.Use) {
+    let (most, wettest): (f32, f32) = (-1.0, -1.0)
+    let (water, covers) = (if me.waters.is_empty() { 0.0f32 } else { DRY }, land.Use.Unknown)
+    for (at, much) in me.four(x, y) {
+        if much > most && !me.uses.is_empty() { most = much; covers = land.USES[std.num.min(me.uses[at].to_u64(), land.USES.len() - 1)] }
+        if !me.waters.is_empty() && me.waters[at] != DRY && much > 0.0 && much > wettest { wettest = much; water = me.waters[at] }
+    }
+    (water, covers)
+}
+
+/// A soft surface through all heights.
+fn Sheet.height(me: Sheet, x: f64, y: f64) -> f32 {
+    let (left, top) = (std.f64.floor(x), std.f64.floor(y))
+    let (u, v) = ((x - left).to_f32(), (y - top).to_f32())
+    let rows = [0.0f32; 4]
+    for k in 0..4u64 {
+        let (i, j) = (left.to_i64(), top.to_i64() + k.to_i64() - 1)
+        rows[k] = if u == 0.0 { me.heights[place_of(i, j)] } else { soft_line(me.heights[place_of(i - 1, j)], me.heights[place_of(i, j)], me.heights[place_of(i + 1, j)], me.heights[place_of(i + 2, j)], u) }
+    }
+    if v == 0.0 { rows[1] } else { soft_line(rows[0], rows[1], rows[2], rows[3], v) }
+}
+
+/// A soft line through `b` and `c`.
+fn soft_line(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 { b + u * 0.5 * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a))) }
+
+/// The colours of the uses, for a planet that has nothing else.
+const COLOURS: [u32; 11] = [0x7b7f5c, 0x2f4a22, 0x5d6a38, 0x667a3a, 0x8f8a4c, 0x8a8580, 0x8b7f6c, 0xe9eef2, 0x4a5a52, 0x55663f, 0x74804f]
+
+impl Ground for Sheets {
+    fn files(me: Sheets, tile: Tile) -> Vec<str> { [sheet_path(me.folder, one) for one in me.needed(tile)] }
+
+    /// A file that is not there or that is broken counts nothing.
+    fn read(mut me: Sheets, tile: Tile, move files: Vec<Vec<u8>>) {
+        me.open = []
+        let tiles = me.needed(tile)
+        for i in 0..std.num.min(tiles.len(), files.len()) { if Sheet.read(tiles[i], files[i]) is .Some(sheet) { me.open.push(sheet) } }
+    }
+
+    fn height(me: Sheets, site: Site) -> f32 { let point = me.at(site); std.f32.lerp(-200.0, point.height, point.share) }
+    fn water(me: Sheets, site: Site) -> f32 { me.at(site).water }
+    fn look(me: Sheets, site: Site, height: f32, slope: f32) -> Look {
+        let colour = geo.Colour.BLACK
+        let shares = me.shares(site)
+        for i in 0..11u64 { let one = geo.hex(COLOURS[i]); colour = geo.Colour { r: colour.r + one.r * shares[i], g: colour.g + one.g * shares[i], b: colour.b + one.b * shares[i] } }
+        let bare = geo.smooth_step(0.8, 1.4, slope)
+        Look { colour: colour.lerp(geo.hex(0x7f776b), bare).number(), grain: 0.4 + bare * 0.5 }
+    }
+}
+
+/// Reads whole numbers of any size, seven bits in each byte.
+struct Reader { bytes: Vec<u8>, at: u64 = 0, broken: bool = false }
+
+fn Reader.next(mut me: Reader) -> u32 {
+    let (number, shift): (u32, u32) = (0, 0)
+    while shift < 32 {
+        if me.at >= me.bytes.len() { me.broken = true; return 0 }
+        let byte = me.bytes[me.at].to_u32()
+        me.at += 1
+        number |= (byte & 127) << shift
+        if byte < 128 { return number }
+        shift += 7
+    }
+    me.broken = true
+    0
+}
+fn put_number(mut bytes: Vec<u8>, number: u32) { let left = number; while left > 127 { bytes.push((left & 127 | 128).to_u8()); left >>= 7 }; bytes.push(left.to_u8()) }
+
+const NAME: [u8; 4] = [71, 76, 66, 49]
+/// A height without water, in the numbers of a file.
+const NO_WATER: i64 = -4000000
+
+/// Each number as the step from what its neighbours to the left and above say.
+fn put_plane(mut bytes: Vec<u8>, numbers: [i64]) {
+    let across = ACROSS.to_u64()
+    for i in 0..numbers.len() {
+        let step = numbers[i] - expected(numbers, i, across)
+        put_number(mut bytes, (if step < 0 { -step * 2 - 1 } else { step * 2 }).to_u32())
+    }
+}
+fn expected(numbers: [i64], i: u64, across: u64) -> i64 {
+    if i == 0 { 0 } else if i < across { numbers[i - 1] } else if i % across == 0 { numbers[i - across] } else { numbers[i - 1] + numbers[i - across] - numbers[i - across - 1] }
+}
+fn Reader.plane(mut me: Reader) -> Vec<f32> {
+    let across = ACROSS.to_u64()
+    let numbers: Vec<i64> = Vec.with_capacity(across * across)
+    for i in 0..across * across {
+        if me.broken { return [] }
+        let step = me.next().to_i64()
+        let number = std.num.clamp(expected(numbers, i, across) + (if step % 2 == 1 { -(step + 1) / 2 } else { step / 2 }), -8000000, 8000000)
+        numbers.push(number)
+    }
+    [if one == NO_WATER { DRY } else { (one.to_f64() / PARTS).to_f32() } for one in numbers]
+}
+
+/// The same byte many times takes two numbers.
+fn put_runs(mut bytes: Vec<u8>, all: [u8]) {
+    let i: u64 = 0
+    while i < all.len() {
+        let end = i
+        while end < all.len() && all[end] == all[i] { end += 1 }
+        put_number(mut bytes, (end - i).to_u32())
+        bytes.push(all[i])
+        i = end
+    }
+}
+fn Reader.runs(mut me: Reader) -> Vec<u8> {
+    let whole = (ACROSS * ACROSS).to_u64()
+    let all: Vec<u8> = Vec.with_capacity(whole)
+    while all.len() < whole {
+        let count = me.next().to_u64()
+        if me.broken || count == 0 || count > whole - all.len() || me.at >= me.bytes.len() { me.broken = true; return [] }
+        for _ in 0..count { all.push(me.bytes[me.at]) }
+        me.at += 1
+    }
+    all
+}
+
+fn Sheet.read(tile: Tile, bytes: [u8]) -> Option<Sheet> {
+    if bytes.len() < 5 || bytes[0..4] != NAME[0..4] { return .None }
+    let reader = Reader { bytes: bytes.to_vec(), at: 5 }
+    let sheet = Sheet { tile, heights: reader.plane() }
+    if bytes[4] & 1 != 0 { sheet.waters = reader.plane() }
+    if bytes[4] & 2 != 0 { sheet.uses = reader.runs() }
+    if bytes[4] & 4 != 0 { sheet.shares = reader.runs() }
+    if reader.broken { .None } else { .Some(sheet) }
+}
+
+/// The file for one sheet, and whether all of it counts. `lone`: whether there is no sheet beside it at a side or a corner, in the order of `BESIDE`.
+fn sheet_bytes(tile: Tile, lone: [bool; 8], ask: |Spot, f32| -> Point) -> (Vec<u8>, bool) {
+    let step = (width(tile.deep) * Shape.EARTH.wide / CELLS.to_f64()).to_f32()
+    let (heights, waters): (Vec<i64>, Vec<i64>) = ([], [])
+    let (uses, shares): (Vec<u8>, Vec<u8>) = ([], [])
+    for j in -RIM..=CELLS + RIM { for i in -RIM..=CELLS + RIM {
+        let point = ask(Spot.of_way(tile.way(i, j, CELLS)), step)
+        let share = std.f32.clamp(point.share, 0.0, 1.0)
+        for k in 0..8u64 {
+            if !lone[k] { continue }
+            let (x, y) = BESIDE[k]
+            share *= geo.smooth_step(0.0, FADE, std.num.max(far_in(x, i), far_in(y, j)).to_f32())
+        }
+        heights.push(std.f64.round(std.f64.clamp(point.height.to_f64(), -100000.0, 100000.0) * PARTS).to_i64())
+        waters.push(if point.water == DRY { NO_WATER } else { std.f64.round(std.f64.clamp(point.water.to_f64(), -100000.0, 100000.0) * PARTS).to_i64() })
+        for k in 0..land.USES.len() { if land.USES[k] == point.covers { uses.push(k.to_u8()) } }
+        shares.push(byte_of(share))
+    } }
+    let (wet, used, part) = (waters.any({ one => one != 0 }), uses.any({ one => one != 0 }), shares.any({ one => one != 255 }))
+    let bytes: Vec<u8> = NAME.to_vec()
+    bytes.push((if wet { 1u8 } else { 0 }) | (if used { 2u8 } else { 0 }) | (if part { 4u8 } else { 0 }))
+    put_plane(mut bytes, heights)
+    if wet { put_plane(mut bytes, waters) }
+    if used { put_runs(mut bytes, uses) }
+    if part { put_runs(mut bytes, shares) }
+    (bytes, !part)
+}
+
+/// Squares from a side to a place in the sheet.
+fn far_in(side: i64, at: i64) -> i64 { if side < 0 { at } else if side > 0 { CELLS - at } else { 0 } }
+
+const BESIDE: [(i64, i64); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+
+/// The files of a ground for `Sheets`, with their names inside of its folder. `ask` tells what lies at a spot, as the mean over so many metres; it must know some places beyond the sheets too.
+/// Where a sheet has no neighbour its ground goes over softly into that of the coarser sheets and of the rules.
+pub fn cut(tiles: [Tile], ask: |Spot, f32| -> Point) -> Vec<(str, Vec<u8>)> {
+    let known: std.Set<Tile> = std.Set.new()
+    for tile in tiles { let _ = known.insert(tile) }
+    let files: Vec<(str, Vec<u8>)> = []
+    let index = "# The sheets of this folder: level, side of the planet, x, y, and whether all of it counts.\n"
+    for tile in tiles {
+        let lone = [false; 8]
+        for k in 0..8u64 { let (x, y) = BESIDE[k]; lone[k] = !known.contains(tile_of(tile.way(1 + 2 * x, 1 + 2 * y, 2), tile.deep)) }
+        let (bytes, whole) = sheet_bytes(tile, lone, ask)
+        let place = sheet_path("", tile)
+        files.push((place[1..place.len()].clone(), bytes))
+        index = "$index${tile.deep} ${tile.face} ${tile.x} ${tile.y} ${if whole { "whole" } else { "part" }}\n"
+    }
+    files.push(("sheets.txt", std.bytes.of_str(index)))
+    files
+}
+
+/// The sheets of a whole planet down to a level: 6 for level 0, and four times as many for each next one. Level 5 has a height each 2.4 km and 8,190 files.
+pub fn sheets_of_all(deep: u32) -> Vec<Tile> requires deep <= 8 {
+    let all: Vec<Tile> = []
+    for level in 0..=deep { for face in 0..6u32 { for y in 0..1u32 << level { for x in 0..1u32 << level { all.push(Tile { face, deep: level, x, y }) } } } }
+    all
+}
+
+/// The sheets that a square of so many metres round a spot needs, with a height at least each `cell` metres.
+pub fn sheets_round(spot: Spot, metres: f64, cell: f64) -> Vec<Tile> requires metres > 0.0 && cell > 0.0 {
+    let all: Vec<Tile> = []
+    let frame = land.Frame.around(spot.earth())
+    for level in 0..=DEEPEST {
+        let step = width(level) * Shape.EARTH.wide / CELLS.to_f64()
+        // Coarser ones would only have some heights of it.
+        if step > metres / 16.0 { continue }
+        let known: std.Set<Tile> = std.Set.new()
+        let count = std.f64.ceil(metres / (step * CELLS.to_f64()) * 3.0).to_i64() + 1
+        for j in 0..=count { for i in 0..=count {
+            let at = frame.earth((i.to_f64() / count.to_f64() - 0.5) * metres, (j.to_f64() / count.to_f64() - 0.5) * metres)
+            let tile = tile_of(Spot { lat: at.lat, lon: at.lon }.way(), level)
+            if known.insert(tile) { all.push(tile) }
+        } }
+        if step <= cell * 1.05 { break }
+    }
+    all
+}

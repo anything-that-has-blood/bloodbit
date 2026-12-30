@@ -14,7 +14,7 @@ app.download("coast", ["models/coast/"])  // stays on the disk, for a game with 
 
 ## Packed files
 
-`tools/bit pack NAME` puts the models, clips, materials, pictures (`.picture`, `.vast`) and sounds of the finished game into a few packed files. Nothing changes in the code: `app.model("castle")` finds the model in either form.
+`tools/bit pack NAME` puts the models, clips, materials, pictures (`.picture`, `.vast`), the [ground of a planet](globe.md#tiles-from-files) (`.sheet`) and sounds of the finished game into a few packed files. Nothing changes in the code: `app.model("castle")` finds the model in either form.
 
 - A pack is a file of at most 64 MB with parts of 256 KB. Each part is made small with zstd and has a checksum. The file `table` says what is where.
 - A thread reads only the parts that somebody needs.

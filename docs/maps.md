@@ -26,7 +26,7 @@ lines = ["overture"]            # roads, rails, rivers and houses. They bring du
 
 | Field | What it says |
 | --- | --- |
-| `kind` | `"Tiles"`: small files for [`land.Tiles`](worlds.md#land-that-loads-in-parts). `"Field"`: one `heights.r16` and one `uses.raw` for a small land with `land.Field`; `across` in `chart.toml` is the count of its heights along a side |
+| `kind` | `"Tiles"`: small files for [`land.Tiles`](worlds.md#land-that-loads-in-parts). `"Field"`: one `heights.r16` and one `uses.raw` for a small land with `land.Field`; `across` in `chart.toml` is the count of its heights along a side. `"Globe"`: sheets in degrees for a [round world](globe.md#tiles-from-files) |
 | `heights` | sources, the best one first: `["mine", "copernicus"]`. The next one fills what the one before does not know, without a step between them |
 | `uses` | sources for what covers the ground, `["worldcover"]` |
 | `airports` | `true`: runways become planes |
@@ -39,6 +39,7 @@ lines = ["overture"]            # roads, rails, rivers and houses. They bring du
 
 - **What comes out** in `land`: `chart.toml` (place, size, lowest and highest ground), `LEVEL.X.Z.r16` (heights) and `LEVEL.X.Z.use` (what covers it) for each tile, `runways.toml`, `lakes.txt`, and a `NAME.source.txt` for each source.
   With `lines` also the folder `ways`: `ways.txt` and `kinds.toml` (the net), `outlines.txt` (houses, waters, rivers), `LEVEL.X.Z.bed` (room for the ways in the ground) and `LICENCE.txt`. With `pictures` also `above.png` and `colours.toml`.
+  With `kind = "Globe"` the heights, uses and lakes lie in `DEEP.SIDE.X.Y.sheet`, with their list `sheets.txt`.
   20 x 20 km with a height each 20 m are 4 MB in 170 files, and 5 MB in 240 files with 210 km of ways and 5,900 houses.
 - **The answer** is a list and a picture, `dist/GAME-land.png`: north is up, the black line in its corner has a round length in metres. Look at it before you build on the land.
 - **Only what changed is made again.** What came from a server stays in `dist/maps`, what was worked out in the store of [`kiln`](kiln.md), and a file is written only when it has other bytes. A larger `km` round the same middle goes on from there.
@@ -76,7 +77,7 @@ chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 - The named place is the middle of the world: x goes to the east, z to the south, y is the height above the sea in metres.
 - Between two heights of the files the ground is soft. Small bumps, stones, grass and trees come from the rules of the game: `terrain.use_of(x, z) == .Wood` says where trees stand.
 - **It fits to the metre.** `land.Frame` counts metres from the middle ("transverse Mercator" on the ellipsoid of GPS): 10 km away a metre is a millionth too long, 100 km away an eighth of a thousandth. `Frame.xy` and `Frame.earth` go there and back to a millimetre, also for UTM.
-- For a round world: tiles count from the middle of their own frame. A frame in degrees for a whole planet is not there yet ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)).
+- For a round world write `kind = "Globe"`: each height lies at its latitude and longitude, and near the rim the land goes over into the ground of your rules, see [Tiles from files](globe.md#tiles-from-files). The ways do not cut into this ground, and a river is a painted bed without water.
 
 ## What it repairs
 

@@ -85,6 +85,33 @@ A type with the trait `globe.Ground` says it all. It runs on other threads, and 
 
 The corners of a tile also slide to the heights of the tile above it, so name the files for a box with a rim, and let `height` depend on the place and the step alone.
 
+**`globe.Sheets` is a ready ground from files**, for a true place or for land that another program made:
+
+```blood
+let sheets = globe.Sheets.of("assets/alps", app.bytes("assets/alps/sheets.txt") ?? [])   // in `start`
+```
+
+A sheet is one square of the planet with 129 x 129 heights, their water and what covers the ground. Give `sheets` to `Globe.new` alone, or put it into a ground of your own that also has rules:
+
+```blood
+struct Mixed { sheets: globe.Sheets }
+
+impl globe.Ground for Mixed {
+    fn files(me: Mixed, tile: globe.Tile) -> Vec<str> { globe.Ground.files<globe.Sheets>(me.sheets, tile) }
+    fn read(mut me: Mixed, tile: globe.Tile, move files: Vec<Vec<u8>>) { globe.Ground.read<globe.Sheets>(mut me.sheets, tile, move files) }
+    fn height(me: Mixed, site: globe.Site) -> f32 {
+        let point = me.sheets.at(site)
+        std.f32.lerp(hills(site), point.height, point.share)
+    }
+}
+```
+
+- **`sheets.at(site)`** tells `height`, `water`, `covers` (a `land.Use`) and `share`: 1 inside the land, 0 where no file is, and soft between them. `sheets.shares(site)` tells how much of each use lies there, for the colours.
+- **From map data**: `kind = "Globe"` in `place.toml`, then [`tools/bit maps GAME`](maps.md). Each height lies at its true latitude and longitude.
+- **From your own code**: `globe.cut(tiles, { spot, step => globe.Point { height: ... } })` gives the files with their names. `globe.sheets_round(spot, metres, cell)` names the sheets round a place, `globe.sheets_of_all(5)` those of a whole planet with a height each 2.4 km.
+- **From packs and from a server**: `tools/bit pack` puts `.sheet` files into the [packs](packs.md), and with `packs` in `Window` they come [from a server](packs.md#from-a-server) when a tile needs them. Nothing changes in the code. `sheets.txt` stays a file of the game.
+- A file that is missing or broken counts nothing: the coarser sheets or your rules take its place.
+
 ## Bodies
 
 `me.globe.carry(mut app, mut space, places)` puts the finest tiles below these places into the space, and answers whether all are there. Name the player and each thing that moves, and step the space only when it says yes. The triangles are those of the picture, to the bit.

@@ -1,0 +1,131 @@
+namespace globe
+
+/// An island of code round a spot, 40 km wide: rules in place of map data.
+const ISLE: Spot = Spot { lat: 46.5, lon: 9.9 }
+
+fn isle(spot: Spot, step: f32) -> Point {
+    let (x, y) = land.Frame.around(ISLE.earth()).xy(spot.earth())
+    let away = std.f64.sqrt(x * x + y * y)
+    let height = (1500.0 - away * 0.08 + 200.0 * std.f64.sin(x / 900.0) * std.f64.cos(y / 700.0)).to_f32()
+    let lake = std.f64.sqrt((x - 4000.0) * (x - 4000.0) + y * y) < 900.0
+    Point { height: if lake { 1000.0 } else { height }, water: if lake { 1100.0 } else { 0.0 }, covers: if lake { .Water } else if x > 0.0 { .Wood } else { .Grass } }
+}
+
+/// The sheets as a job gets them, from files that stay in the memory.
+fn opened(files: [(str, Vec<u8>)], tile: Tile) -> Sheets {
+    let index = for (name, bytes) in files { if name == "sheets.txt" { break bytes.clone() } } else { [] }
+    let sheets = Sheets.of("isle", index)
+    let wanted: Vec<Vec<u8>> = []
+    for path in Ground.files<Sheets>(sheets, tile) { let found: Vec<u8> = []; for (name, bytes) in files { if "isle/$name" == path { found = bytes.clone() } }; wanted.push(move found) }
+    Ground.read<Sheets>(mut sheets, tile, move wanted)
+    sheets
+}
+
+fn site_of(spot: Spot, deep: u32) -> Site { Site { way: spot.way(), radius: Shape.EARTH.wide, step: step_of(Shape.EARTH, deep).to_f32() } }
+
+test "a height comes back from its file at the right latitude and longitude, with its water and what covers it" {
+    let files = cut(sheets_round(ISLE, 40000.0, 80.0), isle)
+    let bytes: u64 = 0
+    for (_, one) in files { bytes += one.len() }
+    assert files.len() > 10 && bytes < files.len() * 40000
+    let deep = deepest(Shape.EARTH, Form { cell: 100.0 })
+    for (lat, lon) in [(46.5f64, 9.9f64), (46.52, 9.93), (46.45, 9.85), (46.6, 9.8)] {
+        let spot = Spot { lat, lon }
+        let sheets = opened(files, tile_of(spot.way(), deep))
+        let (point, true_one) = (sheets.at(site_of(spot, deep)), isle(spot, 1.0))
+        assert point.share == 1.0 && std.f32.abs(point.height - true_one.height) < 1.0 && point.covers == true_one.covers && point.water == 0.0
+    }
+    let lake = land.Frame.around(ISLE.earth()).earth(4000.0, 100.0)
+    let spot = Spot { lat: lake.lat, lon: lake.lon }
+    let sheets = opened(files, tile_of(spot.way(), deep))
+    assert sheets.at(site_of(spot, deep)).water == 1100.0 && sheets.at(site_of(spot, deep)).covers == .Water && sheets.shares(site_of(spot, deep))[8] == 1.0
+    // Finer tiles than the files lie softly between their heights.
+    let fine = opened(files, tile_of(ISLE.way(), 19))
+    assert std.f32.abs(fine.at(site_of(ISLE, 19)).height - isle(ISLE, 1.0).height) < 1.0
+}
+
+fn waves(at: Spot, step: f32) -> Point { Point { height: (std.f64.sin(at.lat * 90.0) * 700.0 + std.f64.cos(at.lon * 70.0) * 400.0).to_f32(), covers: .Grass } }
+
+/// A true place among rules.
+struct Mixed { sheets: Sheets }
+
+impl Ground for Mixed {
+    fn files(me: Mixed, tile: Tile) -> Vec<str> { Ground.files<Sheets>(me.sheets, tile) }
+    fn read(mut me: Mixed, tile: Tile, move files: Vec<Vec<u8>>) { Ground.read<Sheets>(mut me.sheets, tile, move files) }
+    fn height(me: Mixed, site: Site) -> f32 { let point = me.sheets.at(site); std.f32.lerp(Ground.height<Hills>(Hills {}, site), point.height, point.share) }
+    fn water(me: Mixed, site: Site) -> f32 { me.sheets.at(site).water }
+}
+
+test "tiles beside each other have the same corners from sheets: inside, where the sheets end, and at the edge of the cube" {
+    for spot in [ISLE, Spot { lat: 35.2644, lon: 45.0 }, Spot { lat: 10.0, lon: 45.0 }] {
+        let files = cut(sheets_round(spot, 30000.0, 160.0), waves)
+        for deep in [8u32, 10, 12, 14] {
+            let corners: std.Map<geo.Place, f32> = std.Map.new()
+            let (shared, apart_) = (0u64, 0u64)
+            let first = tile_of(spot.way(), deep)
+            let reach: i64 = if deep == 14 { 12 } else { 5 }
+            for j in -reach..=reach { for i in -reach..=reach {
+                let tile = tile_of(first.way(1 + i * 2, 1 + j * 2, 2), deep)
+                let grounds = [Mixed { sheets: opened(files, tile) }, Mixed { sheets: opened(files, tile.parent() ?? tile) }]
+                // The tile, the same as its corners slide, and the wider one above it.
+                for (who, wide) in [(0u64, 1.0f32), (0, 2.0), (1, 2.0)] { for k in 0..=32i64 { for (x, y) in [(k, 0i64), (k, 32), (0, k), (32, k)] {
+                    if wide == 2.0 && k % 2 == 1 { continue }
+                    let way = tile.way(x, y, 32)
+                    let height = Ground.height<Mixed>(grounds[who], Site { way, radius: Shape.EARTH.wide, step: step_of(Shape.EARTH, deep).to_f32() * wide })
+                    let at = if wide == 1.0 { way } else { times(way, 2.0) }
+                    if corners.lookup(at) is .Some(old) { shared += 1; if old != height { apart_ += 1 } } else { let _ = corners.insert(at, height) }
+                } } }
+            } }
+            assert shared > 1000 && apart_ == 0
+        }
+    }
+}
+
+test "a broken file counts nothing" {
+    let tile = tile_of(ISLE.way(), 8)
+    let (bytes, whole) = sheet_bytes(tile, [false; 8], isle)
+    assert whole && Sheet.read(tile, bytes).is_some()
+    for cut in [0u64, 3, 5, 100, bytes.len() - 1] { assert Sheet.read(tile, bytes[0..cut]).is_none() }
+    let wrong = bytes.clone()
+    wrong[4] = 7
+    assert Sheet.read(tile, wrong).is_none()
+    let odd: Vec<u8> = [255u8 for _ in 0..3000u32]
+    for i in 0..5u64 { odd[i] = bytes[i] }
+    assert Sheet.read(tile, odd).is_none()
+    assert Sheets.of("x", std.bytes.of_str("9 7 1 1 whole\nword\n1 2 3\n4 1 2 3 part\n99 1 2 3 whole\na b c d e\n")).known.len() == 1
+}
+
+/// A planet with a true place, whose files lie on the disk.
+struct Visit { globe: Globe<Mixed>, at: geo.Place }
+
+const VISIT: str = ".cache/test/globe"
+
+impl bloodbit.Game for Visit {
+    fn start(mut app: bloodbit.App) -> Visit {
+        app.scene.camera(near: 0.1, far: 100000000.0)
+        let at = Shape.EARTH.standing(ISLE).place(Spot { high: 9000.0, ..ISLE })
+        let sheets = Sheets.of(VISIT, app.bytes("$VISIT/sheets.txt") ?? [])
+        Visit { globe: Globe.new(mut app, Mixed { sheets }, Shape.EARTH.standing(ISLE), Form { cell: 80.0, room: 1400 }, at), at }
+    }
+    fn job(box: u64) { let _ = work_on<Mixed>(box) }
+    fn parts(mut me: Visit, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.globe, mut app) }
+    fn turn(mut me: Visit, mut app: bloodbit.App) { app.scene.move_to(app.scene.eye, me.at) }
+}
+
+test "a planet reads the files of a true place while somebody comes nearer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.sys.Fs.exists(VISIT)? { std.sys.Fs.remove_tree(VISIT)? }
+        std.sys.Fs.make_dir_all(VISIT)?
+        for (name, bytes) in cut(sheets_round(ISLE, 40000.0, 160.0), isle) { std.sys.Fs.write("$VISIT/$name", bytes)? }
+        let trial = bloodbit.trial<Visit>()
+        for _ in 0..200 { trial.turn([]); if trial.game.globe.whole { break } }
+        assert trial.game.globe.whole && trial.game.globe.missed == 0
+        for (lat, lon) in [(46.5f64, 9.9f64), (46.52, 9.93), (46.45, 9.85)] {
+            let spot = Spot { lat, lon }
+            let height = trial.game.globe.height(trial.game.globe.shape.place(spot)) ?? 0.0
+            assert std.f32.abs(height - isle(spot, 1.0).height) < 8.0
+        }
+        assert trial.game.globe.files.len() <= MOST_FILES && trial.app.faults == []
+        std.sys.Fs.remove_tree(VISIT)?
+    }
+}
