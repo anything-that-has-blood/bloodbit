@@ -28,6 +28,7 @@ enum Ending { Time, Won, Lost, Broken, Quit, Still }
     /// How much was missing for the goal at best, and in which turn.
     least: f32 = 0.0
     nearest: u64 = 0
+    marks: Vec<(u64, u64)> = []
 }
 
 impl std.Default for Ending { fn default() -> Ending { .Time } }
@@ -143,6 +144,7 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
     trial.forgiving = true
     trial.app.unseen = true
     if order.folder != "" { host.put_down(path, "${tape.text()}\n${order.turns} end\n") }
+    let marks = Marks.new(trial.app.scene)
     let ending: Ending = .Time
     let (least, nearest, mark, still, moves) = (3.4e38f32, 0u64, 0u64, 0u64, 0u64)
     let turn: u64 = 0
@@ -162,6 +164,7 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
         turn += 1
         let told = trial.promises
         if told.broken.len() > 0 || trial.troubles.len() > 0 { ending = .Broken; break }
+        if turn % LOOKS_ROUND == 0 { marks.look(trial.app, told, turn) }
         if told.has_goal && told.left < least { least = told.left; nearest = turn }
         if told.won { ending = .Won; break }
         if told.lost { ending = .Lost; break }
@@ -175,7 +178,7 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
     }
     if order.folder != "" { std.sys.Fs.remove(path) ?? {} }
     let kept = tape.up_to(turn)
-    Session { number: order.number, tape: kept, turns: turn, ending, broken: std.mem.take(mut trial.promises.broken), troubles: std.mem.take(mut trial.troubles), least, nearest }
+    Session { number: order.number, tape: kept, turns: turn, ending, broken: std.mem.take(mut trial.promises.broken), troubles: std.mem.take(mut trial.troubles), least, nearest, marks: std.mem.take(mut marks.all) }
 }
 
 /// What many sessions found.
@@ -195,6 +198,9 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
     stands: Option<Session> = Option.None
     best: Vec<Session> = []
     goal: bool = false
+    /// Everything that a session saw so far, and the last sessions that saw something new.
+    seen: std.Set<u64> = std.Set.new()
+    strange: Vec<Session> = []
 }
 
 pub struct Found { pub text: str, pub times: u64, pub turns: u64, tape: str }
@@ -215,6 +221,7 @@ fn Harvest.add(mut me: Harvest, one: Session, free: bool) {
         .Still => { me.still += 1; if me.stands is .None { me.stands = .Some(copy_of(one)) } }
         _ => {}
     }
+    me.note_strange(one)
     if one.nearest == 0 { return }
     me.goal = true
     let at: u64 = 0
@@ -235,15 +242,16 @@ fn Harvest.fault(mut me: Harvest, text: str, kind: str, one: Session) {
     me.faults.push(Found { text: text.clone(), times: 1, turns: one.turns, tape: one.tape.clone() })
 }
 
-/// The next sessions: by chance, or on from one of the best moments, a little before it was reached.
+/// The next sessions: by chance, or on from one of the best moments, a little before it was reached, or from one with something that nobody saw before.
 fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, level: str, search: bool, last: u64) -> Vec<Order> {
     let orders: Vec<Order> = []
     for i in 0..count {
         let number = from_ + i
         let before = ""
-        if search && me.best.len() > 0 {
+        let near = me.best.len() > 0 && (i % 2 == 0 || me.strange.len() == 0)
+        if search && (near || me.strange.len() > 0) {
             let chance = geo.Chance.new(number.to_i32() + 7)
-            let one = me.best[(chance.single() * chance.single() * me.best.len().to_f32()).to_u64()]
+            let one = if near { me.best[(chance.single() * chance.single() * me.best.len().to_f32()).to_u64()] } else { me.strange[me.strange.len() - 1 - (chance.single() * chance.single() * me.strange.len().to_f32()).to_u64()] }
             let back = chance.below(90).to_u64()
             let old = Tape.read(one.tape)
             old.cut(if one.nearest > back { one.nearest - back } else { 0 })
@@ -254,14 +262,14 @@ fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, 
     orders
 }
 
-/// Plays `count` sessions of `turns` turns. One half by chance; when the game has a goal, the other half goes on from the best moments until one wins.
+/// Plays `count` sessions of `turns` turns. One half by chance; the other half goes on from the best moments and from those that nobody saw before, in a game with a goal until one wins.
 fn harvest<G: bloodbit.Game + std.Storable>(count: u64, turns: u64, folder: str, level: str, from_: u64, until: std.sync.Atomic<u64>, time: u64 = BOT_TIME) -> Harvest needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
     let began = std.sys.Clock.now()
     let all = Harvest {}
     let place = bloodbit.place_of<G>()
     let batch = std.tasks.Tasks.width() * 4
     while all.sessions < count {
-        let search = all.goal && all.sessions * 2 >= count
+        let search = all.sessions * 2 >= count && count > 1
         if search && all.winner is .Some(_) { break }
         let limit = if all.sessions * 2 < count { (count + 1) / 2 } else { count }
         let orders = all.orders(from_ + all.sessions, std.num.min(batch, limit - all.sessions), turns, folder, level, search, began + time)
@@ -287,6 +295,7 @@ fn Run.bots<G: bloodbit.Game + std.Storable>(mut me: Run<G>, mut words: Words, l
     let was = me.turn()
     let old = Tape.read(me.tape.text())
     me.tell_wins(all)
+    if all.sessions > all.free { me.say("${all.sessions - all.free} went on from ${if all.goal { "the best moments and from " } else { "" }}moments that nobody had seen") }
     if all.winner is .Some(one) { me.keep_tape("won", one.tape); me.say("the shortest that wins: `load bots-won`, ${seconds_in(one.turns)}${if me.plays(one.tape, lines, watch)? && me.promises.won { "" } else { ", but the open game does not win with it" }}") }
     if all.goal && all.winner is .None && all.best.len() > 0 {
         let near = Tape.read(all.best[0].tape)

@@ -406,8 +406,9 @@ the shortest that wins: `load bots-won`, 26.1 s
 
 - A fault is a broken promise, a wrong use of the engine, a crash or a turn that never ends. Each comes with the shortest tape that shows it: `load bots-1`, or `load crash`.
 - A goal tells them more: `told.goal(me.found == COINS, (COINS - me.found).to_f32())` in `promises`, with how much is missing. The first half of the sessions plays by chance alone and shows
-  how hard the game is for somebody who does not know it. When nobody won, the other half goes on from the best moments. `load bots-near` is the best one when still nobody won: look there for a gate
+  how hard the game is for somebody who does not know it. When nobody won, the other half goes on from the best moments and from new ones. `load bots-near` is the best one when still nobody won: look there for a gate
   that never opens. It is no proof that nobody can win.
+- The other half also goes on from **moments that nobody had seen**: a thing where it never was, a new level, a new button, more things than before. So they open one door after another, also in a game without a goal: behind four doors that each want another key, 300 sessions by chance never came, and 300 of these came there 7 to 27 times.
 - Nobody looks at their pictures: `app.unseen` is true, and `pixel` paints nothing. A game that paints by itself can ask it too, but its rules must not. The step `same` plays the input once in this way and once with all pictures, so it finds rules that depend on a picture.
 - `load bots-still` is a session in which the scene stopped to move for 10 s.
 - `expect bots.won = 1` and `expect bots.faults = 0` after `bots` are limits in a test, see [`examples/coins/test.txt`](../examples/coins/test.txt).
