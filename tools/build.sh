@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . tools/env.sh
+[ ! -f packages/gpu/vendor/key ] || sh tools/ready.sh parts >&2 || echo "The C libraries are older than this source: run sh tools/setup.sh." >&2
 name="$1"
 mkdir -p dist
 blood build "$name.main" "${2:---dev}" -o "dist/$name"
