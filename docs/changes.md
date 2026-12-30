@@ -299,7 +299,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **`tools/bit GAME`** hides all fields with a type of the kind `[f32; 2]` in one build, not one field for each build; `tools/bit GAME.cases#CASE again` opens the case after the new start.
 - **`scene.stain(hero, at, 0.1)`** puts blood, mud or paint on a figure or a thing, and it moves with the skin. Call `scene.stainable(hero)` in `start`.
 - **`scene.jolt` and `scene.give_way`**: a limb gives way to a blow over any clip and springs back.
-- **`scene.soften(hero, 0.1)`**: the pose that a figure shows now goes softly into its clips, whoever made it.
+- **`scene.ease(hero, 0.1)`**: the pose that a figure shows now goes softly into its clips, whoever made it.
 - **`scene.plant` takes steps** for a figure that a game pushes along while it stands in a clip, as a fighter in guard: a foot that stayed behind goes up and stands again ahead. One foot goes after the other, and a foot that stands keeps its direction while the body turns. Before, both feet slid.
 - `geo.angle_between(from, to)` gives no whole turn any more when `to` lies a hair before `from`. A figure that looked at a place could shake by some degrees.
 - **Poses in words** know where a held thing points (`hand.r holds 0 0 1`) and where the back of a hand or a shield looks (`hand.l shows 0 0 1`), and a clip can begin `over` one that the same file made before. See [poses.md](poses.md).

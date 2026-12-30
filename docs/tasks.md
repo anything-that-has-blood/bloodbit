@@ -90,7 +90,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A sword fight, melee** (sword, shield, block, parry, dodge, stamina, stagger, souls, fencing, limbs come off, dismember): [steel](../examples/steel/steel.blood) by clips, [sinew](../examples/sinew/sinew.blood) by muscles, both compared in [fighting.md](fighting.md)
 - **A blade or a club that must not pass through** (fast, thin, tunnelling, swing, sweep that turns): `quick: true` for a body with weight, `space.swing` for a clip, see [bump.md](bump.md#muscles-blades-and-fighters)
 - **A figure that moves by muscles** (active ragdoll, motor, target pose, balance): `space.hold` with `aim`, see [bump.md](bump.md#muscles-blades-and-fighters), [sinew](../examples/sinew/fighter.blood)
-- **A hit reaction over a clip** (flinch, recoil, give way, hit stop): `scene.jolt`, `scene.give_way`, `scene.pace`, `scene.soften`, see [steel](../examples/steel/steel.blood)
+- **A hit reaction over a clip** (flinch, recoil, give way, hit stop): `scene.jolt`, `scene.give_way`, `scene.pace`, `scene.ease`, see [steel](../examples/steel/steel.blood)
 - **A limb comes off** (cut, sever, dismember, gore, amputate): `scene.sever`, see [sinew](../examples/sinew/sinew.blood)
 - **Blood, mud or paint on a character** (stain, dirt, wound, splatter that moves along): `scene.stainable`, `scene.stain`, `scene.wash`; blood that flies and lies: [gore](../packages/fray/gore.blood)
 - **A push that somebody catches** (balance, stagger, stumble, knock back, active ragdoll, hit reaction, hold on to a rail, brace, protect the head, drunk, a ship or a bus that sways): `scene.fall` with `acts: true` and `scene.act`, see [balance.md](balance.md), [tram](../examples/tram/tram.blood)
