@@ -6,6 +6,10 @@ import { bringLater, bringLaterStanding, bringPacked, laterLength, listLaters, p
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
+/** Turns without a picture come one after the other, for so long until the page gets a turn too. */
+const HURRY_MS = 14;
+/** What a step answers after a turn that left its picture out to catch up. */
+const HURRIES = 2;
 const message = document.querySelector("#message");
 const say = (state, text = "") => {
     if (document.documentElement.dataset.state === "failed") return;
@@ -230,12 +234,12 @@ async function play() {
     await new Promise((end, stop) => {
         const turn = async () => {
             try {
-                const until = performance.now() + longest;
+                const begin = performance.now();
                 let more;
                 do {
                     more = canWait ? await step(game) : step(game);
                     globalThis.turns++;
-                } while (more && performance.now() < until);
+                } while (more && performance.now() < begin + (more === HURRIES ? Math.max(HURRY_MS, longest) : longest));
                 if (more && wanted && --wanted.turns === 0) {
                     wanted.then(canvas.toDataURL());
                     wanted = null;

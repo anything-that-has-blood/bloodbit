@@ -81,7 +81,7 @@ Wait for the line in the log, as here. A search for the name of the job with `pg
 - `sh tools/hidden.sh sh tools/wine.sh [NAMES]`: plays the Windows program of the CI with Wine and compares its pictures, see [platforms.md](platforms.md#windows-programs-with-wine). Run it after a change that touches Windows.
 - `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
-- `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. Needs `wasm-ld`. One at a time in a checkout.
+- `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. `--try` makes it faster, but larger and slower for the player, and `NAME.cases` is the page of the cases. Needs `wasm-ld`. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. Steps after the folder play it: `click 640 400 wait 3 look as hit`. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `--hands FILE` plays a file of hands from this computer. `BLOODBIT_BROWSER` names another browser.
@@ -221,6 +221,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
 | `BLOODBIT_PORTRAIT=1` | begins with the size of a phone held upright: 390 x 844 |
+| `BLOODBIT_LAID=1280` | lays the menus out as in a window that is 1280 wide, and draws them smaller in a smaller one: a preview looks like the game |
 | `BLOODBIT_SPARING=1` | draws only the last frames and those that a hand wants: much faster without a graphics card |
 | `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](../packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
