@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Soft 2D light on four threads**: `screen.radiance_beside` in `turn` and `screen.light_back` in `worked` ([pixel.md](pixel.md)).
+- **`app.back` gives a value of another thread back without a copy.** Before, each large job cost some milliseconds more in the turn that took it.
 - **Stained glass in soft 2D light**: `screen.haze(pane, 0.9, 0xff4030)` colours the light that passes ([pixel.md](pixel.md)).
 - **Cloth and soft bodies**: the new package `matter` has flags, curtains, sails and rugs that feel `scene.wind`, hang from points and bodies, lie over bodies and tear, and cushions, tyres and jelly that a player pushes, stacks and drops. The same numbers come on each number of threads and after a save ([matter.md](matter.md)).
 - **Shadows of lamps in sharp 2D**: `board.shade`, `shade_disc` and `shade_line` of `drawn` stop the light of `board.lamp` ([drawn.md](drawn.md#light)).

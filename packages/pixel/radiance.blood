@@ -30,6 +30,9 @@ struct Radiance {
     deep: Vec<u8> = []
     old: Vec<f32> = []
     turns: Vec<i32> = []
+    /// The quarters that threads have now, and what is left where no light is.
+    away: Vec<bloodbit.Away<Quarter>> = []
+    rest: u32 = 0
 }
 
 /// A round lamp for `radiance`. So many pixels far it is as bright as white, and at twice the way half as bright. A large one has softer shadows.
@@ -79,6 +82,43 @@ pub fn Screen.glow(mut me: Screen, corners: [geo.Vec2], colour: u32 = 0xffe2b0, 
 /// `rest` is what is left of white where no light is, `sky` comes from above and makes an open place as bright as itself, and `bounce` says how much of the light a wall gives back in its own colour.
 pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000, bounce: f32 = 0.8) {
     if me.blind { return }
+    let soft = me.ready_light(sky, bounce)
+    soft.field.shine(geo.hex(sky).scale(2.0))
+    me.end_light(move soft, rest)
+}
+
+/// Like `radiance`, on four threads. Paint nothing after it in this turn. In `worked` of the game comes `light_back`, then what lies over the light, and `show`.
+/// The game names the job: `fn job(box: u64) { let _ = bloodbit.work_on<pixel.Quarter>(box) }`. The picture is the same as with `radiance`, to the last bit.
+pub fn Screen.radiance_beside(mut me: Screen, mut app: bloodbit.App, rest: u32 = 0x000000, sky: u32 = 0x000000, bounce: f32 = 0.8) {
+    if me.blind || me.radiance.away.len() > 0 { return }
+    let soft = me.ready_light(sky, bounce)
+    soft.rest = rest
+    soft.field.begin()
+    for turn in 0u64..4 {
+        let one = soft.field.quarters.pop() ?? soft.field.fresh_quarter()
+        soft.field.give(mut one, turn, geo.hex(sky).scale(2.0))
+        soft.away.push(app.beside(move one, now: true, name: "soft light"))
+    }
+    me.radiance = move soft
+}
+
+/// Puts the light of `radiance_beside` on the picture. For `worked` of the game.
+pub fn Screen.light_back(mut me: Screen, mut app: bloodbit.App) {
+    if me.radiance.away.len() == 0 { return }
+    let soft = std.mem.replace(mut me.radiance, Radiance {})
+    for away in std.mem.take(mut soft.away) {
+        if move app.back(away) is .Some(back) {
+            let (one, _) = move back
+            soft.field.collect(one)
+            soft.field.quarters.push(move one)
+        }
+    }
+    let rest = soft.rest
+    me.end_light(move soft, rest)
+}
+
+/// Puts the walls and lamps of this picture into the cells.
+fn Screen.ready_light(mut me: Screen, sky: u32, bounce: f32) -> Radiance {
     let cell = most(me.cell, 1)
     let rim = most(RIM, geo.ceil_whole(geo.clamp(me.around, 0.0, 4096.0) / cell.to_f32()))
     let wide = (me.width / cell + rim * 2 + 1).to_u64()
@@ -87,10 +127,9 @@ pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000
     let soft = std.mem.replace(mut me.radiance, Radiance {})
     let planes: u64 = if soft.glows.any({ (one: Glow) -> bool => one.through.r != one.through.g || one.through.g != one.through.b }) { 6 } else { 4 }
     let fresh = soft.field.wide != wide || soft.field.high != high || soft.cell != cell
-    if !fresh && soft.field.planes != planes { soft.field.resize(wide, high, planes) }
+    if fresh || soft.field.planes != planes { soft.field.resize(wide, high, planes) }
     if fresh {
         soft.cell = cell
-        soft.field.resize(wide, high, planes)
         soft.skin = Vec.filled(wide * high * 3, 0.0)
         soft.old = Vec.filled(wide * high * 3, 0.0)
         soft.deep = Vec.filled(wide * high, 0u8)
@@ -102,11 +141,22 @@ pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000
     if far { for i in 0..soft.skin.len() { soft.skin[i] = 0.0 } }
     // The light that walls give back comes from the picture before. The first one has none, so it goes round some times.
     let bounce = geo.clamp(bounce, 0.0, 1.0)
-    for _ in 0..(if far && bounce > 0.0 { 4i32 } else { 1 }) {
-        me.fill(mut soft, bounce)
-        soft.field.shine(geo.hex(sky).scale(2.0))
-        soft.smooth((me.soak / cell.to_f32() + 0.5).to_u64())
+    me.fill(mut soft, bounce)
+    if far && bounce > 0.0 {
+        for _ in 0i32..3 {
+            soft.field.shine(geo.hex(sky).scale(2.0))
+            soft.smooth(me.layers(soft.cell))
+            me.fill(mut soft, bounce)
+        }
     }
+    soft
+}
+
+/// So many cells deep the light goes into the walls.
+fn Screen.layers(me: Screen, cell: i32) -> u64 { (me.soak / cell.to_f32() + 0.5).to_u64() }
+
+fn Screen.end_light(mut me: Screen, move soft: Radiance, rest: u32) {
+    soft.smooth(me.layers(soft.cell))
     soft.glows.clear()
     soft.field.sun = Sun {}
     me.lit(soft, geo.hex(rest))

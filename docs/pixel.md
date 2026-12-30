@@ -137,6 +137,14 @@ screen.radiance(0x101018, 0x80a0ff)                                       // the
 ```
 
 - The number of lamps and walls hardly counts, only the size of the picture. `screen.cell = 4` takes less than half of the time, for a large picture, and `1` has the sharpest shadows and takes three times as long. It is 2 at first. A picture with stained glass takes about half as long again, because each colour goes its own way. A large picture on the web needs 4. In a land of squares take a part of a square, so that the light ends where the rock does: `examples/underbough` has 4 for squares of 12.
+- **On four threads**: the light comes from four sides, and each can have a thread of its own. The picture is the same to the last bit. A picture of 480x270 took 8 ms in place of 14.6 with cells of 2, and 3 in place of 5.1 with cells of 4 (Xeon with 2.3 GHz, busy). A small picture needs it less, and a browser has one thread.
+
+```blood
+fn job(box: u64) { let _ = bloodbit.work_on<pixel.Quarter>(box) }          // the game names its jobs, joined with ||
+me.screen.radiance_beside(mut app, 0x101018, 0x80a0ff)                      // the last thing of `turn`, in place of `radiance`
+fn worked(mut me: Cave, mut app: bloodbit.App) { me.screen.light_back(mut app); me.screen.say("3 left", at); me.screen.show(mut app) }
+```
+
 - A lamp hides what is behind it, so it throws a shadow in the light of others, but not with `hides: false`. `radiance` counts each `screen.light` too, with its hard shadows.
 - An open place is as bright as the sky and the sun together. Both come from outside of the picture: a roof that is above it needs its `wall` too, at most 16 cells or `screen.around` pixels away. The sky comes from above, and from the sides where nothing is above the edge of the picture. In a cave without a hole give it 0, or make it darker with the depth.
 - Light that goes from wall to wall takes one more step in each turn, so a room gets bright within some turns after a lamp goes on. The first picture is whole at once.
@@ -270,5 +278,5 @@ Soft light, one thread, release, on an AMD Ryzen 7 5700X: `blood build glow.meas
 - A `poly` is convex and has up to eight corners. Weld some for other forms.
 - Only a `wall` stops light: sprites and maps do not by themselves. A light has 1024 rays, so the shadows of very far ones (more than 300 pixels) get steps.
 - Soft light knows the picture and 16 cells round it (32 pixels). A lamp farther out gives no light. `screen.around = 100.0` counts so many pixels round it, for the time of a picture that is larger by that. Haze has no colour of its own. A wall gives back light in one mean colour, and all walls are dull: no mirrors.
-- One thread does the steps and the light. `step` runs inside `turn`, and a `turn` cannot share its work among threads. A game with several thousand moving bodies can give its whole space to another thread with `app.beside`.
+- One thread does the steps. `step` runs inside `turn`, and a `turn` cannot share its work among threads. A game with several thousand moving bodies can give its whole space to another thread with `app.beside`.
 - `bump` and `flat` do not know each other: a body is in one of them.

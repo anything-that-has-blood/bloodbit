@@ -152,7 +152,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 In optional packages, when a game needs it:
 
 - **In two dimensions** ([pixel.md](pixel.md)):
-  - soft light (`screen.radiance`): many threads or the graphics card for large pictures;
+  - soft light (`screen.radiance`) on the graphics card pays only for pictures that are much larger than those of `pixel`: on four threads 480x270 takes 3 to 8 ms, and the light would have to come back, because the game and the walls read it;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 
 ## Worlds that live

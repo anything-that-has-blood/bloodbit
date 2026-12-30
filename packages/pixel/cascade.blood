@@ -11,8 +11,27 @@ struct Field {
     cells: Vec<f32> = []
     /// What comes to a cell from all sides, in three planes. White all round is 1.
     light: Vec<f32> = []
-    /// The cells of a quarter, turned so that the light comes from the right.
-    turned: Vec<f32> = []
+    /// How much of the sky comes to each row at the left and at the right end of the picture, for each colour.
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+    /// The same cells as a slanting ray meets them: its way through a cell is longer. Only used with haze, or with lamps that hide nothing.
+    hazy: bool = false
+    slanted: Vec<f32> = []
+    sun: Sun = Sun {}
+    /// One that takes all four turns, or one for each when threads make them.
+    quarters: Vec<Quarter> = []
+}
+
+/// The soft light that comes from one side, as a job for another thread: `bloodbit.work_on<pixel.Quarter>(box)` in `job` of the game. See `Screen.radiance_beside`.
+pub struct Quarter {
+    turn: u64 = 0
+    /// The size after the turn, in which the light comes from the right.
+    wide: u64 = 0
+    high: u64 = 0
+    planes: u64 = 4
+    hazy: bool = false
+    cells: Vec<f32> = []
+    slanted: Vec<f32> = []
     /// For each level the rays from a column to the next one of that level: red, green, blue and what passes.
     rays: Vec<Vec<f32>> = []
     /// The light in the cones of a level and of the one above it.
@@ -20,28 +39,26 @@ struct Field {
     above: Vec<f32> = []
     /// How wide the halves of the cones of each level are.
     angles: Vec<Vec<f32>> = []
-    /// How much of the sky comes to each row at the left and at the right end of the picture, for each colour.
     left: Vec<f32> = []
     right: Vec<f32> = []
     /// How much of what is outside comes to the last column of a quarter.
     rim: Vec<f32> = []
-    /// The same cells as a slanting ray meets them: its way through a cell is longer. Only used with haze, or with lamps that hide nothing.
-    hazy: bool = false
-    slanted: Vec<f32> = []
-    slanted_turned: Vec<f32> = []
+    sky: geo.Colour = geo.Colour.BLACK
     sun: Sun = Sun {}
     /// The part of the sun that is in each cone of a level.
     shares: Vec<f32> = []
 }
 
+impl bloodbit.Job for Quarter { fn work(mut me: Quarter) { me.shine() } }
+
 /// A narrow part of the sky. `toward` points to it.
 @derive(Copy) struct Sun { colour: geo.Colour = geo.Colour.BLACK, toward: geo.Vec2 = geo.Vec2.ZERO, wide: f32 = 0.0 }
 
 /// Writes how much of the sun is in each cone of this level, in the quarter that looks this way.
-fn Field.share_sun(mut me: Field, turn: u64, level: u64) {
+fn Quarter.share_sun(mut me: Quarter, level: u64) {
     me.shares.clear()
     let to = me.sun.toward
-    let (ahead, side) = match turn { 0 => (to.x, to.y), 1 => (to.y, to.x), 2 => (-to.x, to.y), _ => (-to.y, to.x) }
+    let (ahead, side) = match me.turn { 0 => (to.x, to.y), 1 => (to.y, to.x), 2 => (-to.x, to.y), _ => (-to.y, to.x) }
     let middle = std.f32.atan2(side, ahead)
     let (low, high) = (middle - me.sun.wide * 0.5, middle + me.sun.wide * 0.5)
     let from_ = geo.PI * -0.25
@@ -56,29 +73,29 @@ fn Field.resize(mut me: Field, wide: u64, high: u64, planes: u64) {
     me.wide = wide
     me.high = high
     me.planes = planes
-    let count = wide * high
-    me.cells = Vec.filled(count * planes, 0.0)
-    me.light = Vec.filled(count * 3, 0.0)
-    me.turned = Vec.filled(count * planes, 0.0)
+    me.cells = Vec.filled(wide * high * planes, 0.0)
+    me.light = Vec.filled(wide * high * 3, 0.0)
     me.hazy = false
     me.slanted = []
-    me.slanted_turned = []
-    me.rays = []
-    me.angles = []
-    me.left = Vec.filled(high * 3, 0.0)
-    me.right = Vec.filled(high * 3, 0.0)
-    me.rim = Vec.filled(std.num.max(wide, high) * 3, 0.0)
+    me.quarters = []
+}
+
+/// The memory for a quarter of this size, in each turn.
+fn Field.fresh_quarter(me: Field) -> Quarter {
+    let (wide, high) = (me.wide, me.high)
+    let one = Quarter { planes: me.planes, cells: Vec.filled(wide * high * me.planes, 0.0), rim: Vec.filled(std.num.max(wide, high) * 3, 0.0) }
     for level in 0..levels(std.num.max(wide, high)) {
         let most = std.num.max(columns(wide, level) * high, columns(high, level) * wide)
-        me.rays.push(Vec.filled(most * ((1u64 << level) + 1) * planes, 0.0))
+        one.rays.push(Vec.filled(most * ((1u64 << level) + 1) * me.planes, 0.0))
         let angles: Vec<f32> = []
         for cone in 0..2u64 << level { angles.push(angle_at(cone + 1, 2u64 << level) - angle_at(cone, 2u64 << level)) }
-        me.angles.push(move angles)
+        one.angles.push(move angles)
     }
     let most: u64 = 0
-    for level in 0..me.rays.len() { most = std.num.max(most, std.num.max(columns(wide, level) * high, columns(high, level) * wide) << level) }
-    me.cones = Vec.filled(most * 3, 0.0)
-    me.above = Vec.filled(most * 3, 0.0)
+    for level in 0..one.rays.len() { most = std.num.max(most, std.num.max(columns(wide, level) * high, columns(high, level) * wide) << level) }
+    one.cones = Vec.filled(most * 3, 0.0)
+    one.above = Vec.filled(most * 3, 0.0)
+    one
 }
 
 fn levels(wide: u64) -> u64 { let count: u64 = 0; while (1u64 << count) < wide { count += 1 }; count }
@@ -189,7 +206,20 @@ fn turn_cells(mut out: [f32], cells: [f32], wide: u64, high: u64, planes: u64, b
 
 /// The light that comes to all cells. `sky` comes from above, from outside of the picture.
 fn Field.shine(mut me: Field, sky: geo.Colour) {
+    me.begin()
+    for turn in 0u64..4 {
+        let one = me.quarters.pop() ?? me.fresh_quarter()
+        me.give(mut one, turn, sky)
+        one.shine()
+        me.collect(one)
+        me.quarters.push(move one)
+    }
+}
+
+/// Takes the light away, and looks how much of the sky comes in at both ends.
+fn Field.begin(mut me: Field) {
     for i in 0..me.light.len() { me.light[i] = 0.0 }
+    if me.left.len() != me.high * 3 { me.left = Vec.filled(me.high * 3, 0.0); me.right = Vec.filled(me.high * 3, 0.0) }
     for c in 0u64..3 {
         let (left, right) = (1.0f32, 1.0f32)
         let pass = me.wide * me.high * pass_of(me.planes, c)
@@ -200,18 +230,29 @@ fn Field.shine(mut me: Field, sky: geo.Colour) {
             me.right[c * me.high + y] = right
         }
     }
-    for turn in 0u64..4 { me.quarter(turn, sky) }
 }
 
-fn Field.quarter(mut me: Field, turn: u64, sky: geo.Colour) {
+/// Gives a quarter all that it needs, so that it can work alone.
+fn Field.give(me: Field, mut one: Quarter, turn: u64, sky: geo.Colour) {
     let (wide, high) = if turn % 2 == 0 { (me.wide, me.high) } else { (me.high, me.wide) }
-    let (count, row) = (wide * high, high * me.planes)
+    one.turn = turn
+    one.wide = wide
+    one.high = high
+    one.hazy = me.hazy
+    one.sky = sky
+    one.sun = me.sun
+    one.left = me.left.clone()
+    one.right = me.right.clone()
     let (begin, right, below) = me.ways(turn)
-    turn_cells(mut me.turned, me.cells, wide, high, me.planes, begin, right, below)
-    if me.hazy {
-        if me.slanted_turned.len() != me.slanted.len() { me.slanted_turned = Vec.filled(me.slanted.len(), 0.0) }
-        turn_cells(mut me.slanted_turned, me.slanted, wide, high, me.planes, begin, right, below)
-    }
+    turn_cells(mut one.cells, me.cells, wide, high, me.planes, begin, right, below)
+    if !me.hazy { return }
+    if one.slanted.len() != me.slanted.len() { one.slanted = Vec.filled(me.slanted.len(), 0.0) }
+    turn_cells(mut one.slanted, me.slanted, wide, high, me.planes, begin, right, below)
+}
+
+fn Quarter.shine(mut me: Quarter) {
+    let (wide, high) = (me.wide, me.high)
+    let (turn, sky, row) = (me.turn, me.sky, high * me.planes)
     let top = levels(wide)
     for level in 0..top { me.lengthen(level, wide, high) }
 
@@ -226,14 +267,14 @@ fn Field.quarter(mut me: Field, turn: u64, sky: geo.Colour) {
         std.mem.swap(mut me.cones, mut me.above)
         let many = 1u64 << level
         let step = many * 2
-        me.share_sun(turn, level)
+        me.share_sun(level)
         for x in 1..columns(wide, level) {
             let near = x % 2 == 0
             // A column between two of the level above looks at the next one, and one that is on such a column takes the middle of here and there.
             let next = if near { x / 2 + 1 } else { (x + 1) / 2 }
             let inside = level + 1 < top && next < columns(wide, level + 1)
             let part: f32 = if near { 0.5 } else { 1.0 }
-            let side = high_of(me.high, x << level)
+            let side = high_of(wide, x << level)
             for i in 0..many {
                 let to = (x * many + i) * high * 3
                 if near && level + 1 < top {
@@ -250,7 +291,7 @@ fn Field.quarter(mut me: Field, turn: u64, sky: geo.Colour) {
                     let open = if up { [light[0] * angle + sun[0] * share, light[1] * angle + sun[1] * share, light[2] * angle + sun[2] * share] } else { none }
                     let first = [open[0] / angle, open[1] / angle, open[2] / angle]
                     let last = none
-                    if turn == 3 { for c in 0u64..3 { last[c] = first[c] * me.right[c * me.high + side]; first[c] = first[c] * me.left[c * me.high + side] } }
+                    if turn == 3 { for c in 0u64..3 { last[c] = first[c] * me.right[c * wide + side]; first[c] = first[c] * me.left[c * wide + side] } }
                     let edge = i + half
                     let then = if inside { (next * step + cone) * high * 3 } else { 0 }
                     let by = if inside { [1.0f32, 1.0, 1.0] } else { open }
@@ -263,19 +304,27 @@ fn Field.quarter(mut me: Field, turn: u64, sky: geo.Colour) {
             }
         }
     }
-    // A cell gets the light that comes to the next column, so it does not see itself.
+}
+
+/// Adds the light of a quarter that is done. A cell gets the light that comes to the next column, so it does not see itself.
+fn Field.collect(mut me: Field, one: Quarter) {
+    let (wide, high, turn) = (one.wide, one.high, one.turn)
+    let count = wide * high
+    let (begin, right, below) = me.ways(turn)
+    let light = [one.sky.r, one.sky.g, one.sky.b]
+    let sun = [one.sun.colour.r * geo.TAU, one.sun.colour.g * geo.TAU, one.sun.colour.b * geo.TAU]
     let share = 1.0 / geo.TAU
     let sunny: f32 = 0.0
-    for i in 0..me.shares.len() { if turn == 3 || turn != 1 && i * 2 < me.shares.len() { sunny += me.shares[i] } }
+    for i in 0..one.shares.len() { if turn == 3 || turn != 1 && i * 2 < one.shares.len() { sunny += one.shares[i] } }
     for c in 0u64..3 {
         for x in 0..wide {
             let to = (c * count + begin).to_i64() + x.to_i64() * right
             let from_ = ((x + 1) * 3 + c) * high
             if x + 1 == wide {
                 let part = light[c] * (match turn { 1 => 0.0, 3 => 0.25, _ => 0.125 }) + sun[c] * share * sunny
-                for y in 0..high { me.light[(to + y.to_i64() * below).to_u64()] += me.rim[c * high + y] * part }
-            } else if below == 1 { lay(mut me.light, to.to_u64(), me.cones, from_, high, share, true)
-            } else { for y in 0..high { me.light[(to + y.to_i64() * below).to_u64()] += me.cones[from_ + y] * share } }
+                for y in 0..high { me.light[(to + y.to_i64() * below).to_u64()] += one.rim[c * high + y] * part }
+            } else if below == 1 { lay(mut me.light, to.to_u64(), one.cones, from_, high, share, true)
+            } else { for y in 0..high { me.light[(to + y.to_i64() * below).to_u64()] += one.cones[from_ + y] * share } }
         }
     }
 }
@@ -312,11 +361,11 @@ fn slant(mut rays: [f32], cells: [f32], wide: u64, high: u64, planes: u64) {
 }
 
 /// Makes the rays of a level: the first from the cells, all others from two rays that are half as long.
-fn Field.lengthen(mut me: Field, level: u64, wide: u64, high: u64) {
+fn Quarter.lengthen(mut me: Quarter, level: u64, wide: u64, high: u64) {
     let row = high * me.planes
     let rays = std.mem.take(mut me.rays[level])
     if level == 0 {
-        if me.hazy { slant(mut rays, me.slanted_turned, wide, high, me.planes) } else { slant(mut rays, me.turned, wide, high, me.planes) }
+        if me.hazy { slant(mut rays, me.slanted, wide, high, me.planes) } else { slant(mut rays, me.cells, wide, high, me.planes) }
         me.rays[0] = move rays
         return
     }
@@ -326,7 +375,7 @@ fn Field.lengthen(mut me: Field, level: u64, wide: u64, high: u64) {
         for k in 0..before * 2 + 1 {
             let to = (x * (before * 2 + 1) + k) * row
             if level == 1 && k == 1 {
-                if x * 2 + 1 < wide { join(mut rays, to, me.turned, x * 2 * row, me.turned, (x * 2 + 1) * row, high, me.planes, 0, 1.0, false) } else { lay(mut rays, to, me.turned, x * 2 * row, row, 1.0, false) }
+                if x * 2 + 1 < wide { join(mut rays, to, me.cells, x * 2 * row, me.cells, (x * 2 + 1) * row, high, me.planes, 0, 1.0, false) } else { lay(mut rays, to, me.cells, x * 2 * row, row, 1.0, false) }
                 continue
             }
             // An odd way is between two of the shorter rays: the middle of both orders.
