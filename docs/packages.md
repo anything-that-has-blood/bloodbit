@@ -82,15 +82,15 @@ cases: examples/faces/robot.model
 
 `package.blood` cannot say this: Blood 0.0.26 refuses an entry that it does not know.
 
-[crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples.
+[crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples. `packages/fray/hall` has the fighters of steel and sinew once.
 
-**When `steel` and `sinew` come** ([#170](https://github.com/anything-that-has-blood/bloodbit/issues/170)): both show the same fighters, wall and floor, 31 MB.
+**Two games with the same files**, such as [steel](../examples/steel/along.txt) and [sinew](../examples/sinew/along.txt), which had 31 MB each:
 
-1. Move the files with their texts into one folder of the package that both take, such as `packages/fray/hall`: `git mv examples/steel/knight.model* packages/fray/hall/`. Pictures in `examples/steel/shared` go to `packages/fray/hall/shared`.
-2. Write the new paths into the code of both, or once into a constant of `fray`.
-3. Write `packages/fray/hall` into `along.txt` of `steel` and of `sinew`, not into that of `fray`: a third game that wants only its rules would get the 31 MB too.
-4. `git rm` the copies of `sinew`. Then `tools/bit credits --to examples/steel` and the same for `sinew`.
-5. `tools/bit web steel sinew`, and look at both pages with `tools/bit browser`. `web` must not say "careful".
+1. Move the files with their texts, and the folder `shared`, into one folder of the package that both take: `git mv examples/steel/teal.model* packages/fray/hall/`.
+2. Write the new path into the code of both.
+3. Write `packages/fray/hall` into the `along.txt` of both, not into that of `fray`: a third game that wants only its rules would get 31 MB too.
+4. `git rm` the copies. A model without clips and the same model with them can be one file: nobody has to play them.
+5. `tools/bit credits --to examples/steel`, and the same for `sinew`. Then `tools/bit web steel sinew`, and look at both pages with `tools/bit browser`.
 
 ## Known packages
 

@@ -94,7 +94,7 @@ The most valuable first. "Built" names the commit, "open" the issue.
 | 17 | A figure without an arm falls as a ragdoll | the arm is gone | the arm had a body again | Built [e54be60a](https://github.com/anything-that-has-blood/bloodbit/commit/e54be60a3a5afbe6bb45ebc5e44f7789225cdf69) |
 | 18 | "Again" in `tools/bit`, or a click on "Fight again" | the first picture is the game | the first picture was white, because the files came one turn later | Built [fc904b79](https://github.com/anything-that-has-blood/bloodbit/commit/fc904b795872c436cdee50586a9979b38cbfed8e) |
 | 19 | A hint for a game that a mouse steers | "Mouse: Sword" | hints knew only keys and buttons | Built: `app.hints(aim, mouse)` [aa977b2f](https://github.com/anything-that-has-blood/bloodbit/commit/aa977b2fc50f259694f833a91c56e88a3af5e683) |
-| 20 | Two examples with the same figures | one copy | a page takes only the files of its own folder: 31 MB two times | open, [#170](https://github.com/anything-that-has-blood/bloodbit/issues/170) |
+| 20 | Two examples with the same figures | one copy | a page took only the files of its own folder: 31 MB two times | Built: `packages/fray/hall`, which the [`along.txt`](packages.md#files-that-several-games-share) of both names |
 | 21 | `tools/bit add` after a change of any package | adds the file | built its painter again first, 8 min 46 s on a busy computer | Built by another agent, [#171](https://github.com/anything-that-has-blood/bloodbit/issues/171) |
 
 Small faults of the engine on the way, all repaired:
