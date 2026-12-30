@@ -49,6 +49,7 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 ## What is still weak
 
 - **sinew walks because the hidden hand carries it**, not because its legs do. In a close look the feet follow the body and do not drive it.
+- A fighter of sinew walks back with at most 1.4 m/s. At 1.7 m/s the feet came too late, and the fighter always fell after 2.5 s. No bot showed that, because a bot rarely walks back for so long. A test now walks all eight ways for 5 s.
 - The arms of sinew are slower than the hand of a player. The blade is 0.4 to 0.9 radians behind the aim, so a new player will feel a heavy sword and may think that the game is late.
 - The opponent of both is simple. It does not feint. In sinew it does not aim at a limb, so a cut that takes one off is luck: 21 in 20 fights.
 - In steel the hips stay stiff while a fighter walks in guard: it is one clip of legs for all ways.
