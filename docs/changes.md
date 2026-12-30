@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Figures from DragonBones**: `board.dragon(mut app, "bat")` reads its JSON with meshes, curves and pictures that change ([drawn.md](drawn.md#figures-from-dragonbones)).
 - **Drawn limbs that bend**: `bend = ["cape-middle", "cape-end"]` in the file of a figure lets one picture follow several joints, as the cape in `stroll` does ([drawn.md](drawn.md#figures-made-of-limbs)).
 - **A land of voxels without an end**: `voxel.World.follow` keeps the player in the middle of the grid, and `World.first` says which part of the land that is ([voxel.md](voxel.md#a-land-that-is-made-while-the-player-walks)).
 - **Voxels that break under their load**: with `Paint.strong` a beam reaches out only so far, and a bridge falls after its post is shot ([voxel.md](voxel.md#what-breaks-under-its-load)).

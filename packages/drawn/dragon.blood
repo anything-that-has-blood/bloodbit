@@ -1,0 +1,270 @@
+/// Figures from DragonBones: the JSON that its editor and other tools write, as limbs and clips of our own.
+namespace drawn
+
+@derive(std.Json) struct BoneFile { armature: Vec<Armature> = [], frameRate: f32 = 24.0 }
+@derive(std.Json) struct Armature { name: str = "", frameRate: Option<f32> = Option.None, bone: Vec<Bone> = [], slot: Vec<Slot> = [], skin: Vec<SkinFile> = [], animation: Vec<Animation> = [], ik: Vec<Named> = [] }
+@derive(std.Json) struct Named { name: str = "" }
+@derive(Copy, std.Json) struct Pose { x: f32 = 0.0, y: f32 = 0.0, skX: f32 = 0.0, skY: f32 = 0.0, scX: f32 = 1.0, scY: f32 = 1.0 }
+@derive(std.Json) struct Bone { name: str = "", parent: Option<str> = Option.None, transform: Pose = Pose {} }
+@derive(std.Json) struct Slot { name: str = "", parent: str = "", displayIndex: i32 = 0 }
+@derive(std.Json) struct SkinFile { slot: Vec<SkinSlot> = [] }
+@derive(std.Json) struct SkinSlot { name: str = "", display: Vec<Display> = [] }
+@derive(Copy, std.Json) struct Pivot { x: f32 = 0.0, y: f32 = 0.0 }
+@derive(std.Json) struct Display {
+    name: str = ""
+    path: Option<str> = Option.None
+    @std.Json(rename: "type") kind: Option<str> = Option.None
+    transform: Pose = Pose {}
+    pivot: Option<Pivot> = Option.None
+    vertices: Vec<f32> = []
+    uvs: Vec<f32> = []
+    triangles: Vec<u64> = []
+    weights: Vec<f32> = []
+    slotPose: Vec<f32> = []
+    bonePose: Vec<f32> = []
+}
+@derive(std.Json) struct Animation { name: str = "", duration: f32 = 1.0, playTimes: i32 = 1, bone: Vec<BoneTrack> = [], slot: Vec<SlotTrack> = [], ffd: Vec<Named> = [], zOrder: Option<Order> = Option.None }
+@derive(std.Json) struct Order { frame: Vec<Pivot> = [] }
+/// `frame` is the older form, where one frame has all three.
+@derive(std.Json) struct BoneTrack { name: str = "", translateFrame: Vec<Frame> = [], rotateFrame: Vec<Frame> = [], scaleFrame: Vec<Frame> = [], frame: Vec<Frame> = [] }
+@derive(std.Json) struct SlotTrack { name: str = "", displayFrame: Vec<Frame> = [], frame: Vec<Frame> = [], colorFrame: Vec<Frame> = [] }
+@derive(std.Json) struct Frame { duration: f32 = 1.0, tweenEasing: Option<f32> = Option.None, curve: Vec<f32> = [], x: Option<f32> = Option.None, y: Option<f32> = Option.None, rotate: f32 = 0.0, clockwise: f32 = 0.0, transform: Pose = Pose {}, value: Option<i32> = Option.None, displayIndex: Option<i32> = Option.None }
+
+@derive(std.Json) struct TextureFile { width: f32 = 0.0, height: f32 = 0.0, SubTexture: Vec<Region> = [] }
+@derive(std.Json) struct Region { name: str = "", x: f32 = 0.0, y: f32 = 0.0, width: f32 = 0.0, height: f32 = 0.0, frameX: f32 = 0.0, frameY: f32 = 0.0, frameWidth: f32 = 0.0, frameHeight: f32 = 0.0, rotated: bool = false }
+
+/// A value of a track with the way to the next one.
+struct Key { at: f32, long: f32, value: geo.Vec2, ease: Option<f32>, curve: Vec<f32> }
+
+/// The part of the way at a part of the time. Below 0 it begins slowly, up to 1 it ends slowly, and above it does both.
+fn eased(part: f32, ease: f32, curve: [f32]) -> f32 {
+    if curve.len >= 4 { return on_curve(part, curve) }
+    let (soft, much) = if ease < 0.0 { (part * part, -ease) } else if ease <= 1.0 { (1.0 - (1.0 - part) * (1.0 - part), ease) } else { (0.5 - 0.5 * std.f32.cos(part * geo.PI), ease - 1.0) }
+    part + (soft - part) * std.f32.min(much, 1.0)
+}
+
+/// Curves of Bezier one after the other. Without its two ends a list begins at 0, 0 and ends at 1, 1.
+fn on_curve(part: f32, curve: [f32]) -> f32 {
+    let points: Vec<geo.Vec2> = []
+    let open = curve.len % 3 == 1
+    if open { points.push(geo.Vec2.ZERO) }
+    for i in 0..curve.len / 2 { points.push(geo.vec2(curve[i * 2], curve[i * 2 + 1])) }
+    if open { points.push(geo.Vec2.ONE) }
+    let first: u64 = 0
+    while first + 6 < points.len() && points[first + 3].x < part { first += 3 }
+    if first + 3 >= points.len() { return part }
+    let (low, high) = (0.0f32, 1.0f32)
+    for _ in 0..20 {
+        let t = (low + high) * 0.5
+        if cubic(points[first..first + 4], t).x < part { low = t } else { high = t }
+    }
+    cubic(points[first..first + 4], (low + high) * 0.5).y
+}
+
+fn cubic(p: [geo.Vec2], t: f32) -> geo.Vec2 {
+    let u = 1.0 - t
+    p[0].scale(u * u * u).add(p[1].scale(3.0 * u * u * t)).add(p[2].scale(3.0 * u * t * t)).add(p[3].scale(t * t * t))
+}
+
+/// Rows between which a value goes evenly.
+fn rows_of(keys: [Key], rate: f32, turns: bool) -> Vec<geo.Vec3> {
+    let rows: Vec<geo.Vec3> = []
+    for i in 0..keys.len {
+        let key = keys[i]
+        rows.push(geo.vec3(key.at, key.value.x, key.value.y))
+        if key.long <= 0.0 { continue }
+        let end = key.at + key.long
+        let last = i + 1 == keys.len
+        let next = keys[(i + 1) % keys.len].value
+        if last && turns { next.x = key.value.x + nearest_turn(next.x - key.value.x) }
+        let ease = if key.curve.is_empty() { key.ease } else { Option.Some(0.0f32) }
+        if ease is .Some(ease) && keys.len > 1 {
+            if ease != 0.0 || !key.curve.is_empty() {
+                let steps = std.f32.ceil(key.long * rate).to_i32()
+                for k in 1..steps { let part = k.to_f32() / steps.to_f32(); let at = key.value.lerp(next, eased(part, ease, key.curve)); rows.push(geo.vec3(key.at + key.long * part, at.x, at.y)) }
+            }
+            if last { rows.push(geo.vec3(end, next.x, next.y)) }
+        } else if !last { rows.push(geo.vec3(end - 0.0001, key.value.x, key.value.y)) }
+    }
+    rows
+}
+
+/// Degrees from -180 to 180.
+fn nearest_turn(turn: f32) -> f32 { turn - std.f32.round(turn / 360.0) * 360.0 }
+
+/// The keys of some frames. `value` is what each of them has.
+fn keys_of(frames: [Frame], rate: f32, value: |Frame| -> geo.Vec2) -> Vec<Key> {
+    let keys: Vec<Key> = []
+    let at: f32 = 0.0
+    for frame in frames {
+        keys.push(Key { at, long: frame.duration / rate, value: value(frame), ease: frame.tweenEasing, curve: frame.curve.clone() })
+        at += frame.duration / rate
+    }
+    keys
+}
+
+/// A limb turns the shorter way from frame to frame, or as many more times round as the file says.
+fn unwind(mut keys: Vec<Key>, more: [f32]) {
+    for i in 1..keys.len() {
+        let before = keys[i - 1].value.x
+        let way = nearest_turn(keys[i].value.x - before)
+        if more[i - 1] != 0.0 {
+            let whole = keys[i].value.x - before
+            let turns = if more[i - 1] > 0.0 && whole >= 0.0 { more[i - 1] - 1.0 } else if more[i - 1] < 0.0 && whole <= 0.0 { more[i - 1] + 1.0 } else { more[i - 1] }
+            way = whole + turns * 360.0
+        }
+        keys[i].value.x = before + way
+    }
+}
+
+fn matrix(numbers: [f32], from_: u64) -> geo.Transform2 {
+    if numbers.len < from_ + 6 { return geo.Transform2 {} }
+    geo.Transform2 { x: geo.vec2(numbers[from_], numbers[from_ + 1]), y: geo.vec2(numbers[from_ + 2], numbers[from_ + 3]), origin: geo.vec2(numbers[from_ + 4], numbers[from_ + 5]) }
+}
+
+/// A mesh of the file. Without weights all of it hangs on its slot.
+fn mesh_skin(display: Display, limb: u64, bones: [u64]) -> Skin {
+    let skin = Skin {}
+    let slot = matrix(display.slotPose, 0)
+    let next: u64 = 0
+    for i in 0..std.num.min(display.vertices.len(), display.uvs.len()) / 2 {
+        let at = geo.vec2(display.vertices[i * 2], display.vertices[i * 2 + 1])
+        let holds: Vec<Hold> = []
+        if display.weights.is_empty() { holds.push(Hold { limb, part: 1.0, at }) } else if next < display.weights.len() {
+            let count = display.weights[next].to_u64()
+            next += 1
+            for _ in 0..count {
+                if next + 1 >= display.weights.len() { break }
+                let (bone, part) = (display.weights[next].to_u64(), display.weights[next + 1])
+                next += 2
+                let pose: u64 = 0
+                while pose + 6 < display.bonePose.len() && display.bonePose[pose].to_u64() != bone { pose += 7 }
+                if bone < bones.len { holds.push(Hold { limb: bones[bone], part, at: back(matrix(display.bonePose, pose + 1), over(slot, at)) }) }
+            }
+        }
+        skin.corners.push(Corner { cut: geo.vec2(display.uvs[i * 2], display.uvs[i * 2 + 1]), holds })
+    }
+    for i in 0..display.triangles.len() / 3 {
+        let side = (display.triangles[i * 3], display.triangles[i * 3 + 1], display.triangles[i * 3 + 2])
+        if std.num.max(side.0, std.num.max(side.1, side.2)) < skin.corners.len() { skin.sides.push(side) }
+    }
+    skin
+}
+
+/// The pictures of `NAME_tex.json`, and their sizes with the empty rim that the atlas left away.
+fn regions(file: TextureFile, sheet: u32, mut notes: Vec<str>) -> (Arts, Vec<geo.Vec2>) {
+    let wholes: Vec<geo.Vec2> = []
+    let arts = Arts { from_: "the DragonBones atlas" }
+    if file.width <= 0.0 || file.height <= 0.0 { notes.push("the atlas does not say its `width` and `height`"); return (arts, wholes) }
+    for one in file.SubTexture {
+        if one.rotated { notes.push("the picture \"${one.name}\" lies on its side in the atlas; pack it without turning") }
+        let whole = if one.frameWidth > 0.0 { geo.vec2(one.frameWidth, one.frameHeight) } else { geo.vec2(one.width, one.height) }
+        wholes.push(whole)
+        arts.names.push(one.name.clone())
+        arts.all.push(Art { sheet, cut: geo.Vec4 { x: one.x / file.width, y: one.y / file.height, z: (one.x + one.width) / file.width, w: (one.y + one.height) / file.height }, size: geo.vec2(one.width, one.height), middle: whole.scale(0.5).add(geo.vec2(one.frameX, one.frameY)) })
+    }
+    (move arts, move wholes)
+}
+
+fn joint_of(pose: Pose, over: f32 = 0.0) -> Joint { Joint { at: geo.vec2(pose.x, pose.y), turn: pose.skY, size: geo.vec2(pose.scX, pose.scY), over } }
+
+/// Makes limbs of the bones, one more limb for each picture of a slot, and clips. `notes` says what is left out.
+fn from_dragon(file: BoneFile, name: str, arts: Arts, wholes: [geo.Vec2], mut notes: Vec<str>) -> Puppet {
+    let which = file.armature.find_index({ (one: Armature) -> bool => one.name == name }) ?? 0
+    if which >= file.armature.len() { notes.push("the file has no armature"); return assemble(Figure { limbs: bloodbit.Book {} }, []) }
+    let body = file.armature[which]
+    let rate = std.f32.max(body.frameRate ?? file.frameRate, 1.0)
+    let limbs: bloodbit.Book<Limb> = bloodbit.Book {}
+    let worn: Vec<Art> = []
+    // A bone may stand before its parent in the file.
+    while limbs.names.len() < body.bone.len() {
+        let before = limbs.names.len()
+        for bone in body.bone {
+            let on = bone.parent.clone() ?? ""
+            if limbs.names.contains(bone.name) || on != "" && !limbs.names.contains(on) { continue }
+            limbs.names.push(bone.name.clone())
+            limbs.all.push(Limb { on, joint: joint_of(bone.transform) })
+            worn.push(Art {})
+        }
+        if limbs.names.len() == before { notes.push("some bones have no parent that is there, or two have one name"); break }
+    }
+    let bones: Vec<u64> = [limbs.names.index_of(bone.name) ?? 0 for bone in body.bone]
+    let skins: Vec<(u64, Skin)> = []
+    for k in 0..body.slot.len() {
+        let slot = body.slot[k]
+        for skin in body.skin { for one in skin.slot { if one.name == slot.name { for i in 0..one.display.len() {
+            let display = one.display[i]
+            let art_name = display.path.clone() ?? display.name.clone()
+            let kind = display.kind.clone() ?? "image"
+            if kind != "image" && kind != "mesh" { if kind != "boundingBox" { notes.push("\"${display.name}\" is of the kind `$kind`") }; continue }
+            let found = arts.names.index_of(art_name) ?? arts.names.len()
+            if found == arts.names.len() { notes.push("the atlas has no picture \"$art_name\"") }
+            let art = if found < arts.names.len() { arts.all[found] } else { Art {} }
+            if display.pivot is .Some(pivot) && found < wholes.len { art.middle = art.middle.add(geo.vec2(pivot.x - 0.5, pivot.y - 0.5).mul(wholes[found])) }
+            if kind == "mesh" { skins.push((limbs.names.len(), mesh_skin(display, limbs.names.len(), bones))) }
+            limbs.names.push(picture_name(slot.name, i))
+            limbs.all.push(Limb { on: slot.parent.clone(), hidden: i.to_i32() != slot.displayIndex, joint: joint_of(display.transform, k.to_f32()) })
+            worn.push(art)
+        } } } }
+    }
+    if !body.ik.is_empty() { notes.push("its chains that reach for a place (`ik`) stand still") }
+    let clips: bloodbit.Book<Clip> = bloodbit.Book {}
+    for one in body.animation {
+        let clip = Clip { seconds: std.f32.max(one.duration, 1.0) / rate, once: one.playTimes != 0 }
+        if one.ffd.len() > 0 { notes.push("the animation \"${one.name}\" moves single corners of meshes (`ffd`)") }
+        if one.zOrder is .Some(_) { notes.push("the animation \"${one.name}\" changes what lies over what (`zOrder`)") }
+        for track in one.bone { clip.limbs.names.push(track.name.clone()); clip.limbs.all.push(track_of(track, rate)) }
+        for track in one.slot {
+            if track.colorFrame.len() > 0 { notes.push("the animation \"${one.name}\" changes colours (`colorFrame`)") }
+            let frames = if track.displayFrame.is_empty() { track.frame.clone() } else { track.displayFrame.clone() }
+            if frames.is_empty() { continue }
+            let count: u64 = 0
+            while limbs.names.contains(picture_name(track.name, count)) {
+                let shown: Vec<geo.Vec2> = []
+                for key in keys_of(frames, rate, { (frame: Frame) -> geo.Vec2 => geo.vec2((frame.value ?? frame.displayIndex ?? 0).to_f32(), 0.0) }) { shown.push(geo.vec2(key.at, if key.value.x == count.to_f32() { 1.0 } else { 0.0 })) }
+                clip.limbs.names.push(picture_name(track.name, count))
+                clip.limbs.all.push(Track { shown })
+                count += 1
+            }
+        }
+        clips.names.push(one.name.clone())
+        clips.all.push(move clip)
+    }
+    let made = assemble(Figure { limbs, clips }, move worn)
+    for (limb, skin) in move skins { made.skins[limb] = .Some(move skin) }
+    made
+}
+
+fn picture_name(slot: str, number: u64) -> str { if number == 0 { "slot $slot" } else { "slot $slot $number" } }
+
+fn track_of(track: BoneTrack, rate: f32) -> Track {
+    let old = !track.frame.is_empty()
+    let (turns, moves, sizes) = if old { (track.frame.clone(), track.frame.clone(), track.frame.clone()) } else { (track.rotateFrame.clone(), track.translateFrame.clone(), track.scaleFrame.clone()) }
+    let turn = keys_of(turns, rate, { (one: Frame) -> geo.Vec2 => geo.vec2(one.rotate + one.transform.skY, 0.0) })
+    unwind(mut turn, [one.clockwise for one in turns])
+    Track {
+        even: true
+        turn: [geo.vec2(row.x, row.y) for row in rows_of(turn, rate, true)]
+        shift: rows_of(keys_of(moves, rate, { (one: Frame) -> geo.Vec2 => geo.vec2((one.x ?? 0.0) + one.transform.x, (one.y ?? 0.0) + one.transform.y) }), rate, false)
+        size: rows_of(keys_of(sizes, rate, { (one: Frame) -> geo.Vec2 => geo.vec2((one.x ?? 1.0) * one.transform.scX, (one.y ?? 1.0) * one.transform.scY) }), rate, false)
+    }
+}
+
+/// Reads a figure of DragonBones: `assets/NAME_ske.json`, `assets/NAME_tex.json` and `assets/NAME_tex.png`. For `start`. `armature` is one of several in the file; without it the first one counts.
+/// It is a `Puppet` like any other. Its limbs have the names of the bones, and the pictures of a slot are the limbs `slot NAME`, `slot NAME 1` and so on.
+pub fn Board.dragon(mut me: Board, mut app: bloodbit.App, name: str, armature: str = "") -> Puppet {
+    let stem = if name.contains("/") { name.clone() } else { "assets/$name" }
+    let none = Figure { limbs: bloodbit.Book {} }
+    let bones = app.bytes("${stem}_ske.json")
+    let atlas = app.bytes("${stem}_tex.json")
+    let picture = app.texture("${stem}_tex.png")
+    let bones = bones ?? return assemble(move none, [])
+    let atlas = atlas ?? return assemble(move none, [])
+    let file = match try std.json.decode_bytes<BoneFile>(bones) { .Ok(file) => file, .Err(bad) => { app.scene.trouble("${stem}_ske.json: ${bad.format()}"); return assemble(move none, []) } }
+    let texture = match try std.json.decode_bytes<TextureFile>(atlas) { .Ok(file) => file, .Err(bad) => { app.scene.trouble("${stem}_tex.json: ${bad.format()}"); return assemble(move none, []) } }
+    let notes: Vec<str> = []
+    let (arts, wholes) = regions(texture, me.new_look(mut app, picture, bloodbit.Texture.NONE), mut notes)
+    let made = from_dragon(file, armature, arts, wholes, mut notes)
+    if !notes.is_empty() { app.scene.trouble("${stem}_ske.json is shown without some of its parts: ${std.text.join(notes, "; ")}") }
+    made
+}

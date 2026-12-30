@@ -88,4 +88,17 @@ joint = { at = [-14, 72] }
 
 Clips turn `cape-middle` like any limb. `soft = 20` says how long each bend is; without it a bend takes less than half of the shorter limb. A bend is 48 triangles, all in the same draw.
 
-This is a form of our own. Files of Spine need a licence of their makers for each developer, and files of DragonBones are not read.
+More words of the file: `joint.size` makes a limb and all that hangs on it larger, `hidden = true` shows a limb only in clips with `shown = [[0, 1], [0.2, 0]]` (an eye that blinks), and `even = true` in a track goes evenly from row to row.
+
+This is a form of our own. Files of Spine need a licence of their makers for each developer.
+
+### Figures from DragonBones
+
+```blood
+let bat = board.dragon(mut app, "bat")   // in `start`: assets/bat_ske.json, bat_tex.json and bat_tex.png
+```
+
+- Then it is a `Puppet` like any other: `play`, `turn`, `aim` and `board.puppet`. Limbs have the names of the bones, and the pictures of a slot are `slot NAME`, `slot NAME 1` and so on, for `wear`.
+- Read are bones, pictures, meshes with their weights, the ways of bones with their curves, and pictures that change. The reader takes the JSON of version 5 with the frames of 5.5 and the older ones. An animation that the file plays without an end (`playTimes` 0) begins again, any other one stays at its end.
+- Not read are chains that reach for a place (`ik`), corners that move alone (`ffd`), changes of colour and of what lies over what, armatures in armatures, and pictures that lie on their side in the atlas. The engine tells which of them a file has.
+- The bat of `stroll` is such a file, made for this test. Files of the true editor were not tried yet.
