@@ -79,18 +79,21 @@ the limit with a name, and `app.has_room(weight)` says whether more fits, after 
 
 ## Far parts in files
 
-The game makes its far parts while it loads, and that takes the longest: about three seconds of one thread for the thousand houses of `suburb`. From files all 190 of them come in 53 ms, 5.2 MB in all (Intel Xeon at 2.3 GHz).
-A finished game brings the files, and a page in a browser needs them, because it has one thread.
+The game makes its far parts while it loads, and that takes the longest: the first picture of `suburb` needs 12 s of processor time without files and 3 s with them (Intel Xeon at 2.1 GHz, shared with other work). All 190 files are 5.2 MB.
+A page in a browser needs them most, because it has one thread.
 
 ```blood
 me.homes.from_files("examples/suburb/far")          // in `start`
 ```
 
+**Nobody has to make them for players.** `tools/bit web`, `tools/bit pack` and the apps start the game once without a window, and all far parts of its world go into the finished game, always new and with the `Form` of the game. This also works for a world of your own `Plots`.
+A run from the sources makes them itself and says so in one line. When you start such a game often, keep the files:
+
     tools/bit layout suburb far          # all far parts of the world from the rules, into the folder `far` beside the rules
 
-- **Nothing old is ever shown.** The name of a file says from which houses it was made. Run the command again after a change: it makes only the parts that changed, and takes away those that nobody needs.
+- **Nothing old is ever shown.** The name of a file says from which houses it was made. Run the command again after a change: it makes only the parts that changed, and takes away those that nobody needs. Several worlds in one folder keep theirs.
 - A part without a file, with a damaged one, or with a picture that the limit of memory made less fine is made by the game, as before. `tools/bit GAME report` counts them.
-- A game with its own `Plots`, or with another `Form`, calls `quarters.write(plots, form, folder)` in a small program, as [the one for the ways of `pilgrim`](../examples/pilgrim/ways/main.blood).
+- To keep the files of a game with its own `Plots`, or with another `Form`, call `quarters.write(plots, form, folder)` in a small program, as [the one for the ways of `pilgrim`](../examples/pilgrim/ways/main.blood).
 - The files can be made again at any time, so leave them out of the repository. `suburb` does.
 
 ## The numbers

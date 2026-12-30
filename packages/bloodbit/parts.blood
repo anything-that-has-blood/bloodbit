@@ -25,6 +25,11 @@ pub trait Part {
     fn about() -> About
     /// After `Game.start`. Here filters of the picture, actions and files belong.
     fn start(mut me: Self, mut app: App) {}
+    /// After `Game.start` is done, before the first turn: files that the first picture needs. The engine calls it again as long as it asks for more, and `app.bytes` and `app.files_in` have them in the next call. The game does not begin again for them.
+    fn reads(mut me: Self, mut app: App) {}
+    /// What takes long to make and stays the same for each player: files for the finished game, with the paths that `app.bytes` reads. `tools/bit web`, `tools/bit pack` and the apps ask for them, and again after the jobs that it gave to `app.beside`.
+    /// Other files with the same ending in the same folder of the finished game go away, so nothing old is left.
+    fn finish(mut me: Self, mut app: App) -> Vec<(str, Vec<u8>)> { [] }
     /// In each turn, before and after `Game.turn`. A pause stops both.
     fn before(mut me: Self, mut app: App) {}
     fn after(mut me: Self, mut app: App) {}
@@ -44,10 +49,10 @@ pub trait Part {
     fn renew(mut me: Self, mut app: App, form: u32) {}
 }
 
-@derive(Copy, Eq) enum Asked { Start, Before, After, Worked, Promises, Faults, Answer, Report }
+@derive(Copy, Eq) enum Asked { Start, Reads, Finish, Before, After, Worked, Promises, Faults, Answer, Report }
 
 /// What the engine wants of the packages of a game. `Game.parts` gives it all of them, always in the same order: `call.part(mut me.talk, mut app)`. One that comes only later starts in the first turn that names it.
-pub struct Call { asked: Asked, told: Promises = Promises {}, words: Vec<str> = [], faults: Vec<str> = [], answer: Option<str> = Option.None, asks: str = "" }
+pub struct Call { asked: Asked, told: Promises = Promises {}, words: Vec<str> = [], faults: Vec<str> = [], answer: Option<str> = Option.None, asks: str = "", files: Vec<(str, Vec<u8>)> = [] }
 
 /// A package that the game named.
 struct NamedPart { name: str, form: u32, beat: Steady, old: u32 = 0 }
@@ -58,6 +63,8 @@ pub fn Call.part<P: Part>(mut me: Call, mut part: P, mut app: App) {
     let about = P.about()
     match me.asked {
         .Start => begin_part(about, mut part, mut app),
+        .Reads => P.reads(mut part, mut app),
+        .Finish => for one in move P.finish(mut part, mut app) { me.files.push(move one) },
         .Before => {
             if app.part_at(about.name).is_none() { begin_part(about, mut part, mut app) }
             let at = app.part_at(about.name) ?? return
@@ -107,6 +114,51 @@ fn numbers_in(version: str) -> [u32; 3] {
 }
 
 fn call_parts<G: Game + std.Storable>(asked: Asked, mut game: G, mut app: App) { let call = Call { asked }; Game.parts<G>(mut game, mut app, mut call) }
+
+/// So many times a package can ask for files that it learned of from others.
+const MOST_READS: u32 = 16
+
+fn read_for_parts<G: Game + std.Storable>(mut game: G, mut app: App) needs { engine.Os } {
+    app.files.begins = true
+    for _ in 0..MOST_READS {
+        call_parts<G>(.Reads, mut game, mut app)
+        let asked = std.mem.take(mut app.files.asked)
+        if asked.is_empty() { break }
+        for path in asked {
+            app.files.begun_with.push(path.clone())
+            let bytes = if path.ends_with("/") { app.look_into(path) } else { let parcel = app.fetch(.Bytes, path); std.mem.take(mut parcel.bytes) }
+            app.files.bytes.insert(path.clone(), move bytes)
+        }
+    }
+    app.files.begins = false
+    app.files.bytes = std.Map.new()
+}
+
+/// Writes what the packages make for a finished game, whose files lie in the folder `beside` (empty: here).
+fn finish_parts<G: Game + std.Storable>(mut game: G, mut app: App, beside: str) needs { engine.Os, std.tasks.Tasks } {
+    let root = if beside == "" { "." } else { beside }
+    let files: Vec<(str, Vec<u8>)> = []
+    while true {
+        let call = Call { asked: .Finish }
+        Game.parts<G>(mut game, mut app, mut call)
+        for one in move std.mem.take(mut call.files) { files.push(move one) }
+        if app.beside.resting.is_empty() { break }
+        app.work_wide<G>()
+    }
+    if files.is_empty() { return }
+    let (names, folders): (std.Set<str>, std.Set<(str, str)>) = (std.Set.new(), std.Set.new())
+    let size: u64 = 0
+    for (path, bytes) in files { let _ = names.insert(path.clone()); let _ = folders.insert((folder_of(path), ending_of(path))); size += bytes.len() }
+    for (folder, ending) in folders.items_view() {
+        for one in std.sys.Fs.list("$root/$folder") ?? [] { if ending != "" && one.kind is .File && one.name.ends_with(ending) && !names.contains("$folder/${one.name}") { std.sys.Fs.remove("$root/$folder/${one.name}") ?? {} } }
+        std.sys.Fs.make_dir_all("$root/$folder") ?? {}
+    }
+    for (path, bytes) in files { put_file("$root/$path", bytes) }
+    std.sys.Stdio.eprintln("${files.len()} files that the game would make at its start (${size / 1024} KB)")
+}
+
+/// The end of a name from its last point on.
+fn ending_of(path: str) -> str { let at = path.rfind(".") ?? return ""; if path[at..].contains("/") { "" } else { path[at..].clone() } }
 
 /// Starts the packages of a game that begins inside another one, such as in `enter` of its cases: `let play: Play = bloodbit.Game.start(mut app); app.start_parts(mut play)`.
 pub fn App.start_parts<G: Game + std.Storable>(mut app: App, mut game: G) {

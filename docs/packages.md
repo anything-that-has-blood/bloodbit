@@ -31,6 +31,8 @@ A package gives a struct with the trait `bloodbit.Part`. Only `about` must be th
 | --- | --- |
 | Its name, the engine and the systems that it fits | `about`: `About { name: "ink", fits: "0.1", systems: ["linux", "web"] }`. When it does not fit, `app.faults` says so in clear words |
 | Work in a turn | `start`, `before` and `after` the turn of the game, `worked` when the jobs that the picture waits for are done ([jobs.md](jobs.md)), and `step` in even steps of `About.each` seconds. A pause stops all of them |
+| Files for its start | `reads`, after `start`: what it asks for with `app.bytes` or `app.files_in` is there in the next call, and the first picture waits for it. The game does not start a second time for them |
+| What takes long to make | `finish` gives files for the finished game, so that it makes them only once: `tools/bit web`, `tools/bit pack` and the apps write them. It can give the work to `app.beside`, and is called again after it. `quarters` does it for the far parts of a city |
 | What it keeps | the fields of the struct, with `@derive(papers.Kept)`. When their meaning changes, `About.form` gets another number, and `renew` gets the old one after an old game was loaded |
 | Rules that must hold | `promises`, as in a game: `tools/bit` and `blood test` stop when one breaks |
 | Words for an agent | `answer`: `tools/bit alps "land height 12 40"`, `tools/bit tale "talk quests"`. `About.asks` lists the words |
