@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **`gl_SampleMask` in a look**, also in browsers: a pixel takes only some of its samples, for soft edges of leaves without an order.
 - **The engine in a new game is 24 MB in place of 445**: it comes without the models, sounds and pictures of the examples ([games.md](games.md#start)). A game that exists takes the new `setup.sh` from `bloodbit/template/setup.sh`; it counts for the next clone.
 - **Pictures by name in a content file**: `picture = "sign"` in a material, in the sky, in particles and in your own structs. A wrong name is told with its line and the likely right one ([content.md](content.md#pictures-by-name)).
 - **A creature on four legs gets nine clips without a clip file**: the line `acts` in `tools/models/models.sh` makes `Idle`, `Walk`, `Run`, `Bite`, `Claw`, `Roar`, `Hit`, `Die` and `Fly` from its bones ([sculpt.md](sculpt.md#clips-for-a-monster)). `rig` adds legs that the skeleton forgot.
