@@ -17,6 +17,7 @@ struct View {
     /// For each part that is a pass over the whole picture.
     steps: Vec<Option<Step>> = []
     rays: Option<RayScene> = .None
+    lattice: Option<Lattice> = .None
     copy: gpu.Group
     /// The large picture of the last frame is there.
     gathered: bool = false
@@ -29,9 +30,9 @@ fn Image.format(image: Image) -> gpu.Format {
     match image {
         .Occlusion | .SoftOcclusion => .R8,
         .Glow(_) | .Rim(_) | .Filtered(_) | .Colour | .FlatLight | .Light | .Blurred | .Focused | .SoftFocused | .Level | .OldLevel | .Toned | .Soft | .Large | .Bare | .Gathered | .OldGathered | .Facts | .OldFacts => .Rgba16,
-        .Clouds | .CloudFacts | .OldClouds | .OldCloudFacts | .Irradiance | .StoredLight | .DiffuseLight | .DiffuseGuide | .OldDiffuseLight | .OldDiffuseGuide | .Sunlight | .Environment | .Bounce | .BounceGuide | .OldBounce | .OldBounceGuide | .Traced | .TraceGuide | .OldTraceGuide | .Drift | .TraceColour | .SoftTraced | .WideTraced | .LampShade | .OldLampShade | .Reservoir | .Estimate | .OldReservoir | .OldEstimate => .Rgba16,
+        .Clouds | .CloudFacts | .OldClouds | .OldCloudFacts | .LatticeRays | .LatticeLight | .Irradiance | .StoredLight | .DiffuseLight | .DiffuseGuide | .OldDiffuseLight | .OldDiffuseGuide | .Sunlight | .Environment | .Bounce | .BounceGuide | .OldBounce | .OldBounceGuide | .Traced | .TraceGuide | .OldTraceGuide | .Drift | .TraceColour | .SoftTraced | .WideTraced | .LampShade | .OldLampShade | .Reservoir | .Estimate | .OldReservoir | .OldEstimate => .Rgba16,
         .Guide | .OldGuide | .Glint | .Albedo | .Normal | .FlatNormal | .Weights | .Shown => .Rgba8,
-        .Motion | .FlatMotion | .Moments | .OldMoments => .RgHalf,
+        .LatticeDepth | .Motion | .FlatMotion | .Moments | .OldMoments => .RgHalf,
         .Seed | .Requested | .Probe | .StoredProbe | .Further | .DiffusePoint | .OldDiffusePoint | .TraceLight | .OldTraceLight => .Rgba32,
         .FlatDepth => .R32,
         .Edges => .Rg8,
@@ -53,6 +54,8 @@ fn Image.size(image: Image, view: (u32, u32), light: (u32, u32), whole: (u32, u3
     match image {
         .Large | .Shown | .Gathered | .Facts | .OldGathered | .OldFacts => whole,
         .Seed | .Requested | .Probe | .StoredProbe | .Further | .Irradiance | .StoredLight => (cache_side, cache_side),
+        .LatticeRays => (LATTICE_WAYS, LATTICE_FRESH),
+        .LatticeLight | .LatticeDepth => lattice_sheet(image == .LatticeDepth),
         .DiffusePoint | .DiffuseLight | .DiffuseGuide | .OldDiffusePoint | .OldDiffuseLight | .OldDiffuseGuide | .Bounce | .BounceGuide | .OldBounce | .OldBounceGuide | .Clouds | .CloudFacts | .OldClouds | .OldCloudFacts | .Occlusion | .SoftOcclusion => smaller(view, 0),
         .Glow(level) | .Rim(level) => smaller(light, level),
         .Blurred | .Focused | .SoftFocused | .Filtered(_) | .Toned => light,
@@ -65,7 +68,7 @@ fn Image.size(image: Image, view: (u32, u32), light: (u32, u32), whole: (u32, u3
 fn smaller(size: (u32, u32), more: u32) -> (u32, u32) { (std.num.max(((size.0 + 1) / 2) >> more, 1), std.num.max(((size.1 + 1) / 2) >> more, 1)) }
 
 fn Read.slot(read: Read, samples: u32) -> gpu.Slot {
-    match read { .World => .World, .Rays | .Crowd => .Rows, .Pictures | .Colours => .Array, .Panorama | .AirSheet => .Plain, .Tiled => .Sampler, .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers | .Lamps | .Values(_) => .Uniform }
+    match read { .World => .World, .Rays | .Crowd | .Lattice => .Rows, .Pictures | .Colours => .Array, .Panorama | .AirSheet => .Plain, .Tiled => .Sampler, .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers | .Lamps | .Values(_) => .Uniform }
 }
 
 fn View.picture(view: View, image: Image) -> gpu.Picture {
@@ -86,6 +89,7 @@ fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound fails { gpu
         .Rays => {
             if view.rays is .Some(rays) { .Rows(rays.buffer, view.wish.rays.bytes()) } else { fail gpu.Error { message: "no ray buffer" } }
         }
+        .Lattice => .Rows((if view.lattice is .Some(lattice) && lattice.buffer is .Some(buffer) { buffer } else { fail gpu.Error { message: "no lattice" } }), LATTICE_BYTES),
         .Pictures => .View(if view.rays is .Some(rays) && rays.pictures.sheets is .Some(sheets) { sheets.view } else { me.blank_array.view }),
         .Colours => .Light(if view.rays is .Some(rays) && rays.pictures.sheets is .Some(sheets) { sheets.view } else { me.blank_array.view }),
         .Panorama => .Light(if view.rays is .Some(rays) && rays.pictures.panorama is .Some(panorama) { panorama.picture.view } else { me.blank.view }),
@@ -138,6 +142,7 @@ fn Renderer.drop_view(mut me: Renderer) {
         if std.mem.take(mut old.rays) is .Some(rays) {
             rays.free(mut me.device)
         }
+        if std.mem.take(mut old.lattice) is .Some(lattice) && lattice.buffer is .Some(buffer) { me.device.free_buffer(buffer) }
         me.device.free_group(old.copy)
         if old.grower is .Some(grower) { me.device.free_grower(grower) }
     }
@@ -172,6 +177,7 @@ fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) ne
         }
         view.rays = .Some(move rays)
     }
+    if wish.lattice() { let lattice = Lattice.new(); lattice.buffer = .Some(me.device.buffer(gpu.ROWS, LATTICE_BYTES)?); view.lattice = .Some(move lattice) }
     for part in view.plan.parts {
         if part.work != .Whole { view.steps.push(.None); continue }
         let key = me.painter(part, wish.samples)?
@@ -193,6 +199,7 @@ fn Renderer.level_picture(mut me: Renderer, image: Image) -> gpu.Picture needs {
 
 fn Renderer.paint_whole(me: Renderer, view: View, at: u64) needs { gpu.Native, std.Unsafe } {
     let step = view.steps[at] ?? return
+    if view.plan.parts[at].shader == "lattice_mix" { me.mix_lattice(view, at, step); return }
     let paints: Vec<gpu.Paint> = []
     for image in view.plan.parts[at].paints { paints.push(gpu.Paint { view: view.picture(image).view, clear: if view.plan.parts[at].over == .None { .Some([0.0, 0.0, 0.0, 0.0]) } else { .None } }) }
     let pass = me.device.pass(paints, .None)

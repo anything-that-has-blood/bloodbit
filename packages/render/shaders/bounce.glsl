@@ -46,6 +46,11 @@ void main() {
     vec3 start = point + normal * max(width, 0.001);
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float turn = fract(noise + screen_bounce.y * 0.618034);
+#ifdef FROM_LATTICE
+    vec3 centre = (screen_world * vec4(point, 1.0)).xyz;
+    vec3 eye = normalize(screen_world[3].xyz - centre);
+    bounce.rgb = lattice_light(centre, guide.xyz, eye);
+#else
     // Cosine-weighted directions, one per ring of the projected hemisphere.
     for (int i = 0; i < 8; ++i) {
         float angle = 6.2831853 * turn + float(i) * 2.399963;
@@ -53,6 +58,7 @@ void main() {
         vec3 way = sqrt(1.0 - r) * normal + sqrt(r) * (cos(angle) * right + sin(angle) * up);
         bounce.rgb += incoming(start, way, fract(noise + float(i) * 0.37)) * 0.125;
     }
+#endif
     bounce = vec4(only_finite(bounce.rgb), 1.0);
     vec2 previous = uv - texelFetch(motions, pixel, 0).xy;
     if (screen_bounce.z == 0.0 || any(lessThan(previous, vec2(0.0))) || any(greaterThanEqual(previous, vec2(1.0)))) return;
@@ -61,7 +67,12 @@ void main() {
     vec4 before = screen_before * (screen_world * vec4(point, 1.0));
     if (before.w <= 0.0 || abs(old.w - before.z / before.w) > old.w * 0.015 || dot(old.xyz, guide.xyz) < 0.96) return;
     vec4 kept = texelFetch(old_light, at, 0);
+#ifdef FROM_LATTICE
+    // The probes keep their light themselves.
+    bounce.a = min(kept.a + 1.0, 3.0);
+#else
     bounce.a = min(kept.a + 1.0, 10.0);
+#endif
     bounce.rgb = mix(only_finite(kept.rgb), bounce.rgb, 1.0 / bounce.a);
 }
 #endif

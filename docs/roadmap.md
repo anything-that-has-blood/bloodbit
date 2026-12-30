@@ -40,7 +40,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, the sun, the moon and the stars for a date and a place, and clouds to fly through from a map of the weather ([sky.md](sky.md)).
-- **Light from walls**: one bounce on the screen, ray reuse (ReSTIR GI) and an irradiance cache on Vulkan cards with ray queries, one bounce of a flashlight, soft light in two dimensions.
+- **Light from walls**: one bounce on the screen; also from walls outside the picture on every card and in a browser, with probes that thin walls stop, or with ray reuse (ReSTIR GI) and an irradiance cache where the card has ray queries; one bounce of a flashlight, soft light in two dimensions.
 - **Path tracing** on Vulkan and WebGPU, with and without ray queries: moving things, which cost little between many that rest, figures with bones, textures, glass, caustics, fog, a filter over time. Stills on the processor (`Scene.direct`).
 - **The picture**: tone mapping (neutral, filmic, and the curves of Godot), exposure, contrast, saturation, an eye that adapts, colour tables, bloom, lens glare, fog, ambient occlusion, contact shadows, depth of field, motion blur, SMAA, 4 samples; the motion of each pixel, also of crowds whose order changes; filters of your own; fewer pixels with FSR 1, from many pictures, or with DLSS (RTX cards, a developer adds it).
 - **Drawn looks**: ink from filters in a chain that know edges, roughness and places, light from all round that a shader counts itself, fog by the distance, the curve of ACES, numbers for all shaders, pictures with layers ([vale](../examples/vale/vale.blood)).
@@ -221,6 +221,7 @@ Optional packages:
 - **A sky with true air** ([sky.md](sky.md)): Tarn has a day, a night and thick fog in colours of its own that hide the end of its land. First decide with a picture whether its blocks look good in true colours.
 - **One wind and gravity of a place** ([sky.md](sky.md#wind)): nothing in Tarn hangs, grows or flies for long, only the dust of digging. First decide with a picture whether its leaves of blocks may bend in a shader with `bloodbit.WIND`. Its land has one "down".
 - **Cloth, soft bodies, water that flows and smoke** ([matter.md](matter.md)): all in Tarn is made of blocks, and its land is a grid of voxels, not a `bump.Space`. First decide with a picture whether a flag or a cushion looks good beside its blocks, and let `matter.Water` read its ground from a grid of voxels, so that its water runs into a mine.
+- **Light from walls outside the picture** (`scene.diffuse_rays`): the shader of its blocks takes their colours from its own numbers, and rays do not see those yet ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)).
 - **Ways over a large land** (`trails`) need somebody who walks far. In Tarn only the player walks, and its blocks change under the feet, so first measure how long a tile of blocks takes.
 - **True land** ([maps.md](maps.md)): Tarn is made of blocks and of no true place. `examples/engadin` shows it.
 - **A round world** ([globe.md](globe.md)): the land of Tarn is made of blocks in straight rows, which do not fit on a ball. `examples/landfall` shows it.
@@ -308,10 +309,9 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 
 4. **Light from walls** (global illumination, [#162](https://github.com/anything-that-has-blood/bloodbit/issues/162)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - `Scene.indirect` covers visible walls on all systems, and with ray queries `scene.irradiance_cache` keeps the colour when the wall leaves the picture. Next: the same without ray queries.
-   - Platforms: probes or screen space on all; rays where 5 works.
-   - Small step: turn away from the coloured wall in the same room and compare with the path tracer.
-   - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
+   - There on all systems: `scene.indirect` for visible walls, `scene.diffuse_rays` and `scene.irradiance_cache` also for those outside the picture, with rays of the card or with a lattice of probes (`packages/render/lattice.blood`).
+   - Next: the dark line where a small thing stands on the floor, which the probes are too far apart for. The depth in the picture could give it.
+   - Another way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
 5. **Ray queries for moving objects and raster shadows** ([#163](https://github.com/anything-that-has-blood/bloodbit/issues/163)).
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
    - The card moves the triangles of models with bones by itself. The sun and all lamps have ray shadows in the raster renderer (`scene.hybrid`), and the tree of a mesh that `scene.reshape` changes in each picture changes in place.

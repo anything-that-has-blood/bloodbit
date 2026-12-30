@@ -1,0 +1,209 @@
+/// Probes in the world, for light from outside the picture where the card has no ray queries. Three lattices go with the camera, each with twice the metres of the one before.
+/// In each picture some probes look round with rays, those before the camera and near things first. So the work does not grow with the picture, and it ends when nothing changes. `lattice.glsl` reads the light.
+namespace render
+
+const LATTICE_SIDES: [i32; 3] = [16, 8, 16]
+const LATTICE_LEVELS: i32 = 3
+/// The probes of one lattice, and of all.
+const LATTICE_ONE: u64 = 2048
+const LATTICE_PROBES: u64 = 6144
+/// So many probes look round in a picture, each in so many ways.
+const LATTICE_FRESH: u32 = 128
+const LATTICE_WAYS: u32 = 64
+const LATTICE_HEAD: u64 = 8
+const LATTICE_BYTES: u64 = (LATTICE_HEAD + 2 * 128 + LATTICE_PROBES / 4) * 16
+/// After so many looks a probe rests until something changes.
+const LATTICE_LOOKS: u32 = 64
+/// With many bounces so many looks each take the place of the one before, until the old light is gone from all walls. Only then a probe keeps the mean.
+const LATTICE_CLEARS: u32 = 12
+/// The metres between two probes near the camera, as a part of how far light goes.
+const LATTICE_STEP: f32 = 0.125
+
+@derive(Copy) struct LatticeProbe {
+    cell: [i32; 3] = [0, 0, 0]
+    /// It looked round at least once in this place.
+    known: bool = false
+    /// Something is near that it can light.
+    awake: bool = false
+    /// How often it looked since the light changed, and which way it is turned.
+    looks: u32 = 0
+    turn: u32 = 0
+    waits: u32 = 0
+}
+
+struct Lattice {
+    buffer: Option<gpu.Buffer> = Option.None
+    base: geo.Vec3 = geo.Vec3 {}
+    step: f32 = 0.0
+    probes: Vec<LatticeProbe>
+    /// Those that look round in this picture.
+    fresh: Vec<u64> = []
+    /// The pictures since the start, since something changed, and since `search`.
+    pictures: u32 = 0
+    calm: u32 = 0
+    searched: u32 = 0
+    stale: bool = false
+}
+
+fn Lattice.new() -> Lattice { Lattice { probes: Vec.filled(LATTICE_PROBES, LatticeProbe {}) } }
+
+fn lattice_sheet(deep: bool) -> (u32, u32) { let side: u32 = if deep { 12 } else { 8 }; (128 * side, 48 * side) }
+
+fn Lattice.metres(lattice: Lattice, level: i32) -> f32 { lattice.step * (1 << level).to_f32() }
+
+/// The low corner of a level round a place, in cells.
+fn Lattice.corner(lattice: Lattice, level: i32, eye: geo.Vec3) -> [i32; 3] {
+    let at = eye.sub(lattice.base).scale(1.0 / lattice.metres(level))
+    [geo.floor_whole(at.x + 0.5) - LATTICE_SIDES[0] / 2, geo.floor_whole(at.y + 0.5) - LATTICE_SIDES[1] / 2, geo.floor_whole(at.z + 0.5) - LATTICE_SIDES[2] / 2]
+}
+
+/// The probe that stands for a cell. Cells that are a whole lattice apart share one.
+fn lattice_seat(level: i32, x: i32, y: i32, z: i32) -> u64 { (x & 15).to_u64() + 16 * (y & 7).to_u64() + 128 * (z & 15).to_u64() + LATTICE_ONE * level.to_u64() }
+
+fn Lattice.place(lattice: Lattice, seat: u64) -> geo.Vec3 {
+    let cell = lattice.probes[seat].cell
+    lattice.base.add(geo.vec3(cell[0].to_f32(), cell[1].to_f32(), cell[2].to_f32()).scale(lattice.metres((seat / LATTICE_ONE).to_i32())))
+}
+
+/// Brings the probes to the camera. True when any stands in a new place.
+fn Lattice.follow(mut lattice: Lattice, eye: geo.Vec3) -> bool {
+    let moved = false
+    for level in 0..LATTICE_LEVELS {
+        let low = lattice.corner(level, eye)
+        for x in low[0]..low[0] + LATTICE_SIDES[0] { for y in low[1]..low[1] + LATTICE_SIDES[1] { for z in low[2]..low[2] + LATTICE_SIDES[2] {
+            let seat = lattice_seat(level, x, y, z)
+            let old = lattice.probes[seat]
+            if old.known && old.cell == [x, y, z] { continue }
+            if old.cell != [x, y, z] { moved = true }
+            lattice.probes[seat] = LatticeProbe { cell: [x, y, z], turn: old.turn, awake: old.awake, waits: old.waits }
+        } } }
+    }
+    moved
+}
+
+/// Wakes the probes round a box.
+fn Lattice.wake(mut lattice: Lattice, low: geo.Vec3, high: geo.Vec3, eye: geo.Vec3) {
+    for level in 0..LATTICE_LEVELS {
+        let corner = lattice.corner(level, eye)
+        let first: [i32; 3] = [0, 0, 0]
+        let end: [i32; 3] = [0, 0, 0]
+        for axis in 0..3i32 {
+            let i = axis.to_u64()
+            let from_ = (low.part(axis) - lattice.base.part(axis)) / lattice.metres(level) - 0.4
+            let to = (high.part(axis) - lattice.base.part(axis)) / lattice.metres(level) + 1.4
+            first[i] = geo.floor_whole(std.f32.clamp(from_, corner[i].to_f32(), (corner[i] + LATTICE_SIDES[i]).to_f32()))
+            end[i] = geo.floor_whole(std.f32.clamp(to, corner[i].to_f32() - 1.0, (corner[i] + LATTICE_SIDES[i]).to_f32() - 1.0)) + 1
+        }
+        for x in first[0]..end[0] { for y in first[1]..end[1] { for z in first[2]..end[2] { lattice.probes[lattice_seat(level, x, y, z)].awake = true } } }
+    }
+}
+
+/// Finds which probes are near a thing that rays know.
+fn Lattice.search(mut lattice: Lattice, rays: RayScene, scene: stage.Stage, eye: geo.Vec3) {
+    for probe in mut lattice.probes { probe.awake = false }
+    for one in rays.placed {
+        let mesh = scene.meshes[one.mesh.to_u64()]
+        let middle = mesh.low.add(mesh.high).scale(0.5)
+        let half = mesh.high.sub(mesh.low).scale(if one.bent > 0 { 0.75 } else { 0.5 })
+        for copy in one.first..one.end() {
+            let place = ray_place(rays.places, copy * 12)
+            let centre = place.apply(middle)
+            let reach = place.basis.x.abs().scale(half.x).add(place.basis.y.abs().scale(half.y)).add(place.basis.z.abs().scale(half.z))
+            lattice.wake(centre.sub(reach), centre.add(reach), eye)
+        }
+    }
+}
+
+/// How much a probe needs to look round: those before the camera first, and those that know nothing before all others.
+fn Lattice.need(lattice: Lattice, seat: u64, eye: geo.Vec3, ahead: geo.Vec3, rests: bool) -> f32 {
+    let probe = lattice.probes[seat]
+    if !probe.awake || rests && probe.looks >= LATTICE_LOOKS { return 0.0 }
+    let level = (seat / LATTICE_ONE).to_i32()
+    let way = lattice.place(seat).sub(eye)
+    let metres = lattice.metres(level)
+    let need = (probe.waits + 1).to_f32()
+    if way.dot(ahead) > 0.5 * way.length() - 2.0 * metres { need *= 4.0 }
+    if !probe.known { need *= 1000.0 }
+    // The finer lattice is there already.
+    if level > 0 && std.f32.max(std.f32.abs(way.x) / 7.0, std.f32.max(std.f32.abs(way.y) / 3.0, std.f32.abs(way.z) / 7.0)) < metres * 0.5 { need *= 0.125 }
+    need
+}
+
+/// How much the next look counts.
+fn Lattice.share(lattice: Lattice, looks: u32, many: bool) -> f32 {
+    if lattice.calm == 0 { return if looks > 1 { 0.5 } else { 1.0 } }
+    let clears = if many { LATTICE_CLEARS } else { 0 }
+    if looks <= clears { 1.0 } else { std.f32.max(1.0 / (looks - clears).to_f32(), 0.03125) }
+}
+
+fn Lattice.choose(mut lattice: Lattice, eye: geo.Vec3, ahead: geo.Vec3, rests: bool) {
+    let wanted: Vec<(f32, u64)> = []
+    for seat in 0..LATTICE_PROBES {
+        lattice.probes[seat].waits += 1
+        let need = lattice.need(seat, eye, ahead, rests)
+        if need > 0.0 { wanted.push((-need, seat)) }
+    }
+    wanted.sort()
+    wanted.truncate(LATTICE_FRESH.to_u64())
+    lattice.fresh = [seat for (_, seat) in wanted]
+}
+
+/// Says that the light or the things are others now. After a rest the next look counts alone. While something moves all the time each look counts half, and always in the same ways, so that the light does not flicker.
+fn Lattice.changes(mut lattice: Lattice) {
+    let most: u32 = if lattice.calm >= 8 { 0 } else { 1 }
+    for probe in mut lattice.probes { probe.looks = std.num.min(probe.looks, most) }
+    lattice.calm = 0
+}
+
+/// Whether the light of a stage comes from the lattice, which needs some pictures to know it.
+pub fn Renderer.has_lattice(me: Renderer, scene: stage.Stage) -> bool { !me.device.ray_queries && !scene.ray_tracing && scene.effects.indirect > 0.0 && (scene.effects.diffuse_rays || scene.effects.irradiance_cache > 0) }
+
+/// Moves the lattice with the camera, and lets some probes look round.
+fn Renderer.move_lattice(mut me: Renderer, mut view: View, rays: RayScene, scene: stage.Stage) needs { gpu.Native, std.Unsafe } {
+    let lattice = std.mem.take(mut view.lattice) ?? return
+    let eye = scene.camera.place.origin
+    let step = std.f32.clamp(scene.effects.indirect * LATTICE_STEP, 0.25, 4.0)
+    if step != lattice.step { lattice.step = step; lattice.probes = Vec.filled(LATTICE_PROBES, LatticeProbe {}) }
+    if rays.quiet == 0 { lattice.changes() } else { lattice.calm += 1 }
+    if !scene.filter_light { for probe in mut lattice.probes { probe.looks = 0 } }
+    let moved = lattice.follow(eye)
+    lattice.pictures += 1
+    lattice.searched += 1
+    if rays.quiet == 0 { lattice.stale = true }
+    if moved || lattice.stale && lattice.searched >= (if rays.placed.len() < 1024 { 4u32 } else { 30 }) { lattice.search(rays, scene, eye); lattice.searched = 0; lattice.stale = false }
+    let knew = [probe.known for probe in lattice.probes]
+    lattice.choose(eye, scene.camera.place.basis.z.neg(), !(scene.atmosphere is .Some(_)))
+    let many = scene.effects.irradiance_cache > 0
+    let numbers: Vec<f32> = []
+    for level in 0..LATTICE_LEVELS {
+        let low = lattice.corner(level, eye)
+        row(mut numbers, lattice.place(lattice_seat(level, low[0], low[1], low[2])), lattice.metres(level))
+        row(mut numbers, geo.vec3((low[0] & 15).to_f32(), (low[1] & 7).to_f32(), (low[2] & 15).to_f32()), lattice.fresh.len().to_f32())
+    }
+    while numbers.len() < LATTICE_HEAD * 4 { numbers.push(0.0) }
+    for seat in lattice.fresh {
+        let one = lattice.probes[seat]
+        if lattice.calm > 0 && (one.looks >= LATTICE_CLEARS || !many) { one.turn = (one.turn + 1) % 4096 }
+        one.looks += 1
+        one.known = true
+        one.waits = 0
+        lattice.probes[seat] = one
+        row(mut numbers, lattice.place(seat), seat.to_f32())
+        for number in [lattice.share(one.looks, many), one.turn.to_f32(), 2.0 * lattice.metres((seat / LATTICE_ONE).to_i32()), 0.0] { numbers.push(number) }
+    }
+    while numbers.len() < (LATTICE_HEAD + 2 * LATTICE_FRESH.to_u64()) * 4 { numbers.push(0.0) }
+    for seat in 0..LATTICE_PROBES { numbers.push(if knew[seat] { 1.0 } else if lattice.probes[seat].known { 0.5 } else { 0.0 }) }
+    if lattice.buffer is .Some(buffer) { me.device.write_floats(buffer, 0, numbers) }
+    view.lattice = .Some(move lattice)
+}
+
+/// Paints the tiles of the probes that looked round, over what they knew.
+fn Renderer.mix_lattice(me: Renderer, view: View, at: u64, step: Step) needs { gpu.Native, std.Unsafe } {
+    let lattice = if view.lattice is .Some(one) { one } else { return }
+    let to = view.picture(view.plan.parts[at].paints[0])
+    let pass = me.device.pass([gpu.Paint { view: to.view, clear: if lattice.pictures > 1 { .None } else { .Some([0.0, 0.0, 0.0, 0.0]) } }], .None)
+    pass.pipeline(step.pipeline)
+    pass.group(0, step.group)
+    if lattice.fresh.len() > 0 { pass.draw(6, lattice.fresh.len().to_u32(), 0) }
+    pass.end()
+}

@@ -14,6 +14,8 @@ namespace render
     FlatDepth, FlatNormal, FlatLight, FlatMotion
     Occlusion, SoftOcclusion
     Seed, Requested, Probe, StoredProbe, Further, Irradiance, StoredLight
+    /// What the rays of some probes of `lattice.blood` find, and what all of them know.
+    LatticeRays, LatticeLight, LatticeDepth
     DiffusePoint, DiffuseLight, DiffuseGuide, OldDiffusePoint, OldDiffuseLight, OldDiffuseGuide
     Bounce, BounceGuide, OldBounce, OldBounceGuide
     Clouds, CloudFacts, OldClouds, OldCloudFacts
@@ -40,6 +42,8 @@ namespace render
     Crowd
     /// Triangle data and the optional native acceleration structure.
     Rays, World
+    /// Where the probes of `lattice.blood` are, and which of them look round in this picture.
+    Lattice
     /// The pictures of all materials that rays meet, as they are and as light, and the picture of the sky.
     Pictures, Colours, Tiled, Panorama
     /// The air as the eye sees it, and the shadows of its clouds.
@@ -74,7 +78,7 @@ pub struct Part {
 }
 
 /// Its shader asks the card for rays beside the ordinary renderer.
-fn Part.asks_rays(part: Part) -> bool { part.shader == "queries" || part.shader == "diffuse" || part.shader == "probes" || part.define == "RAYS" }
+fn Part.asks_rays(part: Part) -> bool { part.shader == "queries" || part.shader == "diffuse" || part.shader == "probes" || part.shader == "lattice_rays" || part.define == "RAYS" }
 
 /// What a scene and its quality ask of a frame.
 @derive(Copy, Eq) pub struct Wish {
@@ -127,6 +131,9 @@ const BLOOMS: u32 = 6
 pub struct Plan { pub parts: Vec<Part> = [], pub images: Vec<Image> = [] }
 
 fn image(image: Image) -> Read { .Image(image) }
+
+/// Where the card has no ray queries, probes in the world bring the light from outside the picture.
+fn Wish.lattice(wish: Wish) -> bool { wish.diffuse && !wish.hardware && wish.rays.copies > 0 && wish.indirect && wish.view == .Picture }
 
 fn Wish.traces(wish: Wish) -> bool { wish.rays.copies > 0 && !wish.hybrid && !wish.diffuse }
 
@@ -182,6 +189,13 @@ pub fn Wish.plan(wish: Wish) -> Plan {
             parts.push(Part { name: "share diffuse rays", shader: "diffuse", define: "SHARE",
                 reads: [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama, .World, image(.FlatDepth), image(.FlatNormal), image(.FlatMotion), image(.DiffusePoint), image(.DiffuseLight), image(.DiffuseGuide), image(.OldBounce), image(.OldBounceGuide)],
                 paints: [.OldDiffusePoint, .OldDiffuseLight, .OldDiffuseGuide, .Bounce, .BounceGuide] })
+        } else if wish.lattice() {
+            let looks: Vec<Read> = [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama, .Lattice]
+            if wish.cache_side > 0 { looks.push(image(.LatticeLight)); looks.push(image(.LatticeDepth)) }
+            parts.push(Part { name: "lattice rays", shader: "lattice_rays", define: if wish.cache_side > 0 { "AGAIN" } else { "" }, reads: move looks, paints: [.LatticeRays] })
+            parts.push(Part { name: "lattice light", shader: "lattice_mix", reads: [image(.LatticeRays), .Lattice], paints: [.LatticeLight], over: .Over })
+            parts.push(Part { name: "lattice depth", shader: "lattice_mix", define: "DEEP", reads: [image(.LatticeRays), .Lattice], paints: [.LatticeDepth], over: .Over })
+            parts.push(Part { name: "bounce", shader: "bounce", define: "FROM_LATTICE", reads: [image(.FlatDepth), image(.FlatNormal), image(.FlatLight), image(.FlatMotion), image(.OldBounce), image(.OldBounceGuide), .Numbers, .Lattice, image(.LatticeLight), image(.LatticeDepth), .Smooth], paints: [.Bounce, .BounceGuide] })
         } else {
             parts.push(Part { name: "bounce", shader: "bounce", reads: [image(.FlatDepth), image(.FlatNormal), image(.FlatLight), image(.FlatMotion), image(.OldBounce), image(.OldBounceGuide), .Numbers], paints: [.Bounce, .BounceGuide] })
         }
@@ -284,7 +298,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let _ = then(mut parts, "view", "view", [image(shown), .Numbers], .Shown)
         parts[parts.len() - 1].define = match wish.view { .Depth => "DEPTH", .Normal => "NORMAL", .Motion => "MOTION", _ => "LIGHT" }
     } else { parts[parts.len() - 1].paints = [.Shown] }
-    if wish.airy { for part in mut parts { if part.shader == "trace" || part.shader == "queries" || part.shader == "diffuse" || part.shader == "probes" || part.define == "WIDE" { part.reads.push(.AirSheet); part.airy = true } } }
+    if wish.airy { for part in mut parts { if part.shader == "trace" || part.shader == "queries" || part.shader == "diffuse" || part.shader == "probes" || part.shader == "lattice_rays" || part.define == "WIDE" { part.reads.push(.AirSheet); part.airy = true } } }
     let plan = trimmed(move parts, wish.motion)
     if wish.alone == 0 || wish.alone.to_u64() > plan.parts.len() { plan } else { plan.up_to(wish) }
 }
