@@ -108,12 +108,22 @@ quarters.Quarters.new(mut app, town, quarters.Form { near: 110.0, block: 64.0, s
 | `block` | The side of a block in metres. Larger ones cost fewer draws and change more at once |
 | `sharp` | How fine the pictures of far parts are. 2 takes four times the memory |
 | `fade`, `ahead` | Seconds of the soft change, and seconds that it looks ahead |
-| `look` | The material of the houses near by |
+| `look` | The material of the houses near by. With a `picture`, far parts have it too, see [below](#pictures-on-the-walls) |
 
 `me.homes.count(0)` says how many houses are in the picture, 1 the blocks, 2 the districts. `me.homes.change(mut app, town)` takes another world after somebody changed the rules: houses that are the same stay.
 
 It is cheap enough for a town that grows each second, as [`balsa`](../examples/balsa/balsa.blood) does. A new house near by is there in the same turn. A far block, district or skyline of which something changed
 stays in the picture as it was until another thread made it again, and only those that are seen are made again. The numbers of the houses may change from one world to the next: a house is known by its place, its room and its `print`, so give it another `print` when it looks different.
+
+## Pictures on the walls
+
+```blood
+let look = bloodbit.Standard { picture: app.texture("bricks.png"), orm: app.texture("bricks_orm.png"), repeat: .{ x: 0.5, y: 0.5 } }
+quarters.Quarters.new(mut app, street, quarters.Form { look })          // `shape` of your `Plots` gives the corners their `uv`
+```
+
+The colour of a corner and the picture are multiplied, near by and far away. Bricks go into the picture of a block as far as its texels show them, and farther away the wall has their mean colour. The far form takes the same smaller copies of the picture that the card shows near by, so a wall keeps its colour when a block becomes houses.
+It costs no memory more. `tools/bit suburb.cases open` shows a street of bricks. For files of your own, give `quarters.write` the pixels too: `quarters.write(street, form, folder, [], app.texels(look.picture))`.
 
 ## Ask it
 
@@ -150,7 +160,9 @@ impl quarters.Plots for Camp {
 
 ## Limits
 
-- The colours of a house are those of its corners. A house with pictures on its walls does not get them into its far form yet.
+- A far part has only the colours of the pictures. Bumps are gone there, and shade, roughness, metal and glow (`orm`, `glow`) are one mean for all walls.
+- All houses share one `look`. The faces of `Simple.plain` get the mean colour that the picture has at their `uv`, or that of the whole picture when they have none.
+- The [rules of `layout`](layout.md) give walls no `uv`, so a picture on them needs your own `Plots`.
 - Without files the far parts are made from the rules while the game loads: about 1.5 ms of one thread for a house, and the rooms of one with their ways 18 ms (Intel Xeon at 2.3 GHz, `blood bench packages/layout/parts_bench.blood`). The first picture waits for what it needs.
 - A lamp in a room has no shadow, so some of its light goes through a thin wall. Glass casts none either.
 - Bodies of the game that lie in a house, and who lives there, are the work of the game: the package `records` keeps what somebody changed.

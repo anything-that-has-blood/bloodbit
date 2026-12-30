@@ -16,18 +16,18 @@ const SIDES: u64 = 5
 /// A picture of one side in light. `left` and `top` are where it begins, along `right` and `up`; later `x` and `y` are its place in the picture of all.
 struct Shot { view: u64, left: f32, top: f32, wide: u32, high: u32, light: Vec<geo.Vec3> = [], x: u32 = 0, y: u32 = 0 }
 
-/// The triangles of a mesh, once for all sides.
-struct Facets { corners: Vec<geo.Vec3>, lights: Vec<geo.Vec3>, indices: Vec<u32> }
+/// The triangles of a mesh, once for all sides. `uvs` are there only when a picture is on the walls.
+struct Facets { corners: Vec<geo.Vec3>, lights: Vec<geo.Vec3>, uvs: Vec<geo.Vec4>, indices: Vec<u32> }
 
-fn Facets.of(mesh: stage.Mesh) -> Facets {
+fn Facets.of(mesh: stage.Mesh, pictured: bool = false) -> Facets {
     let count = mesh.corners()
-    Facets { corners: [mesh.place(i) for i in 0..count], lights: [{ let light = mesh.light(i); geo.vec3((light & 255).to_f32(), (light >> 8 & 255).to_f32(), (light >> 16 & 255).to_f32()).over(255.0) } for i in 0..count], indices: mesh.indices[0..mesh.full().to_u64()].to_vec() }
+    Facets { corners: [mesh.place(i) for i in 0..count], lights: [{ let light = mesh.light(i); geo.vec3((light & 255).to_f32(), (light >> 8 & 255).to_f32(), (light >> 16 & 255).to_f32()).over(255.0) } for i in 0..count], uvs: if pictured { [mesh.uvs(i) for i in 0..count] } else { [] }, indices: mesh.indices[0..mesh.full().to_u64()].to_vec() }
 }
 
 /// Rays for each texel along one side: thin things must not come and go from one texel to the next.
 fn rays_for(fine: f32) -> u32 { std.f32.round(geo.clamp(3.0 / fine, 1.0, 6.0)).to_u32() }
 
-fn Facets.shot(me: Facets, view: u64, room: geo.Aabb, fine: f32) -> Shot {
+fn Facets.shot(me: Facets, view: u64, room: geo.Aabb, fine: f32, paper: Paper = Paper {}) -> Shot {
     let side = VIEWS[view]
     let (a, b) = (room.at, room.at.add(room.size))
     let (left, right) = (std.f32.min(side.right.dot(a), side.right.dot(b)), std.f32.max(side.right.dot(a), side.right.dot(b)))
@@ -37,6 +37,7 @@ fn Facets.shot(me: Facets, view: u64, room: geo.Aabb, fine: f32) -> Shot {
     let (across, down, dense) = ((wide * rays).to_u64(), (high * rays).to_u64(), fine * rays.to_f32())
     let depth: Vec<f32> = Vec.filled(across * down, -std.f32.INFINITY)
     let seen: Vec<geo.Vec3> = Vec.filled(across * down, geo.Vec3.ZERO)
+    let papered = !paper.empty() && !me.uvs.is_empty()
     for i in 0..me.indices.len() / 3 {
         let at = [me.indices[i * 3].to_u64(), me.indices[i * 3 + 1].to_u64(), me.indices[i * 3 + 2].to_u64()]
         let flat = [geo.Vec3.ZERO; 3]
@@ -55,13 +56,18 @@ fn Facets.shot(me: Facets, view: u64, room: geo.Aabb, fine: f32) -> Shot {
         let (right_w, down_w) = ((flat[1].y - flat[0].y) * less, (flat[0].x - flat[1].x) * less)
         let (first, second, third) = (me.lights[at[0]], me.lights[at[1]].sub(me.lights[at[0]]), me.lights[at[2]].sub(me.lights[at[0]]))
         let (rise_v, rise_w) = (flat[1].z - flat[0].z, flat[2].z - flat[0].z)
+        let (corner, along, below, copy) = (if papered { me.uvs[at[0]] } else { geo.Vec4 {} }, if papered { me.uvs[at[1]].sub(me.uvs[at[0]]) } else { geo.Vec4 {} }, if papered { me.uvs[at[2]].sub(me.uvs[at[0]]) } else { geo.Vec4 {} }, if papered { paper.copy_under(me.uvs[at[0]], me.uvs[at[1]], me.uvs[at[2]], area / (rays * rays).to_f32()) } else { 0 })
         for y in from_y..to_y {
             let (px, py) = (from_x.to_f32() + 0.5 - flat[0].x, y.to_f32() + 0.5 - flat[0].y)
             let (v, w) = (px * right_v + py * down_v, px * right_w + py * down_w)
             for to in y * across + from_x..y * across + to_x {
                 if v >= -0.0001 && w >= -0.0001 && v + w <= 1.0001 {
                     let far = flat[0].z + rise_v * v + rise_w * w
-                    if far > depth[to] { depth[to] = far; seen[to] = first.add(second.scale(v)).add(third.scale(w)) }
+                    if far > depth[to] {
+                        let light = first.add(second.scale(v)).add(third.scale(w))
+                        if !papered { depth[to] = far; seen[to] = light }
+                        else if paper.at(corner.x + along.x * v + below.x * w, corner.y + along.y * v + below.y * w, copy) is .Some(one) { depth[to] = far; seen[to] = light.mul(one) }
+                    }
                 }
                 v += right_v
                 w += right_w
@@ -92,7 +98,7 @@ fn gathered(depth: [f32], seen: [geo.Vec3], wide: u64, high: u64, rays: u64) -> 
 struct Baked { mesh: stage.Mesh = stage.Mesh {}, picture: Option<bloodbit.Pixels> = Option.None }
 
 /// Houses on their way into one far form.
-struct Oven { fine: f32, step: u32, shots: Vec<Shot> = [], faces: Vec<Faces> = [] }
+struct Oven { fine: f32, step: u32, paper: Paper = Paper {}, shots: Vec<Shot> = [], faces: Vec<Faces> = [] }
 
 /// The simple form of one house, and which pictures of the oven are its sides.
 struct Faces { lot: Lot, simple: Simple, shots: [Option<u64>; 5] }
@@ -110,12 +116,12 @@ fn Oven.put<P: Plots>(mut me: Oven, plots: P, number: u32, lot: Lot) {
     let simple = Plots.simple<P>(plots, number, me.step, shape)
     let shots: [Option<u64>; 5] = [Option.None; 5]
     if !simple.pictured.empty() {
-        let facets = Facets.of(shape)
+        let facets = Facets.of(shape, !me.paper.empty())
         for i in 0..simple.pictured.indices.len() / 3 {
             let side = side_for(facing(simple.pictured, i)) ?? continue
             if shots[side] is .Some(_) { continue }
             shots[side] = .Some(me.shots.len())
-            me.shots.push(facets.shot(side, simple.pictured.room(), me.fine))
+            me.shots.push(facets.shot(side, simple.pictured.room(), me.fine, me.paper))
         }
     }
     me.faces.push(Faces { lot, simple: move simple, shots })
@@ -162,8 +168,10 @@ fn Oven.bake(move me: Oven, foot: geo.Place) -> Baked {
         let to = geo.placed(one.lot.at.sub(foot), geo.Quat.turned(geo.Vec3.UP, one.lot.turn), geo.Vec3.ONE)
         let spot = geo.vec4((SPOT / 2).to_f32() / wide.to_f32(), (SPOT / 2).to_f32() / high.to_f32(), 0.0, 0.0)
         let first = mesh.corners()
+        if !me.paper.empty() { me.colour_plain(one.simple.plain, to, spot, mut mesh) } else {
         for i in 0..one.simple.plain.corners() { mesh.push(to.apply(one.simple.plain.place(i)), to.basis.apply(one.simple.plain.normal(i)), one.simple.plain.light(i), spot, geo.Vec4 {}) }
         for i in one.simple.plain.indices { mesh.indices.push(first + i) }
+        }
         let pictured = one.simple.pictured
         for i in 0..pictured.indices.len() / 3 {
             let normal = facing(pictured, i)
@@ -181,6 +189,22 @@ fn Oven.bake(move me: Oven, foot: geo.Place) -> Baked {
     }
     mesh.squeeze()
     Baked { mesh: move mesh, picture: .Some(bloodbit.packed(wide, high, me.paint(wide, high))) }
+}
+
+fn dimmed(light: u32, shift: u32, by: f32) -> u32 { ((light >> shift & 255).to_f32() * by + 0.5).to_u32() << shift }
+
+/// Faces without a picture of their own, each in the mean colour that the picture of the walls has there.
+fn Oven.colour_plain(me: Oven, plain: stage.Mesh, to: geo.Transform, spot: geo.Vec4, mut mesh: stage.Mesh) {
+    for i in 0..plain.indices.len() / 3 {
+        let at = [plain.indices[i * 3], plain.indices[i * 3 + 1], plain.indices[i * 3 + 2]]
+        let mean = me.paper.mean([plain.uvs(at[0]), plain.uvs(at[1]), plain.uvs(at[2])])
+        let begin = mesh.corners()
+        for one in at {
+            let light = plain.light(one)
+            mesh.push(to.apply(plain.place(one)), to.basis.apply(plain.normal(one)), dimmed(light, 0, mean.x) | dimmed(light, 8, mean.y) | dimmed(light, 16, mean.z) | light & 0xff000000, spot, geo.Vec4 {})
+        }
+        mesh.triangle(begin, begin + 1, begin + 2)
+    }
 }
 
 const WHITE_LIGHT: u32 = 4294967295
@@ -205,9 +229,9 @@ fn Oven.paint(me: Oven, wide: u32, high: u32) -> Vec<u8> {
     bytes
 }
 
-/// All houses of a world as one mesh with one picture, as a block (`step` 1), a district (2) and so on shows them. `Quarters` does it by itself on another thread; this is for a tool or a test.
-pub fn far<P: Plots>(plots: P, step: u32, form: Form = Form {}) -> (stage.Mesh, Option<bloodbit.Pixels>) requires step > 0 {
-    let oven = Oven { fine: form.fine(step), step }
+/// All houses of a world as one mesh with one picture, as a block (`step` 1), a district (2) and so on shows them. `Quarters` does it by itself on another thread; this is for a tool or a test. `picture` is the one of `form.look`.
+pub fn far<P: Plots>(plots: P, step: u32, form: Form = Form {}, picture: Option<bloodbit.Pixels> = Option.None) -> (stage.Mesh, Option<bloodbit.Pixels>) requires step > 0 {
+    let oven = Oven { fine: form.fine(step), step, paper: paper_of(picture, form) }
     let lots = Plots.lots<P>(plots)
     for i in 0..lots.len() { oven.put(plots, i.to_u32(), lots[i]) }
     let Baked { mesh, picture } = oven.bake(geo.Place.ZERO)

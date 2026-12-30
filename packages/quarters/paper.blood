@@ -1,0 +1,112 @@
+/// The picture on the walls, small enough for a thread of its own: far parts take their colours from it.
+namespace quarters
+
+/// A far part has at most some texels for each metre, so more of the picture is never seen there.
+const MOST_PAPER: u32 = 128
+
+/// One copy of the picture, each texel as four bytes.
+struct Copy { wide: u32, high: u32, texels: Vec<u8> }
+
+/// The copies are those that the card has too, so a wall far away fades to the same colour in both forms. Without copies nothing is on the walls.
+struct Paper { copies: Vec<Copy> = [], lights: Vec<f32> = [], cutoff: f32 = 0.0, repeat: geo.Vec2 = geo.Vec2 { x: 1.0, y: 1.0 }, print: u64 = 0 }
+
+/// `picture` as the look of the houses shows it.
+fn Paper.of(picture: bloodbit.Pixels, look: bloodbit.Standard) -> Paper {
+    let pixels = picture.opened(MOST_PAPER * 8)
+    let (wide, high) = (pixels.width, pixels.height)
+    let paper = Paper { repeat: look.repeat, cutoff: look.cutoff }
+    if wide == 0 || high == 0 || pixels.bytes.len() < wide.to_u64() * high.to_u64() * 4 { return paper }
+    let sheets = stage.sheets(pixels.bytes, 4, wide, high, stage.copies(wide, high, true), false)
+    let sum = std.hash.Xxh64.new(0)
+    sum.update(std.bytes.of_str("${look.repeat} ${look.cutoff}"))
+    for i in 0..sheets.len() {
+        let less = i.to_u32()
+        if std.num.max(wide, high) >> less > MOST_PAPER && i + 1 < sheets.len() { continue }
+        sum.update(sheets[i])
+        paper.copies.push(Copy { wide: std.num.max(wide >> less, 1), high: std.num.max(high >> less, 1), texels: sheets[i].clone() })
+    }
+    paper.lights = [geo.linear(i.to_f32() / 255.0) for i in 0..256u32]
+    paper.print = sum.finish()
+    paper
+}
+
+fn Paper.empty(me: Paper) -> bool { me.copies.is_empty() }
+
+/// The copy in which so many texels of the first one are one.
+fn Paper.copy_for(me: Paper, texels: f32) -> u64 {
+    let (copy, left) = (0u64, texels)
+    while left > 1.4142135 && copy + 1 < me.copies.len() { left *= 0.5; copy += 1 }
+    copy
+}
+
+/// The copy for a triangle whose area is half of `area`, in texels of the far picture.
+fn Paper.copy_under(me: Paper, a: geo.Vec4, b: geo.Vec4, c: geo.Vec4, area: f32) -> u64 {
+    let texels = std.f32.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * std.f32.abs(me.repeat.x * me.repeat.y) * me.copies[0].wide.to_f32() * me.copies[0].high.to_f32()
+    me.copy_for(std.f32.sqrt(texels / std.f32.abs(area)))
+}
+
+fn wrapped(at: f32, side: u32) -> (u64, u64, f32) {
+    let place = (at - std.f32.floor(at)) * side.to_f32() - 0.5
+    let low = std.f32.floor(place)
+    let first = geo.wrap_whole(low.to_i32(), side.to_i32()).to_u64()
+    (first, (first + 1) % side.to_u64(), place - low)
+}
+
+fn Paper.texel(me: Paper, copy: u64, at: u64) -> geo.Vec4 {
+    let texels = me.copies[copy].texels
+    geo.vec4(me.lights[texels[at * 4].to_u64()], me.lights[texels[at * 4 + 1].to_u64()], me.lights[texels[at * 4 + 2].to_u64()], texels[at * 4 + 3].to_f32() / 255.0)
+}
+
+/// The light at a place of the picture, which goes on without an end. None where the look leaves it out.
+fn Paper.at(me: Paper, u: f32, v: f32, copy: u64) -> Option<geo.Vec3> {
+    let wide = me.copies[copy].wide.to_u64()
+    let ((x, next_x, right), (y, next_y, down)) = (wrapped(u * me.repeat.x, me.copies[copy].wide), wrapped(v * me.repeat.y, me.copies[copy].high))
+    let above = me.texel(copy, y * wide + x).scale((1.0 - right) * (1.0 - down)).add(me.texel(copy, y * wide + next_x).scale(right * (1.0 - down)))
+    let all = above.add(me.texel(copy, next_y * wide + x).scale((1.0 - right) * down)).add(me.texel(copy, next_y * wide + next_x).scale(right * down))
+    if all.w < me.cutoff { .None } else { .Some(geo.vec3(all.x, all.y, all.z)) }
+}
+
+/// The mean light of a triangle with these places in the picture.
+fn Paper.mean(me: Paper, uvs: [geo.Vec4; 3]) -> geo.Vec3 {
+    let (low, high) = (geo.vec2(uvs[0].x, uvs[0].y), geo.vec2(uvs[0].x, uvs[0].y))
+    for one in uvs { low = geo.vec2(std.f32.min(low.x, one.x), std.f32.min(low.y, one.y)); high = geo.vec2(std.f32.max(high.x, one.x), std.f32.max(high.y, one.y)) }
+    let last = me.copies.len() - 1
+    let size = high.sub(low)
+    let texels = std.f32.max(size.x * std.f32.abs(me.repeat.x) * me.copies[0].wide.to_f32(), size.y * std.f32.abs(me.repeat.y) * me.copies[0].high.to_f32())
+    // It has the whole picture, or it knows nothing of it.
+    if texels >= std.num.min(me.copies[0].wide, me.copies[0].high).to_f32() || low == geo.Vec2.ZERO && high == geo.Vec2.ZERO {
+        let (sum, count) = (geo.Vec4 {}, me.copies[last].texels.len() / 4)
+        for i in 0..count { sum = sum.add(me.texel(last, i)) }
+        return geo.vec3(sum.x, sum.y, sum.z).over(count.to_f32())
+    }
+    me.at((uvs[0].x + uvs[1].x + uvs[2].x) / 3.0, (uvs[0].y + uvs[1].y + uvs[2].y) / 3.0, me.copy_for(texels)) ?? geo.Vec3.ONE
+}
+
+fn paper_of(picture: Option<bloodbit.Pixels>, form: Form) -> Paper { if picture is .Some(pixels) { Paper.of(pixels, form.look) } else { Paper {} } }
+
+/// The look of far parts: all pictures of the walls are in the one of the part. The bumps are too fine to be seen there.
+fn far_from(look: bloodbit.Standard) -> bloodbit.Standard { bloodbit.Standard { picture: bloodbit.Texture.NONE, normal: bloodbit.Texture.NONE, orm: bloodbit.Texture.NONE, glow: bloodbit.Texture.NONE, repeat: geo.Vec2 { x: 1.0, y: 1.0 }, ..look } }
+
+/// One pixel with the mean of a picture, for shade, roughness, metal and glow of far parts: it is the same wherever a face lies in the picture of the part.
+fn pixel_of(picture: bloodbit.Pixels) -> bloodbit.Pixels {
+    let pixels = picture.opened(MOST_PAPER)
+    let sum = [0u64; 4]
+    let count = pixels.bytes.len() / 4
+    for i in 0..count * 4 { sum[i % 4] += pixels.bytes[i].to_u64() }
+    bloodbit.Pixels { width: 1, height: 1, bytes: [((one + count / 2) / std.num.max(count, 1)).to_u8() for one in sum] }
+}
+
+/// Reads the pictures of the look, once. False until the engine has their files.
+fn Quarters.read_looks<P>(mut me: Quarters<P>, mut app: bloodbit.App) -> bool {
+    if me.papered { return true }
+    let look = me.form.look
+    let (picture, orm, glow) = (texels_of(mut app, look.picture), texels_of(mut app, look.orm), texels_of(mut app, look.glow))
+    if picture is .None && look.picture != bloodbit.Texture.NONE || orm is .None && look.orm != bloodbit.Texture.NONE || glow is .None && look.glow != bloodbit.Texture.NONE { return false }
+    if picture is .Some(pixels) { me.paper = Paper.of(pixels, look) }
+    if orm is .Some(pixels) { me.far.orm = app.scene.texture(pixel_of(pixels)) }
+    if glow is .Some(pixels) { me.far.glow = app.scene.texture(pixel_of(pixels)) }
+    me.papered = true
+    true
+}
+
+fn texels_of(mut app: bloodbit.App, texture: bloodbit.Texture) -> Option<bloodbit.Pixels> { if texture == bloodbit.Texture.NONE { .None } else { app.texels(texture, MOST_PAPER * 8) } }

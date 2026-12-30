@@ -12,6 +12,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - **Up to 256 more lamps that also shine on metal and lacquer**: `scene.sampled_shine = true` beside `scene.sampled_lights` ([api.md](api.md)). [relight](../examples/relight/relight.blood) shows it with key 2.
 - **A city in parts starts fast for each player**: `tools/bit web`, `tools/bit pack` and the apps make the files of its far parts by themselves, and the first picture has the whole city. A run from the sources without these files says so in one line, not in one for each file ([quarters.md](quarters.md#far-parts-in-files)).
+- **Houses with a picture on their walls keep it far away**: `quarters` puts it into the far parts, in the same colours and with no more memory. Before, a small picture lay over the picture of a whole block ([quarters.md](quarters.md#pictures-on-the-walls)).
+- `app.texels(texture)` gives the pixels of a texture that the game has, also of a packed one.
 - **A package can make files for the finished game**: `Part.finish`, and `Part.reads` reads files before the first picture ([packages.md](packages.md#what-a-package-can-add)).
 - **`map.path` takes a tenth less**: the search asks for no door that leads back to a plate it has left. All ways stay the same ([ways.md](ways.md)).
 - **A shape that changes in each picture costs less with rays**: the rows of a mesh for `scene.ray_tracing` and `scene.hybrid` take 2.0 ms in place of 4.2 for 66,000 triangles that share their corners, and 3.9 in place of 4.7 when each has its own (one thread of an Intel Xeon at 2.30 GHz).
