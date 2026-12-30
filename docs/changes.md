@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Pictures by name in a content file**: `picture = "sign"` in a material, in the sky, in particles and in your own structs. A wrong name is told with its line and the likely right one ([content.md](content.md#pictures-by-name)).
 - **Up to 256 more lamps that also shine on metal and lacquer**: `scene.sampled_shine = true` beside `scene.sampled_lights` ([api.md](api.md)). [relight](../examples/relight/relight.blood) shows it with key 2.
 - **A city in parts starts fast for each player**: `tools/bit web`, `tools/bit pack` and the apps make the files of its far parts by themselves, and the first picture has the whole city. A run from the sources without these files says so in one line, not in one for each file ([quarters.md](quarters.md#far-parts-in-files)).
 - **Houses with a picture on their walls keep it far away**: `quarters` puts it into the far parts, in the same colours and with no more memory. Before, a small picture lay over the picture of a whole block ([quarters.md](quarters.md#pictures-on-the-walls)).

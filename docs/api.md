@@ -27,7 +27,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Long work of the game: `app.beside(move value)` gives it to another thread, `app.back(away)` takes it back; with `now: true` the picture waits and `Game.worked` has the results, with `next: true` the next turn waits, `after: [other.number]` waits for another job, `Job.more` cuts a long one into parts ([jobs](jobs.md)).
 - New ways for a crowd from another thread: `bloodbit.Ways.to(map, goals)`, `walks.seek(mut app, map, goals)`, `walks.take(mut app)` in each turn, `walks.seeks()` ([jobs](jobs.md#new-ways-for-a-crowd)).
 - Weapons, levels and prices as text: `let weapons: bloodbit.Book<Weapon> = app.content("weapons")` reads `assets/weapons.toml` into structs with `@derive(bloodbit.Content)`, mistakes come
-  with file and line in `app.faults`, and `app.renew("weapons", mut me.weapons)` takes new values while the game runs: [content files](content.md).
+  with file and line in `app.faults`, and `app.renew("weapons", mut me.weapons)` takes new values while the game runs: [content files](content.md). `picture = "sign"` names a picture there.
 - Even steps for rules and weight: keep a `Steady {}` in the game, then `for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }`. `me.beat.between()` says how
   far the picture is between two steps.
 - Things that stop each other are bodies of a `bump.Space`: balls, boxes, capsules, free convex shapes (`space.hull(points)`), groups and triangles, see [bodies](bump.md#how-to-use-it).

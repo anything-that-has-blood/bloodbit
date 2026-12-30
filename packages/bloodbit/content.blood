@@ -29,7 +29,18 @@ impl Content for str { fn read(mut paper: papers.Paper, at: u32) -> str { if pap
 impl Content for geo.Vec2 { fn read(mut paper: papers.Paper, at: u32) -> geo.Vec2 { let row = paper.row(at, 2, "two numbers such as [1, 2.5]"); geo.vec2(row[0], row[1]) } }
 impl Content for geo.Vec3 { fn read(mut paper: papers.Paper, at: u32) -> geo.Vec3 { let row = paper.row(at, 3, "three numbers such as [1, 2.5, 0]"); geo.vec3(row[0], row[1], row[2]) } }
 impl Content for geo.Place { fn read(mut paper: papers.Paper, at: u32) -> geo.Place { let row = paper.wide_row(at, 3, "three numbers such as [1, 2.5, 0]"); geo.place(row[0], row[1], row[2]) } }
-impl Content for Texture { fn read(mut paper: papers.Paper, at: u32) -> Texture { from_code(mut paper, at, "a picture"); Texture.NONE } }
+/// The name of a picture, as `App.texture` takes it. An empty name is no picture.
+impl Content for Texture {
+    fn read(mut paper: papers.Paper, at: u32) -> Texture {
+        if at == papers.NOWHERE { return Texture.NONE }
+        let name = if paper.value(at) is .Word(name) { name.clone() } else { paper.wrong(at, "the name of a picture"); return Texture.NONE }
+        if name == "" { return Texture.NONE }
+        for (one, index, age) in paper.hung { if one == name { return Texture { index, age } } }
+        let line = paper.line(at)
+        paper.pictures.push((name, line))
+        Texture.NONE
+    }
+}
 impl Content for Node { fn read(mut paper: papers.Paper, at: u32) -> Node { from_code(mut paper, at, "a node"); Node.NONE } }
 impl Content for Geometry { fn read(mut paper: papers.Paper, at: u32) -> Geometry { from_code(mut paper, at, "a geometry"); Geometry.NONE } }
 impl<T: Content> Content for Option<T> { fn read(mut paper: papers.Paper, at: u32) -> Option<T> { if at == papers.NOWHERE { .None } else { .Some(Content.read<T>(mut paper, at)) } } }
@@ -207,6 +218,8 @@ struct Library {
     changed: std.Map<str, Vec<u8>> = std.Map.new()
     /// Those of `changed` that `App.give_content` brought.
     given: Vec<str> = []
+    /// The pictures that the files named, by their paths, so that each comes once.
+    pictures: std.Map<str, Texture> = std.Map.new()
     turns: u32 = 0
 }
 
@@ -222,7 +235,7 @@ pub fn App.content<T: Content>(mut app: App, name: str) -> T {
     let bytes = app.bytes(path) ?? return Content.read<T>(mut paper, papers.NOWHERE)
     if bytes.len() == 0 { app.fault("$path: the file is empty or not there"); return Content.read<T>(mut paper, papers.NOWHERE) }
     paper = papers.read_paper(path, bytes)
-    let made = Content.read<T>(mut paper, 0)
+    let (made, _) = app.read_values<T>(bytes, mut paper)
     app.shelve(path, paper)
     for fault in paper.faults { app.fault(fault) }
     move made
@@ -233,10 +246,10 @@ pub fn App.content<T: Content>(mut app: App, name: str) -> T {
 pub fn App.renew<T: Content>(mut app: App, name: str, mut value: T) -> bool {
     let path = app.asset(name, "toml")
     let bytes = app.files.library.changed.remove(path) ?? return false
-    let given = app.files.library.given.contains(path)
+    let paper = papers.read_paper(if app.files.library.given.contains(path) { "given $path" } else { path }, bytes)
+    let (made, looked) = app.read_values<T>(bytes, mut paper)
+    if !looked { let _ = app.files.library.changed.insert(path, move bytes); return false }
     app.files.library.given.retain({ (one: str) -> bool => one != path })
-    let paper = papers.read_paper(if given { "given $path" } else { path }, bytes)
-    let made = Content.read<T>(mut paper, 0)
     if paper.faults.len() == 0 {
         let (entries, links) = (app.files.library.entries.get(path) ?? [], app.files.library.links.get(path) ?? [])
         app.shelve(path, paper)
@@ -258,6 +271,62 @@ pub fn App.give_content(mut app: App, name: str, move bytes: Vec<u8>) {
 
 /// A mistake in the files of the game. `tools/bit` and the player's log show it, and a test can ask for `app.faults`.
 fn App.fault(mut app: App, words: str) { if !app.faults.contains(words) { app.faults.push(words.clone()) }; app.scene.troubles.push("error: $words") }
+
+/// What a picture can be in a folder of the game.
+const HANGS: [str; 7] = [".picture", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".hdr"]
+
+/// The values of a paper. One that names pictures is read once more with them. False while the engine has not looked into their folders yet.
+fn App.read_values<T: Content>(mut app: App, bytes: [u8], mut paper: papers.Paper) -> (T, bool) {
+    let made = Content.read<T>(mut paper, 0)
+    if paper.pictures.is_empty() { return (move made, true) }
+    let (hung, faults, looked) = app.hang(paper)
+    paper = papers.read_paper(paper.file, bytes)
+    paper.hung = move hung
+    paper.faults.append_move(move faults)
+    (Content.read<T>(mut paper, 0), looked)
+}
+
+/// Asks for the pictures that a file names: where the scene has them, the mistakes, and false while the engine has not looked into their folders yet.
+fn App.hang(mut app: App, paper: papers.Paper) -> (Vec<(str, u32, u32)>, Vec<str>, bool) {
+    let folders: std.Map<str, Vec<str>> = std.Map.new()
+    let hung: Vec<(str, u32, u32)> = []
+    let faults: Vec<str> = []
+    let looked = true
+    for (name, line) in paper.pictures {
+        let path = app.asset(name, "picture")
+        let folder = path[0..(path.rfind("/") ?? 0)].clone()
+        if folder != "" {
+            let file = path[folder.len() + 1..path.len()].clone()
+            if !folders.contains(folder) {
+                let files: Vec<str> = if app.files_in(folder) is .Some(found) { [one.path.clone() for one in found] } else { looked = false; [file.clone()] }
+                let _ = folders.insert(folder.clone(), move files)
+            }
+            let files = folders.lookup(folder) ?? []
+            if looked && !files.contains(file) { faults.push("${paper.file}:$line: ${no_such_picture(name, path, folder, files)}"); continue }
+        }
+        if hung.any({ (one: (str, u32, u32)) -> bool => one.0 == name }) { continue }
+        let texture = app.files.library.pictures.lookup(path) ?? Texture.NONE
+        if texture == Texture.NONE || !app.scene.texture_places.has(texture.index, texture.age) { texture = app.texture(name); let _ = app.files.library.pictures.insert(path, texture) }
+        hung.push((name.clone(), texture.index, texture.age))
+    }
+    (hung, faults, looked)
+}
+
+/// The words for a picture that is not there. The files of its folder tell what the writer may have meant.
+fn no_such_picture(name: str, path: str, folder: str, files: [str]) -> str {
+    let short = !name.contains(".")
+    let names: Vec<str> = []
+    let best = ""
+    for file in files {
+        let ending = ""
+        for one in HANGS { if file.ends_with(one) { ending = one.clone() } }
+        if ending == "" { continue }
+        let bare = file[0..file.len() - ending.len()]
+        if short && ending == HANGS[0] { names.push(bare.clone()) } else if short && bare == name { best = "$folder/$file" } else { names.push("$folder/$file") }
+    }
+    if best == "" { best = papers.near_name(name, names) }
+    "there is no picture \"$name\"${if short { " ($path)" } else { "" }}${if best == "" { "" } else { ": did you mean \"$best\"?" }}"
+}
 
 fn App.shelve(mut app: App, path: str, paper: papers.Paper) {
     let names: Vec<str> = []

@@ -33,7 +33,7 @@ hit = "arrow"
 - `let level: Level = app.content("first")` reads the whole file into one struct. A `bloodbit.Book<Weapon>` takes a file with many entries:
   `weapons.names`, `weapons.all` in the order of the file, and `weapons.get("sword")`, which is `.None` for a name that is not there.
 - A field without a first value must be in the file. A field with one can be left out. An `Option` is `.None` when it is left out, if its first value says so.
-- Fields can be numbers, `bool`, `str`, `geo.Vec2` (`[1, 2.5]`), `geo.Vec3` and `geo.Place`, `Option`, `Vec`, and structs and enums that derive `bloodbit.Content` too. An enum has only names, no values.
+- Fields can be numbers, `bool`, `str`, `geo.Vec2` (`[1, 2.5]`), `geo.Vec3` and `geo.Place`, `bloodbit.Texture` ([the name of a picture](#pictures-by-name)), `Option`, `Vec`, and structs and enums that derive `bloodbit.Content` too. An enum has only names, no values.
 - Materials, light and the picture are such structs too: `bloodbit.Standard`, `Light`, `Sky`, `Tone`, `Fog`, `Air`, `Clouds`, `Bloom`, `Occlusion`, `Contacts`, `Focus`, `Adaptation`, `Particles` and `Motion`. See [below](#the-look-of-a-game-as-text).
 - `like = "sword"` in an entry takes all that it does not say from the entry `[sword]` of the same file, also inside of tables. A struct cannot have a field `like` of its own.
 - `low` and `high` are the limits of a number; one alone is enough. `of` says that the text is the name of an entry in another file, or in the same one.
@@ -93,7 +93,31 @@ roughness = 0.3
 ```
 
 A new value there needs no compiler: `tools/bit GAME look` shows it after about a second, while a new value in the code takes some. A person can change it in an open window too.
-Pictures, nodes and geometries are not in the file, because the code makes them: put them in after the file was read, such as `looks.ball.picture = app.texture("sign")`.
+Nodes and geometries are not in the file, because the code makes them.
+
+### Pictures by name
+
+```toml
+# assets/looks.toml
+[ball]
+picture = "sign"                    # assets/sign.picture, which `tools/bit add` made
+normal = "assets/ball/bumps.png"    # with a point it is a path
+
+[sky]
+picture = "assets/evening.hdr"
+```
+
+- Each field that is a `bloodbit.Texture` takes a name, the same one as `app.texture`: `picture`, `normal`, `orm` and `glow` of a material, `picture` of the sky and of particles, and those in your own structs. `picture = ""` is none, for an entry that is `like` one with a picture.
+- A picture that several entries name is there once, also when the file changes. It stays when the level ends, because the values still have it.
+- A name without a file is a mistake like the others:
+
+```
+error: assets/looks.toml:3: there is no picture "sing" (assets/sing.picture): did you mean "sign"?
+error: assets/looks.toml:3: there is no picture "post" (assets/post.picture): did you mean "assets/post.png"?
+```
+
+- Pixels that the code paints have no name. Put them in after the file was read: `looks.ball.picture = app.scene.texture(pixels)`.
+- [`materials`](../examples/materials/materials.blood) has its bricks in [`paints.toml`](../examples/materials/paints.toml).
 
 ## The form
 
