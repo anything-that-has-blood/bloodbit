@@ -1,0 +1,203 @@
+/// Which voxels carry too much: each lump gives its weight to the next one on the shortest way to the ground, and a beam breaks where its load pulls hardest.
+namespace voxel
+
+/// Some voxels together, about 40 cm wide. `links` are its neighbours in the order of `AROUND`, `areas` how many voxels touch there.
+struct Lump { at: Spot, count: u32, strong: f32, links: [u32; 6] = [ALONE, ALONE, ALONE, ALONE, ALONE, ALONE], areas: [u32; 6] = [0, 0, 0, 0, 0, 0], level: u32 = ALONE, down: u64 = 6, weight: f32 = 0.0, middle: geo.Vec3 = geo.Vec3.ZERO }
+
+const ALONE: u32 = 4294967295
+const HELD: u32 = 4294967294
+/// More lumps than this are not looked at. Those at the rim count as held.
+const MOST_LUMPS: u64 = 20000
+
+/// Where something breaks: thin boxes to take out, both corners included.
+struct Crack { ratio: f32, slices: Vec<(Spot, Spot)> }
+
+fn lump_wide(metres: f32) -> i32 { let wide = 1i32; while wide < 8 && wide.to_f32() * metres < 0.4 { wide *= 2 }; wide }
+
+/// How many voxels of a lump are firm, how strong they are, and whether one of them never breaks. A lump lies in one chunk.
+fn Grid.lump(me: Grid, at: Spot, wide: i32) -> (u32, f32, bool) {
+    let (count, sum, held) = (0u32, 0.0f32, at.y == 0)
+    let low = at.times(wide)
+    if !me.holds(low) { return (0, 0.0, false) }
+    let index = me.chunk_at(low)
+    let start = low.sub(me.chunk_spot(index).times(CHUNK))
+    let size = me.chunks[index].size
+    let end = start.add(spot(wide, wide, wide)).low(size)
+    let even = me.chunks[index].cells.is_empty()
+    if even && me.chunks[index].fill == 0 { return (0, 0.0, false) }
+    for x in start.x..end.x { for z in start.z..end.z {
+        let row = ((x * size.z + z) * size.y).to_u64()
+        for y in start.y..end.y {
+            let paint = if even { me.chunks[index].fill } else { me.chunks[index].cells[row + y.to_u64()] }.to_u64()
+            if paint == 0 || paint > me.paints.len() || me.paints[paint - 1].soft { continue }
+            count += 1
+            sum += me.paints[paint - 1].strong
+            if me.paints[paint - 1].strong <= 0.0 { held = true }
+        }
+    } }
+    (count, if count > 0 { sum / count.to_f32() } else { 0.0 }, held)
+}
+
+/// The voxels of a lump at one of its sides.
+fn side_of(at: Spot, wide: i32, way: Spot) -> (Spot, Spot) {
+    let low = at.times(wide)
+    let last = low.add(spot(wide - 1, wide - 1, wide - 1))
+    (spot(if way.x > 0 { last.x } else { low.x }, if way.y > 0 { last.y } else { low.y }, if way.z > 0 { last.z } else { low.z }), spot(if way.x < 0 { low.x } else { last.x }, if way.y < 0 { low.y } else { last.y }, if way.z < 0 { low.z } else { last.z }))
+}
+
+fn Grid.touching(me: Grid, at: Spot, wide: i32, way: Spot) -> u32 {
+    let (low, high) = side_of(at, wide, way)
+    let count: u32 = 0
+    for x in low.x..high.x + 1 { for z in low.z..high.z + 1 { for y in low.y..high.y + 1 {
+        let (here, there) = (spot(x, y, z), spot(x, y, z).add(way))
+        if me.holds(here) && me.holds(there) && me.firm(here) && me.firm(there) { count += 1 }
+    } } }
+    count
+}
+
+/// All lumps that hang together with those between two corners, up to the ground and to what never breaks.
+fn Grid.lumps(me: Grid, a: Spot, b: Spot, wide: i32) -> Vec<Lump> {
+    let lumps: Vec<Lump> = []
+    let known: Map<Spot, u32> = Map.new()
+    let low = a.high(spot(0, 0, 0))
+    let high = b.low(me.size.sub(spot(1, 1, 1)))
+    for x in low.x / wide..high.x / wide + 1 { for z in low.z / wide..high.z / wide + 1 { for y in low.y / wide..high.y / wide + 1 { me.find_lump(spot(x, y, z), wide, mut lumps, mut known) } } }
+    let whole = (wide * wide * wide).to_u32()
+    let next: u64 = 0
+    while next < lumps.len() {
+        let at = lumps[next].at
+        for k in 0..6u64 {
+            let beside = at.add(AROUND[k])
+            if beside.x < 0 || beside.y < 0 || beside.z < 0 { continue }
+            let there = known.lookup(beside) ?? ALONE
+            let area = if there < next.to_u32() { lumps[there.to_u64()].areas[k ^ 1] } else if there < HELD && lumps[there.to_u64()].count == whole && lumps[next].count == whole { (wide * wide).to_u32() } else { me.touching(at, wide, AROUND[k]) }
+            if area == 0 { continue }
+            if lumps.len() < MOST_LUMPS { me.find_lump(beside, wide, mut lumps, mut known) }
+            lumps[next].areas[k] = area
+            lumps[next].links[k] = known.lookup(beside) ?? HELD
+        }
+        next += 1
+    }
+    lumps
+}
+
+fn Grid.find_lump(me: Grid, at: Spot, wide: i32, mut lumps: Vec<Lump>, mut known: Map<Spot, u32>) {
+    if known.contains(at) { return }
+    let (count, strong, held) = me.lump(at, wide)
+    if count == 0 { return }
+    if held { known.insert(at, HELD); return }
+    known.insert(at, lumps.len().to_u32())
+    lumps.push(Lump { at, count, strong })
+}
+
+/// Gives each lump the neighbour that carries it, and all that it carries itself. Only the way to the side counts, so a high post holds a beam as well as a low one.
+fn load(mut lumps: Vec<Lump>, wide: i32) {
+    let order: Vec<u64> = []
+    let (now, soon): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..lumps.len() {
+        if lumps[i].links[0] == HELD || lumps[i].links[1] == HELD { now.push(i) } else if std.slice.any(lumps[i].links, { (link: u32) -> bool => link == HELD }) { soon.push(i) }
+    }
+    let level: u32 = 0
+    while !now.is_empty() || !soon.is_empty() {
+        let first = order.len()
+        for i in now { if lumps[i].level == ALONE { lumps[i].level = level; order.push(i) } }
+        let next = first
+        while next < order.len() {
+            let i = order[next]
+            next += 1
+            for k in 0..6u64 {
+                let link = lumps[i].links[k]
+                if link >= HELD || lumps[link.to_u64()].level != ALONE { continue }
+                if k > 1 { soon.push(link.to_u64()); continue }
+                lumps[link.to_u64()].level = level
+                order.push(link.to_u64())
+            }
+        }
+        now = std.mem.take(mut soon)
+        level += 1
+    }
+    let turn: Vec<u64> = Vec.filled(lumps.len(), 0)
+    for n in 0..order.len() { turn[order[n]] = n }
+    for i in order {
+        let most: u32 = 0
+        for k in 0..6u64 {
+            let link = lumps[i].links[k]
+            if link == ALONE || link < HELD && turn[link.to_u64()] >= turn[i] { continue }
+            let before = if link == HELD { 0 } else { lumps[link.to_u64()].level }
+            if before + (if k > 1 { 1u32 } else { 0 }) != lumps[i].level { continue }
+            let area = if k == 0 { ALONE } else { lumps[i].areas[k] }
+            if area > most { most = area; lumps[i].down = k }
+        }
+        lumps[i].weight = lumps[i].count.to_f32()
+        lumps[i].middle = lumps[i].at.vec3().add(geo.vec3(0.5, 0.5, 0.5)).scale(wide.to_f32() * lumps[i].weight)
+    }
+    for n in 0..order.len() {
+        let i = order[order.len() - 1 - n]
+        let link = lumps[i].links[lumps[i].down]
+        if link >= HELD { continue }
+        let (weight, middle) = (lumps[i].weight, lumps[i].middle)
+        lumps[link.to_u64()].weight += weight
+        lumps[link.to_u64()].middle = lumps[link.to_u64()].middle.add(middle)
+    }
+}
+
+/// The places near the worst one that carry more than they can, or nothing. `a` and `b` are the corners of what changed.
+///
+/// A beam of a metre in height that reaches out as far as its `strong` is at its limit; with its height grows how much it carries, as in a true beam. A column breaks when much more than it weighs stands on it.
+fn Grid.weakest(me: Grid, a: Spot, b: Spot, metres: f32) -> Option<Crack> {
+    let wide = lump_wide(metres)
+    let lumps = me.lumps(a, b, wide)
+    load(mut lumps, wide)
+    let known: Map<Spot, u64> = Map.new()
+    for i in 0..lumps.len() { known.insert(lumps[i].at, i) }
+    let cracks: Vec<(u64, Crack)> = []
+    let ratios: Vec<f32> = Vec.filled(lumps.len(), 0.0)
+    let worst: f32 = 1.0
+    for i in 0..lumps.len() {
+        let one = lumps[i]
+        if one.down == 6 { continue }
+        let way = AROUND[one.down]
+        let (ratio, slices) = if way.y != 0 {
+            (one.weight * metres / one.areas[one.down].to_f32() / (6.0 * one.strong * one.strong), [side_of(one.at, wide, way)].to_vec())
+        } else {
+            let (lowest, counted) = (i, false)
+            while known.lookup(lumps[lowest].at.sub(spot(0, 1, 0))) is .Some(under) && lumps[under].areas[one.down] > 0 { lowest = under; if lumps[under].down == one.down { counted = true; break } }
+            if counted { continue }
+            me.beam(lumps, known, lowest, one.down, wide, metres)
+        }
+        if ratio <= 1.0 { continue }
+        worst = std.num.max(worst, ratio)
+        ratios[i] = ratio
+        cracks.push((i, Crack { ratio, slices }))
+    }
+    let all: Vec<(Spot, Spot)> = []
+    for (i, crack) in cracks {
+        let carrier = lumps[i].links[lumps[i].down]
+        if crack.ratio < worst * 0.7 || carrier < HELD && ratios[carrier.to_u64()] >= crack.ratio { continue }
+        for slice in crack.slices { all.push(slice) }
+    }
+    if all.is_empty() { .None } else { .Some(Crack { ratio: worst, slices: all }) }
+}
+
+/// The lumps above each other that reach out together as one beam, from the lowest one on.
+fn Grid.beam(me: Grid, lumps: [Lump], known: Map<Spot, u64>, lowest: u64, k: u64, wide: i32, metres: f32) -> (f32, Vec<(Spot, Spot)>) {
+    let way = AROUND[k]
+    let (pull, area, strong, count) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let slices: Vec<(Spot, Spot)> = []
+    let i = lowest
+    while true {
+        let one = lumps[i]
+        if one.areas[k] == 0 { break }
+        slices.push(side_of(one.at, wide, way))
+        area += one.areas[k].to_f32()
+        strong += one.strong
+        count += 1.0
+        if one.down == k {
+            let edge = one.at.vec3().add(geo.vec3(0.5, 0.5, 0.5)).add(way.vec3().scale(0.5)).scale(wide.to_f32())
+            pull += (one.middle.x - edge.x * one.weight) * -way.x.to_f32() + (one.middle.z - edge.z * one.weight) * -way.z.to_f32()
+        }
+        i = known.lookup(one.at.add(spot(0, 1, 0))) ?? break
+    }
+    strong = strong / count
+    (2.0 * pull * metres / (area * area / wide.to_f32()) / (strong * strong), slices)
+}

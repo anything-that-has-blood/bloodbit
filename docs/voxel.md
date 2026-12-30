@@ -69,6 +69,19 @@ world.pictures(mut app.scene, [app.pixels("turf.png") ?? return, app.pixels("ban
 - `world.wear(material, clear)` takes a second material for the clear ones, where `COLOR.a` says how solid a voxel is. With pictures in a look of your own, see `Model.pictures`.
 - `tools/bit breach.cases level looks` shows them. In `tarn` the mod [Workshop](../examples/tarn/mods/workshop/add/blocks.toml) adds glass, steps and fences.
 
+## What breaks under its load
+
+```blood
+let wood = land.paint(voxel.Paint { colour: geo.hex(0xb98552), strong: 5.0 })   // a beam of it, a metre high, reaches out 5 metres
+world.strain(app.scene, built, 1.0)                                          // after the player built something; `hit` does it alone
+```
+
+- Each step breaks at most one crack at the place with the most load, and looks again, so a bridge falls in a row of cracks. Then the pieces are loose parts as ever.
+- A beam four times as high reaches out twice as far, and one with a support at both ends twice as far as one with a support at one end. Thin legs below a heavy tower are crushed.
+- Rock with `strong` 0 never breaks, and it holds all that touches it. Give `strong` only to what is built: the search goes through all breakable voxels that hang together, at most 20,000 lumps of about 40 cm.
+- It is a rule for a game and no statics: each lump gives its whole weight to one neighbour, all voxels weigh the same, and loose parts do not break under what lies on them.
+- `tools/bit breach.cases level strain` is a bridge to shoot at.
+
 ## Light that walls stop
 
 ```blood
@@ -138,6 +151,7 @@ The first number comes from a quieter run, the second from one with three progra
 | Light after a lamp was put down in that land, on an Intel Xeon with 2.3 GHz and four times as many programs as threads | 0.5 ms | 0.14 ms |
 | Light after a hit of 12 voxels across, on the same busy Xeon | 2.2 ms | 0.5 ms |
 | Light of the whole land, 32 MB, on the same busy Xeon | 1,100 ms | |
+| A look for what carries too much, in a breakable house of 20 x 10 x 20 m in voxels of 10 cm, on the same busy Xeon | 3.9 ms, at worst 14 ms | |
 | Its new meshes (at most 9 chunks), on one thread | 1.7 to 3.4 ms | 0.4 ms |
 | A step of 200 loose parts that all roll on hills (up to 1,200 contacts), on one thread | 4.6 to 12 ms | 0.4 ms |
 | A line across the whole land | 0.006 to 0.03 ms | |
