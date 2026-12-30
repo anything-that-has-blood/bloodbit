@@ -439,7 +439,7 @@ the shortest that wins: `load bots-won`, 26.1 s
 
   Three equal lines say that skill does not count. A good one that loses says that the goal needs a plan of more than 2 s, or that it is too hard. It is the last step of its call; `expect players.normal > 0.3` works in the next one, and `load bots-good` is the fastest that won.
 - Nobody looks at their pictures: `app.unseen` is true, and `pixel` paints nothing. A game that paints by itself can ask it too, but its rules must not. The step `same` plays the input once in this way and once with all pictures, so it finds rules that depend on a picture.
-- `load bots-still` is a session in which the scene stopped to move for 10 s.
+- `load bots-still` is a session in which the scene stopped to move for 10 s. The time in the pause menu does not count. The answer names the button or the slider that has the arrow keys there: a button that the player clicked keeps them until `app.menu.focus(bloodbit.Control {})`.
 - `expect bots.won = 1` and `expect bots.faults = 0` after `bots` are limits in a test, see [`examples/coins/test.txt`](../examples/coins/test.txt).
 - They play up to 60 s of your time. The same seed gives the same sessions when that is enough for all. For a large game use `tools/bit GAME fast bots 100 for 20`.
 

@@ -386,6 +386,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Repaired
 
+- `tools/bit GAME bots` no longer calls a game that stands in its pause menu a finding, and names the button that has the arrow keys where nothing in the scene moved ([api.md](api.md)).
 - Loads of `goods` that a carrier gave back keep their turn after a save. Before, a town that was saved and loaded could send its lorries to other shops than one that went on.
 - In `balsa` the arrow keys and Space belong to the camera and the time again after a click on a tool, and the first panel keeps them until a town begins. Before, they went through the buttons, and the bots found a town in which nothing moved.
 - A pile of bodies that is saved and read goes to sleep in the same step as the first one, also when a body lay turned.
