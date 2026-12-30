@@ -70,17 +70,19 @@ fn thumbs_fit(count: u64, free: geo.Vec2) -> (u64, f32) {
     best
 }
 
-/// How far from the lower edge something of this size in the middle must stand, so that no thumb covers it: at least `away`.
-fn above_thumbs(pieces: [Pane], room: geo.Vec2, size: geo.Vec2, away: f32) -> f32 {
-    let far = away
-    for _ in 0..pieces.len() {
-        for piece in pieces {
-            let beside = piece.at.x >= (room.x + size.x) * 0.5 || piece.at.x + piece.size.x <= (room.x - size.x) * 0.5
-            let top = room.y - far - size.y
-            if !beside && piece.at.y < top + size.y && piece.at.y + piece.size.y > top { far = room.y - piece.at.y + GAP }
+/// How far from the upper or the lower edge a panel of this size stands, so that no stick or button covers it: `away`, or as far as `from_` and more. Nothing when the window has no room for that.
+fn clear_of(thumbs: [geo.Rect], room: geo.Vec2, size: geo.Vec2, at: Corner, away: f32, from_: f32, gap: f32) -> Option<f32> {
+    let low = at is .BottomLeft | .Bottom | .BottomRight
+    let left = match at { .TopLeft | .BottomLeft => away, .TopRight | .BottomRight => room.x - away - size.x, _ => (room.x - size.x) * 0.5 }
+    let far = std.f32.max(away, from_)
+    for _ in 0..thumbs.len() {
+        for thumb in thumbs {
+            let beside = thumb.at.x >= left + size.x || thumb.end().x <= left
+            let top = if low { room.y - far - size.y } else { far }
+            if !beside && thumb.at.y < top + size.y && thumb.end().y > top { far = (if low { room.y - thumb.at.y } else { thumb.end().y }) + gap }
         }
     }
-    if far + size.y > room.y { away } else { far }
+    if far + size.y > room.y { .None } else { .Some(far) }
 }
 
 /// The lines for the page and for SDL, which count from the corner of the window, when the buttons or the window changed.
@@ -90,9 +92,10 @@ fn App.glass_lines(mut app: App) -> Option<str> {
     let edge = app.menu.ui.whole_window().at.over(-dense)
     let fresh = std.mem.take(mut app.glass_new)
     let drawn = app.menu.ui.screen.touched || app.place.on_a_phone()
-    if !fresh && room == app.glass_room && edge == app.glass_edge && drawn == app.glass_drawn { return .None }
+    if !fresh && room == app.glass_room && edge == app.glass_edge && dense == app.glass_dense && drawn == app.glass_drawn { return .None }
     app.glass_room = room
     app.glass_edge = edge
+    app.glass_dense = dense
     app.glass_drawn = drawn
     let pieces: Vec<Pane> = []
     if drawn { pieces = app.glass.pieces(room) }
@@ -102,28 +105,35 @@ fn App.glass_lines(mut app: App) -> Option<str> {
     .Some(lines)
 }
 
-/// After `glass_lines`: whether fingers play, and the corner that menus leave to the small buttons. It stays free while the pause menu has the window.
+/// After `glass_lines`: whether fingers play, and the room that panels leave to the stick and the buttons. It stays free while the pause menu has the window.
 fn App.take_glass(mut app: App, fingers: bool) {
     app.hints.fingers = fingers || app.menu.ui.screen.touched
     app.hints.stale = true
     if app.pause.open { return }
     let corner = geo.Vec2.ZERO
-    if app.hints.fingers { for piece in app.glass.pieces(app.glass_room) { if piece.is_small() { corner = corner.max(geo.vec2(app.glass_room.x - piece.at.x + GAP, piece.at.y + piece.size.y + GAP)) } } }
+    let pieces: Vec<Pane> = if app.hints.fingers { app.glass.pieces(app.glass_room) } else { [] }
+    for piece in pieces { if piece.is_small() { corner = corner.max(geo.vec2(app.glass_room.x - piece.at.x + GAP, piece.at.y + piece.size.y + GAP)) } }
     let dense = app.dense()
     app.menu.free_corner(corner.scale(dense))
+    app.menu.keep_off([piece.area(dense) for piece in pieces], GAP * dense)
 }
+
+fn Pane.area(me: Pane, dense: f32) -> geo.Rect { geo.Rect { at: me.at.scale(dense), size: me.size.scale(dense) } }
 
 fn Pane.is_small(me: Pane) -> bool { me.button == PadButton.Start.number() || me.button == PadButton.Back.number() }
 
 /// What fingers press on a phone, with its place in the menus: "stick", and the names of the buttons. Nothing on a computer.
 pub fn App.thumbs(app: App) -> Vec<(str, geo.Rect)> {
     if !app.hints.fingers { return [] }
+    if app.glass_drawn { return [(name.clone(), geo.Rect { at: app.menu.ui.control_get_position(disc.number), size: app.menu.ui.control_get_size(disc.number) }) for (name, disc) in app.glass_controls if name != ""] }
     let dense = app.dense()
-    [(if piece.button == STICK { "stick" } else { piece.name.clone() }, geo.Rect { at: piece.at.scale(dense), size: piece.size.scale(dense) }) for piece in app.glass.pieces(app.glass_room)]
+    [(piece.called(), piece.area(dense)) for piece in app.glass.pieces(app.glass_room)]
 }
 
+fn Pane.called(me: Pane) -> str { if me.button == STICK { "stick" } else { me.name.clone() } }
+
 /// Whether a control is a part of the stick or the buttons that the engine paints for fingers.
-pub fn App.is_thumb(app: App, node: u64) -> bool { app.glass_controls.contains(Control { number: node }) }
+pub fn App.is_thumb(app: App, node: u64) -> bool { app.glass_controls.any({ (one: (str, Control)) -> bool => one.1.number == node }) }
 
 /// Words of a round button in lines of about so many letters, the letters of the longest line, and the count of the lines.
 fn broken(name: str, most: u64) -> (str, u64, u64) {
@@ -142,7 +152,7 @@ fn broken(name: str, most: u64) -> (str, u64, u64) {
 
 /// Native windows use the same positions as the page. SDL takes the fingers.
 fn App.draw_glass(mut app: App, pieces: [Pane]) {
-    for old in std.mem.take(mut app.glass_controls) { app.menu.remove(old) }
+    for (_, old) in std.mem.take(mut app.glass_controls) { app.menu.remove(old) }
     let scale = app.dense()
     for piece in pieces {
         let size = piece.size.scale(scale)
@@ -150,14 +160,17 @@ fn App.draw_glass(mut app: App, pieces: [Pane]) {
         let drawing = app.menu.drawing(Control {}, size.x, size.y)
         app.menu.move_to(drawing, at.x, at.y)
         app.menu.ui.control_set_mouse_filter(drawing.number, 2)
-        app.glass_controls.push(drawing)
+        app.glass_controls.push((piece.called(), drawing))
         let r = size.x * 0.5
         if piece.button == STICK {
             app.menu.draw(drawing, [Stroke.disc(r, r, r, WHITE, 0.45), Stroke.disc(r, r, r - 2.0 * scale, 0x101419, 0.42), Stroke.disc(r, r, r * 0.42, WHITE, 0.35)])
         } else {
             if size.x == size.y { app.menu.draw(drawing, [Stroke.disc(r, r, r, WHITE, 0.45), Stroke.disc(r, r, r - 2.0 * scale, 0x101419, 0.42)]) } else { app.menu.draw(drawing, [Stroke.box(0.0, 0.0, size.x, size.y, 0x101419, 0.42)]) }
             let (words, longest, lines) = broken(piece.name, ((piece.size.x - 8.0) / 8.4).to_u64())
-            let font = std.f32.min(14.0 * scale, std.f32.min((size.x - 8.0 * scale) / (longest.to_f32() * 0.6), size.y * 0.8 / (lines.to_f32() * 1.4)))
+            let across = 1.0 / (longest.to_f32() * 0.6)
+            let fits = std.f32.min((size.x - 8.0 * scale) * across, size.y * 0.8 / (lines.to_f32() * 1.4))
+            // Large letters: more lines get only the width that a disc has above and below its middle.
+            let font = std.f32.max(std.f32.min(14.0 * scale, fits), std.f32.min(14.0, if lines > 1 { std.f32.min(size.x * 0.75 * across, fits) } else { fits }))
             let label = app.label(words)
             app.menu.letters(label, font.to_u32())
             app.menu.ui.label_set_middle(label.number)
@@ -165,7 +178,7 @@ fn App.draw_glass(mut app: App, pieces: [Pane]) {
             app.menu.ui.control_set_size(label.number, least)
             app.menu.move_to(label, at.x + (size.x - least.x) * 0.5, at.y + (size.y - least.y) * 0.5)
             app.menu.ui.control_set_mouse_filter(label.number, 2)
-            app.glass_controls.push(label)
+            app.glass_controls.push(("", label))
         }
     }
 }

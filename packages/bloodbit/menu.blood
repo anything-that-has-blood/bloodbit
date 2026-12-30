@@ -6,6 +6,9 @@ namespace bloodbit
 
 @derive(Copy, Eq, std.Show) pub enum Corner { TopLeft, Top, TopRight, Left, Middle, Right, BottomLeft, Bottom, BottomRight }
 
+/// A panel that `anchor` put `away` from an edge. On a phone it stands `lift` farther from it.
+@derive(Copy) struct Cornered { box: u64, at: Corner, away: f32, lift: f32 = 0.0 }
+
 pub struct Menu {
     ui: engine.Engine
     signals: Vec<u64> = []
@@ -19,9 +22,12 @@ pub struct Menu {
     looks: Vec<Look> = []
     awaited: Vec<Awaited> = []
     panels: Vec<(u64, f32)> = []
-    /// The panels in the upper right corner with their distance from it, and how much of that corner the small buttons of a phone have.
-    cornered: Vec<(u64, f32)> = []
+    /// The panels at the upper and the lower edge, and how much of the upper right corner the small buttons of a phone have.
+    cornered: Vec<Cornered> = []
     corner: geo.Vec2 = geo.Vec2.ZERO
+    /// Where the stick and the buttons for fingers lie, and what stays free round them.
+    thumbs: Vec<geo.Rect> = []
+    thumbs_gap: f32 = 0.0
     glides: Vec<Glide> = []
     /// The layer behind all menus, for the signs over things.
     behind: Control = Control {}
@@ -39,6 +45,8 @@ pub struct Menu {
     /// The labels of `text`, the width that each one wants, and the longest line of the window that they have now.
     texts: Vec<(u64, f32)> = []
     fitted: f32 = 0.0
+    /// The lists of `scroll`.
+    scrolls: Vec<Control> = []
     /// How large the game wants the menus, and how much larger the player wants them.
     much: f32 = 1.0
     larger: f32 = 1.0
@@ -82,11 +90,11 @@ pub fn Menu.anchor(mut me: Menu, panel: Control, at: Corner, away: f32 = 16.0) {
 }
 
 fn Menu.anchor_box(mut me: Menu, box: u64, at: Corner, away: f32) {
-    me.cornered.retain({ (one: (u64, f32)) -> bool => one.0 != box })
+    me.cornered.retain({ (one: Cornered) -> bool => one.box != box })
     anchor_panel(mut me.ui, box, at, away)
-    if at != .TopRight { return }
-    me.cornered.push((box, away))
-    me.leave_corner(box, away)
+    if at is .Left | .Middle | .Right { return }
+    me.cornered.push(Cornered { box, at, away })
+    if at == .TopRight { me.leave_corner(box, away) }
 }
 
 /// Below the small buttons of a phone that stands, and beside those of one that lies.
@@ -100,7 +108,36 @@ fn Menu.leave_corner(mut me: Menu, box: u64, away: f32) {
 fn Menu.free_corner(mut me: Menu, corner: geo.Vec2) {
     me.corner = corner
     let cornered = std.mem.take(mut me.cornered)
-    for (box, away) in cornered { if me.ui.lives(box) { me.leave_corner(box, away); me.cornered.push((box, away)) } }
+    for one in cornered { if me.ui.lives(one.box) { if one.at == .TopRight { me.leave_corner(one.box, one.away) }; me.cornered.push(one) } }
+}
+
+/// The stick and the buttons for fingers lie at other places now.
+fn Menu.keep_off(mut me: Menu, move thumbs: Vec<geo.Rect>, gap: f32) {
+    if thumbs == me.thumbs { return }
+    me.thumbs = move thumbs
+    me.thumbs_gap = gap
+    for i in 0..me.cornered.len() { me.lift(i, 0.0) }
+}
+
+/// Panels that the stick or a button would cover go farther from their edge. One that grew and went away stays there, so that it does not jump with each new word.
+fn Menu.leave_thumbs(mut me: Menu) {
+    if me.thumbs.is_empty() { return }
+    let room = me.ui.points()
+    for i in 0..me.cornered.len() {
+        let one = me.cornered[i]
+        if one.at == .TopRight || !me.ui.lives(one.box) { continue }
+        if !me.ui.is_shown(one.box) { me.lift(i, 0.0); continue }
+        let size = me.ui.control_get_combined_minimum_size(one.box)
+        let far = clear_of(me.thumbs, room, size, one.at, one.away, one.away + one.lift, me.thumbs_gap) ?? clear_of(me.thumbs, room, size, one.at, one.away, 0.0, me.thumbs_gap) ?? one.away
+        me.lift(i, far - one.away)
+    }
+}
+
+fn Menu.lift(mut me: Menu, i: u64, lift: f32) {
+    let one = me.cornered[i]
+    if one.lift == lift || !me.ui.lives(one.box) { return }
+    me.cornered[i].lift = lift
+    me.ui.control_shift_offsets(one.box, geo.vec2(0.0, if one.at is .TopLeft | .Top { lift - one.lift } else { one.lift - lift }))
 }
 
 fn anchor_panel(mut ui: engine.Engine, box: u64, at: Corner, away: f32) {
@@ -210,6 +247,34 @@ pub fn Menu.list(mut me: Menu, parent: Control, width: f32, height: f32) -> Cont
     let made = me.column(Control { number: box })
     me.ui.control_set_flags(made.number, 3, 1)
     made
+}
+
+/// A column as high as what is put into it, which scrolls while the window is too low for that: for a panel that must fit a phone that lies, also with very large letters. One for each panel.
+pub fn Menu.scroll(mut me: Menu, parent: Control) -> Control {
+    let made = me.list(parent, 0.0, 0.0)
+    me.scrolls.push(made)
+    made
+}
+
+fn Menu.fit_lists(mut me: Menu) {
+    let lists = [one for one in std.mem.take(mut me.scrolls) if me.lives(one)]
+    for list in lists { me.fit_list(list) }
+    me.scrolls = move lists
+}
+
+fn Menu.fit_list(mut me: Menu, list: Control) {
+    let scroll = me.whole_list(list)
+    let box = scroll
+    let above = me.ui.node_get_parent(box)
+    while above != 0 && me.ui.is_control(above) { box = above; above = me.ui.node_get_parent(above) }
+    let away: f32 = 0.0
+    for one in me.cornered { if one.box == box { away = one.away + one.lift } }
+    let need = me.ui.control_get_combined_minimum_size(list.number).y
+    let round = me.ui.control_get_combined_minimum_size(box).y - me.ui.control_get_combined_minimum_size(scroll).y
+    let high = geo.clamp(me.ui.points().y - away - round, std.f32.min(need, 40.0), need)
+    me.ui.control_set_custom_minimum_size(scroll, geo.vec2(0.0, high))
+    // The frame of the button that has the keys goes over the edge of the list.
+    me.ui.control_set_clip(scroll, high < need)
 }
 
 /// A bar that is full at 1.

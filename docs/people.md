@@ -39,7 +39,7 @@ For the letters of each language see [Icons and languages](menus.md#icons-and-la
 `app.pause_menu()` or `app.settings(panel)` has a row for each of these when the game has a use for it:
 
 - **Language**, with more than one in the file.
-- **Size of words**: normal, large (1.25) and very large (1.5). It makes all menus larger.
+- **Size of words**: normal, large (1.25) and very large (1.5). It makes all menus larger, also the words on the buttons for fingers. These buttons and the stick keep their place.
 - **Subtitles**: `app.subtitle(bark, "bark")` gives a sound its words, a name in the file or the words themselves. They stand on the window while the sound plays, with an arrow to the side from
   which it comes. A sound that the player is too far away to hear has none.
 - **Keys and buttons**: the first key of each action. With a gamepad in the hands the same list shows and changes the buttons of the gamepad.
@@ -69,7 +69,7 @@ Pressing Escape in `coins` gives "Paused, Go on, button", then "Settings, button
 ## Checks
 
 - `tools/bit GAME check words` finds words that a language does not have, places for values that differ, too few forms for numbers, and words that do not fit: it looks at the open menu in each
-  language and in five windows, and with very large words.
+  language and, also with very large words, in five windows: the present one, a computer, a wide screen, and a phone that lies and that stands.
 - `tools/bit GAME check colours` finds words that are hard to read (a contrast under 3, as the WCAG counts it), and things that most people see at once but that look like what is round them to
   people who mix up red and green, or blue and yellow. One man of twelve does. A rim, another brightness or a sign repairs it.
 - `check` without a word does both of them too. It looks at one place and time: open a menu first to check it, `tools/bit coins press Escape check words colours`.

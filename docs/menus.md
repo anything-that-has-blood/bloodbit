@@ -22,7 +22,9 @@ window, `app.label(words, x, y)` and `menu.move_to` keep away from the notch and
 keep the same distance, so the middle stays the middle. A press on a `menu.field` opens the keyboard above which the field stays; Enter, the back button and a press elsewhere close it.
 
 The small buttons for the pause and the view lie in the upper right corner. A panel at `.TopRight` leaves it to them by itself: it stands below them on a phone that stands, and beside them on one that lies.
-What you put there by hand (`move_to`, a wide panel at `.Top`) does not: `app.thumbs()` has the places of all buttons for fingers, and `check menus` names what is under one.
+The other panels at the upper and the lower edge go up or down as far as the stick and the buttons need, and stay there when their words get shorter again. The stick and the buttons keep their size and their place when the player takes larger letters.
+A panel that is too high for that, one at `.Left`, `.Right` or `.Middle`, and what you put there by hand (`move_to`) does not move: `app.thumbs()` has the places of all buttons for fingers, and `check menus` names what is under one, and a stick or a button that leaves the window.
+A phone that lies is only 232 points high with very large letters: three lines fit above the stick. `airmail` shows its dial or its long sentence there, not both.
 
 `tools/bit GAME resize 1688 780 phone look` shows a phone that lies, `resize 780 1688 phone` one that stands: two pixels for each point, a notch, and the stick and buttons of `app.touch`.
 `check menus` looks at both. Such a window is only 390 points wide, so a long row needs `menu.columns(grid, 1)` there, and with `app.fingers()` the buttons on the glass may do the work of a list.
@@ -30,6 +32,7 @@ What you put there by hand (`move_to`, a wide panel at `.Top`) does not: `app.th
 ## Lists and long words
 
 `menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view.
+`menu.scroll(panel)` is a column as high as what is in it, which scrolls only while the window is too low: put the long part of a panel into it, and the panel fits a phone that lies, also with very large letters.
 `menu.text(panel, words, 330.0)` breaks long words into lines of that width, and shorter ones as long as the window is narrower.
 
 ## The mouse and the keys
@@ -74,7 +77,7 @@ A field in which the player writes shows Arabic letters unjoined and from left t
   `app.start_again()` begins the game again. Where the window shows hints (`app.action`, `app.hints`), the last one is "Escape Pause", or "Start Pause" with a gamepad, and a click on it opens the menu; an action of yours with that key takes its place. `bloodbit.PauseWords` has other words; a line with no words is not there. For more than one language see [people.md](people.md).
 - **Settings**: sound, the fineness of the picture, the size of the words, the language, subtitles, the whole screen, and the first key (or button of the gamepad) of each `app.action`. The player presses a key, and an action that had it gets the old one.
   A game with `app.lever` has one more page there while a wheel, pedals, a flight stick or a throttle is plugged in: which axis or button does what, and how it feels (`GearWords`).
-  All of it stays with `app.save`. They are in the pause menu; `app.settings(panel)` puts them into a menu of your own.
+  All of it stays with `app.save`. They are in the pause menu; `app.settings(panel)` puts them into a menu of your own. The pause menu scrolls in a small window and puts its two columns below each other in a narrow one. Keep the words of `app.option` short: 22 letters fit a phone that stands with very large letters.
   `app.option("rain", "Rain")` in `start` adds a check box of the game, for example for an effect that costs time. `app.chosen("rain")` asks for it in `turn`, and `app.choose("rain", false)` switches it, for example with a key.
 - **Bags**: `let bag = menu.bag(panel, 6, 24)` is a grid of cells. `menu.give(bag, bloodbit.Goods { icon: "apple", count: 3, words: "Apple" })`, `menu.take(bag, "apple", 2)`, `menu.lay(bag, cell, goods)`
   and `menu.goods(bag, cell)`. The player drags a thing to another cell, also of another bag, or presses one cell and then the other. `menu.changed(bag)` tells it to the game.
