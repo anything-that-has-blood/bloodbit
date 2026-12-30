@@ -332,7 +332,8 @@ fn Fight.measure(mut me: Fight, scene: bloodbit.Scene, seconds: f32) {
     }
 }
 
-@derive(Copy) struct Met { foe: u64, zone: u64, pass: Pass, blade: u64 }
+/// `way` is how the place on the blade moved, in metres for the whole turn, and `share` the part of the turn before the touch.
+@derive(Copy) struct Met { foe: u64, zone: u64, at: geo.Place, way: geo.Vec3, share: f32 }
 
 /// Farther than this from middle to middle no blade is measured, in metres.
 const FAR: f32 = 6.0
@@ -347,46 +348,57 @@ fn Fight.strike(mut me: Fight, mut scene: bloodbit.Scene, who: u64, space: bump.
     if me.all[who].spent { return }
     let tale = me.all[who].tale.clone() ?? Tale { move_: me.all[who].doing.clone() }
     tale.sharp = true
-    let all: Vec<Met> = []
-    for foe in 0..me.all.len() {
-        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() || me.all[who].met.contains(foe) || me.gap(who, foe) > FAR { continue }
-        let best: Option<Met> = .None
-        for b in 0..me.all[who].blades.len() {
-            let blade = me.all[who].blades[b]
-            if one.blade != "" && blade.name != one.blade { continue }
-            for z in 0..me.all[foe].zones.len() {
-                let zone = me.all[foe].zones[z]
-                let found = pass(blade.rod, (blade.before, blade.now), zone.rod, (zone.before, zone.now), begin, end)
-                if me.all[who].met.is_empty() && found.gap < tale.near { tale.near = found.gap; tale.to = foe; tale.zone = zone.name.clone(); tale.time = time - me.all[who].went * (1.0 - found.share) }
-                if found.gap > 0.0 { continue }
-                if best is .Some(old) { if old.pass.share < found.share || old.pass.share == found.share && !zone.shields { continue } }
-                best = .Some(Met { foe, zone: z, pass: found, blade: b })
+    if me.draws { me.draw_way(who, one.blade, begin, end) }
+    let targets = me.targets(who, FAR, me.all[who].met.clone())
+    let blades = [blade.clone() for blade in me.all[who].blades if one.blade == "" || blade.name == one.blade]
+    for part in 0..PARTS {
+        let (from_, to) = (std.f32.max(begin, part.to_f32() / PARTS.to_f32()), std.f32.min(end, (part + 1).to_f32() / PARTS.to_f32()))
+        if from_ >= to || me.all[who].spent { continue }
+        targets.stand(me, to)
+        for blade in blades {
+            if me.all[who].met.is_empty() { me.come_near(who, blade, targets, to, mut tale) }
+            while !me.all[who].spent {
+                let hit = swung(targets.space, blade.rod.shape(), blade.rod.held(), (blade.before, blade.now), from_, to) ?? break
+                let met = targets.shield_at(me, blade, hit)
+                targets.drop(met.foe)
+                let stood = me.stands(who)
+                let way = hit.at.sub(stood)
+                if space.ray(stood, way, asked) is .Some(wall) { if wall.distance < way.length() - 0.05 { tale.hidden = true; continue } }
+                tale.end = me.judge(mut scene, who, Met { foe: met.foe, zone: met.zone, at: hit.at, way: hit.speed, share: hit.share }, one, me.all[who].doing.clone(), seconds)
             }
         }
-        if best is .Some(met) { all.push(met) }
-    }
-    all.sort_by({ (a: Met, b: Met) -> std.Ordering => if a.pass.share < b.pass.share { .Less } else if a.pass.share > b.pass.share { .Greater } else { a.foe.cmp(b.foe) } })
-    if me.draws { me.draw_way(who, one.blade, begin, end) }
-    for met in all {
-        if me.all[who].spent { break }
-        let from_ = me.stands(who)
-        let way = met.pass.at.sub(from_)
-        if space.ray(from_, way, asked) is .Some(wall) { if wall.distance < way.length() - 0.05 { tale.hidden = true; continue } }
-        tale.end = me.judge(mut scene, who, met, one, me.all[who].doing.clone(), seconds)
     }
     me.all[who].tale = .Some(tale)
+}
+
+/// Keeps how near the blade came to a zone, for `Fight.why`.
+fn Fight.come_near(me: Fight, who: u64, blade: Blade, targets: Targets, share: f32, mut tale: Tale) {
+    let stand = blade.before.toward(blade.now, share)
+    for one in targets.all {
+        let zone = me.all[one.foe].zones[one.zone]
+        let gap = blade.rod.gap(stand, zone.rod, zone.before.toward(zone.now, share))
+        if gap < tale.near { tale.near = gap; tale.to = one.foe; tale.zone = zone.name.clone(); tale.time = me.all[who].time - me.all[who].went * (1.0 - share) }
+    }
+}
+
+/// The zone that a blade met, or the shield of the same fighter that it touches there too.
+fn Targets.shield_at(me: Targets, fight: Fight, blade: Blade, hit: bump.Swung) -> Target {
+    let met = me.of(hit.body)
+    if fight.all[met.foe].zones[met.zone].shields { return met }
+    me.space.touches(blade.rod.shape(), hit.place, { touch => let one = me.of(touch.body); if one.foe == met.foe && fight.all[one.foe].zones[one.zone].shields { met = one } }, bump.Asked { turn: hit.turn, spare: 0.01 })
+    met
 }
 
 /// What a touch becomes. It gives the words of what happened. A `shot` comes from afar, so nothing of it stops who shot.
 fn Fight.judge(mut me: Fight, mut scene: bloodbit.Scene, who: u64, met: Met, one: Move, move_: str, seconds: f32, shot: bool = false) -> str {
     let foe = met.foe
     let (name, worth, shields) = (me.all[foe].zones[met.zone].name.clone(), me.all[foe].zones[met.zone].worth, me.all[foe].zones[met.zone].shields)
-    let way = met.pass.way.over(std.f32.max(seconds, 0.001))
+    let way = met.way.over(std.f32.max(seconds, 0.001))
     let hard = geo.clamp(way.length() / 16.0, 0.2, 1.0)
-    let event = Event { deed: .Cut, by: who, to: foe, move_: move_.clone(), zone: name.clone(), at: met.pass.at, way, hard }
+    let event = Event { deed: .Cut, by: who, to: foe, move_: move_.clone(), zone: name.clone(), at: met.at, way, hard }
     let there = me.stands(who).sub(me.stands(foe)).with_y(0.0).normalized()
     let front = scene.world_turn(me.all[foe].figure).apply(geo.Vec3.FORWARD).with_y(0.0).normalized().dot(there)
-    let time = me.all[foe].time - me.all[foe].went * (1.0 - met.pass.share)
+    let time = me.all[foe].time - me.all[foe].went * (1.0 - met.share)
     let its = if me.now(foe) is .Some(at) { me.moves.all[at].clone() } else { Move {} }
     if !shot { me.all[who].met.push(foe) }
     if within(its.safe, time) { event.deed = .Slip; me.events.push(event); return "it met `$name`, but `${me.all[foe].doing}` is safe from ${its.safe.x} to ${its.safe.y} s and was at $time s" }

@@ -1,17 +1,19 @@
 /// What a blade went through between two turns. The way is an arc, as an arm swings, and the thing that it may hit moves at the same time.
 namespace feats
 
-/// A blade turns by at most so much in one part of its way, in radians: its edge then leaves the true arc by 3 millimetres.
-const PART: f32 = 0.12
-const MOST_PARTS: u32 = 32
-/// So often the moment of a touch is halved inside of a part.
-const FINER: u32 = 9
+/// A turn is cut into so many parts: in each one the bodies stand where they are at its end, and the blade swings through them.
+pub const PARTS: u32 = 4
 
 /// Two ends and a round skin. A ball has the same two ends.
 @derive(Copy, std.Show, papers.Kept) pub struct Rod { pub from_: geo.Vec3 = geo.Vec3.ZERO, pub to: geo.Vec3 = geo.Vec3.ZERO, pub radius: f32 = 0.0 }
 
-/// A place and a turn in the world.
+/// A place and a turn in the world, or on the node that carries a thing.
 @derive(Copy, std.Show, papers.Kept) pub struct Stand { pub at: geo.Place = geo.Place.ZERO, pub turn: geo.Quat = geo.Quat.IDENTITY }
+
+/// Where a thing is after a share of its way from here to `to`, as an arm swings: `before.toward(now, 0.25)`.
+pub fn Stand.toward(me: Stand, to: Stand, share: f32) -> Stand { arc(me, to).at(share) }
+/// Where a thing stands in the world when it stands so on something at `me`.
+pub fn Stand.holds(me: Stand, on: Stand) -> Stand { Stand { at: me.apply(on.at.vec3()), turn: me.turn.mul(on.turn) } }
 
 /// The way from one stand to another one, round the point that both have in common, such as a shoulder.
 @derive(Copy) struct Arc { start: Stand, way: geo.Vec3, axis: geo.Vec3 = geo.Vec3.UP, angle: f32 = 0.0, hub: geo.Vec3 = geo.Vec3.ZERO, along: geo.Vec3 = geo.Vec3.ZERO }
@@ -42,44 +44,51 @@ fn Arc.at(me: Arc, share: f32) -> Stand {
 fn Stand.seen(me: Stand, at: geo.Place) -> geo.Vec3 { me.turn.inverse().apply(at.sub(me.at)) }
 fn Stand.apply(me: Stand, at: geo.Vec3) -> geo.Place { me.at.add(me.turn.apply(at)) }
 
-/// The nearest that a blade came to a rod on its way. `gap` is below 0 when it went in, `share` the part of the way before that, `at` the place on the blade, and `way` how that place moved, in metres for the whole way.
-@derive(Copy, std.Show) pub struct Pass { pub gap: f32, pub share: f32, pub at: geo.Place, pub way: geo.Vec3 }
+/// The first body of the space that a blade meets between two shares of its way through a turn. `held` is how the middle of its shape stands on what carries it, and `way` where that was a turn ago and is now.
+/// Cut the turn into `PARTS`, put the bodies that move to where they are at the end of each, and ask for each part. `share` and `speed` of the answer count for the whole turn.
+pub fn swung(space: bump.Space, blade: bump.Shape, held: Stand, way: (Stand, Stand), from_: f32, to: f32, asked: bump.Asked = bump.Asked {}) -> Option<bump.Swung> {
+    let whole = arc(way.0, way.1)
+    let (a, b) = (whole.at(from_).holds(held), whole.at(to).holds(held))
+    let hit = space.swing(blade, a.at, b.at, b.turn, bump.Asked { turn: a.turn, ..asked }) ?? return .None
+    .Some(bump.Swung { share: from_ + (to - from_) * hit.share, speed: hit.speed.over(std.f32.max(to - from_, 0.0001)), ..hit })
+}
 
-/// The first touch between `begin` and `end` of the way, or the nearest place when there is none. `blade` and `rod` count from their stands, which go from the first of the pair to the second. `finer` halves the last part so often.
-pub fn pass(blade: Rod, blade_way: (Stand, Stand), rod: Rod, rod_way: (Stand, Stand), begin: f32 = 0.0, end: f32 = 1.0, finer: u32 = FINER) -> Pass {
-    let (one, other) = (arc(blade_way.0, blade_way.1), arc(rod_way.0, rod_way.1))
-    let parts = std.num.min(MOST_PARTS, 1 + ((one.angle + other.angle) * (end - begin) / PART).to_u32())
-    let best = Swept { gap: std.f32.INFINITY, share: begin }
-    let together = blade.radius + rod.radius
-    for i in 0..parts {
-        let (from_, to) = (geo.mix(begin, end, i.to_f32() / parts.to_f32()), geo.mix(begin, end, (i + 1).to_f32() / parts.to_f32()))
-        let gap = swept(blade, one, rod, other, from_, to)
-        if gap - together > 0.0 { if gap < best.gap { best = Swept { gap, share: to } }; continue }
-        let (low, high) = (from_, to)
-        for _ in 0..finer { let middle = (low + high) * 0.5; if swept(blade, one, rod, other, low, middle) <= together { high = middle } else { low = middle } }
-        best = Swept { gap, share: high }
-        break
+fn Rod.long(me: Rod) -> f32 { me.from_.distance_to(me.to) }
+fn Rod.shape(me: Rod) -> bump.Shape { if me.long() < 0.0001 { .Ball { radius: me.radius } } else { .Capsule { radius: me.radius, height: me.long() + me.radius * 2.0 } } }
+/// The middle of the rod on its node.
+fn Rod.held(me: Rod) -> Stand { Stand { at: me.from_.lerp(me.to, 0.5).place(), turn: if me.long() < 0.0001 { geo.Quat.IDENTITY } else { geo.Quat.between(geo.Vec3.UP, me.to.sub(me.from_).normalized()) } } }
+
+/// How far a rod that stands so is from another one; below 0 they are in each other.
+fn Rod.gap(me: Rod, stand: Stand, other: Rod, its: Stand) -> f32 { line_to_line(its.seen(stand.apply(me.from_)), its.seen(stand.apply(me.to)), other.from_, other.to) - me.radius - other.radius }
+
+/// The zones of all whom one fighter can hit, as bodies for one turn.
+struct Targets { space: bump.Space = bump.Space {}, all: Vec<Target> = [] }
+@derive(Copy) struct Target { foe: u64, zone: u64, body: bump.Body, held: Stand }
+
+/// Those within `far` metres, without the ones in `but`.
+fn Fight.targets(me: Fight, who: u64, far: f32, but: Vec<u64> = []) -> Targets {
+    let made = Targets {}
+    for foe in 0..me.all.len() {
+        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() || but.contains(foe) || me.gap(who, foe) > far { continue }
+        for zone in 0..me.all[foe].zones.len() {
+            let rod = me.all[foe].zones[zone].rod
+            made.all.push(Target { foe, zone, held: rod.held(), body: made.space.add(rod.shape(), geo.Place.ZERO, tag: made.all.len()) })
+        }
     }
-    let (there, its) = (one.at(best.share), other.at(best.share))
-    let line = seen_blade(blade, there, its)
-    let on = nearest_shares(line.0, line.1, rod.from_, rod.to).0
-    let local = blade.from_.lerp(blade.to, on)
-    let at = there.apply(local)
-    let (before, after) = (one.at(std.f32.max(best.share - 0.05, 0.0)), one.at(std.f32.min(best.share + 0.05, 1.0)))
-    let span = std.f32.min(best.share + 0.05, 1.0) - std.f32.max(best.share - 0.05, 0.0)
-    Pass { gap: best.gap - together, share: best.share, at, way: after.apply(local).sub(before.apply(local)).over(std.f32.max(span, 0.001)) }
+    made
 }
 
-@derive(Copy) struct Swept { gap: f32, share: f32 }
-
-fn seen_blade(blade: Rod, there: Stand, its: Stand) -> (geo.Vec3, geo.Vec3) { (its.seen(there.apply(blade.from_)), its.seen(there.apply(blade.to))) }
-
-/// How far the line in a rod is from the surface that the line in the blade sweeps in this part of the way.
-fn swept(blade: Rod, one: Arc, rod: Rod, other: Arc, from_: f32, to: f32) -> f32 {
-    let (a, b) = seen_blade(blade, one.at(from_), other.at(from_))
-    let (c, d) = seen_blade(blade, one.at(to), other.at(to))
-    std.f32.min(line_to_triangle(rod.from_, rod.to, a, b, d), line_to_triangle(rod.from_, rod.to, a, d, c))
+/// Puts them where they are after this share of the turn.
+fn Targets.stand(mut me: Targets, fight: Fight, share: f32) {
+    for one in me.all {
+        let zone = fight.all[one.foe].zones[one.zone]
+        let there = zone.before.toward(zone.now, share).holds(one.held)
+        me.space.put(one.body, there.at, there.turn)
+    }
 }
+
+fn Targets.of(me: Targets, body: bump.Body) -> Target { me.all[me.space.tag(body)] }
+fn Targets.drop(mut me: Targets, foe: u64) { for one in me.all { if one.foe == foe { me.space.remove(one.body) } } }
 
 /// The shares along two lines where they are nearest to each other.
 fn nearest_shares(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> (f32, f32) {
@@ -99,24 +108,7 @@ fn nearest_shares(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> (f32, f
 }
 
 /// The least distance between the pieces from `a` to `b` and from `c` to `d`, in metres.
-pub fn line_to_line(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> f32 {
+fn line_to_line(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> f32 {
     let (first, second) = nearest_shares(a, b, c, d)
     a.lerp(b, first).distance_to(c.lerp(d, second))
-}
-
-/// How far a line is from a triangle; 0 when it goes through. The triangle may be flat, or only a point.
-pub fn line_to_triangle(from_: geo.Vec3, to: geo.Vec3, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3) -> f32 {
-    let normal = b.sub(a).cross(c.sub(a))
-    let wide = normal.length()
-    let least = std.f32.min(line_to_line(from_, to, a, b), std.f32.min(line_to_line(from_, to, b, c), line_to_line(from_, to, c, a)))
-    if wide < 1e-9 { return least }
-    let up = normal.over(wide)
-    let (high, low) = (from_.sub(a).dot(up), to.sub(a).dot(up))
-    if high * low <= 0.0 && high != low { if inside(from_.lerp(to, high / (high - low)), a, b, c, up) { return 0.0 } }
-    for (end, far) in [(from_, high), (to, low)] { if std.f32.abs(far) < least && inside(end.sub(up.scale(far)), a, b, c, up) { least = std.f32.abs(far) } }
-    least
-}
-
-fn inside(at: geo.Vec3, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, up: geo.Vec3) -> bool {
-    b.sub(a).cross(at.sub(a)).dot(up) >= 0.0 && c.sub(b).cross(at.sub(b)).dot(up) >= 0.0 && a.sub(c).cross(at.sub(c)).dot(up) >= 0.0
 }

@@ -12,7 +12,7 @@ The optional package `feats` has blows with their times, zones that they hit, co
 | sounds, sparks and shakes of the hits | [`Feel`](#how-a-hit-feels) |
 | hang, pull up, climb a box, jump over a wall | [`Mover`](#over-walls), in the place of a `bump.Walker` |
 | climb a whole wall, swim, slide, creep, cover | [more ways of the same `Mover`](#ivy-water-beams-and-cover) |
-| whether a bar or a blade meets a limb, alone | [`feats.pass`](#nothing-is-missed) |
+| whether a bar or a blade meets a body, alone | [`feats.swung`](#nothing-is-missed) |
 
 Damage with rules, such as poison and armour, is in [`rules`](rules.md): read `fight.events` and give the harm to it.
 
@@ -83,9 +83,9 @@ A press that comes too early counts for `fight.early` seconds, 0.3 at first.
 
 ## Nothing is missed
 
-Between two turns a blade goes along an arc, and each limb along its own. `Fight` measures the nearest place of the two on the whole way, so a hit does not depend on how many turns a second has. A blade hits one enemy one time in each move. A wall between them stops it: say its layer in `Fight.turn`.
+Between two turns a blade goes along an arc, and each limb along its own. `Fight` cuts the turn into four parts (`feats.PARTS`), puts the zones where they are at the end of each, and sweeps the blade through them with `space.swing`, so a hit does not depend on how many turns a second has. A blade hits one enemy one time in each move. A wall between them stops it: say its layer in `Fight.turn`.
 
-`feats.pass(rod, (before, now), other, (before, now))` is this measure alone: the gap, the moment and the place, for a rolling log or a propeller.
+`feats.swung(space, shape, held, (before, now), from_, to)` is this sweep alone, for one part of the turn: the body, the moment and the place, for a rolling log or a propeller. [steel](../examples/steel/duel.blood) uses it for its swords, with bodies of its own.
 
 ## Lock on
 

@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **The moves of `feats` for a fight with rules of its own**: `feats.answering`, `feats.within`, `Move.strikes` and `feats.moves_faults`. The two fighters of `steel` stand in a file of moves now, where a new value needs no compiler ([feats.md](feats.md#the-moves)).
+- **One sweep for all blades**: `feats.swung` takes a blade along the arc of an arm through the bodies of a space ([feats.md](feats.md#nothing-is-missed)).
 - **Soft 2D light on four threads**: `screen.radiance_beside` in `turn` and `screen.light_back` in `worked` ([pixel.md](pixel.md)).
 - **`app.back` gives a value of another thread back without a copy.** Before, each large job cost some milliseconds more in the turn that took it.
 - **One limp arm while the legs walk**: `scene.fall(hero, mut space, part: "upperarm.l")` lets only this limb and what it carries hang and swing, `scene.tow` takes it along, and `scene.soften` gives it back to the clip ([balance.md](balance.md#one-limp-arm)).
@@ -272,6 +273,10 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `land.Tiles`: a land of any size that loads in parts while the player walks, from rules or from files, with plants in the wind, wet ground and snow. **[fells](../examples/fells/fells.blood)** is a walk of 4 km, and [worlds.md](worlds.md#land-that-loads-in-parts) has all about it.
 - **`app.desk` is known in each `start`**, also when the game waits there for a file. Before, such a game found no screens and could not put its window back or fill the screen.
 - `scene.repaint_piece(texture, bytes, x, y, width, height)` puts a small picture into a large one without the bytes of the rest. An optional package can have `worked`, which comes after the jobs of the turn.
+
+### Changed names
+
+- `feats.pass(...)` is `feats.swung(...)` now, or `space.swing` alone. `feats.Pass` is `bump.Swung`. `feats.line_to_line` and `feats.line_to_triangle` are gone: ask `space.touches` with `spare`.
 
 ### What your game must do
 

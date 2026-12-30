@@ -129,29 +129,14 @@ pub fn Guns.target(me: Guns, fight: Fight, space: bump.Space, who: u64, sight: g
     let way = sight.way.normalized()
     let begin = sight.from_.add(way.scale(std.f32.max(fight.stands(who).sub(sight.from_).dot(way), 0.0)))
     let best = if space.ray(begin, way.scale(far), asked) is .Some(hit) { hit.distance } else { far }
-    if fight.on_line(who, begin, way, best, 0.0) is .Some((_, _, along)) { best = along }
+    let targets = fight.targets(who, std.f32.INFINITY)
+    targets.stand(fight, 1.0)
+    if targets.first(begin, way.scale(best), 0.0) is .Some(hit) { best = hit.distance }
     begin.add(way.scale(best))
 }
 
-/// The zone of an enemy that a line meets first, as it stands now.
-fn Fight.on_line(me: Fight, who: u64, from_: geo.Place, way: geo.Vec3, far: f32, thick: f32) -> Option<(u64, u64, f32)> {
-    let best: Option<(u64, u64, f32)> = .None
-    let least = far
-    for foe in 0..me.all.len() {
-        if foe == who || me.all[foe].side == me.all[who].side || !me.all[foe].alive() { continue }
-        for z in 0..me.all[foe].zones.len() {
-            let zone = me.all[foe].zones[z]
-            let (a, b) = (zone.now.apply(zone.rod.from_).sub(from_), zone.now.apply(zone.rod.to).sub(from_))
-            let (on, other) = nearest_shares(geo.Vec3.ZERO, way.scale(far), a, b)
-            let gap = way.scale(far * on).distance_to(a.lerp(b, other))
-            let radius = zone.rod.radius + thick
-            if gap > radius { continue }
-            let along = far * on - std.f32.sqrt(radius * radius - gap * gap)
-            if along >= 0.0 && along < least { least = along; best = .Some((foe, z, along)) }
-        }
-    }
-    best
-}
+/// The first zone on a straight way of something so thick.
+fn Targets.first(me: Targets, from_: geo.Place, way: geo.Vec3, thick: f32) -> Option<bump.Hit> { if thick > 0.0 { me.space.sweep(.Ball { radius: thick }, from_, way) } else { me.space.ray(from_, way) } }
 
 fn Guns.chance(mut me: Guns) -> f32 {
     me.seed = me.seed ^ (me.seed << 13)
@@ -166,7 +151,11 @@ pub fn Guns.turn(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, spac
     me.landings.clear()
     if seconds <= 0.0 { return }
     for i in 0..me.arms.len() { me.serve(fight, i, seconds) }
-    for i in 0..me.bullets.len() { me.fly(mut fight, mut scene, space, i, seconds, asked) }
+    let (by, targets): (Option<u64>, Targets) = (.None, Targets {})
+    for i in 0..me.bullets.len() {
+        if by != .Some(me.bullets[i].by) { by = .Some(me.bullets[i].by); targets = fight.targets(me.bullets[i].by, std.f32.INFINITY) }
+        me.fly(mut fight, mut scene, space, i, seconds, asked, mut targets)
+    }
     me.bullets.retain({ (one: Bullet) -> bool => !one.over })
 }
 
@@ -230,7 +219,7 @@ fn Guns.shoot(mut me: Guns, i: u64, kind: Gun, time: f32, seconds: f32) {
     }
 }
 
-fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bump.Space, i: u64, seconds: f32, asked: bump.Asked) {
+fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bump.Space, i: u64, seconds: f32, asked: bump.Asked, mut targets: Targets) {
     let one = me.bullets[i].clone()
     let kind = me.kind(one.gun)
     let at_once = kind.speed <= 0.0
@@ -244,16 +233,20 @@ fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bu
     let normal = way.normalized().neg()
     if space.ray(one.at, way, asked) is .Some(hit) { share = hit.distance / std.f32.max(long, 0.0001); end = .Wall; normal = hit.normal }
     let met: Option<Met> = .None
-    for foe in 0..fight.all.len() {
-        if foe == one.by || fight.all[foe].side == fight.all[one.by].side || !fight.all[foe].alive() { continue }
-        for z in 0..fight.all[foe].zones.len() {
-            let zone = fight.all[foe].zones[z]
-            let moves = arc(zone.before, zone.now)
-            let (first, last) = if at_once { (moves.at(one.begin), moves.at(one.begin)) } else { (moves.at(one.begin), zone.now) }
-            let found = pass(Rod { radius: kind.thick }, (Stand { at: one.at }, Stand { at: one.at.add(way) }), zone.rod, (first, last), 0.0, share, BULLET_FINER)
-            if found.gap < one.near { one.near = found.gap; one.near_to = "`${zone.name}` of $foe after ${fixed(one.gone + long * found.share, 1)} m" }
-            if found.gap <= 0.0 && found.share < share { share = found.share; end = .Fighter; met = .Some(Met { foe, zone: z, pass: found, blade: 0 }) }
-        }
+    let parts = if at_once { 1u32 } else { PARTS }
+    for part in 0..parts {
+        let (from_, to) = (part.to_f32() / parts.to_f32(), (part + 1).to_f32() / parts.to_f32())
+        targets.stand(fight, if at_once { one.begin } else { geo.mix(one.begin, 1.0, to) })
+        let (begin, piece) = (one.at.add(way.scale(from_)), way.scale(to - from_))
+        for target in targets.all { let zone = fight.all[target.foe].zones[target.zone]; if targets.space.alive(target.body) { one.come_near(kind.thick, begin, piece, zone, target.foe, zone.before.toward(zone.now, geo.mix(one.begin, 1.0, to)), long * from_) } }
+        let hit = targets.first(begin, piece, kind.thick) ?? continue
+        let there = from_ + hit.distance / std.f32.max(long, 0.0001)
+        if there >= share { break }
+        let target = targets.of(hit.body)
+        share = there
+        end = .Fighter
+        met = .Some(Met { foe: target.foe, zone: target.zone, at: hit.at, way, share: there })
+        break
     }
     let far = one.gone + long * share
     let at = one.at.add(way.scale(share))
@@ -263,6 +256,7 @@ fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bu
         let part = if kind.fades.y > kind.fades.x { geo.mix(1.0, kind.least, geo.clamp((far - kind.fades.x) / (kind.fades.y - kind.fades.x), 0.0, 1.0)) } else { 1.0 }
         let blow = Move { harm: kind.harm * part, shock: kind.shock, push: kind.push, stop: 0.0 }
         let told = fight.judge(mut scene, one.by, hit, blow, one.gun, time, true)
+        if !fight.all[hit.foe].alive() { targets.drop(hit.foe) }
         me.arms[one.arm].tale = "The last bullet of `${one.gun}`: $told of ${hit.foe} after ${fixed(far, 1)} m, with ${fixed(part)} of its harm. $beside"
     } else if end == .Wall { me.arms[one.arm].tale = "The last bullet of `${one.gun}` hit a wall after ${fixed(far, 1)} m.${one.nearest()} $beside" }
     me.landings.push(Landing { arm: one.arm, from_: one.at, at, normal, end })
@@ -279,7 +273,12 @@ fn Guns.fly(mut me: Guns, mut fight: Fight, mut scene: bloodbit.Scene, space: bu
     me.bullets[i].over = true
 }
 
-const BULLET_FINER: u32 = 16
+/// Keeps how near it came to a zone, for `Guns.why`.
+fn Bullet.come_near(mut me: Bullet, thick: f32, from_: geo.Place, way: geo.Vec3, zone: Zone, foe: u64, stand: Stand, before: f32) {
+    let (a, b) = (stand.seen(from_), stand.seen(from_.add(way)))
+    let gap = line_to_line(a, b, zone.rod.from_, zone.rod.to) - zone.rod.radius - thick
+    if gap < me.near { me.near = gap; me.near_to = "`${zone.name}` of $foe after ${fixed(me.gone + before + way.length() * nearest_shares(a, b, zone.rod.from_, zone.rod.to).0, 1)} m" }
+}
 
 fn Bullet.nearest(me: Bullet) -> str { if me.near_to == "" { "" } else { " It came no nearer than ${fixed(me.near)} m to ${me.near_to}." } }
 
