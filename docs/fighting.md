@@ -1,6 +1,6 @@
 # Two sword fights: by clips and by muscles
 
-[steel](../examples/steel/steel.blood) and [sinew](../examples/sinew/sinew.blood) are the same duel, made in two ways: one yard, two people, a sword and a round shield, one opponent. All that both share is in the package `fray`: the measures of the body, the arms, the figure from a file, camera, bars, sounds, sparks, blood, rumble, and the head of the opponent. So what differs is only how a body moves.
+[steel](../examples/steel/steel.blood) and [sinew](../examples/sinew/sinew.blood) are the same duel, made in two ways: one yard, two people, a sword and a round shield, one opponent. All that both share is in the package `fray`: the measures of the body, the arms, the figure from a file, camera, bars, sounds, sparks, blood, rumble, and the head of the opponent. So what differs is only how a body moves. **[How to make such a fight](swordplay.md)** is a page of its own.
 
 | | steel | sinew |
 | --- | --- | --- |
@@ -58,12 +58,8 @@ These two fights and the package [`feats`](feats.md), which [bailey](../examples
 
 The settings were a skill from 0 to 0.95, a pause between blows, a guard with the move `block`, a blow back at once after a hit, and no answer to a threat. The best one looked as good as the old warriors in the 12 fights that chose it (the player fell 0.9 times), and not in the 24 new ones: judge a setting by fights that did not choose it. `Mind` needs a fighter with a shield, so first give the warriors one, as a change of the game that a person judges.
 
-## How it is built
+## What the tests show
 
-- **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.ease`.
-- **A body on muscles** gets an aim for each joint 240 times in a second. The arm: `fray.bent` gives the ways of upper and lower arm to the hand, `fray.hung` the turns, `space.hold` the muscle. The aim of the mouse is spread over the four steps of a turn; else the arm gets one jerk and three steps of nothing. A muscle comes to its aim late: at 22 radians a second the blade was 1.7 radians behind the hand. So the arm plans its way: `led` goes to the aim no faster than an arm can, and the muscles get the place where it will be a moment later. Then the blade is 0.4 to 0.9 radians behind.
-- **The camera** looks for the angle that is best for both: near to the one that it wants, inside the yard, not at a wall, one fighter beside the other. `Show.clear` in `fray` gives 25 angles a price and takes the cheapest. When all are bad, as in a corner, it looks from higher up. Before that a player who ran round the opponent at a wall hid him in up to 36 % of the turns, for 5 s in a row. Now it is under 2 %, and rarely a second in a row. When the short way to a new angle goes between a fighter and the wall, it takes the long way round: before that the lens went through a fighter in 7 of 80 fights at a wall, and after it in none.
-- **Two fighters of steel come no nearer than 1.25 m.** At 0.95 m an arm went through a shield, because a clip knows nothing of the other one. Now no limb stands in the other fighter in 14,000 turns, and a shield in one of them.
 - **No single trick may win.** The first version lost against a player who pressed only one button, and nobody saw it before a test played that way. Now a test in both games does it: only light strikes win 6 of 40 fights in steel, only hard ones 1 of 40, and a shield alone never wins. In sinew a sword that only waves to and fro wins 8 of 24 at the height of the chest and 1 of 24 higher up, and thrusts or a shield alone win none.
 - **Bots**: 1,020 sessions of sinew and 1,000 of steel, 4.7 million turns, break no promise and open no joint.
 - **Tests**: a fast blade never goes through a raised shield (27 strikes in steel, 15 swings in sinew at 19 to 32 m/s), the same input gives the same fight, no joint opens by more than 8 cm, a player wins and loses with a mouse and with a gamepad (`fray.Hands` presses what a player presses), and the opponent beats a player who stands still.
@@ -128,7 +124,7 @@ Small faults of the engine on the way, all repaired:
 - `Follow.frame` with `avoid` brings the camera near when a wall is behind it, but it does not look for another side, and it does not see that one figure hides the other. `Show.clear` in the package `fray` does both for a yard with four walls.
 - One process that the graphics driver cannot end stopped each game on the computer, and `tools/bit` said only "No answer in 120 s". It says why now. [#173](https://github.com/anything-that-has-blood/bloodbit/issues/173)
 
-**How well does `tools/bit` show a fault in motion?** A sheet of pictures every 0.05 to 0.1 s of a sandbox case showed most faults: a shield that points to the side, a plank that stands up, a leg in the air. It did not show three kinds. A shield that the physics had 11 cm away from the picture looked right. A single jump between two pictures needed `check jumps`. And whether the fight is fair needed a test that plays badly on purpose.
+[Which check finds which fault](swordplay.md#which-check-finds-which-fault) says how well `tools/bit` shows a fault in motion.
 
 [feats](feats.md) is a third way, for many enemies: moves as a table, zones and blades by measure, without a blade that stops.
 
