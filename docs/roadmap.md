@@ -257,7 +257,7 @@ Optional packages:
   Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 below): a view of more than 200 metres.
-- **Already in the engine, not yet in the game**: `scene.occlusion`, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
+- **Already in the engine, not yet in the game**: `scene.occlusion`, `scene.surroundings` for copper and crystal, `ways` for creatures that go far (its maps stand on bodies, and Tarn makes those only 2 m round the player; puffs find berries over the blocks themselves),
   models with clips for the creatures.
 - **No end** (`World.follow`): the land is an island of 4096 x 4096 blocks now, and its rim, its villages and its saved games know that size.
 - **Timber that breaks under its load** (`Paint.strong`): it changes how one builds and mines there, so a person should judge first how far a beam may reach.
