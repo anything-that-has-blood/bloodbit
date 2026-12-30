@@ -37,6 +37,14 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 - **The hidden hand carries the fighter of sinew.** A body that nobody sees pulls the hips along, with at most 450 N, which is 60 % of the weight of the fighter (77 kg), and turns them with at most 260 Nm. A fighter who stands still uses 127 N and 82 Nm of it. In a fight of two bots it is 375 N and 225 Nm on average: more than 80 % of what it has, so it works at its limit nearly all the time. It is as strong as the square of `steady`, which a hard hit takes away and which comes back in 1.4 s. Who gets up from the ground gets 675 N, still less than the weight. Without the hand a fighter falls after some steps.
 - **Who loses the balance falls**: 45 times in 20 fights of two bots. The hidden hand then lifts the hips, the legs come under them, and the fighter stands on one knee and after 1.5 to 5.5 s on both feet. Nobody walks onto a fighter who lies, but two who fight at the shortest distance can still fall in a heap, and then it takes longer. The arms push hardly at all. Who has lost a leg fights on from the other knee, and who has lost a foot walks at half the pace.
 
+## One set of parts
+
+These two fights and the package [`feats`](feats.md), which [bailey](../examples/bailey/bailey.blood) plays, came from two agents who did not know of each other. Now they share their parts. What a person judged as good in `steel` and `sinew` stays: 20 fights of two bots are measured before and after each step.
+
+| The part | It is | The fights of bots after it |
+| --- | --- | --- |
+| The moves | a file such as [moves.toml](../examples/steel/moves.toml) with `feats.Move`: clip, times, breath, harm. `feats.answering` finds the move for a press, also the second strike after the first | the same to the last bit |
+
 ## How it is built
 
 - **A blade that a clip moves** has no weight. `Duel.meet` in [steel](../examples/steel/duel.blood) cuts each turn into four parts, puts the 14 limbs and the shield of both where the clips have them, and sweeps the blade with `space.swing`. The figure then shows the part of the way that was free, stands for 0.07 to 0.13 s, and goes on with `scene.ease`.

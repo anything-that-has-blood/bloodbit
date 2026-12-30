@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **The moves of `feats` for a fight with rules of its own**: `feats.answering`, `feats.within`, `Move.strikes` and `feats.moves_faults`. The two fighters of `steel` stand in a file of moves now, where a new value needs no compiler ([feats.md](feats.md#the-moves)).
 - **Soft 2D light on four threads**: `screen.radiance_beside` in `turn` and `screen.light_back` in `worked` ([pixel.md](pixel.md)).
 - **`app.back` gives a value of another thread back without a copy.** Before, each large job cost some milliseconds more in the turn that took it.
 - **One limp arm while the legs walk**: `scene.fall(hero, mut space, part: "upperarm.l")` lets only this limb and what it carries hang and swing, `scene.tow` takes it along, and `scene.soften` gives it back to the clip ([balance.md](balance.md#one-limp-arm)).

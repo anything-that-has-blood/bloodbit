@@ -47,7 +47,7 @@ for event in me.fight.events { .. }                                             
 ## The moves
 
 ```toml
-[moves.slice]
+[slice]
 clip = "Slice"
 by = "strike"          # the word of the player; without it the name
 hits = [0.3, 0.5]      # the blade is sharp
@@ -56,7 +56,7 @@ free = 0.8             # from here on anything may begin
 harm = 14.0
 shock = 20.0           # how hard it stops the other one, and what a guard loses
 
-[moves.back]
+[back]
 clip = "Slice back"
 by = "strike"
 after = ["slice"]      # so three presses of one key are three blows
@@ -78,6 +78,8 @@ All times are seconds of the clip, as `tools/bit sandbox` shows them, also with 
 **The rules ask for some words by themselves**: `hurt`, `guarded`, `parried`, `broken`, `dead`. A move with this name, or with `by` one of them, is the answer. With `least = 50` it is only for a shock of 50 or more. `open = 1.6` makes who does it lose more.
 
 A press that comes too early counts for `fight.early` seconds, 0.3 at first.
+
+**A game with rules of its own** can take the file alone, as [steel](../examples/steel/knight.blood) does: `feats.answering(moves, "light", doing)` is the place of the move that answers to a press, `feats.within(move_.hits, time)` says whether a window is open, `move_.strikes()` whether it has a blade at all, and `feats.moves_faults(moves)` names what is wrong in the file.
 
 ## Nothing is missed
 

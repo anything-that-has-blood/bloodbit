@@ -19,6 +19,8 @@ fn Stand.toward(me: Stand, to: Stand, share: f32) -> Stand { Stand { at: me.at.l
 pub struct Duel {
     pub space: bump.Space = bump.Space {}
     pub knights: Vec<Knight>
+    /// The moves of both, from `moves.toml`.
+    pub moves: bloodbit.Book<feats.Move>
     pub events: Vec<fray.Event> = []
     limbs: [[bump.Body; 14]; 2]
     boards: [bump.Body; 2]
@@ -33,7 +35,7 @@ pub struct Duel {
 const BOARD: u64 = 14
 const BLADE: u64 = 15
 
-pub fn Duel.new(gap: f32 = 4.0) -> Duel {
+pub fn Duel.new(move moves: bloodbit.Book<feats.Move>, gap: f32 = 4.0) -> Duel {
     let space = bump.Space {}
     let half = fray.YARD * 0.5
     let wide = fray.YARD + 2.0
@@ -56,15 +58,20 @@ pub fn Duel.new(gap: f32 = 4.0) -> Duel {
         boards[side] = space.add(board, geo.place(0.0, 1.0, 0.0), layer: arms_layer(side), tag: side * 100 + fray.SHIELD_TAG)
         blades[side] = space.add(blade, geo.place(0.0, 1.0, 0.0), layer: blade_layer(side), tag: side * 100 + fray.SWORD)
     }
-    Duel { space, limbs, boards, blades, blade, knights: [Knight { side: 0, at: geo.vec3(0.0, 0.0, gap * 0.5).place(), yaw: 0.0 }, Knight { side: 1, at: geo.vec3(0.0, 0.0, -gap * 0.5).place(), yaw: geo.PI }] }
+    Duel { space, moves: move moves, limbs, boards, blades, blade, knights: [Knight { side: 0, at: geo.vec3(0.0, 0.0, gap * 0.5).place(), yaw: 0.0 }, Knight { side: 1, at: geo.vec3(0.0, 0.0, -gap * 0.5).place(), yaw: geo.PI }] }
 }
+
+/// One of them begins a move now, whatever it does.
+pub fn Duel.begin(mut me: Duel, side: u64, name: str) { me.knights[side].begin(me.moves, name) }
+/// The breath that a move costs.
+pub fn Duel.cost(me: Duel, name: str) -> f32 { (me.moves.get(name) ?? feats.Move {}).cost }
 
 pub fn Duel.gap(me: Duel) -> f32 { me.knights[0].at.distance_to(me.knights[1].at) }
 
 /// The rules of one turn before the figures move.
 pub fn Duel.decide(mut me: Duel, wishes: [Wish; 2], seconds: f32) {
     let old = [me.knights[0].clone(), me.knights[1].clone()]
-    for i in 0..2 { me.knights[i].decide(wishes[i], old[1 - i], seconds) }
+    for i in 0..2 { me.knights[i].decide(me.moves, wishes[i], old[1 - i], seconds) }
     for i in 0..2 { if me.knights[i].stop <= 0.0 { me.knights[i].at = me.knights[i].at.add(me.knights[i].speed.add(me.knights[i].slide).scale(seconds)) } }
     let edge = fray.YARD.to_f64() * 0.5 - 0.55
     for _ in 0..2 {
@@ -121,54 +128,53 @@ pub fn Duel.meet(mut me: Duel, now: [[Stand; 16]; 2], seconds: f32) -> Vec<Stopp
 fn blade_of(sword: Stand) -> Stand { Stand { at: sword.at.add(sword.turn.apply(geo.vec3(0.0, 0.0, -fray.HILT * 0.5 - fray.BLADE * 0.5))), turn: sword.turn } }
 
 fn Duel.judge(mut me: Duel, side: u64, tag: u64, hit: bump.Swung, way: geo.Vec3) {
-    let one = move_of(me.knights[side].deal)
+    let one = me.knights[side].now.clone()
     let foe = 1 - side
     let hard = geo.clamp(way.length() / 16.0, 0.25, 1.0)
     let push = me.knights[side].ahead()
     if me.knights[foe].parries() && me.knights[foe].ahead().dot(push) < -0.3 {
         me.events.push(fray.Event { deed: .Parry, side: foe.to_u32(), limb: fray.FORE_L, at: hit.at, way, hard: 1.0 })
-        me.knights[side].begin(.Broken)
+        me.begin(side, feats.PARRIED)
         me.knights[side].stop = 0.1
         me.knights[foe].stop = 0.06
         return
     }
     if tag == fray.SWORD {
         me.events.push(fray.Event { deed: .Clash, side: foe.to_u32(), limb: fray.FORE_R, at: hit.at, way, hard })
-        for i in 0..2 { me.knights[i].stop = 0.07; me.knights[i].next_is_recoil() }
+        for i in 0..2 { me.recoil(i, 0.07) }
         return
     }
     if tag == fray.SHIELD_TAG {
         me.events.push(fray.Event { deed: .Block, side: foe.to_u32(), limb: fray.FORE_L, at: hit.at, way, hard })
         me.knights[foe].slide = push.scale(1.0 + one.shock * 0.035)
-        if me.knights[foe].blocks || me.knights[foe].deal == .Guarded {
+        if me.knights[foe].blocks || me.knights[foe].doing == feats.GUARDED {
             me.knights[foe].breath = std.f32.max(0.0, me.knights[foe].breath - one.shock)
             me.knights[foe].rest = 0.6
-            me.knights[foe].begin(if me.knights[foe].breath <= 0.0 { .Broken } else { .Guarded })
+            me.begin(foe, if me.knights[foe].breath <= 0.0 { feats.BROKEN } else { feats.GUARDED })
         } else {
             me.wound(foe, one, one.harm * HANGS)
             if !me.knights[foe].alive() { me.events.push(fray.Event { deed: .Cut, side: foe.to_u32(), limb: fray.FORE_L, at: hit.at, way, hard }) }
         }
-        me.knights[side].stop = 0.07
-        me.knights[side].next_is_recoil()
+        me.recoil(side, 0.07)
         me.knights[foe].stop = 0.07
         return
     }
-    me.wound(foe, one, one.harm * worth(tag) * (if me.knights[foe].deal == .Broken { 1.9 } else { 1.0 }))
+    me.wound(foe, one, one.harm * worth(tag) * me.knights[foe].now.open)
     me.knights[foe].slide = push.scale(1.2 + one.shock * 0.03)
     me.knights[side].stop = 0.08 + hard * 0.05
     let dead = me.knights[foe].life <= 0.0
-    let off: Option<u64> = if dead && me.knights[side].deal == .Heavy { me.nearest(foe, hit.at) } else { .None }
+    let off: Option<u64> = if dead && me.knights[side].doing == "heavy" { me.nearest(foe, hit.at) } else { .None }
     me.events.push(fray.Event { deed: if off.is_some() { .Sever } else { .Cut }, side: foe.to_u32(), limb: off ?? tag, at: hit.at, way, hard })
     me.knights[foe].stop = me.knights[side].stop
 }
 
 /// Takes life. It staggers, or it falls, or its own strike goes on.
-fn Duel.wound(mut me: Duel, side: u64, one: Move, much: f32) {
-    let own = me.knights[side]
+fn Duel.wound(mut me: Duel, side: u64, one: feats.Move, much: f32) {
+    let own = me.knights[side].clone()
     me.knights[side].life = std.f32.max(0.0, own.life - much)
     me.knights[side].bleeds = std.f32.min(3.0, own.bleeds + much * 0.02)
-    if me.knights[side].life <= 0.0 { me.knights[side].begin(.Dead); me.events.push(fray.Event { deed: .Fall, side: side.to_u32(), at: own.at, way: geo.Vec3.UP, hard: 1.0 }) }
-    else if one.shock > 30.0 || !own.comes() && own.firm <= 0.0 { me.knights[side].begin(.Stagger) }
+    if me.knights[side].life <= 0.0 { me.begin(side, feats.DEAD); me.events.push(fray.Event { deed: .Fall, side: side.to_u32(), at: own.at, way: geo.Vec3.UP, hard: 1.0 }) }
+    else if one.shock > 30.0 || !own.comes() && own.firm <= 0.0 { me.begin(side, feats.HURT) }
 }
 
 /// The part of an arm whose joint is nearest to the hit, or the head from a little farther, when the blade is near enough to take it off.
@@ -184,6 +190,6 @@ fn Duel.nearest(me: Duel, side: u64, at: geo.Place) -> Option<u64> {
 }
 
 /// The strike ends here, and the arm goes back as soon as the stop is over.
-fn Knight.next_is_recoil(mut me: Knight) { let stop = me.stop; me.begin(.Recoil); me.stop = stop }
+fn Duel.recoil(mut me: Duel, side: u64, stop: f32) { me.begin(side, "recoil"); me.knights[side].stop = stop }
 
 fn worth(limb: u64) -> f32 { match limb { fray.HEAD => 1.6, fray.CHEST | fray.HIPS => 1.0, fray.THIGH_L | fray.THIGH_R => 0.85, _ => 0.6 } }
