@@ -1,0 +1,88 @@
+/// A grid as a window onto a land without an end: its chunks move on to other places in the list, and nothing is copied.
+namespace voxel
+
+/// What stands `chunks` further along each side comes to the corner. What leaves is gone, and what enters is air.
+fn Grid.slide(mut me: Grid, chunks: Spot) {
+    let fresh = Grid.new(me.size)
+    let old = std.mem.replace(mut me.chunks, move fresh.chunks)
+    for i in 0..old.len() {
+        let to = me.slid(i.to_u32(), chunks) ?? continue
+        me.chunks[to.to_u64()] = std.mem.replace(mut old[i], Chunk { size: old[i].size })
+    }
+    me.changed = [to for i in me.changed if me.slid(i, chunks) is .Some(to)]
+    me.opened = [to for i in me.opened if me.slid(i, chunks) is .Some(to)]
+    me.shaded = [(area.0.sub(chunks.times(CHUNK)), area.1.sub(chunks.times(CHUNK))) for area in me.shaded]
+    let last = me.across.sub(spot(1, 1, 1))
+    for i in 0..me.chunks.len() {
+        if me.chunks[i].solid == 0 { continue }
+        let at = me.chunk_spot(i)
+        let low = at.times(CHUNK)
+        let high = low.add(spot(CHUNK - 1, CHUNK - 1, CHUNK - 1))
+        if chunks.x > 0 && at.x == 0 { me.touch(low, spot(low.x, high.y, high.z)) }
+        if chunks.x < 0 && at.x == last.x { me.touch(spot(high.x, low.y, low.z), high) }
+        if chunks.y > 0 && at.y == 0 { me.touch(low, spot(high.x, low.y, high.z)) }
+        if chunks.y < 0 && at.y == last.y { me.touch(spot(low.x, high.y, low.z), high) }
+        if chunks.z > 0 && at.z == 0 { me.touch(low, spot(high.x, high.y, low.z)) }
+        if chunks.z < 0 && at.z == last.z { me.touch(spot(low.x, low.y, high.z), high) }
+    }
+}
+
+/// The number that a chunk has after `slide`, if it is still there.
+fn Grid.slid(me: Grid, chunk: u32, chunks: Spot) -> Option<u32> {
+    let at = me.chunk_spot(chunk.to_u64()).sub(chunks)
+    if at.x < 0 || at.y < 0 || at.z < 0 || at.x >= me.across.x || at.y >= me.across.y || at.z >= me.across.z { return .None }
+    .Some(((at.x * me.across.z + at.z) * me.across.y + at.y).to_u32())
+}
+
+fn slide_pieces(mut scene: bloodbit.Scene, grid: Grid, move pieces: Vec<Option<Piece>>, chunks: Spot, metres: f32) -> Vec<Option<Piece>> {
+    let slid: Vec<Option<Piece>> = Vec.filled(pieces.len(), Option.None)
+    let way = chunks.times(CHUNK).vec3().scale(-metres)
+    for i in 0..pieces.len() {
+        let piece = pieces[i] ?? continue
+        if grid.slid(i.to_u32(), chunks) is .Some(to) {
+            scene.move_to(piece.node, scene.position(piece.node).add(way))
+            slid[to.to_u64()] = .Some(piece)
+        } else {
+            scene.free_geometry(piece.geometry)
+            scene.remove(piece.node)
+        }
+    }
+    slid
+}
+
+/// Moves the window of the ground on by so many chunks of 32 voxels. All that stays in it keeps its place in the world. What leaves the grid is gone, and what enters is air, for you to fill. The sides of the grid must be multiples of 32.
+///
+/// The voxels get other places in the grid: `first` says which voxel of the endless land lies in its corner.
+pub fn World.slide(mut me: World, mut scene: bloodbit.Scene, chunks: Spot) requires me.ground.grid.size.x % 32 == 0 && me.ground.grid.size.y % 32 == 0 && me.ground.grid.size.z % 32 == 0 {
+    if chunks == spot(0, 0, 0) { return }
+    let metres = me.ground.metres
+    me.ground.pieces = slide_pieces(mut scene, me.ground.grid, std.mem.take(mut me.ground.pieces), chunks, metres)
+    me.ground.clear_pieces = slide_pieces(mut scene, me.ground.grid, std.mem.take(mut me.ground.clear_pieces), chunks, metres)
+    let node = me.ground.node
+    let way = scene.turn(node).apply(chunks.times(CHUNK).vec3().scale(metres))
+    scene.move_to(node, scene.position(node).add(way))
+    me.footings.slide(me.ground.grid, chunks, scene.world(node), mut me.space)
+    me.ground.grid.slide(chunks)
+    me.strains = [(area.0.sub(chunks.times(CHUNK)), area.1.sub(chunks.times(CHUNK))) for area in me.strains]
+    me.first = me.first.add(chunks.times(CHUNK))
+}
+
+/// Keeps a walker in the middle half of the ground, without an end to the sides: it slides the window when it is time, and then answers true. Fill what is new then, and forget what is out of the grid.
+pub fn World.follow(mut me: World, mut scene: bloodbit.Scene, at: geo.Place) -> bool {
+    let size = me.ground.grid.size
+    let here = spot_at(me.ground.inside(scene, at))
+    let chunks = spot(chunks_away(here.x, size.x), 0, chunks_away(here.z, size.z))
+    me.slide(mut scene, chunks)
+    chunks != spot(0, 0, 0)
+}
+
+/// How many chunks bring a voxel back to the middle, when it has left the middle half.
+fn chunks_away(at: i32, long: i32) -> i32 { if at >= long / 4 && at < long - long / 4 { 0 } else { (at >> 5) - long / CHUNK / 2 } }
+
+fn Footings.slide(mut me: Footings, grid: Grid, chunks: Spot, place: geo.Where, mut space: bump.Space) {
+    let old = std.mem.take(mut me.all)
+    for footing in move old {
+        if grid.slid(footing.chunk, chunks) is .Some(to) { me.all.push(Footing { chunk: to, ..move footing }) } else { let gone = move footing; gone.clear(mut space) }
+    }
+    me.place = place
+}

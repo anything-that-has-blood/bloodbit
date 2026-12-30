@@ -102,6 +102,16 @@ if world.bright(app.scene, walker.at).sky < 0.15 { }                            
 `land.blood` fills 32 x 32 columns when they come near, and `cut` empties those that are far. What the player changed is kept beside it and comes back.
 `world.hit(mut app.scene, middle, 0.45, 0.0)` takes out exactly one block of a metre, and what hung on it falls.
 
+**Without an end**: a grid has at most 4096 voxels on a side, but it can be a window that goes with the player.
+
+```blood
+if world.follow(mut app.scene, walker.at) { fill_new_columns(mut world) }   // each turn
+let far = struck.spot.add(world.first)                                       // the voxel of the endless land, for rules and saves
+```
+
+`follow` moves the grid on by whole chunks when the player leaves its middle half. All that stays keeps its place, mesh, light and body. What leaves is gone, so keep the changes of
+the player by `world.first`, as `tarn` keeps them by region. What enters is air. `world.slide` does the same by a number of chunks that you choose. `tools/bit breach.cases level endless` flies over such a land.
+
 ## Files of MagicaVoxel and meshes
 
 ```blood
@@ -152,6 +162,7 @@ The first number comes from a quieter run, the second from one with three progra
 | Light after a hit of 12 voxels across, on the same busy Xeon | 2.2 ms | 0.5 ms |
 | Light of the whole land, 32 MB, on the same busy Xeon | 1,100 ms | |
 | A look for what carries too much, in a breakable house of 20 x 10 x 20 m in voxels of 10 cm, on the same busy Xeon | 3.9 ms, at worst 14 ms | |
+| That land slides on by a chunk, without the filling, on the same busy Xeon | 0.07 ms | 0.04 ms |
 | Its new meshes (at most 9 chunks), on one thread | 1.7 to 3.4 ms | 0.4 ms |
 | A step of 200 loose parts that all roll on hills (up to 1,200 contacts), on one thread | 4.6 to 12 ms | 0.4 ms |
 | A line across the whole land | 0.006 to 0.03 ms | |

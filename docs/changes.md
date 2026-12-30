@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A land of voxels without an end**: `voxel.World.follow` keeps the player in the middle of the grid, and `World.first` says which part of the land that is ([voxel.md](voxel.md#a-land-that-is-made-while-the-player-walks)).
 - **Voxels that break under their load**: with `Paint.strong` a beam reaches out only so far, and a bridge falls after its post is shot ([voxel.md](voxel.md#what-breaks-under-its-load)).
 - **Light that walls stop**: after `voxel.World.light_up()`, caves are dark, and voxels with `Paint.lamp` shine in their colour round corners and not through rock. `World.bright` tells the rules how bright a place is. `COLOR.rgb` in a look of your own for voxels is the light of lamps now and no longer white ([voxel.md](voxel.md#light-that-walls-stop)).
 - **Models as voxels**: `voxel.Grid.of_model(bytes, metres)` turns a whole model with its pictures, bones, glass and glow into one grid, and `Grid.of_mesh` takes a picture ([voxel.md](voxel.md#files-of-magicavoxel-and-meshes)).

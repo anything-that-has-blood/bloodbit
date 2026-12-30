@@ -160,8 +160,6 @@ In optional packages, when a game needs it:
   - soft light (`screen.radiance`): many threads or the graphics card for large pictures, and glass that colours the light;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
-- **Voxels**, most of it found while `tarn` was made:
-  - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today.
 
 ## Worlds that live
 
@@ -264,6 +262,7 @@ Optional packages:
 - **Shadows and views without a limit** (3 below): a view of more than 200 metres.
 - **Already in the engine, not yet in the game**: `scene.occlusion`, `app.share` for a picture of what the player built, `app.rumble` when a block breaks, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
   models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
+- **No end** (`World.follow`): the land is an island of 4096 x 4096 blocks now, and its rim, its villages and its saved games know that size.
 - **Timber that breaks under its load** (`Paint.strong`): it changes how one builds and mines there, so a person should judge first how far a beam may reach.
 - **Fire that spreads**: the package `wreck` breaks models, and the houses of `tarn` are blocks of the land. A fire there must take blocks away one by one.
 - **Together over a network** (14 below): build with friends.
