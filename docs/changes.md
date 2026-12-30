@@ -71,7 +71,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - A shader for a browser gives each value that its corners name, also one that nobody writes: Chrome refused such a pair of shaders.
 - **Mountains that water wore, also without threads**: `geo.Wearing` does the work of `geo.wear` in steps, so that a page can show how far it is, and `Wear.coarser` has the rules for a grid of fewer places ([land.md](land.md#mountains-that-water-wore)).
 - **A part of a pack comes from the server only once**, also when several models need it in the same moment, and nothing between two parts comes along. `convoy` brings 238 KB in place of 371 KB ([packs.md](packs.md#from-a-server)).
-- **A whole city builder as an example**: **[balsa](../examples/balsa/balsa.blood)** is a town of card on a table with zones, power, water, land to shape, services, taxes, loans, traffic and wares. Each building says why it grows or stands empty.
+- **A whole city builder as an example**: **[balsa](../examples/balsa/balsa.blood)** is a town of card on a table with zones, power, water, land to shape, services, taxes, loans, traffic and wares. Each building says why it grows or stands empty. Its town can be saved (K) and comes back (L), also on a page. The grown town comes in small parts, so that the picture goes on and shows how it grows.
+- `Simulation.change` of the package `orders` puts another world in the place of this one ([orders.md](orders.md)), and `papers.Kept` knows lists `[T; 2]` and `[T; 3]`.
 - `Sight.anchor` of the package `spread` moves the legend of a map to another edge.
 - **A city of `quarters` that grows**: `homes.change` is cheap now. New houses near by are there at once, far parts stay until another thread made them again, and nothing else moves ([quarters.md](quarters.md#the-numbers)). Before, each change made all far parts again and waited for them.
 - **How far it is along the roads**: `net.reach(goals)` of the package `roads` is the reach of a service, and `net.path` a way for somebody on foot. Pipes and cables pass each other in the ground now ([roads.md](roads.md#how-far-it-is-along-the-ways)).
@@ -366,6 +367,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Repaired
 
+- In `balsa` the arrow keys and Space belong to the camera and the time again after a click on a tool, and the first panel keeps them until a town begins. Before, they went through the buttons, and the bots found a town in which nothing moved.
 - A pile of bodies that is saved and read goes to sleep in the same step as the first one, also when a body lay turned.
 - A menu whose picture came back with another size showed parts of other pictures, or stopped the graphics card.
 - A shader of a finished game that reads a picture inside a choice (`a ? texture(...) : b`) could be refused by a card.

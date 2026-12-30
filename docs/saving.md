@@ -43,7 +43,7 @@ After `load_game` all nodes, materials, geometries and bodies have the names tha
 
 - `load_game` works in `turn`, not in `start`, and when `app.loading().left` is 0. Without a saved game of this name it takes the file `assets/NAME.scene` of your game, some frames later: ask again.
 - `app.saved_games()` gives the names for a menu. `app.game_text(me)` and `app.read_game(text, mut me)` do the same with a text, without a file.
-- A field of your struct can be a number, a text, `bool`, `geo.Place`, `Vec2`, `Vec3`, `Quat` and `Colour`, `Option`, `Vec`, a map with texts as names, a pair, a node, material, geometry, texture or model, `bump.Space`, `Body` and `Link`, `ecs.World`,
+- A field of your struct can be a number, a text, `bool`, `geo.Place`, `Vec2`, `Vec3`, `Quat` and `Colour`, `Option`, `Vec`, a map with texts as names, a pair, a list `[T; 2]` or `[T; 3]`, a node, material, geometry, texture or model, `bump.Space`, `Body` and `Link`, `ecs.World`,
   `Steady`, `Orbit`, `Walk`, `geo.Chance`, and each struct and enum with `@derive(papers.Kept)`. `@papers.Kept(how: "not")` before a field leaves it out; it needs a first value. With `how: "stays"` it is left out too, but after a load it has what it had in the open game: for tables that `start` read from files.
 - A run without a window keeps saved games only until its end, unless `BLOODBIT_SAVES=file` names a file. That is for the program itself: `tools/bit` always begins without saves, so that a tape gives the same each time. To test what stays after the end, build with `tools/bit build GAME` and start `dist/GAME` twice with `BLOODBIT_SAVES`.
 
@@ -64,6 +64,7 @@ me.town = move town
 - `roads.Net` with its `Traffic`, `folk.Folk`, `goods.Goods` and `hunt.Hunt` go on after it exactly as without the save: the jams and the ways of the cars, who walks where, who talks and who thinks next. A town of `bustle` has all of them in it.
 - Cars of a save find their way when a street is gone since, and people keep the names of their deeds when their file changed.
 - `me.town` can be a [simulation of `orders`](orders.md): it is `papers.Kept` when the world and its orders are.
+- A save of the world alone is enough too: [`balsa`](../examples/balsa/town.blood) writes its `Town`, reads it with `read_town` and gives it to the simulation with `me.town.change(town)`. Its test runs a town and its copy from the save side by side, and their texts stay the same.
 
 ## The file
 

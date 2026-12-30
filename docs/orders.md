@@ -38,6 +38,7 @@ Tools to draw what the player wants to build, and marks and maps on the ground: 
 - Work on a long list can be spread: `let (from, to) = orders.part_of(number, 20, count)`.
 - A browser has no second thread here. The steps happen between two pictures, for at most 5 ms.
 - A saved game keeps the world, the orders that wait and what can be undone. The world and the orders need `@derive(papers.Kept)`.
+- `me.town.change(town)` puts another world in the place of this one, for a game that saves only its world: `undo` begins anew then, as in [`balsa`](../examples/balsa/balsa.blood).
 
 ## For agents
 
