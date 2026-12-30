@@ -68,4 +68,47 @@ From 65 figures with clips on, small ones take a new pose less often. Their plac
 - The largest view counts when more than one camera shows the scene.
 - `gaze`, `reach`, `plant`, `sway` and `drape` do nothing in a turn in which the pose waits, so a game calls them in each turn as always. `stride`, `stepped`, `marked` and `moved` count in each turn, whatever the pose does.
 - Where a hand or a foot of a small figure is depends on the camera then. A game whose rules ask for that, and that must be the same on several computers, sets `whole` high enough.
-- `tools/bit GAME report` has a line that starts with `figures`, and `app.scene.figures()` gives the same numbers.
+- `app.scene.figures()` says how many figures take a new pose how often.
+
+### Very far: no bones of their own
+
+A figure below a twentieth of the height of the picture has no bones. All that are in the same sixtieth of a second of the same clip show one pose. It is counted one time and then stays for as long as somebody comes back to it.
+A person of 36 pixels keeps the head, the clothes, the colours, the size and the draw that it has from near.
+
+2,000 people in the view of `square`, two of three walk, 1,194 of them are far. Intel Xeon with 2.3 GHz, a busy computer, the middle of 120 turns, without the drawing:
+
+| | All with bones | The far ones without |
+| --- | --- | --- |
+| Bones that a turn counts | 167,283 | 107,367 |
+| Bytes of bones that go to the card in a turn | 50.3 MB | 15.0 MB |
+| From the scene to the stage, one thread | 60 ms | 23 ms |
+| The same on 4 threads | 61 ms | 20 ms |
+| 500 people, one thread | 4.7 ms | 2.8 ms |
+
+Three things together do that: the far ones share poses, only the bones that changed go to the card and not also the rows between them, and a new pose of a small figure looks only at its hat and its sword and not at all limbs.
+The clips themselves cost as much as before, 9 to 12 ms for 2,000 people on one thread. What is left on the way to the stage belongs mostly to the 806 people who are near.
+
+**Nobody sees the change**, because it comes together with a new pose. 80 people stood just behind the change, in a picture of 1280 x 720. Pixels that differ by more than 8 of 255:
+
+| Between | Pixels |
+| --- | --- |
+| bones of their own and none, in the same turn | 5,079 |
+| two turns, one after the other, with bones of their own | 9,261 |
+| a pose and the next one, four turns later | 23,384 |
+
+- `app.scene.sparing.far = 0.0` gives each figure its own bones, a larger number begins nearer to the camera. A scene with no more figures than `whole` never does it.
+- Only the picture knows of it. The limbs in the scene stand as before, so a hat or a sword stays in its place, and the rules of a game see no difference.
+- A figure keeps its own bones while anything else than one or two clips moves it: a clip for a part, `gaze`, `reach`, a limb that the game turns, a face that shows something, a fall. Clothes of `scene.wear` keep theirs too.
+- A flat picture for each figure was not made: people who all look different would need one each, and most of the work above is in the bones.
+
+### What each form costs
+
+`tools/bit GAME report` tells it below the line that starts with `figures`, as the mean of the turns that it measured. `app.figure_forms()` gives the numbers of the last turn to a game. Here `square` with 2,000 people:
+
+```
+figures    2000 with clips: 241 take a new pose in each turn, 589 in every 2nd, 1136 in every 4th and 34 in every 8th, 827 did in the last one (`scene.sparing`)
+  245 each turn: 245 new poses a turn, 50194 bones, 4.6 MB
+  587 every 2nd turn: 294 new poses a turn, 60178 bones, 5.5 MB
+  1168 far: 288 new poses a turn, they share 537, 5504 bones, 516 KB
+  16.4 MB of bones go to the card in a turn, with what lies between them
+```
