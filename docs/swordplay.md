@@ -5,7 +5,7 @@ The technique behind [steel](../examples/steel/steel.blood) (by clips) and [sine
 ## What we learned
 
 1. **Decide first who has the last word about the body.** In steel the clip has it, and physics may only stop it. In sinew the muscles have it, and no clip plays. The hard faults of steel came from the moment in which one gives the body to the other.
-2. **A blade never tests where it is. It tests the way it went.** At 30 m/s a blade goes half a metre in a turn, and a shield is 2 cm thick.
+2. **A blade never tests where it is. It tests the way it went.** At 30 m/s a blade goes half a metre in a turn, and a shield is 3.5 cm thick.
 3. **What the player sees and what the physics has must be the same shape at the same place.** A shield 11 cm beside its body looked right in each picture and felt wrong in each fight.
 4. **A muscle is always late.** Do not make it stronger: give it the place where the hand will be when it arrives.
 5. **A row of joints needs small steps, not strong joints.** 240 steps in a second carry a person of 77 kg, 60 do not.
