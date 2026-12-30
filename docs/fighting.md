@@ -55,6 +55,8 @@ On a gamepad the left stick walks and the left shoulder raises the shield. In st
 - In steel the hips stay stiff while a fighter walks in guard: it is one clip of legs for all ways.
 - In steel two blades meet only while both strike. A blade that hangs in guard lets another one through, and after a strike it touches the other fighter in 1 of 140 turns, up to 15 cm deep.
 - A death in steel begins with a clip. A strong blow and a weak one start the same fall.
+- On some of the dead in steel the plate on the shoulder stretches.
+- When two fighters of sinew stand chest to chest, the pictures of their boots go into each other. The bodies of the feet do stop each other, and nobody measured yet how much larger the boots are.
 - On a phone a finger drags the sword of sinew. The page plays, but no person tried how that feels.
 
 ## Gaps that these games found
