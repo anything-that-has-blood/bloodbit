@@ -1,0 +1,250 @@
+namespace downtown
+
+/// Goes on without a picture, one step after the other, until something is so or so many seconds are over.
+fn Life.until(mut me: Life, seconds: f32, done: |Life| -> bool) -> bool {
+    for _ in 0..(seconds / bustle.STEP).to_u32() { if done(me) { return true }; me.step() }
+    done(me)
+}
+
+test "the rules make a city without a fault, and its cars keep their lanes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        assert trial.app.faults == [] && trial.game.homes.plots.faults == [] && trial.game.life.town.laws.faults == []
+        assert trial.game.life.town.net.nodes.any({ (one: roads.Node) -> bool => one.lights })
+        for _ in 0..40u32 { for _ in 0..60u32 { trial.game.life.town.step() } }
+        let town = trial.game.life.town
+        let (drive, _, _) = town.count()
+        let (total, near) = (town.people.len(), town.folk.near_ones().len())
+        assert drive > 200 && town.cars.len() <= 480
+        assert town.people.len() > 2000 && near > 60 && near <= 300
+        for car in town.cars {
+            if car.form != .Lane { continue }
+            let (way, along) = town.net.near(car.pose.at, 8.0) ?? { assert false; continue }
+            assert town.net.ways[way.to_u64()].at(along).0.distance_to(car.pose.at) < town.net.kind(way).half()
+        }
+    }
+}
+
+test "somebody walks to a car, gets in, drives away and gets out again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.5)
+        trial.hold(.W, 2.5)
+        let begin = trial.game.life.place()
+        trial.press(.E)
+        assert trial.game.life.drives()
+        trial.hold(.W, 5.0)
+        assert trial.game.life.speed() > 5.0 && trial.game.life.place().distance_to(begin) > 12.0
+        trial.press(.E)
+        assert !trial.game.life.drives()
+        trial.wait(0.5)
+        assert trial.game.life.hero.mover.walker.stands()
+        assert trial.app.faults == []
+    }
+}
+
+test "the walls of a house stop who runs against it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        let house = trial.game.homes.plots.houses[0].clone()
+        trial.game.life.stand(house.place(geo.vec3(house.wide * 0.3, 0.1, house.deep * 0.5 + 3.0)), geo.vec3(-house.front.x, 0.0, -house.front.y))
+        trial.game.view.turn = std.f32.atan2(house.front.x, house.front.y)
+        trial.game.view.jump()
+        trial.hold_all([.W, .Shift], 2.0)
+        assert trial.game.homes.plots.inside_of(trial.game.life.place().vec3()) is .None
+        assert trial.game.life.place().distance_to(house.place(geo.vec3(house.wide * 0.3, 0.0, house.deep * 0.5)).place()) < 1.5
+    }
+}
+
+test "each case for a person opens" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cases>()
+        for (name, _) in CASES { trial.app.go_to(name); trial.wait(0.2); assert trial.app.level() == name && trial.game.play is .Some(play) && play.life.drives() == (name == "drive") }
+        assert trial.app.faults == []
+    }
+}
+
+test "who falls into the harbour swims and climbs out at the quay" {
+    let life = Life.of(roads.Net {}, [], Files { streets: bustle.Text {}, police: hunt.Text {}, jobs: JobsText {} })
+    life.stand(geo.vec3(40.0, 0.1, SHORE - 2.0), geo.Vec3.BACK)
+    for _ in 0..120u32 { life.walk(.{ go: geo.vec3(0.0, 0.0, 3.0) }, 0.0166667) }
+    let at = life.place()
+    assert at.z > SHORE.to_f64() && at.y < -1.0 && life.hero.mover.stance == .Swim
+    for i in 0..360u32 { life.walk(.{ go: geo.vec3(0.0, 0.0, -3.0), jump: i % 60 == 59 }, 0.0166667) }
+    assert life.place().z < SHORE.to_f64() && life.place().y > -0.05 && life.hero.mover.stance == .Walk
+}
+
+test "a hole leaves the ground round it, and nothing of the ground twice" {
+    let whole = Patch { low: geo.vec2(-10.0, -10.0), high: geo.vec2(10.0, 10.0) }
+    let hole = Patch { low: geo.vec2(-2.0, 4.0), high: geo.vec2(3.0, 20.0) }
+    let left = whole.without(hole)
+    for i in 0..19 { for k in 0..19 {
+        let (x, z) = (i.to_f32() - 9.5, k.to_f32() - 9.5)
+        assert left.count({ (one: Patch) -> bool => one.has(x, z) }) == (if hole.has(x, z) { 0 } else { 1 })
+    } }
+    assert whole.without(Patch { low: geo.vec2(20.0, 0.0), high: geo.vec2(30.0, 5.0) }) == [whole]
+}
+
+/// A step of the jobs is done: the player is where it wants them, and its film scene is over.
+fn follow(mut trial: bloodbit.Trial<Downtown>) needs { std.sys.Host, std.tasks.Tasks } {
+    let step = trial.game.life.jobs.now() ?? return
+    if trial.game.life.drives() && step.car == "" { trial.game.life.door() }
+    if step.car == "" { trial.game.life.stand((step.at ?? return).add(.{ y: 0.05 }), geo.Vec3.FORWARD) }
+    trial.wait(0.1)
+    while trial.game.film.busy() { trial.game.film.skip(); trial.wait(0.1) }
+}
+
+test "somebody does all three jobs: a parcel, a van with the police behind it, and the lantern of the folly" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.2)
+        assert trial.app.faults == []
+        follow(mut trial)
+        assert trial.game.life.jobs.step == 1 && trial.game.life.jobs.left > 160.0
+        // Too late: it begins again.
+        trial.game.life.stand(geo.vec3(12.6, 0.05, 80.0), geo.Vec3.FORWARD)
+        trial.game.life.jobs.left = 0.01
+        trial.wait(0.1)
+        assert trial.game.life.jobs.step == 0 && trial.game.life.jobs.job == 0
+        for _ in 0..2u32 { follow(mut trial) }
+        assert trial.game.life.jobs.job == 1 && trial.game.life.jobs.money == 120
+        follow(mut trial)
+        trial.wait(0.1)
+        let van = trial.game.life.town.car(trial.game.life.jobs.van) ?? 0
+        assert trial.game.life.town.cars[van].name != ""
+        trial.game.life.stand(trial.game.life.town.cars[van].pose.at.add(.{ z: 1.8 }), geo.Vec3.RIGHT)
+        trial.press(.E)
+        trial.wait(0.3)
+        assert trial.game.life.drives() && trial.game.life.jobs.step == 2 && trial.game.life.law.search.level(folk.PLAYER) >= 2
+        assert trial.game.life.law.search.looks(folk.PLAYER).contains("white car")
+        assert trial.game.life.until(20.0, { life => life.law.police.all.any({ (one: patrol.Patrol) -> bool => one.id.is_some() }) })
+        trial.game.life.law.search.close(folk.PLAYER, .Hidden)
+        trial.wait(0.1)
+        assert trial.game.life.jobs.step == 3
+        trial.game.life.jobs.go_on()
+        assert trial.game.life.jobs.job == 2 && trial.game.life.jobs.money == 520
+        for _ in 0..3u32 { follow(mut trial) }
+        assert trial.game.life.jobs.now() is .None && trial.game.life.jobs.money == 770
+        assert trial.app.faults == []
+    }
+}
+
+test "a saved city goes on as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.5)
+        trial.game.life.jobs.money = 35
+        trial.game.life.hero.look = 5
+        trial.game.life.does("hurt")
+        let at = trial.game.life.place()
+        trial.press(.K)
+        assert trial.app.saved_file(SAVED) is .Some(_)
+        let (hour, cars) = (trial.game.life.town.folk.hours(), [car.pose.at for car in trial.game.life.town.cars])
+        trial.game.life.jobs.money = 0
+        trial.hold(.W, 3.0)
+        assert trial.game.life.place().distance_to(at) > 1.0
+        trial.press(.L)
+        let life = trial.game.life
+        assert trial.app.faults == [] && life.jobs.money == 35 && life.hero.look == 5 && life.place().distance_to(at) < 0.3
+        assert std.f64.abs(life.town.folk.hours() - hour) < 0.01 && life.town.cars.len() == cars.len()
+        for i in 0..cars.len() { assert life.town.cars[i].pose.at.distance_to(cars[i]) < 4.0 }
+        assert life.jobs.text.job.all.len() == 3 && life.law.search.cases_of(folk.PLAYER).len() == 1
+        trial.wait(1.0)
+        assert trial.app.faults == [] && trial.game.life.hero.mover.walker.stands()
+    }
+}
+
+test "the word for a coat is the colour that the figure wears" {
+    let clothes = looks().colours[0].1.clone()
+    for look in 0..40u32 {
+        let k = std.num.min((geo.chance_at(look.to_i32(), 100, 0, 82) * clothes.len().to_f32()).to_u64(), clothes.len() - 1)
+        assert COATS.to_vec().any({ (one: (str, u32)) -> bool => one.0 == coat_of(look) && one.1 == clothes[k] })
+    }
+}
+
+test "a robbery brings the police, and who only stands there is held for some hours" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.2)
+        let life = trial.game.life.clone()
+        life.stand(BEN_AT.add(.{ x: 3.0, y: 0.05 }), geo.Vec3.RIGHT)
+        life.robs("robbery")
+        life.jobs.step = 1
+        let hour = life.town.folk.hours()
+        assert life.until(5.0, { life => life.law.search.level(folk.PLAYER) >= 2 })
+        assert life.until(20.0, { life => life.law.police.all.any({ (one: patrol.Patrol) -> bool => one.id.is_some() }) })
+        assert life.until(150.0, { life => life.law.search.level(folk.PLAYER) == 0 })
+        assert life.place().distance_to(STATION.place()) < 3.0 && life.jobs.step == 0 && life.town.folk.hours() > hour + 2.0
+    }
+}
+
+test "at night all officers are still there, and a car comes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.2)
+        let life = trial.game.life.clone()
+        life.town.folk.skip(14.0)
+        let _ = life.until(20.0, { _ => false })
+        assert life.law.search.guards().len() == OFFICERS.to_u64()
+        life.stand(BEN_AT.add(.{ x: 3.0, y: 0.05 }), geo.Vec3.RIGHT)
+        life.robs("robbery")
+        assert life.until(20.0, { life => life.law.police.all.any({ (one: patrol.Patrol) -> bool => one.id.is_some() }) })
+    }
+}
+
+test "who gets away far enough is forgotten after some minutes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.2)
+        let life = trial.game.life.clone()
+        life.stand(BEN_AT.add(.{ x: 3.0, y: 0.05 }), geo.Vec3.RIGHT)
+        life.robs("theft")
+        assert life.until(5.0, { life => life.law.search.level(folk.PLAYER) >= 1 })
+        // The end of the pier, where nobody comes by.
+        let away = geo.vec3(0.0, 0.05, 456.0)
+        life.stand(away, geo.Vec3.BACK)
+        assert life.until(400.0, { life => life.law.search.level(folk.PLAYER) == 0 })
+        assert life.place().distance_to(away.place()) < 1.0
+    }
+}
+
+test "somebody whom the player drives over is told of, and only once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        trial.wait(0.5)
+        trial.hold(.W, 2.5)
+        trial.press(.E)
+        let life = trial.game.life.clone()
+        assert life.drives() && life.law.search.cases_of(folk.PLAYER).is_empty()
+        let who = life.town.folk.near_ones().find({ (who: u32) -> bool => life.town.people[who.to_u64()].stance == .Walks }) ?? 0
+        let pose = life.town.people[who.to_u64()].pose
+        life.town.players[0].at = pose.at
+        life.town.people[who.to_u64()].matters = true
+        life.town.fall(who, geo.vec3(5.0, 1.0, 0.0))
+        life.run_over()
+        life.run_over()
+        assert life.law.hit == [who]
+    }
+}
+
+test "the stones of the folly lead up to the lantern" {
+    let life = Life.of(roads.Net {}, [], Files { streets: bustle.Text {}, police: hunt.Text {}, jobs: JobsText {} })
+    life.stand(FOLLY.add(.{ y: 0.3, z: 9.0 }), geo.Vec3.FORWARD)
+    for i in 0..1200u32 {
+        let way = FOLLY.sub(life.place().vec3()).with_y(0.0)
+        life.walk(.{ go: if way.length() > 0.4 { way.normalized().scale(2.5) } else { geo.Vec3.ZERO }, jump: i % 45 == 44 && way.length() > 0.8 }, 0.0166667)
+    }
+    assert life.place().vec3().distance_to(FOLLY.add(.{ y: 5.1 })) < 1.6
+}
+
+test "nobody must go through a wall for a job, and each film has its scene" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Downtown>()
+        let inside = trial.game.homes.plots
+        for job in trial.game.life.jobs.text.job.all { for step in job.steps { if step.at is .Some(at) { assert inside.inside_of(at.with_y(0.3)) is .None } } }
+        for at in [STATION, ADA_AT, BEN_AT] { assert inside.inside_of(at.with_y(0.3)) is .None }
+        let jobs = trial.game.life.jobs.text.job.all.clone()
+        for job in jobs { for step in job.steps { if step.film != "" { trial.game.film.begin(mut trial.app, step.film); trial.wait(0.1); assert trial.game.film.busy(); trial.game.film.skip(); trial.wait(0.1) } } }
+        assert trial.app.faults == []
+    }
+}

@@ -65,6 +65,7 @@ me.town = move town
 - Cars of a save find their way when a street is gone since, and people keep the names of their deeds when their file changed.
 - `me.town` can be a [simulation of `orders`](orders.md): it is `papers.Kept` when the world and its orders are.
 - A save of the world alone is enough too: [`balsa`](../examples/balsa/town.blood) writes its `Town`, reads it with `read_town` and gives it to the simulation with `me.town.change(town)`. Its test runs a town and its copy from the save side by side, and their texts stay the same.
+- [`downtown`](../examples/downtown/downtown.blood) saves its whole district in this way: streets with their traffic, people, the search of the police, jobs, hour and weather.
 
 ## The file
 

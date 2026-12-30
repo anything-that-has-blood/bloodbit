@@ -42,7 +42,7 @@ for event in me.hunt.take_events() { me.police.follow(mut me.town, me.hunt, even
 - Whose car does not drive any more is out of the search, and so is one on foot who lies hurt: `hunt.lose(who)` does it. The post sends another one when it has more.
 - The bars fit the road: from the car in its middle to the edge, also on an avenue with four lanes.
 
-[`night.blood`](../examples/dragnet/night.blood) uses it. Without `bustle` the traffic of [`roads`](roads.md) alone does some of it, with `traffic.send`, `traffic.lead` and `traffic.things`, but nothing has weight then.
+[`night.blood`](../examples/dragnet/night.blood) and [`police.blood`](../examples/downtown/police.blood) use it. Without `bustle` the traffic of [`roads`](roads.md) alone does some of it, with `traffic.send`, `traffic.lead` and `traffic.things`, but nothing has weight then.
 
 **A player in a car**: `put(PLAYER, at, true)` and `wear(PLAYER, "car", "green")` when they get in, and `wear(PLAYER, "car", "")` when they get out. A coat is not seen in a car as long as its mark has no `inside`. Let the theft of the car happen after both, then who sees it can tell the colour, and another car helps.
 

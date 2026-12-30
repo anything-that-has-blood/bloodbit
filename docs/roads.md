@@ -16,7 +16,7 @@ me.traffic.step(me.net, 0.1)                                         // in each 
 me.trains.step(me.net, 0.1)
 
 me.sight.show(mut app.scene, me.net, { x, z => hills(x, z) })        // the picture: `sight: roads.Sight` in the game; only what changed is made again
-me.sight.lamps(mut app.scene, mut sheet, me.net, time)               // the traffic lights, in each turn
+me.sight.lamps(mut app.scene, mut sheet, me.net, time)               // the traffic lights, in each turn; `Sight { night: true }` for a game with a night
 ```
 
 ## The kinds

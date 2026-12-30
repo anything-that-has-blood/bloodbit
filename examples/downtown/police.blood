@@ -1,0 +1,124 @@
+/// The police of the city: who saw what, who tells it, who comes, and how it ends.
+namespace downtown
+
+const LAW: str = "examples/downtown/police.toml"
+/// The numbers of the usual cars and of Ben in the search. Those of the people are their own.
+const CARS: u32 = 1000000
+const BEN: u32 = 999999
+const OFFICERS: u32 = 16
+/// So many seconds somebody speaks on the phone until the police know what they saw.
+const CALLS: f32 = 5.0
+/// Who was caught stands here again: on the pavement of the avenue in the west.
+const STATION: geo.Vec3 = geo.Vec3 { x: -240.0, y: 0.05, z: 12.6 }
+
+/// The colours of the cars and of the coats, as people tell them.
+const PAINTS: [(str, u32); 10] = [("white", 0xe8e8e4), ("black", 0x20242a), ("grey", 0x8c9298), ("red", 0x9a2a24), ("blue", 0x28486e), ("brown", 0xb8862c), ("green", 0x3f6a52), ("light", 0xc9c2b4), ("yellow", YELLOW), ("white", VAN)]
+const COATS: [(str, u32); 8] = [("white", 0xffffff), ("orange", 0xffc9a0), ("blue", 0xa8d0ff), ("green", 0xc8ffb0), ("yellow", 0xffe08a), ("violet", 0xe0b0ff), ("brown", 0xb8a898), ("grey", 0x8898a8)]
+
+/// The colour of the coat of a look, by the same chance as `Scene.vary`.
+fn coat_of(look: u32) -> str { COATS[std.num.min((geo.chance_at(look.to_i32(), 100, 0, 82) * 8.0).to_u64(), 7)].0.clone() }
+
+/// The search without its events: all of it is saved.
+@derive(papers.Kept) struct Law {
+    search: hunt.Hunt
+    police: patrol.Patrols
+    /// Who is on the phone, and for how long.
+    calls: Vec<(u32, f32)> = []
+    /// Those that the player drove over already.
+    hit: Vec<u32> = []
+}
+
+fn Law.of(move text: hunt.Text, lamps: [geo.Vec3], town: bustle.Town) -> Law {
+    let search = hunt.Hunt.of(move text)
+    search.ground.add_roads(town.net)
+    search.lamps = [(at, 11.0) for at in lamps]
+    search.name(folk.PLAYER, "player")
+    Law { search: move search, police: patrol.Patrols { car: town.rides.kind("police"), players: [folk.PLAYER] } }
+}
+
+/// The officers on foot. They are people of the town, so that a car can hit them too.
+fn Life.muster(mut me: Life) {
+    for i in 0..OFFICERS {
+        let corner = me.town.corners[((i * 37 + 11) % me.town.corners.len().to_u32()).to_u64()].at
+        let round = me.town.corners[((i * 37 + 12) % me.town.corners.len().to_u32()).to_u64()].at
+        let _ = me.town.folk.add("watch", "watch", [("corner", corner), ("corner", round)], "Officer ${i + 1}")
+    }
+}
+
+/// Somebody of the search sees what the player does now. All who see it know it, each only what they saw.
+fn Life.does(mut me: Life, crime: str) {
+    me.put_player()
+    let space = me.town.space
+    let _ = me.law.search.happens(crime, folk.PLAYER, me.town.players[0].at, { a, b => patrol.clear(space, a, b) })
+}
+
+fn Life.put_player(mut me: Life) {
+    let at = me.place().vec3()
+    me.law.search.put(folk.PLAYER, at, me.drives())
+    me.law.search.wear(folk.PLAYER, "coat", coat_of(me.hero.look))
+    me.law.search.wear(folk.PLAYER, "car", if me.town.car(me.town.players[0].drives) is .Some(i) { patrol.word_of(me.town.cars[i].colour, PAINTS) } else { "" })
+}
+
+/// Ten times in a second: what people saw and tell, and where the police go.
+fn Life.police(mut me: Life) {
+    let seconds = bustle.STEP * 6.0
+    me.law.search.set_light(1.0 - 0.6 * dark(me.town.folk.hours()))
+    me.run_over()
+    me.put_player()
+    if me.law.search.level(folk.PLAYER) > 0 || !me.law.calls.is_empty() {
+        for who in me.town.folk.near_ones() { let coat = coat_of(me.town.people[who.to_u64()].look); if me.law.search.wears(who, "coat") != coat && me.law.search.kind(who) == "" { me.law.search.wear(who, "coat", coat) } }
+    }
+    let space = me.town.space
+    let _ = me.law.search.live(mut me.town.folk, seconds, { a, b => patrol.clear(space, a, b) })
+    let _ = me.law.police.drive(mut me.town, mut me.law.search)
+    me.law.police.walk(mut me.town, mut me.law.search)
+    me.law.police.know_cars(me.town, mut me.law.search, CARS, "car", PAINTS)
+    me.law.police.say_where(me.town, mut me.law.search)
+    me.phones(seconds)
+    for event in me.law.search.take_events() {
+        me.law.police.follow(mut me.town, me.law.search, event)
+        if event is .Caught(_, folk.PLAYER) { me.caught() }
+        me.tell_of(event)
+    }
+}
+
+/// Who calls for help tells the police what they saw, after some seconds.
+fn Life.phones(mut me: Life, seconds: f32) {
+    let officer = me.law.search.guards()
+    if officer.is_empty() { return }
+    for who in me.town.folk.near_ones() { if me.town.people[who.to_u64()].answer == .Calls && !me.law.calls.any({ (one: (u32, f32)) -> bool => one.0 == who }) { me.law.calls.push((who, 0.0)) } }
+    for one in mut me.law.calls { one.1 += seconds }
+    for (who, long) in me.law.calls.clone() { if long >= CALLS && long - seconds < CALLS && me.town.people[who.to_u64()].stance == .Walks { me.law.search.tell(who, officer[0]) } }
+    // They do not call twice for the same thing.
+    me.law.calls.retain({ (one: (u32, f32)) -> bool => one.1 < 30.0 })
+}
+
+/// Whether the player drove somebody over just now.
+fn Life.run_over(mut me: Life) {
+    let falls = [i.to_u32() for i in 0..me.town.people.len() if (me.town.people[i].stance is .Falls(_)) && me.town.people[i].matters]
+    let new = falls.any({ (who: u32) -> bool => !me.law.hit.contains(who) && me.town.people[who.to_u64()].pose.at.distance_to(me.town.players[0].at) < 14.0 })
+    me.law.hit = move falls
+    if new && me.drives() { me.does("hurt") }
+}
+
+/// They have the player: out of the car, and on foot before the station some hours later.
+fn Life.caught(mut me: Life) {
+    let _ = me.town.leave_car(0)
+    me.law.search.close(folk.PLAYER)
+    me.stand(STATION, geo.Vec3.FORWARD)
+    me.town.folk.skip(2.0)
+    me.news = "The police held you for some hours."
+    me.jobs.fail(mut me.town, me.news.clone())
+}
+
+/// What the player hears of it.
+fn Life.tell_of(mut me: Life, event: hunt.Event) {
+    let words = match event {
+        .Level(_, _) => if me.law.search.calm(folk.PLAYER) > 0.5 { "Fewer of them look now." } else { "The police know of it: ${if me.law.search.looks(folk.PLAYER) == "" { "nobody saw how you look" } else { me.law.search.looks(folk.PLAYER) }}." }
+        .Sees(_, case) => if me.law.search.case(case).0 == folk.PLAYER { "The police see you!" } else { return }
+        .Lost(_) => "They lost you out of sight."
+        .Ended(_, .Hidden) => "The police gave up."
+        _ => return
+    }
+    me.news = words
+}
