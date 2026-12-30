@@ -1,4 +1,4 @@
-/// What a game takes from outside its own folder. It works beside the sources, but the page and the finished game do not have it, so `web`, `pack` and `check` name it.
+/// What a game takes from outside its own folder. It works beside the sources, but the page and the finished game have only what an `along.txt` names, so `web`, `pack` and `check` name what is missing there.
 namespace bit
 
 /// The folders whose files go into a finished game, see `copy_data`.
@@ -12,7 +12,7 @@ fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? fa
 /// The texts of a line of code that could be a path. One that takes a value ends at the folder before it: `"examples/faces/$name.model"` is `examples/faces`.
 fn paths_in(line: str) -> Vec<str> {
     let found: Vec<str> = []
-    if line.trim().starts_with("//") { return found }
+    if line.trim().starts_with("//") || line.trim().starts_with("#") { return found }
     let parts = line.split("\"")
     for i in 0..parts.len() {
         if i % 2 == 0 { continue }
@@ -26,13 +26,13 @@ fn paths_in(line: str) -> Vec<str> {
 }
 
 /// The files of the code with a line for each path that stays behind. `named` is what the game says, `root` where the paths begin.
-fn paths_left(root: str, name: str, file: str, code: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+fn paths_left(root: str, name: str, file: str, code: str, named: [str]) -> Vec<(str, str)> needs { std.sys.Fs } {
     let left: Vec<(str, str)> = []
     let lines = code.lines()
     for i in 0..lines.len() {
         for path in paths_in(lines[i]) {
-            if !there("$root/$path") { continue }
-            let along = false
+            if path.ends_with("/packages") || !there("$root/${bundle.place_along(root, path)}") { continue }
+            let along = named.any({ (one: str) -> bool => path == one || path.starts_with("$one/") || one.starts_with("$path/") })
             for folder in folders_along(name) {
                 if path == folder { along = true }
                 if path.starts_with("$folder/") { let first = path[folder.len() + 1..path.len()].clone().split("/")[0].clone(); along = folder == "assets" || comes_along("$root/$folder", first) }
@@ -60,16 +60,60 @@ fn Workshop.taken_by(me: Workshop, game: str) -> Vec<(str, str)> needs { std.sys
     taken
 }
 
+/// The lines of `along.txt` of a game and of all packages that it takes.
+fn Workshop.along(me: Workshop, game: Game) -> Vec<bundle.Along> needs { std.sys.Fs } {
+    let found: Vec<bundle.Along> = []
+    for (name, folder) in me.taken_by(game.space) {
+        let file = "$folder/${bundle.ALONG}"
+        for one in bundle.read_along(std.sys.Fs.read_text("${me.root}/$file") ?? continue, file) { if !one.cases || game.cased && name == game.space { found.push(bundle.Along { path: one.path.clone(), place: one.place.clone(), cases: one.cases }) } }
+    }
+    found
+}
+
+/// The files of these lines, each once: its name in the game, and its place below the root.
+fn Workshop.files_along(me: Workshop, game: Game) -> Vec<(str, str)> needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let found: Vec<(str, str)> = []
+    let known: std.Set<str> = std.Set.new()
+    for one in me.along(game) {
+        let files = try { one.files(me.root)? } catch { bundle.Trouble { message } => fail Trouble { message }, std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind } }
+        for (name, place) in files { if known.insert(name.clone()) { found.push((name.clone(), place.clone())) } }
+    }
+    found
+}
+
+/// The folder of a game with its own files and its credits.
+fn Game.assets_folder(me: Game) -> str { if me.folder.starts_with("examples/") || me.folder.starts_with("recipes/") { me.folder.clone() } else { "assets" } }
+
+/// Copies the files of others into a finished game, under the names that the code says, and puts their authors into its credits.
+fn Workshop.copy_along(me: Workshop, game: Game, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let files = me.files_along(game)?
+    if files.is_empty() { return }
+    for (name, place) in files {
+        std.sys.Fs.make_dir_all("$to/${name[0..name.rfind("/") ?? 0]}")?
+        let _ = std.sys.Fs.copy_file("${me.root}/$place", "$to/$name")?
+        let names = place.split("/")
+        for i in 1..names.len() { let folder = std.text.join(names[0..i].to_vec(), "/"); if there("${me.root}/$folder/$ORIGIN") { let _ = std.sys.Fs.copy_file("${me.root}/$folder/LICENSE", "$to/LICENSE-${names[i - 1]}.txt")? } }
+    }
+    let list = authors.sources_of([("${me.root}/$place") for (_, place) in files])
+    let folder = "$to/${game.assets_folder()}"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/CREDITS.txt", authors.credits_with(std.sys.Fs.read_text("$folder/CREDITS.txt") ?? "", list))?
+    for line in authors.doubts_of(list).lines() { std.sys.Stdio.eprintln("careful: $line") }
+}
+
 /// The warnings of a game, each with its place in the code and what to do.
 fn Workshop.left_out(me: Workshop, game: Game) -> Vec<str> needs { std.sys.Fs } {
     let said: Vec<str> = []
-    let to = if game.folder.starts_with("examples/") || game.folder.starts_with("recipes/") { game.folder.clone() } else { "assets" }
+    let along = me.along(game)
+    for one in along { try { let _ = one.files(me.root)? } catch { bundle.Trouble { message } => said.push("careful: $message"), std.sys.IoError { path, .. } => said.push("careful: $path cannot be read") } }
+    let named = [one.path.clone() for one in along]
     for (_, folder) in me.taken_by(game.space) {
         for file in std.sys.Fs.list("${me.root}/$folder") ?? [] {
-            if !file.name.ends_with(".blood") || file.name.ends_with("_tests.blood") || file.name == "command.blood" || file.name == "package.blood" || file.name == CASES && !game.cased { continue }
+            if !file.name.ends_with(".blood") && !file.name.ends_with(".toml") || file.name.ends_with("_tests.blood") || file.name == "command.blood" || file.name == "package.blood" || file.name == CASES && !game.cased { continue }
             let code = std.sys.Fs.read_text("${me.root}/$folder/${file.name}") ?? continue
-            for (place, path) in paths_left(me.root, game.space, "$folder/${file.name}", code) {
-                said.push("careful: $path is not in the finished game and not in its page, but $place takes it. Copy it into $to with the text file of its licence, and name it there.")
+            for (place, path) in paths_left(me.root, game.space, "$folder/${file.name}", code, named) {
+                let what = if is_folder("${me.root}/${bundle.place_along(me.root, path)}") { "Write the files of it that the game needs, or `${if file.name == CASES { bundle.FOR_CASES } else { "" }}$path` for all," } else { "Write the line `${if file.name == CASES { bundle.FOR_CASES } else { "" }}$path`" }
+                said.push("careful: $path is not in the finished game and not in its page, but $place takes it. $what into $folder/${bundle.ALONG}, and it goes along with its licence.")
             }
         }
     }

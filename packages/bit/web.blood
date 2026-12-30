@@ -10,10 +10,13 @@ const SLOT: str = "web"
 /// Where bloodbit is, and what the called programs find in their environment. Empty: the same as here.
 struct Bench { bloodbit: str, given: Vec<str> }
 
+/// The name of a game in the names of programs. That of its cases has a dot.
+fn Game.program(me: Game) -> str { me.name.replace(".", "_") }
+
 /// The package that is the page of one game: its `package.blood` and its code.
 fn page_entry(game: Game) -> (str, str) {
-    let name = "entry_${game.name}"
-    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "page", "bloodbit", game.name.clone()]], ", ")
+    let name = "entry_${game.program()}"
+    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "page", "bloodbit", game.space.clone()]], ", ")
     ("Package {\n    name: \"$name\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [\"start\", \"step\"] }\n}\n",
         "namespace $name\n\n@export(\"start\") pub fn start() -> u64 {\n    provide { $SERVICES } { web.start<${game.kind}>() }\n}\n\n@export(\"step\") pub fn step(at: u64) -> u32 {\n    provide { $SERVICES } { web.step<${game.kind}>(at) }\n}\n")
 }
@@ -23,7 +26,8 @@ fn shaders_entry(games: [Game]) -> (str, str) {
     let deps = "Dep { name: \"bloodbit\", allow_ffi: true }"
     let lines = ""
     for game in games {
-        deps.push(", Dep { name: \"${game.name}\", allow_ffi: true }")
+        let dep = ", Dep { name: \"${game.space}\", allow_ffi: true }"
+        if !deps.contains(dep) { deps.push(dep) }
         lines.push("            \"${game.name}\" => bloodbit.web_shaders<${game.kind}>(words[1])\n")
     }
     ("Package {\n    name: \"entry_shaders\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [] }\n}\n",
@@ -62,10 +66,10 @@ fn bloodbit_folder() -> str needs { std.sys.Fs } fails { Trouble } {
 /// `tools/bit data NAME FOLDER`: copies what a finished game reads into a folder.
 fn data(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     if words.len() != 2 { fail Trouble { message: "tools/bit data NAME FOLDER" } }
-    copy_data(bloodbit_folder()?, words[0], words[1])?
     let work = Workshop.find()?
-    if work.game_named(words[0]) is .Some(game) { work.warn_of_left_out(game) }
-    work.copy_licences(words[0], words[1])?
+    let game = work.game_named(words[0]) ?? fail Trouble { message: "no game `${words[0]}`; there are: ${std.text.join(work.names(), " ")}" }
+    copy_data(bloodbit_folder()?, game.space, words[1])?
+    work.bring_along(game, words[1])?
     0
 }
 
@@ -83,6 +87,14 @@ fn copy_data(bloodbit: str, name: str, to: str) needs { std.sys.Fs } fails { std
             if is_folder("$folder/$file") { copy_all("$folder/$file", "$to/$folder/$file")? } else { let _ = std.sys.Fs.copy_file("$folder/$file", "$to/$folder/$file")? }
         }
     }
+}
+
+/// The rest of what a finished game needs: the files and the licences of others. It says what is still missing.
+fn Workshop.bring_along(me: Workshop, game: Game, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    me.copy_along(game, to)?
+    me.copy_licences(game.space, to)?
+    warn_of_left(game.space)?
+    me.warn_of_left_out(game)
 }
 
 /// The files beside the code of a game of its own that the finished game will not have. Tests and notes do not belong there.
@@ -115,18 +127,15 @@ fn Bench.build(me: Bench, game: Game, shaders: str, stop: std.sys.SignalWatcher)
     let to = "dist/${game.name}-web"
     if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
     std.sys.Fs.make_dir_all(to)?
-    me.call("blood", ["build", "entry_${game.name}", "--slot", SLOT, "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
-    copy_data(me.bloodbit, game.name, to)?
-    warn_of_left(game.name)?
-    let work = Workshop.find()?
-    work.warn_of_left_out(game)
-    work.copy_licences(game.name, to)?
+    me.call("blood", ["build", "entry_${game.program()}", "--slot", SLOT, "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
+    copy_data(me.bloodbit, game.space, to)?
+    Workshop.find()?.bring_along(game, to)?
     copy_all("${me.bloodbit}/packages/web/page", to)?
     if is_folder("${game.folder}/web") { copy_all("${game.folder}/web", to)? }
     me.call(shaders, [game.name.clone(), "$to/shaders"], stop)?
     bundle_page(game.name, to, text_of("$to/shaders/begun_with")?.lines())?
     std.sys.Fs.remove("$to/shaders/begun_with")?
-    let variables: Vec<str> = if is_folder("examples/${game.name}") { ["BLOODBIT_METER=1"] } else { [] }
+    let variables: Vec<str> = if is_folder("examples/${game.space}") { ["BLOODBIT_METER=1"] } else { [] }
     page(to, variables)?
     say("The game is in $to. Try it: tools/bit browser $to --serve")
 }
@@ -159,7 +168,7 @@ fn web(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
     let bench = Bench { bloodbit: bloodbit.clone(), given: [] }
     bench.given = environment(std.sys.Env.vars(), "BLOOD_WASM_LD", wasm_linker() ?? "")
     defer { clear_entries(bloodbit) ?? {} }
-    for game in games { keep_entry(bloodbit, game.name, page_entry(game))? }
+    for game in games { keep_entry(bloodbit, game.program(), page_entry(game))? }
     keep_entry(bloodbit, "shaders", shaders_entry(games))?
     let shaders = "dist/web-shaders${exe()}"
     std.sys.Fs.make_dir_all("dist")?

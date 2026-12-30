@@ -15,6 +15,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - **One sweep for all blades**: `feats.swung` takes a blade along the arc of an arm through the bodies of a space ([feats.md](feats.md#nothing-is-missed)).
 - **Soft 2D light on four threads**: `screen.radiance_beside` in `turn` and `screen.light_back` in `worked` ([pixel.md](pixel.md)).
 - **`app.back` gives a value of another thread back without a copy.** Before, each large job cost some milliseconds more in the turn that took it.
+- **Several games share one copy of a file**: a line in `along.txt` beside the code, such as `examples/tram/people.model`, brings it into the page, the packed game, the app and the packs under the path that the code says, with its licence in the credits. A game of its own says `packages/...` and `examples/...` for the files of the engine ([packages.md](packages.md#files-that-several-games-share)).
+- **The page of the cases**: `tools/bit web GAME.cases` makes it ([sandbox.md](sandbox.md#cases-a-mechanic-alone)).
 - **One limp arm while the legs walk**: `scene.fall(hero, mut space, part: "upperarm.l")` lets only this limb and what it carries hang and swing, `scene.tow` takes it along, and `scene.soften` gives it back to the clip ([balance.md](balance.md#one-limp-arm)).
 - **Stained glass in soft 2D light**: `screen.haze(pane, 0.9, 0xff4030)` colours the light that passes ([pixel.md](pixel.md)).
 - **Water that flows**: `matter.Water` runs down over the bodies of a level, fills basins, goes over their edges, floats boxes, bowls and cushions and takes them along. Gates and dams can open ([matter.md](matter.md#water-that-flows), [dyeworks](../examples/dyeworks/dyeworks.blood)).

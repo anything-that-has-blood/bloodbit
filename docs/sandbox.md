@@ -59,7 +59,7 @@ Run these after a change of assets, and before a game is done:
 
 ## Cases: a mechanic alone
 
-A case is a moment of the game that begins at once: the figure stands before the stairs, the door is shut, one enemy is left. The file `cases.blood` beside the game holds them, and `tools/bit GAME.cases` plays them. [The cases of adventure](../recipes/adventure/cases.blood) are a whole example.
+A case is a moment of the game that begins at once: the figure stands before the stairs, the door is shut, one enemy is left. The file `cases.blood` beside the game holds them, and `tools/bit GAME.cases` plays them. [The cases of adventure](../recipes/adventure/cases.blood) are a whole example. `tools/bit web GAME.cases` makes a page of them, for a person who has only a browser. Models of other examples come along with [a line in `along.txt`](packages.md#files-that-several-games-share).
 
 ```blood
 namespace game

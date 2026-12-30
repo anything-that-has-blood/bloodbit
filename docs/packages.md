@@ -61,6 +61,37 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 `packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). `packages/wreck` lets houses fall down and burn, see [wreck.md](wreck.md). `packages/matter` has cloth in the wind, soft bodies, water that flows and things that break anywhere, see [matter.md](matter.md). `packages/bustle` joins the people of `folk`, the traffic of `roads` and the cars of `rides`, see [bustle.md](bustle.md). `packages/rides` moves cars, aeroplanes and boats, see [rides.md](rides.md). `packages/flight` lets aircraft fly by the force on each part, see [flight.md](flight.md). `packages/cutscene` plays film scenes from a text, see [cutscene.md](cutscene.md). `packages/feats` has fights and ways over walls, see [feats.md](feats.md). `packages/layout` makes a world from rules, see [layout.md](layout.md). `packages/kiln` makes only the assets that changed, see [kiln.md](kiln.md). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
 `packages/army` commands many units, see [army.md](army.md). `packages/trails` leads people through a large land, see [trails.md](trails.md). `packages/lobby` brings players together by a code, see [lobby.md](lobby.md). `packages/maps` makes the land of a true place, see [maps.md](maps.md). `packages/globe` shows a whole planet, see [globe.md](globe.md). `packages/vast` shows a picture that is larger than the card, see [vast.md](vast.md).
 
+## Files that several games share
+
+A model, a picture or a sound lies in the repository once, in the folder of a package or of one game. Each other game says the same path in its code, `app.model("examples/tram/people.model")`, and names the file in the text `along.txt` beside its code:
+
+```
+# One path in each line. A folder brings all its files, but no code.
+examples/tram/people.model
+packages/fray/hall
+cases: examples/faces/robot.model
+```
+
+- **What goes along**: only what a line names. With an asset come the texts beside it (`people.model.txt`) and the pictures that it takes from the folder `shared`. A line after `cases:` is only for the page of the [cases](sandbox.md#cases-a-mechanic-alone).
+- **Where**: the page, the packed game for each desktop, the app for a phone and the packs of a server have the file under the path that the code says.
+- **Forgotten?** `tools/bit web NAME`, `pack NAME` and `NAME check` name the file, the place in the code and the line to write. A line whose file is not there ends `web` and `pack`.
+- **A package names its own files** in its own `along.txt`: `packages/fray/hall/wall.model` in `packages/fray/along.txt`. Each game that takes the package then has them, and writes nothing.
+- **In a game of its own** (`tools/new.sh`) the text is `game/along.txt`, and the paths stay as they are here: `packages/...` and `examples/...` are those of the engine in `bloodbit`, as long as the game has no folder with this name itself.
+- **Licences**: `web` and `pack` write the authors into the `CREDITS.txt` of the finished game and warn of a licence that is not known or forbids something. `tools/bit credits --to examples/NAME` puts them into the text in the repository too, and `licences --to examples/NAME` checks them. `tools/bit assets` and the sandbox list these files with the others.
+- The site builds the page of a game again when a file that it takes from elsewhere changes.
+
+`package.blood` cannot say this: Blood 0.0.26 refuses an entry that it does not know.
+
+[crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples.
+
+**When `steel` and `sinew` come** ([#170](https://github.com/anything-that-has-blood/bloodbit/issues/170)): both show the same fighters, wall and floor, 31 MB.
+
+1. Move the files with their texts into one folder of the package that both take, such as `packages/fray/hall`: `git mv examples/steel/knight.model* packages/fray/hall/`. Pictures in `examples/steel/shared` go to `packages/fray/hall/shared`.
+2. Write the new paths into the code of both, or once into a constant of `fray`.
+3. Write `packages/fray/hall` into `along.txt` of `steel` and of `sinew`, not into that of `fray`: a third game that wants only its rules would get the 31 MB too.
+4. `git rm` the copies of `sinew`. Then `tools/bit credits --to examples/steel` and the same for `sinew`.
+5. `tools/bit web steel sinew`, and look at both pages with `tools/bit browser`. `web` must not say "careful".
+
 ## Known packages
 
 Those in this repository are in the list of `tools/bit package list`. From others there are none yet: open an issue with the address, a tag and one line about it.
