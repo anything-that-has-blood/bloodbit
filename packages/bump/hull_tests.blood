@@ -1,0 +1,215 @@
+namespace bump
+
+/// The corners of a box, with more points on its sides and inside of it.
+fn block_of_points(size: geo.Vec3, parts: i32) -> Vec<geo.Vec3> {
+    let points: Vec<geo.Vec3> = []
+    for x in 0..=parts { for y in 0..=parts { for z in 0..=parts {
+        points.push(geo.vec3(x.to_f32() / parts.to_f32() - 0.5, y.to_f32() / parts.to_f32() - 0.5, z.to_f32() / parts.to_f32() - 0.5).mul(size))
+    } } }
+    points
+}
+
+/// A stone with some corners by chance.
+fn stone(mut chance: geo.Chance, size: f32, corners: i32) -> Vec<geo.Vec3> {
+    [geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5).normalized().scale(size * (0.4 + 0.1 * chance.single())) for _ in 0..corners]
+}
+
+fn any_place(mut chance: geo.Chance, far: f32) -> geo.Vec3 { geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5).scale(far) }
+fn Basis_near(a: geo.Basis, b: geo.Basis, by: f32) -> bool { a.x.distance_to(b.x) < by && a.y.distance_to(b.y) < by && a.z.distance_to(b.z) < by }
+
+test "a hull of a box has its sides, its edges and its weight, however many points there are" {
+    let size = geo.vec3(1.0, 2.0, 3.0)
+    let chance = geo.Chance.new(3)
+    for parts in [1i32, 2, 5] { for k in 0i32..4 {
+        let space = Space {}
+        let turn = if k == 0 { geo.Quat.IDENTITY } else { any_turn(mut chance) }
+        let points = [turn.apply(point) for point in block_of_points(size, parts)]
+        let shape = space.hull(points)
+        let .Hull { index } = shape else { assert false; return }
+        let hull = space.solids[index.to_u64()].hull
+        assert hull.points.len() == 8 && hull.sides.len() == 6 && hull.edges.len() == 12 && hull.rim.len() == 24
+        assert std.f32.abs(space.volume(shape) - 6.0) < 0.001 && hull.middle.length() < 0.0001 && std.f32.abs(hull.thin - 0.5) < 0.0001
+        let one = space.movers[space.mover(space.add(shape, geo.Place.ZERO, heavy: 12.0))].ease
+        let two = space.movers[space.mover(space.add(Shape.Box { size }, geo.Place.ZERO, turn: turn, heavy: 12.0))].ease
+        assert Basis_near(one, turned_basis(two, turn), 0.0001)
+        assert space.flats(shape).all({ flat => flat.corners.len() == 4 })
+    } }
+}
+
+test "the weight of a pyramid is that of the books" {
+    let space = Space {}
+    let shape = space.hull([geo.vec3(-1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, -1.0), geo.vec3(1.0, 0.0, 1.0), geo.vec3(-1.0, 0.0, 1.0), geo.vec3(0.0, 2.0, 0.0)])
+    let body = space.add(shape, geo.Place.ZERO, heavy: 10.0)
+    assert std.f32.abs(space.volume(shape) - 8.0 / 3.0) < 0.0001 && space.middle(body).nearly(geo.place(0.0, 0.5, 0.0))
+    let swing = space.movers[space.mover(body)].ease.inverse()
+    assert std.f32.abs(swing.y.y - 10.0 * 4.0 / 10.0) < 0.001 && std.f32.abs(swing.x.x - 10.0 * (4.0 / 20.0 + 3.0 * 4.0 / 80.0)) < 0.001 && std.f32.abs(swing.x.y) < 0.0001
+}
+
+test "points in a plane, on a line and at one place still give a body" {
+    let space = Space {}
+    for points in [[geo.vec3(0.0, 1.0, 0.0), geo.vec3(1.0, 1.0, 0.0), geo.vec3(0.0, 2.0, 0.0)], [geo.Vec3.ZERO, geo.Vec3.ONE, geo.vec3(2.0, 2.0, 2.0)], [geo.Vec3.UP, geo.Vec3.UP, geo.Vec3.UP]] {
+        let body = space.add(space.hull(points), geo.Place.ZERO, heavy: 1.0)
+        assert space.weight(body) == 1.0 && space.volume(space.held[body.index.to_u64()].shape) > 0.0
+    }
+}
+
+test "a round hull keeps the corners that stand out most" {
+    let space = Space {}
+    let chance = geo.Chance.new(8)
+    let many = [any_place(mut chance, 2.0).normalized() for _ in 0..500]
+    for most in [8u64, 16, 32, 64] {
+        let shape = space.hull(many, most)
+        assert space.corners(shape).len() <= most && space.corners(shape).len() > most / 2
+        for flat in space.flats(shape) { for corner in space.corners(shape) { assert corner.sub(flat.corners[0]).dot(flat.normal) < 0.0003 } }
+    }
+    assert space.volume(space.hull(many, 64)) > 3.4 && space.volume(space.hull(many, 64)) < 4.19
+}
+
+test "a hull is as far from other shapes as the box that it copies" {
+    let space = Space {}
+    let size = geo.vec3(1.0, 0.6, 1.4)
+    let hull = space.hull(block_of_points(size, 1))
+    let chance = geo.Chance.new(21)
+    let overlaps: u64 = 0
+    for i in 0i32..3000 {
+        let other: Shape = match i % 5 { 0 => .Ball { radius: 0.3 }, 1 => .Capsule { radius: 0.2, height: 1.2 }, 2 => .Box { size: geo.vec3(0.8, 0.5, 1.0) }, 3 => hull, _ => .Box { size: geo.Vec3.ONE } }
+        let same: Shape = if i % 5 == 3 { .Box { size } } else { other }
+        let turn = any_turn(mut chance)
+        let away = any_turn(mut chance)
+        let at = any_place(mut chance, 3.0)
+        let one = Shape.core(hull, geo.Vec3.ZERO, turn) ?? return
+        let two = Shape.core(other, at, away) ?? return
+        let box = Shape.core(.Box { size }, geo.Vec3.ZERO, turn) ?? return
+        let true_two = Shape.core(same, at, away) ?? return
+        let (found, books) = (near(one, two, space.solids), near(box, true_two, []))
+        assert std.f32.abs(found.gap - books.gap) < 0.002
+        let back = near(two, one, space.solids)
+        assert std.f32.abs(back.gap - books.gap) < 0.002
+        if books.gap < 0.0 { overlaps += 1; assert back.normal.dot(found.normal) < -0.99 || std.f32.abs(back.gap - found.gap) < 0.001 }
+    }
+    assert overlaps > 300
+}
+
+test "lines and moves meet a hull where they meet the box" {
+    let size = geo.vec3(1.0, 2.0, 0.5)
+    let (space, books) = (Space {}, Space {})
+    let turn = geo.quat(0.2, 0.5, -0.1, 0.8).normalized()
+    let _ = space.add(space.hull(block_of_points(size, 2)), geo.place(1000.0, 2.0, -500.0), turn: turn)
+    let _ = books.add(Shape.Box { size }, geo.place(1000.0, 2.0, -500.0), turn: turn)
+    let chance = geo.Chance.new(4)
+    let hits: u64 = 0
+    for i in 0i32..2000 {
+        let from_ = geo.place(1000.0, 2.0, -500.0).add(any_place(mut chance, 6.0))
+        let way = any_place(mut chance, 12.0)
+        let shape: Shape = match i % 3 { 0 => .Ball { radius: 0.2 }, 1 => .Capsule { radius: 0.3, height: 1.8 }, _ => .Box { size: geo.vec3(0.3, 0.4, 0.5) } }
+        let (one, two) = (space.ray(from_, way), books.ray(from_, way))
+        assert one.is_some() == two.is_some()
+        if one is .Some(a) { if two is .Some(b) { hits += 1; assert std.f32.abs(a.distance - b.distance) < 0.002 && a.at.distance_to(b.at) < 0.002 && (a.normal.dot(b.normal) > 0.999 || a.distance == 0.0) } }
+        let (three, four) = (space.sweep(shape, from_, way), books.sweep(shape, from_, way))
+        assert three.is_some() == four.is_some()
+        if three is .Some(a) { if four is .Some(b) { assert std.f32.abs(a.distance - b.distance) < 0.005 } }
+    }
+    assert hits > 40
+}
+
+test "a tower of hulls stands and a hull falls, slides and rolls as a box does" {
+    let ends: [Vec<geo.Place>; 2] = [[], []]
+    for way in [0u64, 1] {
+        let space = grounded()
+        let cube = if way == 0 { CUBE } else { space.hull(block_of_points(geo.Vec3.ONE, 1)) }
+        let all: Vec<Body> = []
+        for i in 0..10 { all.push(space.add(cube, geo.place(0.0, 0.5 + i.to_f64() * 1.01, 0.0), heavy: 10.0)) }
+        all.push(space.add(cube, geo.place(20.0, 0.5, 0.0), heavy: 10.0, speed: geo.vec3(6.0, 0.0, 1.0), grip: 0.4))
+        all.push(space.add(cube, geo.place(-20.0, 4.0, 0.0), turn: geo.Quat.turned(geo.Vec3.BACK, 0.3), heavy: 10.0))
+        run(mut space, 6.0)
+        for body in all { assert space.asleep(body); ends[way].push(space.at(body)) }
+    }
+    for i in 0..ends[0].len() { assert ends[0][i].distance_to(ends[1][i]) < (if i < 11 { 0.02 } else { 0.1 }) }
+}
+
+/// A floor of triangles with nothing below them, and the same as a map of heights.
+fn floors(mut space: Space) {
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    for z in 0..=20 { for x in 0..=20 { points.push(geo.vec3(x.to_f32() - 10.0, 0.0, z.to_f32() - 10.0)) } }
+    for z in 0u32..20 { for x in 0u32..20 { let at = z * 21 + x; for corner in [at, at + 1, at + 22, at, at + 22, at + 21] { corners.push(corner) } } }
+    let _ = space.add(space.solid(move points, move corners), geo.Place.ZERO)
+    let _ = space.add(space.land(Vec.filled(21 * 21, 0.0f32), 21, 1.0), geo.place(100.0, 0.0, 0.0))
+}
+
+test "a hull slides over triangles and a land without a jolt, and stones rest on them" {
+    let space = Space {}
+    floors(mut space)
+    let cube = space.hull(block_of_points(geo.Vec3.ONE, 1))
+    let one = space.add(cube, geo.place(-6.0, 0.51, 0.3), heavy: 5.0, grip: 0.0, speed: geo.vec3(3.0, 0.0, 0.0))
+    let two = space.add(cube, geo.place(94.0, 0.51, 0.3), heavy: 5.0, grip: 0.0, speed: geo.vec3(3.0, 0.0, 0.0))
+    let highest: f64 = 0.0
+    for _ in 0..180 { space.step(TICK); highest = std.f64.max(highest, std.f64.max(space.at(one).y, space.at(two).y) - 0.5) }
+    assert highest < 0.03 && std.f64.abs(space.at(one).x - 3.0) < 0.05 && std.f64.abs(space.at(two).x - 103.0) < 0.05
+    let chance = geo.Chance.new(5)
+    let stones: Vec<Body> = []
+    for i in 0i32..12 { stones.push(space.add(space.hull(stone(mut chance, 0.8, 14)), geo.place(if i % 2 == 0 { 0.0 } else { 100.0 }, 2.0, 3.0).add(any_place(mut chance, 4.0)), heavy: 20.0)) }
+    run(mut space, 8.0)
+    for body in stones { assert space.asleep(body); let low = space.rooms[body.index.to_u64()].0.y; assert low > -0.02 && low < 0.02 }
+}
+
+/// Stones that fall on one heap, some of two hulls in one body.
+fn heap_of_stones(count: i32) -> Space {
+    let space = grounded()
+    let chance = geo.Chance.new(12)
+    for i in 0..count {
+        let shape = space.hull(stone(mut chance, 0.7, 10 + i % 8))
+        if i % 7 == 0 { shape = space.group([Piece { shape }, Piece { shape, at: geo.vec3(0.5, 0.0, 0.0), turn: geo.Quat.turned(geo.Vec3.UP, 1.0) }]) }
+        let _ = space.add(shape, geo.place(0.0, 1.0 + i.to_f64() * 0.35, 0.0).add(any_place(mut chance, 1.6)), turn: any_turn(mut chance), heavy: 20.0)
+    }
+    space
+}
+
+test "a heap of stones comes to rest, and no stone is deep in another one" {
+    let space = heap_of_stones(60)
+    run(mut space, 10.0)
+    let calm: u64 = 0
+    let deep: f32 = 0.0
+    for i in 1..space.held.len() {
+        if space.asleep(Body { index: i.to_u32() }) { calm += 1 }
+        if space.held[i].shape is .Hull { .. } { assert space.rooms[i].0.y > -0.02 }
+    }
+    space.meetings(ALL, ALL, { _, touch => deep = std.f32.max(deep, touch.deep) })
+    assert calm == 60 && deep < 0.02
+}
+
+test "hulls give the same numbers after a save, in a copy and on all threads" {
+    let space = heap_of_stones(40)
+    let chance = geo.Chance.new(2)
+    for i in 0i32..60 { let _ = space.add(space.hull(stone(mut chance, 0.7, 12)), geo.place(8.0 + (i / 6).to_f64() * 3.0, 0.5 + (i % 6).to_f64() * 0.8, 0.0), heavy: 20.0) }
+    run(mut space, 1.0)
+    let text = papers.text_of(space)
+    let (back, faults) = from_paper(text)
+    assert faults == [] && papers.text_of(back) == text
+    let wide = space.clone()
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..90 {
+            space.step(TICK)
+            back.step(TICK)
+            let awake = wide.awake()
+            wide.step_in_crews(TICK, awake, 5)
+            assert space.trace() == back.trace() && space.trace() == wide.trace()
+        }
+    }
+}
+
+test "a wrong hull in a file is told and breaks nothing" {
+    let (space, faults) = from_paper("[solid.0]\nhull = [0, 0, 0, 1]\n[solid.1]\nhull = [0, 0, 0, 1, 1, 1]\n[body.0]\nshape = { Hull = { index = 1 } }\n[body.1]\nshape = { Hull = { index = 9 } }\n")
+    assert faults.len() == 4 && space.count() == 0
+    space.step(0.1)
+}
+
+test "the wind meets as much of a hull as of the box" {
+    let space = Space {}
+    let size = geo.vec3(2.0, 1.0, 0.1)
+    let turn = geo.quat(0.3, 0.1, 0.4, 0.7).normalized()
+    let one = space.add(space.hull(block_of_points(size, 1)), geo.Place.ZERO, turn: turn, heavy: 1.0)
+    let two = space.add(Shape.Box { size }, geo.place(50.0, 0.0, 0.0), turn: turn, heavy: 1.0)
+    space.blow(Wind { way: geo.vec3(5.0, 1.0, 0.0) }, TICK)
+    assert space.speed(one).length() > 0.1 && space.speed(one).distance_to(space.speed(two)) < 0.0001
+}

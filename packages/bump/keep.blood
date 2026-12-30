@@ -38,7 +38,7 @@ impl papers.Kept for Link {
     age: u32 = 0
 }
 
-@derive(papers.Kept) struct SolidText { points: Vec<f32> = [], corners: Vec<u32> = [], parts: Vec<Core> = [], heights: Vec<f32> = [], across: u32 = 0, cell: f32 = 0.0 }
+@derive(papers.Kept) struct SolidText { points: Vec<f32> = [], hull: Vec<f32> = [], corners: Vec<u32> = [], parts: Vec<Core> = [], heights: Vec<f32> = [], across: u32 = 0, cell: f32 = 0.0 }
 
 @derive(papers.Kept) struct SpaceText {
     gravity: geo.Vec3 = geo.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
@@ -85,7 +85,9 @@ fn Space.told(space: Space) -> SpaceText {
 
 fn Solid.told(solid: Solid) -> SolidText {
     let text = SolidText { corners: solid.corners.clone(), parts: solid.cores.clone() }
-    for point in solid.points { text.points.push(point.x); text.points.push(point.y); text.points.push(point.z) }
+    let numbers: Vec<f32> = Vec.with_capacity(solid.points.len() * 3)
+    for point in solid.points { numbers.push(point.x); numbers.push(point.y); numbers.push(point.z) }
+    if solid.hull.points.is_empty() { text.points = move numbers } else { text.hull = move numbers }
     if solid.land is .Some(land) { text.heights = land.numbers.clone(); text.across = land.across.to_u32(); text.cell = land.cell }
     text
 }
@@ -132,22 +134,24 @@ fn Numbers.contact(mut me: Numbers) -> Contact {
 }
 
 /// What is wrong with a shape that a file gives.
-fn SolidText.wrong(text: SolidText) -> str {
+fn SolidText.wrong(text: SolidText, forms: [Solid]) -> str {
     if text.points.len() % 3 != 0 { return "`points` needs three numbers for each point" }
     if text.corners.len() % 3 != 0 { return "`corners` needs three numbers for each triangle" }
     for one in text.corners { if one.to_u64() * 3 >= text.points.len() { return "`corners` names the point $one, but there are ${text.points.len() / 3}" } }
+    for core in text.parts { if core.kind == .Hull && (core.hull.to_u64() >= forms.len() || forms[core.hull.to_u64()].hull.points.is_empty()) { return "`parts` names the hull ${core.hull}, which is not there" } }
     let across = text.across.to_u64()
     if !text.heights.is_empty() && (across < 2 || text.heights.len() < across * 2 || text.heights.len() % across != 0 || !(text.cell > 0.0)) { return "`heights` needs `cell`, and two rows or more with `across` numbers" }
     ""
 }
 
+fn ways_of(numbers: Vec<f32>) -> Vec<geo.Vec3> { [geo.vec3(numbers[i * 3], numbers[i * 3 + 1], numbers[i * 3 + 2]) for i in 0..numbers.len() / 3] }
+
 fn Space.shape_from(mut space: Space, text: SolidText) -> Shape {
-    let points: Vec<geo.Vec3> = Vec.with_capacity(text.points.len() / 3)
-    for i in 0..text.points.len() / 3 { points.push(geo.vec3(text.points[i * 3], text.points[i * 3 + 1], text.points[i * 3 + 2])) }
+    let points = ways_of(text.points)
     if !text.heights.is_empty() { return space.land(text.heights.clone(), text.across.to_u64(), text.cell) }
     if text.parts.is_empty() { return space.solid(move points, text.corners.clone()) }
     let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
-    for core in text.parts { let (middle, half) = core.room(); boxes.push((middle.sub(half), middle.add(half))) }
+    for core in text.parts { let (middle, half) = core.room(space.solids); boxes.push((middle.sub(half), middle.add(half))) }
     Shape.Group { index: space.keep(Solid { cores: text.parts.clone(), tree: Tree.of(boxes) }) }
 }
 
@@ -157,7 +161,14 @@ fn place_for<T: std.Clone>(mut list: Vec<T>, index: u32, empty: T) { while list.
 fn Space.from_text(text: SpaceText, mut faults: Vec<str>) -> Space {
     let space = Space { gravity: text.gravity, pulls: text.pulls.clone() }
     for one in text.solid.all {
-        let wrong = one.1.wrong()
+        if one.1.hull.is_empty() { continue }
+        if one.1.hull.len() % 3 != 0 { faults.push("solid ${one.0}: `hull` needs three numbers for each point"); continue }
+        place_for(mut space.solids, one.0, Solid { tree: Tree {} })
+        space.solids[one.0.to_u64()] = Solid.of_hull(ways_of(one.1.hull)) ?? { faults.push("solid ${one.0}: the points of `hull` have no room between them"); continue }
+    }
+    for one in text.solid.all {
+        if !one.1.hull.is_empty() { continue }
+        let wrong = one.1.wrong(space.solids)
         if wrong != "" { faults.push("solid ${one.0}: $wrong"); continue }
         place_for(mut space.solids, one.0, Solid { tree: Tree {} })
         space.free_solids = [one.0]
@@ -167,7 +178,7 @@ fn Space.from_text(text: SpaceText, mut faults: Vec<str>) -> Space {
     let nobody = Held { shape: .Ball { radius: 0.0 }, at: geo.Place.ZERO, turn: geo.Quat.IDENTITY, layer: 0, meets: 0, tag: 0, grip: 0.0, bounce: 0.0, leaf: NOTHING, mover: 0, age: 0, alive: false }
     for one in text.body.all {
         let body = one.1
-        if body.shape.many() is .Some(index) { if index >= space.solids.len() { faults.push("body ${one.0}: there is no solid $index"); continue } }
+        if body.shape.kept() is .Some(index) { if index >= space.solids.len() || (body.shape is .Hull { .. }) && space.solids[index].hull.points.is_empty() { faults.push("body ${one.0}: there is no solid $index"); continue } }
         place_for(mut space.held, one.0, nobody)
         space.held[one.0.to_u64()] = Held { shape: body.shape, at: body.at, turn: body.turn, layer: body.layer, meets: body.meets, tag: body.tag, grip: body.grip, bounce: body.bounce, leaf: NOTHING, mover: 0, age: body.age, alive: true }
         space.plant(one.0)

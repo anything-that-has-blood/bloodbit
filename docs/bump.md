@@ -15,6 +15,7 @@ let ball = space.add(bump.Shape.Ball { radius: 0.5 }, at)                       
 let crate = space.add(bump.Shape.Box { size }, at, turn: turn, layer: 2, tag: 7)            // layers are bits, the tag is a number of your own
 let hill = space.add(space.land(heights, 129, 1.0), at)                                     // a map of heights with 129 in a row, 1 m apart; see land.md
 let rock = app.scene.body(node, mut space)                                                  // the triangles of a node and of all below it
+let stone = app.scene.stone(node, mut space, 40.0)                                         // the smallest convex shape round them, with a weight: it falls, see "Free convex shapes"
 space.move_to(ball, at); space.put(rock, at, turn); space.remove(crate)
 
 if space.ray(from_, way) is .Some(hit) { hit.body; hit.at; hit.normal; hit.distance }       // `way` is also the length
@@ -56,6 +57,22 @@ let old = space.reshape(crate, bump.Shape.Box { size: smaller })                
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```
+
+### Free convex shapes
+
+A hull is the smallest convex shape round some points: a stone, a wedge, a gem, a roof, a barrel. It falls, rests, rolls and stacks as a box does, and stops lines, moves and walkers.
+
+```blood
+let stone = me.space.hull(points)                                                           // the points count from the place of the body; for any number of bodies
+let body = me.space.add(stone, at, heavy: 80.0)                                             // the middle of its weight and how hard it is to turn come from its form
+let axe = me.space.group([bump.Piece { shape: handle }, bump.Piece { shape: head, at: up }])    // many hulls make a shape that is not convex
+me.space.volume(stone)                                                                      // cubic metres: times 2600 it is as heavy as granite
+for flat in me.space.flats(stone) { flat.normal; flat.corners }                             // its sides, for a mesh or a cut
+```
+
+- It keeps at most 32 corners, those that stand out most. Another number is the second value: `space.hull(points, 12)` for hundreds of stones, because the time goes with the corners.
+- Points in one plane or on one line get a thickness of a centimetre.
+- `space.forget(stone)` gives its memory back, as for a group.
 
 ### The limbs of a person
 
@@ -120,8 +137,9 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 
 ## How it works
 
-- Each shape is a point, a line, a triangle or a box with a round skin, so one function (GJK) gives the distance of any two. Where they
-  overlap, the sides and edges give the shortest way out (separating axes).
+- Each shape is a point, a line, a triangle or a box with a round skin, or a hull, so one function (GJK) gives the distance of any two. Where they
+  overlap, the sides and edges give the shortest way out (separating axes). Of two hulls only those edges count that can meet: the ways between the sides at one edge must cross those at the other.
+- A hull grows from four points by the one that is farthest outside, again and again, with numbers of 64 bits. Triangles in one plane become one side, so a hull of the points of a box has six sides and the numbers of that box.
 - A move goes forward by the distance that is certainly free, until it touches (conservative advancement). It ends less than a millimetre
   before the body, so the next question starts outside.
 - All bodies are in one tree of boxes. A body that moves less than 10 cm keeps its place there. Triangles have a tree of their own, made at
@@ -160,6 +178,8 @@ and `court.rubble.main` for the bodies with weight (mean of the first three seco
 | `step` of 216 boxes and balls that fall on a heap (420 contacts) | 0.5 to 0.7 ms |
 | The same with 1,000 (1,650 contacts) and 2,744 (4,690) | 2.2 to 3.7 ms and 7.3 to 11.8 ms |
 
+The same heap of 216 (and of 1,000) with hulls, one moment on one thread of an Intel Xeon at 2.30 GHz that other programs used at the same time: boxes 0.56 ms (2.9 ms), the same boxes as hulls 0.85 ms (4.1 ms), stones with twelve corners 1.6 ms (7.4 ms).
+
 The step on all threads, on an AMD Ryzen 7 5700X with 16 threads that other programs used at the same time, so free threads give more. One moment of each scene of `court.rubble.main`, repeated 500 times, the fastest.
 "Before" is the solver for one contact after the other, with a question to the tree for each body in each step, on the same computer in the same minutes:
 
@@ -184,8 +204,8 @@ are none, and no loop over a list of three tuples in the innermost function.
 ## Limits
 
 - A long thin body that is faster than about 50 m/s can end on the other side of a wall of triangles (`space.solid`). A land has no such fault.
-- Triangles do not meet triangles. For a moving thing take balls, boxes and capsules.
-- A body of triangles has no weight. Use a group of boxes for a rough thing that falls.
+- Triangles do not meet triangles. For a moving thing take balls, boxes, capsules and hulls.
+- A body of triangles has no weight. Use a hull, or a group of hulls for a thing with hollows.
 - One large heap gains less from many threads than many small ones, and a browser has one thread. The step in two dimensions (`flat`) runs on one.
 - Two bodies on one joint do not press on each other.
 - A walker pushes only with `shove`. For things that come to it, such as balls that bounce off, give it a body and `carry` that along, as `examples/court` does.

@@ -1,0 +1,355 @@
+/// Free convex shapes: the smallest one round some points, with its sides, its edges and its weight.
+namespace bump
+
+/// A flat side with its corners in `rim`, turned round so that they go left when somebody looks at it from outside.
+@derive(Copy) struct Side { normal: geo.Vec3, d: f32, first: u32, count: u32, area: f32 }
+
+/// An edge from `at` along `way`, between two sides with these normals. `way` shows as the second normal crossed with the first.
+@derive(Copy) struct Edge { at: geo.Vec3, way: geo.Vec3, one: geo.Vec3, other: geo.Vec3 }
+
+/// `room`, `middle` and `swing` are its cubic metres, the middle of its weight, and how hard one kilogram of it is to turn.
+struct Hull {
+    points: Vec<geo.Vec3> = []
+    sides: Vec<Side> = []
+    rim: Vec<u32> = []
+    edges: Vec<Edge> = []
+    eights: Vec<Eight> = []
+    room: f32 = 0.0
+    middle: geo.Vec3 = geo.Vec3.ZERO
+    swing: geo.Basis = NO_BASIS
+    thin: f32 = 0.0
+}
+
+/// A hull has at most this many corners when the game says no other number.
+const CORNERS_OF_HULL: u64 = 32
+/// A thing without a thickness gets this many metres of it to each side.
+const LEAST_HALF: f32 = 0.005
+
+/// Keeps the smallest convex shape round these points, for any number of bodies: a stone, a wedge, a gem, a barrel. The points count from the place of the body, and it has a weight like a box.
+/// Of more than `most` corners it keeps those that stand out most.
+pub fn Space.hull(mut space: Space, points: [geo.Vec3], most: u64 = CORNERS_OF_HULL) -> Shape requires points.len() > 0 && most >= 4 {
+    let raw = Raw.round(points, most) ?? {
+        let thick: Vec<geo.Vec3> = Vec.with_capacity(points.len() * 6)
+        for point in points { for way in [geo.Vec3.RIGHT, geo.Vec3.UP, geo.Vec3.BACK] { thick.push(point.add(way.scale(LEAST_HALF))); thick.push(point.sub(way.scale(LEAST_HALF))) } }
+        Raw.round(thick, most) ?? return Shape.Ball { radius: LEAST_HALF }
+    }
+    let left = raw.used()
+    Shape.Hull { index: space.keep(Solid.of_hull(move left) ?? return Shape.Ball { radius: LEAST_HALF }) }
+}
+
+/// A saved space makes the hull again from the same points, so it is the same to the last bit.
+fn Solid.of_hull(move points: Vec<geo.Vec3>) -> Option<Solid> {
+    let raw = Raw.round(points, points.len()) ?? return .None
+    let hull = raw.finished()
+    if hull.room > 0.0 { .Some(Solid { points, hull, tree: Tree {} }) } else { .None }
+}
+
+/// The corners of a hull and its cubic metres; for a box its corners too.
+pub fn Space.corners(space: Space, shape: Shape) -> Vec<geo.Vec3> {
+    match shape {
+        .Hull { index } => space.solids[index.to_u64()].hull.points.clone(),
+        .Box { size } => [geo.vec3(if i % 2 == 0 { -0.5 } else { 0.5 }, if i / 2 % 2 == 0 { -0.5 } else { 0.5 }, if i / 4 == 0 { -0.5 } else { 0.5 }).mul(size) for i in 0u32..8],
+        _ => [],
+    }
+}
+
+/// One flat side of a hull for a mesh or a cut: its corners in order, to the left when somebody looks at it from outside.
+pub struct Flat { pub normal: geo.Vec3, pub corners: Vec<geo.Vec3> }
+
+/// The sides of a hull or a box, as they count from the place of the body.
+pub fn Space.flats(space: Space, shape: Shape) -> Vec<Flat> {
+    if shape is .Box { .. } {
+        let own = Solid.of_hull(space.corners(shape)) ?? return []
+        return own.hull.flats()
+    }
+    let .Hull { index } = shape else { return [] }
+    space.solids[index.to_u64()].hull.flats()
+}
+
+fn Hull.flats(hull: Hull) -> Vec<Flat> {
+    let all: Vec<Flat> = Vec.with_capacity(hull.sides.len())
+    for side in hull.sides { all.push(Flat { normal: side.normal, corners: [hull.on_rim(side, i).vec3() for i in 0..side.count] }) }
+    all
+}
+
+/// The cubic metres of a shape; none for triangles and a land.
+pub fn Space.volume(space: Space, shape: Shape) -> f32 {
+    let sum: f32 = 0.0
+    if shape.core(geo.Vec3.ZERO, geo.Quat.IDENTITY) is .Some(core) { let (room, _) = core.mass(space.solids); return room }
+    for core in space.cores(shape, geo.Quat.IDENTITY) { let (room, _) = core.mass(space.solids); sum += room }
+    sum
+}
+
+/// The corner that is farthest in this direction.
+@inline(always) fn Hull.farthest(hull: Hull, way: geo.Vec3) -> geo.Vec3 {
+    let best: u64 = 0
+    let most = std.f32.NEG_INFINITY
+    for i in 0..hull.points.len() { let far = hull.points[i].dot(way); if far > most { most = far; best = i } }
+    hull.points[best]
+}
+
+/// The side that looks most in this direction, and how well it does.
+fn Hull.facing(hull: Hull, way: geo.Vec3) -> (u64, f32) {
+    let best: u64 = 0
+    let most = std.f32.NEG_INFINITY
+    for i in 0..hull.sides.len() { let looks = hull.sides[i].normal.dot(way); if looks > most { most = looks; best = i } }
+    (best, most)
+}
+
+/// Where a line enters the hull, as a part of `way`; nothing when it begins inside or goes past.
+fn Hull.pierced(hull: Hull, from_: geo.Vec3, way: geo.Vec3) -> Option<(f32, geo.Vec3)> {
+    let enters: f32 = -1.0
+    let leaves: f32 = 1.0
+    let normal = geo.Vec3.UP
+    for side in hull.sides {
+        let over = from_.dot(side.normal) - side.d
+        let along = way.dot(side.normal)
+        if along == 0.0 { if over > 0.0 { return .None }; continue }
+        let share = -over / along
+        if along < 0.0 { if share > enters { enters = share; normal = side.normal } } else if share < leaves { leaves = share }
+        if enters > leaves { return .None }
+    }
+    if enters < 0.0 { .None } else { .Some((enters, normal)) }
+}
+
+/// Numbers with twice the digits: only while a hull is made.
+@derive(Copy) struct Exact { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0 }
+
+fn exact(a: geo.Vec3) -> Exact { Exact { x: a.x.to_f64(), y: a.y.to_f64(), z: a.z.to_f64() } }
+fn Exact.add(a: Exact, b: Exact) -> Exact { Exact { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+fn Exact.sub(a: Exact, b: Exact) -> Exact { Exact { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+fn Exact.scale(a: Exact, by: f64) -> Exact { Exact { x: a.x * by, y: a.y * by, z: a.z * by } }
+fn Exact.dot(a: Exact, b: Exact) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn Exact.cross(a: Exact, b: Exact) -> Exact { Exact { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+fn Exact.long(a: Exact) -> f64 { std.f64.sqrt(a.dot(a)) }
+fn Exact.vec3(a: Exact) -> geo.Vec3 { geo.vec3(a.x.to_f32(), a.y.to_f32(), a.z.to_f32()) }
+
+/// A triangle of the hull while it grows, and the point that is farthest outside of it. `part` is the flat side that it belongs to.
+@derive(Copy) struct Skin { a: u32, b: u32, c: u32, normal: Exact = Exact {}, d: f64 = 0.0, area: f64 = 0.0, alive: bool = true, far: u32 = 0, over: f64 = 0.0, part: u32 = NOTHING }
+
+/// `moved` are the points with a tiny step to one side, so that no four of them lie in one plane: then each one is clearly inside or outside.
+struct Raw { points: Vec<geo.Vec3>, moved: Vec<Exact>, skins: Vec<Skin> = [], size: f64 }
+
+/// Nothing when the points have no room between them.
+fn Raw.round(points: [geo.Vec3], most: u64) -> Option<Raw> {
+    let low = points[0]
+    let high = points[0]
+    for point in points { low = low.min(point); high = high.max(point) }
+    let wide = high.sub(low)
+    let size = std.f32.max(wide.x, std.f32.max(wide.y, wide.z)).to_f64()
+    if !(size > 0.0) || size > 1e12 { return .None }
+    let raw = Raw { points: points.to_vec(), moved: Vec.with_capacity(points.len()), size }
+    for i in 0..points.len() {
+        let step = [(geo.chance_at(i.to_i32(), k, 0, 11).to_f64() - 0.5) * size * 1e-7 for k in 0i32..3]
+        raw.moved.push(exact(points[i]).add(Exact { x: step[0], y: step[1], z: step[2] }))
+    }
+    if !raw.begin() { return .None }
+    raw.grow(most)
+    raw.join_flat()
+    .Some(raw)
+}
+
+/// Four points that are far from each other.
+fn Raw.begin(mut raw: Raw) -> bool {
+    let thin = raw.size * 5e-5
+    let middle = Exact {}
+    for point in raw.moved { middle = middle.add(point.scale(1.0 / raw.moved.len().to_f64())) }
+    let a: u64 = 0
+    let far: f64 = 0.0
+    for i in 0..raw.moved.len() { let long = raw.moved[i].sub(middle).long(); if long > far { far = long; a = i } }
+    let from_ = raw.moved[a]
+    let b = a
+    far = 0.0
+    for i in 0..raw.moved.len() { let long = raw.moved[i].sub(from_).long(); if long > far { far = long; b = i } }
+    let along = raw.moved[b].sub(from_).scale(1.0 / far)
+    let c = a
+    far = thin
+    for i in 0..raw.moved.len() { let long = raw.moved[i].sub(from_).cross(along).long(); if long > far { far = long; c = i } }
+    if c == a { return false }
+    let across = along.cross(raw.moved[c].sub(from_))
+    let normal = across.scale(1.0 / across.long())
+    let d = a
+    far = thin
+    for i in 0..raw.moved.len() { let long = std.f64.abs(raw.moved[i].sub(from_).dot(normal)); if long > far { far = long; d = i } }
+    if d == a { return false }
+    let above = raw.moved[d].sub(from_).dot(normal) > 0.0
+    let four = if above { [a, c, b, d] } else { [a, b, c, d] }
+    for (x, y, z) in [(0u64, 1u64, 2u64), (0, 3, 1), (1, 3, 2), (2, 3, 0)] { raw.cover(four[x].to_u32(), four[y].to_u32(), four[z].to_u32()) }
+    true
+}
+
+fn Raw.cover(mut raw: Raw, a: u32, b: u32, c: u32) {
+    let at = raw.moved[a.to_u64()]
+    let across = raw.moved[b.to_u64()].sub(at).cross(raw.moved[c.to_u64()].sub(at))
+    let long = across.long()
+    let skin = Skin { a, b, c, area: long * 0.5 }
+    if long > 0.0 { skin.normal = across.scale(1.0 / long) }
+    skin.d = skin.normal.dot(at)
+    skin.over = raw.size * 5e-6
+    let least = skin.over
+    for i in 0..raw.moved.len() { let over = raw.moved[i].dot(skin.normal) - skin.d; if over > skin.over { skin.over = over; skin.far = i.to_u32() } }
+    if skin.over == least { skin.over = 0.0 }
+    raw.skins.push(skin)
+}
+
+/// The triangle that has this edge in this direction.
+fn Raw.across(raw: Raw, from_: u32, to: u32) -> Option<u64> {
+    for i in 0..raw.skins.len() {
+        let skin = raw.skins[i]
+        if skin.alive && (skin.a == from_ && skin.b == to || skin.b == from_ && skin.c == to || skin.c == from_ && skin.a == to) { return .Some(i) }
+    }
+    .None
+}
+
+fn Skin.edges(skin: Skin) -> [(u32, u32); 3] { [(skin.a, skin.b), (skin.b, skin.c), (skin.c, skin.a)] }
+
+/// Takes in the point that is farthest outside, again and again.
+fn Raw.grow(mut raw: Raw, most: u64) {
+    for _ in 4..std.num.max(most, 4) {
+        let best: Option<u64> = Option.None
+        let far: f64 = 0.0
+        for i in 0..raw.skins.len() { if raw.skins[i].alive && raw.skins[i].over > far { far = raw.skins[i].over; best = .Some(i) } }
+        let first = best ?? return
+        let new = raw.skins[first].far
+        let at = raw.moved[new.to_u64()]
+        let seen: Vec<u64> = [first]
+        let rim: Vec<(u32, u32)> = []
+        raw.skins[first].alive = false
+        let k: u64 = 0
+        while k < seen.len() {
+            for (from_, to) in raw.skins[seen[k]].edges() {
+                let other = raw.across(to, from_) ?? continue
+                if at.dot(raw.skins[other].normal) > raw.skins[other].d { raw.skins[other].alive = false; seen.push(other) } else { rim.push((from_, to)) }
+            }
+            k += 1
+        }
+        for (from_, to) in rim { raw.cover(from_, to, new) }
+        raw.skins.retain { skin => skin.alive }
+    }
+}
+
+/// Triangles in one plane become one side, the largest first.
+fn Raw.join_flat(mut raw: Raw) {
+    let order: Vec<u64> = [i for i in 0..raw.skins.len()]
+    order.sort_by { a, b => if raw.skins[a].area != raw.skins[b].area { if raw.skins[a].area > raw.skins[b].area { Ordering.Less } else { Ordering.Greater } } else { a.cmp(b) } }
+    let part: u32 = 0
+    for seed in order {
+        if raw.skins[seed].part != NOTHING { continue }
+        let base = raw.skins[seed]
+        raw.skins[seed].part = part
+        let open: Vec<u64> = [seed]
+        let k: u64 = 0
+        while k < open.len() {
+            for (from_, to) in raw.skins[open[k]].edges() {
+                let other = raw.across(to, from_) ?? continue
+                let skin = raw.skins[other]
+                if skin.part != NOTHING || skin.normal.dot(base.normal) < 0.9 && skin.area > raw.size * raw.size * 1e-7 { continue }
+                let flat = true
+                for corner in [skin.a, skin.b, skin.c] { if std.f64.abs(raw.moved[corner.to_u64()].dot(base.normal) - base.d) > raw.size * 1e-4 { flat = false } }
+                if flat { raw.skins[other].part = part; open.push(other) }
+            }
+            k += 1
+        }
+        part += 1
+    }
+}
+
+/// The edges between two sides, in the order of the sides: where it begins, where it ends, its side and the one behind it.
+fn Raw.borders(raw: Raw) -> Vec<(u32, u32, u32, u32)> {
+    let all: Vec<(u32, u32, u32, u32)> = []
+    for skin in raw.skins { for (from_, to) in skin.edges() {
+        let other = raw.skins[raw.across(to, from_) ?? continue].part
+        if other != skin.part { all.push((skin.part, from_, to, other)) }
+    } }
+    std.slice.sort_unstable(mut all)
+    [(from_, to, part, other) for (part, from_, to, other) in all]
+}
+
+/// The points that are corners, in their order. One between two sides only lies in the middle of an edge.
+fn Raw.used(raw: Raw) -> Vec<geo.Vec3> {
+    let borders = raw.borders()
+    let begins: Vec<u32> = Vec.filled(raw.points.len(), 0)
+    for border in borders { begins[border.0.to_u64()] += 1 }
+    [raw.points[i] for i in 0..begins.len() if begins[i] > 2]
+}
+
+fn Raw.finished(raw: Raw) -> Hull {
+    let borders = raw.borders()
+    let names: Vec<u32> = Vec.filled(raw.points.len(), NOTHING)
+    for border in borders { names[border.0.to_u64()] = 0 }
+    let hull = Hull {}
+    for i in 0..names.len() { if names[i] == 0 { names[i] = hull.points.len().to_u32(); hull.points.push(raw.points[i]) } }
+    let begin: u64 = 0
+    while begin < borders.len() {
+        let part = borders[begin].2
+        let end = begin
+        while end < borders.len() && borders[end].2 == part { end += 1 }
+        hull.add_side(borders, begin, end, names)
+        begin = end
+    }
+    let done: Vec<(u32, u32)> = []
+    for (from_, to, part, other) in borders {
+        if part > other || other.to_u64() >= hull.sides.len() || done.contains((part, other)) { continue }
+        done.push((part, other))
+        let at = raw.points[from_.to_u64()]
+        hull.edges.push(edge_between(at, raw.points[to.to_u64()].sub(at), hull.sides[part.to_u64()].normal, hull.sides[other.to_u64()].normal))
+    }
+    for i in 0..(hull.edges.len() + LANES - 1) / LANES { hull.eights.push(Eight.of(hull.edges[i * LANES..std.num.min((i + 1) * LANES, hull.edges.len())])) }
+    hull.weigh()
+    hull
+}
+
+fn edge_between(at: geo.Vec3, way: geo.Vec3, one: geo.Vec3, other: geo.Vec3) -> Edge { Edge { at, way: signed(other.cross(one), way), one, other } }
+
+/// Goes round one side, from each corner to the one that comes after it.
+fn Hull.add_side(mut hull: Hull, borders: Vec<(u32, u32, u32, u32)>, begin: u64, end: u64, names: Vec<u32>) {
+    let first = hull.rim.len()
+    let at = borders[begin].0
+    for _ in begin..end {
+        hull.rim.push(names[at.to_u64()])
+        for k in begin..end { if borders[k].0 == at { at = borders[k].1; break } }
+        if at == borders[begin].0 { break }
+    }
+    let count = hull.rim.len() - first
+    let base = exact(hull.points[hull.rim[first].to_u64()])
+    let sum = Exact {}
+    for i in 1..count - 1 { sum = sum.add(exact(hull.points[hull.rim[first + i].to_u64()]).sub(base).cross(exact(hull.points[hull.rim[first + i + 1].to_u64()]).sub(base))) }
+    let long = std.f64.max(sum.long(), 1e-300)
+    let normal = sum.scale(1.0 / long).vec3()
+    hull.sides.push(Side { normal, d: hull.farthest(normal).dot(normal), first: first.to_u32(), count: count.to_u32(), area: (long * 0.5).to_f32() })
+}
+
+fn Hull.on_rim(hull: Hull, side: Side, i: u32) -> Exact { exact(hull.points[hull.rim[(side.first + i).to_u64()].to_u64()]) }
+
+/// Adds up the pyramids from the middle of the corners to each side.
+fn Hull.weigh(mut hull: Hull) {
+    let base = Exact {}
+    for point in hull.points { base = base.add(exact(point).scale(1.0 / hull.points.len().to_f64())) }
+    let room: f64 = 0.0
+    let first = Exact {}
+    let squares = Exact {}
+    let mixed = Exact {}
+    for side in hull.sides {
+        for i in 1..side.count - 1 {
+            let (a, b, c) = (hull.on_rim(side, 0).sub(base), hull.on_rim(side, i).sub(base), hull.on_rim(side, i + 1).sub(base))
+            let deep = a.dot(b.cross(c))
+            room += deep / 6.0
+            first = first.add(a.add(b).add(c).scale(deep / 24.0))
+            for one in [a, b, c, a.add(b).add(c)] {
+                squares = squares.add(Exact { x: one.x * one.x, y: one.y * one.y, z: one.z * one.z }.scale(deep / 120.0))
+                mixed = mixed.add(Exact { x: one.y * one.z, y: one.z * one.x, z: one.x * one.y }.scale(deep / 120.0))
+            }
+        }
+    }
+    if !(room > 0.0) { return }
+    let middle = first.scale(1.0 / room)
+    let x = squares.x / room - middle.x * middle.x
+    let y = squares.y / room - middle.y * middle.y
+    let z = squares.z / room - middle.z * middle.z
+    let away = mixed.scale(-1.0 / room).add(Exact { x: middle.y * middle.z, y: middle.z * middle.x, z: middle.x * middle.y })
+    hull.swing = geo.Basis { x: Exact { x: y + z, y: away.z, z: away.y }.vec3(), y: Exact { x: away.z, y: x + z, z: away.x }.vec3(), z: Exact { x: away.y, y: away.x, z: x + y }.vec3() }
+    hull.room = room.to_f32()
+    hull.middle = base.add(middle).vec3()
+    hull.thin = std.f32.INFINITY
+    for side in hull.sides { hull.thin = std.f32.min(hull.thin, side.d - side.normal.dot(hull.middle)) }
+}

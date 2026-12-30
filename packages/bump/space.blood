@@ -20,6 +20,8 @@ pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
     Solid { index: u32 },
     /// Many shapes in one body, from `Space.group`.
     Group { index: u32 },
+    /// A free convex shape, from `Space.hull`.
+    Hull { index: u32 },
 }
 
 /// `normal` shows away from the body that was met. `distance` is in metres along the way.
@@ -53,8 +55,8 @@ pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
 /// The turn of the shape that asks, the layers that it can meet, one body that it does not meet, and how near a body must be to touch.
 @derive(Copy, std.Show) pub struct Asked { pub turn: geo.Quat = geo.Quat.IDENTITY, pub layers: u32 = ALL, pub but: Body = Body.NONE, pub spare: f32 = 0.0 }
 
-/// Triangles, a map of heights, or simple shapes in a group.
-struct Solid { points: Vec<geo.Vec3> = [], corners: Vec<u32> = [], cores: Vec<Core> = [], tree: Tree<geo.Vec3>, land: Option<Heights> = Option.None }
+/// Triangles, a map of heights, simple shapes in a group, or a hull with the points that it came from.
+struct Solid { points: Vec<geo.Vec3> = [], corners: Vec<u32> = [], cores: Vec<Core> = [], tree: Tree<geo.Vec3>, land: Option<Heights> = Option.None, hull: Hull = Hull {} }
 
 @derive(Copy) struct Held { shape: Shape, at: geo.Place, turn: geo.Quat, layer: u32, meets: u32, tag: u64, grip: f32, bounce: f32, leaf: u32, mover: u32, age: u32, alive: bool }
 
@@ -110,7 +112,7 @@ fn Space.keep(mut space: Space, move solid: Solid) -> u32 {
 
 /// Gives the memory of a solid or a group back, for worlds that make new ones all the time. Remove its bodies first.
 pub fn Space.forget(mut space: Space, shape: Shape) {
-    let index = shape.many() ?? return
+    let index = shape.kept() ?? return
     space.solids[index] = Solid { tree: Tree {} }
     space.free_solids.push(index.to_u32())
 }
@@ -131,7 +133,7 @@ pub fn Space.group(mut space: Space, pieces: [Piece]) -> Shape {
     let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
     for piece in pieces {
         let core = piece.shape.core(piece.at, piece.turn) ?? continue
-        let (middle, half) = core.room()
+        let (middle, half) = core.room(space.solids)
         cores.push(core)
         boxes.push((middle.sub(half), middle.add(half)))
     }
@@ -198,6 +200,8 @@ fn Space.plant(mut space: Space, index: u32) {
 pub fn Space.at(space: Space, body: Body) -> geo.Place { if space.alive(body) { space.held[body.index.to_u64()].at } else { geo.Place.ZERO } }
 pub fn Space.turn(space: Space, body: Body) -> geo.Quat { if space.alive(body) { space.held[body.index.to_u64()].turn } else { geo.Quat.IDENTITY } }
 pub fn Space.layer(space: Space, body: Body) -> u32 { if space.alive(body) { space.held[body.index.to_u64()].layer } else { 0 } }
+/// Nothing after `remove`.
+pub fn Space.shape(space: Space, body: Body) -> Option<Shape> { if space.alive(body) { .Some(space.held[body.index.to_u64()].shape) } else { .None } }
 pub fn Space.tag(space: Space, body: Body) -> u64 { if space.alive(body) { space.held[body.index.to_u64()].tag } else { 0 } }
 
 /// Nothing for triangles.
@@ -210,6 +214,7 @@ fn Shape.core(shape: Shape, at: geo.Vec3, turn: geo.Quat) -> Option<Core> {
             .Some(if half > 0.0 { Core { kind: .Line, at, y: turn.apply(geo.vec3(0.0, half, 0.0)), round: radius } } else { Core { kind: .Point, at, round: radius } })
         },
         .Solid { .. } | .Group { .. } => .None,
+        .Hull { index } => { let basis = turn.basis(); .Some(Core { kind: .Hull, at, x: basis.x, y: basis.y, z: basis.z, hull: index }) },
     }
 }
 
@@ -222,7 +227,7 @@ fn Space.room(space: Space, held: Held) -> (geo.Place, geo.Place) {
 fn Space.room_round(space: Space, held: Held) -> (geo.Vec3, geo.Vec3) {
     let nothing = (geo.Vec3.ZERO, geo.Vec3.ZERO)
     if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(core) {
-        let (middle, half) = core.room()
+        let (middle, half) = core.room(space.solids)
         return (middle.sub(half), middle.add(half))
     }
     let index = held.shape.many() ?? return nothing
@@ -240,6 +245,9 @@ fn Shape.many(shape: Shape) -> Option<u64> {
         _ => .None,
     }
 }
+
+/// Its number among the solids, when it has one.
+fn Shape.kept(shape: Shape) -> Option<u64> { if shape is .Hull { index } { .Some(index.to_u64()) } else { shape.many() } }
 
 fn Solid.part(solid: Solid, item: u32) -> Core {
     if solid.cores.len() > 0 { return solid.cores[item.to_u64()] }
@@ -280,7 +288,7 @@ fn Space.cores(space: Space, shape: Shape, turn: geo.Quat) -> Vec<Core> {
 
 /// `core` counts from `base`.
 fn Space.first(space: Space, core: Core, base: geo.Place, way: geo.Vec3, asked: Asked) -> Option<Hit> {
-    let (middle, half) = core.room()
+    let (middle, half) = core.room(space.solids)
     let best: Option<Hit> = Option.None
     let long = way.length()
     if long == 0.0 { return .None }
@@ -297,23 +305,23 @@ fn Space.first(space: Space, core: Core, base: geo.Place, way: geo.Vec3, asked: 
 
 /// `here` and the answer count from the place of `held`.
 fn Space.meets(space: Space, held: Held, here: Core, way: geo.Vec3, longest: f32) -> Option<(f32, Near)> {
-    if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(other) { return reach(here, way, other, longest) }
+    if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(other) { return reach(here, way, other, longest, space.solids) }
     let index = held.shape.many() ?? return .None
-    let (share, found) = space.solids[index].meets(here.turned(held.turn.inverse()), held.turn.inverse().apply(way), longest) ?? return .None
+    let (share, found) = space.solids[index].meets(here.turned(held.turn.inverse()), held.turn.inverse().apply(way), longest, space.solids) ?? return .None
     .Some((share, found.turned(held.turn)))
 }
 
 fn Near.turned(found: Near, turn: geo.Quat) -> Near { Near { gap: found.gap, normal: turn.apply(found.normal), at: turn.apply(found.at) } }
 
-fn Solid.meets(solid: Solid, core: Core, way: geo.Vec3, longest: f32) -> Option<(f32, Near)> {
-    let (middle, half) = core.room()
+fn Solid.meets(solid: Solid, core: Core, way: geo.Vec3, longest: f32, forms: [Solid]) -> Option<(f32, Near)> {
+    let (middle, half) = core.room(forms)
     let best: Option<(f32, Near)> = Option.None
     let thin = core.kind == .Point && core.round == 0.0 && solid.cores.len() == 0
     let line = geo.Ray { from_: core.at, way }
     solid.along(middle, way, half, { item, reached =>
         let limit = std.f32.min(longest, reached)
         let part = solid.part(item)
-        let met = if thin { through(line, part, limit) } else { reach(core, way, part, limit) }
+        let met = if thin { through(line, part, limit) } else { reach(core, way, part, limit, forms) }
         if met is .Some((share, found)) { best = .Some((share, found)); share } else { limit }
     })
     best
@@ -333,7 +341,7 @@ pub fn Space.touches(space: Space, shape: Shape, at: geo.Place, see: |Touch|, as
 
 fn Space.around(space: Space, core: Core, base: geo.Place, asked: Asked, see: |Touch|) {
     let spare = asked.spare
-    let (middle, half) = core.room()
+    let (middle, half) = core.room(space.solids)
     let room = half.add(geo.vec3(spare, spare, spare))
     space.tree.near(base.add(middle.sub(room)), base.add(middle.add(room)), { item =>
         if space.asks(item, asked) { space.beside(item, core.moved(base.sub(space.held[item.to_u64()].at)), spare, see) }
@@ -345,13 +353,13 @@ fn Space.beside(space: Space, item: u32, here: Core, spare: f32, see: |Touch|) {
     let held = space.held[item.to_u64()]
     let body = space.body(item)
     if held.shape.many() is .Some(index) {
-        let found = space.solids[index].around(here.turned(held.turn.inverse()), spare)
+        let found = space.solids[index].around(here.turned(held.turn.inverse()), spare, space.solids)
         for i in 0..found.count {
             let one = found.list[i].turned(held.turn)
             see(Touch { body, at: held.at.step(one.at), normal: one.normal, deep: -one.gap })
         }
     } else if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(other) {
-        let one = near(here, other)
+        let one = near(here, other, space.solids)
         if one.gap <= spare { see(Touch { body, at: held.at.step(one.at), normal: one.normal, deep: -one.gap }) }
     }
 }
@@ -370,12 +378,12 @@ fn Found.add(mut found: Found, new: Near) {
     if found.count < MANY { found.list[found.count] = new; found.count += 1 } else if new.gap < found.list[least].gap { found.list[least] = new }
 }
 
-fn Solid.around(solid: Solid, core: Core, spare: f32) -> Found {
-    let (middle, half) = core.room()
+fn Solid.around(solid: Solid, core: Core, spare: f32, forms: [Solid]) -> Found {
+    let (middle, half) = core.room(forms)
     let room = half.add(geo.vec3(spare, spare, spare))
     let found = Found {}
     solid.near(middle.sub(room), middle.add(room), { item =>
-        let one = near(core, solid.part(item))
+        let one = near(core, solid.part(item), forms)
         if one.gap <= spare { found.add(one) }
     })
     found
