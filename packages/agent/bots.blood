@@ -13,7 +13,7 @@ const COMMON: [bloodbit.Key; 8] = [.Space, .Enter, .E, .Shift, .One, .Two, .Thre
 
 /// One session that a bot shall play: first an old tape, then by chance.
 /// The time on the clock says when it must end.
-struct Order { number: u64, turns: u64, before: str = "", level: str = "", folder: str = "", last: u64 = 18446744073709551615 }
+struct Order { number: u64, turns: u64, before: str = "", level: str = "", folder: str = "", last: u64 = 18446744073709551615, hangs: u64 = HANGS }
 
 @derive(std.Eq) enum Ending { Time, Won, Lost, Broken, Quit, Still }
 
@@ -142,6 +142,7 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
     bot.next_deed = begins
     bot.next_click = begins
     let path = "${order.folder}/${order.number}.tape"
+    until.store(std.sys.Clock.now() + order.hangs * 3, .Relaxed)
     let trial = bloodbit.trial_in<G>(place, (tape.seed % 2147483647).to_i32())
     trial.forgiving = true
     trial.app.unseen = true
@@ -155,11 +156,9 @@ fn session<G: bloodbit.Game + std.Storable>(order: Order, place: bloodbit.Place,
             bot.decide(trial.app, turn, mut tape)
             if bot.fresh != "" && order.folder != "" { host.put_down(path, std.mem.replace(mut bot.fresh, "")) }
         }
-        if turn % 30 == 0 {
-            let now = std.sys.Clock.now()
-            if now > order.last { break }
-            until.store(now + HANGS, .Relaxed)
-        }
+        let now = std.sys.Clock.now()
+        if turn % 30 == 0 && now > order.last { break }
+        until.store(now + order.hangs, .Relaxed)
         let (events, _, orders) = tape.play(turn)
         follow_orders<G>(mut trial.game, mut trial.app, orders)
         trial.turn(events)
@@ -248,7 +247,7 @@ fn Harvest.fault(mut me: Harvest, text: str, kind: str, one: Session) {
 }
 
 /// The next sessions: by chance, or on from one of the best moments, a little before it was reached, or from one with something that nobody saw before.
-fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, level: str, search: bool, last: u64) -> Vec<Order> {
+fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, level: str, search: bool, last: u64, hangs: u64) -> Vec<Order> {
     let orders: Vec<Order> = []
     for i in 0..count {
         let number = from_ + i
@@ -262,13 +261,13 @@ fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, 
             old.cut(if one.nearest > back { one.nearest - back } else { 0 })
             before = old.text()
         }
-        orders.push(Order { number, turns, before, folder: folder.clone(), level: level.clone(), last })
+        orders.push(Order { number, turns, before, folder: folder.clone(), level: level.clone(), last, hangs })
     }
     orders
 }
 
 /// Plays `count` sessions of `turns` turns. One half by chance; the other half goes on from the best moments and from those that nobody saw before, in a game with a goal until one wins.
-fn harvest<G: bloodbit.Game + std.Storable>(count: u64, turns: u64, folder: str, level: str, from_: u64, until: std.sync.Atomic<u64>, time: u64 = BOT_TIME) -> Harvest needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
+fn harvest<G: bloodbit.Game + std.Storable>(count: u64, turns: u64, folder: str, level: str, from_: u64, until: std.sync.Atomic<u64>, time: u64 = BOT_TIME, hangs: u64 = HANGS) -> Harvest needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
     let began = std.sys.Clock.now()
     let all = Harvest {}
     let place = bloodbit.place_of<G>()
@@ -277,7 +276,7 @@ fn harvest<G: bloodbit.Game + std.Storable>(count: u64, turns: u64, folder: str,
         let search = all.sessions * 2 >= count && count > 1
         if search && all.winner is .Some(_) { break }
         let limit = if all.sessions * 2 < count { (count + 1) / 2 } else { count }
-        let orders = all.orders(from_ + all.sessions, std.num.min(batch, limit - all.sessions), turns, folder, level, search, began + time)
+        let orders = all.orders(from_ + all.sessions, std.num.min(batch, limit - all.sessions), turns, folder, level, search, began + time, hangs)
         let played = std.tasks.par_map(orders, { order => session<G>(order, place, until) })
         for one in played { all.add(one, !search) }
         if std.sys.Clock.now() - began > time { break }
@@ -301,7 +300,7 @@ fn Run.bots<G: bloodbit.Game + std.Storable>(mut me: Run<G>, mut words: Words, l
     std.sys.Fs.remove_tree(folder) ?? {}
     std.sys.Fs.make_dir_all(folder) ?? {}
     let began = std.sys.Clock.now()
-    let all = harvest<G>(count, turns, folder, me.play.app.level(), me.tape.seed * 1000000, watch.until, watch.longer(BOT_TIME))
+    let all = harvest<G>(count, turns, folder, me.play.app.level(), me.tape.seed * 1000000, watch.until, watch.longer(BOT_TIME), watch.longer(HANGS))
     let took = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
     me.say("${all.sessions} sessions${if all.sessions < count && all.winner is .None { " (then the time was over)" } else { "" }}, ${all.turns} turns in ${rounded(took, 1)} s, ${(all.turns.to_f64() / took).to_u64()} in a second")
     let was = me.turn()
@@ -372,6 +371,6 @@ fn Run.harvested<G>(me: Run<G>, part: str) -> str fails { Trouble } {
 /// `retry PATH`: plays an unfinished tape of a bot without a window. The command asks this after a crash, to find the session that it came from.
 fn Run.retry<G: bloodbit.Game + std.Storable>(mut me: Run<G>, path: str, watch: Watch) needs { Machine } {
     let tape = std.sys.Fs.read_text(path) ?? ""
-    let _ = session<G>(Order { number: 0, turns: Tape.read(tape).length, before: tape }, bloodbit.place_of<G>(), watch.until)
+    let _ = session<G>(Order { number: 0, turns: Tape.read(tape).length, before: tape, hangs: watch.longer(HANGS) }, bloodbit.place_of<G>(), watch.until)
     me.say("${path}: no crash")
 }

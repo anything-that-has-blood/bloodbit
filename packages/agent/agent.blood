@@ -113,7 +113,28 @@ fn Watch.longer(me: Watch, time: u64) -> u64 { time / USUAL * std.num.max(me.lim
 /// What comes now may take so many times as long as a turn.
 fn Watch.allow(me: Watch, times: u64) needs { std.sys.Clock } { me.until.store(std.sys.Clock.now() + me.longer(times * HANGS), .Relaxed) }
 
+/// How long the threads of this process ran, and how long they waited for a processor that others had, in nanoseconds. Only Linux tells it.
+fn ran_and_waited() -> (u64, u64) needs { std.sys.Fs } {
+    let (ran, waited) = (0u64, 0u64)
+    for one in std.sys.Fs.list("/proc/self/task") ?? [] {
+        let (runs, waits) = two_numbers(std.sys.Fs.read_text("/proc/self/task/${one.name}/schedstat") ?? "")
+        ran += runs
+        waited += waits
+    }
+    (ran, waited)
+}
+
+fn two_numbers(line: str) -> (u64, u64) { let words = line.trim().split(" "); if words.len() < 2 { (0, 0) } else { (std.num.parse_u64(words[0]) ?? 0, std.num.parse_u64(words[1]) ?? 0) } }
+
+/// How much of this time does not count, because other programs had the processor: the share that the threads that wanted to run waited. A game that waits for itself gets nothing.
+fn lost_of(time: u64, before: (u64, u64), now: (u64, u64)) -> u64 {
+    let (ran, waited) = (now.0 - std.num.min(before.0, now.0), now.1 - std.num.min(before.1, now.1))
+    if waited == 0 { 0 } else { (time.to_f64() * waited.to_f64() / (ran + waited).to_f64()).to_u64() }
+}
+
 fn Watch.guard(me: Watch) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    // What the threads did until the last look, and what the turn of `seen` lost since.
+    let (seen, last, work, lost) = (0u64, 0u64, (0u64, 0u64), 0u64)
     while !me.over.wait_timeout(200000000) {
         let caller = me.caller.load(.Relaxed)
         if caller != 0 && !is_here(caller) && me.caller.load(.Relaxed) == caller {
@@ -121,8 +142,14 @@ fn Watch.guard(me: Watch) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.
             std.sys.Process.exit(0)
         }
         let until = me.until.load(.Relaxed)
-        if until == 0 || std.sys.Clock.now() < until { continue }
-        std.sys.Stdio.eprintln("the game hangs: turn ${me.turn.load(.Relaxed)} takes more than ${me.longer(HANGS) / 1000000000} s")
+        let now = std.sys.Clock.now()
+        if until == 0 || until != seen { seen = until; last = 0; lost = 0; continue }
+        let new = ran_and_waited()
+        if last != 0 { lost += lost_of(now - last, work, new) }
+        last = now
+        work = new
+        if now < until + lost { continue }
+        std.sys.Stdio.eprintln("the game hangs: turn ${me.turn.load(.Relaxed)} takes more than ${me.longer(HANGS) / 1000000000} s${if lost > 1000000000 { ", and ${lost / 1000000000} s more in which other programs had the processor" } else { "" }}")
         std.sys.Process.exit(3)
     }
 }
