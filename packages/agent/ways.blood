@@ -1,0 +1,94 @@
+/// The ways of a `fork` in copies of the process, so that a late moment costs no more than an early one. A copy has only the thread that plays and no graphics card, so it does steps without a picture; for all others the input is played again.
+namespace agent
+
+/// What a copy can do.
+const WITHOUT_PICTURE: [str; 28] = ["wait", "turns", "hold", "press", "do", "down", "up", "pad", "stick", "tilt", "lever", "spin", "pen", "loud", "trigger", "mouse", "click", "drag", "wheel", "type", "message", "level", "language", "letters", "value", "set", "expect", "until"]
+/// A copy whose turns stand still for so long waits for a thread that it does not have.
+const STANDS_STILL: u64 = 3000000000
+/// So many copies play at once.
+const AT_ONCE: u64 = 4
+
+/// How a way ended: the values, the time, and what the steps said.
+struct End { values: std.Map<str, str> = std.Map.new(), time: str = "", said: str = "" }
+
+/// The first line is the time, then a line for each value, an empty line, and the words.
+fn End.text(me: End) -> str {
+    let lines: Vec<str> = [me.time.clone()]
+    for (path, value) in me.values.entries() { lines.push("$path\t${value.replace("\n", " ")}") }
+    lines.push("")
+    lines.push(me.said.clone())
+    std.text.join(lines, "\n")
+}
+
+fn End.read(text: str) -> End {
+    let lines = text.split("\n")
+    let end = End { time: lines[0].clone() }
+    let next: u64 = 1
+    while next < lines.len() && lines[next] != "" {
+        let parts = lines[next].split("\t")
+        if parts.len() == 2 { end.values.insert(parts[0].clone(), parts[1].clone()) }
+        next += 1
+    }
+    if next < lines.len() { end.said = std.text.join(lines[next + 1..lines.len()].to_vec(), "\n") }
+    end
+}
+
+fn Run.end_of<G: bloodbit.Game + std.Storable>(mut me: Run<G>, way: Words, paths: [str], lines: host.Lines, watch: Watch) -> End needs { Machine } fails { gpu.Error } {
+    let way = way.clone()
+    let end = End { said: me.goes(mut way, lines, watch)?, time: me.when() }
+    if paths.len() == 0 { for (path, value) in me.plain_values(false) { end.values.insert(path.clone(), value.clone()) } } else { for path in paths { let value = me.value(path) ?? "gone"; end.values.insert(path.clone(), value) } }
+    end
+}
+
+fn without_picture(way: Words) -> bool {
+    let kept = way.clone()
+    while kept.more() {
+        let word = kept.here()
+        if is_step(word) && !WITHOUT_PICTURE.to_vec().contains(word) || kept.parts.contains(word) { return false }
+        kept.next += 1
+    }
+    true
+}
+
+/// The ends of those ways that a copy could play to their end.
+fn Run.copied<G: bloodbit.Game + std.Storable>(mut me: Run<G>, ways: [Words], paths: [str], lines: host.Lines, watch: Watch) -> Vec<Option<End>> needs { Machine } {
+    let ends: Vec<Option<End>> = [.None for _ in 0..ways.len()]
+    let playing: Vec<(u64, i64, u64, u64)> = []
+    let next: u64 = 0
+    while next < ways.len() || playing.len() > 0 {
+        while next < ways.len() && playing.len() < AT_ONCE {
+            let at = next
+            next += 1
+            if me.needs_threads || !without_picture(ways[at]) { continue }
+            let folder = me.folder_of(at)
+            std.sys.Fs.make_dir_all(folder) ?? continue
+            let copy = sampler.Copies.copy()
+            if copy == 0 { me.play_as_copy(folder, ways[at], paths, lines, watch) }
+            if copy > 0 { playing.push((at, copy, 0, std.sys.Clock.now())) }
+        }
+        let still: Vec<(u64, i64, u64, u64)> = []
+        for (at, copy, beats, since) in playing {
+            let folder = me.folder_of(at)
+            let state = sampler.Copies.ended(copy)
+            let now = std.sys.Clock.now()
+            let more = (std.sys.Fs.read_text("$folder/beat") ?? "").len()
+            if state == 0 && (more != beats || now - since < STANDS_STILL) { still.push((at, copy, more, if more != beats { now } else { since })); continue }
+            if state == 0 { sampler.Copies.drop(copy); me.needs_threads = true }
+            if state == 1 { ends[at] = .Some(End.read(std.sys.Fs.read_text("$folder/end") ?? "")) }
+            std.sys.Fs.remove_tree(folder) ?? {}
+        }
+        playing = move still
+        if playing.len() > 0 { watch.allow(2); std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    ends
+}
+
+fn Run.folder_of<G>(me: Run<G>, way: u64) -> str { "${me.folder}/way${way + 1}" }
+
+/// The life of a copy. It never comes back from here.
+fn Run.play_as_copy<G: bloodbit.Game + std.Storable>(mut me: Run<G>, folder: str, way: Words, paths: [str], lines: host.Lines, watch: Watch) needs { Machine } {
+    me.folder = folder.clone()
+    me.apart = true
+    let fine = try { std.sys.Fs.write_atomic("$folder/end", std.bytes.of_str(me.end_of(way, paths, lines, watch)?.text()))?; true } catch { _ => false }
+    sampler.Copies.leave(if fine { 0 } else { 1 })
+}

@@ -144,13 +144,14 @@ A new form is a new ending in [`shaders.blood`](../packages/gpu/shaders.blood) (
 
 ## sampler: where the time goes
 
-Service `Sampler` in [`sampler.blood`](../packages/sampler/sampler.blood), C in [`sampler.c`](../packages/sampler/sampler.c), for `tools/bit GAME profile` only. On Windows `sampler_start` says 0 and the others do nothing. The web has none of them.
+Service `Sampler` in [`sampler.blood`](../packages/sampler/sampler.blood), C in [`sampler.c`](../packages/sampler/sampler.c), for `tools/bit GAME profile` only, and `Copies` in [`copies.blood`](../packages/sampler/copies.blood) for `tools/bit GAME fork`. On Windows `sampler_start` says 0 and the others do nothing. The web has none of them.
 
 | Call | What the port does |
 | --- | --- |
 | `sampler_start`, `sampler_stop` | Notes again and again which function runs. `sampler_stop` says how many times it did |
 | `sampler_read`, `sampler_name` | The addresses of one note, and the name of the function at an address |
 | `sampler_watch_memory`, `sampler_watched` | Notes who asks for memory, for `profile allocations`. Only on Linux with an x86-64 processor; 0 elsewhere |
+| `sampler_copy`, `sampler_ended`, `sampler_drop`, `sampler_leave` | A copy of the process that plays one way of `fork`, whether it is done, its end from outside and from inside. Only on Linux; elsewhere `sampler_copy` says less than 0, and the input is played again |
 | `sampler_free`, `sampler_forget` | Gives the memory back |
 
 ## page: the page in place of the system

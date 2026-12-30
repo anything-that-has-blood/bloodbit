@@ -168,7 +168,8 @@ ball.at  5.286 0.5 0  7.416 0.5 0      6.469 0.5 -4.967
 - **`who PATH`** names the line that wrote the value last. It marks the lines of the game that can write it in its own copy, plays that turn again and takes the marks away: about 5 s.
   For the place of a node (`who ball.at`) it is the call of the scene that moved it. When a package wrote the value, or a body moved the node, no mark can tell; then it lists the lines that could.
 - **`fork WAY or WAY then PATH...`** plays each way from this moment and goes back. A way is any row of steps, also `do jump look`. Without `then` it shows the values that differ.
-  It plays the input again for each way, so the moment is the same one; late in a long session a way costs as long as that takes. `expect fork.2.found > 1` works after it.
+  On Linux each way without a picture plays in a copy of the process, so a late moment costs no more than an early one: after 60 s of [temple](../examples/temple/temple.blood) two ways of one second take 0.3 s together (Xeon with 2.3 GHz, a busy computer).
+  A way with a picture, and each way on another system, plays the input again from the start, about 3 s there. `expect fork.2.found > 1` works after it.
 - **`save NAME`** keeps with the input what happened: when each value of the game changed, and what was there at the end. `save examples/coins/tapes/round.tape`, a path, keeps the tape in the repository.
 - **`tapes`** plays all of them with the code of now, those in the folder `tapes` beside the game and those that `save NAME` kept here, and says what differs:
 
