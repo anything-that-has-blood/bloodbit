@@ -34,6 +34,7 @@ hit = "arrow"
   `weapons.names`, `weapons.all` in the order of the file, and `weapons.get("sword")`, which is `.None` for a name that is not there.
 - A field without a first value must be in the file. A field with one can be left out. An `Option` is `.None` when it is left out, if its first value says so.
 - Fields can be numbers, `bool`, `str`, `geo.Vec2` (`[1, 2.5]`), `geo.Vec3` and `geo.Place`, `Option`, `Vec`, and structs and enums that derive `bloodbit.Content` too. An enum has only names, no values.
+- Materials, light and the picture are such structs too: `bloodbit.Standard`, `Light`, `Sky`, `Tone`, `Fog`, `Air`, `Clouds`, `Bloom`, `Occlusion`, `Contacts`, `Focus`, `Adaptation`, `Particles` and `Motion`. See [below](#the-look-of-a-game-as-text).
 - `like = "sword"` in an entry takes all that it does not say from the entry `[sword]` of the same file, also inside of tables. A struct cannot have a field `like` of its own.
 - `low` and `high` are the limits of a number; one alone is enough. `of` says that the text is the name of an entry in another file, or in the same one.
   The game must read that file too.
@@ -65,6 +66,34 @@ assert trial.app.faults == []
 told and changes nothing. In a browser the files are part of the page, so nothing changes there.
 
 `app.give_content("weapons", bytes)` brings a text from elsewhere to the same `renew`, with the same types and limits. The package [`tally`](tally.md#settings) does it with settings from a server.
+
+## The look of a game as text
+
+```blood
+@derive(bloodbit.Content) struct Looks { exposure: f32 = 1.0, sky: bloodbit.Sky = bloodbit.Sky {}, ball: bloodbit.Standard = bloodbit.Standard {} }
+
+let looks: Looks = app.content("looks")                      // in `start`
+let red = app.scene.material(looks.ball)
+app.scene.sky = .Some(looks.sky)
+
+if app.renew("looks", mut me.looks) { app.scene.change(me.red, me.looks.ball); app.scene.sky = .Some(me.looks.sky) }     // in `turn`
+```
+
+```toml
+# assets/looks.toml
+exposure = 1.1
+
+[sky]
+horizon = 0xffb070
+light = { energy = 0.3 }
+
+[ball]
+colour = 0xe03131
+roughness = 0.3
+```
+
+A new value there needs no compiler: `tools/bit GAME look` shows it after about a second, while a new value in the code takes some. A person can change it in an open window too.
+Pictures, nodes and geometries are not in the file, because the code makes them: put them in after the file was read, such as `looks.ball.picture = app.texture("sign")`.
 
 ## The form
 

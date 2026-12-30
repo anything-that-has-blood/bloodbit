@@ -76,7 +76,8 @@ This page lists only open work below the list "Have". A finished thing leaves th
 
 What works is in the table above. Open:
 
-- **Everything as text files**: scenes, materials, settings. No binary project files.
+- **Pictures by name in a content file**: `picture = "sign"` in a material. Today the code adds them ([content.md](content.md#the-look-of-a-game-as-text)). All else that a person or an agent changes is text: values, materials and light, levels and worlds, stories,
+  films, and saved games with their scenes. The binary files (`.model`, `.material`, `.picture`, the tiles of land and ways) are made from sources by commands that [`kiln.toml`](kiln.md) keeps, so nobody edits them.
 - **A RenderDoc capture on request**, if RenderDoc is installed. Overdraw, wires, one pass alone and the validation with names are there ([games.md](games.md#the-loop)).
 - **A tape that a player sends from a true phone** ([problems.md](problems.md#players-send-it-to-you)): the page and Linux were tried, a phone was not.
 
