@@ -794,7 +794,8 @@ void main() {
             bool follow = choice < part;
             choice = random_value();
             if (follow) {
-                way = mirrored(normal, eye, rough);
+                // The smoothest mirror is exact, so no ray strays past the edge of what it shows.
+                way = rough > 0.001 ? mirrored(normal, eye, rough) : reflect(way, normal);
                 float to_light = dot(normal, way);
                 if (to_light <= 0.0) break;
                 energy *= shine_from(coat.base, dot(eye, normalize(eye + way))) * freed(to_light, to_eye, rough) / part;
