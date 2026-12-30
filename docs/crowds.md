@@ -111,7 +111,7 @@ The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before
 | | Bones for all shapes | Only for those that are seen |
 | --- | --- | --- |
 | Bones that a turn counts | 107,010 | 10,440 |
-| Bytes of bones that go to the card in a turn | 15.1 MB | 1.8 MB |
+| Bytes of bones that go to the card in a turn | 15.1 MB | 1.6 MB |
 | The bones, one thread | 18.0 ms | 3.2 ms |
 | The places of the copies, one thread | 9.5 ms | 2.7 ms |
 | From the scene to the stage, one thread | 27.7 ms | 8.0 ms |
@@ -119,6 +119,7 @@ The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before
 | 500 people, one thread | 3.3 ms | 0.9 ms |
 
 - `scene.show` of a shape gives the figure other bones in the next picture. A game does nothing for that, and a mesh that gets other corners is looked at again.
+- The bones of near figures and the poses that far ones share have rows of their own in the picture for the card. Mixed, as after a load, the same 2,000 people sent 3.5 MB in a turn.
 - In a crowd the copies of a near figure follow its node, as those of a far one do, so nobody looks at its 76 limbs in each turn.
 - The bones of clothes and body stay apart when their skeletons differ. Those of `people.model` have the same names, but each body has its own size, up to 20 cm apart.
 
@@ -127,9 +128,9 @@ The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before
 `tools/bit GAME report` tells it below the line that starts with `figures`, as the mean of the turns that it measured. `app.figure_forms()` gives the numbers of the last turn to a game. Here `square` with 2,000 people:
 
 ```
-figures    2000 with clips: 241 take a new pose in each turn, 589 in every 2nd, 1136 in every 4th and 34 in every 8th, 827 did in the last one (`scene.sparing`)
-  245 each turn: 245 new poses a turn, 50194 bones, 4.6 MB
-  587 every 2nd turn: 294 new poses a turn, 60178 bones, 5.5 MB
-  1168 far: 288 new poses a turn, they share 537, 5504 bones, 516 KB
-  16.4 MB of bones go to the card in a turn, with what lies between them
+figures    2000 with clips: 253 take a new pose in each turn, 601 in every 2nd, 1128 in every 4th and 18 in every 8th, 827 did in the last one (`scene.sparing`)
+  252 each turn: 252 new poses a turn, 5035 bones, 472 KB
+  605 every 2nd turn: 303 new poses a turn, 6055 bones, 568 KB
+  1143 far: 284 new poses a turn, they share 498, 1606 bones, 151 KB
+  2.2 MB of bones go to the card in a turn, with what lies between them
 ```
