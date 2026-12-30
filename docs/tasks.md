@@ -43,6 +43,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **A camera in 2D** (follow the hero, side view, scroll): `screen.follow`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood)
 - **A camera over a town** (strategy, rts, top down, bird, pan, city builder): `app.survey`, `app.look_to`, `app.look_after`, [knoll](../examples/knoll/knoll.blood), [mayor](../examples/mayor/mayor.blood)
 - **Several views** (split screen, minimap, mirror, portal, security camera, two players): `scene.split`, `scene.inset`, `scene.mirror`, `scene.portal`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **A map that the player uncovers** (fog of war, explored, world map, overview, where am I, arrow): colours of the ground for each part that came into view, as a picture in the menu, see [chart.blood of tarn](../examples/tarn/chart.blood)
 - **A portrait of a thing for a menu** (icon, thumbnail, card of a vehicle or a house, transparent, own light, drawn one time): `scene.film` with `only`, `apart`, `studio`, `clear` and `once`, see [cameras.md](cameras.md#more-cameras-in-a-frame)
 - **Play over a network** (multiplayer, online, coop, versus, lan, rollback): the package `peers`, see [peers.md](peers.md), [puck](../examples/puck/puck.blood)
 - **Find other players** (lobby, room code, join code, invite friends, private match, party, relay, nat, online services, matchmaking, ranked, elo, skill rating): the package `lobby`, with the ready server `servers/hall`, see [lobby.md](lobby.md), [puck](../examples/puck/puck.blood), [cove](../examples/cove/cove.blood)
@@ -186,6 +187,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## On the window
 
 - **Saves with a picture, a photo of the game, the date of a save** (screenshot, thumbnail, save slot, album, large save, binary file, today, date and time): `app.snap`, `app.snapped`, `picture.png`, `app.save_file`, `app.write_file`, `app.now`, see [saving.md](saving.md#files-of-your-own)
+- **More than one world to keep** (several saves, save slots, worlds, give up a world): a name for each and `app.start_again`, see [lands.blood of tarn](../examples/tarn/lands.blood)
 - **Play a sound from anywhere** (one shot, by name, limit of voices, cooldown of a sound, bus, mixer groups): `app.sound_at`, `app.sounds.group_of`, `count_in`, `since`, see [sound.md](sound.md#from-anywhere-in-the-game)
 - **Main menu, pause and settings** (title screen, options, start screen, choose a level, quit, volume): `app.pause_menu`, `app.settings`, `menu.panel`, see [menus.md](menus.md), [bazaar](../examples/bazaar/bazaar.blood), start screen and levels [puzzle](../recipes/puzzle/puzzle.blood)
 - **A layout and a look down to the pixel** (theme, style box, border, shadow, container, anchors, port of a Godot interface, Control): `app.menu.ui`, see [menus.md](menus.md#a-menu-built-by-hand)

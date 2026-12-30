@@ -1,5 +1,5 @@
 /// A land of lakes, 4096 x 4096 blocks, made while you walk. W, A, S, D walk, Shift is fast, Space jumps and swims. The left button digs and hits, the right one builds, plants, eats and opens doors.
-/// The keys 1 to 9 or the wheel choose, E opens the bag, R rests until it is lighter, Escape lets the mouse go. A gamepad and a phone work too. A trunk that you cut falls, and glooms come at night.
+/// The keys 1 to 9 or the wheel choose, E opens the bag, M the map, P takes a picture, R rests until it is lighter, Escape lets the mouse go. A gamepad and a phone work too. A trunk that you cut falls, and glooms come at night.
 /// Shows: All of the engine in one game. A voxel land that is made while you walk, with light, water, sound, physics, saves and menus.
 namespace tarn
 
@@ -29,6 +29,10 @@ const WAVES: str = "vec3 paint(vec2 at) {\n    vec2 rim = smoothstep(vec2(0.0), 
 struct Crumb { node: bloodbit.Node, age: f32 = 0.0, from_: geo.Vec3 }
 
 struct Tarn {
+    /// The number of this land. `leaves`: the game starts again in another one, so nothing is kept any more.
+    here: u32, leaves: bool = false, chart: Chart
+    /// So many seconds more the game waits for a picture that the player took.
+    album: f32 = 0.0
     world: voxel.World, kept: Kept, regions: Map<(i32, i32), Region> = Map.new()
     walk: bloodbit.Walk = bloodbit.Walk { speed: 4.6, fast: 1.55 }, walker: bump.Walker = bump.Walker {}
     sun: bloodbit.Node, near_lamps: Vec<voxel.Spot> = [], beam: bloodbit.Node, hand: bloodbit.Node, torch: bloodbit.Node, dust: bloodbit.Node
@@ -36,7 +40,7 @@ struct Tarn {
     puffs: Vec<Puff> = [], glooms: Vec<Gloom> = [], crumbs: Vec<Crumb> = []
     /// After a bite no gloom bites for this long.
     spared: f32 = 0.0
-    dig: Dig = Dig {}, bag_open: bool = false, swing: f32 = 0.0, wait: f32 = 0.0, fell: f64 = 0.0, steps: f32 = 0.0
+    dig: Dig = Dig {}, bag_open: bool = false, map_open: bool = false, swing: f32 = 0.0, wait: f32 = 0.0, fell: f64 = 0.0, steps: f32 = 0.0
     /// How much of a day the fields wait for the next time that they may grow.
     ripens: f32 = 0.0
     /// How much daylight there is, and how much sky the player sees.
@@ -62,14 +66,16 @@ impl bloodbit.Game for Tarn {
         app.scene.bloom = .Some(.{})
         app.scene.filters.push(.{ shader: WAVES, on: false })
         let hand = app.scene.box(0.09, 0.09, 0.09, parent: app.scene.eye, shadow: false)
-        let kept = app.saved<Kept>("land") ?? Kept { seed: 7 }
+        let here = land_here(app)
+        let kept = app.saved<Kept>(name_of("land", here)) ?? Kept { seed: 7 }
+        let chart = Chart.new(app.saved<Vec<(i32, i32)>>(name_of("seen", here)) ?? kept.edits.keys())
         let more = mods.open(mut app, "examples/tarn/mods", .{ asks: ["block"], deeds: ["put", "say"] })
         let blocks: bloodbit.Book<Block> = more.book(mut app, "blocks", std.bytes.of_str(own_blocks()))
         let goods = Goods.new(blocks, app.saved<Vec<str>>("blocks") ?? [])
         let noises = Noises.new(mut app)
-        let weather = Weather.new(mut app, noises)
+        let weather = Weather.new(mut app, noises, app.saved<f32>(name_of("weather", here)) ?? 0.0)
         let me = Tarn {
-            world: new_world(mut app.scene, goods), kept, hand, noises, weather, hud: Hud.new(mut app, goods, more), mods: move more, goods
+            world: new_world(mut app.scene, goods), kept, here, chart, hand, noises, weather, hud: Hud.new(mut app, goods, more, lands_of(app), here), mods: move more, goods
             sun: app.scene.sun(reach: 110.0)
             beam: app.scene.cylinder(0.3, 200.0, at: .{ y: -500.0 }, colour: 0xc4f4ff, alpha: 0.2, unlit: true, shadow: false)
             torch: app.scene.lamp(at: .{ x: 0.3, y: 0.1, z: -0.3 }, parent: app.scene.eye, energy: 0.0, shadow: false)
@@ -85,7 +91,7 @@ impl bloodbit.Game for Tarn {
         me.stream(mut app, 1)
         me.choose(mut app)
         me.cracks.hide(mut app.scene)
-        if !me.bag_open { me.move_on(mut app); me.work(mut app) }
+        if !me.bag_open && !me.map_open { me.move_on(mut app); me.work(mut app) }
         me.world.tread(app.scene, me.walker.at, 2.0)
         me.world.fall(mut app.scene, app.seconds)
         me.shine(mut app)
@@ -95,7 +101,9 @@ impl bloodbit.Game for Tarn {
         me.noises.tune(mut app, me.light)
         me.kept.life = std.f32.min(me.kept.life + app.seconds * 0.06, LIFE)
         me.hud.show(mut app, me.goods, me.kept.bag, goal_of(me.kept.bag, me.kept.beacon, me.light), me.kept.life, me.dig.done, me.bag_open)
-        if app.every(15.0, 15.0) { me.keep(mut app) }
+        if me.map_open { app.menu.show(me.hud.cross, false) }
+        me.develop(mut app)
+        if app.every(15.0, 15.0) && !me.leaves { me.keep(mut app) }
         me.world.plan(app.scene, me.walk.at)
     }
 
@@ -105,7 +113,7 @@ impl bloodbit.Game for Tarn {
     fn shaped(mut me: Tarn, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) { me.world.shaped(mut app.scene, move meshes) }
 }
 
-fn Tarn.touches(me: Tarn, mut app: bloodbit.App) { if me.bag_open { app.touch([], false) } else { app.touch([(.South, "Jump"), (.West, "Dig"), (.East, "Build"), (.North, "Bag"), (.LeftStick, "Fast"), (.Start, "Next"), (.Back, "Rest")]) } }
+fn Tarn.touches(me: Tarn, mut app: bloodbit.App) { if me.bag_open || me.map_open { app.touch([], false) } else { app.touch([(.South, "Jump"), (.West, "Dig"), (.East, "Build"), (.North, "Bag"), (.LeftStick, "Fast"), (.Start, "Next"), (.Back, "Rest")]) } }
 
 /// What the code of mods can see: the name of a block, or nothing for air.
 layer Sight(world: view voxel.World, goods: view Goods): mods.Answers {
@@ -188,9 +196,10 @@ fn Tarn.keep(mut me: Tarn, mut app: bloodbit.App) {
     me.kept.y = (me.walker.at.y + 0.02).to_f32()
     me.kept.z = me.walker.at.z.to_f32()
     me.kept.turn = me.walk.turn
-    app.save("land", me.kept)
+    app.save(name_of("land", me.here), me.kept)
     app.save("blocks", me.goods.names)
-    app.save("weather", me.weather.clock)
+    app.save(name_of("weather", me.here), me.weather.clock)
+    app.save(name_of("seen", me.here), me.chart.seen.keys())
     me.mods.keep(mut app)
 }
 
@@ -224,6 +233,7 @@ fn Tarn.enter(mut me: Tarn, mut app: bloodbit.App, x: i32, z: i32) {
         if me.goods.kind(edit.block).grows != 0 { area.fields.push(at) }
     }
     me.regions.insert((x, z), move area)
+    me.chart.see((x, z))
 }
 
 /// Notes a change of the player, so that the land has it again after it was forgotten.
@@ -303,9 +313,13 @@ fn Tarn.choose(mut me: Tarn, mut app: bloodbit.App) {
     for i in 0..SLOTS { if app.input.pressed(keys[i]) { me.kept.bag.slot = i } }
     let step = if app.input.wheel < 0.0 || app.input.pad_pressed(.RightShoulder) || app.input.pad_pressed(.Start) { 1u64 } else if app.input.wheel > 0.0 || app.input.pad_pressed(.LeftShoulder) { SLOTS - 1 } else { 0 }
     me.kept.bag.slot = (me.kept.bag.slot + step) % SLOTS
+    if app.input.pressed(.M) || me.map_open && (app.input.pressed(.Escape) || app.clicked(me.hud.fold)) { me.unfold(mut app, !me.map_open); return }
+    if app.input.pressed(.P) { me.take_picture(mut app) }
     let closes = me.bag_open && (app.input.pressed(.Escape) || app.clicked(me.hud.back))
     if app.input.pressed(.E) || app.input.pad_pressed(.North) || closes {
+        if me.map_open { me.unfold(mut app, false) }
         me.bag_open = !me.bag_open
+        me.hud.sure = false
         app.catch_mouse(!me.bag_open)
         me.touches(mut app)
         me.dig = Dig {}
@@ -317,24 +331,10 @@ fn Tarn.choose(mut me: Tarn, mut app: bloodbit.App) {
     if app.menu.changed(me.hud.aims) { let on = app.menu.on(me.hud.aims); app.choose("aims", on); app.tilts(on) }
     for (id, switch) in me.hud.mods { if app.menu.changed(switch) { me.keep(mut app); me.mods.switch(mut app, id, app.menu.on(switch)); app.start_again() } }
     if app.clicked(me.hud.anew) { me.begin_anew(mut app) }
-}
-
-fn Tarn.begin_anew(mut me: Tarn, mut app: bloodbit.App) {
-    for area in me.regions.values_view() { if area.lake is .Some(lake) { app.scene.remove(lake) } }
-    me.regions.clear()
-    while me.world.parts.len() > 0 { me.world.remove(mut app.scene, 0) }
-    let _ = me.world.ground.grid.cut(voxel.spot(0, 0, 0), voxel.spot(WIDE - 1, TALL - 1, WIDE - 1))
-    for one in me.puffs { app.scene.remove(one.node) }
-    for one in me.glooms { app.scene.remove(one.node) }
-    me.puffs.clear()
-    me.glooms.clear()
-    me.kept = Kept { seed: app.chance.below(1000000).to_u32() }
-    me.weather.clock = 0.0
-    me.mods.remember(mut app, "")
-    me.bag_open = false
-    app.catch_mouse(true)
-    me.touches(mut app)
-    me.arrive(mut app)
+    if app.clicked(me.hud.shows_map) { me.unfold(mut app, true) }
+    if app.clicked(me.hud.shoots) { me.bag_open = false; app.catch_mouse(true); me.touches(mut app); me.take_picture(mut app) }
+    for (land, button) in me.hud.lands { if app.clicked(button) { me.travel(mut app, land) } }
+    if app.clicked(me.hud.leave) { if me.hud.sure { me.give_up(mut app) } else { me.hud.sure = true } }
 }
 
 /// Digs, hits, builds and eats.
@@ -512,7 +512,7 @@ fn Tarn.shade(me: Tarn, mut app: bloodbit.App, node: bloodbit.Node, at: geo.Plac
 
 /// Sun, moon, sky, fog and lamps.
 fn Tarn.shine(mut me: Tarn, mut app: bloodbit.App) {
-    let rests = (app.input.held(.R) || app.input.pad_held(.Back)) && me.walker.stands() && me.glooms.is_empty() && !me.bag_open
+    let rests = (app.input.held(.R) || app.input.pad_held(.Back)) && me.walker.stands() && me.glooms.is_empty() && !me.bag_open && !me.map_open
     let day = app.seconds * (if rests { REST } else { 1.0 }) / DAY
     me.kept.day += day
     if me.kept.day >= 1.0 { me.kept.day -= 1.0 }

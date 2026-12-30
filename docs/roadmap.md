@@ -257,13 +257,13 @@ Optional packages:
   Try `scene.indirect` as a quality option after measuring caves on phones. A lamp behind the player must keep lighting the rock when its wall leaves the picture.
 - **Air and water** (9 below): beams of light in the morning fog, water that mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 below): a view of more than 200 metres.
-- **Already in the engine, not yet in the game**: `scene.occlusion`, `app.share` for a picture of what the player built, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
+- **Already in the engine, not yet in the game**: `scene.occlusion`, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
   models with clips for the creatures.
 - **No end** (`World.follow`): the land is an island of 4096 x 4096 blocks now, and its rim, its villages and its saved games know that size.
 - **Timber that breaks under its load** (`Paint.strong`): it changes how one builds and mines there, so a person should judge first how far a beam may reach.
 - **Fire that spreads**: the package `wreck` breaks models, and the houses of `tarn` are blocks of the land. A fire there must take blocks away one by one.
 - **Together over a network** (14 below): build with friends.
-- **The game itself**: more creatures, a map, more than one land to keep.
+- **The game itself**: more creatures.
 
 Known problems of `tarn`:
 
