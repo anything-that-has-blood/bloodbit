@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **The moves of `feats` for a fight with rules of its own**: `feats.answering`, `feats.within`, `Move.strikes` and `feats.moves_faults`. The two fighters of `steel` stand in a file of moves now, where a new value needs no compiler ([feats.md](feats.md#the-moves)).
+- **The sounds of `steel` and `sinew` for all fights**: `feats.Noises`, which `feats.Feel` plays by itself, with three kinds of each blow. `noises.tell(mut app, event, node)` plays an event of a game with rules of its own.
 - **One list of events for all fights**: `feats.Deed` has `Clash`, `Blow`, `Sever`, `Bash`, `Scrape`, `Thump` and `Step` too, for rules of your own ([feats.md](feats.md)). A `match` over all deeds needs an arm for them, or `_ =>`.
 - **One sweep for all blades**: `feats.swung` takes a blade along the arc of an arm through the bodies of a space ([feats.md](feats.md#nothing-is-missed)).
 - **Soft 2D light on four threads**: `screen.radiance_beside` in `turn` and `screen.light_back` in `worked` ([pixel.md](pixel.md)).
@@ -280,6 +281,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Changed names
 
+- `fray.Noises` is `feats.Noises` now. `Feel.swing`, `cut`, `block`, `parry` and `fall` are `Feel.noises.whoosh`, `cut`, `knock`, `parry` and `fall`, most of them `Variants` with `play(mut app, ...)`.
 - `fray.Event` is `feats.Event` now, and `fray.Deed` is `feats.Deed`: `side` is `to`, `by` is new, and `limb` is the name in `zone` (`fray.limb_of(event.zone)`).
 - `feats.pass(...)` is `feats.swung(...)` now, or `space.swing` alone. `feats.Pass` is `bump.Swung`. `feats.line_to_line` and `feats.line_to_triangle` are gone: ask `space.touches` with `spare`.
 
