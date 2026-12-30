@@ -15,6 +15,8 @@ pub struct Fall {
     pub meets: u32 = 127
     /// It does something about it, see `Scene.act`. The clips go on, and its muscles follow them.
     pub acts: bool = false
+    /// Only this limb falls, with all that it carries: `part: "upperarm.l"` is an arm that hangs while the clips go on. It meets the rest of its own figure. Each turn needs `Scene.tow` before the step, and `Scene.soften` ends it.
+    pub part: str = ""
 }
 
 fn Fall.thrown(how: Fall, at: geo.Place) -> geo.Vec3 {
@@ -25,10 +27,15 @@ fn Fall.thrown(how: Fall, at: geo.Place) -> geo.Vec3 {
 /// One body, and how its limb stands seen from it. `first`: no limb above it has a body.
 @derive(Copy) struct DollPart { limb: Node, body: bump.Body, at: geo.Vec3, turn: geo.Quat, first: bool }
 
-/// The bodies of a character that falls, from `Scene.fall`.
-pub struct Doll { node: Node, parts: Vec<DollPart> = [], trails: Vec<DollPart> = [], root: u64 = 0, hang: geo.Vec3 = geo.Vec3.ZERO, meets: u32 = 127, nerves: Option<Nerves> = Option.None }
+/// The bodies of a character that falls, from `Scene.fall`. `over`: only a part falls, and this body goes with the limb that carries it. `beside`: other limbs that stop the part.
+pub struct Doll { node: Node, parts: Vec<DollPart> = [], trails: Vec<DollPart> = [], root: u64 = 0, hang: geo.Vec3 = geo.Vec3.ZERO, meets: u32 = 127, over: Option<DollPart> = Option.None, beside: Vec<DollPart> = [], nerves: Option<Nerves> = Option.None }
 
 const LEAST_PART: f32 = 0.08
+/// A figure that goes farther than this in one turn, in metres or in radians, was put there: its limp part comes along as it hangs.
+const LEAP: f32 = 2.0
+const WHIRL: f32 = 1.0
+/// So much of the swing of a limp part goes away in a second, beside what its shoulder does.
+const TIRED: f32 = 2.5
 
 /// The corners that a limb moves more than others do, seen from it, and the limbs above.
 struct Bulk { points: Vec<geo.Vec3> = [] }
@@ -122,11 +129,17 @@ fn Scene.seen_from(me: Scene, limb: Node, body: bump.Body, at: geo.Place, turn: 
 }
 
 /// Lets a character fall together: `me.doll = .Some(scene.fall(hero, mut me.space, speed: me.walker.speed))`. The clips stop. From then on, in each turn after
-/// `space.step`: `scene.limp(doll, mut me.space)`. `scene.rise` ends it.
+/// `space.step`: `scene.limp(doll, mut me.space)`. `scene.rise` ends it. With `part` one limb falls and the others go on with their clips.
 pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = Fall {}) -> Doll {
     let doll = Doll { node, meets: how.meets }
     let puppet = me.figure(node, "fall") ?? return doll
     let kit = me.puppets[puppet].model.index.to_u64()
+    let part: Option<u64> = .None
+    if how.part != "" {
+        part = me.kits[kit].model.limbs.find_index(|limb| limb.name == how.part)
+        if part is .None { me.trouble("fall: no limb \"${how.part}\""); return doll }
+        if how.acts { me.trouble("fall: a part of a figure hangs, it does not act") }
+    }
     let model = std.mem.replace(mut me.kits[kit].model, assets.Model {})
     let rests = model.places(model.rests())
     let bulks = me.bulks(model, me.kits[kit].geometries)
@@ -174,18 +187,42 @@ pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = 
         first = .Some(root)
         holds = found
     }
+    let falls: Vec<bool> = [part is .None || hangs_on(model, i, part ?? 0) for i in picked]
+    if part is .Some(_) {
+        for k in 0..picked.len() { let up = holds[k]; while up is .Some(at) { if falls[at] { falls[k] = true; break }; up = holds[at] } }
+        first = falls.find_index(|own| own)
+    }
+    let (seats, laid) = (Vec<u64>.new(), Vec<(geo.Place, geo.Quat)>.new())
     for k in 0..picked.len() {
         let limb = me.puppets[puppet].limbs[picked[k]]
         let (shape, middle, turn) = shapes[k]
         let own = me.world_turn(limb)
         let (at, turn) = (me.world(limb).apply(middle), own.mul(turn))
+        seats.push(doll.parts.len())
+        laid.push((at, turn))
+        if !falls[k] { continue }
         let thrown = how.thrown(at)
-        let body = space.add(shape, at, turn: turn, layer: how.layer, meets: how.meets, heavy: how.heavy * std.f32.max(volumes[k] / whole, 0.02), grip: 0.8, speed: how.speed.add(thrown), spin: UP.cross(thrown).scale(0.8), tag: node.tag())
+        let body = space.add(shape, at, turn: turn, layer: how.layer, meets: if part is .None { how.meets } else { how.meets | how.layer }, heavy: how.heavy * std.f32.max(volumes[k] / whole, 0.02), grip: 0.8, speed: how.speed.add(thrown), spin: UP.cross(thrown).scale(0.8), tag: node.tag())
         doll.parts.push(me.seen_from(limb, body, at, turn, overs[k] is .None))
     }
     let above: Vec<u64> = []
     for k in 0..picked.len() {
         above.push(holds[k] ?? first ?? 0)
+        if part is .Some(part) {
+            if !falls[k] { continue }
+            let (own, name) = (doll.parts[seats[k]], bare_name(model.limbs[picked[k]].name))
+            let (rest, bone) = (rests[picked[k]], shapes[k].2.apply(UP))
+            let held: Option<u64> = if model.limbs[part].parent is .Some(up) { .Some(up.to_u64()) } else { .None }
+            if holds[k] is .Some(over) {
+                if falls[over] { me.join(mut space, own, doll.parts[seats[over]], (name, bare_name(model.limbs[picked[over]].name)), rest, rests[picked[over]], bone); continue }
+                held = .Some(picked[over])
+            }
+            let carrier = if held is .Some(at) { me.puppets[puppet].limbs[at] } else { node }
+            let over = doll.over ?? { if holds[k] is .Some(over) { me.firm(carrier, mut space, shapes[over].0, laid[over], how) } else { me.firm(carrier, mut space, .Ball { radius: 0.01 }, (me.world_position(carrier), me.world_turn(carrier)), how) } }
+            doll.over = .Some(over)
+            if held is .Some(at) { me.join(mut space, own, over, (name, bare_name(model.limbs[at].name)), rest, rests[at], bone) } else { me.join(mut space, own, over, (name, ""), rest, geo.Transform.IDENTITY, bone) }
+            continue
+        }
         let over = holds[k] ?? { if first == .Some(k) { continue }; first ?? 0 }
         me.join(mut space, doll.parts[k], doll.parts[over], (bare_name(model.limbs[picked[k]].name), bare_name(model.limbs[picked[over]].name)), rests[picked[k]], rests[picked[over]], shapes[k].2.apply(UP))
     }
@@ -197,17 +234,30 @@ pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = 
         if held { continue }
         let limb = me.puppets[puppet].limbs[i]
         let (nearest, near) = (0u64, std.f32.INFINITY)
-        for k in 0..doll.parts.len() {
-            let far = to_bone(me.world_position(limb).sub(middle), joints[k], space.at(doll.parts[k].body).sub(middle))
+        for k in 0..picked.len() {
+            let far = to_bone(me.world_position(limb).sub(middle), joints[k], (if falls[k] { space.at(doll.parts[seats[k]].body) } else { laid[k].0 }).sub(middle))
             if far < near { near = far; nearest = k }
         }
-        if doll.parts.len() > 0 { let body = doll.parts[nearest].body; doll.trails.push(me.seen_from(limb, body, space.at(body), space.turn(body), true)) }
+        if doll.parts.len() > 0 && falls[nearest] { let body = doll.parts[seats[nearest]].body; doll.trails.push(me.seen_from(limb, body, space.at(body), space.turn(body), true)) }
     }
     if first is .Some(first) {
-        doll.root = first
-        doll.hang = me.world_position(doll.parts[first].limb).sub(me.world_position(node))
+        doll.root = seats[first]
+        doll.hang = me.world_position(doll.parts[seats[first]].limb).sub(me.world_position(node))
     }
     me.kits[kit].model = move model
+    if part is .Some(_) {
+        if doll.parts.is_empty() { me.trouble("fall: the limb \"${how.part}\" is too small to fall alone"); return doll }
+        doll.parts[doll.root].first = false
+        let (joint, reach) = (me.world_position(doll.parts[doll.root].limb), 0.0f32)
+        for k in 0..picked.len() { if falls[k] { reach = std.f32.max(reach, laid[k].0.distance_to(joint) + long_of(shapes[k].0)) } }
+        for k in 0..picked.len() {
+            let limb = me.puppets[puppet].limbs[picked[k]]
+            if falls[k] || laid[k].0.distance_to(joint) > reach + long_of(shapes[k].0) { continue }
+            if doll.over is .Some(over) { if over.limb == limb { continue } }
+            doll.beside.push(me.firm(limb, mut space, shapes[k].0, laid[k], how))
+        }
+        return doll
+    }
     if how.acts && doll.parts.len() > 0 {
         let nerves = me.nerves_of(doll, above, space)
         nerves.measure(doll, space)
@@ -219,6 +269,47 @@ pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = 
     me.puppets[puppet].paces = .None
     me.puppets[puppet].footing = .None
     doll
+}
+
+/// The limb is this one, or hangs on it.
+fn hangs_on(model: assets.Model, limb: u64, over: u64) -> bool { let at = limb; while true { if at == over { return true }; at = (model.limbs[at].parent ?? return false).to_u64() }; false }
+
+/// A body without weight for a limb that the clips move. Only limp parts of figures meet it.
+fn Scene.firm(me: Scene, limb: Node, mut space: bump.Space, shape: bump.Shape, laid: (geo.Place, geo.Quat), how: Fall) -> DollPart {
+    let body = space.add(shape, laid.0, turn: laid.1, layer: how.layer, meets: how.layer, grip: 0.1)
+    space.carry(body, laid.0.add(how.speed), laid.1, 1.0)
+    me.seen_from(limb, body, laid.0, laid.1, false)
+}
+
+/// Half of the longest way through a shape.
+fn long_of(shape: bump.Shape) -> f32 { match shape { .Box { size } => size.length() * 0.5, .Capsule { radius, height } => height * 0.5 + radius, _ => 0.0 } }
+
+/// Where a body must be for its limb.
+fn Scene.stands_for(me: Scene, part: DollPart) -> (geo.Place, geo.Quat) {
+    let turn = me.world_turn(part.limb).mul(part.turn.inverse()).normalized()
+    (me.world_position(part.limb).back(turn.apply(part.at)), turn)
+}
+
+/// The figure takes its limp part along: `scene.tow(arm, mut me.space, seconds)` before each `space.step(seconds)`, after `play`, `stride` and all that moves the figure. For one that falls as a whole it does nothing.
+pub fn Scene.tow(me: Scene, doll: Doll, mut space: bump.Space, seconds: f32) {
+    let over = doll.over ?? return
+    if !me.alive(over.limb) || !space.alive(over.body) || seconds <= 0.0 { return }
+    let (at, turn) = me.stands_for(over)
+    let (old, by) = (space.at(over.body), turn.mul(space.turn(over.body).inverse()))
+    let leaps = at.sub(old).length() > LEAP || turn_way(by).length() > WHIRL
+    if leaps { space.put(over.body, at, turn) } else { space.carry(over.body, at, turn, seconds) }
+    for part in doll.beside {
+        if !me.alive(part.limb) { continue }
+        let (at, turn) = me.stands_for(part)
+        if leaps { space.put(part.body, at, turn) } else { space.carry(part.body, at, turn, seconds) }
+    }
+    let (goes, calm) = (at.sub(old).over(seconds), geo.exp(-seconds * TIRED))
+    for part in doll.parts {
+        let (speed, spin) = (space.speed(part.body), space.spin(part.body))
+        if !leaps { space.set_speed(part.body, goes.lerp(speed, calm), spin.scale(calm)); continue }
+        space.put(part.body, at.add(by.apply(space.at(part.body).sub(old))), by.mul(space.turn(part.body)).normalized())
+        space.set_speed(part.body, by.apply(speed), by.apply(spin))
+    }
 }
 
 fn Scene.swings(me: Scene, puppet: u64, limb: Node) -> bool { for strand in me.puppets[puppet].strands { if strand.limb == limb { return true } }; false }
@@ -259,26 +350,31 @@ pub fn Doll.part(doll: Doll, scene: Scene, limb: str) -> bump.Body {
     bump.Body.NONE
 }
 
-/// Brings the limbs to their bodies. The node goes along, so that a camera can follow it.
+/// Brings the limbs to their bodies. The node goes along, so that a camera can follow it. Of a figure with a limp part only this part moves.
 pub fn Scene.limp(mut me: Scene, doll: Doll, mut space: bump.Space) {
     if doll.parts.len() == 0 || !me.alive(doll.node) || !space.alive(doll.parts[doll.root].body) { return }
     let root = doll.parts[doll.root]
-    let at = space.at(root.body).add(space.turn(root.body).apply(root.at)).back(doll.hang)
-    let above = me.parent(doll.node)
-    me.move_to(doll.node, if me.alive(above) { me.world(above).seen(at).place() } else { at })
+    let at = space.at(root.body).add(space.turn(root.body).apply(root.at))
+    let gap = geo.Vec3.ZERO
+    if doll.over is .Some(_) { gap = me.world_position(root.limb).sub(at) } else {
+        let at = at.back(doll.hang)
+        let above = me.parent(doll.node)
+        me.move_to(doll.node, if me.alive(above) { me.world(above).seen(at).place() } else { at })
+    }
+    if gap.length() > LEAP { me.trouble("limp: call `scene.tow` before `space.step`, so that the figure takes its limp part along") }
     let calm = geo.exp(-me.lap * 2.0)
     for i in 0..doll.parts.len() {
         let part = doll.parts[i]
         if !me.alive(part.limb) { continue }
-        if !space.asleep(part.body) { space.set_speed(part.body, space.speed(part.body), space.spin(part.body).scale(calm)) }
-        me.bear(part, space)
+        if doll.over is .None && !space.asleep(part.body) { space.set_speed(part.body, space.speed(part.body), space.spin(part.body).scale(calm)) }
+        me.bear(part, space, gap)
     }
-    for part in doll.trails { if me.alive(part.limb) { me.bear(part, space) } }
+    for part in doll.trails { if me.alive(part.limb) { me.bear(part, space, gap) } }
 }
 
-fn Scene.bear(mut me: Scene, part: DollPart, space: bump.Space) {
+fn Scene.bear(mut me: Scene, part: DollPart, space: bump.Space, gap: geo.Vec3) {
     let turn = space.turn(part.body)
-    if part.first { me.move_to(part.limb, me.world(me.parent(part.limb)).seen(space.at(part.body).add(turn.apply(part.at))).place()) }
+    if part.first { me.move_to(part.limb, me.world(me.parent(part.limb)).seen(space.at(part.body).add(turn.apply(part.at)).add(gap)).place()) }
     me.set_turn(part.limb, me.world_turn(me.parent(part.limb)).inverse().mul(turn).mul(part.turn).normalized())
 }
 
@@ -286,6 +382,7 @@ fn Scene.bear(mut me: Scene, part: DollPart, space: bump.Space) {
 /// this place: `me.walker.at = scene.rise(doll, mut me.space)`.
 pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32 = 0.6) -> geo.Place {
     let place = me.world_position(doll.node)
+    if doll.over is .Some(_) { me.soften(doll, mut space, seconds); return place }
     for part in doll.parts { space.remove(part.body) }
     let puppet = me.puppet_of(doll.node) ?? return place
     if doll.parts.len() == 0 { return place }
@@ -295,11 +392,36 @@ pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32
     let above = me.parent(doll.node)
     me.move_to(doll.node, if me.alive(above) { me.world(above).seen(place).place() } else { place })
     me.move_to(root, me.world(me.parent(root)).seen(lies).place())
-    let stands: Vec<assets.Stand> = []
-    for limb in me.puppets[puppet].limbs { stands.push(if me.alive(limb) { let one = me.entries[limb.index.to_u64()]; assets.Stand { at: one.at.vec3(), turn: one.turn, size: one.stretch } } else { assets.Stand {} }) }
-    me.puppets[puppet].rises = .Some(Rises { stands, left: 1.0, seconds: std.f32.max(seconds, 0.001) })
+    me.puppets[puppet].rises = .Some(Rises { stands: me.stands_now(puppet), left: 1.0, seconds: std.f32.max(seconds, 0.001) })
     place
 }
 
-/// How a character lay, while it comes back to its clips.
-struct Rises { stands: Vec<assets.Stand>, left: f32, seconds: f32 }
+/// Gives a limp part back to the clips, softly in so many seconds: `scene.soften(arm, mut me.space)`. Its bodies go away. A figure that fell as a whole rises.
+pub fn Scene.soften(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32 = 0.6) {
+    let over = doll.over ?? { let _ = me.rise(doll, mut space, seconds); return }
+    space.remove(over.body)
+    for part in doll.beside { space.remove(part.body) }
+    for part in doll.parts { space.remove(part.body) }
+    let puppet = me.puppet_of(doll.node) ?? return
+    let hung: Vec<Node> = [part.limb for part in doll.parts]
+    for part in doll.trails { hung.push(part.limb) }
+    let only: Vec<bool> = []
+    for limb in me.puppets[puppet].limbs { let at = limb; while me.alive(at) && at != doll.node && !hung.contains(at) { at = me.parent(at) }; only.push(hung.contains(at)) }
+    if me.puppets[puppet].rises is .Some(old) { if old.only.is_empty() { only.clear() } else { for i in 0..only.len() { if old.only[i] { only[i] = true } } } }
+    me.puppets[puppet].rises = .Some(Rises { stands: me.stands_now(puppet), left: 1.0, seconds: std.f32.max(seconds, 0.001), only })
+}
+
+fn Scene.stands_now(me: Scene, puppet: u64) -> Vec<assets.Stand> {
+    let stands: Vec<assets.Stand> = []
+    for limb in me.puppets[puppet].limbs { stands.push(if me.alive(limb) { let one = me.entries[limb.index.to_u64()]; assets.Stand { at: one.at.vec3(), turn: one.turn, size: one.stretch } } else { assets.Stand {} }) }
+    stands
+}
+
+/// How a character lay, while it comes back to its clips. `only`: the limbs that lay, or nothing for all.
+struct Rises { stands: Vec<assets.Stand>, left: f32, seconds: f32, only: Vec<bool> = [] }
+
+fn Rises.mix(rises: Rises, mut stands: Vec<assets.Stand>) {
+    let all = stands.clone()
+    assets.mix_stands(mut stands, rises.stands, rises.left * rises.left * (3.0 - 2.0 * rises.left))
+    for i in 0..rises.only.len() { if !rises.only[i] { stands[i] = all[i] } }
+}

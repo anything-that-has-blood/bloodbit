@@ -140,7 +140,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[tale](https://anything-that-has-blood.github.io/bloodbit/tale/)**: a guard, a smith and a lost ring: talks with choices from a text file ([code](../examples/tale/tale.blood))
 - **[thorp](https://anything-that-has-blood.github.io/bloodbit/thorp/)**: ten people with a day, thirst and a memory; steal a cup, go away for three days, and the guards know it, and another coat behind a house helps ([code](../examples/thorp/thorp.blood))
 - **[tower](https://anything-that-has-blood.github.io/bloodbit/tower/)**: weight, a chain and a motor, saved in the middle of the fall ([code](../examples/tower/tower.blood))
-- **[tram](https://anything-that-has-blood.github.io/bloodbit/tram/)**: passengers of a tram that brakes sway, take a step, grab a pole or fall down ([code](../examples/tram/tram.blood))
+- **[tram](https://anything-that-has-blood.github.io/bloodbit/tram/)**: passengers of a tram that brakes sway, take a step, grab a pole or fall down, and who fell walks on with a limp arm ([code](../examples/tram/tram.blood))
 - **[toys](https://anything-that-has-blood.github.io/bloodbit/toys/)**: physics in two dimensions, to pull and blow up ([code](../examples/toys/toys.blood))
 - **[tree](https://anything-that-has-blood.github.io/bloodbit/tree/)**: nodes that carry nodes ([code](../examples/tree/tree.blood))
 - **[landfall](https://anything-that-has-blood.github.io/bloodbit/landfall/)**: from space down to a beach without a stop, on a planet as large as the Earth with seas, mountains and a lake; then fly on, walk, and drop boxes ([code](../examples/landfall/landfall.blood))

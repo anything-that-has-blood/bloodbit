@@ -30,6 +30,28 @@ if mood == .Stands || mood == .Lies { me.walker.at = app.scene.rise(doll, mut me
 
 A grown figure catches a push of about 2.5 metres a second, with half the strength about 1.5. From about 3.5 on it falls, except when a rail is in reach. The same holds at 30, 60 and 144 turns a second.
 
+## One limp arm
+
+A hurt arm hangs down and swings from its weight, while the legs and the other arm go on with the clip.
+
+```blood
+me.arm = .Some(app.scene.fall(hero, mut me.space, part: "upperarm.l", speed: me.walker.speed))    // this limb and all that it carries
+
+app.scene.stride(hero, me.walker.speed)                                                          // in each turn: first all that moves the figure
+app.scene.tow(arm, mut me.space, app.seconds)                                                    // the shoulder takes the arm along; with a `Steady` before each step
+me.space.step(app.seconds)
+app.scene.limp(arm, mut me.space)
+
+app.scene.soften(arm, mut me.space, 0.8)                                                         // well again: the clip has the arm back after so many seconds
+```
+
+- Each limb can be the part: a forearm, a leg, the head. More than one part can hang at the same time, each with a `Doll` of its own.
+- The other limbs do not notice it: they stay where the clip has them, to the last bit. A thing that hangs on the hand goes along.
+- The arm lies on the body and does not go through it: the limbs near it are bodies that only limp parts meet. What else stops it says `meets`, such as a wall. It does not push the figure away from there.
+- A figure that is put elsewhere, or that turns round at once, takes the arm along as it hangs.
+- Before the whole figure falls, give the part back: `scene.soften(arm, mut me.space, 0.0)`. `scene.rise` ends a part too.
+- After a fall in `tram` an arm hangs for some seconds. The case `arm` shows it alone: `tools/bit 'tram.cases#arm' open`.
+
 ## Good to know
 
 - **Only while something happens.** A figure costs bodies and joints as long as it has a `Doll`, so give it one when the push comes, and take it away with `scene.rise`. Those in peace play their clips. One with 20 bodies costs about 0.1 ms in a turn on one thread of a Xeon with 2.3 GHz, nearly all of it in `space.step`.
