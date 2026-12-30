@@ -224,7 +224,9 @@ void main() {
     vec4 before = screen_before * vec4(point, 1.0);
     if (before.w <= 0.0 || abs(old.w - before.z / before.w) > old.w * 0.01 || dot(unfolded(old.xy), n) < 0.98 || abs(old.z - axis.w) > 0.03) return;
     float history = rows[2].w > 0.0 && rows[7].w > 0.0 ? 0.92 : 0.25;
-    light = mix(light, texelFetch(old_light, pixel, 0), min(history, rows[0].w / (rows[0].w + 1.0)));
+    // What a rough surface mirrors has no sharp rim, so it may come a little later than a shadow.
+    float rough_history = max(history, 0.5 * smoothstep(0.15, 0.35, axis.w));
+    light = mix(light, texelFetch(old_light, pixel, 0), min(vec4(vec3(rough_history), history), rows[0].w / (rows[0].w + 1.0)));
 #ifdef LAMPS
     vec4 known = texelFetch(old_shade, pixel, 0);
     // So many pictures are in it. When anything moves, only the last ones count.

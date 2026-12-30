@@ -18,6 +18,37 @@ layout(set = 0, binding = 6) uniform picture2D glints;
 layout(set = 0, binding = 7) uniform picture2D environment;
 #endif
 layout(location = 0) out vec4 painted;
+
+float brightness(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
+
+// The mean of what a rough surface mirrors here and round it. Few rays meet a small bright thing, and each of them would be a dot: it counts only as much as its neighbours allow.
+vec3 mirrored_round(ivec2 pixel, vec4 guide, vec3 normal, float blur) {
+    vec3 found[17];
+    float weights[17];
+    float total = 0.0, mean = 0.0, square = 0.0, wide = smoothstep(0.15, 0.35, guide.z);
+    for (int i = 0; i < 17; ++i) {
+        int j = i == 0 ? 4 : (i - 1) % 8 < 4 ? (i - 1) % 8 : (i - 1) % 8 + 1;
+        ivec2 at = clamp(pixel + ivec2(j % 3 - 1, j / 3 - 1) * (i > 8 ? 2 : 1), ivec2(0), textureSize(lights, 0) - 1);
+        vec4 near = texelFetch(guides, at, 0);
+        float gap = (near.w - guide.w) / (guide.w * 0.01);
+        vec3 change = texelFetch(normals, at, 0).xyz - normal;
+        found[i] = texelFetch(lights, at, 0).rgb;
+        weights[i] = i == 0 ? 1.0 : max(0.0, 1.0 - 60.0 * dot(change, change) - 10.0 * abs(near.z - guide.z)) / (1.0 + gap * gap) * (i > 8 ? blur * wide : blur);
+        float bright = brightness(found[i]);
+        total += weights[i];
+        mean += bright * weights[i];
+        square += bright * bright * weights[i];
+    }
+    mean /= total;
+    float most = mean + 1.0 * sqrt(max(square / total - mean * mean, 0.0));
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 17; ++i) {
+        float bright = brightness(found[i]);
+        sum += found[i] * (weights[i] * (most > 0.0 && bright > most ? mix(1.0, most / bright, blur) : 1.0));
+    }
+    return sum / total;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 guide = texelFetch(guides, pixel, 0);
@@ -38,7 +69,7 @@ void main() {
             float gap = (near.w - guide.w) / (guide.w * 0.01);
             vec3 change = texelFetch(normals, at, 0).xyz - normal;
             float w = max(0.0, 1.0 - 60.0 * dot(change, change) - 10.0 * abs(near.z - guide.z)) / (1.0 + gap * gap);
-            vec4 weight = vec4(vec3(blur), 1.0) * w;
+            vec4 weight = vec4(vec3(0.0), w);
             sum += weight * texelFetch(lights, at, 0);
             total += weight;
 #ifdef LAMPS
@@ -54,6 +85,7 @@ void main() {
         }
     }
     vec4 change = sum / total;
+    if (blur > 0.0) change.rgb = mirrored_round(pixel, guide, normal, blur);
     painted = vec4(change.rgb - change.a * texelFetch(sunlight, pixel, 0).rgb, 1.0);
 #ifdef LAMPS
     vec2 parts = vec2(texelFetch(environment, pixel, 0).a, texelFetch(glints, pixel, 0).a);
