@@ -78,6 +78,13 @@ It is speech as on a telephone: 11,025 numbers a second in 4 bits each (IMA ADPC
 A voice comes about a fifth of a second late, beside the way through the network. On a Xeon at 2.3 GHz one second of speaking costs 0.5 ms of the processor, one second of hearing somebody as much, and ten seconds of six voices in a room of eight cost the hall about 1 ms, without the sockets.
 It is Blood alone, so it is the same in a program and in a page. Opus would need about half of the bytes, but it is a large library of others.
 
+While the window of the lobby is open, the hints of the keys and the stick of a phone are away, because the box needs their place. What the game chose with `app.hints` holds again when it closes.
+`tools/bit GAME check` does not see this window by itself: without a server there is no button for it. Say the lines of a server, then look:
+
+```sh
+tools/bit puck "message lobby open" "message lobby room QWFPG 0 2" "message lobby here 0 1" press Tab check menus
+```
+
 ### A direct way
 
 ```blood
