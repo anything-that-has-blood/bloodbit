@@ -58,7 +58,7 @@ tried cheap_hat.b 0
 - **The first answer is no.** Until the player says yes, the entries stay on their computer. What was noted before a yes stays there also after it.
 - **A no stays.** It throws away all that was noted, nothing is noted from then on, and the game does not ask again. A new start or an old saved game changes nothing about it.
 - `ask` stops the game and puts the question, with "No" chosen first. Without a server it does nothing.
-- **`me.tally.show(mut app)` opens a page with every line that the game keeps**, a button that deletes all, and one to change the answer. Put a button for it into your settings.
+- **`me.tally.show(mut app)` opens a page with every line that the game keeps**, a button that deletes all, and one to change the answer. Put a button for it into your settings. While `me.tally.is_open()`, hide your own labels and call `app.hints(false)`, so that the page has a phone for itself.
 - With a switch of your own: `answer_now()` and `agree(.Yes)` or `agree(.No)`.
 - The words are in `Tally.words`. With [languages](people.md) give them as `tally.title`, `tally.about`, `tally.yes`, `tally.no`, `tally.look`, `tally.page`, `tally.is_open`, `tally.is_yes`, `tally.is_no`, `tally.nothing`, `tally.delete`, `tally.stop` and `tally.back`.
 

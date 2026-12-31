@@ -27,11 +27,11 @@ A panel that is too high for that, one at `.Left`, `.Right` or `.Middle`, and wh
 A phone that lies is only 232 points high with very large letters: three lines fit above the stick. `airmail` shows its dial or its long sentence there, not both.
 
 `tools/bit GAME resize 1688 780 phone look` shows a phone that lies, `resize 780 1688 phone` one that stands: two pixels for each point, a notch, and the stick and buttons of `app.touch`.
-`check menus` looks at both. Such a window is only 390 points wide, so a long row needs `menu.columns(grid, 1)` there, and with `app.fingers()` the buttons on the glass may do the work of a list.
+`check menus` looks at both, and also at what opens behind each button that is there at that moment. For what lies deeper, go there first: `tools/bit GAME click Settings check menus`. Such a window is only 390 points wide, so a long row needs `menu.columns(grid, 1)` there, and with `app.fingers()` the buttons on the glass may do the work of a list.
 
 ## Lists and long words
 
-`menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view.
+`menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view. In a narrow window it gets narrower, as `menu.text` does.
 `menu.scroll(panel)` is a column as high as what is in it, which scrolls only while the window is too low: put the long part of a panel into it, and the panel fits a phone that lies, also with very large letters.
 `menu.text(panel, words, 330.0)` breaks long words into lines of that width, and shorter ones as long as the window is narrower.
 
