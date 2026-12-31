@@ -27,9 +27,9 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [Open Sans](https://github.com/googlefonts/opensans) | SIL OFL 1.1 | copy | `packages/engine/theme/OpenSans_SemiBold.ttf` |
 | [Noto Sans SC](https://github.com/notofonts/noto-cjk) | SIL OFL 1.1 | some letters of it | `examples/bazaar/noto_sans_sc.ttf` |
 | [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |
-| [Geist](https://github.com/vercel/geist-font), [IBM Plex Mono](https://github.com/IBM/plex), [Jersey 10](https://github.com/scfried/soft-type-jersey) | SIL OFL 1.1 | copies of the Latin letters, from Fontsource 6.0.0 | `packages/bit/site`, only on the site and in no game. The licence is `fonts-licence.txt` there |
+| [Geist](https://github.com/vercel/geist-font), [IBM Plex Mono](https://github.com/IBM/plex), [Jersey 10](https://github.com/scfried/soft-type-jersey) | SIL OFL 1.1 | copies of the Latin letters, from Fontsource 6.0.1 | `packages/bit/site`, only on the site and in no game. The licence is `fonts-licence.txt` there |
 | [NRI](https://github.com/NVIDIA-RTX/NRI) v192 | MIT | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
-| [SDL](https://github.com/libsdl-org/SDL) 3.4.20 | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
+| [SDL](https://github.com/libsdl-org/SDL) 3.4.22 | zlib | fetched and linked by `tools/setup.sh`, also as a part of the release `ready` with its licence | not in this repository |
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) 1.4.2 | Apache 2.0 | fetched by `tools/setup.sh` on macOS and by the iOS packer, included in each Apple build with its licence | not in this repository |
 | Google Play In-App Review 2.0.2 (`com.google.android.play:review`) | [Play Core SDK Terms of Service](https://developer.android.com/guide/playcore/license) | fetched by Gradle, a part of each app for Android | not in this repository |
 | Google Play Games Services 22.1.0 (`play-services-games-v2`), Google Play Billing 9.2.1 (`com.android.billingclient:billing`) | [Android SDK License](https://developer.android.com/studio/terms.html) | fetched by Gradle, a part of an app for Android that has achievements or sells something | not in this repository |
@@ -45,10 +45,10 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [GEM-X](https://github.com/NVlabs/GEM-X) `4aef145`, its [model](https://huggingface.co/nvidia/GEM-X) `b111f2d`, [SOMA-X](https://huggingface.co/nvidia/SOMA-X) 0.3.3 `3648707` and [YOLOX](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) for people | Apache 2.0, NVIDIA Open Model License for the model | takes the movement of a person out of a video for the `film` lines, fetched by `tools/models/models.sh get film`; the writer of BVH files is the one of Kimodo | not in this repository, in no game; the clip `crouch` in `examples/mime/mole.model` is made with it |
 | [Kirin](https://github.com/briannlongzhao/kirin) `252a5ec`, its [model](https://huggingface.co/briannlongzhao/kirin) `c3a9114` and [DistilBERT](https://huggingface.co/distilbert/distilbert-base-uncased) `12040ac` | MIT, Apache 2.0 | makes poses of animals for the `say` lines, fetched in the same way | not in this repository, in no game; two clips made with it are in `examples/prowl/fox.model` |
 | [PyMeshLab](https://github.com/cnr-isti-vclab/PyMeshLab) 2025.7.post1 | GPL 3.0 | a program that makes even triangles, fetched in the same way and called on its own by `tools/models/shapes/even.py` | not in this repository, in no game |
-| [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.26/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
-| [Blood](https://github.com/anomalyco/blood) 0.0.26 and its packages `image`, `svg`, `xml`, `color`, `lua` | MIT | fetched and linked by `blood` | not in this repository |
-| [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.16.0) 0.16.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
-| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) 0.0.26 | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
+| [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.27/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
+| [Blood](https://github.com/anomalyco/blood) 0.0.27 and its packages `image`, `svg`, `xml`, `color`, `lua` | MIT | fetched and linked by `blood` | not in this repository |
+| [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.19.0) 0.19.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
+| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) 0.0.27 | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
 [`reader`](https://github.com/anything-that-has-blood/bloodbit/releases/tag/reader) has the finished program with the texts of their licences. They are not in this
@@ -237,7 +237,7 @@ The buildings, cars and trees come from [Sketchfab](https://sketchfab.com), most
 and [ambientCG](https://ambientcg.com) and the sounds of [Kenney](https://kenney.nl) are CC0 1.0,
 as are the flames, the smoke and the explosions of [Unity Labs Paris](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks) and the sounds of the disasters by Joth, mieki256, AntumDeluge and Tsorthan Grove from [OpenGameArt](https://opengameart.org). The music is "On My Way", "Backbay Lounge", "Lobby Time", "Late Night Radio" and "Limit 70" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0.
 Bloodbit converts and scales the models. See the example's CREDITS.txt for each author and address.
-The icons are from [Lucide](https://lucide.dev) 0.544.0, Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022:
+The icons are from [Lucide](https://lucide.dev) 1.96.0, Copyright (c) 2026 Lucide Icons and Contributors. `clear.svg` is also from the Feather project, Copyright (c) 2013-present Cole Bemis, under the MIT License, which stands below the one of Lucide:
 
 ```
 ISC License
@@ -249,6 +249,26 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Engadin

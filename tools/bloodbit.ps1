@@ -27,7 +27,7 @@ $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $from = $PWD
 $tools = Join-Path $root ".tools"
-$bloodVersion = "0.0.26"
+$bloodVersion = "0.0.27"
 
 function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 
@@ -53,7 +53,7 @@ function Install-All {
     $missing = "git", "clang", "lld-link" | Where-Object { -not (Test-Command $_) }
     if ($missing) { throw "Install first: $($missing -join ', '). The top of this script names the packages." }
     if (-not (Test-Command "blood") -or "$(blood --version)" -notlike "blood $bloodVersion *") {
-        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "1c80c4dfb0140b60b75ca2821d3651321e045806b4325b7913be9db40be9d156" "$tools\install-blood.ps1"
+        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "f61a2ef0cac6a53b01fede3aec66e14a67085d99371b6b1c7f7e8d3a12a784af" "$tools\install-blood.ps1"
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$tools\install-blood.ps1" -Version $bloodVersion; Stop-OnFailure "installing Blood"
         Set-Tools
     }

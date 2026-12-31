@@ -73,7 +73,7 @@ app.play(app.sounds.make(jump), volume: 0.6)
 The package `audio` of Blood is a studio without samples: drums, basses, plucked notes, impacts, risers and a master with a set loudness. It writes a file, and the game plays that file like any other.
 Use it for a song with a steady beat, a film or a sting. The same program gives the same sound each time, and nobody else has a right to it.
 
-Give it a folder of its own beside the game, so that the game does not carry the package. `workspace.blood` is `Workspace { members: ["tune"], toolchain: "0.0.26" }`, and `tune/package.blood`:
+Give it a folder of its own beside the game, so that the game does not carry the package. `workspace.blood` is `Workspace { members: ["tune"], toolchain: "0.0.27" }`, and `tune/package.blood`:
 
 ```blood
 Package {

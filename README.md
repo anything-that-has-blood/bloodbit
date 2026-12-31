@@ -5,7 +5,7 @@
 [![Site](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/site.yml/badge.svg?branch=main)](https://anything-that-has-blood.github.io/bloodbit/)
 [![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodbit/tests.json)](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml)
 [![Examples](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodbit/examples.json)](https://anything-that-has-blood.github.io/bloodbit/examples/)
-[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b81937)](https://github.com/anomalyco/blood)
+[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-b81937)](https://github.com/anomalyco/blood)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 A game engine for 3D and 2D, made for agents and written in [Blood](https://blood-lang.org). Tell an agent what game you want: it writes the game, plays it, looks at the picture and repairs what is wrong. There is no editor, only code, text and pictures.

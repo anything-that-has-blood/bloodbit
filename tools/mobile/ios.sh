@@ -22,7 +22,7 @@ if [ ! -d MoltenVK ]; then
     sh "$bloodbit/tools/fetch.sh" https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-all.tar 562a15a29bc358446a56a4091c5f7e08f604184187c1d34f712148b61ef17276 all.tar
     tar xf all.tar MoltenVK/LICENSE "MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/$slice/MoltenVK.framework"
 fi
-[ -d SDL ] || git clone -q --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL SDL
+[ "$(git -C SDL describe --tags 2>/dev/null)" = release-3.4.22 ] || { rm -rf SDL; git clone -q --depth 1 -b release-3.4.22 https://github.com/libsdl-org/SDL SDL; }
 if [ ! -d NRI ]; then
     git clone -q --depth 1 -b v192 https://github.com/NVIDIA-RTX/NRI NRI
     # Use MoltenVK on iOS, including the simulator, with the same loader settings as macOS.

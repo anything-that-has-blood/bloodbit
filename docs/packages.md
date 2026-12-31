@@ -82,7 +82,7 @@ cases: examples/faces/robot.model
 - **Licences**: `web` and `pack` write the authors into the `CREDITS.txt` of the finished game and warn of a licence that is not known or forbids something. `tools/bit credits --to examples/NAME` puts them into the text in the repository too, and `licences --to examples/NAME` checks them. `tools/bit assets` and the sandbox list these files with the others.
 - The site builds the page of a game again when a file that it takes from elsewhere changes.
 
-`package.blood` cannot say this: Blood 0.0.26 refuses an entry that it does not know.
+`package.blood` cannot say this: Blood 0.0.27 refuses an entry that it does not know.
 
 [crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples. `packages/fray/hall` has the fighters of steel and sinew once.
 

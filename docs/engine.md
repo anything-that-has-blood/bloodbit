@@ -183,7 +183,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `reel` is optional too: it reads films (WebM with VP8 and Vorbis) and shows them, see [`docs/reel.md`](reel.md).
 For assets: `bring` is `tools/bit add`, `look` paints its pictures, `authors` knows licences and credits, and `bundle` packs files and reads `along.txt`, the [files that several games share](packages.md#files-that-several-games-share). For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME` (`GAME.2` for a second caller at the same time): a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
-The copy differs from the sources, line for line in the same place: types say their fields, and each `impl` of the game only calls plain functions (`packages/bit/bodies.blood`). Blood 0.0.26 reads the whole checkout again (3 to 5 s) after a change inside of an `impl`, and only one function after a change in a plain one.
+The copy differs from the sources, line for line in the same place: types say their fields, and each `impl` of the game only calls plain functions (`packages/bit/bodies.blood`). Blood 0.0.27 reads the whole checkout again (3 to 5 s) after a change inside of an `impl`, and only one function after a change in a plain one.
 
 ## The compiler of shaders
 

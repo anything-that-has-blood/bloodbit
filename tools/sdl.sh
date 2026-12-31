@@ -2,7 +2,7 @@
 # Fetches SDL (zlib licence) at a fixed version and builds its window, input, gamepad and sound parts into packages/window/vendor/sdl.
 # Needs git, a C compiler, cmake, ninja and on Linux the headers of Wayland and ALSA; Windows for X11 come with it when the headers of X11 are there (X11=ON or OFF decides by hand); pkg-config finds PipeWire and PulseAudio.
 set -e
-VERSION=release-3.4.20
+VERSION=release-3.4.22
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 if [ -z "$X11" ]; then if pkg-config --exists x11 xext xcursor xi xfixes xrandr xscrnsaver xtst 2>/dev/null; then X11=ON; else X11=OFF; fi; fi

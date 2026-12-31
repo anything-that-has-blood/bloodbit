@@ -17,12 +17,8 @@ cross() {
     cmake -G Ninja -S "$source_dir" -B "$build_dir" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DCMAKE_BUILD_TYPE=Release "$@"
     cmake --build "$build_dir"
 }
-[ -d SDL ] || git clone -q --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL SDL
-pause=SDL/src/video/android/SDL_androidevents.c
-if [ ! -f sdl-build/libSDL3.so ] || grep -q 'if (Android_Paused) {' "$pause"; then
-    rm -rf sdl-build
-    # SDL 3.4.20 stops the game in the moment when the player leaves, and not one turn later as its comment says. In that turn the game saves.
-    sed -i 's/if (Android_Paused) {/if (paused) {/' "$pause"
+[ "$(git -C SDL describe --tags 2>/dev/null)" = release-3.4.22 ] || { rm -rf SDL sdl-build; git clone -q --depth 1 -b release-3.4.22 https://github.com/libsdl-org/SDL SDL; }
+if [ ! -f sdl-build/libSDL3.so ]; then
     cross SDL sdl-build -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF
 fi
 if [ ! -f NRI/_Bin/libNRI.a ]; then

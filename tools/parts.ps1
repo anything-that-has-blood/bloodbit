@@ -1,6 +1,6 @@
 # Builds the two C libraries for Windows into packages\*\vendor. `tools\bloodbit.ps1 setup` loads it when there are no ready ones; tools/ready.sh counts this file as their source.
 $nriVersion = "v192"
-$sdlVersion = "release-3.4.20"
+$sdlVersion = "release-3.4.22"
 
 function New-WorkFolder {
     $folder = Join-Path ([IO.Path]::GetTempPath()) ("bloodbit-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
