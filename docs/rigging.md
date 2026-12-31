@@ -188,10 +188,11 @@ app.scene.drape(body, ["coat5a", "coat6a", "coat7a", "coat8a", "coat1a", "coat2a
 ## Movement
 
 1. **[A sentence](#a-movement-from-a-sentence)** for a person, when you have a graphics card: "A tired person slowly sits down on the ground". It moves like a real one, and you need no set of clips.
-2. **Clips of another figure** without a card, or for the style of a toy: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
-3. **[Poses in words](poses.md)** for fists and fingers, and for figures that are no person and no animal: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
-4. **`scene.prowl`** for everything on four and more legs, and [a sentence](#an-animal-from-a-sentence) for what an animal does when it rests.
-5. **The line `acts`** for a monster on four legs that `rig` named: nine clips such as `Bite`, `Roar` and `Die`, calculated in 15 seconds without a card, see [clips for a monster](sculpt.md#clips-for-a-monster).
+2. **[A video](#a-movement-from-a-video)** when words do not say it exactly: film yourself with a phone, and your figure does the same.
+3. **Clips of another figure** without a card, or for the style of a toy: `tools/bit add knight.glb --onto mole`. Many free sets, at once.
+4. **[Poses in words](poses.md)** for fists and fingers, and for figures that are no person and no animal: you write a few poses, `tools/bit add bow.poses --onto hero` makes the clip.
+5. **`scene.prowl`** for everything on four and more legs, and [a sentence](#an-animal-from-a-sentence) for what an animal does when it rests.
+6. **The line `acts`** for a monster on four legs that `rig` named: nine clips such as `Bite`, `Roar` and `Die`, calculated in 15 seconds without a card, see [clips for a monster](sculpt.md#clips-for-a-monster).
 
 **Look at a walk from the front and at the feet**, in several moments: legs that cross and feet over the ground do not show from the side.
 
@@ -240,6 +241,38 @@ say | getup | once | 4 | A person gets up from the ground and stands. [0 as sit,
 - We tried 13 sentences: walk, sneak, limp, a weary walk, stand, sit down, punch, shrug, cheer, drink, search, salute, dance. All did what the sentence said, most at the first try. The shrug was very small.
 - The feet stay on the ground, and the weight is right. Our poses in words and a small language model failed at the punch and the shrug.
 - With a fixed place it runs twice: first free, then with the arm bent to the place of the first run. So the rest of the body fits.
+
+</details>
+
+### A movement from a video
+
+```sh
+sh tools/models/models.sh get film                # once, 14 GB, no account
+sh tools/models/models.sh make moves.txt made     # the video is made/me.mp4
+tools/bit add made/crouch.glb --onto mole
+```
+
+```
+# moves.txt: film | name | round or once | seconds, from which second | the video, in the folder or with its whole path
+film | crouch | once | 4 2 | me.mp4
+```
+
+![A man in a video crouches with his arms stretched out, and the mole does the same at the same moments](pictures/film-acts.png)
+
+Each line takes one to five minutes, for at most 60 seconds of video. `round` and `once` do the same as for a sentence.
+
+- **Put the camera down.** With a camera that stands still, a foot on the ground slides 2 to 6 cm in a second. With a camera that moves, it slides up to 70 cm, and the direction can be wrong.
+- **Show the whole body, feet too**, in good light. When there are several people, the largest one counts.
+- **One movement in each line.** Cut with the two numbers: `4 2` takes four seconds, from the second second on.
+- **Look at the clip beside the video**, ten pictures in a second and not one. The height of the ground is made even by itself, and jumps stay.
+- **Use only videos that you may use**: your own, or from a site such as [Pexels](https://www.pexels.com/license/) that allows it.
+
+<details>
+<summary>What runs there, and what else we looked at</summary>
+
+- [GEM-X](https://github.com/NVlabs/GEM-X) by NVIDIA finds the person, the joints and the fingers. It needs 4 GB on the card. Its licence lets you use what it makes, also in a game that is sold.
+- We tried six videos: squats, two dances, a talk with gestures, a karate fighter against the light, a breakdancer. Four were good. The fighter looked in a wrong direction at some moments, and the breakdancer, with a camera that moved, slid.
+- **Not for animals.** [MoCapAnything V2](https://github.com/phongdaot/MocapAnything) takes the movement of any skeleton out of a video. We gave it three dogs for a husky: the legs stayed stiff, the steps of the walk were wrong and the feet did not meet the ground. A part of it is also not for games that are sold. `scene.prowl` is better.
 
 </details>
 
@@ -297,6 +330,7 @@ app.scene.plant(hero, me.space)                     // a foot that stands does n
 | **A script** in Blender: [show.py](../examples/limber/make/show.py) | Each finger alone | More work than words |
 | **By hand** in Blender | The best there is, with a good animator | Hours for each clip |
 | **[A sentence](#a-movement-from-a-sentence)**: the `say` lines, with [Kimodo](https://github.com/nv-tlabs/kimodo) | "A tired person sits down", 15 seconds later it does. Weight and feet are right, walks too | Needs a graphics card. Fingers hardly move, and it does not know how thick your figure is |
+| **[A video](#a-movement-from-a-video)**: the `film` lines, with [GEM-X](https://github.com/NVlabs/GEM-X) | Exactly what somebody did, with fingers, from a phone | Needs a graphics card and a camera that stands still. Minutes, not seconds |
 | **[A sentence for an animal](#an-animal-from-a-sentence)**, with [Kirin](https://github.com/briannlongzhao/kirin) | Sit, lie, eat in 5 seconds, for each animal with `--rig animal`, as a text that you can change | Needs a graphics card. Only poses that it holds |
 | **Without bones**: [AnimateAnyMesh](https://github.com/JarrentWu1031/AnimateAnyMesh) moves the corners themselves, from a sentence | No bones needed, 3 to 15 seconds, any shape. The wings of a dragon flapped well | Not for a game yet, see below |
 

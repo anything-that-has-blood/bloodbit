@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A movement from a video**: the line `film` in `tools/models/models.sh` takes the movement of a person out of a video, also from your phone, as a clip for each figure ([rigging.md](rigging.md#a-movement-from-a-video)).
 - **Shadows of lamps cost little where nothing moves**: a shadow picture is painted again only when something in the reach of its lamp changed, and what lies beyond the reach is left out. A game does nothing for it ([drawing.md](drawing.md#shadow-pictures-of-lamps-stay)).
 - **Lamps in the rooms of `quarters` throw shadows** with `scene.many_lamps = true` in `start`, so their light stays in their room. `scene.lamp_pictures = 48` lets 8 lamps have one in place of 4 ([quarters.md](quarters.md#limits)).
 - **With `scene.many_lamps` a shadow comes and goes softly** in a third of a second, and the lamp of the room in which the camera is comes first.

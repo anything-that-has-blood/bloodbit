@@ -1,6 +1,6 @@
 #!/bin/sh
-# Pictures, videos, 3D models, movements, sounds and songs from words, with models that run on this computer. docs/art.md tells which way is for what.
-#   sh tools/models/models.sh get [pictures|sounds|shapes|sculpt|moves]  fetches the programs and models once, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
+# Pictures, videos, 3D models, movements, sounds and songs from words, and movements from a video, with models that run on this computer. docs/art.md tells which way is for what.
+#   sh tools/models/models.sh get [pictures|sounds|shapes|sculpt|moves|film]  fetches the programs and models once, into $BLOODBIT_MODELS or ~/.cache/bloodbit/models
 #   sh tools/models/models.sh make LIST FOLDER [NAME...] makes what LIST says and FOLDER does not have yet, or only these
 # It is no Blood: it only calls programs of others. They run without a network and see nothing but their own folder when `bwrap` is here.
 set -e
@@ -185,6 +185,15 @@ say() {
     (kit=moves; learned say.py "$folder/$name.bvh" "$size" "$words") && blender -b --factory-startup --python-exit-code 1 -P "$tools/walked.py" -- "$folder/$name.bvh" "$folder/$name.glb" --name "$name" $way
 }
 
+# The clip of a person from a video, for `tools/bit add NAME.glb --onto hero`. `from` is `round` or `once` as for `say`, `size` the seconds and `seed` where they begin, `words` the video, in FOLDER or with its whole path.
+film() {
+    case $from in round) way= ;; once) way="--once --stay" ;; *) echo "film: round or once, not $from"; return 1 ;; esac
+    case $words in /*) video=$words ;; *) video=$folder/$words ;; esac
+    [ -f "$video" ] || { echo "film: there is no $video"; return 1; }
+    cp "$video" "$folder/$name.taken"; kit=film; card 4600 learned film.py "$folder/$name.bvh" "$folder/$name.taken" "$size" "$seed"; done=$?; kit=shapes; rm -f "$folder/$name.taken"; [ $done = 0 ] || return $done
+    blender -b --factory-startup --python-exit-code 1 -P "$tools/walked.py" -- "$folder/$name.bvh" "$folder/$name.glb" --name "$name" $way
+}
+
 # The end of a list: a mesh with its bones and clips as NAME.model for a game. `size` is the height in metres, after `animal` or `human` for a mesh without bones; `words` are the names of the clips.
 figure() {
     from=$folder/$from.glb; tall=$size; set --
@@ -232,24 +241,24 @@ make() { # LIST FOLDER NAME...
     while IFS='|' read -r kind name from size words <&3; do
         case $kind in ''|'#'*) continue ;; esac
         name=$(echo $name); from=$(echo $from); size=$(echo $size); words=${words# }
-        seed=${size#* }; [ "$seed" != "$size" ] || seed=1; size=${size%% *}
+        kind=$(echo $kind); seed=${size#* }; [ "$seed" != "$size" ] || case $kind in film) seed=0 ;; *) seed=1 ;; esac; size=${size%% *}
         [ "$only" = "  " ] || case $only in *" $name "*) ;; *) continue ;; esac
-        kind=$(echo $kind); began=$(date +%s); kit=shapes
-        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|acts|say) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
+        began=$(date +%s); kit=shapes
+        case $kind in move) result=$name/f_032.png ;; attack) result=$name/frames.npy ;; sound|song) result=$name-1.wav ;; shape|sculpt|straight|rig|acts|say|film) result=$name.glb; [ "$from" != animal ] || result=$name.poses ;; figure) result=$name.model ;; *) result=$name.png ;; esac
         [ "$only" != "  " ] || [ ! -e "$folder/$result" ] || continue
         case $kind in
             stand) "$tools/../bit" sprites stand "$folder/$from.png" "$folder/$name.png" "$size" ;;
             move|attack) mkdir -p "$folder/$name"; case $words in *background*) ;; *) words="$words $STILL" ;; esac; $kind > "$folder/$name/log" 2>&1 < /dev/null || { tail -5 "$folder/$name/log" >&2; echo "$name failed" >&2; exit 1; } ;;
             draw) card 4600 draw > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            change|sound|song|shape|sculpt|straight|rig|acts|say|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
-            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, acts, say, figure, sound, song" >&2; exit 1 ;;
+            change|sound|song|shape|sculpt|straight|rig|acts|say|film|figure) $kind > "$folder/$name.log" 2>&1 < /dev/null || { tail -5 "$folder/$name.log" >&2; echo "$name failed" >&2; exit 1; } ;;
+            *) echo "I do not know \`$kind\`. These there are: draw, stand, change, move, attack, shape, sculpt, straight, rig, acts, say, film, figure, sound, song" >&2; exit 1 ;;
         esac
         echo "$kind $name: $(( $(date +%s) - began )) s"
     done 3< "$list" 4>&2
 }
 
 case $1 in
-    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; sculpt) get_sculpt ;; moves) bash "$tools/moves/install.sh" "$home/moves" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes, get sculpt or get moves" >&2; exit 1 ;; esac; echo "ready: all of it is in $home. Next: \`sh tools/models/models.sh make LIST FOLDER\`" ;;
+    get) case $2 in pictures) get_pictures ;; sounds) get_sounds ;; shapes) bash "$tools/shapes/install.sh" "$home/shapes" ;; sculpt) get_sculpt ;; moves|film) bash "$tools/$2/install.sh" "$home/$2" ;; '') get_pictures; get_sounds ;; *) echo "get pictures, get sounds, get shapes, get sculpt, get moves or get film" >&2; exit 1 ;; esac; echo "ready: all of it is in $home. Next: \`sh tools/models/models.sh make LIST FOLDER\`" ;;
     make) [ $# -ge 3 ] || { echo "make LIST FOLDER [NAME...]" >&2; exit 1; }; shift; make "$@" ;;
     *) sed -n '2,5s/^# *//p' "$0"; exit 1 ;;
 esac
