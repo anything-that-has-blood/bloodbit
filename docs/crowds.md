@@ -86,7 +86,7 @@ A person of 36 pixels keeps the head, the clothes, the colours, the size and the
 | 500 people, one thread | 4.7 ms | 2.8 ms |
 
 Three things together do that: the far ones share poses, only the bones that changed go to the card and not also the rows between them, and a new pose of a small figure looks only at its hat and its sword and not at all limbs.
-The clips themselves cost as much as before, 9 to 12 ms for 2,000 people on one thread. What is left on the way to the stage belongs mostly to the 806 people who are near, and [the next part](#near-bones-only-for-what-is-seen) makes that cheaper.
+What is left on the way to the stage belongs mostly to the 806 people who are near, and [the next part](#near-bones-only-for-what-is-seen) makes that cheaper.
 
 **Nobody sees the change**, because it comes together with a new pose. 80 people stood just behind the change, in a picture of 1280 x 720. Pixels that differ by more than 8 of 255:
 
@@ -122,6 +122,20 @@ The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before
 - The bones of near figures and the poses that far ones share have rows of their own in the picture for the card. Mixed, as after a load, the same 2,000 people sent 3.5 MB in a turn.
 - In a crowd the copies of a near figure follow its node, as those of a far one do, so nobody looks at its 76 limbs in each turn.
 - The bones of clothes and body stay apart when their skeletons differ. Those of `people.model` have the same names, but each body has its own size, up to 20 cm apart.
+
+### Clips: only the limbs that move
+
+A clip of `people.model` moves 21 to 32 of its 76 limbs; most of the others only carry a hat, a coat or a sword. Limbs that no clip of a figure moves are not mixed, and a pose writes only the limbs that stand in another way than after the last one.
+All stand where they stood before, to the last bit, on each number of threads and after a saved game. A game that turns a limb itself gets it back into its clip with the next pose, as always.
+
+The clips of 2,000 people in the view of `square`, two of three walk, 819 poses in a turn. Apple M-series Mac, a busy computer, before and after in turns, the middle of 240 turns, the median of five runs:
+
+| | All limbs | Only those that move |
+| --- | --- | --- |
+| One thread | 2.39 ms | 2.05 ms |
+| 4 threads | 1.23 ms | 1.10 ms |
+
+What is left is the work of the clips themselves: finding the keys, turning between them, and the way to the nodes of the limbs, which lie far apart in the memory.
 
 ### What each form costs
 
