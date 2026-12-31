@@ -1,0 +1,254 @@
+/// What grows on a planet: thousands of trees, stones and tufts of grass that come and go with the tiles and stand upright at their place.
+namespace globe
+
+/// One kind of tree, stone or grass. Its shape stands on y = 0 and has its colours in the corners. Give all kinds to `Globe.grow` once, and `Ground.plant` says which of them stands where.
+@derive(Copy) pub struct Flora {
+    pub geometry: bloodbit.Geometry
+    /// About so many metres lie between two places where one can stand. Kinds with the same number share their places, so a rule that chooses one of them never lets two trees stand in each other.
+    pub apart: f32 = 8.0
+    /// It is seen so many metres far.
+    pub reach: f32 = 1000.0
+    /// A simple shape of the same size for those that are farther away than `near` metres. A forest needs it.
+    pub far: Option<bloodbit.Geometry> = Option.None
+    pub near: f32 = 120.0
+    /// How far a wind of 10 m/s bends it one metre above the ground, in metres. A tree has less than grass.
+    pub sway: f32 = 0.0
+    pub roughness: f32 = 1.0
+    /// How much it takes light as the ground below it does, whatever way its sides look: 1 for grass, some for leaves, 0 for a stone.
+    pub soft: f32 = 0.0
+    pub shadow: bool = true
+}
+
+/// A place where a plant can stand. It is always the same one, whatever tile asks for it.
+@derive(Copy, std.Show) pub struct Stand {
+    /// For the rules of the ground: `site.place()` for noise, `site.changed` where players dug, `me.ways.lane(site)` for roads.
+    pub site: Site
+    /// The height of the ground, how far it lies over the water there, and how steep it is: 1 is 45 degrees.
+    pub height: f32
+    pub dry: f32
+    pub slope: f32
+    /// Three numbers by chance from 0 to 1: whether something grows here, its size and its turn.
+    pub chance: [f32; 3]
+}
+
+/// A plant: `size` stretches it to all sides, or give `stretch` for each of them, and `turn` is in radians. Its colour is times that of its shape.
+@derive(Copy, std.Show) pub struct Plant { pub size: f32 = 1.0, pub stretch: geo.Vec3 = geo.Vec3.ONE, pub turn: f32 = 0.0, pub colour: u32 = 0xffffff }
+
+/// A shape of `Flora` with the level of the tiles that carry it, and from where to where it is seen.
+struct Growth { kind: u32, stamp: bloodbit.Stamp, look: bloodbit.Material, deep: u32, from_: f32, to: f32, ends: bool, flora: Flora }
+
+/// The plants of one shape on one tile. `slot` is NOBODY when the next tile can have it.
+struct Grown { slot: u32, growth: u64, pile: bloodbit.Pile, seen: bool = true }
+const NOBODY: u32 = 4294967295
+
+/// What a tile must know for its plants.
+@derive(Copy) struct Seeds { growth: u64, kind: u32, apart: f64, stamp: bloodbit.Stamp, alone: bool }
+
+const PLANTS: str = "shader_type spatial;
+render_mode world_vertex_coords, cull_disabled;
+uniform vec4 eye;
+uniform vec4 seen;
+${bloodbit.WIND}uniform vec2 rough;
+varying vec3 stood;
+void vertex() {
+    vec3 foot = MODEL_MATRIX[3].xyz;
+    vec3 stands = normalize(MODEL_MATRIX[1].xyz);
+    stood = stands;
+    float far = length(foot - eye.xyz);
+    float there = far < seen.x || far >= seen.y ? 0.0 : 1.0 - smoothstep(0.8, 1.0, far / seen.y) * seen.z;
+    vec3 up = VERTEX - foot;
+    float high = max(dot(up, stands), 0.0);
+    vec3 wind = wind_at(foot, 0.0);
+    wind -= stands * dot(wind, stands);
+    vec3 lean = wind * seen.w * high * min(high, 4.0) * (0.6 + 0.12 * sin(TIME * 3.7 + dot(foot, vec3(0.404971, 0.147262, -0.374291)) + high * 0.6));
+    up += lean - stands * dot(lean, lean) / max(high, 0.1) * 0.5;
+    VERTEX = foot + up * there;
+}
+void fragment() {
+    if (!FRONT_FACING) NORMAL = -NORMAL;
+    NORMAL = normalize(mix(NORMAL, normalize(mat3(VIEW_MATRIX) * stood), rough.y));
+    ALBEDO = COLOR.rgb;
+    ROUGHNESS = rough.x;
+}
+"
+
+/// Lets these plants grow on the planet: call it in `start`, after `Globe.new`. `Ground.plant` gets the number of a kind in this list.
+pub fn Globe.grow<G>(mut me: Globe<G>, mut scene: bloodbit.Scene, flora: [Flora]) {
+    for i in 0..flora.len() {
+        let one = flora[i]
+        let near = if one.far.is_some() { std.f32.min(one.near, one.reach) } else { one.reach }
+        me.add_growth(mut scene, i.to_u32(), one, one.geometry, 0.0, near)
+        if one.far is .Some(far) { me.add_growth(mut scene, i.to_u32(), one, far, near, one.reach) }
+    }
+}
+
+fn Globe.add_growth<G>(mut me: Globe<G>, mut scene: bloodbit.Scene, kind: u32, flora: Flora, geometry: bloodbit.Geometry, from_: f32, to: f32) {
+    let look = scene.shader(PLANTS)
+    scene.give(look, "rough", [flora.roughness, flora.soft])
+    let stamp = scene.stamp_of(geometry, look)
+    stamp.shadow = flora.shadow
+    stamp.traced = false
+    // The finest tiles that surely reach so far.
+    let deep = me.deepest
+    while deep > 1 && REACH * width(deep) * me.shape.wide * SURELY < to.to_f64() { deep -= 1 }
+    me.growths.push(Growth { kind, stamp, look, deep, from_, to, ends: to == flora.reach, flora })
+}
+/// The part of its reach within which a level has all its tiles, however large they are at their place of the planet.
+const SURELY: f64 = 0.75
+
+/// The kinds that a tile carries.
+fn Globe.seeds<G>(me: Globe<G>, tile: Tile) -> Vec<Seeds> {
+    let some: Vec<Seeds> = []
+    for i in 0..me.growths.len() { let one = me.growths[i]; if one.deep == tile.deep { some.push(Seeds { growth: i, kind: one.kind, apart: one.flora.apart.to_f64(), stamp: one.stamp, alone: one.flora.far.is_none() && tile.deep == me.deepest }) } }
+    some.sort_by({ (a: Seeds, b: Seeds) -> std.Ordering => if a.apart < b.apart { .Less } else if a.apart > b.apart { .Greater } else if a.alone == b.alone { .Equal } else if a.alone { .Less } else { .Greater } })
+    some
+}
+
+/// Gives the plants of a tile that came to the card.
+fn Globe.put_plants<G>(mut me: Globe<G>, mut app: bloodbit.App, slot: u32, move plants: Vec<(u64, bloodbit.Pile)>) {
+    for (growth, fresh) in move plants {
+        let at: Option<u64> = Option.None
+        for i in 0..me.grown.len() { let one = me.grown[i]; if one.growth == growth && (one.slot == slot || one.slot == NOBODY && at.is_none()) { at = .Some(i); if one.slot == slot { break } } }
+        if at is .None {
+            if fresh.count() == 0 { continue }
+            me.grown.push(Grown { slot, growth, pile: bloodbit.pile(me.growths[growth].stamp) })
+            at = .Some(me.grown.len() - 1)
+        }
+        let i = at ?? continue
+        me.grown[i].slot = slot
+        me.grown[i].pile.refill(move fresh)
+        app.pile(mut me.grown[i].pile)
+        me.grown[i].seen = true
+    }
+}
+
+/// Takes the plants of a tile away.
+fn Globe.clear_plants<G>(mut me: Globe<G>, mut app: bloodbit.App, slot: u32) {
+    for i in 0..me.grown.len() { if me.grown[i].slot == slot { me.grown[i].slot = NOBODY; me.grown[i].pile.clear(); app.pile(mut me.grown[i].pile) } }
+}
+
+/// Tells the plants how far they are seen in this picture. While the tiles near the eye are late, the simple shapes stand there too.
+fn Globe.show_plants<G>(mut me: Globe<G>, mut app: bloodbit.App, eye: geo.Vec3) {
+    let least: f32 = 0.0
+    for i in 0..me.growths.len() {
+        let one = me.growths[i]
+        let has = me.can_reach[one.deep.to_u64()]
+        let all = if has >= me.reach(one.deep) { one.to } else { std.f32.min(one.to, (has * SURELY).to_f32()) }
+        let from_ = if one.from_ > 0.0 { least } else { 0.0 }
+        if one.from_ == 0.0 { least = all }
+        app.scene.give(one.look, "eye", [eye.x, eye.y, eye.z, 0.0])
+        app.scene.give(one.look, "seen", [from_, all, if one.ends { 1.0 } else { 0.0 }, if app.scene.wind.calm() { 0.0 } else { one.flora.sway * 0.1 }])
+    }
+    for i in 0..me.grown.len() {
+        if me.grown[i].slot == NOBODY { continue }
+        let slot = me.slots[me.grown[i].slot.to_u64()]
+        let seen = slot.used == me.turns && slot.away(me.eye) < me.growths[me.grown[i].growth].to.to_f64() * 1.4
+        if seen == me.grown[i].seen { continue }
+        me.grown[i].seen = seen
+        app.show_pile(me.grown[i].pile, seen)
+    }
+}
+
+/// So many rows of places are looked at in one step of the work.
+const ROWS: i64 = 8
+
+/// How many places lie along a side of the planet, and the rows of them that a tile has.
+fn Shaping.rows_of<G>(me: Shaping<G>, seeds: Seeds) -> (i64, i64, i64) {
+    let count = std.num.max((2.0 * BENT * me.shape.wide / seeds.apart).to_i64(), 1)
+    let tiles = 1i64 << me.tile.deep.to_i64()
+    (count, me.tile.y.to_i64() * count / tiles, std.num.min((me.tile.y.to_i64() + 1) * count / tiles, count - 1))
+}
+
+/// The places in one row of a tile, with the ground there.
+fn Shaping.stands_in<G: Ground>(me: Shaping<G>, seeds: Seeds, j: i64, count: i64) -> Vec<Stand> {
+    let all: Vec<Stand> = []
+    let tiles = 1i64 << me.tile.deep.to_i64()
+    for i in me.tile.x.to_i64() * count / tiles..=std.num.min((me.tile.x.to_i64() + 1) * count / tiles, count - 1) {
+        let number = stirred(stirred(stirred(i.to_u64()).wrapping_add(j.to_u64())).wrapping_add(me.tile.face.to_u64()))
+        let (u, v) = ((i.to_f64() + 0.1 + 0.8 * share_of(number, 0)) / count.to_f64(), (j.to_f64() + 0.1 + 0.8 * share_of(number, 1)) / count.to_f64())
+        let (x, y) = (u * tiles.to_f64() - me.tile.x.to_f64(), v * tiles.to_f64() - me.tile.y.to_f64())
+        if x < 0.0 || y < 0.0 || x >= 1.0 || y >= 1.0 { continue }
+        let other = stirred(number)
+        let site = Site { way: way_through(me.tile.face, u * 2.0 - 1.0, v * 2.0 - 1.0), radius: me.shape.wide, step: me.finest }
+        site.changed = me.edits.at(site)
+        let (height, slope) = if seeds.alone { (height_in(me.made.heights, x, y), slope_in(me.made.heights, x, y, me.finest)) } else { me.ground_at(site) }
+        let water = Ground.water<G>(me.ground, site)
+        all.push(Stand { site, height, slope, dry: if water == DRY { std.f32.INFINITY } else { height - water }, chance: [share_of(other, 0).to_f32(), share_of(other, 1).to_f32(), share_of(other, 2).to_f32()] })
+    }
+    all
+}
+
+/// The height of the finest ground at a place, and how steep it is.
+fn Shaping.ground_at<G: Ground>(me: Shaping<G>, site: Site) -> (f32, f32) {
+    let height = me.height(site)
+    let by = me.finest.to_f64() / me.shape.wide
+    let east = unit(cross(if std.f64.abs(site.way.y) < 0.9 { geo.place(0.0, 1.0, 0.0) } else { geo.place(1.0, 0.0, 0.0) }, site.way))
+    let north = cross(site.way, east)
+    let (a, b) = (me.height(Site { way: unit(plus(site.way, times(east, by))), ..site }) - height, me.height(Site { way: unit(plus(site.way, times(north, by))), ..site }) - height)
+    (height, std.f32.sqrt(a * a + b * b) / me.finest)
+}
+
+fn slope_in(heights: [f32], x: f64, y: f64, step: f32) -> f32 {
+    let (i, _) = square(x)
+    let (j, _) = square(y)
+    let first = j * ROW + i
+    let (a, b, c) = (heights[first], heights[first + 1], heights[first + ROW])
+    std.f32.sqrt((b - a) * (b - a) + (c - a) * (c - a)) / step
+}
+
+/// Another number for each number, the same on every machine (SplitMix64).
+fn stirred(number: u64) -> u64 {
+    let z = number.wrapping_add(11400714819323198485)
+    z = (z ^ (z >> 30)).wrapping_mul(13787848793156543929)
+    z = (z ^ (z >> 27)).wrapping_mul(10723151780598845931)
+    z ^ (z >> 31)
+}
+/// A part of 21 bits as a number from 0 to 1.
+fn share_of(number: u64, part: u64) -> f64 { ((number >> (part * 21)) & 2097151).to_f64() / 2097152.0 }
+
+/// Some more rows of the plants of a tile, as the card gets them. Kinds with the same places are made together.
+fn Shaping.plant_rows<G: Ground>(mut me: Shaping<G>) {
+    let seeds = me.seeds[me.sown]
+    let end = me.sown + 1
+    while end < me.seeds.len() && me.seeds[end].apart == seeds.apart && me.seeds[end].alone == seeds.alone { end += 1 }
+    let (count, first, last) = me.rows_of(seeds)
+    if me.made.plants.len() == me.sown { for k in me.sown..end { me.made.plants.push((me.seeds[k].growth, bloodbit.pile(me.seeds[k].stamp))) } }
+    for _ in 0..ROWS {
+        if first + me.sown_rows > last { me.sown = end; me.sown_rows = 0; return }
+        for stand in me.stands_in(seeds, first + me.sown_rows, count) {
+            for k in me.sown..end {
+                let plant = Ground.plant<G>(me.ground, me.seeds[k].kind, stand) ?? continue
+                let place = me.shape.over(stand.site.way, stand.height.to_f64())
+                me.made.plants[k].1.put(at: place, turn: me.shape.stand(place, plant.turn), size: plant.stretch.scale(plant.size), colour: plant.colour)
+            }
+        }
+        me.sown_rows += 1
+    }
+}
+
+/// The plants of one kind round a place, as the rules say it, with their places: for bodies of their stems, or for wood that a player cuts. The picture has the same ones. It is nothing as long as a file of the ground there is not read.
+pub fn Globe.plants_near<G: Ground + std.Clone>(mut me: Globe<G>, mut app: bloodbit.App, kind: u32, at: geo.Place, radius: f32) -> Option<Vec<(geo.Place, Plant)>> {
+    let found: Vec<(geo.Place, Plant)> = []
+    let growth = me.growths.find({ one => one.kind == kind })?
+    let seeds = Seeds { growth: 0, kind, apart: growth.flora.apart.to_f64(), stamp: growth.stamp, alone: false }
+    let deep = me.deepest
+    while deep > 1 && width(deep) * me.shape.wide * 0.6 < radius.to_f64() * 2.0 { deep -= 1 }
+    let frame = me.shape.frame(at)
+    let tiles: Vec<Tile> = []
+    for (x, z) in [(-1.0f32, -1.0f32), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (0.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
+        let tile = tile_of(me.shape.under(frame.apply(geo.vec3(x * radius, 0.0, z * radius))).0, deep)
+        if !tiles.contains(tile) { tiles.push(tile) }
+    }
+    for tile in tiles {
+        let files = me.bytes_for(mut app, tile)?
+        let shaping = Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat: Seat { own: 0, above: 0, across: 1 }, edits: me.edits.near(me.squares, tile), finest: me.cell().to_f32() }
+        Ground.read<G>(mut shaping.ground, tile, move files)
+        let (count, first, last) = shaping.rows_of(seeds)
+        for j in first..=last { for stand in shaping.stands_in(seeds, j, count) {
+            let plant = Ground.plant<G>(shaping.ground, kind, stand) ?? continue
+            let place = me.shape.over(stand.site.way, stand.height.to_f64())
+            if long(minus(place, at)) <= radius.to_f64() { found.push((place, plant)) }
+        } }
+    }
+    .Some(found)
+}

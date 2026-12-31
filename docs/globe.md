@@ -67,6 +67,7 @@ A type with the trait `globe.Ground` says it all. It runs on other threads, and 
 | `height(site)` | metres over the sea |
 | `water(site)` | the height of the water there: 0 for the sea, another number for a lake, `globe.DRY` for none. Water shows where it is higher than the ground, and is as round as the planet |
 | `look(site, height, slope)` | `globe.Look`: colour, roughness, how much small grain the ground has near the eye, and `flow`: where the water over it runs |
+| `plant(kind, stand)` | whether a tree, a stone or a tuft of grass stands at a place, see [Plants](#plants) |
 | `files(tile)`, `read(bytes)` | the files that a tile needs, see [Tiles from files](#tiles-from-files) |
 
 - `site.way` is the way out of the planet, `site.place()` the same in metres for noise, `site.spot()` in degrees. `site.step` is how far the corners of this tile lie apart.
@@ -143,6 +144,33 @@ fn water(me: Rules, site: globe.Site) -> f32 { me.ways.water(site) ?? 0.0 }
 
 Tiles whose corners lie farther apart than half of the width of a way (at least 5 m) show only its colour. The ends of a bridge, tunnels and a road that crosses another at a different height are the work of the game. Water does not push a body.
 
+### Plants
+
+Trees, stones and grass come and go with the tiles, thousands of them, and each one stands upright at its place of the ball. Say in `start` what there is, and in the ground where it stands:
+
+```blood
+planet.grow(mut app.scene, [                                                                               // after `Globe.new`
+    globe.Flora { geometry: tree, far: .Some(simple_tree), apart: 9.0, near: 110.0, reach: 1500.0, sway: 0.006, soft: 0.35 }
+    globe.Flora { geometry: tuft, apart: 1.1, reach: 55.0, sway: 0.4, soft: 1.0, shadow: false }
+])
+
+fn plant(me: Rules, kind: u32, stand: globe.Stand) -> Option<globe.Plant> {                                // in the ground. `kind` counts in that list
+    if stand.dry < 0.5 || stand.slope > 0.8 || stand.site.changed != 0.0 || me.ways.lane(stand.site).is_some() { return .None }
+    if stand.chance[0] > 0.4 { return .None }                                                              // on four of ten places
+    .Some(globe.Plant { size: 7.0 + stand.chance[1] * 6.0, turn: stand.chance[2] * std.f32.TAU })
+}
+```
+
+- **The engine offers the places**, about `apart` metres from each other, and the ground answers. A `Stand` has the height, how far it is over the water (`dry`), how steep it is (`slope`) and three numbers by chance that always belong to this place. So a tree that you saw is there again when you come back, on every computer.
+- Kinds with the same `apart` share their places: let `stand.chance` or the climate choose one of them, and no two trees stand in each other.
+- **A forest needs `far`**: a shape of about 20 triangles and the same size, for all that is farther away than `near`. The engine changes them one by one. Beyond `reach` nothing stands, so give the ground below a forest a dark colour in `look`: `World.forest` in [landfall](../examples/landfall/plants.blood) says both.
+- `sway` lets the wind of the scene bend them, and `soft` gives grass and leaves the light of the ground they stand on.
+- They come with the fine tiles, so after a jump to a far place they stand there a moment later than the ground. A forest cannot be seen from farther than `reach`, also not from an aeroplane.
+- They go up and down with ground that players change. `stand.site.changed` says where that is.
+- `me.globe.plants_near(mut app, kind, place, radius)` gives the same plants to the rules: for bodies of their stems, or for wood to cut. The plants themselves have no body. One that a player cut stays away when your ground knows it and `plant` answers `.None` there.
+- Each place costs the work of three heights. 5,600 places of a tile, half of them with a tree, took 12 ms on another thread (Intel Xeon at 2.3 GHz, 18 layers of noise). Grass that has no `far` and is seen less than about 100 m takes the heights of its tile, which cost nothing.
+- `tools/bit GAME "globe plants"` tells how many of each there are.
+
 ## Bodies
 
 `me.globe.carry(mut app, mut space, places)` puts the finest tiles below these places into the space, and answers whether all are there. Name the player and each thing that moves, and step the space only when it says yes. The triangles are those of the picture, to the bit.
@@ -179,6 +207,7 @@ me.globe.follow(mut app, mut me.space, me.edits)                                
 - `tools/bit GAME "globe tiles"`: for each level how many tiles it needs, has and shows, how far it reaches, and why no farther.
 - `tools/bit GAME "globe size"`: the same in one line. "Without room" above 0 means that `room` is too small here.
 - `tools/bit GAME "globe changed"`: how much ground players changed, and whether the picture has it already.
+- `tools/bit GAME "globe plants"`: for each shape that grows, how far it is seen, on which tiles it stands and how many there are.
 - `tools/bit GAME "globe height 46.6 8.0"`: the height there, and how far apart its corners lie.
 
 ## How it works
@@ -187,8 +216,8 @@ A cube is blown up to a ball. Each side is one tile, each tile has four parts, a
 
 - **No gap and no jump.** Before a level ends, its corners slide to those of the wider one, on the card. Two tiles that meet use the same numbers for the places between them, to the last bit, also over the edges of the cube. A test takes all triangles of a view and looks for an edge that only one of them has.
 - **Nothing trembles.** Each tile counts from a middle of its own, and the engine takes the camera away from it before the card sees it. A test goes back from a corner one millimetre with each picture, near and far from the middle of the world: the mistake is under 0.1 mm.
-- **A turn stays short.** At most 16 tiles are asked for and 4 come in one turn. A tile that is late only makes the reach of its level shorter. After a jump to a far place all come at once, coarse ones first.
+- **A turn stays short.** At most 16 tiles are asked for and 4 come in one turn. A tile that is late only makes the reach of its level shorter. After a jump to a far place all come at once, coarse ones first. `me.globe.is_whole(eye)` says when the last one is there: keep the picture dark until then.
 
 A tile with 18 layers of noise took 9.4 ms on one thread of an Intel Xeon at 2.3 GHz that was busy with other work (`blood bench packages/globe/globe_bench.blood`). The test from 3,000 km to the ground holds less than 400 MB with 1400 tiles, memory and card together.
 
-**What it cannot do**: caves and cliffs that hang over, plants and stones over the tiles, and waves that move a ship. The ways of map data (`lines` in `place.toml`) do not cut into the sheets yet. The clouds and `land` stay flat.
+**What it cannot do**: caves and cliffs that hang over, and waves that move a ship. Plants have two shapes and no picture of a whole forest for far away, so `reach` is a question of the graphics card. They have no body, and do not get wet or white by the weather as those of `land` do. The ways of map data (`lines` in `place.toml`) do not cut into the sheets yet. The clouds and `land` stay flat.

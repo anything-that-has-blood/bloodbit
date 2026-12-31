@@ -1,0 +1,116 @@
+/// What grows on the planet: broad trees where it is warm, firs where it is cold, and grass before the feet.
+namespace landfall
+
+const TREE: u32 = 0
+const FIR: u32 = 1
+const GRASS: u32 = 2
+
+fn flora(mut scene: bloodbit.Scene) -> Vec<globe.Flora> {
+    [
+        globe.Flora { geometry: scene.geometry(tree(260)), far: .Some(scene.geometry(tree(20))), apart: 9.0, near: 110.0, reach: 1500.0, soft: 0.35, sway: 0.006 }
+        globe.Flora { geometry: scene.geometry(fir(8, 9)), far: .Some(scene.geometry(fir(3, 4))), apart: 9.0, near: 110.0, reach: 1500.0, sway: 0.004 }
+        globe.Flora { geometry: scene.geometry(tuft()), apart: 1.1, reach: 55.0, soft: 1.0, sway: 0.4, shadow: false }
+    ]
+}
+
+/// How warm it is in degrees, how wet from below 0 to above 1, and how both change from field to field.
+@derive(Copy) struct Climate { warm: f32, wet: f32, patches: f32 }
+
+fn World.climate(me: World, site: globe.Site, height: f32) -> Climate {
+    let at = site.place()
+    let patches = globe.Swell { seed: me.seed + 200, metres: 30000.0, layers: 12, gain: 0.6 }.at(at, site.step).to_f32()
+    let pole = std.f64.abs(site.way.y).to_f32()
+    // Degrees at the sea, and colder with the height.
+    let warm = 29.0 - 52.0 * pole * pole * pole - std.f32.max(height, 0.0) * 0.0058 + patches * 9.0
+    Climate { warm, patches, wet: globe.Swell { seed: me.seed + 220, metres: 3500000.0, layers: 7 }.at(at, site.step).to_f32() * 1.8 + 0.3 + patches * 0.4 }
+}
+
+/// How much of the ground stands below trees, from 0 to 1.
+fn World.forest(me: World, site: globe.Site, height: f32, climate: Climate) -> f32 {
+    if height < 3.0 { return 0.0 }
+    let woods = globe.Swell { seed: me.seed + 240, metres: 1100.0, layers: 5 }.at(site.place(), site.step).to_f32()
+    geo.smooth_step(-0.1, 0.13, woods + climate.wet * 0.2) * geo.smooth_step(3.0, 9.0, height) * geo.smooth_step(1.0, 5.0, climate.warm) * (1.0 - geo.smooth_step(0.12, -0.3, climate.wet) * geo.smooth_step(9.0, 18.0, climate.warm))
+}
+
+fn World.grows(me: World, kind: u32, stand: globe.Stand) -> Option<globe.Plant> {
+    if stand.dry < 0.4 || stand.height < 2.5 || stand.slope > 0.8 || std.f32.abs(stand.site.changed) > 0.03 { return .None }
+    if stand.chance[0] > (if kind == GRASS { 0.8 } else { 0.862 }) { return .None }
+    if me.ways.lane(stand.site) is .Some(lane) { if kind != GRASS || lane.1 < 0.5 { return .None } }
+    let climate = me.climate(stand.site, stand.height)
+    let forest = me.forest(stand.site, stand.height, climate)
+    let turn = stand.chance[2] * std.f32.TAU
+    if kind == GRASS {
+        if stand.chance[0] > 0.8 * geo.smooth_step(2.5, 5.0, stand.height) * geo.smooth_step(0.5, 4.0, climate.warm) * geo.smooth_step(-0.3, 0.1, climate.wet) * (1.0 - forest * 0.5) { return .None }
+        // Grass has the colour of the ground below it.
+        return .Some(globe.Plant { size: 0.7 + stand.chance[1] * 0.8, turn, colour: globe.Ground.look<World>(me, stand.site, stand.height, stand.slope).colour })
+    }
+    if stand.chance[0] > forest * 0.85 + 0.012 { return .None }
+    // Where it gets cold both kinds stand side by side.
+    let cold = geo.smooth_step(14.0, 7.0, climate.warm + (stand.chance[2] - 0.5) * 5.0)
+    if (cold > 0.5) != (kind == FIR) { return .None }
+    let high = (if kind == FIR { 11.0 } else { 7.0 }) + stand.chance[1] * 6.0
+    let shade = geo.clamp(0.8 + stand.chance[2] * 0.2, 0.0, 1.0)
+    .Some(globe.Plant { size: high, turn, colour: geo.rgb(shade, shade, shade * 0.96).number() })
+}
+
+fn around(turn: f32, wide: f32, high: f32) -> geo.Vec3 { geo.vec3(geo.cos(turn) * wide, high, geo.sin(turn) * wide) }
+
+fn stem(mut mesh: stage.Mesh, wide: f32, high: f32, sides: u32, colour: u32) {
+    let step = std.f32.TAU / sides.to_f32()
+    for side in 0..sides { mesh.facet(around(side.to_f32() * step, wide, -0.05), geo.vec3(0.0, high, 0.0), around((side + 1).to_f32() * step, wide, -0.05), geo.hex(colour)) }
+}
+
+/// The clouds of leaves of a broad tree: the middle and the radius of each.
+const CLOUDS: [(f32, f32, f32, f32); 5] = [(0.02, 0.76, 0.0, 0.24), (0.2, 0.58, 0.08, 0.2), (-0.13, 0.6, 0.19, 0.2), (-0.17, 0.55, -0.12, 0.19), (0.08, 0.62, -0.2, 0.18)]
+
+/// A broad tree one metre high: a stem in clouds of leaves. With few of them each is larger.
+fn tree(leaves: u32) -> stage.Mesh {
+    let (mesh, chance) = (bloodbit.mesh(), geo.Chance.new(5))
+    stem(mut mesh, 0.03, 0.75, if leaves > 50 { 5 } else { 3 }, 0x57483a)
+    let each = leaves / 5
+    let long = 0.75 / std.f32.sqrt(each.to_f32())
+    for (x, y, z, wide) in CLOUDS { for leaf in 0..each {
+        // The places of a sunflower on a ball, so that no side is bare.
+        let up = 1.0 - 2.0 * (leaf.to_f32() + 0.5) / each.to_f32()
+        let out = around(leaf.to_f32() * 2.39996 + x * 9.0, std.f32.sqrt(1.0 - up * up), up)
+        let middle = geo.vec3(x, y, z).add(out.scale(wide * (0.75 + chance.single() * 0.3)))
+        let side = out.cross(geo.vec3(chance.single() - 0.5, 0.35, chance.single() - 0.5)).normalized().scale(long * 0.5)
+        let down = side.cross(out).normalized().add(out.scale(chance.single() * 0.9 - 0.3)).normalized().scale(long * 0.5)
+        let shade = 0.55 + middle.y * 0.45 + chance.single() * 0.2
+        mesh.facet(middle.sub(down).sub(side), middle.sub(down).add(side), middle.add(down), geo.rgb(0.36 * shade, 0.45 * shade, 0.17 * shade))
+    } }
+    mesh
+}
+
+/// A fir one metre high: rings of twigs that hang down.
+fn fir(rings: u32, twigs: u32) -> stage.Mesh {
+    let (mesh, chance) = (bloodbit.mesh(), geo.Chance.new(9))
+    stem(mut mesh, 0.022, 0.95, if rings > 4 { 5 } else { 3 }, 0x4d4034)
+    for ring in 0..rings {
+        let up = ring.to_f32() / rings.to_f32()
+        let tall = 1.1 / rings.to_f32()
+        let (foot, wide) = (0.12 + up * 0.86, 0.24 * (1.0 - up) + 0.03)
+        let step = std.f32.TAU / twigs.to_f32()
+        for twig in 0..twigs {
+            let turn = (twig.to_f32() + ring.to_f32() * 0.5) * step
+            let (left, right) = (around(turn, wide * (0.8 + chance.single() * 0.35), foot), around(turn + step, wide * (0.8 + chance.single() * 0.35), foot))
+            let shade = 0.7 + up * 0.25 + chance.single() * 0.2
+            mesh.facet(left, geo.vec3(0.0, std.f32.min(foot + tall * 1.35, 1.0), 0.0), right, geo.rgb(0.16 * shade, 0.27 * shade, 0.15 * shade))
+        }
+    }
+    mesh
+}
+
+/// Blades of grass that lean out from one place.
+fn tuft() -> stage.Mesh {
+    let (mesh, chance) = (bloodbit.mesh(), geo.Chance.new(3))
+    for _ in 0..16u32 {
+        let turn = chance.single() * std.f32.TAU
+        let foot = around(chance.single() * std.f32.TAU, 0.7 * std.f32.sqrt(chance.single()), -0.03)
+        let high = 0.14 + chance.single() * 0.24
+        let side = around(turn + 1.57, 0.017, 0.0)
+        let shade = 0.75 + chance.single() * 0.25
+        mesh.facet(foot.sub(side), foot.add(around(turn, high * 0.35, high)), foot.add(side), geo.rgb(shade, shade, shade * 0.9))
+    }
+    mesh
+}
