@@ -33,6 +33,8 @@ const FASTEST: f32 = 8.0
     pub radius: f64
     /// Metres between two corners of the tile that asks. Leave out what is narrower: the ground is calmer from far away, and made faster. The same place must have one height for one step.
     pub step: f32
+    /// Only in `look`: metres that players changed here, below 0 where they dug. For the colour of raw earth.
+    pub changed: f32 = 0.0
 }
 
 /// The place in metres from the middle of the planet, in its own axes: for `Swell`.
@@ -99,21 +101,21 @@ struct Made {
     /// Whether some of it lies under water, and whether all of it does.
     wet: bool = false
     sunk: bool = true
-    /// For a body: the corners of the ground.
-    points: Vec<geo.Vec3> = []
 }
 
 /// The places of a tile and of the one above it in the pictures.
 @derive(Copy, Eq) struct Seat { own: u32, above: u32, across: u32 }
 fn Seat.corner(me: Seat, slot: u32) -> (f32, f32) { ((slot % me.across).to_f32() * PIXELS.to_f32() + 1.0, (slot / me.across).to_f32() * PIXELS.to_f32() + 1.0) }
 
-/// The work for one tile. `bare`: only the corners, for a body.
+/// The work for one tile. `bare`: only the heights of its corners, for a body.
 pub struct Shaping<G> {
     ground: G
     shape: Shape
     tile: Tile
     seat: Seat
     files: Vec<Vec<u8>> = []
+    /// What players changed here. A body gets it later, so that it always has the newest.
+    edits: Edits = Edits {}
     bare: bool = false
     row: i64 = 0
     made: Made = Made {}
@@ -141,23 +143,32 @@ impl<G: Ground> bloodbit.Job for Shaping<G> {
 fn Shaping.site<G>(me: Shaping<G>, way: geo.Place, wider: bool) -> Site { Site { way, radius: me.shape.wide, step: (step_of(me.shape, me.tile.deep) * (if wider { 2.0 } else { 1.0 })).to_f32() } }
 
 /// The place of a corner from the origin of the tile.
-fn Shaping.corner<G>(me: Shaping<G>, way: geo.Place, height: f32, grid: f64) -> geo.Place { minus(on_grid(me.shape.over(way, height.to_f64()), grid), me.made.origin) }
+fn Shaping.corner<G>(me: Shaping<G>, way: geo.Place, height: f32, grid: f64) -> geo.Place { corner_of(me.shape, way, height, grid, me.made.origin) }
+fn corner_of(shape: Shape, way: geo.Place, height: f32, grid: f64, origin: geo.Place) -> geo.Place { minus(on_grid(shape.over(way, height.to_f64()), grid), origin) }
+
+/// The ground with what players changed.
+fn Shaping.height<G: Ground>(me: Shaping<G>, site: Site) -> f32 { Ground.height<G>(me.ground, site) + me.edits.at(site) }
+
+/// The corners of a tile as a body, from their first heights: the same numbers as in the picture.
+fn feet_of(shape: Shape, tile: Tile, origin: geo.Place, firsts: [f32], edits: Edits) -> Vec<geo.Vec3> {
+    let (grid, step) = (grid_of(shape, tile.deep), step_of(shape, tile.deep).to_f32())
+    let points: Vec<geo.Vec3> = Vec.with_capacity(firsts.len())
+    for j in 0..=SIDE { for i in 0..=SIDE {
+        let way = tile.way(i, j, SIDE)
+        points.push(corner_of(shape, way, firsts[(j * (SIDE + 1) + i).to_u64()] + edits.at(Site { way, radius: shape.wide, step }), grid, origin).vec3())
+    } }
+    points
+}
 
 fn Shaping.make_bare<G: Ground>(mut me: Shaping<G>) {
-    let grid = grid_of(me.shape, me.tile.deep)
-    for i in 0..=SIDE {
-        let way = me.tile.way(i, me.row, SIDE)
-        let height = Ground.height<G>(me.ground, me.site(way, false))
-        me.made.heights.push(height)
-        me.made.points.push(me.corner(way, height, grid).vec3())
-    }
+    for i in 0..=SIDE { me.made.heights.push(Ground.height<G>(me.ground, me.site(me.tile.way(i, me.row, SIDE), false))) }
 }
 
 fn Shaping.make_row<G: Ground>(mut me: Shaping<G>) {
     if me.row < LINE {
         for i in 0..LINE {
             let way = me.tile.way(i - 2, me.row - 2, SIDE * 2)
-            let height = Ground.height<G>(me.ground, me.site(way, false))
+            let height = me.height(me.site(way, false))
             me.ways.push(way)
             me.heights.push(height)
             me.places.push(minus(me.shape.over(way, height.to_f64()), me.made.origin).vec3())
@@ -184,7 +195,9 @@ fn Shaping.paint<G: Ground>(mut me: Shaping<G>, row: i64) {
         if rise < 0.0 { normal = normal.neg(); rise = -rise }
         let lean = normal.sub(up.scale(rise))
         let slope = std.f32.min(lean.length() / std.f32.max(rise, 0.001), 1000.0)
-        let look = Ground.look<G>(me.ground, me.site(me.ways[at], false), me.heights[at], slope)
+        let site = me.site(me.ways[at], false)
+        site.changed = me.edits.at(site)
+        let look = Ground.look<G>(me.ground, site, me.heights[at], slope)
         // The bottom of a river is not seen, so its place has the way of the water, and no roughness as the sign for it.
         let runs = look.flow != geo.Vec3.ZERO
         if runs { let flow = me.shape.out(look.flow.place()).vec3().scale(1.0 / FASTEST); lean = flow.scale(1.0 / std.f32.max(flow.length(), 1.0)) }
@@ -202,7 +215,7 @@ fn Shaping.widen<G: Ground>(mut me: Shaping<G>, row: i64) {
     for i in 0..=SIDE / 2 {
         let way = me.ways[((row * 4 + 2) * LINE + i * 4 + 2).to_u64()]
         let site = me.site(way, !top)
-        let height = Ground.height<G>(me.ground, site)
+        let height = me.height(site)
         me.wide.push((me.corner(way, height, grid), over(height, Ground.water<G>(me.ground, site), site.step)))
     }
 }

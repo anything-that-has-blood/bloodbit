@@ -150,11 +150,35 @@ A body gets its gravity from `space.pulls`, also far from the start, and `bump.W
 
 `me.globe.height(place)` is the height of the ground from the finest tile that is there. For a place that has no fine tile yet, ask the rules: `globe.Ground.height<Rules>(me.globe.ground, me.globe.site(place))`.
 
+## Ground that players change
+
+`globe.Edits` holds what was dug and heaped up, as plain data beside the rules. The pieces of work are those of flat land ([land.md](land.md#ground-that-the-player-changes)), with places of the world:
+
+```blood
+struct Planet { globe: globe.Globe<Rules>, edits: globe.Edits, .. }                                        // `globe.Edits.new(globe.Shape.EARTH)`
+
+let work = land.Work.Raise { line: [hit.at], brush: .{ radius: 3.0, soft: 0.8 }, by: -0.35 }               // also Level, Smooth and Floor
+let change = me.edits.work(me.globe.shape, work, { site => globe.Ground.height<Rules>(ground, site) })     // nothing changes yet
+let price = me.edits.moved(change, { site => .. })                                                         // cubic metres, square metres, the steepest place
+let back = me.edits.put(change)                                                                            // done. `me.edits.put(back)` is the undo, to the last bit
+
+me.globe.follow(mut app, mut me.space, me.edits)                                                           // in each turn, before `carry`
+```
+
+- **Bodies have it in the same turn**, and those that sleep there wake up. **The picture has it some frames later**: all tiles with a changed place come in one frame, so no gap shows.
+- **It stays.** A tile that went away comes back with its changes, and `edits` is `papers.Kept`: save it with the game, or alone with `app.save_copy`. After a load it is the same to the last bit.
+- `edits.height(shape, place, first)` is the ground as it is now, for the rules. `globe.Limits` says how fine it is (`cell`, as in `Form`) and how many metres it can go up and down (`most`). Do not change `cell` when players have saved games.
+- `site.changed` in `look` is how many metres a place is higher than it was: raw earth where it is not 0.
+- Where somebody digs below the height of the water, the water of the rules comes in.
+- Raise the ground under a body in small steps: one that lies wholly below it falls through.
+- Tiles whose corners lie more than 64 times `cell` apart do not show it: from about 8 km away, with 1 metre. Work with a line of some hundred metres at most.
+
 ## For agents
 
 - `tools/bit GAME "globe where"`: the eye in degrees, over the sea and over the ground.
 - `tools/bit GAME "globe tiles"`: for each level how many tiles it needs, has and shows, how far it reaches, and why no farther.
 - `tools/bit GAME "globe size"`: the same in one line. "Without room" above 0 means that `room` is too small here.
+- `tools/bit GAME "globe changed"`: how much ground players changed, and whether the picture has it already.
 - `tools/bit GAME "globe height 46.6 8.0"`: the height there, and how far apart its corners lie.
 
 ## How it works
@@ -167,4 +191,4 @@ A cube is blown up to a ball. Each side is one tile, each tile has four parts, a
 
 A tile with 18 layers of noise took 9.4 ms on one thread of an Intel Xeon at 2.3 GHz that was busy with other work (`blood bench packages/globe/globe_bench.blood`). The test from 3,000 km to the ground holds less than 400 MB with 1400 tiles, memory and card together.
 
-**What it cannot do**: caves and cliffs that hang over, ground that the player changes, plants and stones over the tiles, and waves that move a ship. The ways of map data (`lines` in `place.toml`) do not cut into the sheets yet. The clouds and `land` stay flat.
+**What it cannot do**: caves and cliffs that hang over, plants and stones over the tiles, and waves that move a ship. The ways of map data (`lines` in `place.toml`) do not cut into the sheets yet. The clouds and `land` stay flat.

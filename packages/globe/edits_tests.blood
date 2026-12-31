@@ -1,0 +1,176 @@
+namespace globe
+
+fn first_of(hills: Hills, site: Site) -> f32 { Ground.height<Hills>(hills, site) }
+fn dug(edits: Edits, hills: Hills, at: Spot, by: f32, radius: f32 = 6.0) -> Change {
+    edits.work(EARTH, .Raise { line: [EARTH.place(at)], brush: .{ radius, soft: 0.4 }, by }, { site => first_of(hills, site) })
+}
+/// The numbers of the changed squares, so that two grounds are only the same to the last bit.
+fn marks_of(edits: Edits) -> Vec<(f64, f64, u64)> { edits.changed.squares() }
+
+test "a brush digs in metres at each place of the planet, also over the edge of the cube, and the undo gives the same bits" {
+    let hills = Hills {}
+    for (lat, lon) in [(46.6f64, 8.0f64), (-89.9999, 0.0), (0.0, 180.0), (35.26439, 45.0), (35.2644, 44.99999), (12.0, 45.0), (45.0, 90.0)] {
+        let edits = Edits.new(EARTH)
+        let spot = Spot { lat, lon }
+        let before = edits.height(EARTH, EARTH.place(spot), { site => first_of(hills, site) })
+        let change = dug(edits, hills, spot, -3.0)
+        let moved = edits.moved(change, { site => first_of(hills, site) })
+        assert moved.up == 0.0 && moved.down > 3.0 * 3.14 * 3.6 * 3.6 && moved.down < 3.0 * 3.15 * 6.0 * 6.0 && !moved.cut && moved.steep > 0.9
+        let back = edits.put(change)
+        assert std.f32.abs(edits.height(EARTH, EARTH.place(spot), { site => first_of(hills, site) }) - before + 3.0) < 0.001
+        // The same depth all round it, so no side of the cube forgot its part.
+        let place = EARTH.place(spot)
+        for i in 0..16u32 {
+            let (aside, ahead) = std.f64.sin_cos(i.to_f64() * 0.3927)
+            for (far, low, high) in [(1.8f64, -3.001f32, -2.999f32), (4.8, -2.4, -0.6), (8.5, 0.0, 0.0)] {
+                let (east, north) = (EARTH.east(place).place(), EARTH.north(place).place())
+                let site = edits.site(EARTH.under(plus(place, plus(times(east, aside * far), times(north, ahead * far)))).0)
+                assert edits.at(site) >= low && edits.at(site) <= high
+            }
+        }
+        assert edits.at(Site { step: 200.0, ..edits.site(spot.way()) }) == 0.0
+        let again = edits.put(back)
+        assert edits.is_first() && edits == Edits.new(EARTH)
+        let _ = edits.put(again)
+        let twice = edits.put(dug(edits, hills, spot, 1.0))
+        let _ = edits.put(twice)
+        let other = Edits.new(EARTH)
+        let _ = other.put(change)
+        assert edits == other
+    }
+}
+
+test "the places that two sides of the cube share have one change, and tiles there no gap" {
+    let hills = Hills {}
+    let edits = Edits.new(EARTH, cell: 8.0)
+    let _ = edits.put(dug(edits, hills, Spot { lat: 35.2644, lon: 45.0 }, 12.0, 60.0))
+    let _ = edits.put(dug(edits, hills, Spot { lat: 35.26, lon: 45.0002 }, -9.0, 50.0))
+    let squares = edits.squares()
+    let found: std.Map<geo.Place, f32> = std.Map.new()
+    let shared = 0u64
+    for (lat, lon) in [(35.2650f64, 44.9990f64), (35.2650, 45.0010), (35.2630, 45.0), (35.2602, 44.9995), (35.2602, 45.0005)] {
+        let tile = tile_of(Spot { lat, lon }.way(), deepest(EARTH, TRY))
+        let near = edits.near(squares, tile)
+        for i in 0..=64i64 { for j in 0..=64i64 {
+            let way = tile.way(i, j, 64)
+            let by = near.at(Site { way, radius: EARTH.wide, step: 8.0 })
+            assert by == edits.at(Site { way, radius: EARTH.wide, step: 8.0 })
+            if found.lookup(way) is .Some(other) { assert other == by; if by != 0.0 { shared += 1 } }
+            let _ = found.insert(way, by)
+        } }
+    }
+    assert shared > 3
+}
+
+test "a level place is level, a floor has its height to its walls, and a smooth brush takes bumps away" {
+    let hills = Hills {}
+    let edits = Edits.new(EARTH)
+    let spot = Spot { lat: 46.6, lon: 8.0 }
+    let rock = edits.height(EARTH, EARTH.place(spot), { site => first_of(hills, site) })
+    let goal = rock.to_f64() + 2.0
+    let place = EARTH.place(Spot { high: goal, ..spot })
+    let frame = EARTH.frame(place)
+    let _ = edits.put(edits.work(EARTH, .Level { line: [place, frame.apply(geo.vec3(30.0, 0.0, 0.0))], brush: .{ radius: 8.0, soft: 0.3 } }, { site => first_of(hills, site) }))
+    for i in 0..30u32 { assert std.f32.abs(edits.height(EARTH, frame.apply(geo.vec3(i.to_f32(), 0.0, 3.0)), { site => first_of(hills, site) }) - goal.to_f32()) < 0.01 }
+    let corners = [frame.apply(geo.vec3(x, 0.0, z)) for (x, z) in [(40.0f32, 40.0f32), (52.0, 43.0), (50.0, 55.0), (38.0, 52.0)]]
+    let _ = edits.put(edits.work(EARTH, .Floor { corners, height: goal + 1.0, rim: 5.0 }, { site => first_of(hills, site) }))
+    for (x, z) in [(41.0f32, 41.5f32), (50.5, 44.0), (49.0, 53.5), (45.0, 48.0)] { assert std.f32.abs(edits.height(EARTH, frame.apply(geo.vec3(x, 0.0, z)), { site => first_of(hills, site) }) - goal.to_f32() - 1.0) < 0.002 }
+    let there = frame.apply(geo.vec3(0.0, 0.0, 80.0))
+    let _ = edits.put(dug(edits, hills, EARTH.spot(there), 2.0, 3.0))
+    let bump = edits.height(EARTH, there, { site => first_of(hills, site) })
+    let _ = edits.put(edits.work(EARTH, .Smooth { line: [there], brush: .{ radius: 12.0 } }, { site => first_of(hills, site) }))
+    assert edits.height(EARTH, there, { site => first_of(hills, site) }) < bump - 0.8
+}
+
+test "changed ground comes back from a saved game with the same bits" {
+    let hills = Hills {}
+    let edits = Edits.new(EARTH)
+    let _ = edits.put(dug(edits, hills, Spot { lat: 46.6, lon: 8.0 }, -2.0))
+    let _ = edits.put(dug(edits, hills, Spot { lat: -20.0, lon: -170.0 }, 1.5))
+    let paper = papers.read_paper("a save", std.bytes.of_str(papers.text_of(edits)))
+    let read = papers.at_spot<Edits>(mut paper, 0)
+    let fresh = Edits.new(EARTH)
+    papers.stay_within<Edits>(mut read, mut fresh)
+    assert read == edits && marks_of(read) == marks_of(edits) && !read.is_first()
+}
+
+/// A trip whose ground somebody changes, as a game does it.
+struct Digging { trip: Trip, edits: Edits, box: bump.Body }
+impl bloodbit.Game for Digging {
+    fn start(mut app: bloodbit.App) -> Digging { let trip = bloodbit.Game.start<Trip>(mut app); let at = trip.at; Digging { box: trip.space.add(.Box { size: geo.vec3(1.0, 1.0, 1.0) }, at, turn: LANDED.stand(at), heavy: 20.0), trip: move trip, edits: Edits.new(LANDED, cell: 2.0) } }
+    fn job(box: u64) { let _ = work_on<Hills>(box) }
+    fn parts(mut me: Digging, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.trip.globe, mut app) }
+    fn turn(mut me: Digging, mut app: bloodbit.App) {
+        me.trip.space.pulls = [LANDED.pull(me.trip.at)]
+        me.trip.globe.follow(mut app, mut me.trip.space, me.edits)
+        if me.trip.stands { if me.trip.globe.carry(mut app, mut me.trip.space, [me.trip.space.at(me.box)]) { me.trip.space.step(1.0 / 60.0) } }
+        app.scene.move_to(app.scene.eye, me.trip.at)
+    }
+}
+
+/// How far the body and the picture are from the changed ground beside the box.
+fn off_ground(trial: bloodbit.Trial<Digging>, middle: geo.Place) -> (f32, f32) {
+    let at = middle.add(LANDED.east(middle).scale(2.0))
+    let wanted = trial.game.edits.height(LANDED, at, { site => first_of(trial.game.trip.globe.ground, site) })
+    let up = LANDED.up(at)
+    let hit = trial.game.trip.space.ray(LANDED.at_height(at, wanted.to_f64() + 50.0), up.scale(-100.0), layers: 1)
+    let body = if hit is .Some(one) { LANDED.high(one.at).to_f32() } else { -1000.0 }
+    (std.f32.abs(body - wanted), std.f32.abs((trial.game.trip.globe.height(at) ?? -1000.0) - wanted))
+}
+
+test "a hole is in the body at once and in the picture soon, a sleeping box falls into it, and all of it is there again after the tiles went away" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Digging>()
+        let form = Form { cell: 2.0, high: 2000.0, room: 1400 }
+        let ground = first_of(Hills {}, Site { way: START.way(), radius: LANDED.wide, step: 2.0 })
+        let at = LANDED.place(Spot { high: ground.to_f64(), ..START })
+        trial.game.trip.at = LANDED.at_height(at, ground.to_f64() + 5.0)
+        trial.game.trip.globe = Globe.new(mut trial.app, Hills {}, LANDED, form, trial.game.trip.at)
+        trial.game.trip.space.put(trial.game.box, LANDED.at_height(at, ground.to_f64() + 1.0), LANDED.stand(at))
+        trial.game.trip.stands = true
+        for _ in 0..200 { trial.turn([]) }
+        assert trial.game.trip.space.asleep(trial.game.box) && off_ground(trial, at).0 < 0.02 && off_ground(trial, at).1 < 0.02
+        let change = dug(trial.game.edits, Hills {}, START, -4.0, 9.0)
+        let back = trial.game.edits.put(change)
+        trial.turn([])
+        assert off_ground(trial, at).0 < 0.02 && !trial.game.trip.space.asleep(trial.game.box)
+        for _ in 0..4 { trial.turn([]) }
+        assert off_ground(trial, at).1 < 0.02 && trial.game.trip.globe.joining.is_empty()
+        for _ in 0..200 { trial.turn([]) }
+        assert std.f64.abs(LANDED.high(trial.game.trip.space.at(trial.game.box)) - ground.to_f64() + 3.5) < 0.15
+        // Far away, until all of it is forgotten, and home again.
+        trial.game.trip.stands = false
+        trial.game.trip.at = LANDED.place(Spot { lat: -30.0, lon: 100.0, high: 900.0 })
+        for _ in 0..5 { trial.turn([]) }
+        assert !trial.game.trip.globe.places.contains(tile_of(START.way(), trial.game.trip.globe.deepest))
+        trial.game.trip.at = LANDED.at_height(at, ground.to_f64() + 5.0)
+        for _ in 0..5 { trial.turn([]) }
+        assert off_ground(trial, at).1 < 0.02
+        // The undo brings the first ground back, to the last bit.
+        let _ = trial.game.edits.put(back)
+        for _ in 0..5 { trial.turn([]) }
+        assert trial.game.edits.is_first() && off_ground(trial, at).1 < 0.02 && trial.app.faults == []
+    }
+}
+
+test "no gap between the tiles while somebody digs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trip = bloodbit.trial<Trip>()
+        let ground = first_of(Hills {}, Site { way: START.way(), radius: LANDED.wide, step: 8.0 })
+        trip.game.at = LANDED.place(Spot { high: ground.to_f64() + 30.0, ..START })
+        for _ in 0..3 { trip.turn([]) }
+        let edits = Edits.new(LANDED, cell: 8.0)
+        for i in 0..4u32 {
+            let _ = edits.put(dug(edits, Hills {}, Spot { lat: 46.6 + i.to_f64() * 0.0002, lon: 8.0 + i.to_f64() * 0.0011 }, if i % 2 == 0 { -14.0 } else { 9.0 }, 70.0))
+            trip.game.globe.follow(mut trip.app, mut trip.game.space, edits)
+            // A tile that comes back alone, before the others.
+            if i == 2 { for one in 0..trip.game.globe.asked.len() { trip.game.globe.asked[one].stale = one % 5 == 0 } }
+            trip.turn([])
+            check_gaps(mut trip)
+            trip.game.at = trip.game.at.add(LANDED.east(trip.game.at).scale(60.0))
+            trip.turn([])
+            check_gaps(mut trip)
+        }
+        assert trip.game.globe.shown == edits
+    }
+}

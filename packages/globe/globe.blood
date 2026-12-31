@@ -41,10 +41,11 @@ struct Slot {
     seen: [bool; 2] = [false, false]
 }
 
-struct Asked<G> { tile: Tile, seat: Seat, bare: bool, away: Option<bloodbit.Away<Shaping<G>>> = Option.None }
+/// `joins`: it waits for all others that a change of the ground makes anew, and `stale`: it was made of older ground.
+struct Asked<G> { tile: Tile, seat: Seat, bare: bool, away: Option<bloodbit.Away<Shaping<G>>> = Option.None, joins: bool = false, stale: bool = false, made: Option<Made> = Option.None }
 struct Known { path: str, bytes: Vec<u8>, used: u64 }
 /// The finest ground below a place of `carry`, as a body.
-struct Footing { tile: Tile, body: bump.Body, shape: bump.Shape, used: u64 }
+struct Footing { tile: Tile, body: bump.Body, shape: bump.Shape, used: u64, origin: geo.Place, firsts: Vec<f32> }
 
 pub struct Globe<G> {
     pub ground: G
@@ -71,7 +72,14 @@ pub struct Globe<G> {
     /// The tiles that the last turn needed.
     needed: u64 = 0
     footings: Vec<Footing> = []
-    bares: Vec<(Tile, geo.Place, Vec<geo.Vec3>)> = []
+    bares: Vec<(Tile, geo.Place, Vec<f32>)> = []
+    /// What the players changed: as the bodies have it, and as the picture does, some frames later.
+    edits: Edits = Edits {}
+    squares: Vec<Square> = []
+    shown: Edits = Edits {}
+    shown_squares: Vec<Square> = []
+    /// The squares that the picture changes just now: all tiles that have them come in one frame, so that none of them shows a gap.
+    joining: Vec<Square> = []
     layer: u32
     turns: u64 = 0
     /// Every tile that the first view needs was there once.
@@ -223,7 +231,7 @@ fn Globe.ask<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<
     me.slots[own.to_u64()] = Slot { tile: .Some(tile), used: me.turns, centre, round: round * 1.0001, way, angle, scale: scale * 1.0001, low: me.form.low, high, geometry: slot.geometry, ground: slot.ground, water: slot.water }
     let _ = me.places.insert(tile, own)
     let seat = Seat { own, above: above ?? own, across: me.across }
-    me.asked.push(Asked { tile, seat, bare: false, away: .Some(app.beside(Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat, files }, now: now, name: "a tile of the planet")) })
+    me.send(mut app, tile, seat, files, now)
     true
 }
 
@@ -280,7 +288,7 @@ fn Globe.look_ahead<G: Ground + std.Clone + std.Portable + std.Storable>(mut me:
     }
     wants.sort_by({ (a: (f64, Tile), b: (f64, Tile)) -> std.Ordering => if a.1.deep != b.1.deep { if a.1.deep < b.1.deep { .Less } else { .Greater } } else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
     for (away, tile) in wants {
-        if me.asked.len() >= MOST_ASKED || me.missed > 0 { break }
+        if me.asked.count({ one => !one.joins }) >= MOST_ASKED || me.missed > 0 { break }
         for i in 0..4u64 { let _ = me.ask(mut app, tile.child(i), false, away) }
     }
     if me.missed > 0 {
@@ -304,21 +312,29 @@ fn Globe.stretch<G>(mut me: Globe<G>, seconds: f32) {
 }
 
 /// Takes tiles back from the other threads.
-fn Globe.take<G: Ground + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App) {
+fn Globe.take<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App) {
     let taken: u64 = 0
     let left: Vec<Asked<G>> = []
     for one in move std.mem.take(mut me.asked) {
+        if one.made.is_some() { left.push(move one); continue }
         let away = one.away ?? continue
         if me.whole && !one.bare && taken >= MOST_COME { left.push(move one); continue }
         let (shaped, _) = app.back(away) ?? { left.push(move one); continue }
         let Shaping { made, .. } = move shaped
-        if one.bare { me.bares.push((one.tile, made.origin, std.mem.take(mut made.points))); continue }
-        if me.places.lookup(one.tile) != Option.Some(one.seat.own) { continue }
-        if one.tile.parent() is .Some(parent) { if me.places.lookup(parent) != Option.Some(one.seat.above) { me.drop_tile(mut app, one.seat.own.to_u64()); continue } }
-        me.place(mut app, one.seat.own, move made)
-        taken += 1
+        if one.bare { me.bares.push((one.tile, made.origin, std.mem.take(mut made.heights))); continue }
+        if one.joins || one.stale { left.push(Asked { away: .None, made: .Some(move made), joins: true, ..one }); continue }
+        if me.settle(mut app, one.tile, one.seat, move made) { taken += 1 }
     }
     me.asked = move left
+    me.join(mut app)
+}
+
+/// Puts a tile that came back to its place, when that is still its own.
+fn Globe.settle<G>(mut me: Globe<G>, mut app: bloodbit.App, tile: Tile, seat: Seat, move made: Made) -> bool {
+    if me.places.lookup(tile) != Option.Some(seat.own) { return false }
+    if tile.parent() is .Some(parent) { if me.places.lookup(parent) != Option.Some(seat.above) { me.drop_tile(mut app, seat.own.to_u64()); return false } }
+    me.place(mut app, seat.own, move made)
+    true
 }
 
 fn Globe.place<G>(mut me: Globe<G>, mut app: bloodbit.App, own: u32, move made: Made) {
@@ -386,7 +402,7 @@ fn phase(at: f64) -> f32 { (at - std.f64.floor(at / GRAIN) * GRAIN).to_f32() }
 fn eye_of(app: bloodbit.App) -> geo.Place { if app.scene.alive(app.scene.eye) { app.scene.world_position(app.scene.eye) } else { geo.Place.ZERO } }
 
 impl<G: Ground + std.Clone + std.Portable + std.Storable> bloodbit.Part for Globe<G> {
-    fn about() -> bloodbit.About { bloodbit.About { name: "globe", fits: "0.1", asks: "where, tiles, size, height LAT LON" } }
+    fn about() -> bloodbit.About { bloodbit.About { name: "globe", fits: "0.1", asks: "where, tiles, size, changed, height LAT LON" } }
     fn after(mut me: Globe<G>, mut app: bloodbit.App) { me.look_ahead(mut app, eye_of(app), app.seconds) }
     fn worked(mut me: Globe<G>, mut app: bloodbit.App) { me.take(mut app); me.lay(mut app, eye_of(app)) }
     fn answer(mut me: Globe<G>, mut app: bloodbit.App, words: [str]) -> Option<str> { me.told(eye_of(app), words) }
@@ -440,16 +456,16 @@ fn Globe.stands_on<G>(mut me: Globe<G>, tile: Tile, mut space: bump.Space) -> bo
     for i in 0..me.footings.len() { if me.footings[i].tile == tile { me.footings[i].used = me.turns; return true } }
     for i in 0..me.bares.len() {
         if me.bares[i].0 != tile { continue }
-        let (_, origin, points) = me.bares.remove(i) ?? return false
-        me.foot(mut space, tile, origin, move points)
+        let (_, origin, firsts) = me.bares.remove(i) ?? return false
+        me.foot(mut space, tile, origin, move firsts)
         return true
     }
     false
 }
 
-fn Globe.foot<G>(mut me: Globe<G>, mut space: bump.Space, tile: Tile, origin: geo.Place, move points: Vec<geo.Vec3>) {
-    let shape = space.solid(move points, corners_of())
-    me.footings.push(Footing { tile, shape, body: space.add(shape, origin, layer: me.layer, grip: 0.8), used: me.turns })
+fn Globe.foot<G>(mut me: Globe<G>, mut space: bump.Space, tile: Tile, origin: geo.Place, move firsts: Vec<f32>) {
+    let shape = space.solid(feet_of(me.shape, tile, origin, firsts, me.edits.near(me.squares, tile)), corners_of())
+    me.footings.push(Footing { tile, shape, body: space.add(shape, origin, layer: me.layer, grip: 0.8), used: me.turns, origin, firsts })
 }
 
 /// Asks for a tile as a body, or makes it at once when something stands on it.
@@ -460,7 +476,7 @@ fn Globe.tread<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Glob
     let shaping = Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat, files, bare: true }
     if !now { me.asked.push(Asked { tile, seat, bare: true, away: .Some(app.beside(move shaping, name: "ground to stand on")) }); return false }
     loop { bloodbit.Job.work<Shaping<G>>(mut shaping); if !bloodbit.Job.more<Shaping<G>>(shaping) { break } }
-    me.foot(mut space, tile, shaping.made.origin, std.mem.take(mut shaping.made.points))
+    me.foot(mut space, tile, shaping.made.origin, std.mem.take(mut shaping.made.heights))
     true
 }
 

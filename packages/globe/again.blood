@@ -1,0 +1,96 @@
+/// Ground that players change: the bodies have it at once, the picture some frames later, and a tile that comes back has it too.
+namespace globe
+
+/// Brings the planet to what the edits say. Call it in each turn, before `carry`: `me.planet.follow(mut app, mut me.space, me.edits)`. The bodies have the new ground in the same turn.
+pub fn Globe.follow<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, mut space: bump.Space, edits: Edits) {
+    if !same_marks(me.squares, edits.changed.squares()) {
+        let squares = edits.squares()
+        let other = differs(me.squares, squares)
+        me.edits = edits.clone()
+        me.squares = move squares
+        for i in 0..me.footings.len() {
+            let tile = me.footings[i].tile
+            let (way, far) = ball_of(tile)
+            if !other.any({ one => one.meets(way, far) }) { continue }
+            let shape = space.solid(feet_of(me.shape, tile, me.footings[i].origin, me.footings[i].firsts, me.edits.near(me.squares, tile)), corners_of())
+            let old = space.reshape(me.footings[i].body, shape)
+            space.forget(old)
+            me.footings[i].shape = shape
+        }
+    }
+    if me.joining.is_empty() { me.change_picture(mut app) }
+}
+
+/// Lets the other threads make all tiles anew whose ground is another one now.
+fn Globe.change_picture<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App) {
+    let other = differs(me.shown_squares, me.squares)
+    if other.is_empty() { return }
+    me.shown = me.edits.clone()
+    me.shown_squares = me.squares.clone()
+    me.joining = move other
+    for i in 0..me.asked.len() { if !me.asked[i].bare && me.joins(me.asked[i].tile) { me.asked[i].stale = true } }
+    for at in 0..me.slots.len() {
+        let tile = me.slots[at].tile ?? continue
+        if !me.slots[at].here || !me.joins(tile) { continue }
+        let files = me.bytes_for(mut app, tile) ?? []
+        let above = if tile.parent() is .Some(parent) { me.places.lookup(parent) ?? continue } else { at.to_u32() }
+        me.send(mut app, tile, Seat { own: at.to_u32(), above, across: me.across }, files, false)
+    }
+}
+
+/// Whether a tile has some of the ground that changes just now.
+fn Globe.joins<G>(me: Globe<G>, tile: Tile) -> bool {
+    if me.joining.is_empty() || step_of(me.shape, tile.deep).to_f32() > SHOWN * me.shown.step() { return false }
+    let (way, far) = ball_of(tile)
+    me.joining.any({ one => one.meets(way, far) })
+}
+
+/// Gives a tile to the other threads.
+fn Globe.send<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App, tile: Tile, seat: Seat, files: Vec<Vec<u8>>, now: bool) {
+    let shaping = Shaping { ground: me.ground.clone(), shape: me.shape, tile, seat, files: files.clone(), edits: me.shown.near(me.shown_squares, tile) }
+    me.asked.push(Asked { tile, seat, bare: false, joins: me.joins(tile), away: .Some(app.beside(move shaping, now: now, name: "a tile of the planet")) })
+}
+
+/// Shows all tiles of a change when the last of them is there.
+fn Globe.join<G: Ground + std.Clone + std.Portable + std.Storable>(mut me: Globe<G>, mut app: bloodbit.App) {
+    if me.joining.is_empty() { return }
+    // Those that were on their way with the older ground go again.
+    for i in 0..me.asked.len() {
+        if !me.asked[i].stale || me.asked[i].made.is_none() { continue }
+        let (tile, seat) = (me.asked[i].tile, me.asked[i].seat)
+        me.asked[i].made = .None
+        me.asked[i].joins = false
+        if me.places.lookup(tile) == Option.Some(seat.own) { let files = me.bytes_for(mut app, tile) ?? []; me.send(mut app, tile, seat, files, false) }
+    }
+    if me.asked.any({ one => (one.joins || one.stale) && one.made.is_none() && one.away.is_some() }) { return }
+    let left: Vec<Asked<G>> = []
+    let ready: Vec<Asked<G>> = []
+    for one in move std.mem.take(mut me.asked) { if one.made.is_some() { ready.push(move one) } else if one.away.is_some() { left.push(move one) } }
+    me.asked = move left
+    // The wide ones first, so that a part finds the one above it.
+    ready.sort_by({ (a: Asked<G>, b: Asked<G>) -> std.Ordering => if a.tile.deep < b.tile.deep { .Less } else if a.tile.deep > b.tile.deep { .Greater } else { .Equal } })
+    for one in move ready { if one.made is .Some(made) { let _ = me.settle(mut app, one.tile, one.seat, move made) } }
+    me.joining.clear()
+}
+
+fn same_marks(known: [Square], now: [(f64, f64, u64)]) -> bool {
+    if known.len() != now.len() { return false }
+    for i in 0..known.len() { if known[i].x != now[i].0 || known[i].z != now[i].1 || known[i].mark != now[i].2 { return false } }
+    true
+}
+
+/// The squares that only one of two lists has, or that have other heights. Both are in the order of their places.
+fn differs(a: [Square], b: [Square]) -> Vec<Square> {
+    let all: Vec<Square> = []
+    let (i, j) = (0u64, 0u64)
+    while i < a.len() || j < b.len() {
+        let first = j == b.len() || i < a.len() && (a[i].z < b[j].z || a[i].z == b[j].z && a[i].x < b[j].x)
+        let second = i == a.len() || j < b.len() && (b[j].z < a[i].z || b[j].z == a[i].z && b[j].x < a[i].x)
+        if first { all.push(a[i]); i += 1; continue }
+        if second { all.push(b[j]); j += 1; continue }
+        if a[i].mark != b[j].mark { all.push(b[j]) }
+        i += 1
+        j += 1
+    }
+    all
+}

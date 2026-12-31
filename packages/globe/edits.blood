@@ -1,0 +1,199 @@
+/// What the players changed of the ground of a planet, as plain data: metres that come to the heights of its rules. Rules, an undo and a saved game work with it on any thread, without a picture.
+namespace globe
+
+/// Each side of the planet has its own room among the columns, wider than the finest tiles need.
+const SIDE_ROOM: i64 = 67108864
+/// Tiles whose corners lie farther apart do not show what is changed.
+const SHOWN: f32 = 64.0
+
+/// The changed ground. `put` a change of `work` into it, and `Globe.follow` brings it into the picture and the bodies. It is empty at first, and belongs into the state that a game saves.
+@derive(papers.Kept, Eq) pub struct Edits {
+    changed: land.Edits = land.Edits {}
+    /// Not in a saved game: after a load they are what `start` said.
+    @papers.Kept(how: "stays") deep: u32 = 24
+    @papers.Kept(how: "stays") shape: Shape = Shape.EARTH
+}
+
+impl std.Show for Edits { fn show(me: Edits, mut s: str) { s.push("${me.changed}") } }
+
+/// What a piece of work changes. `Edits.put` does it, and gives the change that takes it back to the last digit.
+@derive(papers.Kept, Eq, std.Show) pub struct Change { parts: Vec<land.Change> = [] }
+
+/// Whether nothing would be another height.
+pub fn Change.is_empty(me: Change) -> bool { !me.parts.any({ one => !one.is_empty() }) }
+
+/// How finely the ground changes, and how far. `cell` is as in `Form`: with the same number a change is as fine as the finest ground, and it must stay the same as long as saved games live. No place gets more than `most` metres higher or lower than the rules say.
+@derive(Copy, std.Show) pub struct Limits { pub cell: f32 = 1.0, pub most: f32 = 200.0 }
+
+/// Ground that nobody changed yet: `globe.Edits.new(globe.Shape.EARTH)`.
+pub fn Edits.new(shape: Shape, limits: Limits = Limits {}) -> Edits requires limits.cell > 0.0 && limits.most > 0.0 {
+    Edits { changed: land.Edits.new(land.Bounds { low: -limits.most, high: limits.most }), deep: deepest(shape, Form { cell: limits.cell }) + 5, shape: Shape { wide: shape.wide, tall: shape.tall } }
+}
+
+/// Whether nothing is changed, or all changes were taken back.
+pub fn Edits.is_first(me: Edits) -> bool { me.changed.is_first() }
+
+fn Edits.count(me: Edits) -> i64 { 1i64 << me.deep.to_i64() }
+/// About so many metres lie between two places that can change.
+fn Edits.step(me: Edits) -> f32 { step_of(me.shape, me.deep - 5).to_f32() }
+
+/// The way up at a column and a row of all sides.
+fn Edits.way(me: Edits, x: f64, z: f64) -> geo.Place {
+    let side = std.f64.floor(x / SIDE_ROOM.to_f64())
+    let count = me.count().to_f64()
+    way_through(side.to_u32(), (x - side * SIDE_ROOM.to_f64()) * 2.0 / count - 1.0, z * 2.0 / count - 1.0)
+}
+
+/// How many metres a place is higher than the rules say: 0 where nobody changed it. Wide tiles do not have it.
+pub fn Edits.at(me: Edits, site: Site) -> f32 {
+    if me.changed.is_first() || site.step > SHOWN * me.step() { return 0.0 }
+    let (face, u, v) = side_of(site.way)
+    let count = me.count().to_f64()
+    me.changed.height(face.to_f64() * SIDE_ROOM.to_f64() + even((u + 1.0) * 0.5 * count), even((v + 1.0) * 0.5 * count), { _, _ => 0.0f32 })
+}
+fn even(at: f64) -> f64 { std.f64.floor(at * 1048576.0 + 0.5) / 1048576.0 }
+
+/// The ground as it is now at a place of the world, for rules: that of the game with all changes. `first` is the height without them.
+pub fn Edits.height(me: Edits, shape: Shape, at: geo.Place, first: |Site| -> f32) -> f32 {
+    let site = me.site(shape.under(at).0)
+    first(site) + me.at(site)
+}
+fn Edits.site(me: Edits, way: geo.Place) -> Site { Site { way, radius: me.shape.wide, step: me.step() } }
+
+/// Does a change, and gives the one that takes it back: `let back = me.edits.put(change)`.
+pub fn Edits.put(mut me: Edits, change: Change) -> Change { Change { parts: [me.changed.put(one) for one in change.parts] } }
+
+/// The columns and rows of one side round some places: the first and the last.
+fn Edits.square_round(me: Edits, face: u32, ways: [geo.Place]) -> Option<((i64, i64), (i64, i64))> {
+    let (low, high) = ((std.f64.INFINITY, std.f64.INFINITY), (-std.f64.INFINITY, -std.f64.INFINITY))
+    let middle = way_through(face, 0.0, 0.0)
+    for way in ways {
+        if dot(way, middle) < 0.3 { return .None }
+        let (u, v) = through(face, way)
+        low = (std.f64.min(low.0, u), std.f64.min(low.1, v))
+        high = (std.f64.max(high.0, u), std.f64.max(high.1, v))
+    }
+    let count = me.count()
+    let (left, right) = (row_at(low.0, count, false), row_at(high.0, count, true))
+    let (back, front) = (row_at(low.1, count, false), row_at(high.1, count, true))
+    if left > count || back > count || right < 0 || front < 0 { return .None }
+    .Some(((std.num.max(left, 0), std.num.max(back, 0)), (std.num.min(right, count), std.num.min(front, count))))
+}
+fn row_at(u: f64, count: i64, up: bool) -> i64 { let at = (std.f64.clamp(u, -1.5, 1.5) + 1.0) * 0.5 * count.to_f64(); (if up { std.f64.ceil(at) } else { std.f64.floor(at) }).to_i64() }
+
+/// What a piece of work would change: `land.Work` with places of the world, so that a brush digs, heaps up, levels and smooths as on flat land. Nothing is changed before `put` gets it.
+/// `first` is the height without changes, from the rules: `{ site => globe.Ground.height<Rules>(me.planet.ground, site) }`. Take lines of some hundred metres at most, because the brush is flat.
+pub fn Edits.work(me: Edits, shape: Shape, work: land.Work, first: |Site| -> f32) -> Change {
+    let (line, reach) = match work {
+        .Raise { line, brush, .. } => (line.clone(), brush.radius)
+        .Level { line, brush } => (line.clone(), brush.radius)
+        .Smooth { line, brush } => (line.clone(), brush.radius)
+        .Floor { corners, rim, .. } => (corners.clone(), rim + me.step() * 1.5)
+    }
+    if line.is_empty() { return Change {} }
+    // All of it is counted on a plane that touches the sea at the first place, in the axes of the planet: so it is the same for each `standing`.
+    let start = shape.under(line[0]).0
+    let frame = me.shape.frame(me.shape.over(start, 0.0))
+    let flat: Vec<geo.Place> = []
+    let ways: Vec<geo.Place> = []
+    for one in line {
+        let (way, high) = shape.under(one)
+        let there = me.shape.over(way, 0.0)
+        flat.push(flat_in(frame, there, high))
+        for i in 0..8u32 {
+            let turn = i.to_f64() * 0.7853981633974483
+            let out = plus(times(frame.basis.x.place(), geo.fine_cos(turn) * reach.to_f64() * 1.6), times(frame.basis.z.place(), geo.fine_sin(turn) * reach.to_f64() * 1.6))
+            ways.push(me.shape.under(plus(there, out)).0)
+        }
+    }
+    let there = match work {
+        .Raise { brush, by, .. } => land.Work.Raise { line: flat, brush, by }
+        .Level { brush, .. } => land.Work.Level { line: flat, brush }
+        .Smooth { brush, .. } => land.Work.Smooth { line: flat, brush }
+        .Floor { height, rim, .. } => land.Work.Floor { corners: flat, height, rim }
+    }
+    let far = std.f32.max(reach * 0.25, me.step()).to_f64()
+    let parts: Vec<land.Change> = []
+    for face in 0..6u32 {
+        let ((left, back), (right, front)) = me.square_round(face, ways) ?? continue
+        let room = geo.Room { at: geo.place((face.to_i64() * SIDE_ROOM + left).to_f64(), 0.0, back.to_f64()), size: geo.vec3((right - left).to_f32(), 0.0, (front - back).to_f32()) }
+        let part = me.changed.form(room, { _, _ => 0.0f32 }) { x, z, old =>
+            let way = me.way(x, z)
+            let here = flat_in(frame, me.shape.over(way, 0.0), 0.0)
+            if !there.meets(here.x, here.z, me.step()) { old } else {
+                let site = me.site(way)
+                let base = first(site)
+                let mean = if there is .Smooth { .. } { me.mean(frame, here, far, first) } else { 0.0 }
+                even32(there.wanted(here.x, here.z, base + old, mean, me.step()) - base)
+            }
+        }
+        if !part.is_empty() { parts.push(move part) }
+    }
+    Change { parts }
+}
+/// A place on the plane of a frame, with a height of its own.
+fn flat_in(frame: geo.Where, at: geo.Place, high: f64) -> geo.Place { let off = minus(at, frame.origin); geo.place(dot(off, frame.basis.x.place()), high, dot(off, frame.basis.z.place())) }
+
+/// A change in steps of a quarter of a millimetre, so that ground that comes back to its height counts as such.
+fn even32(by: f32) -> f32 { std.f32.floor(by * 4096.0 + 0.5) / 4096.0 }
+
+/// The mean height of 25 places round one.
+fn Edits.mean(me: Edits, frame: geo.Where, at: geo.Place, far: f64, first: |Site| -> f32) -> f32 {
+    let sum = 0.0f32
+    for i in -2..3i64 { for k in -2..3i64 {
+        let (x, z) = (at.x + k.to_f64() * far, at.z + i.to_f64() * far)
+        let site = me.site(me.shape.under(plus(frame.origin, plus(times(frame.basis.x.place(), x), times(frame.basis.z.place(), z)))).0)
+        sum += first(site) + me.at(site)
+    } }
+    sum / 25.0
+}
+
+/// How much ground a change would move, for its price and for the words why not. Ask it before `put`.
+pub fn Edits.moved(me: Edits, change: Change, first: |Site| -> f32) -> land.Moved {
+    let after = me.clone()
+    let _ = after.put(change)
+    let (up, down, area, steep, cut) = (0.0f64, 0.0f64, 0.0f64, 0.0f32, false)
+    for part in change.parts {
+        me.changed.each(part, { _, _ => 0.0f32 }) { x, z, old, new =>
+            let (way, right, front) = (me.way(x, z), me.way(x + 1.0, z), me.way(x, z + 1.0))
+            let square = long(cross(minus(right, way), minus(front, way))) * me.shape.wide * me.shape.wide
+            area += square
+            if new > old { up += (new - old).to_f64() * square } else { down += (old - new).to_f64() * square }
+            if std.f32.abs(new) >= me.changed.bounds.high { cut = true }
+            let here = first(me.site(way)) + new
+            for (i, k) in [(1.0f64, 0.0f64), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let site = me.site(me.way(x + i, z + k))
+                let far = (long(minus(site.way, way)) * me.shape.wide).to_f32()
+                steep = std.f32.max(steep, std.f32.abs(first(site) + after.at(site) - here) / far)
+            }
+        }
+    }
+    land.Moved { up, down, area, steep, cut }
+}
+
+/// The squares of 16 x 16 places that are changed: the way to the middle of each, how far it reaches as a part of the radius of the planet, and a mark that is another one for other heights.
+fn Edits.squares(me: Edits) -> Vec<Square> {
+    [{
+        let way = me.way(x + 7.5, z + 7.5)
+        Square { way, far: std.f64.max(long(minus(me.way(x - 1.0, z - 1.0), way)), long(minus(me.way(x + 16.0, z + 16.0), way))) * 1.2, x, z, mark }
+    } for (x, z, mark) in me.changed.squares()]
+}
+@derive(Copy) struct Square { way: geo.Place, far: f64, x: f64, z: f64, mark: u64 }
+
+/// Only what a tile needs, with its rim.
+fn Edits.near(me: Edits, squares: [Square], tile: Tile) -> Edits {
+    let some = Edits { changed: land.Edits.new(me.changed.bounds), deep: me.deep, shape: me.shape }
+    if squares.is_empty() || step_of(me.shape, tile.deep).to_f32() > SHOWN * me.step() { return some }
+    let (way, far) = ball_of(tile)
+    if !squares.any({ one => one.meets(way, far) }) { return some }
+    some.changed = me.changed.only({ i => squares[i].meets(way, far) })
+    some
+}
+/// The way to the middle of a tile, and how far its rim is from there.
+fn ball_of(tile: Tile) -> (geo.Place, f64) {
+    let way = tile.way(1, 1, 2)
+    let far: f64 = 0.0
+    for (i, j) in [(-1i64, -1i64), (-1, 17), (17, -1), (17, 17)] { far = std.f64.max(far, long(minus(tile.way(i, j, 16), way))) }
+    (way, far)
+}
+fn Square.meets(me: Square, way: geo.Place, far: f64) -> bool { let off = minus(me.way, way); let all = far + me.far; dot(off, off) < all * all }
