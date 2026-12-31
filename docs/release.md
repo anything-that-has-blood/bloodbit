@@ -17,7 +17,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 - [x] Every reader of files (models, pictures, sounds, fonts, saves) lives through 10,000 broken files without a crash or a hang: the tests with "broken" in their name, and `sh tools/broken.sh` for the readers of `add`.
 - [x] `gpu`, `render`, `window` and `host` have tests. [ ] Each repaired fault has a test that failed before.
 - [x] A wrong use of the API gives an error with the name of the thing and the likely repair. No silent white picture, no crash ([`fault_tests.blood`](../packages/bloodbit/fault_tests.blood)).
-- [ ] The same input gives the same state on all platforms.
+- [x] The same input gives the same state on all platforms: the CI compares twelve games between Linux, Windows and macOS, and `tower` with a browser.
 
 ## Fast
 - [ ] A changed line shows in the open game in under 3 seconds; a small game starts in under 1 second.

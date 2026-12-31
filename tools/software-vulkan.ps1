@@ -33,6 +33,7 @@ if ($Everyone -or $env:GITHUB_ACTIONS) {
 # On AMD processors with AVX-512 (Zen 4) this Mesa makes wrong code from the shaders of rays: sampled lamps stay dark, and `dust` ends with 0xC0000005. Without AVX-512 the pixels are those of Linux.
 $kernel = Add-Type -PassThru -Namespace Bloodbit -Name Kernel -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(uint feature);'
 $avx512 = 41
+Write-Host "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name), $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)) GB"
 if ($kernel::IsProcessorFeaturePresent($avx512)) {
     $env:GALLIUM_OVERRIDE_CPU_CAPS = "avx"
     if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV "GALLIUM_OVERRIDE_CPU_CAPS=avx" }
