@@ -55,8 +55,9 @@ const ASKED = 21;
 /// The numbers of `window.Wish` that a page tells.
 const PRESS = 1;
 const SET = 4;
-/// The controls that a screen reader can use, by the numbers of `window_keyed`.
-const ASKABLE = { 2: ["button"], 3: ["input", "checkbox"], 4: ["input", "range"] };
+const KEYS_TO = 5;
+/// The controls of the menu as elements, by the numbers of `window_part`.
+const PARTS = { 1: ["div"], 2: ["button", "button"], 3: ["input", "checkbox"], 4: ["input", "range"], 5: ["input", "text"] };
 /// A fifth of a second: the parts of a browser have 128 numbers.
 const MOST_PARTS_HEARD = 68;
 /// The state of a pen, as in `packages/window/sdl.c`: it touches, it erases, its button is down, it is here.
@@ -408,28 +409,73 @@ export function windowCalls({ memory, canvas, files }) {
         spoken.append(Object.assign(document.createElement("p"), { textContent: memory.text(text, length) }));
         while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
     };
-    /// The control that has the keys, as a true one of the page that nobody sees. A screen reader finds it and uses it as any other, and the game does what it wants in the next turn.
+    /// The controls of the menu as true elements in their order, over the places where the game draws them. Nobody sees them. A screen reader uses them as any other, and the game does what it wants in the next turn.
     const keyed = document.querySelector("#keyed") ?? document.createElement("div");
-    let part = null;
-    const layPart = (node, mark, kind, value, name) => {
-        if (part?.node !== node || part.kind !== kind) {
-            const [tag, type = "button"] = ASKABLE[kind] ?? [];
-            const element = tag ? Object.assign(document.createElement(tag), { type, tabIndex: -1 }) : null;
-            const now = { node, kind, element };
-            const ask = (button, x = 0) => waiting.push({ kind: ASKED, key: node, clicks: now.mark, button, x });
-            // The game decides how it stands, so the page shows that until the game says something else.
-            if (kind === 4) element.addEventListener("input", () => { const to = Number(element.value); element.value = now.value; ask(SET, to); });
-            else element?.addEventListener("click", (event) => { event.preventDefault(); ask(PRESS); });
-            const had = keyed.contains(document.activeElement);
-            keyed.replaceChildren(...(element ? [element] : []));
-            if (had) element?.focus();
-            part = now;
+    const parts = new Map();
+    /// The reader stood on a control that went, so it goes along with the keys of the game.
+    let lost = false;
+    let leading = false;
+    const lead = (element) => {
+        leading = true;
+        element.focus({ preventScroll: true });
+        leading = false;
+    };
+    const makePart = (node, kind) => {
+        const [tag, type] = PARTS[kind];
+        const element = Object.assign(document.createElement(tag), { tabIndex: -1 }, type ? { type } : { role: "group" });
+        const part = { kind, element };
+        const ask = (button, x = 0) => waiting.push({ kind: ASKED, key: node, clicks: part.mark, button, x });
+        // The game decides how it stands, so the page shows that until the game says something else.
+        if (kind === 4) element.addEventListener("input", () => { const to = Number(element.value); element.value = part.value; ask(SET, to); });
+        else element.addEventListener("click", (event) => { event.preventDefault(); ask(PRESS); });
+        element.addEventListener("focus", () => { if (!leading) ask(KEYS_TO); });
+        if (kind === 5) element.readOnly = true;
+        return part;
+    };
+    const layPart = (node, mark, kind, value, [x, y, width, height], name) => {
+        const old = parts.get(node);
+        const part = old?.kind === kind ? old : makePart(node, kind);
+        const { element } = part;
+        if (part !== old) {
+            const had = old && old.element === document.activeElement;
+            parts.set(node, part);
+            if (old) old.element.replaceWith(element);
+            if (had) lead(element);
         }
         Object.assign(part, { mark, value });
-        if (!part.element) return;
-        part.element.ariaLabel = name;
-        if (kind === 3) part.element.checked = value !== 0;
-        if (kind === 4) part.element.value = value;
+        element.ariaLabel = name;
+        if (kind === 3) element.checked = value !== 0;
+        if (kind === 4) element.value = value;
+        const { left, top } = canvas.getBoundingClientRect();
+        const put = { left: left + x / density(), top: top + y / density(), width: Math.max(width / density(), 1), height: Math.max(height / density(), 1) };
+        for (const [side, pixels] of Object.entries(put)) element.style[side] = `${pixels}px`;
+    };
+    const layParts = (nodes) => {
+        const here = document.activeElement;
+        const had = keyed.contains(here);
+        const stay = new Set(nodes);
+        for (const [node, { element }] of parts) {
+            if (stay.has(node)) continue;
+            element.remove();
+            parts.delete(node);
+        }
+        // Moves only what stands wrong: an element that moves loses the reader.
+        let next = keyed.firstElementChild;
+        for (const node of nodes) {
+            const { element } = parts.get(node);
+            if (element === next) next = next.nextElementSibling;
+            else keyed.insertBefore(element, next);
+        }
+        if (!had || document.activeElement === here) return;
+        if (here.isConnected) lead(here);
+        else lost = true;
+    };
+    const giveKeys = (node) => {
+        const part = parts.get(node);
+        const here = document.activeElement;
+        if (part && here !== part.element && (keyed.contains(here) || lost && here === document.body)) lead(part.element);
+        if (part) lost = false;
+        for (const { element } of parts.values()) element.toggleAttribute("data-keys", element === part?.element);
     };
     const written = document.querySelector("#written") ?? document.createElement("input");
     let writes = false;
@@ -651,7 +697,11 @@ export function windowCalls({ memory, canvas, files }) {
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
         window_tell: tell,
-        window_keyed: (node, mark, kind, value, text, length) => layPart(node, mark >>> 0, kind, value, memory.text(text, length)),
+        /// No page learns whether a screen reader is there.
+        window_listens: () => 1,
+        window_part: (node, mark, kind, value, room, numbers, text, length) => layPart(node, mark >>> 0, kind, value, new Float32Array(memory.bytes(room, numbers * 4).slice().buffer), memory.text(text, length)),
+        window_parts: (nodes, count) => layParts(new BigInt64Array(memory.bytes(nodes, count * 8).slice().buffer)),
+        window_keyed: giveKeys,
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),

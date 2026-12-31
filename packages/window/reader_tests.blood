@@ -41,27 +41,77 @@ test "an address names files and places that are no file" {
 test "words of the same turn belong to the new part of the menu" {
     let all = joined([.News("Paused"), .On(Spot { node: 4, kind: .Button, name: "Go on" }), .News("Saved")])
     assert all.len() == 2
-    assert all[0] is .On(spot) && spot.name == "Paused, Go on" && spot.kind == .Button
+    assert all[0] is .On(spot) && spot.called() == "Paused, Go on" && spot.name == "Go on" && spot.kind == .Button
     assert all[1] is .News(words) && words == "Saved"
 }
+
+fn has(told: Told, spots: [Spot]) -> Told { let all = told.clone(); for one in spots { all.take(.Part(one.clone())) }; all.take(.Parts([one.node for one in spots])); all }
+fn spot(node: u64, kind: Kind, name: str) -> Spot { Spot { node, kind, name: name.clone() } }
+fn names_of(events: [BusMessage]) -> Vec<str> { [one.name.clone() for one in events] }
 
 test "a screen reader finds the window and the control that has the keys, and hears what changes" {
     let told = Told { title: "Coins" }
     let names = Names { me: ":1.5", above: ":1.0", above_path: ROOT }
-    let sound = Spot { node: 9, kind: .Slider(100.0), name: "Sound", state: "100 %" }
+    let sound = Spot { state: "100 %", ..spot(9, .Slider(100.0), "Sound") }
+    assert told.events(names, .Part(sound.clone())).is_empty()
+    told.take(.Part(sound.clone()))
+    let more = told.events(names, .Parts([9]))
+    assert names_of(more) == ["ChildrenChanged"]
+    told.take(.Parts([9]))
     let first = told.events(names, .On(sound.clone()))
-    assert [one.name.clone() for one in first] == ["ChildrenChanged", "StateChanged"] && first[1].path == "${CONTROL}9"
+    assert names_of(first) == ["StateChanged"] && first[0].path == "${CONTROL}9"
     told.take(.On(sound.clone()))
     assert words_of(told.answer(names, asked("${CONTROL}9", ACCESSIBLE, "GetRoleName", part("")))) == "slider"
     assert words_of(told.answer(names, asked(IN_WINDOW, ACCESSIBLE, "GetChildAtIndex", number_part("i", 0)))) == ":1.5"
     assert told.answer(names, asked("${CONTROL}8", ACCESSIBLE, "GetRole", part(""))) is .None
     let lower = Spot { kind: .Slider(95.0), state: "95 %", ..sound.clone() }
-    let second = told.events(names, .On(lower))
-    assert second.len() == 1 && second[0].name == "PropertyChange"
-    assert told.events(names, .Off).len() == 2
+    assert names_of(told.events(names, .On(lower.clone()))) == ["PropertyChange"] && names_of(told.events(names, .Part(lower))) == ["PropertyChange"]
+    assert names_of(told.events(names, .Off)) == ["StateChanged"]
     told.take(.Off)
+    assert told.under(.Frame) == ["${CONTROL}9"]
+    assert names_of(told.events(names, .Parts([]))) == ["ChildrenChanged"]
+    told.take(.Parts([]))
+    // A question that comes late still gets an answer.
     assert told.answer(names, asked("${CONTROL}9", ACCESSIBLE, "GetRole", part(""))) is .Some(_)
     assert told.under(.Frame) == []
+}
+
+test "a screen reader walks through all controls in their order, and hears which ones come and go" {
+    let names = Names { me: ":1.5" }
+    let told = has(Told {}, [spot(4, .Button, "Go on"), spot(11, .Button, "Settings"), spot(7, .Check(true), "Rain")])
+    assert told.under(.Frame) == ["${CONTROL}4", "${CONTROL}11", "${CONTROL}7"]
+    assert answered(told, names, asked("${CONTROL}7", ACCESSIBLE, "GetIndexInParent", part(""))) == 2
+    let events = told.events(names, .Parts([11, 7, 12]))
+    assert events.len() == 2 && events[0].body == event("", "", "", "remove", 0, place_part(":1.5", "${CONTROL}4")).body && events[1].body == event("", "", "", "add", 2, place_part(":1.5", "${CONTROL}12")).body
+    // Another control has the keys, and this one says something new without them.
+    told.take(.On(spot(4, .Button, "Go on")))
+    let other = told.events(names, .Part(spot(7, .Check(false), "Rain")))
+    assert names_of(other) == ["StateChanged"] && other[0].path == "${CONTROL}7"
+    let moved = told.events(names, .On(spot(11, .Button, "Settings")))
+    assert [one.path.clone() for one in moved] == ["${CONTROL}4", "${CONTROL}11"]
+    assert told.wish(asked("${CONTROL}11", COMPONENT, "GrabFocus", part(""))) is .Some((who, wish)) && who.node == 11 && wish == .Keys
+    assert answered(told, names, asked("${CONTROL}11", COMPONENT, "GrabFocus", part(""))) == 1
+    told.take(.Parts([4]))
+    assert told.wish(asked("${CONTROL}11", COMPONENT, "GrabFocus", part(""))) is .None
+    assert answered(told, names, asked("${CONTROL}11", COMPONENT, "GrabFocus", part(""))) == 0
+}
+
+fn point(x: i32, y: i32, from_: u32) -> Part { let one = part("iiu"); bus_number(mut one.bytes, x.cast_unsigned()); bus_number(mut one.bytes, y.cast_unsigned()); bus_number(mut one.bytes, from_); one }
+fn numbers(part: Option<Part>) -> Vec<i32> { if part is .Some(one) { [number_at(one.bytes.view_of(), i * 4).cast_signed() for i in 0..one.bytes.len() / 4] } else { [] } }
+
+test "a control says where it is in the window and on the screen, and is found there" {
+    let names = Names { me: ":1.5" }
+    let told = has(Told { stands: geo.rect(-300.0, 40.0, 800.0, 600.0) }, [Spot { place: geo.rect(10.0, 20.0, 200.0, 30.0), ..spot(4, .Button, "Go on") }, spot(5, .Button, "Far down")])
+    for (path, from_, room) in [("${CONTROL}4", 0u32, [-290i32, 60, 200, 30]), ("${CONTROL}4", 1, [10, 20, 200, 30]), (IN_WINDOW, 0, [-300, 40, 800, 600])] { assert numbers(told.answer(names, asked(path, COMPONENT, "GetExtents", number_part("u", from_)))) == room }
+    for (x, y, from_, there) in [(11i32, 21i32, 1u32, "${CONTROL}4"), (-289, 61, 0, "${CONTROL}4"), (11, 80, 1, IN_WINDOW), (-400, 0, 0, NOWHERE)] {
+        let .Some(found) = told.answer(names, asked(IN_WINDOW, COMPONENT, "GetAccessibleAtPoint", point(x, y, from_))) else { assert false; return }
+        let reader = BusReader { bytes: found.bytes.view_of().to_vec() }
+        let _ = reader.text()
+        assert reader.text() == there
+    }
+    assert answered(told, names, asked("${CONTROL}4", COMPONENT, "Contains", point(209, 49, 1))) == 1 && answered(told, names, asked("${CONTROL}4", COMPONENT, "Contains", point(210, 49, 1))) == 0
+    for (node, shown) in [(4u64, true), (5, false)] { assert (told.state(.Control(told.spot(node) ?? spot(0, .Words, ""))).0 & SHOWN != 0) == shown }
+    assert answered(told, names, asked(ROOT, COMPONENT, "GetExtents", number_part("u", 0))) == 9
 }
 
 /// The answer as a number: 1 for yes, 0 for no, 9 when the game does not know the call.
@@ -79,32 +129,31 @@ test "a mark follows the words and the kind of a control, and not where a slider
     assert Spot { node: 1, kind: .Slider(5.0), name: "Sound" }.marked().mark == Spot { node: 1, kind: .Slider(80.0), name: "Sound" }.marked().mark
 }
 
-test "a screen reader on a bus presses a button, and one that lost the keys does nothing" {
+test "a screen reader on a bus presses a button, and one that is gone does nothing" {
     let told = Told {}
     let names = Names { me: ":1.5" }
     let press = asked("${CONTROL}4", ACTION, "DoAction", number_part("i", 0))
     assert told.wish(press) is .None && answered(told, names, press) == 9
-    told.take(.On(Spot { node: 4, kind: .Button, name: "Go on" }))
-    assert told.wish(press) is .Some(wish) && wish == .Press
+    told = has(told, [spot(4, .Button, "Go on"), spot(6, .Button, "Quit")])
+    assert told.wish(press) is .Some((_, wish)) && wish == .Press
     assert answered(told, names, press) == 1
     assert words_of(told.answer(names, asked("${CONTROL}4", ACTION, "GetName", number_part("i", 0)))) == "click"
     for wrong in [asked("${CONTROL}4", ACTION, "DoAction", number_part("i", 1)), asked("${CONTROL}4", ACTION, "DoAction", part("")), asked("${CONTROL}5", ACTION, "DoAction", number_part("i", 0)), asked("${CONTROL}4", ACTION, "GetName", number_part("i", 0))] { assert told.wish(wrong) is .None }
-    told.take(.On(Spot { node: 9, kind: .Check(true), name: "Rain" }))
+    told = has(told, [spot(9, .Check(true), "Rain")])
     assert told.wish(press) is .None && answered(told, names, press) == 0
     assert words_of(told.answer(names, asked("${CONTROL}9", ACTION, "GetName", number_part("i", 0)))) == "toggle"
-    told.take(.On(Spot { node: 10, kind: .Slider(5.0), name: "Sound" }))
+    told = has(told, [spot(10, .Slider(5.0), "Sound")])
     assert answered(told, names, asked("${CONTROL}10", ACTION, "DoAction", number_part("i", 0))) == 9
 }
 
 test "a screen reader on a bus moves a slider to a place that there is" {
-    let told = Told {}
-    told.take(.On(Spot { node: 9, kind: .Slider(100.0), name: "Sound" }))
-    assert told.wish(set(real_part(37.5))) is .Some(wish) && wish == .Set(37.5)
+    let told = has(Told {}, [spot(9, .Slider(100.0), "Sound")])
+    assert told.wish(set(real_part(37.5))) is .Some((_, wish)) && wish == .Set(37.5)
     for wrong in [real_part(-1.0), real_part(100.5), real_part(0.0 / 0.0), number_part("i", 5)] { assert told.wish(set(wrong)) is .None }
     assert told.wish(asked("${CONTROL}9", PROPERTIES, "Set", moved_to("MinimumValue", real_part(5.0)))) is .None
     let whole = set(real_part(37.5))
     for count in 0..whole.body.len() { let cut = whole.clone(); cut.body = whole.body[0..count].to_vec(); assert told.wish(cut) is .None }
-    told.take(.On(Spot { node: 11, kind: .Button, name: "Back" }))
+    told = has(told, [spot(11, .Button, "Back")])
     assert told.wish(set(real_part(37.5))) is .None
 }
 

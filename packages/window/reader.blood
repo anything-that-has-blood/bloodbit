@@ -4,15 +4,16 @@ namespace window
 /// What a control is for a screen reader, which has its own words for it. A check box is on or off, a slider stands somewhere from 0 to 100.
 @derive(Copy, Eq) pub enum Kind { Words, Button, Check(bool), Slider(f64), Field }
 
-/// The control that has the keys. `state` are the words of the game for how it stands, where nobody has better ones.
+/// A control that the player can reach. `state` are the words of the game for how it stands, where nobody has better ones.
 /// `mark` comes back with each wish of a screen reader, so that the game knows a control that says something else by now.
-pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "", pub mark: u32 = 0 }
+/// `place` is what the player sees of it, in pixels of the window, and `before` are words that came with the keys: "Paused".
+@derive(Eq) pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "", pub mark: u32 = 0, pub place: geo.Rect = geo.Rect {}, pub before: str = "" }
 
-/// What a screen reader wants of a control: press a button or switch a check box, or move a slider a step down, a step up, or to a place from 0 to 100.
-@derive(Copy, Eq) pub enum Wish { Press, Less, More, Set(f32) }
+/// What a screen reader wants of a control: press a button or switch a check box, move a slider a step down, a step up, or to a place from 0 to 100, or give it the keys.
+@derive(Copy, Eq) pub enum Wish { Press, Less, More, Set(f32), Keys }
 
-pub fn Wish.number(wish: Wish) -> u32 { match wish { .Press => 1, .Less => 2, .More => 3, .Set(_) => 4 } }
-pub fn Wish.of(number: u32, value: f32) -> Wish { match number { 2 => .Less, 3 => .More, 4 => .Set(value), _ => .Press } }
+pub fn Wish.number(wish: Wish) -> u32 { match wish { .Press => 1, .Less => 2, .More => 3, .Set(_) => 4, .Keys => 5 } }
+pub fn Wish.of(number: u32, value: f32) -> Wish { match number { 2 => .Less, 3 => .More, 4 => .Set(value), 5 => .Keys, _ => .Press } }
 fn Wish.value(wish: Wish) -> f32 { if wish is .Set(value) { value } else { 0.0 } }
 
 /// The same control with its mark: its name, what it is, and whether a check box is on, as one number (FNV-1a). Where a slider stands is not in it, because a slider that moved is still the one that was meant.
@@ -23,17 +24,27 @@ pub fn Spot.marked(spot: Spot) -> Spot {
     Spot { mark, ..spot.clone() }
 }
 
-/// What a screen reader learns. `On`: this part of a menu has the keys now, or says something new. `Off`: none has them. `News` are words that stand nowhere.
-pub enum Said { On(Spot), Off, News(str), Keyed(bool) }
+/// What a screen reader learns, in this order in one turn. `Part`: a control is new, or something of it is. `Parts`: the numbers of all controls in their order, and those that are not among them are gone.
+/// `On`: this one has the keys now, or says something new. `Off`: none has them. `News` are words that stand nowhere. `Keyed`: whether the window has the keys of the player, and `Stands` where it is on the desktop.
+pub enum Said { Part(Spot), Parts(Vec<u64>), On(Spot), Off, News(str), Keyed(bool), Stands(geo.Rect) }
+
+/// The name for a screen reader, with the words that came with the keys.
+pub fn Spot.called(spot: Spot) -> str { if spot.before == "" { spot.name.clone() } else { "${spot.before}, ${spot.name}" } }
+
+/// What it is, in one word.
+pub fn Spot.kind_word(spot: Spot) -> str { match spot.kind { .Words => "words", .Button => "button", .Check(_) => "check box", .Slider(_) => "slider", .Field => "field" } }
 
 /// All of it in words.
-pub fn Spot.words(spot: Spot) -> str { if spot.state == "" { spot.name.clone() } else { "${spot.name}, ${spot.state}" } }
+pub fn Spot.words(spot: Spot) -> str { if spot.state == "" { spot.name.clone() } else if spot.name == "" { spot.state.clone() } else { "${spot.name}, ${spot.state}" } }
 
-/// What stands in the window for a screen reader: its title, whether it has the keys of the player, and the one control that has them. `last` had them before.
-pub struct Told { title: str = "", keyed: bool = true, spot: Option<Spot> = Option.None, last: Option<Spot> = Option.None }
+/// What stands in the window for a screen reader: its title, whether it has the keys of the player, where it is, and its controls. `order` has their numbers, `keys` that of the control with the keys. `gone` are those that went last, for a question that comes late.
+pub struct Told { title: str = "", keyed: bool = true, stands: geo.Rect = geo.Rect {}, spots: Vec<Spot> = [], order: Vec<u64> = [], keys: u64 = 0, gone: Vec<Spot> = [] }
 
-/// What the game and the thread of the screen reader share. `news` gathers only while one listens.
-pub struct Reading { told: Told = Told {}, news: Vec<Said> = [], listens: bool = false }
+/// What the game and the thread of the screen reader share. `news` gathers only while one listens. `came` counts those that did.
+pub struct Reading { told: Told = Told {}, news: Vec<Said> = [], listens: bool = false, came: u64 = 0 }
+
+/// The number of the screen reader that listens on the bus now, or 0. Another number knows nothing yet.
+pub fn hears(reading: std.sync.Mutex<Reading>) -> u64 { reading.with { mut now => if now.listens { now.came } else { 0 } } }
 
 /// Words that come in the same turn as a new part of the menu belong to it: a screen reader would break them off for the part.
 pub fn joined(said: [Said]) -> Vec<Said> {
@@ -42,7 +53,7 @@ pub fn joined(said: [Said]) -> Vec<Said> {
     for one in said {
         match one {
             .News(words) => { waits.push(words.clone()) }
-            .On(spot) => { waits.push(spot.name.clone()); all.push(.On(Spot { name: std.text.join(std.mem.take(mut waits), ", "), ..spot.clone() })) }
+            .On(spot) => { all.push(.On(if waits.is_empty() { spot.clone() } else { Spot { before: std.text.join(std.mem.take(mut waits), ", "), ..spot.clone() } })) }
             _ => { all.push(one.clone()) }
         }
     }
@@ -52,15 +63,29 @@ pub fn joined(said: [Said]) -> Vec<Said> {
 
 fn Told.take(mut told: Told, one: Said) {
     match one {
-        .On(spot) => {
-            if told.spot is .Some(old) && old.node != spot.node { told.last = .Some(old.clone()) }
-            told.spot = .Some(spot.clone())
+        .Part(spot) => told.keep(spot)
+        .Parts(nodes) => {
+            told.gone = [one.clone() for one in told.spots if !nodes.contains(one.node)]
+            told.spots.retain({ (one: Spot) -> bool => nodes.contains(one.node) })
+            told.order = nodes.clone()
         }
-        .Off => { if told.spot is .Some(old) { told.last = .Some(old.clone()) }; told.spot = .None }
+        .On(spot) => { told.keep(spot); told.keys = spot.node }
+        .Off => { told.keys = 0 }
         .Keyed(yes) => { told.keyed = yes }
+        .Stands(room) => { told.stands = room }
         .News(_) => {}
     }
 }
+
+fn Told.keep(mut told: Told, spot: Spot) {
+    for i in 0..told.spots.len() { if told.spots[i].node == spot.node { told.spots[i] = spot.clone(); return } }
+    told.spots.push(spot.clone())
+}
+
+fn Told.spot(told: Told, node: u64) -> Option<Spot> { for one in told.spots { if one.node == node { return .Some(one.clone()) } }; .None }
+
+/// The control with this place on the bus, while the player can reach it.
+fn Told.at(told: Told, path: str) -> Option<Spot> { for one in told.spots { if path == "$CONTROL${one.node}" { return .Some(one.clone()) } }; .None }
 
 /// The words on the frame of the window for a screen reader. Gives the address of the bus of the player.
 pub fn begin_reading(reading: std.sync.Mutex<Reading>, title: str, address: Option<str>, folder: Option<str>) -> str {
@@ -81,6 +106,7 @@ const REGISTRY: str = "org.a11y.atspi.Registry"
 const ACCESSIBLE: str = "org.a11y.atspi.Accessible"
 const VALUE: str = "org.a11y.atspi.Value"
 const ACTION: str = "org.a11y.atspi.Action"
+const COMPONENT: str = "org.a11y.atspi.Component"
 const PROPERTIES: str = "org.freedesktop.DBus.Properties"
 const BUS: str = "org.freedesktop.DBus"
 const STATUS_BUS: str = "org.a11y.Bus"
@@ -95,10 +121,16 @@ const SLIDER: u32 = 51
 const APPLICATION: u32 = 75
 const ENTRY: u32 = 79
 
+/// Its numbers for what covers what.
+const WIDGET_LAYER: u32 = 3
+const WINDOW_LAYER: u32 = 7
+
 /// And for its state: each is one bit.
 const ACTIVE: u32 = 1 << 1
 const FOCUSED: u32 = 1 << 12
-const SEEN: u32 = 1 << 8 | 1 << 24 | 1 << 25 | 1 << 30
+const SEEN: u32 = 1 << 8 | 1 << 24 | 1 << 30
+/// It is on the screen, and nobody must scroll to it.
+const SHOWN: u32 = 1 << 25
 const FOCUSABLE: u32 = 1 << 11
 const CHECKED: u32 = 1 << 4
 const EDITABLE: u32 = 1 << 7
@@ -110,18 +142,18 @@ enum Thing { Program, Frame, Control(Spot) }
 fn Told.thing(told: Told, path: str) -> Option<Thing> {
     if path == ROOT { return .Some(.Program) }
     if path == IN_WINDOW { return .Some(.Frame) }
-    for one in [told.spot.clone(), told.last.clone()] { if one is .Some(spot) && path == "$CONTROL${spot.node}" { return .Some(.Control(spot.clone())) } }
+    if told.at(path) is .Some(spot) { return .Some(.Control(spot)) }
+    for one in told.gone { if path == "$CONTROL${one.node}" { return .Some(.Control(one.clone())) } }
     .None
 }
-
-fn Told.has(told: Told, spot: Spot) -> bool { if told.spot is .Some(now) { now.node == spot.node } else { false } }
 
 fn Told.state(told: Told, thing: Thing) -> (u32, u32) {
     match thing {
         .Program => (0, 0),
-        .Frame => (SEEN | (if told.keyed { ACTIVE } else { 0 }), 0),
+        .Frame => (SEEN | SHOWN | (if told.keyed { ACTIVE } else { 0 }), 0),
         .Control(spot) => {
-            let here = if told.has(spot) { SEEN | FOCUSABLE | (if told.keyed { FOCUSED } else { 0 }) } else { FOCUSABLE }
+            let keys = told.keys == spot.node
+            let here = if told.spot(spot.node) is .None { FOCUSABLE } else { SEEN | FOCUSABLE | (if keys || spot.place.size.x > 0.0 { SHOWN } else { 0 }) | (if keys && told.keyed { FOCUSED } else { 0 }) }
             match spot.kind { .Check(on) => (here | (if on { CHECKED } else { 0 }), CHECKABLE), .Field => (here | EDITABLE, 0), _ => (here, 0) }
         }
     }
@@ -167,15 +199,16 @@ fn Thing.press(thing: Thing) -> Option<str> { if thing is .Control(spot) { match
 /// The faces of a thing beside the one that all have.
 fn Thing.faces(thing: Thing) -> Vec<str> {
     if thing is .Program { return ["org.a11y.atspi.Application"] }
-    if thing is .Control(spot) && spot.kind is .Slider(_) { return [VALUE] }
-    if thing.press() is .Some(_) { [ACTION] } else { [] }
+    if thing is .Control(spot) && spot.kind is .Slider(_) { return [COMPONENT, VALUE] }
+    if thing.press() is .Some(_) { [COMPONENT, ACTION] } else { [COMPONENT] }
 }
 
-/// What a call wants done with the control that has the keys. None for a question, and for a control that had them before: that one is gone for the player.
-fn Told.wish(told: Told, call: BusMessage) -> Option<Wish> {
-    let .Some(spot) = told.spot else { return .None }
-    if call.path != "$CONTROL${spot.node}" { return .None }
+/// What a call wants done, and with which control. None for a question, and for a control that is gone.
+fn Told.wish(told: Told, call: BusMessage) -> Option<(Spot, Wish)> { let spot = told.at(call.path)?; .Some((spot, wish_for(spot, call)?)) }
+
+fn wish_for(spot: Spot, call: BusMessage) -> Option<Wish> {
     let asked = BusReader { bytes: call.body.clone() }
+    if call.face == COMPONENT && call.name == "GrabFocus" { return .Some(.Keys) }
     if call.face == ACTION && call.name == "DoAction" { return if Thing.Control(spot.clone()).press() is .Some(_) && asked.number() == 0 && !asked.broken { .Some(.Press) } else { .None } }
     if call.face != PROPERTIES || call.name != "Set" || !(spot.kind is .Slider(_)) || asked.text() != VALUE || asked.text() != "CurrentValue" || asked.shape() != "d" { return .None }
     let to = asked.real()
@@ -192,7 +225,52 @@ fn push_variant(mut to: std.bytes.Bytes, inner: Part) {
 fn variant_part(inner: Part) -> Part { let one = part("v"); push_variant(mut one.bytes, inner); one }
 
 /// The things under this one, as their places on the bus.
-fn Told.under(told: Told, thing: Thing) -> Vec<str> { match thing { .Program => [IN_WINDOW], .Frame => if told.spot is .Some(spot) { ["$CONTROL${spot.node}"] } else { [] }, .Control(_) => [] } }
+fn Told.under(told: Told, thing: Thing) -> Vec<str> { match thing { .Program => [IN_WINDOW], .Frame => ["$CONTROL$node" for node in told.order], .Control(_) => [] } }
+
+/// Where a thing is, in pixels. `from_` says from where a place counts: 0 is the screen, 1 the window, 2 the thing above. Wayland does not tell where a window is, so there the screen begins at the window.
+fn Told.room(told: Told, thing: Thing, from_: u32) -> geo.Rect {
+    let corner = if from_ == 0 { told.stands.at } else { geo.Vec2.ZERO }
+    match thing { .Control(spot) => geo.Rect { at: spot.place.at.add(corner), size: spot.place.size }, _ => geo.Rect { at: corner, size: told.stands.size } }
+}
+
+/// The control at a point, and the frame between them.
+fn Told.found(told: Told, thing: Thing, x: f32, y: f32, from_: u32) -> str {
+    let point = geo.vec2(x, y)
+    if thing is .Control(spot) { return if told.room(thing, from_).has(point) { "$CONTROL${spot.node}" } else { "" } }
+    for spot in told.spots { if told.room(.Control(spot.clone()), from_).has(point) { return "$CONTROL${spot.node}" } }
+    if told.room(thing, from_).has(point) { IN_WINDOW } else { "" }
+}
+
+fn push_whole(mut to: std.bytes.Bytes, number: f32) { bus_number(mut to, std.f32.round(number).to_i32().cast_unsigned()) }
+
+/// The answers about where a thing is.
+fn Told.placed(told: Told, names: Names, thing: Thing, call: BusMessage) -> Option<Part> {
+    let asked = BusReader { bytes: call.body.clone() }
+    match call.name {
+        "GetExtents" | "GetPosition" => {
+            let room = told.room(thing, asked.number())
+            let whole = call.name == "GetExtents"
+            let one = part(if whole { "(iiii)" } else { "ii" })
+            push_whole(mut one.bytes, room.at.x)
+            push_whole(mut one.bytes, room.at.y)
+            if whole { push_whole(mut one.bytes, room.size.x); push_whole(mut one.bytes, room.size.y) }
+            .Some(one)
+        }
+        "GetSize" => { let room = told.room(thing, 1); let one = part("ii"); push_whole(mut one.bytes, room.size.x); push_whole(mut one.bytes, room.size.y); .Some(one) }
+        "Contains" | "GetAccessibleAtPoint" => {
+            let (x, y) = (asked.number().cast_signed().to_f32(), asked.number().cast_signed().to_f32())
+            let from_ = asked.number()
+            if call.name == "Contains" { return .Some(yes_part(!asked.broken && told.room(thing, from_).has(geo.vec2(x, y)))) }
+            let found = if asked.broken { "" } else { told.found(thing, x, y, from_) }
+            .Some(if found == "" { place_part("", NOWHERE) } else { place_part(names.me, found) })
+        }
+        "GetLayer" => .Some(number_part("u", if thing is .Control(_) { WIDGET_LAYER } else { WINDOW_LAYER })),
+        "GetMDIZOrder" => { let one = part("n"); one.bytes.push_u16_le(0); .Some(one) }
+        "GetAlpha" => .Some(real_part(1.0)),
+        "GrabFocus" => .Some(yes_part(told.wish(call) is .Some(_))),
+        _ => .None,
+    }
+}
 
 fn Told.properties(told: Told, names: Names, thing: Thing, face: str) -> Vec<(str, Part)> {
     if face == VALUE { return if thing is .Control(spot) && spot.kind is .Slider(at) { [("MinimumValue", real_part(0.0)), ("MaximumValue", real_part(100.0)), ("MinimumIncrement", real_part(0.0)), ("CurrentValue", real_part(at)), ("Text", words_part(spot.state))] } else { [] } }
@@ -201,7 +279,7 @@ fn Told.properties(told: Told, names: Names, thing: Thing, face: str) -> Vec<(st
     let (name, above) = match thing {
         .Program => (told.title.clone(), place_part(names.above, names.above_path)),
         .Frame => (told.title.clone(), place_part(names.me, ROOT)),
-        .Control(spot) => (spot.name.clone(), place_part(names.me, IN_WINDOW)),
+        .Control(spot) => (spot.called(), place_part(names.me, IN_WINDOW)),
     }
     [("Name", words_part(name)), ("Description", words_part("")), ("Parent", above), ("ChildCount", number_part("i", told.under(thing).len().to_u32())), ("Locale", words_part("")), ("AccessibleId", words_part("")), ("HelpText", words_part(""))]
 }
@@ -232,13 +310,14 @@ fn Told.answer(told: Told, names: Names, call: BusMessage) -> Option<Part> {
             _ => .None,
         }
     }
+    if call.face == COMPONENT && !(thing is .Program) { return told.placed(names, thing, call) }
     if call.face != ACCESSIBLE { return .None }
     let under = told.under(thing)
     match call.name {
         "GetRole" => .Some(number_part("u", thing.role().0)),
         "GetRoleName" | "GetLocalizedRoleName" => .Some(words_part(thing.role().1)),
         "GetState" => { let state = told.state(thing); .Some(list_part("au", 4) { mut to => bus_number(mut to, state.0); bus_number(mut to, state.1) }) },
-        "GetIndexInParent" => .Some(number_part("i", 0)),
+        "GetIndexInParent" => .Some(number_part("i", if thing is .Control(spot) { (told.order.index_of(spot.node) ?? 0).to_u32() } else { 0 })),
         "GetChildAtIndex" => { let i = asked.number().to_u64(); .Some(if i < under.len() { place_part(names.me, under[i]) } else { place_part("", NOWHERE) }) },
         "GetChildren" => .Some(list_part("a(so)", 8) { mut to => for one in under { push_place(mut to, names.me, one) } }),
         "GetApplication" => .Some(place_part(names.me, ROOT)),
@@ -264,7 +343,7 @@ fn changed(path: str, state: str, yes: bool) -> BusMessage { event(path, "Object
 
 /// What the screen reader must hear of it. `told` is how things stood before.
 fn Told.events(told: Told, names: Names, one: Said) -> Vec<BusMessage> {
-    let old: Option<str> = if told.spot is .Some(spot) { .Some("$CONTROL${spot.node}") } else { .None }
+    let old: Option<str> = if told.keys != 0 { .Some("$CONTROL${told.keys}") } else { .None }
     let all: Vec<BusMessage> = []
     match one {
         .News(words) => { all.push(event(ROOT, "Object", "Announcement", "", 1, words_part(words))) }
@@ -273,20 +352,31 @@ fn Told.events(told: Told, names: Names, one: Said) -> Vec<BusMessage> {
             all.push(changed(IN_WINDOW, "active", yes))
             if old is .Some(path) { all.push(changed(path, "focused", yes)) }
         }
-        .On(spot) => {
-            let path = "$CONTROL${spot.node}"
-            if told.spot is .Some(was) && was.node == spot.node {
-                if was.name != spot.name { all.push(event(path, "Object", "PropertyChange", "accessible-name", 0, words_part(spot.name))) }
-                if spot.kind != was.kind { match spot.kind { .Check(on) => all.push(changed(path, "checked", on)), .Slider(at) => all.push(event(path, "Object", "PropertyChange", "accessible-value", 0, real_part(at))), _ => {} } }
-                return all
-            }
-            if old is .Some(before) { all.push(changed(before, "focused", false)); all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "remove", 0, place_part(names.me, before))) }
-            all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "add", 0, place_part(names.me, path)))
-            all.push(changed(path, "focused", true))
+        .Stands(_) => {}
+        .Part(spot) => told.news_of(spot, mut all)
+        .Parts(nodes) => {
+            for i in 0..told.order.len() { if !nodes.contains(told.order[i]) { all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "remove", i.to_u32(), place_part(names.me, "$CONTROL${told.order[i]}"))) } }
+            for i in 0..nodes.len() { if !told.order.contains(nodes[i]) { all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "add", i.to_u32(), place_part(names.me, "$CONTROL${nodes[i]}"))) } }
         }
-        .Off => { if old is .Some(before) { all.push(changed(before, "focused", false)); all.push(event(IN_WINDOW, "Object", "ChildrenChanged", "remove", 0, place_part(names.me, before))) } }
+        .On(spot) => {
+            told.news_of(spot, mut all)
+            if told.keys == spot.node { return all }
+            if old is .Some(before) { all.push(changed(before, "focused", false)) }
+            all.push(changed("$CONTROL${spot.node}", "focused", true))
+        }
+        .Off => { if old is .Some(before) { all.push(changed(before, "focused", false)) } }
     }
     all
+}
+
+/// What is new of a control that the screen reader knows. Where it stands it asks itself.
+fn Told.news_of(told: Told, spot: Spot, mut all: Vec<BusMessage>) {
+    let .Some(was) = told.spot(spot.node) else { return }
+    let path = "$CONTROL${spot.node}"
+    let role = Thing.Control(spot.clone()).role().0
+    if Thing.Control(was.clone()).role().0 != role { all.push(event(path, "Object", "PropertyChange", "accessible-role", 0, number_part("u", role))) }
+    if was.called() != spot.called() { all.push(event(path, "Object", "PropertyChange", "accessible-name", 0, words_part(spot.called()))) }
+    if spot.kind != was.kind { match spot.kind { .Check(on) => all.push(changed(path, "checked", on)), .Slider(at) => all.push(event(path, "Object", "PropertyChange", "accessible-value", 0, real_part(at))), _ => {} } }
 }
 
 /// So long the game waits for a question before it looks whether it has something to say itself, in nanoseconds. Only while a screen reader listens.
@@ -301,7 +391,8 @@ pub fn attend(buses: std.sync.Channel<str>, reading: std.sync.Mutex<Reading>) ne
         asks = false
         let bus = try { Bus.open(place)? } catch { NoBus {} => continue }
         let _ = try serve(mut bus, reading, buses)
-        reading.with { mut now => now.listens = false; now.news.clear() }
+        // The game tells the next one all of it again.
+        reading.with { mut now => now.listens = false; now.news.clear(); now.told = Told { title: now.told.title.clone(), keyed: now.told.keyed } }
         bus.close()
     }
     status.close()
@@ -359,7 +450,7 @@ fn serve(mut bus: Bus, reading: std.sync.Mutex<Reading>, buses: std.sync.Channel
     while !buses.is_closed() {
         for one in bus.read(.Some(LOOKS))? {
             if one.kind is .Call {
-                if told.wish(one) is .Some(wish) && told.spot is .Some(spot) { Sdl.asked(spot.node, spot.mark, wish.number(), wish.value().to_f64()) }
+                if told.wish(one) is .Some((spot, wish)) { Sdl.asked(spot.node, spot.mark, wish.number(), wish.value().to_f64()) }
                 bus.reply(told, names, one)?
             }
             if one.kind is .Answer && one.answers == hello {
@@ -371,10 +462,8 @@ fn serve(mut bus: Bus, reading: std.sync.Mutex<Reading>, buses: std.sync.Channel
                 let from = BusReader { bytes: one.body.clone() }
                 names.above = from.text()
                 names.above_path = from.text()
-                told = reading.with { mut now => now.listens = true; now.told.clone() }
-                let first = std.mem.replace(mut told.spot, .None)
+                told = reading.with { mut now => now.listens = true; now.came += 1; now.told.clone() }
                 bus.say(mut told, names, .Keyed(told.keyed))?
-                if first is .Some(spot) { bus.say(mut told, names, .On(spot))? }
             }
         }
         for one in reading.with({ mut now => std.mem.take(mut now.news) }) { bus.say(mut told, names, one)? }

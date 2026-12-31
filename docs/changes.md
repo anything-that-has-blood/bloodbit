@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A screen reader walks through a menu by itself**: it knows all controls that the player can reach, in their order, with their names, states and places, gives one the keys, and presses, switches or moves any of them, on Linux, Windows, macOS and in a browser, with nothing to do for it. `app.spots()` gives them to a test, and `tools/bit GAME reader hears` lists them ([people.md](people.md#screen-readers)). No screen reader was tried with it yet.
 - **Particle emitters keep their places in a saved game** when one before them was removed: before, `burst`, `set_particles` or `remove` then hit another emitter or ended the game after a load.
 - **Crowds in clothes of `scene.wear` cost half**: the clothes of far figures share poses as their figures do, and those of near ones follow their node. The clips of all figures cost a seventh less ([crowds.md](crowds.md#clothes-of-far-figures)).
 - **Shaded pixel art from code**: the package `stipple` paints machines, pipes, wheels and icons from a few shapes and materials, all in one light. Its rock painter makes caves of stones, floors, icicles and lamps from a map of what is solid, in seven kinds or one of your own, and `dig` paints only the hole again. `Art.patch` and `Board.patch` bring a part of a picture to the screen ([stipple.md](stipple.md), example `burrow`).

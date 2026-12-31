@@ -173,7 +173,7 @@ test "colours for all eyes are apart, and red on green is not" {
     assert contrast(geo.Colour.BLACK, geo.Colour.WHITE) > 20.9 && contrast(geo.hex(0x777777), geo.Colour.WHITE) < 4.6
 }
 
-fn heard(trial: Trial<Hall>) -> Vec<str> { [match one { .News(words) => words.clone(), .On(spot) => spot.words(), .Off => "off", .Keyed(yes) => "keyed $yes" } for one in trial.app.speech.waiting] }
+fn heard(trial: Trial<Hall>) -> Vec<str> { [match one { .News(words) => words.clone(), .On(spot) => spot.words(), .Off => "off", .Keyed(yes) => "keyed $yes", _ => "" } for one in trial.app.speech.waiting if one is .News(_) || one is .On(_) || one is .Off || one is .Keyed(_)] }
 
 test "a screen reader hears the part of the menu that has the keys, with its label and its state" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -191,6 +191,118 @@ test "a screen reader hears the part of the menu that has the keys, with its lab
         trial.app.pause(false)
         trial.wait(0.05)
         assert heard(trial).len() == 7 && heard(trial)[6] == "off"
+    }
+}
+
+/// What it learns of all controls: `+ Rain, on` is new or has something new, `= 3` says how many there are now.
+fn learned(trial: Trial<Hall>) -> Vec<str> { [if one is .Part(spot) { "+ ${spot.words()}" } else if one is .Parts(nodes) { "= ${nodes.len()}" } else if one is .On(spot) { "> ${spot.words()}" } else { "" } for one in trial.app.speech.waiting if !(one is .News(_) || one is .Keyed(_) || one is .Off)] }
+
+test "a screen reader knows all controls that the player can reach, in their order, and learns only what changes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.press(.Escape)
+        trial.wait(0.5)
+        assert [spot.name.clone() for spot in trial.app.spots()] == ["Go on", "Settings", "Start again", "Quit"]
+        for spot in trial.app.spots() { assert spot.place.size.x > 100.0 && spot.place.size.y > 20.0 && spot.kind == .Button }
+        for i in 1u64..4 { assert trial.app.spots()[i].place.at.y > trial.app.spots()[i - 1].place.at.y }
+        // The places come when the panel rests.
+        trial.app.speech.waiting.clear()
+        trial.wait(0.5)
+        assert learned(trial) == []
+        trial.press(.Down)
+        assert learned(trial) == ["> Settings"]
+        trial.app.speech.waiting.clear()
+        trial.app.speech.before = "Paused"
+        trial.press(.Up)
+        assert learned(trial) == ["+ Settings", "> Go on"]
+        trial.app.show_settings(true)
+        trial.wait(0.5)
+        let all = trial.app.spots()
+        assert all[0].name == "Sound" && all[0].kind == .Slider(100.0) && all[all.len() - 1].name == "Back"
+        assert learned(trial).contains("= ${all.len()}") && learned(trial).contains("+ Back") && !learned(trial).contains("+ Go on")
+        trial.app.speech.waiting.clear()
+        trial.app.menu.ui.base_button_set_pressed_no_signal(trial.app.settings.subtitles.number, false)
+        trial.wait(0.05)
+        assert learned(trial) == ["+ Subtitles, off"]
+        trial.app.pause(false)
+        trial.app.speech.waiting.clear()
+        trial.wait(0.05)
+        assert learned(trial) == ["= 0"]
+    }
+}
+
+test "without a screen reader nothing is told, and one that comes learns all" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.heed(0, geo.Vec2.ZERO)
+        trial.press(.Escape)
+        trial.wait(0.5)
+        assert heard(trial) == ["Paused"] && learned(trial) == []
+        trial.app.speech.waiting.clear()
+        for who in [1u64, 2] {
+            trial.app.heed(who, geo.vec2(0.0, 40.0))
+            trial.wait(0.05)
+            assert learned(trial) == ["+ Go on", "+ Settings", "+ Start again", "+ Quit", "= 4", "> Go on"]
+            assert trial.app.speech.waiting[trial.app.speech.waiting.len() - 1] is .On(spot) && spot.called() == "Paused, Go on"
+            trial.app.speech.waiting.clear()
+        }
+        let with_bars = trial.app.spots()[1].place.at.y
+        trial.app.speech.corner = geo.Vec2.ZERO
+        assert with_bars - trial.app.spots()[1].place.at.y == 40.0
+    }
+}
+
+fn wished_of(trial: Trial<Hall>, name: str, wish: window.Wish) -> window.Event {
+    for spot in trial.app.spots() { if spot.name == name { return .Asked { node: spot.node, mark: spot.mark, wish } } }
+    .Away
+}
+
+test "a control that a list cuts away has no place on the screen until a screen reader goes there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.menu.ui.screen.size = geo.vec2(700.0, 260.0)
+        trial.app.menu.ui.resized()
+        trial.press(.Escape)
+        trial.app.show_settings(true)
+        trial.wait(0.5)
+        let cut = [spot.name.clone() for spot in trial.app.spots() if spot.place.size.y <= 0.0]
+        assert cut.len() > 0 && !cut.contains("Sound") && !cut.contains("Back")
+        trial.app.speech.waiting.clear()
+        let last = cut[cut.len() - 1].clone()
+        trial.turn([wished_of(trial, last, .Keys)])
+        trial.wait(0.05)
+        assert trial.app.keyed_spot() is .Some(spot) && spot.name == last && spot.place.size.y > 10.0
+        // It says its place, and those that went out of sight or came into it do too.
+        assert learned(trial).len() > 2
+    }
+}
+
+test "a screen reader gives the keys to any control, and presses one that has not got them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.press(.Escape)
+        trial.wait(0.05)
+        let (go, press) = (wished_of(trial, "Start again", .Keys), wished_of(trial, "Settings", .Press))
+        trial.turn([go.clone()])
+        assert trial.app.keyed_spot() is .Some(spot) && spot.name == "Start again" && trial.app.paused()
+        trial.turn([press.clone()])
+        trial.wait(0.05)
+        assert trial.app.keyed_spot() is .Some(sound) && sound.name == "Sound"
+        // The first menu is hidden now, so nobody reaches its buttons.
+        trial.turn([go, press])
+        trial.wait(0.05)
+        assert trial.app.keyed_spot() is .Some(still) && still.name == "Sound"
+        let last = trial.app.spots()[trial.app.spots().len() - 1].clone()
+        trial.turn([.Asked { node: last.node, mark: last.mark ^ 1, wish: .Keys }])
+        assert trial.app.keyed_spot() is .Some(same) && same.name == "Sound"
+        trial.turn([.Asked { node: last.node, mark: last.mark, wish: .Set(3.0) }])
+        assert trial.app.keyed_spot() is .Some(kept) && kept.name == "Sound"
+        trial.turn([.Asked { node: last.node, mark: last.mark, wish: .Press }])
+        trial.wait(0.05)
+        assert trial.app.keyed_spot() is .Some(first) && first.name == "Settings"
+        trial.app.pause(false)
+        trial.turn([.Asked { node: last.node, mark: last.mark, wish: .Keys }])
+        assert trial.app.keyed_spot() is .None
     }
 }
 
@@ -237,11 +349,13 @@ test "a wish of a screen reader for a control that is gone or says something els
         assert !trial.app.paused()
         trial.press(.Escape)
         let go_on = wished(trial, .Press)
-        // The keys go on in the same turn, before the wish.
-        trial.turn([key_event(.Down, true), key_event(.Down, false), go_on.clone()])
+        // The menu with it is hidden in the same turn, before the wish.
+        trial.app.menu.focus(trial.app.pause.to_settings)
         trial.wait(0.05)
-        assert trial.app.paused() && heard(trial).contains("Settings")
-        trial.app.show_settings(true)
+        trial.turn([key_event(.Enter, true), key_event(.Enter, false)])
+        trial.turn([go_on.clone()])
+        trial.wait(0.05)
+        assert trial.app.paused() && heard(trial).contains("Sound, 100 %")
         trial.app.menu.focus(trial.app.settings.size)
         trial.wait(0.05)
         let normal = wished(trial, .Press)

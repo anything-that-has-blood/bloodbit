@@ -664,7 +664,10 @@ uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
 #endif
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
-void window_keyed(uint64_t node, uint32_t mark, uint32_t kind, double value, const uint8_t* text, uint64_t length) { (void)node, (void)mark, (void)kind, (void)value, (void)text, (void)length; }
+uint32_t window_listens(void) { return 0; }
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length; }
+void window_parts(const uint64_t* nodes, uint64_t count) { (void)nodes, (void)count; }
+void window_keyed(uint64_t node) { (void)node; }
 int32_t window_wire(const uint8_t* place, uint64_t length) { return (void)place, (void)length, -1; }
 #endif
 

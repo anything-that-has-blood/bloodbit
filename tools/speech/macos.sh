@@ -1,84 +1,116 @@
 #!/bin/sh
-# Asks macOS what a screen reader hears of the pause menu of coins, and presses a button, moves a slider and switches a check box, over the accessibility of the system: `sh tools/speech/macos.sh [PROGRAM]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
+# Asks macOS what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over the accessibility of the system: `sh tools/speech/macos.sh [PROGRAM]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
 set -e
 cd "$(dirname "$0")/../.."
 program="${1:-dist/coins}"
 folder="$(mktemp -d)"
 trap 'kill $game 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
+# Each line: what a control is, its name, and the number of a slider or a check box.
 cat > "$folder/ask" <<'END'
 on run argv
+    set found to ""
     tell application "System Events"
         set game to first process whose unix id is ((item 1 of argv) as integer)
         if not frontmost of game then set frontmost of game to true
-        set part to first UI element of (first UI element of window 1 of game whose role is "AXGroup")
-        set heard to (role of part) & "|" & (description of part)
-        if role of part is in {"AXSlider", "AXCheckBox"} then set heard to heard & "|" & ((value of part) as integer)
-        return (name of window 1 of game) & "|" & heard
+        repeat with part in (UI elements of (first UI element of window 1 of game whose role is "AXGroup"))
+            set found to found & (role of part) & "|" & (description of part)
+            if role of part is in {"AXSlider", "AXCheckBox"} then set found to found & "|" & ((value of part) as integer)
+            set found to found & linefeed
+        end repeat
     end tell
+    return found
 end run
 END
 cat > "$folder/keys" <<'END'
 on run argv
     tell application "System Events"
         set game to first process whose unix id is ((item 1 of argv) as integer)
-        set part to first UI element of (first UI element of window 1 of game whose role is "AXGroup")
         set main to value of attribute "AXFocusedUIElement" of game
-        return "in front: " & (frontmost of game) & ", keys: " & (focused of part) & ", the system says: " & (role of main) & " " & (description of main)
+        return (name of window 1 of game) & "|" & (role of main) & "|" & (description of main)
     end tell
 end run
 END
+# `ID NUMBER keys`, `ID NUMBER set 50`, `ID NUMBER at` or `ID NUMBER ACTION`: the number says which control it is, from 1.
 cat > "$folder/use" <<'END'
 on run argv
     tell application "System Events"
         set game to first process whose unix id is ((item 1 of argv) as integer)
-        set part to first UI element of (first UI element of window 1 of game whose role is "AXGroup")
-        if item 2 of argv is "set" then
-            set value of part to ((item 3 of argv) as integer)
+        set part to UI element ((item 2 of argv) as integer) of (first UI element of window 1 of game whose role is "AXGroup")
+        set deed to item 3 of argv
+        if deed is "keys" then
+            set focused of part to true
+        else if deed is "set" then
+            set value of part to ((item 4 of argv) as integer)
+        else if deed is "at" then
+            set {x, y} to position of part
+            set {wide, high} to size of part
+            return (y as text) & " " & (wide as text) & " " & (high as text)
         else
-            perform action (item 2 of argv) of part
+            perform action deed of part
         end if
     end tell
 end run
 END
 # A Mac draws 60 pictures a second, and one question takes a second.
-play() {
-    awk '{ $1 *= 8; print }' "$1" > "$folder/hands"
-    BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$folder/hands" BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
-    game=$!
+awk '{ $1 *= 8; print }' tools/speech/hands.txt > "$folder/hands"
+BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$folder/hands" BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
+game=$!
+fail() {
+    echo "$1" >&2
+    cat "$folder/error" "$folder/game" >&2
+    osascript -e "tell application \"System Events\" to get entire contents of window 1 of (first process whose unix id is $game)" >&2 || true
+    exit 1
 }
-# Waits until the control with the keys is this one.
-hear() {
-    wanted="$1"
-    heard=""
+# Waits until the menu has these controls in this order. What a button is set to ("Picture: Fine") is left out: it depends on the computer.
+finds() {
+    wanted="$(printf '%s\n' "$@")"
+    found=""
     for _ in $(seq 300); do
-        kill -0 $game || { cat "$folder/game" >&2; exit 1; }
-        heard="$(osascript "$folder/ask" $game 2> "$folder/error" || true)"
-        [ "$heard" != "$wanted" ] || break
+        kill -0 $game 2>/dev/null || fail "The game ended"
+        found="$(osascript "$folder/ask" $game 2> "$folder/error" | sed 's/: .*//' || true)"
+        [ "$found" != "$wanted" ] || break
         sleep 0.05
     done
-    [ "$heard" = "$wanted" ] || { echo "A screen reader hears \"$heard\" in place of \"$wanted\"." >&2; cat "$folder/error" "$folder/game" >&2
-        osascript -e "tell application \"System Events\" to get entire contents of window 1 of (first process whose unix id is $game)" >&2 || true
-        exit 1
-    }
-    echo "$heard, $(osascript "$folder/keys" $game 2>&1 || true)"
+    [ "$found" = "$wanted" ] || fail "A screen reader finds:
+$found
+in place of:
+$wanted"
+    echo "$found" | paste -sd ',' -
 }
-use() { osascript "$folder/use" $game "$@" > /dev/null; }
-play tools/speech/hands.txt
-hear "Coins|AXButton|Paused, Go on"
-hear "Coins|AXButton|Settings"
-use AXPress
-hear "Coins|AXSlider|Sound|100"
-use set 50
-hear "Coins|AXSlider|Sound|50"
-use AXDecrement
-hear "Coins|AXSlider|Sound|45"
-use AXIncrement
-hear "Coins|AXSlider|Sound|50"
-kill $game
-wait $game 2>/dev/null || true
-play tools/speech/box.txt
-hear "Coins|AXCheckBox|Subtitles|1"
-use AXPress
-hear "Coins|AXCheckBox|Subtitles|0"
-use AXPress
-hear "Coins|AXCheckBox|Subtitles|1"
+# Waits until the system says that this one has the keys.
+keys() {
+    for _ in $(seq 100); do
+        got="$(osascript "$folder/keys" $game 2> "$folder/error" || true)"
+        [ "$got" != "$1" ] || { echo "The keys: $got"; return 0; }
+        sleep 0.05
+    done
+    fail "The keys: $got in place of $1"
+}
+use() { osascript "$folder/use" $game "$@"; }
+settings() { finds "AXSlider|Sound|$1" "AXButton|Picture" "AXButton|Screen ratio" "AXButton|Size of words" "AXButton|Language" "AXCheckBox|Whole screen|0" "AXCheckBox|Subtitles|$2" "AXButton|Back"; }
+finds "AXButton|Paused, Go on" "AXButton|Settings" "AXButton|Start again" "AXButton|Quit"
+keys "Coins|AXButton|Paused, Go on"
+under=0
+for number in 1 2 3 4; do
+    room="$(use $number at)"
+    set -- $room
+    [ $# = 3 ] && [ "$1" -gt "$under" ] && [ "$2" -gt 20 ] && [ "$3" -gt 10 ] || fail "Control $number has no place under the one before it: $room"
+    under="$1"
+done
+use 3 keys > /dev/null
+keys "Coins|AXButton|Start again"
+# "Paused" belonged to the first button only while that one had the keys.
+finds "AXButton|Go on" "AXButton|Settings" "AXButton|Start again" "AXButton|Quit"
+use 2 AXPress > /dev/null
+settings 100 1
+use 1 set 50 > /dev/null
+settings 50 1
+use 1 AXDecrement > /dev/null
+settings 45 1
+use 1 AXIncrement > /dev/null
+settings 50 1
+use 7 AXPress > /dev/null
+settings 50 0
+keys "Coins|AXCheckBox|Subtitles"
+use 7 AXPress > /dev/null
+settings 50 1

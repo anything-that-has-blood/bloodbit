@@ -1,7 +1,11 @@
 /// What a screen reader says of the menus, in a browser and on a computer.
 namespace bloodbit
 
-struct Speech { waiting: Vec<window.Said> = [], focus: u64 = 0, said: str = "", keyed: bool = true }
+/// What a screen reader knows of a control, and where the control was in the last turn.
+struct Known { spot: window.Spot, was: geo.Rect }
+
+/// `who` is the number of the screen reader that listens, 0 without one, and `corner` the pixel of the window at which the picture begins. `before` came with the control that has the keys: "Paused".
+struct Speech { waiting: Vec<window.Said> = [], who: u64 = 1, corner: geo.Vec2 = geo.Vec2.ZERO, told: Vec<Known> = [], focus: u64 = 0, before: str = "", keyed: bool = true, stands: geo.Rect = geo.Rect {} }
 
 /// Words for players who do not see the window: `app.announce("You found a key")`. The engine itself says which part of a menu has the keys, and what it is set to.
 pub fn App.announce(mut app: App, words: str) { if words != "" { app.speech.waiting.push(.News(words.clone())) } }
@@ -11,8 +15,13 @@ fn App.spoken(app: App, node: u64) -> window.Spot {
     let ui = app.menu.ui
     let own = ui.said(node)
     let beside = ui.label_before(node)
-    let spot = window.Spot { node, kind: if ui.is_field(node) { .Field } else if ui.is_button(node) { .Button } else { .Words }, name: if beside == "" { own } else if own == "" { beside } else { "$beside: $own" } }
-    if ui.is_check(node) {
+    let spot = window.Spot { node, kind: if ui.is_field(node) { .Field } else if ui.is_button(node) { .Button } else { .Words }, name: if beside == "" { own.clone() } else if own == "" { beside.clone() } else { "$beside: $own" } }
+    let place = ui.shown_place(node)
+    if place.size.x > 0.0 { spot.place = geo.Rect { at: place.at.add(app.speech.corner), size: place.size } }
+    if ui.is_field(node) {
+        spot.name = if beside == "" { ui.hint_of(node) } else { beside }
+        spot.state = own
+    } else if ui.is_check(node) {
         let on = ui.base_button_button_pressed(node)
         spot.kind = .Check(on)
         spot.state = if on { app.own_word("settings.on", "on") } else { app.own_word("settings.off", "off") }
@@ -24,26 +33,28 @@ fn App.spoken(app: App, node: u64) -> window.Spot {
     spot.marked()
 }
 
-/// What a screen reader wants, as the key that does it for the control that has the keys. Nothing when another control has them by now, or when this one says something else than the screen reader told.
+/// What a screen reader wants, as the key that does it, for a control that gets the keys for it. Nothing when the player cannot reach the control any more, or when it says something else than the screen reader told.
 fn App.grant(mut app: App, node: u64, mark: u32, wish: window.Wish) -> Vec<window.Event> {
-    let (focus, opened) = (app.menu.ui.hands.focus, app.menu.ui.hands.opened)
-    if focus == 0 || focus != node || opened != 0 && opened != node || !app.menu.ui.takes_keys() { return [] }
+    if !app.menu.ui.reaches(node) { return [] }
     let spot = app.spoken(node)
     if spot.mark != mark { return [] }
+    if wish == .Keys { app.lead_to(node); return [] }
     let key: Key = match spot.kind {
-        .Button | .Check(_) => { if wish != .Press { return [] }; .Enter }
+        .Button | .Check(_) => { if wish != .Press { return [] }; app.lead_to(node); .Enter }
         .Slider(at) => {
-            if !app.menu.ui.slides(node) { return [] }
+            if wish == .Press || !app.menu.ui.slides(node) { return [] }
+            if wish is .Set(to) && !(to >= 0.0 && to <= 100.0) { return [] }
+            app.lead_to(node)
             match wish {
-                .Press => return [],
                 .Less => .Left,
                 .More => .Right,
                 .Set(to) => {
                     let wanted = to.to_f64()
-                    if !(wanted >= 0.0 && wanted <= 100.0) || std.f64.round(wanted) == at || app.menu.ui.slide_to(node, wanted / 100.0) { return [] }
+                    if std.f64.round(wanted) == at || app.menu.ui.slide_to(node, wanted / 100.0) { return [] }
                     // Less than one step of this slider is still a wish to move it.
                     if wanted < at { .Left } else { .Right }
                 }
+                _ => return [],
             }
         }
         _ => return [],
@@ -51,20 +62,77 @@ fn App.grant(mut app: App, node: u64, mark: u32, wish: window.Wish) -> Vec<windo
     [.Key { key: key.number(), pressed: true, echo: false, held: window.Held {} }, .Key { key: key.number(), pressed: false, echo: false, held: window.Held {} }]
 }
 
+/// The keys go to a control, and the lists round it show it.
+fn App.lead_to(mut app: App, node: u64) { app.menu.ui.focus(node); app.menu.ui.bring_into_view(node) }
+
 /// What the player did in this turn, with the wishes of a screen reader as keys. Each one is asked when its turn comes, after what stands before it.
 fn App.as_done(mut app: App, event: window.Event) -> Vec<window.Event> { if event is .Asked { node, mark, wish } { app.grant(node, mark, wish) } else { [event.clone()] } }
 
 /// The control that has the keys, as a screen reader knows it, for tests and tools.
 pub fn App.keyed_spot(app: App) -> Option<window.Spot> { let focus = app.menu.ui.hands.focus; if focus != 0 && app.menu.ui.lives(focus) { .Some(app.spoken(focus)) } else { .None } }
 
-fn App.lay_speech(mut app: App) {
-    let focus = app.menu.ui.hands.focus
-    if focus == 0 || !app.menu.ui.lives(focus) { if app.speech.focus != 0 { app.speech.focus = 0; app.speech.waiting.push(.Off) }; return }
-    let spot = app.spoken(focus)
-    if app.menu.ui.is_field(focus) && focus == app.speech.focus || focus == app.speech.focus && spot.words() == app.speech.said { return }
-    app.speech.focus = focus
-    app.speech.said = spot.words()
-    app.speech.waiting.push(.On(spot))
+/// All controls that a screen reader can go to now, in their order.
+pub fn App.spots(app: App) -> Vec<window.Spot> { [app.spoken(node) for node in app.menu.ui.reachable()] }
+
+/// Notes who listens. Somebody new knows nothing yet.
+fn App.heed(mut app: App, who: u64, corner: geo.Vec2) {
+    app.speech.corner = corner
+    if who == app.speech.who { return }
+    app.speech = Speech { waiting: std.mem.take(mut app.speech.waiting), keyed: app.speech.keyed, focus: app.speech.focus, before: app.speech.before.clone(), who, corner }
 }
 
-fn App.say_keyed(mut app: App) { if app.desk.keyed != app.speech.keyed { app.speech.keyed = app.desk.keyed; app.speech.waiting.push(.Keyed(app.desk.keyed)) } }
+/// Tells what is new since the last turn: of each control, which controls there are, and which one has the keys. Without a screen reader it only keeps the words that came with the keys, for one that comes later.
+fn App.lay_speech(mut app: App) {
+    let focus = if app.menu.ui.lives(app.menu.ui.hands.focus) { app.menu.ui.hands.focus } else { 0 }
+    let moved = focus != app.speech.focus
+    // Its name had words of the turn in which it got the keys.
+    let bare: u64 = if moved && app.speech.before != "" { app.speech.focus } else { 0 }
+    if moved { app.speech.before = "" }
+    app.speech.focus = focus
+    if app.speech.who == 0 {
+        if moved { app.speech.before = std.text.join([(if one is .News(words) { words.clone() } else { "" }) for one in app.speech.waiting if one is .News(_)], ", ") }
+        return
+    }
+    let nodes = app.menu.ui.reachable()
+    let old = std.mem.take(mut app.speech.told)
+    let same = old.len() == nodes.len()
+    let keyed: Option<window.Spot> = .None
+    for i in 0..nodes.len() {
+        let spot = app.spoken(nodes[i])
+        let place = spot.place
+        let was = i
+        if i >= old.len() || old[i].spot.node != nodes[i] {
+            same = false
+            was = 0
+            while was < old.len() && old[was].spot.node != nodes[i] { was += 1 }
+        }
+        let known = was < old.len()
+        // What still moves is told when it rests.
+        if known && place != old[was].was { spot.place = old[was].spot.place }
+        if !known || spot != old[was].spot || spot.node == bare {
+            let named = known && old[was].spot.name != spot.name
+            if spot.node == focus && named { app.speech.before = "" }
+            let told = window.Spot { before: if spot.node == focus { app.speech.before.clone() } else { "" }, ..spot.clone() }
+            let says = spot.node == focus && (moved || !known || named || !(spot.kind is .Field) && old[was].spot.state != spot.state)
+            if !says || !known { app.speech.waiting.push(.Part(told.clone())) }
+            if says { keyed = .Some(told) }
+        } else if moved && spot.node == focus { keyed = .Some(spot.clone()) }
+        app.speech.told.push(Known { spot, was: place })
+    }
+    if !same { app.speech.waiting.push(.Parts(nodes)) }
+    if keyed is .Some(spot) { app.speech.waiting.push(.On(spot)) } else if moved && focus == 0 { app.speech.waiting.push(.Off) }
+}
+
+/// What a screen reader learns now. A page has a part that says all words after each other. Elsewhere those of the turn in which the keys move go with the control.
+fn App.take_said(mut app: App) -> Vec<window.Said> {
+    let all = std.mem.take(mut app.speech.waiting)
+    if std.os.target() is .Wasm { return all }
+    let all = window.joined(all)
+    for one in all { if one is .On(spot) && spot.before != "" { app.speech.before = spot.before.clone() } }
+    all
+}
+
+fn App.say_keyed(mut app: App) {
+    if app.desk.keyed != app.speech.keyed { app.speech.keyed = app.desk.keyed; app.speech.waiting.push(.Keyed(app.desk.keyed)) }
+    if app.speech.who != 0 && app.desk.window != app.speech.stands { app.speech.stands = app.desk.window; app.speech.waiting.push(.Stands(app.desk.window)) }
+}

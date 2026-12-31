@@ -1,5 +1,5 @@
 #!/bin/sh
-# Asks the system what a screen reader hears of the pause menu of coins, and lets it press a button, move a slider and switch a check box: `sh tools/hidden.sh sh tools/speech/linux.sh [PROGRAM]`. Needs dbus-daemon, at-spi2-core and gdbus.
+# Asks the system what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box: `sh tools/hidden.sh sh tools/speech/linux.sh [PROGRAM]`. Needs dbus-daemon, at-spi2-core and gdbus.
 # It has a bus of its own, so nothing on the desktop hears it. The screen reader comes when the game runs already.
 set -e
 cd "$(dirname "$0")/../.."
@@ -11,68 +11,85 @@ bus=$!
 for _ in $(seq 100); do [ -s "$folder/address" ] && break; sleep 0.1; done
 DBUS_SESSION_BUS_ADDRESS="$(cat "$folder/address")"
 export DBUS_SESSION_BUS_ADDRESS
-# The keys come from a file. All the rest the screen reader does itself.
-play() { BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$1" BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 & game=$!; }
-play tools/speech/hands.txt
+# The key that opens the menu comes from a file. All the rest the screen reader does itself.
+BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS=tools/speech/hands.txt BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
+game=$!
 sleep 1
 properties=org.freedesktop.DBus.Properties
+face=org.a11y.atspi
 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method $properties.Set org.a11y.Status ScreenReaderEnabled '<true>' > "$folder/set"
 spoken="$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress | sed "s/^('//; s/',)\$//")"
-root=/org/a11y/atspi/accessible/root
-ask() { gdbus call --address "$spoken" --dest "$1" --object-path "$2" --method "$3" $4 $5 $6 2>/dev/null || true; }
-children() { ask "$1" "$2" org.a11y.atspi.Accessible.GetChildren | grep -o "'[^']*', *\(objectpath \)\?'[^']*'" | sed "s/', *\(objectpath \)\?'/ /; s/'//g"; }
-says() { ask "$1" "$2" org.a11y.atspi.Accessible.GetRoleName | cut -d"'" -f2; ask "$1" "$2" $properties.Get org.a11y.atspi.Accessible Name | cut -d"'" -f2; }
 fail() { echo "$1" >&2; cat "$folder/log" "$folder/game" >&2; exit 1; }
-# Waits until the control with the keys is this one, and keeps it in `part`.
-hear() {
-    wanted="$1"
-    heard=""
-    for _ in $(seq 600); do
-        kill -0 $game || { cat "$folder/game" >&2; exit 1; }
-        app="$(children org.a11y.atspi.Registry $root | head -1)"
+# A thing is two words: its bus and its path. `ask BUS PATH METHOD [VALUE...]`.
+ask() {
+    to="$1" path="$2" method="$3"
+    shift 3
+    gdbus call --address "$spoken" --dest "$to" --object-path "$path" --method "$method" "$@" 2>/dev/null < /dev/null || true
+}
+children() { ask "$1" "$2" $face.Accessible.GetChildren | grep -oE "'[^']*', *(objectpath )?'[^']*'" | sed -E "s/', *(objectpath )?'/ /; s/'//g"; }
+says() { echo "$(ask "$1" "$2" $face.Accessible.GetRoleName | cut -d"'" -f2)|$(ask "$1" "$2" $properties.Get $face.Accessible Name | cut -d"'" -f2)"; }
+press() { ask "$1" "$2" $face.Action.DoAction 0; }
+# The first of the two numbers of a state has the bit 2 for the window with the keys, 16 for a box that is on, 4096 for the control with the keys.
+has() { state="$(ask "$1" "$2" $face.Accessible.GetState | grep -oE '[0-9]{3,}' | head -1)"; [ $((${state:-0} & $3)) != 0 ]; }
+# Waits until the menu has these controls in this order, and keeps their places in `all`. What a button is set to ("Picture: Fine") is left out: it depends on the computer.
+finds() {
+    wanted="$(printf '%s\n' "$@")"
+    found=""
+    for _ in $(seq 400); do
+        kill -0 $game 2>/dev/null || fail "The game ended"
+        app="$(children $face.Registry /org/a11y/atspi/accessible/root | head -1)"
         frame="$([ -z "$app" ] || children $app | head -1)"
-        part="$([ -z "$frame" ] || children $frame | head -1)"
-        [ -z "$part" ] || heard="$(says $part | paste -sd '|')"
-        [ "$heard" != "$wanted" ] || break
+        all="$([ -z "$frame" ] || children $frame)"
+        found="$(echo "$all" | while read -r one; do [ -z "$one" ] || says $one; done | sed 's/: .*//')"
+        [ "$found" != "$wanted" ] || break
         sleep 0.05
     done
-    [ "$heard" = "$wanted" ] || fail "A screen reader hears \"$heard\" in place of \"$wanted\"."
-    echo "$heard"
+    [ "$found" = "$wanted" ] || fail "A screen reader finds:
+$found
+in place of:
+$wanted"
+    echo "$found" | paste -sd ',' -
 }
-press() { ask "$1" "$2" org.a11y.atspi.Action.DoAction 0; }
-# Waits until a question about `part` has this answer: `becomes ANSWER METHOD [WORD...]`.
+# The place of the control with this number, from 1.
+place() { echo "$all" | sed -n "$1p"; }
+# Waits until a question has this answer: `becomes ANSWER BUS PATH METHOD [VALUE...]`.
 becomes() {
     answer="$1"
     shift
     for _ in $(seq 200); do
-        got="$(ask $part "$@")"
+        got="$(ask "$@")"
         [ "$got" != "$answer" ] || return 0
         sleep 0.05
     done
-    fail "$wanted says $got in place of $answer"
+    fail "$3 says $got in place of $answer"
 }
-hear "push button|Paused, Go on"
-hear "push button|Settings"
-settings="$part"
-[ "$(press $settings)" = "(true,)" ] || fail "Nobody can press the button"
-hear "slider|Sound"
-for one in "$app|application|Coins" "$frame|frame|Coins"; do [ "${one%%|*}|$(says ${one%%|*} | paste -sd '|')" = "$one" ] || { echo "Not $one" >&2; exit 1; }; done
-becomes "(<100.0>,)" $properties.Get org.a11y.atspi.Value CurrentValue
-[ "$(press $settings)" = "(false,)" ] || fail "A button that is gone was pressed"
-ask $part $properties.Set org.a11y.atspi.Value CurrentValue "<50.0>" > "$folder/set"
-becomes "(<50.0>,)" $properties.Get org.a11y.atspi.Value CurrentValue
-hear "slider|Sound"
-echo "The screen reader opened the settings and moved the slider to 50."
+waits() { for _ in $(seq 200); do if "$@"; then return 0; fi; sleep 0.05; done; fail "Not so: $*"; }
 
-kill $game
-wait $game 2>/dev/null || true
-play tools/speech/box.txt
-hear "check box|Subtitles"
-# The first of the two numbers of its state has the bit 16 while the box is on.
-on() { state="$(ask $part org.a11y.atspi.Accessible.GetState | grep -o '[0-9]\{3,\}' | head -1)"; [ $((${state:-0} & 16)) != 0 ] && echo on || echo off; }
-for wanted in off on; do
-    [ "$(press $part)" = "(true,)" ] || fail "Nobody can switch the check box"
-    for _ in $(seq 200); do [ "$(on)" != $wanted ] || break; sleep 0.05; done
-    [ "$(on)" = $wanted ] || fail "The check box is not $wanted"
+finds "push button|Paused, Go on" "push button|Settings" "push button|Start again" "push button|Quit"
+settings="$(place 2)"
+again="$(place 3)"
+for one in "$app|application|Coins" "$frame|frame|Coins"; do [ "${one%%|*}|$(says ${one%%|*})" = "$one" ] || fail "Not $one"; done
+[ "$(ask $again $face.Component.GrabFocus)" = "(true,)" ] || fail "Nobody can give the button the keys"
+# "Paused" belonged to the first button only while that one had the keys.
+finds "push button|Go on" "push button|Settings" "push button|Start again" "push button|Quit"
+if has $frame 2; then waits has $again 4096; echo "\"Start again\" has the keys."; else echo "This desktop gives no window the keys."; fi
+room="$(ask $again $face.Component.GetExtents 'uint32 1' | sed 's/[^0-9-]/ /g')"
+set -- $room
+[ $# = 4 ] && [ "$3" -gt 20 ] && [ "$4" -gt 10 ] || fail "The button has no place: $room"
+ask $frame $face.Component.GetAccessibleAtPoint $(($1 + $3 / 2)) $(($2 + $4 / 2)) 'uint32 1' | grep -q "'${again#* }'" || fail "The button is not at its place: $room"
+[ "$(press $settings)" = "(true,)" ] || fail "Nobody can press the button"
+finds "slider|Sound" "push button|Picture" "push button|Screen ratio" "push button|Size of words" "push button|Language" "check box|Whole screen" "check box|Subtitles" "push button|Back"
+[ "$(press $settings)" = "(false,)" ] || fail "A button that is gone was pressed"
+slider="$(place 1)"
+box="$(place 7)"
+becomes "(<100.0>,)" $slider $properties.Get $face.Value CurrentValue
+ask $slider $properties.Set $face.Value CurrentValue '<50.0>' > "$folder/set"
+becomes "(<50.0>,)" $slider $properties.Get $face.Value CurrentValue
+echo "The screen reader opened the settings and moved the slider to 50."
+off() { ! has "$@"; }
+waits has $box 16
+for wanted in off has; do
+    [ "$(press $box)" = "(true,)" ] || fail "Nobody can switch the check box"
+    waits $wanted $box 16
 done
 echo "The screen reader switched the check box off and on."
