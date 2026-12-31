@@ -164,7 +164,7 @@ For large role-playing games, colonies, cities and factories. **Optional package
 **Optional packages** too, with the [contract for packages](packages.md).
 
 - **Action** ([#70](https://github.com/anything-that-has-blood/bloodbit/issues/70)): blows, weapons that shoot, ledges, climbing, swimming, sliding and cover work ([feats.md](feats.md)). Open: a person must judge how it feels, and fair hits over a network ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43)).
-- **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): the package is there. Left: lips that follow the sound of a voice and not its letters, and people who find their own way round walls.
+- **Film scenes** ([#71](https://github.com/anything-that-has-blood/bloodbit/issues/71)): the package is there. Lips follow the sound of a voice. Left: people who find their own way round walls, and a person must judge the lips on a face of a human.
 
 ## An open world the size of a large city
 

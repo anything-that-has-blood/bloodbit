@@ -1,0 +1,126 @@
+/// The mouth of a whole voice, as some moments with a soft way between them, and as lines of text that a person can read and change.
+namespace sound
+
+/// The mouth over the time of a voice. `sound.lips_of(bytes)` listens to a file, `sound.read_lips(text)` reads what a person changed.
+@derive(Eq) pub struct LipTrack { moments: Vec<(f32, Lips)> = [] }
+
+/// Between two moments no value is farther beside the straight way than this.
+const STRAY: f32 = 0.1
+
+/// Listens to a voice from a file (Ogg Vorbis or WAV).
+pub fn lips_of(bytes: [u8]) -> LipTrack fails { Error } {
+    if is_wave(bytes) { let wave = read_wave(bytes, 1)?; return lips_in(wave.numbers, wave.rate) }
+    let file = Vorbis.open(bytes.to_vec())?
+    let reading = file.read_from(0)
+    let numbers: Vec<f32> = []
+    while file.read(mut reading, mut numbers) {}
+    let many = std.num.min(numbers.len() / file.channels, file.length)
+    let one: Vec<f32> = Vec.with_capacity(many)
+    for i in 0..many { let sum: f32 = 0.0; for k in 0..file.channels { sum += numbers[i * file.channels + k] }; one.push(sum / file.channels.to_f32()) }
+    lips_in(one, file.rate)
+}
+
+/// Listens to a voice in numbers from -1 to 1. It knows the whole voice from the start, so nothing is late.
+pub fn lips_in(numbers: [f32], rate: u32) -> LipTrack {
+    let ear = Listener.new(rate)
+    // The first look has its middle at the start, and the last one at the end.
+    let half = LOOK / 2 * rate.to_u64() / LOW_RATE + REACH / 2
+    let padded: Vec<f32> = Vec.filled(half, 0.0f32)
+    padded.append_copy(numbers.to_vec())
+    for _ in 0..half + REACH { padded.push(0.0) }
+    let looks = ear.look(padded)
+    let strong: Vec<f32> = [one.strength for one in looks]
+    strong.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    ear.most = if strong.len() > 0 { strong[strong.len() * 19 / 20] } else { 0.0 }
+    for one in looks { ear.learn(one) }
+    let glass = std.mem.replace(mut ear.glass, Option.None) ?? return LipTrack {}
+    let raw = [glass.lips(one, ear.pitch, ear.most) for one in looks]
+    let soft: Vec<Lips> = []
+    for i in 0..raw.len() { soft.push(rounded(mean_of(raw[if i > SOFT / 2 { i - SOFT / 2 } else { 0 }..std.num.min(i + SOFT / 2 + 1, raw.len())]))) }
+    LipTrack { moments: thinned(soft) }
+}
+
+fn hundredth(value: f32) -> f32 { std.f32.floor(geo.clamp(value, 0.0, 1.0) * 100.0 + 0.5) / 100.0 }
+/// In whole hundredths, as in the text, so that a track from the text is the same one.
+fn rounded(one: Lips) -> Lips { Lips { open: hundredth(one.open), wide: hundredth(one.wide), round: hundredth(one.round), loud: hundredth(one.loud) } }
+
+fn between(a: Lips, b: Lips, share: f32) -> Lips { Lips { open: geo.mix(a.open, b.open, share), wide: geo.mix(a.wide, b.wide, share), round: geo.mix(a.round, b.round, share), loud: geo.mix(a.loud, b.loud, share) } }
+/// Silence is as far as can be from the faintest sound.
+fn apart(a: Lips, b: Lips) -> f32 { if (a.loud > 0.0) != (b.loud > 0.0) { return 1.0 }; std.f32.max(std.f32.max(std.f32.abs(a.open - b.open), std.f32.abs(a.wide - b.wide)), std.f32.max(std.f32.abs(a.round - b.round), std.f32.abs(a.loud - b.loud) * 0.5)) }
+
+/// Leaves out each moment that the way between its neighbours has already.
+fn thinned(all: [Lips]) -> Vec<(f32, Lips)> {
+    let made: Vec<(f32, Lips)> = []
+    let last: u64 = 0
+    for i in 0..all.len {
+        let keeps = i == 0 || i + 1 == all.len
+        if !keeps { for k in last + 1..=i { if apart(between(all[last], all[i + 1], (k - last).to_f32() / (i + 1 - last).to_f32()), all[k]) > STRAY { keeps = true; break } } }
+        if keeps { made.push((i.to_f32() / LOOKS_IN_SECOND.to_f32(), all[i])); last = i }
+    }
+    made
+}
+
+/// The mouth so many seconds after the start. Before the start and after the end it is closed and quiet.
+pub fn LipTrack.at(me: LipTrack, seconds: f32) -> Lips {
+    let many = me.moments.len()
+    if many == 0 || seconds < me.moments[0].0 || seconds > me.moments[many - 1].0 { return Lips {} }
+    let (low, high) = (0u64, many - 1)
+    while high - low > 1 { let middle = (low + high) / 2; if me.moments[middle].0 <= seconds { low = middle } else { high = middle } }
+    let (from_, to) = (me.moments[low].0, me.moments[high].0)
+    if to <= from_ { return me.moments[low].1 }
+    between(me.moments[low].1, me.moments[high].1, (seconds - from_) / (to - from_))
+}
+
+/// How many seconds it has.
+pub fn LipTrack.length(me: LipTrack) -> f32 { if me.moments.len() == 0 { 0.0 } else { me.moments[me.moments.len() - 1].0 } }
+
+/// A line for each moment: `0.42 open 60 wide 20 loud 80`, `0.55 closed loud 40`, `0.70 quiet`.
+pub fn LipTrack.text(me: LipTrack) -> str {
+    let text = ""
+    for (at, lips) in me.moments {
+        let all = whole_hundredths(at)
+        text.push("${all / 100}.${if all % 100 < 10 { "0" } else { "" }}${all % 100}")
+        let parts = [("open", lips.open), ("wide", lips.wide), ("round", lips.round)]
+        if lips.loud <= 0.0 && lips.open + lips.wide + lips.round <= 0.0 { text.push(" quiet\n"); continue }
+        let closed = true
+        for (name, value) in parts { if value > 0.0 { text.push(" $name ${whole_hundredths(value)}"); closed = false } }
+        if closed { text.push(" closed") }
+        text.push(" loud ${whole_hundredths(lips.loud)}\n")
+    }
+    text
+}
+
+fn whole_hundredths(value: f32) -> u64 { (value * 100.0 + 0.5).to_u64() }
+
+/// Reads the lines of `text`. A line with `#` in front is a remark. What nobody understands goes to `faults`, each with its line.
+pub fn read_lips(text: str, mut faults: Vec<str>) -> LipTrack {
+    let made = LipTrack {}
+    let row: u32 = 0
+    for line in text.lines() {
+        row += 1
+        let words: Vec<str> = [one.clone() for one in line.trim().split(" ") if one != ""]
+        if words.len() == 0 || words[0].starts_with("#") { continue }
+        let at = seconds_in(words[0]) ?? { faults.push("$row: `${words[0]}` is no time. A line is such as `0.42 open 60 wide 20 loud 80`"); continue }
+        if made.moments.len() > 0 && at < made.moments[made.moments.len() - 1].0 { faults.push("$row: ${words[0]} comes before the line above it"); continue }
+        let lips = Lips {}
+        let i: u64 = 1
+        while i < words.len() {
+            if words[i] == "quiet" || words[i] == "closed" { i += 1; continue }
+            let value = if i + 1 < words.len() { seconds_in(words[i + 1]) } else { Option<f32>.None }
+            let share = hundredth((value ?? 0.0) / 100.0)
+            match words[i] {
+                "open" => lips.open = share,
+                "wide" => lips.wide = share,
+                "round" => lips.round = share,
+                "loud" => lips.loud = share,
+                _ => { faults.push("$row: nobody understands `${words[i]}`. There are open, wide, round and loud with a number up to 100, closed and quiet"); break }
+            }
+            if value is .None { faults.push("$row: after `${words[i]}` stands a number from 0 to 100"); break }
+            i += 2
+        }
+        made.moments.push((at, lips))
+    }
+    made
+}
+
+fn seconds_in(word: str) -> Option<f32> { let value = std.num.parse_f32(word) ?? return .None; if value.is_finite() && value >= 0.0 { .Some(value) } else { .None } }

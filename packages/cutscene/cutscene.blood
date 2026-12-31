@@ -2,7 +2,7 @@
 /// `begin` plays one of its scenes from where all people stand.
 namespace cutscene
 
-@derive(papers.Kept) struct Person { name: str, node: bloodbit.Node, walk: f32, run: f32, high: f32, gait: bloodbit.Gait, lively: bool = false, mouth: str = "", mood: str = "", shapes: Vec<str> = [], paces: bool = false, idle: str = "" }
+@derive(papers.Kept) struct Person { name: str, node: bloodbit.Node, walk: f32, run: f32, high: f32, gait: bloodbit.Gait, lively: bool = false, mouth: str = "", mood: str = "", shapes: Vec<str> = [], paces: bool = false, idle: str = "", @papers.Kept(how: "stays") lips: sound.Lips = sound.Lips {} }
 @derive(papers.Kept) struct Lamp { name: str, node: bloodbit.Node, light: bloodbit.Light }
 
 /// A line of a story in its scene there.
@@ -30,6 +30,10 @@ struct Box { panel: bloodbit.Control = bloodbit.Control {}, who: bloodbit.Contro
     lamps: Vec<Lamp> = []
     @papers.Kept(how: "stays") voices: std.Map<str, bloodbit.Sound> = std.Map.new()
     @papers.Kept(how: "stays") sounds: std.Map<str, bloodbit.Sound> = std.Map.new()
+    /// The mouths of the voices, the voices that nobody listened to yet, and the files that are still to come.
+    @papers.Kept(how: "stays") mouths: std.Map<str, sound.LipTrack> = std.Map.new()
+    @papers.Kept(how: "stays") unheard: std.Map<str, Vec<u8>> = std.Map.new()
+    @papers.Kept(how: "stays") coming: Vec<(str, str)> = []
     values: std.Map<str, f32> = std.Map.new()
     /// What the story says in the scene that begins, and its facts then.
     @papers.Kept(how: "stays") heard: Vec<Heard> = []
@@ -66,11 +70,12 @@ pub fn open(mut app: bloodbit.App, name: str) -> Cutscene {
 
 /// The file is there now. In `enter` and `turn` it comes some frames after `open`, and a scene that shall begin waits for it.
 fn Cutscene.arrive(mut me: Cutscene, mut app: bloodbit.App) -> bool {
-    if me.wants == "" { return true }
-    let bytes = app.bytes(me.wants) ?? return false
-    let path = std.mem.take(mut me.wants)
-    me.take_text(mut app, path, std.text.from_utf8(bytes) ?? "")
-    true
+    if me.wants != "" {
+        let bytes = app.bytes(me.wants) ?? return false
+        let path = std.mem.take(mut me.wants)
+        me.take_text(mut app, path, std.text.from_utf8(bytes) ?? "")
+    }
+    me.take_voices(mut app)
 }
 
 fn from_text(mut app: bloodbit.App, path: str, text: str) -> Cutscene { let made = Cutscene {}; made.take_text(mut app, path, text); made }
@@ -88,7 +93,7 @@ fn Cutscene.take_text(mut made: Cutscene, mut app: bloodbit.App, path: str, text
                 .Say(line) => if line.id != "" {
                     let key = "${take.name}.${line.id}"
                     words.push((key.clone(), line.words.clone()))
-                    if line.voiced { let _ = made.voices.insert(key.clone(), app.sound("${folder}voices/$key.ogg")) }
+                    if line.voiced { let _ = made.voices.insert(key.clone(), app.sound("${folder}voices/$key.ogg")); made.coming.push((key.clone(), "${folder}voices/$key${if line.lips { ".lips" } else { ".ogg" }}")) }
                 }
                 .Sound { name, .. } | .Music { name, .. } => if name != "" { let _ = made.sounds.insert(name.clone(), app.sound_at("$folder$name.ogg")) }
                 .Cover { .. } => if made.cover is .None { made.cover = .Some(app.scene.filters.len()); app.scene.filters.push(.{ shader: DARK, on: false, values: [0.0] }) }
@@ -152,7 +157,7 @@ pub fn Cutscene.skip(mut me: Cutscene) { me.hurry = me.plan is .Some(_) }
 
 /// Plays a scene of the file. One that plays already ends first.
 pub fn Cutscene.begin(mut me: Cutscene, mut app: bloodbit.App, scene: str) {
-    if me.wants != "" { me.wish = scene.clone(); return }
+    if me.waits() { me.wish = scene.clone(); return }
     me.wish = ""
     let at = me.script.take(scene) ?? { tell(mut app, "${me.script.file}: there is no scene `$scene`${meant(scene, me.script.names())}"); return }
     if me.plan is .Some(_) { me.finish(mut app, true) }
@@ -182,7 +187,9 @@ pub fn Cutscene.with_story(mut me: Cutscene, mut app: bloodbit.App, talk: story.
     let names = talk.book.scene_names()
     for take in me.script.takes { for cue in take.cues { if cue.deed is .Talk(name) { if !names.contains(name) { tell(mut app, "${me.script.file}:${cue.row}: the story has no scene `$name`${meant(name, names)}") } } } }
     app.other_words(talk.book.words())
-    for (key, path) in talk.book.voices() { let _ = me.voices.insert(key.clone(), app.sound_at("$path.ogg")) }
+    let written = talk.book.with_lips()
+    for (key, path) in talk.book.voices() { let _ = me.voices.insert(key.clone(), app.sound_at("$path.ogg")); me.coming.push((key.clone(), "$path${if written.contains(key) { ".lips" } else { ".ogg" }}")) }
+    let _ = me.take_voices(mut app)
 }
 
 /// Plays a scene in which people say what stands in a story: `me.film.begin_with(mut app, "meeting", mut me.talk.story)`.
@@ -221,6 +228,7 @@ fn put(mut scene: bloodbit.Scene, node: bloodbit.Node, at: geo.Place, turn: geo.
 fn Cutscene.show(mut me: Cutscene, mut app: bloodbit.App, plays: bool) {
     let plan = std.mem.replace(mut me.plan, Option.None) ?? return
     let (time, was) = (me.time, me.was)
+    if plays { me.move_lips(mut app, plan) }
     for i in 0..plan.tracks.len() { if plan.tracks[i].on { me.pose(mut app, plan, i, plays) } }
     for lamp in me.lamps {
         let name = "light ${lamp.name}"
@@ -347,7 +355,7 @@ impl bloodbit.Part for Cutscene {
     fn start(mut me: Cutscene, mut app: bloodbit.App) { if me.wants == "" && me.named() { me.look_over(mut app) } }
 
     fn before(mut me: Cutscene, mut app: bloodbit.App) {
-        if me.wants != "" { if !me.arrive(mut app) { return }; if me.named() { me.look_over(mut app) }; if me.wish != "" { let scene = me.wish.clone(); me.begin(mut app, scene); return } }
+        if me.waits() { if !me.arrive(mut app) { return }; if me.named() { me.look_over(mut app) }; if me.wish != "" { let scene = me.wish.clone(); me.begin(mut app, scene); return } }
         me.over = false
         if me.plan is .Some(_) {
             me.offer(mut app)

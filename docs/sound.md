@@ -43,6 +43,39 @@ Its dice are its own, so sounds change nothing in the game and tapes stay the sa
 - **Speech**: `app.sounds.hush(music, speech, 0.3)` makes the group `music` quiet while something in the group `speech` plays. Groups come from `app.sounds.group(1.0)`.
 - **Speed**: `fast: true` lets a car sound higher when it comes and lower when it goes (Doppler).
 
+## Lips
+
+What a mouth does with a voice, from its sound and in any language: how far it is `open` (ah), `wide` (ee, s) and `round` (oo), and how `loud` it is, each from 0 to 1. `lips.mouth()` says the same as one word: `.Quiet`, `.Closed`, `.Open`, `.Wide` or `.Round`.
+
+```blood
+let track = app.lips("assets/hello.ogg") ?? sound.LipTrack {} // in start: listens to the whole file once
+app.scene.speak(ada, track.at(app.sounds.at(voice) ?? -1.0)) // in each turn, with the voice that app.play gave
+app.scene.speak(ada, app.microphone_lips())                  // what a player says now, after app.microphone(true)
+```
+
+- `scene.speak` moves the shapes that the model has, with the names of ARKit (`jawOpen`), Oculus (`viseme_aa`), VRM (`aa`) or VRoid. It answers false when there are none: then move a mouth of your own by the numbers, as [the case `lips`](../examples/farewell/cases.blood) does.
+- [Film scenes](cutscene.md#faces) do all this by themselves.
+- `tools/bit farewell.cases open`, case `lips`, shows it, also with your own voice.
+- **To change it by hand**: `tools/bit lips assets/hello.ogg` writes `assets/hello.lips`, lines such as `0.42 open 60 wide 20 loud 80` or `0.55 closed loud 40`. Give `app.lips` this file instead, and the game does not listen at all.
+- Without the text, listening takes less than 2 ms for each second of a voice (Intel Xeon at 2.3 GHz), once.
+- It works with numbers only, without a model or a service, and the same file gives the same mouth on each system. The microphone is not on the tape, so use its mouth to show it and not for rules.
+
+How it works: 100 times a second it takes the pitch away and keeps the tones that the throat lets through. The lowest of them rises when the jaw opens. The balance of the tones round 1,000 and 2,000 Hz tells wide from round. A sound with only low tones is a closed mouth, a hiss is a nearly closed one.
+
+How well: four people read 240 sentences (CMU ARCTIC, English), and for each moment it is known which sound they say. The likeness of the mouth to these sounds, where 1 is the same and 0 is chance:
+
+| | open | wide | round | by letters, open |
+| --- | --- | --- | --- | --- |
+| from the file | 0.74 to 0.78 | 0.56 to 0.67 | 0.39 to 0.50 | 0.04 to 0.12 |
+| while somebody speaks | 0.66 to 0.78 | 0.55 to 0.72 | 0.39 to 0.51 | |
+
+Limits:
+
+- `m`, `b` and `p` nearly close the mouth, but in 36 to 69 % of these moments the word for it is round and not closed. `n` closes it like `m`, though the lips of a person stay open, and `l` looks round.
+- The English `oo` of many people is said with the tongue in front, and then it looks partly wide.
+- One voice for each file. Music or noise behind it spoils the mouth. Nobody tried a whisper, a song or a child.
+- The microphone is some 40 ms late, and it needs the first moments of a voice to learn how loud and how high it is.
+
 ## Is it right?
 
 `tools/bit GAME hear` says what sounds, how loud, from which side and behind how much of a wall:

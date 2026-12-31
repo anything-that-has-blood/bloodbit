@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **Roads and rivers on a round world**: `globe.Ways` cuts them into the ground of a planet, for the picture and for bodies. `globe.run_down` finds the way of the water to the sea, a river runs along its bed, a road climbs evenly, and `bridges` tells where it goes over a river ([globe.md](globe.md#roads-and-rivers), example `landfall`).
+- **Lips follow the sound of a voice**, in film scenes by themselves and in a game with `app.lips` and `scene.speak`, also for a player who speaks into the microphone (`app.microphone_lips`). `tools/bit lips VOICE` writes the mouth as a text that you can change ([sound.md](sound.md#lips)).
 - **A movement from a video**: the line `film` in `tools/models/models.sh` takes the movement of a person out of a video, also from your phone, as a clip for each figure ([rigging.md](rigging.md#a-movement-from-a-video)).
 - **Shadows of lamps cost little where nothing moves**: a shadow picture is painted again only when something in the reach of its lamp changed, and what lies beyond the reach is left out. A game does nothing for it ([drawing.md](drawing.md#shadow-pictures-of-lamps-stay)).
 - **Lamps in the rooms of `quarters` throw shadows** with `scene.many_lamps = true` in `start`, so their light stays in their room. `scene.lamp_pictures = 48` lets 8 lamps have one in place of 4 ([quarters.md](quarters.md#limits)).

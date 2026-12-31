@@ -129,9 +129,10 @@ me.film.begin_with(mut app, "meeting", mut me.talk.story)          // instead of
 A model with [shapes for its face](assets.md) uses them by itself:
 
 - **Mood**: `Ada (sad): Oh.` sets the shape with this name, `Sad`, as long as the line lasts. A model without it stays calm.
-- **Lips**: the mouth follows the letters over the length of the voice, not the sound. It looks for shapes such as `jawOpen`, `mouthOpen` or `viseme_aa`; `film.person("Ada", ada, mouth: "Open")` names another one.
+- **Lips**: the mouth follows the [sound of the voice](sound.md#lips): open, wide, round, closed and quiet. A line without a voice goes by its letters. It looks for shapes such as `jawOpen`, `mouthOpen` or `viseme_aa`; `film.person("Ada", ada, mouth: "Open")` names another one that opens.
+- **Lips by hand**: `tools/bit lips voices/gate.halt.ogg` writes a text beside the voice. Change it, and write `lips` behind `voice` in the line: `#halt voice lips`. Then the game reads the text and does not listen.
 - **Eyes** blink when a shape has `blink` in its name.
-- `film.mouth("Ada")` is the same from 0 to 1, for a figure that the game moves itself.
+- `film.lips("Ada")` has `open`, `wide`, `round` and `loud` from 0 to 1, for a figure that the game moves itself. `film.mouth("Ada")` is only how far it is open.
 
 ## For agents
 
@@ -145,7 +146,7 @@ tools/bit farewell "cutscene check"                             # what is wrong 
 - In a test: `film.watches = true`, play the scene to its end, and `assert film.told == []`, as in [the tests of farewell](../examples/farewell/farewell_tests.blood).
 - Mistakes in the text stand in `app.faults` at the start, with the line and the name that was meant: also people, places and lights that the game has not named.
 - `"cutscene where"` says which scene plays and how far it is, `"cutscene scenes"` which there are, and `"cutscene cuts"` gives the list again.
-- `tools/bit farewell.cases open` shows a person each camera, the light and the faces alone.
+- `tools/bit farewell.cases open` shows a person each camera, the light, the faces and the lips alone.
 - A figure without clips glides, so a scene can be made with boxes first.
 - People walk straight from place to place and do not see walls: give them the places round a corner.
 - A file that a level opens in `enter` is there some frames later. `begin` waits for it, `begin_with` does not. A scene with `black` in it belongs into `start`, because its shader must be there from the start.

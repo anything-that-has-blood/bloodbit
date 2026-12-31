@@ -75,7 +75,7 @@ fn turn(mut me: Town, mut app: bloodbit.App) {
 The name after `#` is the name of the line in the [file of languages](people.md): `#halt` in the scene `gate` is `halt` in the table `[de.gate]`. Quests are `ring` and `ring_find` in `[de.quest]`, names stand in `[de.people]`, and the buttons in
 `[de.talk]` (`next`, `auto`, `hurry`, `past`, `close`). `tools/bit GAME check words` finds what is missing.
 
-`#halt voice` also plays `voices/gate.halt.ogg` beside the story. There is one voice for all languages.
+`#halt voice` also plays `voices/gate.halt.ogg` beside the story. There is one voice for all languages. With `#halt voice lips` a text for the mouth lies beside it, see [lips](sound.md#lips).
 
 ## What is checked
 

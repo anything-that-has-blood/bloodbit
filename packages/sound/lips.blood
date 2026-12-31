@@ -1,0 +1,263 @@
+/// The mouth of somebody who speaks, from the sound of the voice alone: no words, no language, nothing that was trained.
+///
+/// A voice is a buzz or a hiss that goes through the mouth, and the mouth makes some of its tones loud: the formants. The first one goes up when the jaw goes down.
+/// The second one goes up when the lips are drawn wide with the tongue in front, and down when they are round. So 100 times in a second:
+/// the tones up to 5,500 Hz go into a curve of 12 numbers (linear prediction), which shows the mouth without the buzz, and four places of this curve tell the shape.
+/// Small people have a high voice and a short throat with higher formants, so the height of the voice moves these places.
+namespace sound
+
+/// What a mouth does at one moment, each from 0 to 1. All others at 0 while `loud` is not: the lips are closed, as for an `m`.
+@derive(Copy, Eq, std.Show) pub struct Lips {
+    /// How far the jaw is down: `a`.
+    pub open: f32 = 0.0
+    /// How far the corners are drawn apart: `i`, `e`, `s`.
+    pub wide: f32 = 0.0
+    /// How far the lips come together and forward: `o`, `u`, `w`.
+    pub round: f32 = 0.0
+    /// How loud the voice is, against its own loud moments. 0 is silence.
+    pub loud: f32 = 0.0
+}
+
+/// The one word for a mouth.
+@derive(Copy, Eq, std.Show) pub enum Mouth { Quiet, Closed, Open, Wide, Round }
+
+/// The numbers in a second that are looked at, how many come between two looks and how many one look takes.
+const LOW_RATE: u64 = 11000
+const EVERY: u64 = 110
+const LOOK: u64 = 280
+pub const LOOKS_IN_SECOND: u64 = LOW_RATE / EVERY
+const PLACES: u64 = 12
+/// The curve is read each 50 Hz, from 100 Hz on.
+const LINES: u64 = 98
+const LINE: f32 = 50.0
+const FIRST_LINE: f32 = 100.0
+/// The filter between the two rates: so many places between two numbers, and so many numbers for each.
+const BETWEEN: u64 = 64
+const REACH: u64 = 64
+/// The buzz of a voice comes again after so many numbers: 400 Hz to 80 Hz.
+const HIGHEST: u64 = 27
+const LOWEST: u64 = 138
+/// A shape is the middle of so many looks.
+const SOFT: u64 = 5
+/// Decibels under the loud moments of a voice where silence begins, and how many more until it is as loud as it gets.
+const SILENT: f32 = -36.0
+const FULL: f32 = 30.0
+/// Under this nothing is a voice.
+const FAINTEST: f32 = 0.002
+
+/// What one look finds, before anybody knows how loud and how high this voice is as a whole.
+@derive(Copy) struct Glimpse { strength: f32 = 0.0, pitch: f32 = 0.0, buzz: f32 = 0.0, tilt: f32 = 0.0, curve: [f32; 12] = [0.0f32; 12] }
+
+/// The tables of all looks.
+struct Glass { sieve: Vec<f32>, edge: Vec<f32>, cosines: Vec<f32>, sines: Vec<f32> }
+
+fn Glass.new(rate: u32) -> Glass {
+    let glass = Glass { sieve: [], edge: [], cosines: [], sines: [] }
+    // A little under half of the lower rate, in turns for each number of the higher one.
+    let cut = 0.46 * std.f32.min(LOW_RATE.to_f32() / rate.to_f32(), 1.0)
+    for part in 0..BETWEEN {
+        let all: f32 = 0.0
+        for k in 0..REACH {
+            let at = k.to_f32() - (REACH / 2 - 1).to_f32() - part.to_f32() / BETWEEN.to_f32()
+            let wave = at * geo.TAU * cut
+            let tap = (if std.f32.abs(wave) < 0.0001 { 1.0 } else { geo.sin(wave) / wave }) * (0.54 + 0.46 * geo.cos(geo.PI * at / (REACH / 2).to_f32()))
+            glass.sieve.push(tap)
+            all += tap
+        }
+        for k in 0..REACH { glass.sieve[part * REACH + k] = glass.sieve[part * REACH + k] / all }
+    }
+    for i in 0..LOOK { glass.edge.push(0.54 - 0.46 * geo.cos(geo.TAU * i.to_f32() / (LOOK - 1).to_f32())) }
+    for line in 0..LINES {
+        let angle = geo.TAU * (FIRST_LINE + LINE * line.to_f32()) / LOW_RATE.to_f32()
+        for k in 1..=PLACES { glass.cosines.push(geo.cos(angle * k.to_f32())); glass.sines.push(geo.sin(angle * k.to_f32())) }
+    }
+    glass
+}
+
+/// One look at the last numbers of a voice.
+fn Glass.look(glass: Glass, sound: [f32]) -> Glimpse {
+    let middle: f32 = 0.0
+    for one in sound { middle += one }
+    middle = middle / LOOK.to_f32()
+    let flat: Vec<f32> = [one - middle for one in sound]
+    let all = shifted(flat, 0)
+    let made = Glimpse { strength: std.f32.sqrt(all / LOOK.to_f32()) }
+    if made.strength < FAINTEST { return made }
+    made.tilt = shifted(flat, 1) / all
+    // The buzz: how well the sound fits on itself a little later. The first good place counts, because twice and three times as far fit too.
+    let fits: Vec<f32> = []
+    let best: f32 = 0.0
+    for by in HIGHEST..=LOWEST { let fit = shifted(flat, by) / all * LOOK.to_f32() / (LOOK - by).to_f32(); fits.push(fit); if fit > best { best = fit } }
+    made.buzz = std.f32.min(best, 1.0)
+    for i in 1..fits.len() - 1 { if made.pitch == 0.0 && fits[i] > best * 0.9 && fits[i] >= fits[i - 1] && fits[i] >= fits[i + 1] { made.pitch = LOW_RATE.to_f32() / (HIGHEST + i).to_f32() } }
+    // High tones of a voice are quieter. This makes them even, and the edges soft.
+    let even: Vec<f32> = [flat[0] * glass.edge[0]]
+    for i in 1..LOOK { even.push((flat[i] - 0.95 * flat[i - 1]) * glass.edge[i]) }
+    made.curve = foretold(even)
+    made
+}
+
+/// How well a sound fits on itself, so many numbers later.
+fn shifted(sound: [f32], by: u64) -> f32 { let sum: f32 = 0.0; for i in by..sound.len { sum += sound[i] * sound[i - by] }; sum }
+
+/// The 12 weights that foretell each number best from those before it (Levinson and Durbin).
+fn foretold(sound: [f32]) -> [f32; 12] {
+    let fits: Vec<f32> = [shifted(sound, by) for by in 0..=PLACES]
+    let weights: [f32; 12] = [0.0f32; 12]
+    let left = fits[0] * 1.0001 + 0.000000001
+    for i in 0..PLACES {
+        let sum = fits[i + 1]
+        for k in 0..i { sum += weights[k] * fits[i - k] }
+        let turn = -sum / left
+        let old = weights
+        for k in 0..i { weights[k] = old[k] + turn * old[i - 1 - k] }
+        weights[i] = turn
+        left = left * (1.0 - turn * turn)
+    }
+    weights
+}
+
+/// How loud the mouth makes each line.
+fn Glass.curve(glass: Glass, weights: [f32; 12]) -> Vec<f32> {
+    let lines: Vec<f32> = Vec.with_capacity(LINES)
+    for line in 0..LINES {
+        let (real, turned) = (1.0f32, 0.0f32)
+        for k in 0..PLACES { real += weights[k] * glass.cosines[line * PLACES + k]; turned -= weights[k] * glass.sines[line * PLACES + k] }
+        lines.push(1.0 / (real * real + turned * turned + 0.000000001))
+    }
+    lines
+}
+
+/// The middle of the curve between two tones, in decibels.
+fn band(curve: [f32], from_: f32, to: f32) -> f32 {
+    let first = geo.clamp((from_ - FIRST_LINE) / LINE, 0.0, (LINES - 2).to_f32()).to_u64()
+    let end = geo.clamp((to - FIRST_LINE) / LINE, (first + 1).to_f32(), LINES.to_f32()).to_u64()
+    let sum: f32 = 0.0
+    for i in first..end { sum += curve[i] }
+    decibels_of(sum / (end - first).to_f32())
+}
+
+/// Decibels of a power, with the same last digit on each system.
+fn decibels_of(power: f32) -> f32 { geo.ln(std.f32.max(power, 0.000000000001)) * 4.3429448 }
+
+/// The lowest tone that the mouth makes loud.
+fn first_formant(curve: [f32]) -> f32 {
+    for i in 1..LINES - 1 {
+        if curve[i] < curve[i - 1] || curve[i] <= curve[i + 1] { continue }
+        let (a, b, c) = (decibels_of(curve[i - 1]), decibels_of(curve[i]), decibels_of(curve[i + 1]))
+        let round = a - 2.0 * b + c
+        return FIRST_LINE + LINE * (i.to_f32() + (if round < 0.0 { (a - c) * 0.5 / round } else { 0.0 }))
+    }
+    0.0
+}
+
+fn part_of(value: f32, none: f32, all: f32) -> f32 { geo.clamp((value - none) / (all - none), 0.0, 1.0) }
+
+/// The mouth of one look, for a voice with this height that is `most` in its loud moments.
+fn Glass.lips(glass: Glass, one: Glimpse, pitch: f32, most: f32) -> Lips {
+    let made = glass.shape(one, pitch, most)
+    // A breath before a word opens no mouth.
+    let share = geo.clamp(made.loud * 5.0, 0.0, 1.0)
+    Lips { open: made.open * share, wide: made.wide * share, round: made.round * share, loud: made.loud }
+}
+
+fn Glass.shape(glass: Glass, one: Glimpse, pitch: f32, most: f32) -> Lips {
+    if one.strength < FAINTEST { return Lips {} }
+    let loud = decibels_of(one.strength * one.strength / std.f32.max(most * most, FAINTEST * FAINTEST))
+    if loud < SILENT { return Lips {} }
+    let made = Lips { loud: std.f32.max(part_of(loud, SILENT, SILENT + FULL), 0.01) }
+    let curve = glass.curve(one.curve)
+    if one.buzz < 0.45 || one.tilt < 0.3 {
+        // A hiss: the teeth are nearly together. A low one (`sh`) has round lips, a high one (`s`) drawn ones.
+        made.open = 0.15
+        if one.tilt >= 0.0 { made.wide = 0.15 } else if band(curve, 2000.0, 3600.0) - band(curve, 4200.0, 5400.0) < -6.0 { made.wide = 0.4 } else { made.round = 0.55 }
+        return made
+    }
+    let small = if pitch > 0.0 { geo.clamp(geo.pow(pitch / 120.0, 0.4), 0.9, 1.45) } else { 1.0 }
+    let first = first_formant(curve) / small
+    let back = band(curve, 700.0 * small, 1300.0 * small) - band(curve, 1500.0 * small, 2700.0 * small)
+    // With closed lips the voice goes through the nose, and only its lowest tones are left.
+    let hum = band(curve, 150.0 * small, 400.0 * small) - band(curve, 500.0 * small, 2500.0 * small)
+    let through = 1.0 - part_of(hum, 17.0, 23.0)
+    made.open = std.f32.max(part_of(first, 250.0, 650.0), 0.15) * through
+    made.wide = part_of(-back, -4.0, 21.0) * (1.0 - 0.3 * part_of(first, 450.0, 750.0)) * through
+    made.round = part_of(back, 2.0, 12.0) * (1.0 - 0.8 * part_of(first, 500.0, 700.0)) * through
+    made
+}
+
+/// The word for this mouth.
+pub fn Lips.mouth(me: Lips) -> Mouth {
+    if me.loud <= 0.0 { return .Quiet }
+    if me.open < 0.12 && me.wide < 0.2 && me.round < 0.2 { return .Closed }
+    if me.round > me.open * 0.6 && me.round > me.wide { .Round } else if me.wide > me.open * 0.9 { .Wide } else { .Open }
+}
+
+fn mean_of(all: [Lips]) -> Lips {
+    let sum = Lips {}
+    for one in all { sum.open += one.open; sum.wide += one.wide; sum.round += one.round; sum.loud += one.loud }
+    let share = 1.0 / std.num.max(all.len, 1).to_f32()
+    Lips { open: sum.open * share, wide: sum.wide * share, round: sum.round * share, loud: sum.loud * share }
+}
+
+/// Listens to a voice that comes in pieces, such as that of the microphone: `let lips = me.ear.hear(app.microphone_sound())`.
+/// It learns how high and how loud the voice is while it listens, and is about 40 ms late.
+pub struct Listener {
+    /// Numbers in a second.
+    rate: u32 = 44100
+    glass: Option<Glass> = Option.None
+    come: Vec<f32> = []
+    /// How many numbers were there before those in `come`, and how many low ones were made.
+    gone: u64 = 0
+    made: u64 = 0
+    low: Vec<f32> = []
+    pitch: f32 = 0.0
+    pitches: f32 = 0.0
+    most: f32 = 0.0
+    last: Vec<Lips> = []
+}
+
+/// An ear for so many numbers in a second.
+pub fn Listener.new(rate: u32 = 44100) -> Listener { Listener { rate: std.num.max(rate, 8000) } }
+
+/// The looks at the next numbers of a voice.
+fn Listener.look(mut ear: Listener, numbers: [f32]) -> Vec<Glimpse> {
+    let glass = std.mem.replace(mut ear.glass, Option.None) ?? Glass.new(ear.rate)
+    for one in numbers { ear.come.push(if one - one == 0.0 { geo.clamp(one, -1.0, 1.0) } else { 0.0 }) }
+    let found: Vec<Glimpse> = []
+    while true {
+        let place = ear.made * ear.rate.to_u64()
+        let first = place / LOW_RATE - ear.gone
+        if first + REACH > ear.come.len() { break }
+        let part = place % LOW_RATE * BETWEEN / LOW_RATE * REACH
+        let sum: f32 = 0.0
+        for k in 0..REACH { sum += ear.come[first + k] * glass.sieve[part + k] }
+        ear.low.push(sum)
+        ear.made += 1
+        if ear.low.len() == LOOK { found.push(glass.look(ear.low)); ear.low = ear.low[EVERY..].to_vec() }
+    }
+    let used = std.num.min(ear.made * ear.rate.to_u64() / LOW_RATE - ear.gone, ear.come.len())
+    ear.come = ear.come[used..].to_vec()
+    ear.gone += used
+    ear.glass = .Some(move glass)
+    found
+}
+
+/// Learns the height of the voice. The middle of the last seconds counts.
+fn Listener.learn(mut ear: Listener, one: Glimpse) {
+    if one.buzz < 0.6 || one.pitch <= 0.0 || one.strength < ear.most * 0.1 { return }
+    ear.pitches = std.f32.min(ear.pitches + 1.0, 400.0)
+    ear.pitch += (one.pitch - ear.pitch) / ear.pitches
+}
+
+/// The mouth now, after these numbers from -1 to 1.
+pub fn Listener.hear(mut ear: Listener, numbers: [f32]) -> Lips {
+    for one in ear.look(numbers) {
+        ear.most = std.f32.max(one.strength, std.f32.max(ear.most * 0.9985, 0.01))
+        ear.learn(one)
+        let glass = std.mem.replace(mut ear.glass, Option.None) ?? continue
+        ear.last.push(glass.lips(one, ear.pitch, ear.most))
+        ear.glass = .Some(move glass)
+        if ear.last.len() > SOFT { ear.last = ear.last[1..].to_vec() }
+    }
+    mean_of(ear.last)
+}

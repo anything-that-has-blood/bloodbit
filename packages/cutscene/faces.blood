@@ -1,7 +1,6 @@
 /// Faces that speak: moods, lips and eyes, for the models that have shapes for them.
 namespace cutscene
 
-const MOUTHS: [str; 10] = ["jawopen", "mouthopen", "mouth_open", "viseme_aa", "vrc.v_aa", "mth_a", "aa", "ah", "a", "fcl_mth_a"]
 /// Seconds between two blinks, and how long one lasts.
 const BLINKS: f32 = 3.7
 const BLINK: f32 = 0.16
@@ -44,9 +43,55 @@ fn Plan.mouth(me: Plan, who: u64, time: f32) -> f32 {
     lips(one.words, (time - one.at) / if one.voice == "" { std.f32.min(long, letters_in(one.words) * LETTER) } else { long })
 }
 
-/// How far somebody has the mouth open who speaks in a scene, from 0 to 1, for a figure that the game moves by itself: `me.film.mouth("Ada")`.
-/// A model with a shape for it, such as `jawOpen`, gets it by itself.
-pub fn Cutscene.mouth(me: Cutscene, name: str) -> f32 { if me.plan is .Some(plan) { plan.mouth(me.who(name) ?? return 0.0, me.time) } else { 0.0 } }
+/// How the mouth of somebody is who speaks in a scene, for a figure that the game moves by itself: `me.film.lips("Ada")`. It follows the sound of the voice, and without a voice the letters.
+/// A model with shapes for a mouth, such as `jawOpen`, gets it by itself.
+pub fn Cutscene.lips(me: Cutscene, name: str) -> sound.Lips { if me.who(name) is .Some(who) { me.people[who].lips } else { sound.Lips {} } }
+
+/// How far this mouth is open, from 0 to 1.
+pub fn Cutscene.mouth(me: Cutscene, name: str) -> f32 { me.lips(name).open }
+
+/// Whether the text or a voice is not read yet.
+fn Cutscene.waits(me: Cutscene) -> bool { me.wants != "" || me.coming.len() > 0 }
+
+/// Takes the voices that were read. True when all are here.
+fn Cutscene.take_voices(mut me: Cutscene, mut app: bloodbit.App) -> bool {
+    let left: Vec<(str, str)> = []
+    for (key, path) in std.mem.take(mut me.coming) {
+        let bytes = app.bytes(path) ?? { left.push((key.clone(), path.clone())); continue }
+        if bytes.len() == 0 { continue }
+        if !path.ends_with(".lips") { let _ = me.unheard.insert(key.clone(), bytes); continue }
+        let faults: Vec<str> = []
+        let _ = me.mouths.insert(key.clone(), sound.read_lips(std.text.from_utf8(bytes) ?? "", mut faults))
+        for fault in faults { tell(mut app, "$path:$fault") }
+    }
+    me.coming = left
+    me.coming.len() == 0
+}
+
+/// How long a voice is, or 0 when nobody has it. A trial reads no sounds, but it has their files here.
+fn Cutscene.voice_length(me: Cutscene, app: bloodbit.App, key: str) -> f32 {
+    let long = if me.voices.lookup(key) is .Some(voice) { app.sounds.length(voice) } else { 0.0 }
+    if long > 0.0 { return long }
+    if me.unheard.get_view(key) is .Some(bytes) { (sound.seconds_of(bytes[0..bytes.len()]) ?? 0.0).to_f32() } else if me.mouths.get_view(key) is .Some(track) { track.length() } else { 0.0 }
+}
+
+/// Listens to a voice, once. It takes some thousandths of a second for each second of it.
+fn Cutscene.listen(mut me: Cutscene, key: str) {
+    let bytes = me.unheard.remove(key) ?? return
+    let track = sound.lips_of(bytes) ?? return
+    let _ = me.mouths.insert(key.clone(), track)
+}
+
+/// The mouths of all at this time. In each turn one voice that comes later is listened to, so that no turn has them all.
+fn Cutscene.move_lips(mut me: Cutscene, mut app: bloodbit.App, plan: Plan) {
+    for i in 0..me.people.len() {
+        me.people[i].lips = sound.Lips {}
+        let one = plan.said[plan.speaks(i, me.time) ?? continue]
+        me.listen(one.voice)
+        me.people[i].lips = if me.mouths.get_view(one.voice) is .Some(track) { track.at(me.time - one.at) } else { let open = plan.mouth(i, me.time); sound.Lips { open, loud: open } }
+    }
+    for one in plan.said { if one.at > me.time && me.unheard.contains(one.voice) { me.listen(one.voice); return } }
+}
 
 /// Finds the shapes of a model, and whether it has clips to walk. One without them stands with its clip and glides.
 fn Person.learn(mut me: Person, scene: bloodbit.Scene) {
@@ -58,7 +103,6 @@ fn Person.learn(mut me: Person, scene: bloodbit.Scene) {
         if me.idle == "" && small.contains("idle") { me.idle = name.clone() }
     }
     me.shapes = scene.faces(me.node)
-    for one in me.shapes { if me.mouth == "" && MOUTHS.to_vec().contains(one.lower()) { me.mouth = one.clone() } }
 }
 
 fn Cutscene.move_face(mut me: Cutscene, mut scene: bloodbit.Scene, plan: Plan, i: u64) {
@@ -74,7 +118,7 @@ fn Cutscene.move_face(mut me: Cutscene, mut scene: bloodbit.Scene, plan: Plan, i
         me.people[i].mood = mood.clone()
     }
     let mouth = me.people[i].mouth.clone()
-    if mouth != "" && mouth != mood { scene.face(node, mouth, plan.mouth(i, me.time), 0.0) }
+    if mouth == "" || mouth != mood { let _ = scene.speak(node, me.people[i].lips, mouth) }
     let since = geo.wrap(me.time + i.to_f32() * 1.3, BLINKS)
     let shut = if since < BLINK { 1.0 - std.f32.abs(since / BLINK * 2.0 - 1.0) } else { 0.0 }
     for one in me.people[i].shapes { if one.lower().contains("blink") { scene.face(node, one, shut, 0.0) } }
@@ -87,6 +131,8 @@ fn Cutscene.calm(mut me: Cutscene, mut scene: bloodbit.Scene) {
         if !scene.alive(node) { continue }
         if me.people[i].mood != "" { scene.face(node, me.people[i].mood, 0.0, 0.3) }
         me.people[i].mood = ""
-        for one in me.people[i].shapes { if one == me.people[i].mouth || one.lower().contains("blink") { scene.face(node, one, 0.0, 0.1) } }
+        me.people[i].lips = sound.Lips {}
+        if me.people[i].shapes.len() > 0 { let _ = scene.speak(node, sound.Lips {}, me.people[i].mouth) }
+        for one in me.people[i].shapes { if one.lower().contains("blink") { scene.face(node, one, 0.0, 0.1) } }
     }
 }
