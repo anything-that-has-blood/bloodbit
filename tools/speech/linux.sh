@@ -39,7 +39,7 @@ hear() {
     [ "$heard" = "$wanted" ] || fail "A screen reader hears \"$heard\" in place of \"$wanted\"."
     echo "$heard"
 }
-press() { ask $1 org.a11y.atspi.Action.DoAction 0; }
+press() { ask "$1" "$2" org.a11y.atspi.Action.DoAction 0; }
 # Waits until a question about `part` has this answer: `becomes ANSWER METHOD [WORD...]`.
 becomes() {
     answer="$1"
