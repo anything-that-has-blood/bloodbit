@@ -50,6 +50,7 @@ const GEAR = 14;
 const AXIS = 15;
 const KNOB = 16;
 const PEN = 19;
+const PASTED = 20;
 /// A fifth of a second: the parts of a browser have 128 numbers.
 const MOST_PARTS_HEARD = 68;
 /// The state of a pen, as in `packages/window/sdl.c`: it touches, it erases, its button is down, it is here.
@@ -384,6 +385,10 @@ export function windowCalls({ memory, canvas, files }) {
     let watched = false;
     let typed = "";
     let pasted = "";
+    const hearPasted = (text) => {
+        pasted = text;
+        waiting.push({ kind: PASTED });
+    };
     let caught = false;
     const notches = { across: 0, down: 0 };
     let rate = 0;
@@ -561,7 +566,7 @@ export function windowCalls({ memory, canvas, files }) {
     );
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-    addEventListener("paste", (event) => { pasted = event.clipboardData.getData("text"); });
+    addEventListener("paste", (event) => hearPasted(event.clipboardData.getData("text")));
     addEventListener("blur", () => { fingers.clear(); waiting.push({ kind: AWAY }); });
     document.addEventListener("pointerlockchange", () => { if (caught && !document.pointerLockElement) waiting.push({ kind: AWAY }); });
     written.addEventListener("input", onWritten);
@@ -608,8 +613,12 @@ export function windowCalls({ memory, canvas, files }) {
             return 1;
         },
         window_typed: (to, room) => BigInt(memory.putText(to, room, typed)),
-        window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
-        window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
+        window_copy(text, length) { navigator.clipboard?.writeText(memory.text(text, length)).catch(() => {}); },
+        window_ask_paste() { navigator.clipboard?.readText?.().then(hearPasted, () => {}); },
+        window_paste(to, room) {
+            memory.putText(to, room, pasted);
+            return BigInt(new TextEncoder().encode(pasted).length);
+        },
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
         window_tell: tell,

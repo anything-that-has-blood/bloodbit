@@ -31,7 +31,7 @@ tools/bit coins who lives
 
 - `app.report_problem()` does the same as F12, for a button in a menu.
 - `if app.debugs() { app.debug("Enemies", "12") }` gives lines that `state.md` has too. Without a condition they are always there.
-- A finished game for players has it only with `bloodbit.Window { problems: true }`. Then the folder lies beside the saves, and nothing goes out by itself (see [below](#players-send-it-to-you)). It holds all that the player typed, so say that to them. The words of the question are `problems.title`,
+- A finished game for players has it only with `bloodbit.Window { problems: true }`. Then the folder lies beside the saves, and nothing goes out by itself (see [below](#players-send-it-to-you)). It holds all that the player typed and pasted, so say that to them. The words of the question are `problems.title`,
   `problems.hint`, `problems.save`, `problems.copy` and `problems.skip` in the file of the languages.
 - The game does not hear F12 while this is on. `BLOODBIT_PROBLEMS=0` turns it off, and `BLOODBIT_PROBLEMS=1` turns it on also without a window.
 - After the question no key is down, as after a look at another window, and a caught mouse is free.

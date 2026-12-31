@@ -49,7 +49,9 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_write` | Shows (2), moves (1) or takes away (0) the keyboard on the screen, for a field at this place |
 | `window_capture` | Hides the pointer and keeps it. Its movements still come. May do nothing without a mouse |
 | `window_pointer` | The shape of the pointer: arrow, hand, text, move, cross. May do nothing |
-| `window_copy`, `window_paste` | The clipboard. May do nothing |
+| `window_copy` | Puts words on the clipboard. May do nothing |
+| `window_ask_paste` | The game wants the words on the clipboard: `PASTED` comes when they are there. May do nothing |
+| `window_paste` | The words of the last `PASTED`, at most as much as there is room, and how long all of them are |
 | `window_rumble` | Shakes the pad of a seat: heavy motor, light motor, seconds. With SDL only the phone itself, for a seat without a pad |
 | `SDL_GetGlobalProperties`, `SDL_GetGamepadProperties`, `SDL_GetPointerProperty`, `SDL_SetPointerProperty`, `SDL_GetNumberProperty`, `SDL_SetNumberProperty`, `SDL_GetFloatProperty`, `SDL_SetFloatProperty`, `SDL_GetGamepadFromID`, `SDL_OpenGamepad`, `SDL_CloseGamepad`, `SDL_SetGamepadSensorEnabled`, `SDL_RumbleGamepad`, `SDL_SetGamepadLED` | The gamepads through SDL (`pads.blood`): their seats, how they turn, shake and shine. A system without SDL has its own way there, as `.Wasm` does, and needs none of them |
 | `window_glass` | A stick and buttons on a screen that is touched. 0 where nobody touches |
@@ -74,7 +76,7 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_sound` | Puts sound behind what waits. Comes from the thread of the mixer |
 | `window_silence` | Closes the loudspeaker and what is left of the library |
 
-What `window_next` tells, with the numbers in `sdl.c`: 1 the end, 2 a key, 3 a button of the mouse, 4 a movement, 5 letters, 6 another size, 7 the player looks away or the system stops the game, 8 a button of a pad, 9 a stick or a trigger, 10 a pad came or went, 11 two fingers, 12 tilt, 13 a turn of the phone, 14 a wheel, pedals, a flight stick or a throttle came or went, 15 one of its axes, 16 one of its buttons, 17 how a pad turned in the hands, 18 a finger on the touchpad of a pad, 19 a pen with its pressure and its tilt.
+What `window_next` tells, with the numbers in `sdl.c`: 1 the end, 2 a key, 3 a button of the mouse, 4 a movement, 5 letters, 6 another size, 7 the player looks away or the system stops the game, 8 a button of a pad, 9 a stick or a trigger, 10 a pad came or went, 11 two fingers, 12 tilt, 13 a turn of the phone, 14 a wheel, pedals, a flight stick or a throttle came or went, 15 one of its axes, 16 one of its buttons, 17 how a pad turned in the hands, 18 a finger on the touchpad of a pad, 19 a pen with its pressure and its tilt, 20 words from the clipboard, also after Ctrl+V.
 
 - **A console needs 1, 6 to 10 only.** Buttons and sticks have the numbers of SDL, keys those of Godot. Four seats.
 - **Sleep:** 7 must come before the system stops the program, and the game must get one more turn after it: there it saves. `window_next` in `sdl.c` shows how, for phones.

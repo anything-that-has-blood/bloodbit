@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB, SPIN, RUB, PEN };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB, SPIN, RUB, PEN, PASTED };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -21,6 +21,8 @@ static char typed[256];
 static float wheel_x, wheel_y;
 static Happening waiting[64];
 static int waiting_count;
+
+void window_ask_paste(void) { if (waiting_count < (int)SDL_arraysize(waiting)) waiting[waiting_count++] = (Happening){.kind = PASTED}; }
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 // The log says when the loudspeaker takes sound after a start or a sleep, for the test with fingers.
@@ -829,6 +831,7 @@ int32_t window_next(Happening* to, SDL_Event* pad) {
                 made.pressed = event.key.down;
                 made.echo = event.key.repeat;
                 made.key = key_of(event.key.key);
+                if (event.key.down && !event.key.repeat && event.key.key == SDLK_V && held & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) window_ask_paste();
                 break;
             case SDL_EVENT_TEXT_INPUT:
                 made.kind = TEXT;
@@ -980,8 +983,7 @@ void window_copy(const uint8_t* text, uint64_t length) {
 uint64_t window_paste(uint8_t* text, uint64_t room) {
     char* held = SDL_GetClipboardText();
     uint64_t length = strlen(held);
-    if (length > room) length = room;
-    memcpy(text, held, length);
+    memcpy(text, held, SDL_min(length, room));
     SDL_free(held);
     return length;
 }

@@ -41,6 +41,21 @@ A phone that lies is only 232 points high with very large letters: three lines f
 - `menu.focus(button)` lets Enter, Space and the lower button of a gamepad press it. A button keeps the keys after a click too, so Space and the arrows do not reach the game: `menu.focus(bloodbit.Control {})` gives them back. A hidden button has no keys.
 - `menu.under_mouse()` is true while the mouse is on a panel or a list: ask it before the wheel moves the camera. `menu.writes()` is true while the player writes in a field: the keys do not reach `app.input` then.
 
+## Copy and paste
+
+A field of a menu copies, cuts and pastes by itself, with Ctrl and C, X and V, on a Mac with Cmd. For words that belong to no field, such as the code of a level, a saved game or an invitation:
+
+```blood
+if menu.clicked(copy) { app.copy_words(level.words()) }
+if menu.clicked(paste) { app.paste_words() }                              // behind a button: it asks for what is on the clipboard
+if app.pasted() is .Some(words) { me.level = read(words) ?? me.level }    // in a later turn, also after Ctrl+V without a button
+```
+
+- `app.pasted()` has the words for one turn, up to 16 MB with all their lines. A field that has the keys takes them for itself, in one line.
+- **They come from outside, so they can be anything.** Read them as a file from a stranger: what is wrong gives a message and no crash.
+- A browser gives the clipboard only after a click or a key, and with `paste_words` some ask the player first. When the player says no, nothing comes. Ctrl+V needs no question, so say it beside the button.
+- `tools/bit GAME paste some words` pastes in a test, and `tools/bit browser dist/GAME-web paste some words` in the page. A tape and a report hold what was pasted, as they hold what was typed ([shipping.md](shipping.md)).
+
 ## Signs over things
 
 ```blood

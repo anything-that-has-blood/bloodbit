@@ -117,7 +117,7 @@ again = true
 ## Reports after a crash
 
 With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
-the player, and says what is in the report, also that it has all that was typed. The game stands still for so long. Nothing goes out without a click on "Send"; "Never ask again" also ends the tapes.
+the player, and says what is in the report, also that it has all that was typed and pasted. The game stands still for so long. Nothing goes out without a click on "Send"; "Never ask again" also ends the tapes.
 
 - For any other problem the player can send a tape too, also from a page and a phone: [`problems: true`](problems.md#players-send-it-to-you).
 - It goes as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. A phone sends it by itself. On Windows, macOS and Linux the program `curl` does, which most of them have; without it the player gets the path of the file.
@@ -127,7 +127,7 @@ the player, and says what is in the report, also that it has all that was typed.
 - `app.reports.words` changes the words in `start`, and `[de.reports]` in the file of the languages: `title`, `about`, `send`, `not_now`, `never`, `thanks`, `failed`.
 - `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer. From the Android emulator it is `http://10.0.2.2:PORT/`: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_REPORTS http://10.0.2.2:8734/`, and `adb shell run-as org.bloodbit.coins kill -SEGV PID` is a crash. From the iPhone simulator it is `SIMCTL_CHILD_BLOODBIT_REPORTS=http://localhost:8734/ xcrun simctl launch booted org.bloodbit.coins`, and `xcrun simctl terminate booted org.bloodbit.coins` while the game is awake counts as a crash.
 - The tape has up to 32 MB, some hours; after that a session goes on without one. A saved game that the player loaded by its name is not in the report.
-- A report holds what a person did and typed. Say in your privacy notes what you keep and for how long.
+- A report holds what a person did, typed and pasted. Say in your privacy notes what you keep and for how long.
 
 ## Signed programs
 
@@ -181,7 +181,7 @@ Both stores ask what an app knows of its player, and both want the address of a 
 | Part | What leaves the phone | Say to Google (Data safety) | Say to Apple (App Privacy) |
 | --- | --- | --- | --- |
 | Saves, settings, `app.count`, `app.remind`, `app.rumble` | Nothing. A backup of the system can hold the saves. | Nothing | Nothing |
-| `reports` in `Window` | After a crash, and only when the player says "Send": version, system, graphics card, size of the window, saves, all keys and touches of that session, also what was typed. No name and no number of the phone. Your server sees the IP address. | Collected, optional: "Crash logs" and "Other actions"; "Other user-generated content" when players type | "Crash Data" and "Gameplay Content", not linked to the player, no tracking |
+| `reports` in `Window` | After a crash, and only when the player says "Send": version, system, graphics card, size of the window, saves, all keys and touches of that session, also what was typed and pasted. No name and no number of the phone. Your server sees the IP address. | Collected, optional: "Crash logs" and "Other actions"; "Other user-generated content" when players type | "Crash Data" and "Gameplay Content", not linked to the player, no tracking |
 | Achievements, scores and saves at Play Games, Game Center and iCloud | They go to Google or Apple for the account of the player. You see the lists of the best. | Google has [its own answers](https://developer.android.com/games/pgs/data-collection) for its library | What Apple alone collects is not yours to name |
 | Things for money | Google or Apple sells. The game keeps what the player has on the phone. | See the [answers of Google](https://support.google.com/googleplay/android-developer/answer/10787469) for its library | Nothing, as long as you send no sale to a server |
 | The package [`tally`](tally.md) with a server | After a yes of the player: how long parts of the game take, where players stop, late pictures, results of experiments, the version and the system. No number of the player. Your server sees the IP address. | Collected, optional: "App interactions" and "Diagnostics" | "Product Interaction" and "Performance Data", not linked to the player, no tracking |
@@ -197,7 +197,7 @@ Both stores ask what an app knows of its player, and both want the address of a 
 
 - No browser in the app: `app.open_page` opens the one of the phone. No chat, no content of other players, no advertisements, no place of the player.
 - "Purchases in the app": yes with `assets/offers.toml`. A thing for money with a content by chance is a loot box, and both stores ask for it.
-- Google asks who the game is for. With children among them its rules for families apply: do not use `reports` there without a lawyer, because a report has what was typed.
+- Google asks who the game is for. With children among them its rules for families apply: do not use `reports` there without a lawyer, because a report has what was typed and pasted.
 
 This is what the code does, not advice of a lawyer. The forms change; read them when you fill them in.
 
