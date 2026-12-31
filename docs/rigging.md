@@ -116,7 +116,7 @@ app.scene.prowl(fox, space)
 app.scene.sway(fox, "tail1", stiff: 2.4, drag: 9.0, widest: 0.35)
 ```
 
-`prowl` looks at how far the animal went. Slow ones walk, faster ones trot, then they gallop, and each foot stays where it stands until it steps, on stones and slopes too. `scene.trod(fox)` is true when a foot comes down, for a sound or some dust.
+`prowl` looks at how far the animal went. Slow ones walk, faster ones trot, then they gallop, and each foot stays where it stands until it steps, on stones and slopes too. `scene.trod(fox)` is true when a foot comes down, for a sound or some dust. On a wall or round a small planet it walks the same way, when the node stands upright there ([bump.md](bump.md#gravity-of-a-place)).
 
 ![A fox and a small one run over a meadow](pictures/prowl.png)
 

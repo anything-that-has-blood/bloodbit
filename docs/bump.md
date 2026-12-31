@@ -123,7 +123,8 @@ me.space.pull_at(place)                                                         
 - The numbers of a game without `pulls` stay the same to the last bit.
 - **Feet and balance**: `scene.plant`, `scene.fall` with `acts: true` and `scene.act` ask `pull_at` too. Feet find steps and slopes on a wall and below a planet, and a push ends there as on a floor. A smaller pull makes a figure weigh less, so its muscles do less too.
 - **Where nothing pulls** (less than 0.01 metres per second squared) nobody can stand: `act` says `.Falls`, the muscles hold the clip and do not tire, and hands still grab. When something pulls again, the figure falls. `plant` takes the way in which the feet of the figure point.
-- `scene.prowl` and `tools/bit GAME check motion` still know only y.
+- **Animals**: `scene.prowl` asks `pull_at` too. Its feet, its height and its lean on slopes are on a wall and all round a planet as on a floor. How hard things fall does not change its steps, and where nothing pulls it keeps to the ground below its own feet.
+- `tools/bit GAME check motion` still knows only y.
 - The fog, the clouds and `land` are flat. A round world with a horizon is the package `globe`, see [globe.md](globe.md).
 
 ### Bodies with weight on all threads
