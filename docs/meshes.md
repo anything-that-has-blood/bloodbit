@@ -1,10 +1,10 @@
 # A mesh from a picture
 
-For what is hard to build by hand: creatures, people, statues, rocks, food, plants with thick leaves. A model looks at one picture and makes the whole thing in 3D, with its colours. It uses TRELLIS.2, which is free and runs on your own computer. [Other ways to art](art.md).
+For what is hard to build by hand: creatures, people, statues, rocks, food, plants with thick leaves. A model looks at one picture and makes the whole thing in 3D, with its colours. It uses Kandinsky3D, which is free and runs on your own computer. [Other ways to art](art.md).
 
-**Two ways, on the same card**: this page is the quick one, for most things. For the few that a player sees near, [a model in fine detail](sculpt.md) has single scales, roof tiles and window bars, and needs 30 to 50 minutes.
+**Two ways, on the same card**: this page is the quick one, for most things. For the few that a player sees near, [a model in fine detail](sculpt.md) has sharper scales, roof tiles and window bars and more triangles, and needs about 25 minutes.
 
-You need an NVIDIA graphics card with about 8 GB, and some room on the disk. One model takes a few minutes, a complicated one longer. On Windows, WSL is the simplest way.
+You need an NVIDIA graphics card with about 8 GB, and some room on the disk. One model takes about 8 minutes. On Windows, WSL is the simplest way.
 
 ## The way
 
@@ -20,7 +20,7 @@ shape | mole   | mole-1 | 1024     | 30000 1024
 
 `make words.txt made` draws `mole-1.png`, takes the background away, and makes `mole.glb` of it. **Stop after the picture**, show a few to the developer, and make the mesh only of the one that is chosen. A picture of your own works as well: put it into the folder as a PNG.
 
-In the line `shape`, `1024` is how fine the model looks; `512` is much faster and enough for small things. `1536` is for a whole person in fine detail; a head alone is too heavy for it on 8 GB. The last two numbers are the triangles and the side of its pictures.
+In the line `shape`, `1024` is how small its forms can be; `512` is enough for small things, `1536` is for a person with fine details. The last two numbers are the triangles and the side of its pictures. When it stops on the way, the same command goes on after the last finished step: they are in `made/mole/`. [What each step does](sculpt.md#how-it-works).
 
 Then bring it in. A figure gets [a skeleton](assets.md#a-skeleton-for-a-mesh-without-one), and the movements of another figure. When its hands matter, take [the way with fingers](rigging.md):
 
@@ -56,10 +56,10 @@ The mesh follows the picture closely, faults included. A new picture costs secon
 | It is slow, or the memory is full | `512`, and close other programs that use the card |
 | Too heavy for the game | Fewer triangles: the fine detail lies in the pictures. 5,000 to 10,000 are enough for a figure in a crowd |
 | Hard edges are soft, straight things are bent | That is its nature. [Build it](art.md#code-before-blender) |
-| Scales, bricks and tiles are only painted | [`sculpt`](sculpt.md) gives them a form |
+| Scales, bricks and tiles are soft | [`sculpt`](sculpt.md) gives each one a form |
 
 **Parts do not move**: the mesh is one piece, so a chest from here cannot open its lid. [hoard](../examples/hoard/hoard.blood) shows the difference beside a chest that was built.
 
 ## Licences
 
-The models here allow use in games that are sold, and the installation leaves out the parts of TRELLIS.2 that do not. The picture has [its own rules](sprites.md#licences): what you put in must be yours.
+The models here allow use in games that are sold: [the list](sculpt.md#licences). The picture has [its own rules](sprites.md#licences): what you put in must be yours.

@@ -19,7 +19,8 @@ const numbers = {};
 
 for (const [name, m] of Object.entries(models)) {
   numbers[name] = {};
-  for (const [stage, wanted] of short ? [] : [["coarse", 150000], ["dense", 400000]]) {
+  if (!short) {
+    const stage = "dense", wanted = 400000;
     const doc = await io.read(`${m.dir}/3d/${stage}.glb`);
     numbers[name][stage] = triangles(doc);
     await doc.transform(weld(), simplify({ simplifier: MeshoptSimplifier, ratio: Math.min(1, wanted / triangles(doc)), error: 0.002 }), prune(), meshopt(packed));
@@ -47,8 +48,6 @@ for (const [name, m] of Object.entries(models)) {
   await io.write(`${out}/${name}-final.glb`, doc);
   console.log(name, "final", numbers[name].final, statSync(`${out}/${name}-final.glb`).size, doc.getRoot().listTextures().map((t) => t.getImage().length));
   if (short) continue;
-  for (const [picture, file] of [["drawing", m.drawing], ["clay", `${m.dir}/clay.png`]]) await sharp(file).jpeg({ quality: 84, mozjpeg: true }).toFile(`${out}/${name}-${picture}.jpg`);
-  const sides = await Promise.all(["left", "back", "right", "top"].map((side) => sharp(`${m.dir}/${side}.png`).flatten({ background: "#ffffff" }).resize(720, 720, { fit: "contain", background: "#ffffff" }).toBuffer()));
-  await sharp({ create: { width: 1440, height: 1440, channels: 3, background: "#ffffff" } }).composite(sides.map((input, i) => ({ input, left: (i % 2) * 720, top: Math.floor(i / 2) * 720 }))).jpeg({ quality: 80, mozjpeg: true }).toFile(`${out}/${name}-sides.jpg`);
+  await sharp(m.drawing).jpeg({ quality: 84, mozjpeg: true }).toFile(`${out}/${name}-drawing.jpg`);
 }
 if (!short) await Bun.write(`${out}/numbers.json`, JSON.stringify(numbers, null, 1));

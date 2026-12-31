@@ -1,4 +1,4 @@
-"""Puts the skeleton that shapes/rig.py found into a model: names that `tools/bit add --onto` knows, fingers too, and at most four bones for a corner.
+"""Puts the skeleton that bones/rig.py found into a model: names that `tools/bit add --onto` knows, fingers too, and at most four bones for a corner.
   blender -b --factory-startup --python-exit-code 1 -P tools/models/skinned.py -- mole.glb mole.rig.npz mole-rigged.glb [--weights learned] [--keep-palms]
 `clean` takes the weights of the model that found the skeleton and repairs the places where they fail: skin that follows a bone far away, fingers that pull each other, and the side of the trunk that goes up with the arm.
 `learned` keeps them as they came. `heat` lets Blender spread them from the bones, through a closed copy of the skin. docs/rigging.md compares them."""
@@ -17,17 +17,28 @@ at = rig["joints"] * size + (given.min(0) + given.max(0)) / 2 - (seen.min(0) + s
 
 
 def without_stubs(at, over, skin):
-    """The model for skeletons sometimes sets a bone on top of the one before it. It moves nothing and hides where a wing or a hand branches, so its skin and its children go to that one."""
+    """The model for skeletons sometimes sets a bone on top of the one before it. It moves nothing and hides where a wing or a hand branches, so its skin and its children go to that one. The same for two bones of one parent at one place, and for a first bone that carries only one other."""
     into = np.arange(len(at)); close = np.ptp(given, axis=0).max() * .004
     for i in range(len(at)):
         if 0 <= over[i] != i and np.linalg.norm(at[i] - at[into[over[i]]]) < close: into[i] = into[over[i]]
+        twin = next((j for j in range(i) if into[j] == j and 0 <= over[i] != i and over[j] >= 0 and into[over[j]] == into[over[i]] and into[over[i]] != j and np.linalg.norm(at[i] - at[j]) < close), None)
+        if into[i] == i and twin is not None: into[i] = twin
+    root = next(i for i in range(len(at)) if over[i] < 0 or over[i] == i)
+    while len(only := [i for i in range(len(at)) if into[i] == i and i != root and into[over[i]] == root]) == 1: into[into == only[0]] = root; at[root] = at[only[0]]
+    return folded(at, over, skin, into)
+
+
+def folded(at, over, skin, into):
+    """The skeleton without the bones that go `into` another one."""
     keep = np.where(into == np.arange(len(at)))[0]; new = np.full(len(at), -1); new[keep] = np.arange(len(keep)); less = np.zeros((len(skin), len(keep)), skin.dtype)
     for i in range(skin.shape[1]): less[:, new[into[i]]] += skin[:, i]
     return at[keep], np.array([new[into[over[i]]] if over[i] >= 0 else -1 for i in keep]), less
 
 
-at, over, rig["skin"] = without_stubs(at, over, rig["skin"])
-below = [[j for j in range(len(at)) if over[j] == i and i != j] for i in range(len(at))]
+def under(over): return [[j for j in range(len(over)) if over[j] == i and i != j] for i in range(len(over))]
+
+
+at, over, rig["skin"] = without_stubs(at, over, rig["skin"]); below = under(over)
 
 
 def chain(i):
@@ -38,23 +49,37 @@ def chain(i):
 
 def beast(name, root):
     """The names of `tools/bit add --rig animal` for a body on four legs, with or without a tail, toes and wings."""
+    global at, over, below
     low = at[:, 1].min() + np.ptp(at[:, 1]) * .25; end = lambda i: at[chain(i)[-1]]; aside = lambda i: np.hypot(*(end(i) - at[i])[[0, 2]]) - (at[i] - end(i))[1]; paws = lambda i: sorted((j for j in below[i] if end(j)[1] < low), key=aside)[:2]
-    trunk = next((j for j in below[root] if at[chain(j)[-1]][1] > low and len(paws(chain(j)[-1])) == 2), None)
+    ways = lambda i: [[i, *way] for way in ([[]] if len(paws(i)) == 2 and at[i][1] > low else [w for j in below[i] for w in ways(j)])]
+    row = next((way for j in below[root] for way in ways(j)), None); trunk = row[0] if row else None
     if len([j for j in below[root] if end(j)[1] < low]) == 4: return stiff(name, root, low)
     if len(paws(root)) != 2 or trunk is None: return crawler(name, root)
-    name[root] = "hips"; row = chain(trunk); shoulders = row[-1]; side = lambda i: "l" if end(i)[0] > at[root][0] else "r"
+    name[root] = "hips"; shoulders = row[-1]; side = lambda i: "l" if end(i)[0] > at[root][0] else "r"
     for i, word in zip(row, ("spine", "chest") if len(row) < 3 else ("spine", *(f"spine{k}" for k in range(2, len(row))), "chest")): name[i] = word
     def ends(i, word):
         for k, tip in enumerate(sorted(below[i], key=lambda j: -end(j)[2])):
             for n, j in enumerate(chain(tip)): name[j] = f"{word}{k + 1}_{n + 1}.{side(i)}"
     for place, top in (("hind", root), ("front", shoulders)):
         for leg in paws(top):
-            for i, word in zip(chain(leg), ("upper_leg", "lower_leg", "foot", "toes", "tip")): name[i] = f"{place}_{word}.{side(leg)}"
+            limb = chain(leg); out = lambda i: abs(at[i][0] - at[root][0]); blade = ("shoulder",) if len(limb) > 4 and out(limb[0]) < out(limb[1]) * .5 else ()
+            for i, word in zip(limb, (*blade, "upper_leg", "lower_leg", "foot", "toes", "tip", *(f"tip{k}" for k in range(2, len(limb))))): name[i] = f"{place}_{word}.{side(leg)}"
             ends(chain(leg)[-1], f"{place}_toe")
-    rest = [j for j in below[shoulders] if j not in paws(shoulders)]; middle = min(rest, key=lambda j: abs(end(j)[0] - at[root][0]), default=None); wings = [j for j in rest if len(rest) > 2 and j != middle and below[chain(j)[-1]]]
+    rest = [j for i in row for j in below[i] if j not in row and j not in paws(shoulders)]; middle = min(rest, key=lambda j: abs(end(j)[0] - at[root][0]), default=None); wings = [j for j in rest if len(rest) > 2 and j != middle and (below[chain(j)[-1]] or abs(end(j)[0] - at[root][0]) > np.ptp(at[:, 1]) * .3)]
+    into = np.arange(len(at))
+    for word in "lr":
+        own = sorted((j for j in wings if side(j) == word), key=lambda j: -at[j][2])
+        for other in own[1:]: into[other] = own[0]
+    if (into != np.arange(len(at))).any():
+        at, over, rig["skin"] = folded(at, over, rig["skin"], into); below = under(over); return names()
     for wing in wings:
-        for i, word in zip(chain(wing), ("upper", "lower", "hand") if len(chain(wing)) > 2 else ("upper", "hand")): name[i] = f"wing_{word}.{side(wing)}"
-        ends(chain(wing)[-1], "wing_finger")
+        arm = chain(wing)
+        while len(arm) < 3 and len(large := [j for j in below[arm[-1]] if len(below[j]) > 1]) == 1:
+            for k, web in enumerate(j for j in below[arm[-1]] if j != large[0]):
+                for n, j in enumerate(chain(web)): name[j] = f"wing_web{k + 1}_{n + 1}.{side(wing)}"
+            arm += chain(large[0])
+        for i, word in zip(arm, ("upper", "lower", "hand") if len(arm) > 2 else ("upper", "hand")): name[i] = f"wing_{word}.{side(wing)}"
+        ends(arm[-1], "wing_finger")
     for top, words in ((shoulders, ("neck", "head")), (root, tuple(f"tail{k}" for k in range(1, 20)))):
         rest = [j for j in below[top] if j not in paws(top) and j not in wings and j != trunk]
         if rest:
@@ -111,8 +136,9 @@ def names():
         if arm == middle: continue
         side = "l" if at[arm][0] > at[root][0] else "r"; row = chain(arm); words = ("shoulder", "upper_arm", "lower_arm", "hand") if len(row) > 3 else ("upper_arm", "lower_arm", "hand")
         for i, word in zip(row, words): name[i] = f"{word}.{side}"
-        hand = row[-1]; far = lambda a, b: float(np.linalg.norm(at[a] - at[b])); fingers = sorted(below[hand], key=lambda i: far(i, hand))
-        roots = np.array([at[i] for i in fingers[1:]]); row_of = np.linalg.svd(roots - roots.mean(0))[2][0] if len(roots) > 1 else np.zeros(3); row_of = row_of * (np.sign((at[chain(fingers[0])[-1]] - roots.mean(0)) @ row_of) or 1); fingers = fingers[:1] + sorted(fingers[1:], key=lambda i: -at[i] @ row_of); words = ("thumb", "index", "middle", "ring", "little") if len(fingers) > 4 else ("thumb", "index", "middle", "little")
+        hand = row[:len(words)][-1]; far = lambda a, b: float(np.linalg.norm(at[a] - at[b])); fingers = sorted(below[hand], key=lambda i: far(i, hand))
+        if not fingers: continue
+        roots = np.array([at[i] for i in fingers[1:]]); row_of = np.linalg.svd(roots - roots.mean(0))[2][0] if len(roots) > 1 else np.zeros(3); row_of = row_of * (np.sign((at[chain(fingers[0])[-1]] - roots.mean(0)) @ row_of) or 1); fingers = fingers[:1] + sorted(fingers[1:], key=lambda i: -at[i] @ row_of); words = ("thumb", "index", "middle", "ring", "little") if len(fingers) > 4 else ("thumb", "index", "middle", "little") if len(fingers) > 1 else ("index",)
         for finger, word in zip(fingers, words):
             for k, i in enumerate(chain(finger)): name[i] = f"{word}{k + 1}.{side}"
     return name

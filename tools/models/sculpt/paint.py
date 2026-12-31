@@ -1,6 +1,6 @@
-"""paint.py FOLDER coarse|fine [SIDE] [SEED]: six views with the colours of cut.png by GameAsset-Tex-4B. `coarse` paints 3d/coarse.glb and keeps the views on white as left-coat.png and so on. `fine` looks at 3d/dense.glb and lets the views agree and puts the colours on 3d/light.glb, as 3d/painted.glb with a picture of SIDE dots."""
+"""paint.py FOLDER [SIDE] [VIEW] [SEED]: six views of 3d/dense.glb, VIEW dots wide, with the colours of cut.png by GameAsset-Tex-4B. The views agree, and their colours go on 3d/light.glb with a picture of SIDE dots, as 3d/painted.glb."""
 import os, sys; import numpy as np, open3d as o3d, trimesh; from PIL import Image; from scipy import ndimage; from server import Comfy, Graph; T = o3d.core.Tensor
-work, fine = sys.argv[1], sys.argv[2] == "fine"; side = int((sys.argv[3:] or [4096])[0]); seed = int((sys.argv[4:] or [42])[0]); form, SEEN = ("dense", 1536) if fine else ("coarse", 1280); WHOLE = 1536
+work = sys.argv[1]; side, SEEN, seed = (int(given) for given in sys.argv[2:] + ["4096", "1536", "42"][len(sys.argv) - 2:]); form = "dense"; WHOLE = 1536
 yaw, pitch, _ = (float(x) for x in open(f"{work}/angle").read().split()); g = Graph()
 mesh = trimesh.load(f"{work}/3d/{form}.glb", force="mesh", process=False); v = np.asarray(mesh.vertices); v = v - (v.max(0) + v.min(0)) / 2; v = v / np.linalg.norm(v, axis=1).max() / 2
 
@@ -38,15 +38,15 @@ views = g.add("VAEDecode", samples=made(), vae=vae()); g.add("SaveImage", images
 
 
 def seen_wrong():
-    """What the painter did once, in one view, and all others do not see, such as a wing that is white because the head is near: a picture for each view, black where it must not count. The first painting votes too, and the drawing twice."""
-    solid = o3d.t.geometry.RaycastingScene(nthreads=8); solid.add_triangles(T(v.astype(np.float32)), T(np.asarray(mesh.faces, np.uint32))); colours, weight, spots = np.zeros((12, len(v), 3), np.float32), np.zeros((12, len(v)), np.float32), []
+    """What the painter did once, in one view, and all others do not see, such as a wing that is white because the head is near: a picture for each view, black where it must not count. The drawing votes twice."""
+    solid = o3d.t.geometry.RaycastingScene(nthreads=8); solid.add_triangles(T(v.astype(np.float32)), T(np.asarray(mesh.faces, np.uint32))); colours, weight, spots = np.zeros((6, len(v), 3), np.float32), np.zeros((6, len(v)), np.float32), []
     for k, eye in enumerate(EYES):
         q = shown(*eye) * zoom * (-1 if k == 5 else 1); x, y = (((q * (1, -1) + 1) / 2) * SEEN).astype(int).clip(0, SEEN - 1).T; spots.append((y, x)); on = ndimage.binary_erosion(np.asarray(Image.open(f"{work}/dense-normal-{k}.png").convert("RGB")).min(-1) < 250, iterations=2).astype(np.float32); share = np.maximum(ndimage.gaussian_filter(on, 7), 1e-3)
-        ray = v - way_to(*eye) * 2; far = np.linalg.norm(ray, axis=1); ray /= far[:, None]; hit = solid.cast_rays(T(np.c_[np.broadcast_to(way_to(*eye) * 2, v.shape), ray].astype(np.float32)))["t_hit"].numpy(); weight[[k, k + 6]] = np.where(np.abs(hit - far) < .004, np.maximum(-(mesh.vertex_normals * ray).sum(1) - .1, 0), 0) * on[y, x]
-        for row, which in ((k, "dense"), (k + 6, "coarse")): image = np.asarray(Image.open(f"{work}/{which}-view-{k}.png").convert("RGB").resize((SEEN, SEEN)), np.float32) / 255; colours[row] = np.stack([ndimage.gaussian_filter(image[..., c] * on, 7) / share for c in range(3)], -1)[y, x]
+        ray = v - way_to(*eye) * 2; far = np.linalg.norm(ray, axis=1); ray /= far[:, None]; hit = solid.cast_rays(T(np.c_[np.broadcast_to(way_to(*eye) * 2, v.shape), ray].astype(np.float32)))["t_hit"].numpy(); weight[k] = np.where(np.abs(hit - far) < .004, np.maximum(-(mesh.vertex_normals * ray).sum(1) - .1, 0), 0) * on[y, x]
+        image = np.asarray(Image.open(f"{work}/dense-view-{k}.png").convert("RGB").resize((SEEN, SEEN)), np.float32) / 255; colours[k] = np.stack([ndimage.gaussian_filter(image[..., c] * on, 7) / share for c in range(3)], -1)[y, x]
     weight[0] *= 2
     for k in range(6):
-        apart = np.abs(colours - colours[k]).max(-1); against = weight * (apart > .3); others = np.arange(12) != k; wrong = (k > 0) & (weight[k] > 0) & ((against > .05).sum(0) >= 2) & (against.sum(0) > 2 * (weight * (apart < .2))[others].sum(0) + .5 * weight[k]) & (against[:6].max(0) > .1)
+        apart = np.abs(colours - colours[k]).max(-1); against = weight * (apart > .3); others = np.arange(6) != k; wrong = (k > 0) & (weight[k] > 0) & ((against > .05).sum(0) >= 2) & (against.sum(0) > 2 * (weight * (apart < .2))[others].sum(0) + .5 * weight[k]) & (against.max(0) > .1)
         out = np.zeros((SEEN, SEEN), bool); out[spots[k][0][wrong], spots[k][1][wrong]] = True; out = ndimage.binary_dilation(ndimage.binary_opening(ndimage.binary_closing(out, iterations=4), iterations=6), iterations=14); Image.fromarray(np.where(out, 0, 255).astype(np.uint8)).convert("RGB").save(f"{work}/dense-mask-{k}.png"); print(f"view {k}: {out.mean():.2%} does not count")
 
 
@@ -60,13 +60,6 @@ with Comfy(work) as c:
     c.run(g, 3600)
     for k in reversed(range(6)):
         for kind in ("view", "normal"): c.keep(f"{form}-{kind}", f"{form}-{kind}-{k}.png")
-    if fine:
-        seen_wrong(); g = Graph(); light = g.model("light"); eyes = eyes_of(g)
-        colour = g.add("BakeTextureFromViews", mesh=light(), images=batch("view")(), camera_info=eyes(), mask=g.add("ImageToMask", image=batch("mask")(), channel="red")(), resolution=side, blend_exponent=16.0, fill_unseen=True)
-        g.add("SaveGLB", mesh=g.add("ApplyTextureToMesh", mesh=light(), base_color=colour())(), filename_prefix="painted"); c.run(g, 3000); c.keep("painted", "3d/painted.glb")
-
-if not fine:
-    for k, name in enumerate(("left", "back", "right", "top"), 1):
-        view, normal = (np.asarray(Image.open(f"{work}/{form}-{kind}-{k}.png").convert("RGB"), np.float32) for kind in ("view", "normal")); on = ndimage.binary_erosion(normal.min(-1) < 250); share = ndimage.gaussian_filter(on.astype(np.float32), .7)[..., None]
-        ys, xs = np.where(on); edge = 24; box = (max(xs.min() - edge, 0), max(ys.min() - edge, 0), min(xs.max() + edge, SEEN), min(ys.max() + edge, SEEN)); coat = Image.fromarray((view * share + 255 * (1 - share)).astype(np.uint8)).crop(box)
-        large = 1440 / max(coat.size); coat.resize(tuple(int(round(s * large / 16)) * 16 for s in coat.size), Image.LANCZOS).save(f"{work}/new.png"); os.replace(f"{work}/new.png", f"{work}/{name}-coat.png")
+    seen_wrong(); g = Graph(); light = g.model("light"); eyes = eyes_of(g)
+    colour = g.add("BakeTextureFromViews", mesh=light(), images=batch("view")(), camera_info=eyes(), mask=g.add("ImageToMask", image=batch("mask")(), channel="red")(), resolution=side, blend_exponent=16.0, fill_unseen=True)
+    g.add("SaveGLB", mesh=g.add("ApplyTextureToMesh", mesh=light(), base_color=colour())(), filename_prefix="painted"); c.run(g, 3000); c.keep("painted", "3d/painted.glb")

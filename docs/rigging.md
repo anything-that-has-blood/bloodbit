@@ -70,7 +70,8 @@ A new picture costs seconds, a repair costs hours. Make five or six and choose.
 You need [the same card](meshes.md) as for a mesh from a picture, and Blender.
 
 ```sh
-sh tools/models/models.sh get shapes          # once
+sh tools/models/models.sh get shapes          # once: for the mesh
+sh tools/models/models.sh get bones           # once: for the skeleton
 ```
 
 ```

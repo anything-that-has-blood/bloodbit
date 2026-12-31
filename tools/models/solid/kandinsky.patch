@@ -1,0 +1,373 @@
+diff --git a/kandinsky3d/models/autoencoders/autoencoder_hybrid.py b/kandinsky3d/models/autoencoders/autoencoder_hybrid.py
+index d40db13..49cee9c 100644
+--- a/kandinsky3d/models/autoencoders/autoencoder_hybrid.py
++++ b/kandinsky3d/models/autoencoders/autoencoder_hybrid.py
+@@ -106,7 +106,7 @@ class AutoencoderHybrid(ModelMixin, ConfigMixin):
+     def occupancy(
+         self,
+         latents: List[torch.Tensor],
+-        chunk_size: int = 1 << 18,
++        chunk_size: int = 1 << 15,
+         *,
+         resolution: Optional[int] = None,
+         occ_threshold: Optional[float] = None,
+diff --git a/kandinsky3d/nn/vae/decode.py b/kandinsky3d/nn/vae/decode.py
+index 5839db6..2b740c9 100644
+--- a/kandinsky3d/nn/vae/decode.py
++++ b/kandinsky3d/nn/vae/decode.py
+@@ -5,7 +5,7 @@ from typing import Optional
+ 
+ import torch
+ 
+-from ...utils.torch_utils import cuda_inference_amp_dtype
++from ...utils.torch_utils import cuda_inference_amp_dtype, put_away
+ from ...errors import GeometryDecodeError
+ from ...runtime.mesh_utils import get_bcc
+ from ...runtime.flash_attn_backend import sdpa_context
+@@ -138,7 +138,7 @@ class GeometryDecodeBackend:
+         with self._autocast(), sdpa_context(device):
+             occ_logits = torch.cat([
+                 self.occ_decoder(anchor_pcd, feats, pcd_chunk, [slice(None)])
+-                for pcd_chunk in full_occ_pcd.split(1 << 18)
++                for pcd_chunk in full_occ_pcd.split(1 << 15)
+             ])
+ 
+         active_occ = full_occ_coords[occ_logits > self.occ_threshold]
+@@ -148,6 +148,7 @@ class GeometryDecodeBackend:
+             raise GeometryDecodeError("occupancy_empty", count=len(active_coords), limit=4)
+ 
+         del occ_logits, full_occ_pcd, full_occ_coords, active_occ
++        put_away(self.decoder, self.occ_decoder)
+         with self._autocast(), sdpa_context(device):
+             up_preds = self.upsampler(anchor_pcd, feats, active_coords)
+ 
+@@ -155,6 +156,7 @@ class GeometryDecodeBackend:
+             count = 0 if up_preds is None else len(up_preds["sparse_coords"])
+             raise GeometryDecodeError("upsampler_empty", count=count, limit=16)
+ 
++        put_away(self.upsampler)
+         return self.mesh_extractor.extract(
+             up_preds["sparse_coords"],
+             up_preds.pop("sparse_feats"),
+diff --git a/kandinsky3d/nn/vae/inference_stack.py b/kandinsky3d/nn/vae/inference_stack.py
+index efedc10..1343037 100644
+--- a/kandinsky3d/nn/vae/inference_stack.py
++++ b/kandinsky3d/nn/vae/inference_stack.py
+@@ -1,6 +1,6 @@
+ 
+ from ...errors import GeometryDecodeError
+-from ...utils.torch_utils import cuda_workspace, flush, trim_cache
++from ...utils.torch_utils import cuda_workspace, flush, placed, trim_cache
+ from itertools import product
+ from typing import Any, Dict, List, Mapping, Tuple
+ import numpy as np
+@@ -133,19 +133,21 @@ class SparseUpsample(torch.nn.Module):
+         Projecting all eight children of every parent at once takes several times the memory of the result.
+         """
+         out, n = None, self.patch_size ** 3
+-        w = self.weight.type_as(x.feats)
+-        for start in range(0, len(child_ids), 1 << 20):
+-            ids = child_ids[start:start + (1 << 20)]
++        w = self.weight.to(x.feats.dtype)
++        for start in range(0, len(child_ids), 1 << 17):
++            ids = child_ids[start:start + (1 << 17)]
+             parents = ids // n
+             # Children and parents are both in lattice order, so a chunk needs a short range of parents.
+             first, last = parents.min().item(), parents.max().item() + 1
+-            source = x.feats[first:last]
++            source = x.feats[first:last].to(ids.device)
+             h = torch.nn.functional.linear(source, w, self.bias.type_as(w)).view(-1, self.out_dim)[ids - first * n]
+             if self.use_skip:
+                 h = self.skip(source)[parents - first] + h
+             if out is None:
+-                out = h.new_zeros((len(child_ids) if count is None else count, self.out_dim))
+-            out[slice(start, start + len(ids)) if rows is None else rows[start:start + len(ids)]] = h
++                size = (len(child_ids) if count is None else count, self.out_dim)
++                tight = cuda_workspace(h.device) < 1.5 * size[0] * size[1] * h.element_size()
++                out = h.new_zeros(size, device="cpu" if tight else None)
++            out[slice(start, start + len(ids)) if rows is None else rows[start:start + len(ids)].to(out.device)] = h.to(out.device)
+         return out
+ 
+     def forward(self, x: sp.SparseTensor, dilated_coords=None, dilated_rows=None):
+@@ -782,8 +784,9 @@ class HybridUpsampler(ModelMixin, ConfigMixin):
+         if not torch.is_grad_enabled():
+             # Allow for inputs, outputs, neighbors, scratch and allocator fragmentation.
+             # Sparse surface area per tile scales roughly as 1 / tiles².
+-            room = cuda_workspace(h.device)
++            room = cuda_workspace(h.coords.device)
+             if room >= 7 * h.feats.nbytes:
++                h.feats = h.feats.to(h.coords.device)
+                 for block in blocks:
+                     h = block(h, res=self.res << layer_idx)
+                 h.get_spatial_cache().pop("flex_neighbours", None)
+@@ -800,7 +803,9 @@ class HybridUpsampler(ModelMixin, ConfigMixin):
+                 and curr_res % up_chunks == 0 and 2 * padding < chunk_size):
+             # Without room for both the input and the output, collect the output in RAM.
+             tight = room < (1.5 + 6 / up_chunks**2) * h.feats.nbytes
+-            return decode_ops.run_tiles(h, blocks, up_chunks, chunk_size, padding, "cpu" if tight else None)
++            return decode_ops.run_tiles(h, blocks, up_chunks, chunk_size, padding, "cpu" if tight else h.coords.device)
++
++        h.feats = h.feats.to(h.coords.device)
+ 
+         hx, hy, hz = h.coords[:, 1:].unbind(dim=-1)
+ 
+@@ -887,6 +892,8 @@ class HybridUpsampler(ModelMixin, ConfigMixin):
+             curr_res = self.res * (1 << layer_idx)
+ 
+             if self.up_dilation > 0 and layer_idx > 0: # dilation for layer 0 done before with occupancy decoder
++                if cuda_workspace(device) < 4 * curr_res ** 3:
++                    h.feats = h.feats.cpu()
+                 dcoords, rows = self._extend_coords(
+                     h.get_spatial_cache("up_coords"), B, self.up_dilation, curr_res
+                 )
+@@ -896,19 +903,20 @@ class HybridUpsampler(ModelMixin, ConfigMixin):
+             else:
+                 h = up(h)
+ 
++            h.feats = placed(h.feats, device)  # The parents are freed by now.
+             # Reuse cached CUDA blocks until mesh extraction releases them.
+             if self.up_chunks > 1 and len(blocks):
+                 chunk_feats, chunk_order = self.chunked_upsample(h, blocks, layer_idx)
+                 h = h.replace(chunk_feats if chunk_order is None else chunk_feats[chunk_order])
+                 del chunk_feats, chunk_order
+-                h.feats = h.feats.to(device)  # The input is freed by now.
++                h.feats = placed(h.feats, device)  # The input is freed by now.
+             else:
+                 for block_idx, block in enumerate(blocks):
+                     h = block(h)
+ 
+ 
+             if layer_idx < len(self.up_blocks) - 1:
+-                logits = torch.cat([prune(feat).view(-1) for feat in h.feats.split(262144)]).view(len(h.coords) * 8)
++                logits = torch.cat([prune(feat.to(device)).view(-1) for feat in h.feats.split(262144)]).view(len(h.coords) * 8)
+ 
+                 occ_mask = logits > self.prune_thresholds[layer_idx]
+                 active_voxels = occ_mask.sum(dtype=torch.int64).item()
+diff --git a/kandinsky3d/nn/vae/mesh_extract.py b/kandinsky3d/nn/vae/mesh_extract.py
+index 177a935..7086900 100644
+--- a/kandinsky3d/nn/vae/mesh_extract.py
++++ b/kandinsky3d/nn/vae/mesh_extract.py
+@@ -113,7 +113,7 @@ class SparseFieldMeshExtractor:
+             ):
+                 out = self.field(
+                     sp_pcd[used_keys],
+-                    sp_feats[used_keys],
++                    sp_feats[used_keys if isinstance(used_keys, slice) else used_keys.to(sp_feats.device)].to(x.device),
+                     chunk,
+                     corner_table=corner_table,
+                     lattice_lookup=lattice_lookup,
+@@ -134,6 +134,7 @@ class SparseFieldMeshExtractor:
+     ):
+         # Building the cube and corner lists takes about 200 bytes per voxel.
+         workspace = 200 * len(sp_coords)
++        sp_feats.data = sp_feats.data.cpu()  # The field evaluation reads a part of them at a time.
+         trim_cache(sp_coords.device, workspace)
+         sp_pcd = (sp_coords[:, 1:].float() + 0.5) / self.fine_res * 2 - 1
+ 
+@@ -142,12 +143,21 @@ class SparseFieldMeshExtractor:
+             cell_coords = sp_coords.clone()
+             cell_coords[:, 1:] //= self.fine_res // self._cell_res
+             cell_coords = cell_coords.unique(dim=0)
+-        cubes = sparse_cube_keys(
+-            cell_coords,
+-            cube_res=self._cube_res,
+-            grid=self.eval_grid_res,
+-            coord_start=1,
+-        )
++        if self._cell_res == self.fine_res and cuda_workspace(sp_coords.device) < workspace:
++            # The cells are in lattice order, so slabs along x give the sorted keys in parts.
++            edges = torch.arange(0, self.fine_res + 1, 64, device=sp_coords.device, dtype=sp_coords.dtype)
++            rows = torch.searchsorted(sp_coords[:, 1].contiguous(), edges).tolist()
++            cubes = torch.cat([
++                sparse_cube_keys(cell_coords[a:b], cube_res=self._cube_res, grid=self.eval_grid_res, coord_start=1).cpu()
++                for a, b in zip(rows, rows[1:]) if a < b
++            ])
++        else:
++            cubes = sparse_cube_keys(
++                cell_coords,
++                cube_res=self._cube_res,
++                grid=self.eval_grid_res,
++                coord_start=1,
++            )
+         cell_coords_for_repair = cell_coords if self.fmc_cell_repair else None
+         del cell_coords
+ 
+@@ -157,8 +167,7 @@ class SparseFieldMeshExtractor:
+         corners, cube2vidx = fmc_corner_indices(
+             sp_coords, cubes, self._cube_res, eval_grid_res, self.fast_fmc
+         )
+-        if cube2vidx is not None:
+-            cubes = None
++        cubes = cubes.cpu() if cube2vidx is None else None  # Memory is short when the cube map is deferred.
+ 
+         def positions(keys):
+             return corner_keys_to_world(keys, eval_grid_res, [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0])
+@@ -247,7 +256,9 @@ class SparseFieldMeshExtractor:
+         verts, faces = fmc_chunked(
+             lambda ids: corner_keys_to_world(corners[ids], grid, [-1.] * 3, [1.] * 3), v_sdf, cube2vidx, self.fmc_iso,
+         )
+-        return TriangleMesh(vertices=verts, faces=faces)
++        del corners, v_sdf, cube2vidx
++        flush(generation=0)
++        return TriangleMesh(vertices=verts.to(device), faces=faces.to(device))
+ 
+     def extract(
+         self,
+diff --git a/kandinsky3d/ops/decode_ops.py b/kandinsky3d/ops/decode_ops.py
+index 22b5f79..110e128 100644
+--- a/kandinsky3d/ops/decode_ops.py
++++ b/kandinsky3d/ops/decode_ops.py
+@@ -238,18 +238,18 @@ def _members(
+ 
+ 
+ def run_tiles(h, blocks, tiles_per_axis, size, pad, output_device=None):
+-    count = torch.empty(len(h.coords), device=h.device, dtype=torch.int32)
++    count = torch.empty(len(h.coords), device=h.coords.device, dtype=torch.int32)
+     grid = (triton.cdiv(len(count), 256),)
+     args = (len(count), h.coords.stride(0), tiles_per_axis, size, pad)
+     _members[grid](h.coords, count, count, count, *args, False, 256)
+     ends = count.cumsum(0, dtype=torch.int32)
+-    keys = torch.empty(int(ends[-1]), device=h.device, dtype=torch.long)
++    keys = torch.empty(int(ends[-1]), device=h.coords.device, dtype=torch.long)
+     _members[grid](h.coords, count, ends, keys, *args, True, 256)
+     keys = keys.sort().values
+-    boundaries = torch.arange(tiles_per_axis**3 + 1, device=h.device, dtype=torch.long) << 32
++    boundaries = torch.arange(tiles_per_axis**3 + 1, device=h.coords.device, dtype=torch.long) << 32
+     offsets = torch.searchsorted(keys, boundaries).tolist()
+     indexes = keys.int()
+-    trim_cache(h.device, 2 * h.feats.nbytes)
++    trim_cache(h.coords.device, 2 * h.feats.nbytes)
+     output = torch.empty_like(h.feats, device=output_device)
+     for tile, (start, end) in enumerate(zip(offsets, offsets[1:])):
+         if start == end:
+@@ -259,9 +259,9 @@ def run_tiles(h, blocks, tiles_per_axis, size, pad, output_device=None):
+         x, y, z = (coords[:, 1:] // size).unbind(1)
+         core = (((x * tiles_per_axis + y) * tiles_per_axis + z) == tile).nonzero().flatten()
+         if len(core):
+-            trim_cache(h.device, 1 << 30)
++            trim_cache(h.coords.device, 1 << 30)
+             layout = [slice(0, end - start)] if h.shape[0] == 1 else None
+-            sub = type(h)(h.feats[idx], coords, h.shape, layout=layout)
++            sub = type(h)(h.feats[idx.to(h.feats.device)].to(coords.device), coords, h.shape, layout=layout)
+             for block in blocks:
+                 sub = block(sub, res=tiles_per_axis * size)
+             output[idx[core].to(output.device)] = sub.feats[core].to(output.device)
+@@ -458,7 +458,7 @@ def _map_cells(
+ def packed_fmc_corners(coords, cubes, grid):
+     """Expand [batch,x,y,z] macrocells whose eight subcells generated the sorted cube keys."""
+     n_words = (grid + 1) ** 2 * ((grid + 32) // 32)
+-    device = cubes.device
++    device = coords.device
+     rank_block = 512  # At most 16384 bits per block, so local ranks fit in int16.
+     n_blocks = triton.cdiv(n_words, rank_block)
+     bitmap = torch.zeros(n_words, device=device, dtype=torch.int32)
+@@ -474,7 +474,7 @@ def packed_fmc_corners(coords, cubes, grid):
+     )
+     # Allow for the int32 map, its int64 expansion and native FMC temporaries.
+     # Otherwise defer mapping until we know which cells cross the surface.
+-    if len(cubes) * 8 * 8 * 3 > cuda_workspace(device):
++    if cubes.device != device or len(cubes) * 8 * 8 * 3 > cuda_workspace(device):
+         return keys, None
+     ranks = torch.empty((len(cubes), 8), device=device, dtype=torch.int32)
+     if ranks.numel():
+@@ -490,11 +490,11 @@ def surface_cube_indices(cubes, corners, values, grid, iso):
+ 
+     active = []
+     for chunk in cubes.split(1 << 20):
+-        keys = cell_keys_to_corner_keys(chunk, grid)
++        keys = cell_keys_to_corner_keys(chunk.to(corners.device), grid)
+         ids = torch.searchsorted(corners, keys, out_int32=True)
+         inside = values[ids] < iso
+         crossing = inside.any(dim=1) & ~inside.all(dim=1)
+-        active.append(ids[crossing][:, [0, 4, 3, 7, 1, 5, 2, 6]])
++        active.append(ids[crossing][:, [0, 4, 3, 7, 1, 5, 2, 6]].cpu())
+     return torch.cat(active)
+ 
+ 
+diff --git a/kandinsky3d/ops/mesh.py b/kandinsky3d/ops/mesh.py
+index 949e18b..0701daa 100644
+--- a/kandinsky3d/ops/mesh.py
++++ b/kandinsky3d/ops/mesh.py
+@@ -13,34 +13,34 @@ def fmc(vpos, vsdf, cube2vidx, iso: float = 0.0):
+     )[:2]
+ 
+ 
+-def fmc_chunked(positions, vsdf, cube2vidx, iso: float = 0.0, chunk_size: int = 1 << 22):
++def fmc_chunked(positions, vsdf, cube2vidx, iso: float = 0.0, chunk_size: int = 1 << 20):
+     """Same mesh as fmc(), without its scratch of about 320 bytes per cube.
+ 
+-    positions(ids) returns the coordinates of sorted corner ids. cube2vidx may be in RAM.
++    positions(ids) returns the coordinates of sorted corner ids. cube2vidx may be in RAM, and the mesh comes back in RAM.
+     """
+     edge_keys, verts, faces, offset = [], [], [], 0
+     for cubes in cube2vidx.split(chunk_size):
+         ids, local = torch.unique(cubes.to(vsdf.device).long(), return_inverse=True)
+         v, f, edges = _libmesh.fmc_forward(positions(ids).contiguous(), vsdf[ids].contiguous(), local.contiguous(), iso)
+         # A vertex is one lattice edge. Chunks repeat the vertices of the edges they share.
+-        edge_keys.append(ids[edges[:, 0]] * len(vsdf) + ids[edges[:, 1]])
+-        verts.append(v)
+-        faces.append((f + offset).int())
++        edge_keys.append((ids[edges[:, 0]] * len(vsdf) + ids[edges[:, 1]]).cpu())
++        verts.append(v.cpu())
++        faces.append((f + offset).int().cpu())
+         offset += len(v)
+         del ids, local, v, f, edges
+     if not offset:
+         return vsdf.new_empty((0, 3)), torch.empty((0, 3), dtype=torch.int32, device=vsdf.device)
+     torch.cuda.empty_cache()
+-    unique_keys, index = torch.unique(torch.cat(edge_keys), return_inverse=True)
++    unique_keys, index = torch.unique(torch.cat(edge_keys).to(vsdf.device), return_inverse=True)
+     del edge_keys
+-    merged = torch.empty((len(unique_keys), 3), dtype=torch.float32, device=vsdf.device)
++    index = index.int().cpu()
++    merged = torch.empty((len(unique_keys), 3), dtype=torch.float32)
+     del unique_keys
+     start = 0
+     for i, v in enumerate(verts):
+         merged[index[start:start + len(v)]] = v
+         start += len(v)
+         verts[i] = None
+-    index = index.int()
+     for i, f in enumerate(faces):
+         faces[i] = index[f]
+     return merged, torch.cat(faces)
+diff --git a/kandinsky3d/utils/torch_utils.py b/kandinsky3d/utils/torch_utils.py
+index b9cb75d..ba5cec2 100644
+--- a/kandinsky3d/utils/torch_utils.py
++++ b/kandinsky3d/utils/torch_utils.py
+@@ -3,8 +3,27 @@ import gc
+ import torch
+ 
+ 
++def leave_room(keep=850 << 20):
++    """Other programs keep `keep` bytes of the card, as it is at this moment."""
++    free, total = torch.cuda.mem_get_info()
++    torch.cuda.set_per_process_memory_fraction(min(max((torch.cuda.memory_reserved() + free - keep) / total, .02), 1.0))
++
++
++def put_away(*modules):
++    """Take the weights of modules that did their work from the card."""
++    for module in modules:
++        for weight in (*module.parameters(), *module.buffers()):
++            weight.data = weight.data.cpu()
++
++
++def placed(feats, device):
++    """The features on the card, or in RAM when the card has no room for them and the work on them."""
++    return feats.to(device) if feats.device == device or cuda_workspace(device) >= 2.5 * feats.nbytes else feats
++
++
+ def cuda_workspace(device):
+     """Bytes available for new tensors, including cached blocks and a 5% safety margin."""
++    leave_room()
+     free, total = torch.cuda.mem_get_info(device)
+     capacity = min(free + torch.cuda.memory_reserved(device),
+                    int(total * torch.cuda.get_per_process_memory_fraction(device)))
+@@ -17,6 +36,7 @@ def trim_cache(device, needed):
+     On Windows PyTorch would otherwise grow into shared memory, which is many times slower, instead of
+     reusing its cache.
+     """
++    leave_room()
+     if torch.cuda.mem_get_info(device)[0] < needed:
+         torch.cuda.empty_cache()
+ 

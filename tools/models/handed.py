@@ -1,6 +1,6 @@
 """Gives a figure hands from a mesh of their own: in a picture of the whole person a hand has too few pixels, and fingers get lost or doubled.
   blender -b --factory-startup --python-exit-code 1 -P tools/models/handed.py -- body.glb body.rig.npz hand.glb body-handed.glb [--long 0.105] [--deep 0.12] [--face head.glb]
-hand.glb: one open hand that points up, its palm to the front, with a cuff at its lower end. The other side gets its mirror image. body.rig.npz is what shapes/rig.py found, for the places of the wrists.
+hand.glb: one open hand that points up, its palm to the front, with a cuff at its lower end. The other side gets its mirror image. body.rig.npz is what bones/rig.py found, for the places of the wrists.
 `--long` is the hand without its cuff, as a part of the height. `--deep` is the part of the hand model that goes into the sleeve. `--face` is the head that headed.py puts on: the hands get the tone of its skin."""
 import argparse, os, sys
 import bpy, bmesh, numpy as np

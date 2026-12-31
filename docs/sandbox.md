@@ -38,7 +38,7 @@ Your own look finds what is broken. It does not say that something is beautiful:
    - `frames`, for a picture that moves: `--frames "8x3 idle, run, jump"` is 8 across and 3 down, and each row is a clip. `--frames 5x5` is one clip that goes on in the next row.
 
    ```sh
-   tools/bit describe assets/mole.model --about "The miner who sells lamps" --made "generated with TRELLIS.2 from a picture that FLUX.2 klein 4B drew; words and seed in assets/make/words.txt"
+   tools/bit describe assets/mole.model --about "The miner who sells lamps" --made "generated with Kandinsky3D from a picture that FLUX.2 klein 4B drew; words and seed in assets/make/words.txt"
    tools/bit describe assets/sounds --made "recorded by Ada with a phone" --licence CC0-1.0
    ```
 

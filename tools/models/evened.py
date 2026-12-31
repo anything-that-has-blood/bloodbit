@@ -7,7 +7,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 args = argparse.ArgumentParser(); args.add_argument("old"); args.add_argument("new"); args.add_argument("--triangles", type=int, default=20000); args.add_argument("--fine", type=int, default=400); args.add_argument("--picture", type=int, default=1024)
-args.add_argument("--python", default=os.path.join(os.environ.get("BLOODBIT_MODELS", os.path.expanduser("~/.cache/bloodbit/models")), "shapes/venv/bin/python"))
+args.add_argument("--python", default=os.path.join(os.environ.get("BLOODBIT_MODELS", os.path.expanduser("~/.cache/bloodbit/models")), "bones/venv/bin/python"))
 args = args.parse_args(sys.argv[sys.argv.index("--") + 1:]); bpy.ops.wm.read_factory_settings(use_empty=True); scene = bpy.context.scene
 bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.old)); parts = [o for o in scene.objects if o.type == "MESH"]
 
@@ -59,7 +59,7 @@ bmesh.ops.delete(b, geom=[v for island in islands if not any(island is one for o
 tried(new, "SMOOTH", factor=.5, iterations=2)
 with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(args.new))) as room:
     only(new); bpy.ops.wm.ply_export(filepath=f"{room}/skin.ply", export_selected_objects=True, export_triangulated_mesh=True, export_normals=False, export_uv=False, forward_axis="Y", up_axis="Z"); bpy.data.objects.remove(new)
-    subprocess.run([args.python, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shapes", "even.py"), f"{room}/skin.ply", f"{room}/even.ply", str(args.triangles)], check=True)
+    subprocess.run([args.python, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bones", "even.py"), f"{room}/skin.ply", f"{room}/even.ply", str(args.triangles)], check=True)
     bpy.ops.wm.ply_import(filepath=f"{room}/even.ply", forward_axis="Y", up_axis="Z"); new = bpy.context.view_layer.objects.active; new.name = "body"
 tried(new, "SHRINKWRAP", target=old, wrap_method="NEAREST_SURFACEPOINT"); tried(new, "CORRECTIVE_SMOOTH", factor=.25, iterations=2, use_only_smooth=True)
 for face in new.data.polygons: face.use_smooth = True

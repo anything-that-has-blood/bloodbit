@@ -7,7 +7,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 const { models: MODELS, captions: TEXT } = await (await fetch("words.json")).json();
 const $ = (id) => document.getElementById(id);
-const state = { model: "dragon", left: "drawing", right: "final", view: "side", wipe: 50, zoom: 1, x: 0, y: 0, turning: false, mesh: false, bones: false, move: "Still" };
+const state = { model: "dragon", right: "final", view: "side", wipe: 50, zoom: 1, x: 0, y: 0, turning: false, mesh: false, bones: false, move: "Still" };
 
 const stage = $("stage"), over = $("over"), picture = $("picture"), line = $("line"), wait = $("wait");
 const renderer = new THREE.WebGLRenderer({ antialias: true, canvas: $("canvas"), preserveDrawingBuffer: true });
@@ -223,7 +223,6 @@ const press = () => {
   for (const b of document.querySelectorAll("[data-set]")) {
     const [key, value] = b.dataset.set.split(":");
     b.setAttribute("aria-pressed", String(state[key] === value));
-    if (value === "sides") b.disabled = state.view === "wipe";
     if (key === "move") b.hidden = value !== "Still" && !MODELS[state.model].moves?.includes(value);
   }
   $("mesh").setAttribute("aria-pressed", String(state.mesh));
@@ -232,14 +231,13 @@ const press = () => {
 };
 const show = async () => {
   const mine = ++asked, m = MODELS[state.model];
-  if (state.view === "wipe" && state.left === "sides") state.left = "drawing";
   if (!["Still", ...(m.moves ?? [])].includes(state.move)) state.move = m.moves ? "Idle" : "Still";
   press();
   document.body.dataset.view = state.view;
   controls.enabled = state.view === "side";
-  picture.src = $("overPicture").src = `${state.model}-${state.left}.jpg`;
-  scene.background = new THREE.Color(`rgb(${state.left === "drawing" ? m.camera.back.join(",") : "255,255,255"})`);
-  $("leftText").innerHTML = TEXT.left[state.left];
+  picture.src = $("overPicture").src = `${state.model}-drawing.jpg`;
+  scene.background = new THREE.Color(`rgb(${m.camera.back.join(",")})`);
+  $("leftText").innerHTML = TEXT.left.drawing;
   $("rightText").innerHTML = TEXT.right[state.right].replace("{n}", m.numbers[state.right === "clay" ? "final" : state.right].toLocaleString("en-GB"));
   if (state.mesh) $("rightText").innerHTML += TEXT.mesh[state.right];
   if (m.moves && (state.bones || state.move !== "Still")) $("rightText").innerHTML += TEXT.bones.replace("{n}", m.numbers.bones) + (m.bones ? ` ${m.bones}` : "");
@@ -279,7 +277,7 @@ for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("cli
     if (state.right !== "clay") state.right = "final";
     if (shown?.animations.length) play(value);
   }
-  if (key === "right" && ["coarse", "dense"].includes(value)) Object.assign(state, { move: "Still", bones: false });
+  if (key === "right" && value === "dense") Object.assign(state, { move: "Still", bones: false });
   if (key === "model" || key === "view") { unzoom(); turn(false); aim(); }
   show();
 });
