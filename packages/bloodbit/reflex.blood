@@ -50,8 +50,14 @@ struct Nerves {
     last: u64 = 0
     waited: f32 = 0.0
     fell: f32 = 0.0
+    /// The way up where it is, and how hard things fall there: 0 where nothing pulls.
+    up: geo.Vec3 = geo.Vec3.UP
+    hard: f32 = EARTH
+    /// The up in which its node and its soles stand. It comes softly after the other.
+    stands: geo.Vec3 = geo.Vec3.UP
 }
 
+const EARTH: f32 = 9.81
 const STEP_TIME: f32 = 0.26
 const QUIET: f32 = 0.35
 /// Muscles act at most so often, or a fast screen would make them stiffer.
@@ -71,13 +77,13 @@ fn turn_way(turn: geo.Quat) -> geo.Vec3 {
 /// What a share in each 60th of a second is in this turn, so that the muscles are the same at each frame rate.
 fn in_turn(share: f32, seconds: f32) -> f32 { 1.0 - geo.pow(1.0 - share, seconds * 60.0) }
 
-fn flat(way: geo.Vec3) -> geo.Vec3 { geo.vec3(way.x, 0.0, way.z) }
-
 fn no_longer(way: geo.Vec3, most: f32) -> geo.Vec3 { let long = way.length(); if long > most { way.scale(most / long) } else { way } }
 
 /// Finds the feet, the arms, the trunk and the head of a character among its bodies.
 fn Scene.nerves_of(me: Scene, doll: Doll, overs: Vec<u64>, space: bump.Space) -> Nerves {
-    let nerves = Nerves { overs: overs.clone(), stood: [], slow: [] }
+    let up = me.first_up(doll.node, space, doll.weight(space).0)
+    let nerves = Nerves { overs: overs.clone(), stood: [], slow: [], up, stands: up }
+    let leans = geo.Quat.between(UP, up)
     let (names, below) = ([bare_name(me.entries[part.limb.index.to_u64()].name) for part in doll.parts], Vec<bool>.filled(doll.parts.len(), false))
     for k in 0..doll.parts.len() { if overs[k] != k { below[overs[k]] = true } }
     let facing = me.world_turn(doll.node)
@@ -88,7 +94,7 @@ fn Scene.nerves_of(me: Scene, doll: Doll, overs: Vec<u64>, space: bump.Space) ->
         let (heavy, at) = (space.weight(part.body), space.middle(part.body))
         let sum: f32 = 0.0
         for way in [geo.Vec3.RIGHT, geo.Vec3.UP, geo.Vec3.BACK] {
-            let arm = geo.vec3(way.y, way.z, way.x).scale(0.2)
+            let (arm, way) = if up == UP { (geo.vec3(way.y, way.z, way.x).scale(0.2), way) } else { (leans.apply(geo.vec3(way.y, way.z, way.x).scale(0.2)), leans.apply(way)) }
             sum += 0.04 / std.f32.max(1.0 / space.heft(part.body, at.add(arm), way) - 1.0 / heavy, 0.0001)
         }
         nerves.slow.push(sum / 3.0)
@@ -119,14 +125,14 @@ fn Scene.nerves_of(me: Scene, doll: Doll, overs: Vec<u64>, space: bump.Space) ->
 /// How high its weight is over the ground, and how its feet stand there.
 fn Nerves.measure(mut nerves: Nerves, doll: Doll, space: bump.Space) {
     let (at, _, _) = doll.weight(space)
-    let lowest = at.y
-    for part in doll.parts { lowest = std.f64.min(lowest, space.at(part.body).y) }
-    for foot in nerves.feet { lowest = std.f64.min(lowest, foot.to.y) }
-    let ground = if doll.floor(space, at, 0.0, 4.0) is .Some(place) { if std.f64.abs(place.y - lowest) < (at.y - lowest) * 0.5 { place.y } else { lowest } } else { lowest }
-    nerves.tall = std.f32.max((at.y - ground).to_f32(), 0.05)
+    let (up, lowest) = (nerves.up, at)
+    for part in doll.parts { let one = space.at(part.body); if higher(one, lowest, up) < 0.0 { lowest = one } }
+    for foot in nerves.feet { if higher(foot.to, lowest, up) < 0.0 { lowest = foot.to } }
+    let ground = if doll.floor(space, at, up, 0.0, 4.0) is .Some(place) { if std.f64.abs(higher(place, lowest, up)) < higher(at, lowest, up) * 0.5 { place } else { lowest } } else { lowest }
+    nerves.tall = std.f32.max(higher(at, ground, up).to_f32(), 0.05)
     let (left, right) = (0.0f32, 0.0f32)
     for i in 0..nerves.feet.len() {
-        nerves.feet[i].sole = geo.clamp((nerves.feet[i].to.y - ground).to_f32(), 0.0, nerves.tall * 0.3)
+        nerves.feet[i].sole = geo.clamp(higher(nerves.feet[i].to, ground, up).to_f32(), 0.0, nerves.tall * 0.3)
         left = std.f32.min(left, nerves.feet[i].side)
         right = std.f32.max(right, nerves.feet[i].side)
     }
@@ -146,13 +152,15 @@ fn Doll.weight(doll: Doll, space: bump.Space) -> (geo.Place, geo.Vec3, f32) {
     (base.add(at.over(heavy)), speed.over(heavy), heavy)
 }
 
-fn Doll.floor(doll: Doll, space: bump.Space, at: geo.Place, up: f32, down: f32) -> Option<geo.Place> {
-    if space.ray(at.add(.{ y: up }), geo.vec3(0.0, -up - down, 0.0), layers: doll.meets) is .Some(hit) { if hit.normal.y > 0.6 { return .Some(hit.at) } }
+/// The ground below a place, from so much above it to so much below.
+fn Doll.floor(doll: Doll, space: bump.Space, at: geo.Place, up: geo.Vec3, above: f32, below: f32) -> Option<geo.Place> {
+    if space.ray(at.add(upward(up, above)), upward(up, -above - below), layers: doll.meets) is .Some(hit) { if rise(hit.normal, up) > 0.6 { return .Some(hit.at) } }
     .None
 }
 
 /// Lets a character that fell with `acts` do something about it: `let mood = scene.act(mut doll, mut me.space, app.seconds)`, in each turn after `play` and before
 /// `space.step`; after it comes `scene.limp`. Its muscles follow the clip that plays. With `.Stands` or `.Lies` the game calls `scene.rise`.
+/// Down is where things fall there (`space.pull_at`), and as hard. Where nothing pulls nobody stands: it is `.Falls` and does not tire, and it falls on when something pulls again.
 pub fn Scene.act(mut me: Scene, mut doll: Doll, mut space: bump.Space, seconds: f32, nerve: Nerve = Nerve {}) -> Mood {
     if doll.parts.is_empty() || !me.alive(doll.node) || seconds <= 0.0 { return .Lies }
     let nerves = std.mem.replace(mut doll.nerves, .None) ?? { me.trouble("act: let it fall with `acts: true`"); return .Falls }
@@ -161,15 +169,33 @@ pub fn Scene.act(mut me: Scene, mut doll: Doll, mut space: bump.Space, seconds: 
         let seconds = std.mem.replace(mut nerves.waited, 0.0)
         let (at, speed, heavy) = doll.weight(space)
         let strong = geo.clamp(nerve.strong, 0.0, 1.0)
+        me.feel_down(mut nerves, mut doll, space, seconds, at)
+        let floats = nerves.hard == 0.0
+        if floats { nerves.mood = .Falls }
         if nerves.mood != .Falls { me.balance(mut nerves, doll, mut space, seconds, nerve, at, speed, heavy) }
-        if nerves.mood == .Falls { nerves.weaken(doll, space, seconds, at, speed) }
+        if nerves.mood == .Falls && !floats { nerves.weaken(doll, space, seconds, at, speed) }
         me.hold_pose(nerves, doll, mut space, seconds, strong * nerves.power, at, speed)
-        if nerves.mood == .Falls { nerves.soften(doll, mut space, seconds, strong * nerves.power) }
+        if nerves.mood == .Falls && !floats { nerves.soften(doll, mut space, seconds, strong * nerves.power) }
         nerves.reach_out(doll, mut space, seconds, nerve, at, speed)
     }
     let mood = nerves.mood
     doll.nerves = .Some(move nerves)
     mood
+}
+
+/// Where down is now, and how hard. The node, which says how the clip stands, turns along with it.
+fn Scene.feel_down(mut me: Scene, mut nerves: Nerves, mut doll: Doll, space: bump.Space, seconds: f32, at: geo.Place) {
+    let up = up_at(space, at) ?? { nerves.hard = 0.0; return }
+    nerves.up = up
+    // A space without `pulls` keeps the strength that its tapes and saved games know.
+    nerves.hard = if up == UP && space.pulls.is_empty() { EARTH } else { space.pull_at(at).length() }
+    if nerves.stands == up { return }
+    let next = toward(nerves.stands, up, RIGHTS * seconds)
+    let by = geo.Quat.between(nerves.stands, next)
+    nerves.stands = next
+    me.swing(doll.node, by)
+    doll.hang = by.apply(doll.hang)
+    for i in 0..nerves.feet.len() { nerves.feet[i].turn = by.mul(nerves.feet[i].turn).normalized() }
 }
 
 /// Whether a hand holds on to something.
@@ -179,37 +205,38 @@ pub fn Doll.holds(doll: Doll, space: bump.Space) -> bool { if doll.nerves is .So
 fn Scene.balance(me: Scene, mut nerves: Nerves, doll: Doll, mut space: bump.Space, seconds: f32, nerve: Nerve, at: geo.Place, speed: geo.Vec3, heavy: f32) {
     let held = false
     for arm in nerves.arms { if space.holds(arm.link) { held = true } }
-    let ground = doll.floor(space, at, 0.0, nerves.tall * 1.6) ?? { if !held { nerves.mood = .Falls }; return }
-    let high = (at.y - ground.y).to_f32()
+    let (over, hard) = (nerves.up, nerves.hard)
+    let ground = doll.floor(space, at, over, 0.0, nerves.tall * 1.6) ?? { if !held { nerves.mood = .Falls }; return }
+    let high = higher(at, ground, over).to_f32()
     let root = doll.parts[nerves.trunk[nerves.trunk.len() / 2]]
-    let up = space.turn(root.body).mul(root.turn).mul(me.world_turn(root.limb).inverse()).apply(UP)
-    let beat = std.f32.sqrt(9.81 / std.f32.max(high, 0.1))
-    let goes = at.add(flat(speed).scale(1.0 / beat))
+    let straight = rise(space.turn(root.body).mul(root.turn).mul(me.world_turn(root.limb).inverse()).apply(over), over)
+    let beat = std.f32.sqrt(hard / std.f32.max(high, 0.1))
+    let goes = at.add(flat(speed, over).scale(1.0 / beat))
     let able = 0.4 + 0.6 * nerve.strong
     let bent: f32 = if held { 0.25 } else { 0.45 }
-    if nerve.strong <= 0.0 || nerves.feet.is_empty() || up.y < bent || high < nerves.tall * (bent + 0.15) { nerves.mood = .Falls; return }
+    if nerve.strong <= 0.0 || nerves.feet.is_empty() || straight < bent || high < nerves.tall * (bent + 0.15) { nerves.mood = .Falls; return }
     let (sum, count) = (geo.Vec3.ZERO, 0.0f32)
     for foot in nerves.feet { if foot.gone >= 1.0 { sum = sum.add(foot.to.sub(ground)); count += 1.0 } }
     if count == 0.0 { nerves.mood = .Falls; return }
     let middle = ground.add(sum.over(count))
     let wide = nerves.tall * 0.12
     let (first, other) = nerves.ends(middle)
-    let near = nearest_on(first, other, goes)
-    let gap = flat(goes.sub(near))
+    let near = nearest_on(first, other, goes, over)
+    let gap = flat(goes.sub(near), over)
     let steps = nerves.feet.any(|foot| foot.gone < 1.0)
-    if flat(at.sub(nearest_on(first, other, at))).length() > nerves.tall * (if steps { 0.75 } else { 0.5 }) * able && !held { nerves.mood = .Falls; return }
-    let presses = near.add(no_longer(flat(gap.add(goes.sub(middle).scale(0.25))), wide))
-    let pull = no_longer(flat(at.sub(presses)).scale(beat * beat), 5.0 * nerve.strong)
-    if held { pull = pull.add(flat(speed).scale(-3.0)) }
-    let lift = std.f32.max(9.81 + geo.clamp((nerves.tall - high) * 90.0 - speed.y * 14.0, -9.81, 14.0), 0.0)
-    let by = pull.add(geo.vec3(0.0, lift, 0.0)).scale(seconds)
+    if flat(at.sub(nearest_on(first, other, at, over)), over).length() > nerves.tall * (if steps { 0.75 } else { 0.5 }) * able && !held { nerves.mood = .Falls; return }
+    let presses = near.add(no_longer(flat(gap.add(goes.sub(middle).scale(0.25)), over), wide))
+    let pull = no_longer(flat(at.sub(presses), over).scale(beat * beat), 5.0 * nerve.strong * (hard / EARTH))
+    if held { pull = pull.add(flat(speed, over).scale(-3.0)) }
+    let lift = std.f32.max(hard + geo.clamp((nerves.tall - high) * 90.0 - rise(speed, over) * 14.0, -hard, 14.0), 0.0)
+    let by = pull.add(upward(over, lift)).scale(seconds)
     for k in 0..doll.parts.len() { if !nerves.feet.any(|foot| foot.part == k) { let body = doll.parts[k].body; space.set_speed(body, space.speed(body).add(by), space.spin(body)) } }
     if !steps && gap.length() > wide * 1.1 {
         let can = nerves.steps.to_f32() < nerve.steps.to_f32() * able || held
         if !can || !nerves.start_step(me, doll, space, goes, presses, beat, nerve) { if !held { nerves.mood = .Falls; return } }
     }
-    for i in 0..nerves.feet.len() { nerves.move_foot(i, doll, mut space, seconds, SOLE_GRIP * able * 9.81 * heavy) }
-    let quiet = !steps && speed.length() < 0.3 && gap.length() < wide * 0.7 && up.y > 0.9
+    for i in 0..nerves.feet.len() { nerves.move_foot(i, doll, mut space, seconds, SOLE_GRIP * able * hard * heavy) }
+    let quiet = !steps && speed.length() < 0.3 && gap.length() < wide * 0.7 && straight > 0.9
     nerves.calm = if quiet { nerves.calm + seconds } else { 0.0 }
     if nerves.calm > QUIET { nerves.steps = 0 }
     nerves.mood = if nerves.feet.any(|foot| foot.gone < 1.0) { .Steps } else if nerves.calm > QUIET { .Stands } else { .Sways }
@@ -221,16 +248,17 @@ fn Nerves.ends(nerves: Nerves, middle: geo.Place) -> (geo.Place, geo.Place) {
     if ends.is_empty() { (middle, middle) } else { (ends[0], ends[ends.len() - 1]) }
 }
 
-fn nearest_on(first: geo.Place, other: geo.Place, at: geo.Place) -> geo.Place {
-    let way = flat(other.sub(first))
+fn nearest_on(first: geo.Place, other: geo.Place, at: geo.Place, up: geo.Vec3) -> geo.Place {
+    let way = flat(other.sub(first), up)
     let long = way.length_squared()
     if long < 0.0001 { return first }
-    first.add(way.scale(geo.clamp(flat(at.sub(first)).dot(way) / long, 0.0, 1.0)))
+    first.add(way.scale(geo.clamp(flat(at.sub(first), up).dot(way) / long, 0.0, 1.0)))
 }
 
 /// Chooses a foot and the place where it comes down, as far as the leg is long. False when there is no ground.
 fn Nerves.start_step(mut nerves: Nerves, me: Scene, doll: Doll, space: bump.Space, goes: geo.Place, presses: geo.Place, beat: f32, nerve: Nerve) -> bool {
-    let away = flat(goes.sub(presses))
+    let up = nerves.up
+    let away = flat(goes.sub(presses), up)
     let there = presses.add(away.scale(geo.exp(beat * STEP_TIME)))
     let right = me.world_turn(doll.node).apply(geo.Vec3.RIGHT)
     let sideways = away.normalized().dot(right)
@@ -240,17 +268,17 @@ fn Nerves.start_step(mut nerves: Nerves, me: Scene, doll: Doll, space: bump.Spac
         let foot = nerves.feet[i]
         let to = there.add(right.scale(if foot.side > 0.0 { nerves.apart * 0.35 } else { -nerves.apart * 0.35 })).add(away.normalized().scale(nerves.tall * 0.06))
         let wrong = if sideways * foot.side < 0.0 { std.f32.abs(sideways) * nerves.tall } else { 0.0 }
-        let price = wrong + (if i == nerves.last && nerves.steps > 0 { nerves.tall * 0.25 } else { 0.0 }) + flat(foot.to.sub(to)).length() * 0.2
+        let price = wrong + (if i == nerves.last && nerves.steps > 0 { nerves.tall * 0.25 } else { 0.0 }) + flat(foot.to.sub(to), up).length() * 0.2
         if price < least { least = price; best = .Some((i, to)) }
     }
     let (chosen, to) = best ?? return false
     let reach = nerves.feet[chosen].long * (0.35 + 0.35 * nerve.strong)
     let (at, speed, _) = doll.weight(space)
-    let base = at.add(flat(speed).scale(STEP_TIME))
-    to = base.add(no_longer(flat(to.sub(base)), reach))
-    let floor = doll.floor(space, to, 0.0, nerves.tall * 1.5) ?? return false
+    let base = at.add(flat(speed, up).scale(STEP_TIME))
+    to = base.add(no_longer(flat(to.sub(base), up), reach))
+    let floor = doll.floor(space, to, up, 0.0, nerves.tall * 1.5) ?? return false
     nerves.feet[chosen].from_ = space.at(doll.parts[nerves.feet[chosen].part].body)
-    nerves.feet[chosen].to = floor.add(.{ y: nerves.feet[chosen].sole })
+    nerves.feet[chosen].to = floor.add(upward(up, nerves.feet[chosen].sole))
     nerves.feet[chosen].gone = 0.0
     nerves.last = chosen
     nerves.steps += 1
@@ -259,10 +287,10 @@ fn Nerves.start_step(mut nerves: Nerves, me: Scene, doll: Doll, space: bump.Spac
 
 /// A foot that stands stays there until more pulls at it than its sole can hold, one that steps goes in a low arc.
 fn Nerves.move_foot(mut nerves: Nerves, index: u64, doll: Doll, mut space: bump.Space, seconds: f32, most: f32) {
-    let foot = nerves.feet[index]
+    let (foot, up) = (nerves.feet[index], nerves.up)
     foot.gone = std.f32.min(foot.gone + seconds / STEP_TIME, 1.0)
     let share = foot.gone * foot.gone * (3.0 - 2.0 * foot.gone)
-    let goal = foot.from_.lerp(foot.to, share).add(.{ y: 4.0 * share * (1.0 - share) * nerves.tall * 0.14 })
+    let goal = foot.from_.lerp(foot.to, share).add(upward(up, 4.0 * share * (1.0 - share) * nerves.tall * 0.14))
     let body = doll.parts[foot.part].body
     let spin = turn_way(foot.turn.mul(space.turn(body).inverse()))
     let speed = space.speed(body)
@@ -271,17 +299,17 @@ fn Nerves.move_foot(mut nerves: Nerves, index: u64, doll: Doll, mut space: bump.
     if foot.gone < 1.0 {
         let trunk: f32 = 0.0
         for k in nerves.trunk { trunk += space.weight(doll.parts[k].body) }
-        for k in nerves.trunk { let part = doll.parts[k].body; space.set_speed(part, space.speed(part).sub(flat(gets).scale(space.weight(body) / trunk)), space.spin(part)) }
+        for k in nerves.trunk { let part = doll.parts[k].body; space.set_speed(part, space.speed(part).sub(flat(gets, up).scale(space.weight(body) / trunk)), space.spin(part)) }
     }
     space.set_speed(body, speed.add(gets), no_longer(spin.scale(in_turn(0.3, seconds) / seconds), 12.0))
-    let slips = flat(space.at(body).sub(goal))
+    let slips = flat(space.at(body).sub(goal), up)
     if foot.gone >= 1.0 && slips.length() > nerves.tall * 0.08 { foot.to = foot.to.add(no_longer(slips, slips.length() - nerves.tall * 0.08)) }
     nerves.feet[index] = foot
 }
 
 /// The muscles lose their force after the trunk met the ground, or slowly when a wall holds it up. Each fall has an end, also one between things that push.
 fn Nerves.weaken(mut nerves: Nerves, doll: Doll, space: bump.Space, seconds: f32, at: geo.Place, speed: geo.Vec3) {
-    let low = if doll.floor(space, at, 0.0, nerves.tall * 2.0) is .Some(ground) { (at.y - ground.y).to_f32() < nerves.tall * 0.45 } else { false }
+    let low = if doll.floor(space, at, nerves.up, 0.0, nerves.tall * 2.0) is .Some(ground) { higher(at, ground, nerves.up).to_f32() < nerves.tall * 0.45 } else { false }
     nerves.power = std.f32.max(nerves.power - (if low { seconds / 0.9 } else if nerves.fell > 1.2 { seconds / 1.5 } else { 0.0 }), 0.0)
     nerves.fell += seconds
     if nerves.power == 0.0 && speed.length() < 0.35 || nerves.fell > LONGEST_FALL && low { nerves.mood = .Lies }
@@ -289,18 +317,18 @@ fn Nerves.weaken(mut nerves: Nerves, doll: Doll, space: bump.Space, seconds: f32
 
 /// Knees that give way and hands on the ground make a fall slower. They never lift.
 fn Nerves.soften(nerves: Nerves, doll: Doll, mut space: bump.Space, seconds: f32, power: f32) {
-    let brakes: f32 = 0.0
-    for foot in nerves.feet { if doll.floor(space, space.at(doll.parts[foot.part].body), 0.05, foot.sole + nerves.tall * 0.12) is .Some(_) { brakes += 3.0 } }
+    let (brakes, up) = (0.0f32, nerves.up)
+    for foot in nerves.feet { if doll.floor(space, space.at(doll.parts[foot.part].body), up, 0.05, foot.sole + nerves.tall * 0.12) is .Some(_) { brakes += 3.0 } }
     for arm in nerves.arms {
         let (shoulder, hand) = (space.at(doll.parts[arm.parts[0]].body), space.at(doll.parts[arm.parts[arm.parts.len() - 1]].body))
-        if hand.y < shoulder.y && doll.floor(space, hand, 0.05, arm.long * 0.4) is .Some(_) { brakes += 14.0 }
+        if higher(hand, shoulder, up) < 0.0 && doll.floor(space, hand, up, 0.05, arm.long * 0.4) is .Some(_) { brakes += 14.0 }
     }
     for k in 0..doll.parts.len() {
         if !nerves.trunk.contains(k) { continue }
         let body = doll.parts[k].body
         let speed = space.speed(body)
-        let slower = std.f32.min(brakes * power * seconds, std.f32.max(-speed.y - 0.6, 0.0))
-        space.set_speed(body, speed.add(.{ y: slower }), space.spin(body))
+        let slower = std.f32.min(brakes * power * seconds, std.f32.max(-rise(speed, up) - 0.6, 0.0))
+        space.set_speed(body, speed.add(upward(up, slower)), space.spin(body))
     }
 }
 
@@ -336,20 +364,21 @@ fn Nerves.whole_turn(nerves: Nerves, part: u64, facing: geo.Quat) -> geo.Quat { 
 
 /// Where an arm or the head points when the clip has no say: to a hold, out to the side for the balance, down to the ground that comes, or round the head.
 fn Nerves.aim(nerves: Nerves, part: u64, doll: Doll, space: bump.Space, at: geo.Place, speed: geo.Vec3, facing: geo.Quat) -> Option<geo.Vec3> {
-    let falls = nerves.mood == .Falls
-    let away = flat(speed).normalized()
-    if falls && nerves.head == .Some(part) { return .Some(UP.scale(0.8).sub(away.scale(0.6)).normalized()) }
+    let (falls, up) = (nerves.mood == .Falls, nerves.up)
+    if falls && nerves.hard == 0.0 { return .None }
+    let away = flat(speed, up).normalized()
+    if falls && nerves.head == .Some(part) { return .Some(upward(up, 0.8).sub(away.scale(0.6)).normalized()) }
     for arm in nerves.arms {
         let place = arm.parts.find_index({ (one: u64) -> bool => one == part }) ?? continue
         let shoulder = space.at(doll.parts[arm.parts[0]].body).add(space.turn(doll.parts[arm.parts[0]].body).apply(doll.parts[arm.parts[0]].at))
         let side = facing.apply(geo.Vec3.RIGHT).scale(if arm.side > 0.0 { 1.0 } else { -1.0 })
         if !falls {
             if nerves.calm > 0.0 || nerves.steps == 0 && speed.length() < 0.5 { return .None }
-            return .Some(side.scale(0.9).sub(away.scale(0.35)).add(.{ y: -0.3 }).normalized())
+            return .Some(side.scale(0.9).sub(away.scale(0.35)).add(upward(up, -0.3)).normalized())
         }
         if away.dot(side) < -0.35 && nerves.head is .Some(head) { return .Some(space.at(doll.parts[head].body).add(away.scale(arm.long * 0.35)).sub(shoulder).normalized()) }
         let bent = if place == 0 { 0.0 } else { 0.35f32 }
-        return .Some(away.scale(0.75 - bent).add(side.scale(0.2)).add(.{ y: -0.75 }).normalized())
+        return .Some(away.scale(0.75 - bent).add(side.scale(0.2)).add(upward(up, -0.75)).normalized())
     }
     .None
 }

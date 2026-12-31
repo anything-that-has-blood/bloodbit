@@ -121,7 +121,9 @@ me.space.pull_at(place)                                                         
 - **The figure**: `scene.set_turn(hero, walker.facing(way))` lets it stand on its feet there and look along `way`. For its cape `scene.sway(hero, "Cape1", falls: space.pull_at(walker.at))`, for its hair the last value of `Hair.live`.
 - **The camera**: `view.up = walker.up` before `view.update` of a `bloodbit.Follow`. `view.over_ground(app.input.way())` is the way in the world for the keys. The picture turns over as softly as `view.soft` says and does not twist after a walk round the planet. `Walk.step` for first person does all of this by itself.
 - The numbers of a game without `pulls` stay the same to the last bit.
-- `scene.plant` and `scene.act` still know only one "down", that of y. On a planet leave `plant` out.
+- **Feet and balance**: `scene.plant`, `scene.fall` with `acts: true` and `scene.act` ask `pull_at` too. Feet find steps and slopes on a wall and below a planet, and a push ends there as on a floor. A smaller pull makes a figure weigh less, so its muscles do less too.
+- **Where nothing pulls** (less than 0.01 metres per second squared) nobody can stand: `act` says `.Falls`, the muscles hold the clip and do not tire, and hands still grab. When something pulls again, the figure falls. `plant` takes the way in which the feet of the figure point.
+- `scene.prowl` and `tools/bit GAME check motion` still know only y.
 - The fog, the clouds and `land` are flat. A round world with a horizon is the package `globe`, see [globe.md](globe.md).
 
 ### Bodies with weight on all threads

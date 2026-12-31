@@ -60,4 +60,6 @@ app.scene.soften(arm, mut me.space, 0.8)                                        
 - **Joints bend as those of a person**, by the same names: a knee never to the front, an elbow never to the back, an arm round itself only so far, see [bump.md](bump.md#the-limbs-of-a-person). A limb with another name, such as a tail, bends a little to all sides.
 - **Figures that bump into each other** each need a layer of their own: `layer: own, meets: 5 | others`. Their own limbs do not meet.
 - It gets up with a soft change from how it lies to the clip that plays then. A model with a clip for that looks better: play it in the same turn as `rise`.
+- **On a wall and round a planet** it does the same: "down" is `space.pull_at`, see [bump.md](bump.md#gravity-of-a-place). In `space.pulls` the pull may also be weaker or stronger than on the earth. In a space without `pulls` whose gravity goes down along y the muscles count with 9.81, however strong that is. [`examples/moonlet`](../examples/moonlet/moonlet.blood) pushes a knight on a small planet.
+- A figure with short legs and a large head catches less: the knight of `moonlet` about 1 metre a second from behind, and less from the side.
 - It is made for even ground. It does not see a hole or a stair before it steps there.
