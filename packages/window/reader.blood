@@ -5,7 +5,23 @@ namespace window
 @derive(Copy, Eq) pub enum Kind { Words, Button, Check(bool), Slider(f64), Field }
 
 /// The control that has the keys. `state` are the words of the game for how it stands, where nobody has better ones.
-pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "" }
+/// `mark` comes back with each wish of a screen reader, so that the game knows a control that says something else by now.
+pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "", pub mark: u32 = 0 }
+
+/// What a screen reader wants of a control: press a button or switch a check box, or move a slider a step down, a step up, or to a place from 0 to 100.
+@derive(Copy, Eq) pub enum Wish { Press, Less, More, Set(f32) }
+
+pub fn Wish.number(wish: Wish) -> u32 { match wish { .Press => 1, .Less => 2, .More => 3, .Set(_) => 4 } }
+pub fn Wish.of(number: u32, value: f32) -> Wish { match number { 2 => .Less, 3 => .More, 4 => .Set(value), _ => .Press } }
+fn Wish.value(wish: Wish) -> f32 { if wish is .Set(value) { value } else { 0.0 } }
+
+/// The same control with its mark: its name, what it is, and whether a check box is on, as one number (FNV-1a). Where a slider stands is not in it, because a slider that moved is still the one that was meant.
+pub fn Spot.marked(spot: Spot) -> Spot {
+    let kind: u32 = match spot.kind { .Words => 1, .Button => 2, .Check(on) => if on { 3 } else { 4 }, .Slider(_) => 5, .Field => 6 }
+    let mark = (2166136261u32 ^ kind).wrapping_mul(16777619)
+    for one in std.bytes.of_str(spot.name) { mark = (mark ^ one.to_u32()).wrapping_mul(16777619) }
+    Spot { mark, ..spot.clone() }
+}
 
 /// What a screen reader learns. `On`: this part of a menu has the keys now, or says something new. `Off`: none has them. `News` are words that stand nowhere.
 pub enum Said { On(Spot), Off, News(str), Keyed(bool) }
@@ -64,6 +80,7 @@ const NOWHERE: str = "/org/a11y/atspi/null"
 const REGISTRY: str = "org.a11y.atspi.Registry"
 const ACCESSIBLE: str = "org.a11y.atspi.Accessible"
 const VALUE: str = "org.a11y.atspi.Value"
+const ACTION: str = "org.a11y.atspi.Action"
 const PROPERTIES: str = "org.freedesktop.DBus.Properties"
 const BUS: str = "org.freedesktop.DBus"
 const STATUS_BUS: str = "org.a11y.Bus"
@@ -142,6 +159,29 @@ fn list_part(shape: str, step: u64, fill: |mut std.bytes.Bytes| -> ()) -> Part {
     one
 }
 
+fn yes_part(yes: bool) -> Part { number_part("b", if yes { 1 } else { 0 }) }
+
+/// What a press does, in a word. None for things that nobody can press.
+fn Thing.press(thing: Thing) -> Option<str> { if thing is .Control(spot) { match spot.kind { .Button => .Some("click"), .Check(_) => .Some("toggle"), _ => .None } } else { .None } }
+
+/// The faces of a thing beside the one that all have.
+fn Thing.faces(thing: Thing) -> Vec<str> {
+    if thing is .Program { return ["org.a11y.atspi.Application"] }
+    if thing is .Control(spot) && spot.kind is .Slider(_) { return [VALUE] }
+    if thing.press() is .Some(_) { [ACTION] } else { [] }
+}
+
+/// What a call wants done with the control that has the keys. None for a question, and for a control that had them before: that one is gone for the player.
+fn Told.wish(told: Told, call: BusMessage) -> Option<Wish> {
+    let .Some(spot) = told.spot else { return .None }
+    if call.path != "$CONTROL${spot.node}" { return .None }
+    let asked = BusReader { bytes: call.body.clone() }
+    if call.face == ACTION && call.name == "DoAction" { return if Thing.Control(spot.clone()).press() is .Some(_) && asked.number() == 0 && !asked.broken { .Some(.Press) } else { .None } }
+    if call.face != PROPERTIES || call.name != "Set" || !(spot.kind is .Slider(_)) || asked.text() != VALUE || asked.text() != "CurrentValue" || asked.shape() != "d" { return .None }
+    let to = asked.real()
+    if asked.broken || !(to >= 0.0 && to <= 100.0) { .None } else { .Some(.Set(to.to_f32())) }
+}
+
 /// A value that brings its shape with it.
 fn push_variant(mut to: std.bytes.Bytes, inner: Part) {
     bus_shape(mut to, inner.shape)
@@ -156,6 +196,7 @@ fn Told.under(told: Told, thing: Thing) -> Vec<str> { match thing { .Program => 
 
 fn Told.properties(told: Told, names: Names, thing: Thing, face: str) -> Vec<(str, Part)> {
     if face == VALUE { return if thing is .Control(spot) && spot.kind is .Slider(at) { [("MinimumValue", real_part(0.0)), ("MaximumValue", real_part(100.0)), ("MinimumIncrement", real_part(0.0)), ("CurrentValue", real_part(at)), ("Text", words_part(spot.state))] } else { [] } }
+    if face == ACTION { return if thing.press() is .Some(_) { [("NActions", number_part("i", 1))] } else { [] } }
     if face != ACCESSIBLE { return if thing is .Program { [("ToolkitName", words_part("bloodbit")), ("Version", words_part("")), ("ToolkitVersion", words_part("")), ("AtspiVersion", words_part("2.1")), ("InterfaceVersion", number_part("u", 1)), ("Id", number_part("i", 0))] } else { [] } }
     let (name, above) = match thing {
         .Program => (told.title.clone(), place_part(names.above, names.above_path)),
@@ -181,6 +222,16 @@ fn Told.answer(told: Told, names: Names, call: BusMessage) -> Option<Part> {
         }
         return .None
     }
+    if call.face == ACTION && thing.press() is .Some(press) {
+        let first = call.name == "GetActions" || asked.number() == 0 && !asked.broken
+        return match call.name {
+            "DoAction" => .Some(yes_part(told.wish(call) is .Some(_))),
+            "GetName" | "GetLocalizedName" => .Some(words_part(if first { press } else { "" })),
+            "GetDescription" | "GetKeyBinding" => .Some(words_part("")),
+            "GetActions" => .Some(list_part("a(sss)", 8) { mut to => bus_align(mut to, 8); bus_text(mut to, press); bus_text(mut to, ""); bus_text(mut to, "") }),
+            _ => .None,
+        }
+    }
     if call.face != ACCESSIBLE { return .None }
     let under = told.under(thing)
     match call.name {
@@ -191,7 +242,7 @@ fn Told.answer(told: Told, names: Names, call: BusMessage) -> Option<Part> {
         "GetChildAtIndex" => { let i = asked.number().to_u64(); .Some(if i < under.len() { place_part(names.me, under[i]) } else { place_part("", NOWHERE) }) },
         "GetChildren" => .Some(list_part("a(so)", 8) { mut to => for one in under { push_place(mut to, names.me, one) } }),
         "GetApplication" => .Some(place_part(names.me, ROOT)),
-        "GetInterfaces" => .Some(list_part("as", 4) { mut to => bus_text(mut to, ACCESSIBLE); if thing is .Program { bus_text(mut to, "org.a11y.atspi.Application") }; if thing is .Control(spot) && spot.kind is .Slider(_) { bus_text(mut to, VALUE) } }),
+        "GetInterfaces" => .Some(list_part("as", 4) { mut to => bus_text(mut to, ACCESSIBLE); for one in thing.faces() { bus_text(mut to, one) } }),
         "GetAttributes" => .Some(list_part("a{ss}", 8) { mut to => bus_align(mut to, 8); bus_text(mut to, "toolkit"); bus_text(mut to, "bloodbit") }),
         "GetRelationSet" => .Some(list_part("a(ua(so))", 8) { mut _ => {} }),
         _ => .None,
@@ -307,7 +358,10 @@ fn serve(mut bus: Bus, reading: std.sync.Mutex<Reading>, buses: std.sync.Channel
     let embeds: u32 = 0
     while !buses.is_closed() {
         for one in bus.read(.Some(LOOKS))? {
-            if one.kind is .Call { bus.reply(told, names, one)? }
+            if one.kind is .Call {
+                if told.wish(one) is .Some(wish) && told.spot is .Some(spot) { Sdl.asked(spot.node, spot.mark, wish.number(), wish.value().to_f64()) }
+                bus.reply(told, names, one)?
+            }
             if one.kind is .Answer && one.answers == hello {
                 let from = BusReader { bytes: one.body.clone() }
                 names.me = from.text()

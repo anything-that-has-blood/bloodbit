@@ -51,6 +51,12 @@ const AXIS = 15;
 const KNOB = 16;
 const PEN = 19;
 const PASTED = 20;
+const ASKED = 21;
+/// The numbers of `window.Wish` that a page tells.
+const PRESS = 1;
+const SET = 4;
+/// The controls that a screen reader can use, by the numbers of `window_keyed`.
+const ASKABLE = { 2: ["button"], 3: ["input", "checkbox"], 4: ["input", "range"] };
 /// A fifth of a second: the parts of a browser have 128 numbers.
 const MOST_PARTS_HEARD = 68;
 /// The state of a pen, as in `packages/window/sdl.c`: it touches, it erases, its button is down, it is here.
@@ -402,6 +408,29 @@ export function windowCalls({ memory, canvas, files }) {
         spoken.append(Object.assign(document.createElement("p"), { textContent: memory.text(text, length) }));
         while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
     };
+    /// The control that has the keys, as a true one of the page that nobody sees. A screen reader finds it and uses it as any other, and the game does what it wants in the next turn.
+    const keyed = document.querySelector("#keyed") ?? document.createElement("div");
+    let part = null;
+    const layPart = (node, mark, kind, value, name) => {
+        if (part?.node !== node || part.kind !== kind) {
+            const [tag, type = "button"] = ASKABLE[kind] ?? [];
+            const element = tag ? Object.assign(document.createElement(tag), { type, tabIndex: -1 }) : null;
+            const now = { node, kind, element };
+            const ask = (button, x = 0) => waiting.push({ kind: ASKED, key: node, clicks: now.mark, button, x });
+            // The game decides how it stands, so the page shows that until the game says something else.
+            if (kind === 4) element.addEventListener("input", () => { const to = Number(element.value); element.value = now.value; ask(SET, to); });
+            else element?.addEventListener("click", (event) => { event.preventDefault(); ask(PRESS); });
+            const had = keyed.contains(document.activeElement);
+            keyed.replaceChildren(...(element ? [element] : []));
+            if (had) element?.focus();
+            part = now;
+        }
+        Object.assign(part, { mark, value });
+        if (!part.element) return;
+        part.element.ariaLabel = name;
+        if (kind === 3) part.element.checked = value !== 0;
+        if (kind === 4) part.element.value = value;
+    };
     const written = document.querySelector("#written") ?? document.createElement("input");
     let writes = false;
     let before = FILLER;
@@ -622,7 +651,7 @@ export function windowCalls({ memory, canvas, files }) {
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
         window_tell: tell,
-        window_keyed(node, kind, value, text, length) { if (kind) tell(text, length); },
+        window_keyed: (node, mark, kind, value, text, length) => layPart(node, mark >>> 0, kind, value, memory.text(text, length)),
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_sense: (yes) => phone.sense(yes),
         window_gear: (yes) => gear.want(yes),

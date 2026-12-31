@@ -3,9 +3,10 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include "said.h"
 
 enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB, SPIN, RUB, PEN, PASTED };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING, GEAR, AXIS, KNOB, SPIN, RUB, PEN, PASTED, ASKED };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -23,6 +24,15 @@ static Happening waiting[64];
 static int waiting_count;
 
 void window_ask_paste(void) { if (waiting_count < (int)SDL_arraysize(waiting)) waiting[waiting_count++] = (Happening){.kind = PASTED}; }
+
+/* SDL keeps its events in a row that any thread may use, and a game that waits in `window_rest` wakes up. */
+void window_asked(uint64_t node, uint32_t mark, uint32_t wish, double value) {
+    Happening* one = SDL_malloc(sizeof(*one));
+    if (!one) return;
+    *one = (Happening){.kind = ASKED, .button = wish, .clicks = mark, .key = (int64_t)node, .x = (float)value};
+    SDL_Event event = {.user = {.type = SDL_EVENT_USER, .data1 = one}};
+    if (!SDL_PushEvent(&event)) SDL_free(one);
+}
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 // The log says when the loudspeaker takes sound after a start or a sleep, for the test with fingers.
@@ -654,7 +664,7 @@ uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
 #endif
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
-void window_keyed(uint64_t node, uint32_t kind, double value, const uint8_t* text, uint64_t length) { (void)node, (void)kind, (void)value, (void)text, (void)length; }
+void window_keyed(uint64_t node, uint32_t mark, uint32_t kind, double value, const uint8_t* text, uint64_t length) { (void)node, (void)mark, (void)kind, (void)value, (void)text, (void)length; }
 int32_t window_wire(const uint8_t* place, uint64_t length) { return (void)place, (void)length, -1; }
 #endif
 
@@ -866,6 +876,10 @@ int32_t window_next(Happening* to, SDL_Event* pad) {
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 made.kind = AWAY;
                 break;
+            case SDL_EVENT_USER:
+                *to = *(Happening*)event.user.data1;
+                SDL_free(event.user.data1);
+                return 1;
             default:
                 if (event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
                     if (event.type == SDL_EVENT_GAMEPAD_ADDED && gear_wanted && is_gear(event.gdevice.which)) continue;
