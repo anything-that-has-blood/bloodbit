@@ -61,9 +61,25 @@ export const directWays = (tellGame, tellServer, host) => {
         const own = async (made) => {
             const told = [];
             let tell = (words) => told.push(words);
+            let done = false;
             line.onicecandidate = ({ candidate }) => {
                 const [, , protocol, , address, at] = candidate?.candidate?.split(" ") ?? [];
-                if (protocol?.toLowerCase() === "udp") tell(`at ${address} ${at}`);
+                if (!protocol) return;
+                if (!done) return protocol.toLowerCase() === "udp" ? tell(`at ${address} ${at}`) : undefined;
+                // The network of this computer changed, so nobody knows by which way it goes out now.
+                tell("unsure");
+                close(seat);
+            };
+            // One way out of this computer got no answer, so it may be one past a VPN. The server answers only over IPv4, so a question over IPv6 has none.
+            line.onicecandidateerror = ({ address }) => {
+                if (address?.includes(":")) return;
+                tell("unsure");
+                if (tell === say) close(seat);
+            };
+            line.onicegatheringstatechange = () => {
+                if (line.iceGatheringState !== "complete" || done) return;
+                done = true;
+                tell("done");
             };
             await line.setLocalDescription(made);
             say(`self ${secrets(line.localDescription.sdp)}`);

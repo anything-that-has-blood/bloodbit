@@ -206,6 +206,10 @@ test "a connection to the server that breaks leaves the direct way, and taking i
     let party = agreeing()
     for one in mut party.all { one.agree() }
     party.run()
+    party.finds(1, ["8.8.4.4"])
+    party.finds(2, ["9.9.9.1"])
+    party.run()
+    assert party.told(0) == ["9.9.9.1"] && party.told(1) == ["8.8.4.4"]
     party.hall.gone(2)
     party.all[1].hear("lobby lost")
     party.run()
@@ -244,21 +248,154 @@ test "the hall carries only what two browsers need, only between the two, and on
     for one in mut party.all { one.agree() }
     party.run()
     party.hall.hear(1, "direct to 1 1 $own")
-    for _ in 0..50 { party.hall.hear(1, "direct to 1 1 at 8.8.4.4 5000") }
+    for _ in 0..MOST_SIGNS - 1 { party.hall.hear(1, "direct to 1 1 at 8.8.4.4 5000") }
     party.run()
-    assert party.heard[1].contains("direct from 0 1 $own")
-    assert [line.clone() for line in party.heard[1] if line == "direct from 0 1 at 8.8.4.4 5000"].len() == MOST_SIGNS - 1
+    assert party.heard[1].contains("direct from 0 1 $own") && party.told(1).is_empty() && party.ends(1) == 0
+    // One line more may be the one that counts, so it is no way to hide it.
+    party.hall.hear(1, "direct to 1 1 at 8.8.4.4 5000")
+    party.finds(2, ["9.9.9.1"])
+    party.run()
+    assert party.told(1).is_empty() && party.told(0).is_empty() && party.ends(1) == 1
+    party = agreeing()
+    for one in mut party.all { one.agree() }
+    party.run()
     for _ in 0..200 { party.all[0].agree(false); party.run(1); party.all[0].agree(); party.run(1) }
     assert party.begins(1) == MOST_LINKS
 }
 
-test "an address goes to the other one only when it is that of the player, or both are in one home" {
-    let name = "0a1b2c3d-1111-2222-3333-444455556666.local"
-    assert may_tell("8.8.4.4", "8.8.4.4", "9.9.9.9") && !may_tell("8.8.8.8", "8.8.4.4", "9.9.9.9") && !may_tell("8.8.4.4", "", "9.9.9.9") && !may_tell("8.8.4.4", "unknown", "unknown")
-    assert may_tell("2001:db8:1:2:3::4", "2001:db8:1:2::", "9.9.9.9") && !may_tell("2001:db8:1:3::4", "2001:db8:1:2::", "9.9.9.9") && !may_tell("2001:db8:1:2::4", "8.8.4.4", "9.9.9.9")
-    for home in [name, "192.168.1.5", "10.1.2.3", "172.20.0.1", "fd00::5"] {
-        assert may_tell(home, "8.8.4.4", "8.8.4.4") && may_tell(home, "192.168.1.5", "192.168.1.6") && may_tell(home, "127.0.0.1", "127.0.0.1")
-        assert !may_tell(home, "8.8.4.4", "9.9.9.9") && !may_tell(home, "", "") && !may_tell(home, "unknown", "unknown")
+/// What a browser says once it has its addresses: those of this connection, then the end. Both players of a room of two.
+fn Party.finds(mut me: Party, wire: u64, all: [str], end: str = "done") {
+    let number = me.hall.last_pair
+    for one in all { me.hall.hear(wire, "direct to ${2 - wire} $number at $one 5000") }
+    if end != "" { me.hall.hear(wire, "direct to ${2 - wire} $number $end") }
+}
+
+/// The addresses that the browser of a player got.
+fn Party.told(me: Party, at: u64) -> Vec<str> { [std.text.split_whitespace(line)[5].clone() for line in me.heard[at] if line.starts_with("direct from ") && line.contains(" at ")] }
+
+/// Two who agreed, seen by the server at these addresses, and no browser said anything yet.
+fn two_at(a: str, b: str) -> Party {
+    let party = party(Rules { direct: true, stun: "3478" })
+    for from_ in [a.clone(), b.clone()] { let at = party.enter("puck-1", from_); party.all[at].direct = true; party.all[at].can_link = true }
+    party.all[0].make()
+    party.run()
+    let code = party.all[0].code.clone()
+    party.all[1].join(code)
+    party.run()
+    for one in mut party.all { one.agree() }
+    party.run()
+    party
+}
+
+const HIDDEN: str = "0a1b2c3d-1111-2222-3333-444455556666.local"
+
+test "both hear the addresses of each other only when both named all of theirs" {
+    for first in [1u64, 2] {
+        let party = two_at("8.8.4.4", "9.9.9.1")
+        let own = ["8.8.4.4", "9.9.9.1"]
+        party.finds(first, [own[first - 1].clone()])
+        party.finds(3 - first, [own[2 - first].clone()], "")
+        party.run(60)
+        assert party.told(0).is_empty() && party.told(1).is_empty()
+        party.finds(3 - first, [])
+        party.run()
+        assert party.told(0) == ["9.9.9.1"] && party.told(1) == ["8.8.4.4"]
+        party.run(LOOKS_FOR * 2)
+        assert party.ends(0) == 0
     }
-    for bad in ["127.0.0.1", "0.0.0.0", "169.254.1.1", "224.0.0.251", "255.255.255.255", "::1", "::", "fe80::1", "ff02::1", "::ffff:8.8.4.4", "evil.example.org", "evil.local", "", ".local.", "8.8.4.4:53"] { assert !may_tell(bad, "8.8.4.4", "8.8.4.4") }
+}
+
+test "a player whose browser goes round their VPN gets no address of the other one, whoever speaks first, and shows none" {
+    // The server sees the second player at 9.9.9.1, and their browser also finds its way past that. The third is one that cannot ask by each way, the last ones never say enough.
+    let browsers: Vec<(Vec<str>, str)> = [(["9.9.9.1", "203.0.113.7"], "done"), (["203.0.113.7", "9.9.9.1"], "done"), (["203.0.113.7"], ""), (["9.9.9.1"], "unsure"), (["192.168.1.5", HIDDEN], "done"), (["2001:db8:1:2::4"], "done"), ([], "done"), (["9.9.9.1"], "")]
+    for (all, end) in browsers {
+        for first in [true, false] {
+            let party = two_at("8.8.4.4", "9.9.9.1")
+            if first { party.finds(1, ["8.8.4.4"]); party.run() }
+            party.finds(2, all, end)
+            party.run()
+            if !first { party.finds(1, ["8.8.4.4"]) }
+            party.run(LOOKS_FOR + SECOND)
+            assert party.told(0).is_empty() && party.told(1).is_empty() && party.ends(0) == 1 && party.ends(1) == 1
+            // For good in this room, also after a new yes and a new connection to the server. The match goes on.
+            party.all[1].agree(false)
+            party.run()
+            party.all[1].agree()
+            party.run(SECOND * 2)
+            assert party.begins(0) == 1 && party.begins(1) == 1
+            party.hall.hear(1, "peers 0 5 1 0,3 0,0 3 1,2,0")
+            party.run(1)
+            assert party.heard[1].contains("peers 0 5 1 0,3 0,0 3 1,2,0")
+        }
+    }
+}
+
+test "an address after the last one ends the direct way: the network of that computer changed" {
+    for late in ["203.0.113.7", "9.9.9.1", HIDDEN] {
+        let party = two_at("8.8.4.4", "9.9.9.1")
+        party.finds(1, ["8.8.4.4"])
+        party.finds(2, ["9.9.9.1"])
+        party.run()
+        party.finds(2, [late.clone()], "")
+        party.run()
+        assert party.told(0) == ["9.9.9.1"] && party.ends(0) == 1 && party.ends(1) == 1
+        party.run(SECOND * 2)
+        assert party.begins(0) == 1
+    }
+}
+
+test "a new connection to the server begins the search for addresses again, and one from another address also a way that stood" {
+    for (stood, from_, again) in [(false, "9.9.9.1", true), (true, "9.9.9.1", false), (true, "203.0.113.7", true)] {
+        let party = two_at("8.8.4.4", "9.9.9.1")
+        party.finds(1, ["8.8.4.4"])
+        if stood { party.finds(2, ["9.9.9.1"]) }
+        party.run()
+        party.hall.gone(2)
+        party.run()
+        assert party.ends(0) == if stood { 0 } else { 1 }
+        party.hall.meet(3, from_)
+        party.heard.push([])
+        party.all.push(open("puck-1"))
+        party.hall.hear(3, "lobby again the-key-of-player-1")
+        party.run()
+        assert party.begins(0) == if again { 2 } else { 1 }
+        let told = party.told(0).len()
+        party.hall.hear(3, "direct to 0 2 at 9.9.9.1 5000")
+        party.hall.hear(3, "direct to 0 2 done")
+        party.finds(1, ["8.8.4.4"])
+        party.run()
+        // What was the right address before the change is the wrong one now.
+        assert party.told(0).len() == if stood { told } else { told + 1 }
+    }
+}
+
+test "the two families of addresses are never mixed, and a home needs no address of the world" {
+    // Nobody can compare an address of the other family, so nobody hears it.
+    let party = two_at("8.8.4.4", "9.9.9.1")
+    party.finds(1, ["2001:db8:1:2::4", "8.8.4.4"])
+    party.finds(2, ["9.9.9.1", "2001:db8:7:7::1"])
+    party.run()
+    assert party.told(0) == ["9.9.9.1"] && party.told(1) == ["8.8.4.4"]
+    party = two_at("2001:db8:1:2::", "2001:db8:7:7::")
+    party.finds(1, ["2001:db8:1:2::4", "8.8.4.4"])
+    party.finds(2, ["2001:db8:7:7::1", "203.0.113.7"])
+    party.run()
+    assert party.told(0) == ["2001:db8:7:7::1"] && party.told(1) == ["2001:db8:1:2::4"]
+    for (a, b) in [("8.8.4.4", "2001:db8:1:2::"), ("unknown", "unknown"), ("8.8.4.4", "192.168.1.5"), ("8.8.4.4", "unknown")] { assert two_at(a, b).begins(0) == 0 }
+    // Two behind one address: without a server for the question only those inside are known.
+    party = two_at("8.8.4.4", "8.8.4.4")
+    party.finds(1, ["192.168.1.5"])
+    party.finds(2, [HIDDEN, "8.8.4.4"])
+    party.run()
+    assert party.told(0) == [HIDDEN] && party.told(1) == ["192.168.1.5"]
+}
+
+test "what an address says of the browser that found it" {
+    assert told_by("8.8.4.4", "8.8.4.4", "9.9.9.9") == .World && told_by("8.8.8.8", "8.8.4.4", "9.9.9.9") == .Wrong && told_by("8.8.4.4", "", "9.9.9.9") == .Wrong && told_by("8.8.4.4", "unknown", "unknown") == .Wrong && told_by("8.8.4.4", "192.168.1.5", "192.168.1.6") == .Wrong
+    assert told_by("2001:db8:1:2:3::4", "2001:db8:1:2::", "9.9.9.9") == .World && told_by("2001:db8:1:3::4", "2001:db8:1:2::", "9.9.9.9") == .Wrong && told_by("2001:db8:1:2::4", "8.8.4.4", "9.9.9.9") == .Nothing
+    for home in [HIDDEN, "192.168.1.5", "10.1.2.3", "172.20.0.1", "fd00::5"] {
+        for (own, other) in [("8.8.4.4", "8.8.4.4"), ("192.168.1.5", "192.168.1.6"), ("127.0.0.1", "127.0.0.1")] { assert told_by(home, own, other) == .Home }
+        for (own, other) in [("8.8.4.4", "9.9.9.9"), ("", ""), ("unknown", "unknown")] { assert told_by(home, own, other) == .Nothing }
+    }
+    for bad in ["127.0.0.1", "0.0.0.0", "169.254.1.1", "224.0.0.251", "255.255.255.255", "::1", "::", "fe80::1", "ff02::1", "::ffff:8.8.4.4", "evil.example.org", "evil.local", "", ".local.", "8.8.4.4:53"] { assert told_by(bad, "8.8.4.4", "8.8.4.4") == .Nothing }
 }
