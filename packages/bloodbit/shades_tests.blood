@@ -1,0 +1,107 @@
+/// The shadows of figures with bones in the light of lamps, against those that are painted anew in each picture.
+namespace bloodbit
+
+const SHADED: render.Quality = render.Quality { samples: 1, smooth: false, shadow_size: 256, lamp_size: 1024, soft_shadow: false }
+
+/// Two boxes, one on the other, and each has its bone. `wide` is half of their width. The limb "high" also carries a hat without bones.
+fn a_sentry(name: str, wide: f32) -> assets.Model {
+    let body = stage.Mesh {}
+    for bone in 0u32..2 {
+        let part = stage.box(vec3(wide * 2.0, 0.8, wide))
+        let row = assets.pack_bones([bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+        for corner in 0..part.numbers.len() / stage.CORNER { for (k, number) in [(0u64, row.x), (1, row.y), (2, row.z), (3, row.w)] { part.numbers[corner * stage.CORNER + 11 + k] = number } }
+        body.join(part, geo.Transform { origin: vec3(0.0, 0.4 + 0.8 * bone.to_f32(), 0.0) })
+    }
+    assets.Model {
+        surfaces: [assets.Surface { name: name.clone() }]
+        bodies: [assets.Body { name: name.clone(), mesh: move body, surface: 0 }, assets.Body { name: "hat", mesh: stage.box(vec3(0.5, 0.1, 0.5)), surface: 0 }]
+        limbs: [assets.Limb { name: "model", bodies: [0], skeleton: .Some(0) }, assets.Limb { name: "low", parent: .Some(0) }, assets.Limb { name: "high", parent: .Some(1), at: vec3(0.0, 0.8, 0.0), bodies: if name == "coat" { [] } else { [1] } }]
+        skeletons: [assets.Skeleton { bones: [1, 2], rest: [geo.Transform {}, geo.transform(geo.Transform {}.basis, vec3(0.0, -0.8, 0.0))] }]
+        clips: [a_turn("Bow", 2, 0.4), a_turn("Fall", 1, 0.5)]
+    }
+}
+
+/// Paints the stage, and says how many shadow pictures of lamps that took.
+fn seen_by(mut renderer: render.Renderer, mut to: stage.Stage) -> (Vec<u8>, u32) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    renderer.device.start()?
+    let painted = renderer.render(mut to, 160, 90)?
+    renderer.device.send()?
+    (renderer.device.read_back(painted)?, renderer.painted_lamps)
+}
+
+test "the lamp shadows of figures stay while they stand, and are never old ones, whoever moves, dresses, lends a pose, goes or comes" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let kept = render.Renderer.new(gpu.Device.open(false, "", ".cache/figure shades")?, render.Texts.read("packages/render/shaders")?, SHADED)?
+        let anew = render.Renderer.new(gpu.Device.open(false, "", ".cache/figure shades")?, render.Texts.read("packages/render/shaders")?, SHADED)?
+        let (scene, shown, to) = (Scene {}, Shown {}, stage.Stage {})
+        scene.ambient_energy = 0.05
+        scene.sparing = Sparing { whole: 100 }
+        let _ = scene.camera(at: .{ y: 8.0, z: 9.0 }, to: .{ y: 0.5 }, angle: 60.0)
+        scene.box(30.0, 0.2, 12.0, at: .{ y: -0.1 })
+        // Two groups, each in the light of its own lamp, and a wall between them.
+        scene.box(0.2, 3.0, 8.0, at: .{ y: 1.5 })
+        for x in [-4.0f64, 4.0] { scene.lamp(at: .{ x, y: 2.8, z: 0.5 }, energy: 4.0, reach: 5.0) }
+        let (sentry, coat) = (scene.keep_model(a_sentry("skin", 0.2)), scene.keep_model(a_sentry("coat", 0.32)))
+        let figures = [scene.model(sentry, Stand { at: .{ x: (if i < 3 { -5.0 } else { 3.0 }) + (i % 3).to_f64() * 0.9, z: -0.8 + (i % 2).to_f64() } }) for i in 0..6]
+        let high = scene.find(figures[2], "high") ?? Node.NONE
+        let clothes = Node.NONE
+        let before: Vec<u8> = []
+        let (stood, over, lent) = (0u32, 0u32, 0u32)
+        for turn in 0u32..200 {
+            // What must be the same picture as before, without one shadow painted, and what must be another one.
+            let still = ![(10u32, 36u32), (56, 88), (101, 119), (121, 131), (153, 164), (176, 199)].any(|one| turn >= one.0 && turn <= one.1)
+            let other = turn > 10 && turn < 30 || turn > 55 && turn < 84 || turn > 152 && turn < 161
+            match turn {
+                // One begins to move, and stops at the end of its clip.
+                10 => scene.play(figures[0], "Bow", Act { fade: 0.0, once: true })
+                // The game bends a limb by hand, once, and then the same again.
+                40 => { scene.turn_to(high, z: 0.4); still = false }
+                41 => scene.turn_to(high, z: 0.4)
+                // It walks without a new pose, and turns.
+                45 => { scene.move_by(figures[1], vec3(0.0, 0.0, 0.3)); still = false }
+                46 => { scene.turn_to(figures[1], y: 0.5); still = false }
+                // Clothes: on, bent with the figure, off, and on again.
+                50 => { clothes = scene.model(coat); scene.wear(figures[4], clothes, Wear { hides: ["skin"] }); still = false }
+                55 => { scene.play(figures[4], "Fall", Act { fade: 0.0, once: true }); still = false }
+                92 => { scene.take_off(clothes); still = false }
+                94 => { scene.wear(figures[4], clothes); still = false }
+                // All of them far away for the rules, in the same clip: they lend each other their poses.
+                100 => { scene.sparing = Sparing { whole: 0, small: 100.0, far: 50.0 }; for one in figures { scene.play(one, "Bow", Act { fade: 0.0, start: 0.1 }) }; still = false }
+                // Then each has bones of its own again.
+                120 => { scene.sparing = Sparing { whole: 100 }; still = false }
+                128 => { for one in figures { scene.rest(one, 0.0) }; still = false }
+                // One goes away and comes back, one is gone for good, and a new one takes its bones.
+                140 => { scene.show(figures[2], false); still = false }
+                144 => { scene.show(figures[2], true); still = false }
+                148 => { scene.remove(figures[3]); still = false }
+                152 => { figures[3] = scene.model(sentry, Stand { at: .{ x: 5.4, z: 1.6 } }); scene.play(figures[3], "Fall", Act { fade: 0.0, start: 0.3 }); still = false }
+                161 => { scene.rest(figures[3], 0.0); still = false }
+                // So many come outside of all light that the bones need a larger picture, and the first of them moves.
+                170 => { for i in 0..700 { let _ = scene.model(sentry, Stand { at: .{ x: 60.0 + (i % 30).to_f64(), z: (i / 30).to_f64() } }) }; still = false }
+                176 => scene.play(figures[1], "Bow", Act { fade: 0.0, once: true })
+                _ => {}
+            }
+            scene.settle()
+            scene.advance(1.0 / 60.0)
+            scene.set_stage(mut shown, mut to)
+            let (now, count) = seen_by(mut kept, mut to)?
+            // Another size and back: nothing is left of the shadow pictures.
+            anew.take_quality(render.Quality { lamp_size: 512, ..SHADED })?
+            anew.take_quality(SHADED)?
+            let (all, whole) = seen_by(mut anew, mut to)?
+            assert now == all && whole == 12
+            let shows = other || [40u32, 45, 46, 50, 92, 94, 140, 144, 148, 152].any(|one| one == turn)
+            if still && turn > 2 { assert count == 0 && now == before; stood += 1 }
+            if shows { assert now != before && count > 0 }
+            // The other lamp keeps its pictures while one figure moves.
+            if turn > 11 && turn < 30 { assert count > 0 && count <= 6; over += 1 }
+            for seat in shown.bones.seats { if seat.lent is .Some(_) { lent += 1 } }
+            before = move now
+        }
+        assert stood > 50 && over > 10 && lent > 60
+        kept.end()
+        kept.device.end()
+        anew.end()
+        anew.device.end()
+    }
+}

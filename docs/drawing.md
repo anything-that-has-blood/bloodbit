@@ -21,7 +21,8 @@ A shadow picture of a lamp stays as long as the lamp stands still and nothing in
 
 - the lamp moves, turns, or gets another `reach` or `angle`. Its colour and its energy cost nothing;
 - something in its light moves, comes, goes, hides, changes its shape or its material. Of a `scene.many` with up to 512 copies only the copies that changed count;
-- a look whose shadow moves by itself: a shader with `TIME`, bones, a hole that depends on the camera, or a picture that the game paints. Its room is painted in each frame, so give `shadow: false` to what sways far from anybody;
+- a figure bends: one that stands still, plays no clip and is moved by nobody costs nothing, also when others beside it move. A crowd far away lends poses, and a picture is painted when one of the poses in it changed;
+- a look whose shadow moves by itself: a shader with `TIME`, a hole that depends on the camera, a picture that the game paints, or bones of your own picture without `stage.Picture.poses`. Its room is painted in each frame, so give `shadow: false` to what sways far from anybody;
 - the camera comes so near that the triangles in the picture are too coarse.
 
 What lies beyond the `reach` of a lamp is not in its pictures, so a short reach saves twice.

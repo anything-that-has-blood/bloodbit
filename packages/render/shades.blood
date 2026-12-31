@@ -12,6 +12,8 @@ const NEARER: f32 = 0.7
 /// A thing with at most so many copies knows which of them changed, as long as these are few.
 const KNOWN_COPIES: u64 = 512
 const FEW_CHANGES: u64 = 32
+/// Where a copy says which pose of its picture of bones it shows, see `stage.Picture.poses`.
+const POSE_AT: u64 = 18
 /// A shadow comes and goes in so many seconds, and its lamp keeps it until another one counts so much more.
 const SHADE_SECONDS: f32 = 0.35
 const LOYAL: f32 = 1.2
@@ -42,8 +44,9 @@ struct Tile {
 @derive(Copy, Eq) struct TilePaint { tile: u64, still: bool = false, over: bool = false }
 
 /// All that the shadow of a thing in a picture depends on.
-@derive(Copy, Eq) struct ShadeKey { cast: CastKey = CastKey {}, pipeline: u64 = 0, pictures: u32 = 0, there: bool = false }
-struct Shade { key: ShadeKey = ShadeKey {}, room: geo.Aabb = geo.Aabb {}, restless: bool = false, copies: Vec<(geo.Aabb, u64)> = [] }
+@derive(Copy, Eq) struct ShadeKey { cast: CastKey = CastKey {}, pipeline: u64 = 0, pictures: u32 = 0, poses: u64 = 0, there: bool = false }
+/// `restless`: its look moves its shadow by itself, `unsure`: nobody tells whether its bones changed. Then it counts as another one each time.
+struct Shade { key: ShadeKey = ShadeKey {}, room: geo.Aabb = geo.Aabb {}, restless: bool = false, unsure: bool = false, copies: Vec<(geo.Aabb, u64)> = [] }
 /// Something changed here. `there`: the thing is still there, `fresh`: it was not there before.
 @derive(Copy) struct Stir { thing: u32, room: geo.Aabb, there: bool, fresh: bool }
 
@@ -137,11 +140,31 @@ fn LampView.sight(view: LampView) -> Sight {
     sum
 }
 
-@overflow(wrap) fn Renderer.pictures_of(me: Renderer, material: stage.Material) -> u32 {
+@overflow(wrap) fn with_pose(mark: u64, pose: u32) -> u64 { (mark ^ pose.to_u64()) * 1099511628211 }
+
+/// The pictures of a material as they are now. One with the poses of many figures counts as the same one, because `poses_in` tells whose bones changed.
+@overflow(wrap) fn Renderer.pictures_of(me: Renderer, scene: stage.Stage, material: stage.Material) -> u32 {
     let sum: u32 = 1
-    for one in material.pictures { if one is .Some(at) { if me.pictures[at.to_u64()] is .Some(shown) { sum = (sum * 31 + shown.version) * 31 + shown.made } } }
+    for one in material.pictures { if one is .Some(at) { if me.pictures[at.to_u64()] is .Some(shown) { sum = (sum * 31 + (if scene.pictures[at.to_u64()].poses.is_empty() { shown.version } else { 0 })) * 31 + shown.made } } }
     sum
 }
+
+/// The number of the pose that a copy shows, or nothing when nobody counts its poses.
+fn pose_of(scene: stage.Stage, bones: u32, rows: [f32], copy: u64) -> Option<u32> {
+    let place = rows[copy * stage.INSTANCE + POSE_AT]
+    if !(place >= 1.0 && place <= scene.pictures[bones.to_u64()].poses.len().to_f32()) { return .None }
+    .Some(scene.pictures[bones.to_u64()].poses[place.to_u64() - 1])
+}
+
+/// The poses of all copies of a thing together.
+@overflow(wrap) fn poses_in(scene: stage.Stage, bones: u32, rows: [f32]) -> Option<u64> {
+    let sum: u64 = 14695981039346656037
+    for copy in 0..rows.len() / stage.INSTANCE { sum = (sum ^ (pose_of(scene, bones, rows, copy) ?? return .None).to_u64()) * 1099511628211 }
+    .Some(sum)
+}
+
+/// The picture with the bones of a look that bones move.
+fn bones_of(look: stage.Look, material: stage.Material) -> Option<u32> { material.pictures[bones_slot(look) ?? return .None] }
 
 /// Whether the shadow of a look depends on more than the places of its copies.
 fn shaped(look: stage.Look) -> bool { look.has_vertex || look.code.contains("discard") || look.code.contains("ALPHA_SCISSOR_THRESHOLD") }
@@ -167,17 +190,26 @@ fn Renderer.find_stirs(mut me: Renderer, scene: stage.Stage) -> Vec<Stir> {
         let pipeline = if me.pipeline(material.look, form, true) is .Some(made) { made.raw } else { 0 }
         let known = old.there && old.cast.material == cast.material && old.pipeline == pipeline
         let holed = if known { old.pictures > 0 } else { shaped(look) }
-        let key = ShadeKey { cast, pipeline, pictures: if holed { std.num.max(me.pictures_of(material), 1) } else { 0 }, there: true }
-        if key == old && !shades[i].restless { continue }
+        let by_bones = look.mode("by_bones")
+        let bones = if by_bones { bones_of(look, material) } else { Option<u32>.None }
+        let poses = if bones is .Some(bones) { poses_in(scene, bones, scene.things[i].instances) } else { Option<u64>.None }
+        let key = ShadeKey { cast, pipeline, pictures: if holed { std.num.max(me.pictures_of(scene, material), 1) } else { 0 }, poses: poses ?? 0, there: true }
+        if key == old && !shades[i].restless && !shades[i].unsure { continue }
         let held = me.held[i] ?? continue
-        let restless = if known { shades[i].restless } else { holed && (restless(look, scene.globals) || look.textures.any(|slot| slot.source != .Given)) }
-        let room = if look.mode("by_bones") { held.room.grow(scene.reach) } else { held.room }
+        let restless = if known { shades[i].restless } else { holed && (moves_itself(look, scene.globals) || look.textures.any(|slot| slot.source != .Given)) }
+        let unsure = by_bones && poses is .None
+        let reach = if by_bones { scene.reach } else { 0.0 }
+        let room = held.room.grow(reach)
         let copies: Vec<(geo.Aabb, u64)> = []
         let numbers = if holed { stage.INSTANCE } else { 12u64 }
         let count = held.instance_count.to_u64()
-        if !restless && !look.has_vertex && scene.things[i].room is .None && count <= KNOWN_COPIES && old.there { for copy in 0..count { copies.push((scene.room_of(thing, copy), mark_of(scene.things[i].instances, copy, numbers))) } }
+        if !restless && !unsure && (by_bones || !look.has_vertex) && scene.things[i].room is .None && count <= KNOWN_COPIES && old.there { for copy in 0..count {
+            let mark = mark_of(scene.things[i].instances, copy, numbers)
+            if bones is .Some(bones) { mark = with_pose(mark, pose_of(scene, bones, scene.things[i].instances, copy) ?? 0) }
+            copies.push((scene.room_of(thing, copy).grow(reach), mark))
+        } }
         let own: Vec<Stir> = []
-        let few = copies.len() > 0 && shades[i].copies.len() > 0 && ShadeKey { cast: CastKey { copies: cast.copies, ..old.cast }, ..old } == key
+        let few = copies.len() > 0 && shades[i].copies.len() > 0 && ShadeKey { cast: CastKey { copies: cast.copies, ..old.cast }, poses: key.poses, ..old } == key
         if few { for k in 0..std.num.max(copies.len(), shades[i].copies.len()) {
             let before: Option<(geo.Aabb, u64)> = if k < shades[i].copies.len() { .Some(shades[i].copies[k]) } else { .None }
             let now: Option<(geo.Aabb, u64)> = if k < copies.len() { .Some(copies[k]) } else { .None }
@@ -189,7 +221,7 @@ fn Renderer.find_stirs(mut me: Renderer, scene: stage.Stage) -> Vec<Stir> {
             if old.there && shades[i].room != room { stirs.push(Stir { thing, room: shades[i].room, there: true, fresh: false }) }
             stirs.push(Stir { thing, room, there: true, fresh: !old.there })
         }
-        shades[i] = Shade { key, room, restless, copies: move copies }
+        shades[i] = Shade { key, room, restless, unsure, copies: move copies }
     }
     me.lamps.shades = move shades
     stirs

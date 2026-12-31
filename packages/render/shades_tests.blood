@@ -2,6 +2,7 @@ namespace render
 
 const LEAVES: str = "shader_type spatial;\nvoid fragment() { if (UV.x > 0.5) discard; ALBEDO = vec3(0.8); }\n"
 const SWAYS: str = "shader_type spatial;\nvoid vertex() { VERTEX.x += sin(TIME * 20.0) * 0.5; }\nvoid fragment() { ALBEDO = vec3(0.8); }\n"
+const BENDS: str = "shader_type spatial;\nrender_mode by_bones;\nuniform sampler2D bones : filter_nearest;\nvoid vertex() {\n#ifdef MOTION\n    OLD_VERTEX = VERTEX * (TIME == OLD_TIME ? 1.0 : 1.01);\n#endif\n    for (int i = 0; i < 3; i++) VERTEX[i] += texelFetch(bones, ivec2(int(INSTANCE_CUSTOM.x + 0.5) * 3 + i, 0), 0).w;\n}\nvoid fragment() { ALBEDO = vec3(0.8); }\n"
 
 fn standing(at: geo.Vec3, size: geo.Vec3 = geo.Vec3.ONE) -> Vec<f32> { let rows: Vec<f32> = []; stage.push_instance(mut rows, geo.placed(at, geo.Quat.turned(geo.Vec3.UP, 0.4), size), geo.Colour.WHITE, geo.Vec4 {}); rows }
 
@@ -101,6 +102,50 @@ test "each change shows in the shadows of lamps at once, as if all of them were 
         }
         renderer.end_with(mut other)
     }
+}
+
+test "a figure paints its shadows anew when its own pose is another one, or when nobody tells whether it is" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades bones")?
+        let old = stage.Stage {}
+        let scene = two_rooms(mut old)
+        let other = Lamps {}
+        let material = scene.material(scene.look(BENDS))
+        // Two poses of one bone each, and a copy for each: one in the first room, one in the second.
+        let poses = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+        let bones = scene.picture(stage.Picture { width: 768, height: 1, pixels: .Rgba32, layers: [two_bones(poses.0, poses.1, 0.0)] })
+        scene.set_picture(material, "bones", .Some(bones))
+        scene.reach = 0.5
+        let figures = scene.still(stage.box(geo.vec3(0.4, 0.9, 0.4)), material)
+        let rows: Vec<f32> = []
+        for i in 0u32..2 { stage.push_instance(mut rows, geo.placed(geo.vec3(i.to_f32() * 4.0 - 2.0, 0.6, 0.8), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.Colour.WHITE, geo.vec4(i.to_f32(), 0.0, i.to_f32() + 1.0, 0.0)) }
+        scene.set_instances(figures, move rows)
+        let counts: Vec<u64> = []
+        let before: Vec<u8> = []
+        for turn in 0u32..40 {
+            // Nobody tells anything until picture 10. Then the first one moves at 20, the picture is written once more with the same bones at 25, and both move at 30.
+            if turn == 10 { scene.pictures[bones.to_u64()].poses = [1, 1] }
+            if turn == 20 { poses.0 = geo.vec3(0.3, 0.0, 0.0); scene.pictures[bones.to_u64()].poses[0] += 1 }
+            if turn == 30 { poses = (geo.vec3(0.0, 0.3, 0.0), geo.vec3(0.0, 0.3, 0.0)); for one in mut scene.pictures[bones.to_u64()].poses { one += 1 } }
+            if turn == 20 || turn == 25 || turn == 30 { scene.repaint(bones, 0, two_bones(poses.0, poses.1, 0.0)) }
+            let now = renderer.pixels_of(mut scene)?
+            counts.push(renderer.painted().0)
+            assert now == renderer.anew(mut other, mut scene)?
+            if turn > 0 { assert (now == before) == (turn != 20 && turn != 30) }
+            before = move now
+        }
+        for turn in 1u64..40 { assert (counts[turn] > 0) == (turn <= 10 || turn == 20 || turn == 30) }
+        assert counts[20] < counts[30]
+        renderer.end_with(mut other)
+    }
+}
+
+test "what a shader does only for the picture of motion moves no shadow" {
+    let look = stage.Look.read(BENDS)
+    assert look.code.contains("TIME") && !moves_itself(look, stage.Block {}) && restless(look, stage.Block {})
+    assert without_motion("a\n#ifdef MOTION\nb\n#if X\nc\n#endif\n#endif\nd") == "a\nd"
+    assert without_motion("#ifdef MOTION\nb\n#else\nc\n#endif") == "#ifdef MOTION\nb\n#else\nc\n#endif"
+    assert moves_itself(stage.Look.read(SWAYS), stage.Block {})
 }
 
 test "what stands behind the reach of a lamp is not painted, and the second picture goes when nobody needs it" {
