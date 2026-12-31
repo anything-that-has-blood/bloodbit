@@ -65,7 +65,8 @@ One line comes after the other: it begins when the line above it has ended.
 
 | Line | What it does |
 | --- | --- |
-| `Ada walks to well`, `Ada runs to gate, wood` | goes there, by all these places in a straight line. To a person: stops before them |
+| `Ada walks to well`, `Ada runs to gate, wood` | goes there, by all these places. Straight, or [round walls](#ways-round-walls). To a person: stops before them |
+| `Ada walks to well in 4` | arrives in 4 seconds, faster or slower than she walks. She never goes faster than she runs: when that is too slow, it is told before the scene |
 | `Ada stands at well` | is there at once |
 | `Ada turns to Ben` | turns, to a person or a place |
 | `Ada looks at Ben`, `Ada looks ahead` | only the head. Without it all look at who speaks |
@@ -75,6 +76,23 @@ One line comes after the other: it begins when the line above it has ended.
 | `Ada (glad): words #id voice` | says it, in the form of a [story](story.md). `: words` alone is a voice without a person |
 
 A line with an `#id` has the name `SCENE.ID` for [other languages](people.md), and the name of a person can stand there as `people.Ada`. With `voice` it is `voices/SCENE.ID.ogg` beside the file.
+
+## Ways round walls
+
+```blood
+// start, after the space has its walls, its tables and its shut doors
+let gate = ways.Link { name: "gate", from_: before_it, to: behind_it, price: 1.6 }
+film.ways(ways.Map.of(me.space, area), [gate])            // an area with all rooms of the scene
+```
+
+With this map of the package [`ways`](ways.md) all people of the text find their own way: `Ada walks to window` goes round the table and through the door. Without it they walk straight, as before.
+
+- **Doors**: a link has the name of a value. `set gate = 1 in 2` opens the link `gate`, also from a line further down that begins meanwhile. Whoever comes earlier waits before it until it stands still.
+- **Two people do not go through each other.** One goes round the other, walks a little faster or slower, waits, or ends beside a place that is taken. The middles of two people stay `film.apart` metres from each other, 0.7 at first: more for figures with wide heads. People of the scene who only stand there count too.
+- **All of it is found when the scene begins**, before its first picture, so a skip and a saved game in its middle leave the same world. Two people take less than a millisecond, four who all cross each other 5, at worst 25 (Intel Xeon at 2.3 GHz).
+- **What cannot be is told before the scene** in `app.faults`, with its line: no way leads there, and which `set` would open the door; somebody cannot arrive in time; two people find no way round each other. Then they go straight. A place without a floor is told at the start of the game already.
+- `tools/bit farewell "cutscene walks farewell"` tells it for each walk without playing: metres, seconds, corners, doors, and how long somebody waits.
+- `film.ways` again takes another map, for another level or after the walls changed. The film does not see what moves by itself, such as a cart or a guard of the game.
 
 ## Cameras
 
@@ -146,7 +164,7 @@ tools/bit farewell "cutscene check"                             # what is wrong 
 - In a test: `film.watches = true`, play the scene to its end, and `assert film.told == []`, as in [the tests of farewell](../examples/farewell/farewell_tests.blood).
 - Mistakes in the text stand in `app.faults` at the start, with the line and the name that was meant: also people, places and lights that the game has not named.
 - `"cutscene where"` says which scene plays and how far it is, `"cutscene scenes"` which there are, and `"cutscene cuts"` gives the list again.
-- `tools/bit farewell.cases open` shows a person each camera, the light, the faces and the lips alone.
+- `tools/bit farewell.cases open` shows a person each camera, the light, the faces, the lips and the ways alone.
 - A figure without clips glides, so a scene can be made with boxes first.
-- People walk straight from place to place and do not see walls: give them the places round a corner.
+- Without [`film.ways`](#ways-round-walls) people walk straight from place to place and do not see walls.
 - A file that a level opens in `enter` is there some frames later. `begin` waits for it, `begin_with` does not. A scene with `black` in it belongs into `start`, because its shader must be there from the start.

@@ -1,0 +1,424 @@
+/// People who find their own way: round walls and tables, through doors that the scene opens, and past one another.
+/// All is found before the first picture, so a walk is a line with times like every other one, and nothing is decided while the film plays.
+namespace cutscene
+
+/// How somebody goes along a line of the text: where each of its stops lies on the way, in metres, and what was in between.
+@derive(papers.Kept) struct Way { row: u32, who: u32, at: f32, lasts: f32 = 0.0, speed: f32 = 0.0, timed: bool = false, ends: Vec<f32> = [], doors: Vec<str> = [], waits: f32 = 0.0 }
+
+/// What somebody does so that two people do not meet.
+@derive(Copy) enum Change {
+    /// Goes by this place before the stop with this number.
+    Round { stop: u64, place: geo.Place }
+    /// Goes so much faster.
+    Pace(f32)
+    /// Stands for some seconds after so many metres.
+    Wait { far: f32, seconds: f32 }
+    /// Ends so far beside the last stop.
+    Aside(geo.Vec3)
+}
+
+/// What is known while the lines get their times: what people do for one another, and the values of the attempt before, because a door can open in a line further down.
+struct Desk { changes: Vec<(u32, Change)> = [], values: Option<Vec<Slide>> = Option.None }
+
+/// A place on a way at which somebody stands: before a door that is still shut, or for some seconds.
+struct Halt { point: u64, door: Option<u64> = Option.None, seconds: f32 = 0.0 }
+
+/// Corners from one place to another.
+struct Found { places: Vec<geo.Place>, halts: Vec<Halt> = [] }
+
+/// Two people who come too near to each other.
+@derive(Copy) struct Meeting { time: f32, one: u64, other: u64 }
+
+/// Whoever walks slower than this part of their walk would stand on one foot.
+const SLOWEST: f32 = 0.5
+/// So many lines are changed at most so that people do not meet.
+const MOST_CHANGES: u64 = 24
+/// A scene gets so many seconds longer at most by that.
+const MOST_LONGER: f32 = 8.0
+/// So long somebody waits before a door, at most.
+const MOST_WAIT: f32 = 40.0
+
+/// Lets people find their way round walls and past one another, in `start`: `film.ways(ways.Map.of(me.space, area))`. Without a map they walk straight from place to place.
+/// `doors` are links across doors that are shut when the map is made. Each has the name of a value: `set gate = 1` in the text opens the link `gate`, and whoever comes earlier waits before it.
+pub fn Cutscene.ways(mut me: Cutscene, move map: ways.Map, doors: [ways.Link] = []) {
+    me.doors = doors.to_vec()
+    let links = doors.to_vec()
+    for i in 0..links.len() { links[i].needs = bit(i) }
+    map.set_links(links)
+    me.map = .Some(move map)
+}
+
+fn bit(door: u64) -> u32 { 1u32 << (door % 32).to_u32() }
+
+/// The first time from `at` on at which this door is open and does not move any more.
+fn Cutscene.opens(me: Cutscene, values: [Slide], door: u64, at: f32) -> Option<f32> {
+    let name = me.doors[door].name.clone()
+    let first = me.values.lookup(name) ?? 0.0
+    for i in 0..(MOST_WAIT * 10.0).to_u32() {
+        let time = at + i.to_f32() * 0.1
+        let now = slid(values, name, first, time)
+        if now > 0.05 && slid(values, name, first, time + 0.1) <= now + 0.0001 { return .Some(time) }
+    }
+    .None
+}
+
+/// The door in which a place lies, where the map has no floor while it is shut.
+fn Cutscene.doorway(me: Cutscene, map: ways.Map, at: geo.Place) -> Option<u64> {
+    for i in 0..me.doors.len() {
+        let (from_, to) = (me.doors[i].from_, me.doors[i].to)
+        let way = to.sub(from_)
+        let part = at.sub(from_).dot(way) / std.f32.max(way.dot(way), 0.0001)
+        if part > 0.02 && part < 0.98 && from_.add(way.scale(part)).distance_to(at) < 0.6 { return .Some(i) }
+    }
+    .None
+}
+
+/// The corners from here to there, for somebody who can use these doors. A place in a doorway is reached from both sides.
+fn Cutscene.corners(me: Cutscene, map: ways.Map, from_: geo.Place, to: geo.Place, can: u32) -> Option<Found> {
+    let (starts, goals): (Vec<geo.Place>, Vec<geo.Place>) = ([from_], [to])
+    if me.doorway(map, from_) is .Some(door) { starts = [me.doors[door].from_, me.doors[door].to] }
+    let last: Option<u64> = me.doorway(map, to)
+    if last is .Some(door) { goals = [me.doors[door].from_, me.doors[door].to] }
+    let best: Option<Found> = .None
+    let least = std.f32.INFINITY
+    for start in starts { for goal in goals {
+        let path = map.path(start, goal, 0.0, can)
+        if path.len() == 0 { continue }
+        let all: Vec<geo.Place> = [from_]
+        for one in [start] { if one.distance_to(from_) > 0.01 { all.push(one) } }
+        all.append_copy(path)
+        let end = map.near(goal) ?? goal
+        if goal.with_y(end.y).distance_to(all[all.len() - 1].with_y(end.y)) < 0.01 { all[all.len() - 1] = goal }
+        let halts: Vec<Halt> = []
+        for i in 1..all.len() { for door in 0..me.doors.len() { if me.crosses(map, door, all[i - 1], all[i]) { halts.push(Halt { point: i - 1, door: .Some(door) }) } } }
+        if last is .Some(door) { if can & bit(door) != 0 { halts.push(Halt { point: all.len() - 1, door: .Some(door) }); all.push(to) } }
+        let long = length_of(all)
+        if long < least { least = long; best = .Some(Found { places: all, halts }) }
+    } }
+    best
+}
+
+/// Whether somebody goes through this door from one corner to the next.
+fn Cutscene.crosses(me: Cutscene, map: ways.Map, door: u64, a: geo.Place, b: geo.Place) -> bool {
+    let (from_, to) = (map.near(me.doors[door].from_) ?? me.doors[door].from_, map.near(me.doors[door].to) ?? me.doors[door].to)
+    a.distance_to(from_) < 0.05 && b.distance_to(to) < 0.05 || a.distance_to(to) < 0.05 && b.distance_to(from_) < 0.05
+}
+
+/// A way that ends so many metres before somebody, where one sees the other.
+fn before(map: ways.Map, places: [geo.Place], to: geo.Place) -> Vec<geo.Place> {
+    let long = length_of(places)
+    let left = NEAR
+    while left > 0.8 && !map.clear(along(places, std.f32.max(long - left, 0.0)), to) { left -= 0.1 }
+    let far = std.f32.max(long - left, 0.0)
+    let kept: Vec<geo.Place> = [places[0]]
+    let gone: f32 = 0.0
+    for i in 1..places.len {
+        let step = places[i - 1].distance_to(places[i])
+        if gone + step >= far { break }
+        gone += step
+        kept.push(places[i])
+    }
+    if far > 0.01 { kept.push(along(places, far)) }
+    kept
+}
+
+/// Puts a walk with all its stops on its times. Gives its seconds.
+fn Cutscene.walk(me: Cutscene, cue: Cue, who: u64, stops: [str], runs: bool, seconds: f32, mut plan: Plan, desk: Desk, at: f32) -> f32 {
+    let person = me.people[who]
+    let way = Way { row: cue.row, who: who.to_u32(), at, speed: if runs { person.run } else { person.walk }, timed: seconds > 0.0 }
+    let from_ = plan.tracks[who].spot(at)
+    let (places, halts): (Vec<geo.Place>, Vec<Halt>) = ([from_], [])
+    let long: f32 = 0.0
+    let aside = geo.Vec3.ZERO
+    for (row, change) in desk.changes { if row == cue.row { match change { .Pace(much) => way.speed *= much, .Aside(much) => aside = much, _ => {} } } }
+    let doors = plan.values.clone()
+    if desk.values is .Some(values) { doors = values.clone() }
+    for i in 0..stops.len {
+        let goals: Vec<geo.Place> = []
+        let other = me.who(stops[i])
+        for (row, change) in desk.changes { if row == cue.row { if change is .Round { stop, place } { if stop == i { goals.push(place) } } } }
+        if other is .Some(one) { goals.push(plan.tracks[one].spot(at)) } else { goals.append_copy(me.spots(stops[i])) }
+        if i + 1 == stops.len && goals.len() > 0 && other is .None { goals[goals.len() - 1] = goals[goals.len() - 1].add(aside) }
+        for k in 0..goals.len() {
+            let here = places[places.len() - 1]
+            let last = k + 1 == goals.len()
+            let found = me.find(cue.row, who, if last { stops[i].clone() } else { "" }, here, goals[k], way.speed, at + long / std.f32.max(way.speed, 0.1), doors, mut plan)
+            if last && other is .Some(_) { found.places = if me.map is .Some(map) { before(map, found.places, goals[k]) } else { straight_before(here, goals[k]) } }
+            for halt in found.halts { if halt.point < found.places.len() { halts.push(Halt { point: halt.point + places.len() - 1, door: halt.door }) } }
+            for one in found.places[1..] { places.push(one) }
+            long = length_of(places)
+        }
+        way.ends.push(long)
+    }
+    for (row, change) in desk.changes { if row == cue.row { if change is .Wait { far, seconds: some } { put_halt(mut places, mut halts, far, some) } } }
+    if seconds > 0.0 && long > 0.01 {
+        let ramp = std.f32.min(RAMP, seconds * 0.4)
+        let need = long / (seconds - ramp)
+        way.speed = geo.clamp(need, person.walk * SLOWEST, std.f32.max(person.run, person.walk))
+        if need > way.speed * 1.001 { plan.tell(me.script.file, cue.row, "${person.name} has ${tenths(long)} metres to go in ${tenths(seconds)} seconds: that is ${tenths(need)} metres a second, and ${person.name} runs ${tenths(way.speed)}") }
+    }
+    let end = me.go(cue.row, who, places, halts, doors, mut way, mut plan)
+    way.lasts = end - at
+    if seconds > 0.0 && way.lasts > seconds + 0.05 && way.waits > 0.0 { plan.tell(me.script.file, cue.row, "${person.name} comes ${tenths(way.lasts - seconds)} seconds late, because ${std.text.join(way.doors, ", ")} opens too late") }
+    let lasts = way.lasts
+    plan.walks.push(way)
+    std.f32.max(lasts, seconds)
+}
+
+fn straight_before(from_: geo.Place, to: geo.Place) -> Vec<geo.Place> {
+    let way = to.sub(from_)
+    let far = way.length()
+    if far > NEAR { [from_, from_.add(way.scale((far - NEAR) / far))] } else { [from_] }
+}
+
+/// Puts a stop of some seconds on a way, so many metres after its start.
+fn put_halt(mut places: Vec<geo.Place>, mut halts: Vec<Halt>, far: f32, seconds: f32) {
+    let gone: f32 = 0.0
+    for i in 1..places.len() {
+        let step = places[i - 1].distance_to(places[i])
+        if gone + step < far { gone += step; continue }
+        let place = along(places, far)
+        places.insert(i, place) ?? {}
+        for k in 0..halts.len() { if halts[k].point >= i { halts[k].point += 1 } }
+        let at: u64 = 0
+        while at < halts.len() && halts[at].point < i { at += 1 }
+        halts.insert(at, Halt { point: i, seconds }) ?? {}
+        return
+    }
+}
+
+/// One walk becomes several when somebody has to stand in between.
+fn Cutscene.go(me: Cutscene, row: u32, who: u64, places: [geo.Place], halts: [Halt], doors: [Slide], mut way: Way, mut plan: Plan) -> f32 {
+    let time = way.at
+    let first: u64 = 0
+    for halt in halts {
+        let far = length_of(places[first..halt.point + 1])
+        let whole = Trip.new(time, places[first..places.len].to_vec(), way.speed)
+        let comes = if far > 0.01 { whole.when(far) } else { time }
+        let until = comes + halt.seconds
+        if halt.door is .Some(door) {
+            if !way.doors.contains(me.doors[door].name) { way.doors.push(me.doors[door].name.clone()) }
+            until = me.opens(doors, door, comes) ?? comes
+        }
+        if until <= comes + 0.01 { continue }
+        let end = plan.tread(who, row, time, places[first..halt.point + 1].to_vec(), way.speed)
+        way.waits += std.f32.max(until - end, 0.0)
+        time = std.f32.max(until, end)
+        first = halt.point
+    }
+    plan.tread(who, row, time, places[first..places.len].to_vec(), way.speed)
+}
+
+/// Somebody goes along these places, and turns at each corner. Gives the end.
+fn Plan.tread(mut plan: Plan, who: u64, row: u32, at: f32, move places: Vec<geo.Place>, speed: f32) -> f32 {
+    let trip = Trip.new(at, places, speed)
+    let far: f32 = 0.0
+    if trip.lasts > 0.0 { for i in 1..trip.stops.len() {
+        let way = trip.stops[i].sub(trip.stops[i - 1])
+        let _ = plan.turn(who, if i == 1 { at } else { trip.when(far) - TURNS * 0.4 }, way)
+        far += way.length()
+    } }
+    let end = at + trip.lasts
+    trip.row = row
+    plan.tracks[who].trips.push(trip)
+    end
+}
+
+fn Plan.tell(mut plan: Plan, file: str, row: u32, words: str) { let fault = "$file:$row: $words"; if !plan.faults.contains(fault) { plan.faults.push(fault) } }
+
+/// The way from here to there that ends first. A door that opens later can be better than the long way round. When there is none it is told, and the way is straight.
+fn Cutscene.find(me: Cutscene, row: u32, who: u64, name: str, from_: geo.Place, to: geo.Place, speed: f32, at: f32, doors: [Slide], mut plan: Plan) -> Found {
+    let map = if me.map is .Some(map) { map } else { return Found { places: [from_, to] } }
+    if from_.distance_to(to) < 0.01 { return Found { places: [from_] } }
+    let (open, later) = (0u32, 0u32)
+    for i in 0..me.doors.len() { if me.opens(doors, i, at) is .Some(time) { later |= bit(i); if time <= at + 0.01 { open |= bit(i) } } }
+    let best: Option<Found> = .None
+    let least = std.f32.INFINITY
+    for can in [open, later] {
+        let left = can
+        for _ in 0..me.doors.len() + 1 {
+            let found = me.corners(map, from_, to, left) ?? break
+            let (time, shut): (f32, Option<u64>) = (at, .None)
+            let first: u64 = 0
+            for halt in found.halts {
+                time += length_of(found.places[first..halt.point + 1]) / speed
+                first = halt.point
+                let door = halt.door ?? continue
+                if me.opens(doors, door, time) is .Some(until) { time = until } else { shut = .Some(door) }
+            }
+            time += length_of(found.places[first..found.places.len()]) / speed
+            if shut is .Some(door) { left = left & ~bit(door); continue }
+            if time < least { least = time; best = .Some(found) }
+            break
+        }
+    }
+    if best is .Some(found) { return found }
+    plan.tell(me.script.file, row, "${me.people[who].name} finds no way to ${if name == "" { "a place beside somebody" } else { "`$name`" }}${me.why(map, from_, to)}, and goes straight through all")
+    Found { places: [from_, to] }
+}
+
+/// What is in the way, in words.
+fn Cutscene.why(me: Cutscene, map: ways.Map, from_: geo.Place, to: geo.Place) -> str {
+    if map.near(from_) is .None && me.doorway(map, from_) is .None { return ": there is no floor where the walk begins, at ${spot_words(from_)}" }
+    if map.near(to) is .None && me.doorway(map, to) is .None { return ": there is no floor at ${spot_words(to)}" }
+    let found = me.corners(map, from_, to, std.u32.MAX) ?? return ": walls are all round it"
+    let names: Vec<str> = []
+    for halt in found.halts { if halt.door is .Some(door) { let one = "`set ${me.doors[door].name} = 1`"; if !names.contains(one) { names.push(one) } } }
+    ": a door is shut then, and ${std.text.join(names, " and ")} opens it"
+}
+
+fn spot_words(at: geo.Place) -> str { "${tenths(at.x.to_f32())} ${tenths(at.y.to_f32())} ${tenths(at.z.to_f32())}" }
+
+/// The mistakes that need no scene: places without a floor, and places between which no door leads.
+fn Cutscene.lost(me: Cutscene) -> Vec<str> {
+    let told: Vec<str> = []
+    let map = if me.map is .Some(map) { map } else { return told }
+    for one in map.lost_links() { told.push("${me.script.file}: the door `$one` has no floor at one of its ends") }
+    for take in me.script.takes { for cue in take.cues { if cue.deed is .Walk { stops, .. } {
+        let before: Option<geo.Place> = .None
+        for stop in stops {
+            if me.who(stop) is .Some(_) { before = .None; continue }
+            for place in me.spots(stop) {
+                if map.near(place) is .None && me.doorway(map, place) is .None { told.push("${me.script.file}:${cue.row}: there is no floor at `$stop`, ${spot_words(place)}"); before = .None; continue }
+                if before is .Some(last) { if me.corners(map, last, place, std.u32.MAX) is .None { told.push("${me.script.file}:${cue.row}: no way leads on to `$stop`, also when all doors are open") } }
+                before = .Some(place)
+            }
+        }
+    } } }
+    told
+}
+
+/// Lays a scene so often until all doors open when people come to them, and until nobody goes through anybody.
+fn Cutscene.lay(me: Cutscene, app: bloodbit.App, take: Take) -> Plan {
+    let blank = me.blank(app, take)
+    let desk = Desk {}
+    let plan = me.settled(app, take, blank, mut desk)
+    let there = [app.scene.shown(one.node) for one in me.people]
+    let map = if me.map is .Some(map) { map } else { return plan }
+    let apart = me.apart
+    let first = plan.end
+    for _ in 0..MOST_CHANGES {
+        let meeting = plan.meeting(there, apart, -1.0) ?? return plan
+        let (best, least): (Option<(u32, Change)>, f32) = (.None, std.f32.INFINITY)
+        for (row, change, price) in plan.choices(map, meeting, apart) {
+            let tried = Desk { changes: desk.changes.clone(), values: desk.values.clone() }
+            tried.changes.push((row, change))
+            let other = me.settled(app, take, blank, mut tried)
+            if other.faults.len() > plan.faults.len() || other.end > first + MOST_LONGER { continue }
+            let after = other.meeting(there, apart, -1.0)
+            if after is .Some(next) { if next.time < meeting.time + 0.3 { continue } }
+            let cost = price + std.f32.abs(other.lasting(row) - plan.lasting(row)) + if after is .Some(next) { if next.one == meeting.one && next.other == meeting.other { 3.0 } else { 0.5 } } else { 0.0 }
+            if cost < least { least = cost; best = .Some((row, change)) }
+        }
+        let change = best ?? break
+        desk.changes.push(change)
+        plan = me.settled(app, take, blank, mut desk)
+    }
+    let from_: f32 = -1.0
+    for _ in 0..MOST_CHANGES {
+        let meeting = plan.meeting(there, apart, from_) ?? break
+        plan.tell(me.script.file, std.num.max(plan.tracks[meeting.one].row(meeting.time), plan.tracks[meeting.other].row(meeting.time)), "${me.people[meeting.one].name} and ${me.people[meeting.other].name} go through each other, ${tenths(meeting.time)} seconds after the start, and neither finds a way round. Let one of them wait, or give them other places")
+        from_ = meeting.time + 1.0
+    }
+    plan
+}
+
+/// A door can open in a line below, so the lines get their times again with what the last attempt found. When that comes to no end, only what stands above counts.
+fn Cutscene.settled(me: Cutscene, app: bloodbit.App, take: Take, blank: Plan, mut desk: Desk) -> Plan {
+    let plan = me.laid(app, take, blank, desk)
+    if me.doors.len() == 0 { return plan }
+    for _ in 0..6 {
+        desk.values = .Some(plan.values.clone())
+        let next = me.laid(app, take, blank, desk)
+        let same = next.values.len() == plan.values.len()
+        for i in 0..next.values.len() { if same && std.f32.abs(next.values[i].at - plan.values[i].at) > 0.001 { same = false } }
+        plan = next
+        if same { return plan }
+    }
+    desk.values = .None
+    me.laid(app, take, blank, desk)
+}
+
+fn Cutscene.laid(me: Cutscene, app: bloodbit.App, take: Take, blank: Plan, desk: Desk) -> Plan {
+    let made = blank.clone()
+    let (_, end) = me.block(app, take, mut made, desk, 0, 0, 0.0)
+    made.end = end
+    made
+}
+
+fn Plan.lasting(me: Plan, row: u32) -> f32 { for one in me.walks { if one.row == row { return one.lasts } }; 0.0 }
+
+/// The first time from `from_` on at which two people come nearer than this, and one of them walks.
+fn Plan.meeting(me: Plan, there: [bool], apart: f32, from_: f32) -> Option<Meeting> {
+    let best: Option<Meeting> = .None
+    for one in 0..me.tracks.len() { for other in one + 1..me.tracks.len() {
+        if me.tracks[one].trips.len() == 0 && me.tracks[other].trips.len() == 0 { continue }
+        let last = std.f32.INFINITY
+        for i in 0..(me.end * 10.0).to_u32() + 1 {
+            let time = i.to_f32() * 0.1
+            if best is .Some(known) { if time >= known.time { break } }
+            if !(me.tracks[one].shown(time) ?? there[one]) || !(me.tracks[other].shown(time) ?? there[other]) { last = std.f32.INFINITY; continue }
+            let way = me.tracks[other].spot(time).sub(me.tracks[one].spot(time))
+            let far = way.with_y(0.0).length()
+            if time >= from_ && far < apart - 0.02 && far < last - 0.001 && last < std.f32.INFINITY && std.f32.abs(way.y) < 1.2 { best = .Some(Meeting { time, one, other }); break }
+            last = far
+        }
+    } }
+    best
+}
+
+/// All that one of two people can do so that they do not meet, with its price in seconds.
+fn Plan.choices(me: Plan, map: ways.Map, meeting: Meeting, apart: f32) -> Vec<(u32, Change, f32)> {
+    let all: Vec<(u32, Change, f32)> = []
+    for (who, other) in [(meeting.other, meeting.one), (meeting.one, meeting.other)] {
+        let row = me.tracks[who].row(meeting.time)
+        let way = Way { row: 0, who: 0, at: 0.0 }
+        for one in me.walks { if one.row == row && one.who.to_u64() == who { way = one.clone() } }
+        if way.row == 0 { continue }
+        let gone = me.tracks[who].gone(row, meeting.time)
+        let stop: u64 = 0
+        while stop + 1 < way.ends.len() && way.ends[stop] < gone { stop += 1 }
+        let there = me.tracks[other].spot(meeting.time)
+        let ahead = me.tracks[who].speed(meeting.time).with_y(0.0).normalized()
+        if ahead.length() < 0.5 { ahead = there.sub(me.tracks[who].spot(meeting.time)).with_y(0.0).normalized() }
+        let right = ahead.cross(geo.Vec3.UP)
+        for (part, price) in [(1.25f32, 0.3f32), (-1.25, 0.35), (1.7, 0.5), (-1.7, 0.55), (2.4, 0.8), (-2.4, 0.85)] {
+            let place = map.near(there.add(right.scale(part * apart))) ?? continue
+            if place.sub(there).with_y(0.0).length() > apart { all.push((row, .Round { stop, place }, price)) }
+        }
+        let last = me.tracks[other].spot(me.end)
+        if me.tracks[who].spot(me.end).distance_to(last) < apart * 2.0 {
+            for (x, z) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
+                for (part, price) in [(1.3f32, 0.7f32), (2.4, 1.2)] {
+                    let much = geo.vec3(x, 0.0, z).scale(apart * part)
+                    let end = me.tracks[who].spot(me.end)
+                    if map.clear(end, end.add(much)) { all.push((row, .Aside(much), price)) }
+                }
+            }
+        }
+        if way.timed { continue }
+        for (much, price) in [(0.85f32, 0.1f32), (1.15, 0.1), (0.7, 0.4), (1.3, 0.4)] { all.push((row, .Pace(much), price)) }
+        for seconds in [0.6f32, 1.2, 2.0, 3.0, 4.5] { all.push((row, .Wait { far: std.f32.max(gone - apart, 0.01), seconds }, 0.6)) }
+        for seconds in [2.0f32, 4.0, 7.0] { all.push((row, .Wait { far: 0.01, seconds }, 0.7)) }
+    }
+    all
+}
+
+/// How many metres of a line somebody has gone.
+fn Track.gone(me: Track, row: u32, time: f32) -> f32 {
+    let far: f32 = 0.0
+    for trip in me.trips { if trip.row == row && trip.at <= time { far += if time >= trip.at + trip.lasts { length_of(trip.stops) } else { trip.far(time - trip.at) } } }
+    far
+}
+
+/// The walks of a scene in words, before it plays.
+fn Cutscene.walks(me: Cutscene, plan: Plan) -> str {
+    let text = "${plan.name}: ${tenths(plan.end)} seconds, ${plan.walks.len()} walks"
+    for one in plan.walks {
+        let corners: u64 = 0
+        for trip in plan.tracks[one.who.to_u64()].trips { if trip.row == one.row { corners += trip.stops.len() - std.num.min(trip.stops.len(), 2) } }
+        text.push("\n${tenths(one.at)}  line ${one.row}  ${me.people[one.who.to_u64()].name}: ${tenths(if one.ends.len() > 0 { one.ends[one.ends.len() - 1] } else { 0.0 })} metres in ${tenths(one.lasts)} seconds, $corners corners${if one.doors.len() > 0 { ", through ${std.text.join(one.doors, ", ")}" } else { "" }}${if one.waits > 0.05 { ", stands ${tenths(one.waits)} seconds on the way" } else { "" }}")
+    }
+    for one in plan.faults { text.push("\n$one") }
+    text
+}
