@@ -10,8 +10,9 @@ status=0
 server=
 code=examples/convoy/convoy.blood
 kept=$(mktemp)
+along=examples/convoy/along.txt
 cp "$code" "$kept"
-trap 'cp "$kept" "$code"; [ -z "$server" ] || kill "$server"' EXIT
+trap 'cp "$kept" "$code"; rm -f "$along"; [ -z "$server" ] || kill "$server"' EXIT
 if [ "$target" = android ]; then
     adb reverse tcp:8123 tcp:8123
     adb reverse tcp:8124 tcp:8124
@@ -126,7 +127,9 @@ if [ "$target" = android ]; then
 fi
 
 sed -e 's|title: "Convoy" }|title: "Convoy", packs: "http://localhost:8123" }|' -e 's|^        app.limit(MEMORY, CARD)|&\
-        app.download("way", ["examples/convoy/"])|' "$kept" >"$code"
+        app.download("way", ["examples/climb/"])|' "$kept" >"$code"
+# Nobody needs this one at once, so only the region asks for it.
+echo examples/climb/tree-single-a.model >"$along"
 bring convoy
 [ "$target" != android ] || network free
 play convoy "$wait_long" far-2-no-network
