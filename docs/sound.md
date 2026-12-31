@@ -71,7 +71,7 @@ How well: four people read 240 sentences (CMU ARCTIC, English), and for each mom
 
 Limits:
 
-- `m`, `b` and `p` nearly close the mouth, but in 36 to 69 % of these moments the word for it is round and not closed. `n` closes it like `m`, though the lips of a person stay open, and `l` looks round.
+- `m`, `b` and `p` nearly close the mouth, but only 31 to 64 % of these moments are called closed. The others are mostly called round, though the jaw is nearly shut then (`open` 0.10 to 0.15, in a pause 0.01 to 0.08). Nobody tried yet whether the short dip of loudness, the low murmur of an `m` or the silence before the burst of a `b` or `p` tells them apart. `n` closes it like `m`, though the lips of a person stay open, and `l` looks round.
 - The English `oo` of many people is said with the tongue in front, and then it looks partly wide.
 - One voice for each file. Music or noise behind it spoils the mouth. Nobody tried a whisper, a song or a child.
 - The microphone is some 40 ms late, and it needs the first moments of a voice to learn how loud and how high it is.

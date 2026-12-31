@@ -52,6 +52,7 @@ if !me.film.busy() { me.walk(mut app) }
 - `person` takes `walk` and `run` in metres a second, `gait` for the names of clips as in `scene.stride`, and `high`, the height for the cameras. Without `high` the figure is measured with all that it holds up.
 - **Skip**: the first key, click or finger shows a button for three seconds, and the next press on it skips, so nobody loses a scene by a key. Escape stays the pause menu, and a pause stops the scene, its voices and its sounds.
 - The camera of the game comes back in `film.back` seconds, or at once after a skip. A scene without a line `camera` leaves it alone.
+- `film.lift = 104.0` puts the words higher than 24 points from the lower edge, when something of the game stands there, such as the bar of the sandbox.
 
 ## Times
 
