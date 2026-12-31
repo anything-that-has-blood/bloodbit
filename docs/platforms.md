@@ -22,7 +22,7 @@ pages of the examples each night, plays `cube` in Chrome, and puts them on [the 
 | --- | --- | --- |
 | Linux | lavapipe | NVIDIA RTX 3070 |
 | Windows | lavapipe, the MinGW build of Mesa | nobody tried Windows itself. [With Wine 11.0 on Linux](#windows-programs-with-wine), NVIDIA RTX 3070: 96 of 97 examples give the pictures of `docs/pictures` |
-| macOS | the virtual Metal card of the runner | Apple M4 Pro, macOS 27.2: all 24 examples give the pictures of `docs/pictures` |
+| macOS | the virtual Metal card of the runner | Apple M4 Pro, macOS 27.2: all 24 examples of that time give the pictures of `docs/pictures`, and on 31 December 2026 `bounce`, `rays`, `hybrid` and `relight` too. It has no ray queries through MoltenVK, so [probes](api.md) bring the light from outside the picture |
 | Web | SwiftShader in Chrome | NVIDIA RTX 3070, Chrome on Linux: the same pixels as the native program |
 
 ## What each system needs

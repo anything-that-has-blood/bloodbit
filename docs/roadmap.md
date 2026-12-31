@@ -309,7 +309,8 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 
 4. **Light from walls** (global illumination, [#162](https://github.com/anything-that-has-blood/bloodbit/issues/162)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - There on all systems: `scene.indirect` for visible walls, `scene.diffuse_rays` and `scene.irradiance_cache` also for those outside the picture, with rays of the card or with a lattice of probes (`packages/render/lattice.blood`).
+   - There on all systems: `scene.indirect` for visible walls, `scene.diffuse_rays` and `scene.irradiance_cache` also for those outside the picture, with rays of the card or with a lattice of probes (`packages/render/lattice.blood`). The probes were tried on a Mac: 0.3 ms of an M4 Pro while things move ([api.md](api.md)).
+   - Still open: the time of the probes on a card of a PC, and in Chrome.
    - Next: the dark line where a small thing stands on the floor, which the probes are too far apart for. The depth in the picture could give it.
    - Another way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
 5. **Ray queries for moving objects and raster shadows** ([#163](https://github.com/anything-that-has-blood/bloodbit/issues/163)).
@@ -329,6 +330,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
 8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
    - Models play their clips in it, smooth mirrors, mirrors in mirrors and windows follow what they show, and blocks of voxels have their colours. Still open: glass that bends the light, rougher metal, and shaders of a game beyond that.
+   - Without ray queries `rays` takes 11 ms of an M4 Pro at 800×450 while a ball rolls, 9.3 of them for "trace rays".
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
