@@ -1,0 +1,254 @@
+/// A cloth that lies on itself: its grains keep off its own triangles, and its threads off its own threads.
+namespace matter
+
+/// Two places of one cloth that must not go through each other, each made of grains: the first has the shares above 0, the other one those below.
+@derive(Copy) struct Fold { grains: [u32; 4], shares: [f32; 4], normal: geo.Vec3, round: f32, far: f32 }
+
+/// Places that are nearer in the folds than `BENT` times the way between them in the cloth are what lies on each other. All else is near because it is one piece.
+const BENT: f32 = 0.66
+/// Layers keep this part of a thread between them, however thin the cloth is: it cannot bend sharper, and threads would slip through.
+const LAYER: f32 = 0.3
+
+/// Layers that are this much farther apart are looked at too: in a step the threads and the bodies push them.
+const SPARE_WAY: f32 = 0.004
+/// The same at most for what is only noted for the rest of the step: a cloth that moves quickly strays more.
+const WIDE_WAY: f32 = 0.02
+
+/// What can come together in one cloth in the rest of this step, how it stood and moved when that was found, and what lies on each other now.
+struct Pile {
+    folds: Vec<Fold> = []
+    /// Grains and the triangles near them, and threads near each other. Both have four grains.
+    grains: Vec<[u32; 4]> = []
+    threads: Vec<[u32; 4]> = []
+    /// Triangles near each other that have no grain in common.
+    pairs: Vec<(u32, u32)> = []
+    /// So far a grain can stray before all is noted again.
+    spare: f32 = 0.0
+    wide: Motion = Motion {}
+    close: Motion = Motion {}
+}
+
+/// Where the grains were, how fast they went, and how long ago.
+struct Motion { at: Vec<geo.Vec3> = [], speed: Vec<geo.Vec3> = [], age: f32 = 0.0 }
+
+fn Piece.motion(piece: Piece) -> Motion { Motion { at: piece.at.clone(), speed: piece.speed.clone() } }
+
+/// Looks for the folds of this cloth again when a grain goes elsewhere than was seen last time: where a cloth hits the ground it crumples within one step.
+fn Isle.find_folds(mut isle: Isle, k: u64, h: f32, left: f32) {
+    if !isle.pieces[k].folds { return }
+    let wide = isle.piles[k].wide.strays(isle.pieces[k], h)
+    let again = wide > isle.piles[k].spare
+    if again { isle.piles[k] = isle.pieces[k].look_wide(left) }
+    if again || isle.piles[k].close.strays(isle.pieces[k], h) > SPARE_WAY {
+        let folds = isle.pieces[k].look_close(isle.piles[k], left)
+        isle.piles[k].folds = folds
+        isle.piles[k].close = isle.pieces[k].motion()
+    }
+    isle.piles[k].wide.age += h
+    isle.piles[k].close.age += h
+}
+
+/// How far the grain that strays most is after the next `h` seconds from where its speed led, as the piece sees it.
+fn Motion.strays(motion: Motion, piece: Piece, h: f32) -> f32 {
+    if motion.at.len() != piece.at.len() { return std.f32.INFINITY }
+    let age = motion.age + h
+    let ways = [piece.at[i].add(piece.speed[i].scale(h)).sub(motion.at[i].add(motion.speed[i].scale(age))) for i in 0..piece.at.len()]
+    let sum = geo.Vec3.ZERO
+    for way in ways { sum = sum.add(way) }
+    let middle = sum.scale(1.0 / ways.len().to_f32())
+    let most: f32 = 0.0
+    for way in ways { most = std.f32.max(most, way.sub(middle).length_squared()) }
+    std.f32.sqrt(most)
+}
+
+/// How far apart the layers stay.
+fn Piece.layers(piece: Piece) -> f32 { std.f32.max(piece.round * 2.0, piece.links[0].long * LAYER) }
+
+/// Goes through all triangles once and notes what is near. Each grain and each thread belongs to the first triangle that has it, so it is looked at once.
+fn Piece.look_wide(piece: Piece, seconds: f32) -> Pile {
+    let round = piece.layers()
+    let goes = piece.goes()
+    let fast: f32 = 0.0
+    for speed in piece.speed { fast = std.f32.max(fast, speed.sub(goes).length_squared()) }
+    let pile = Pile { spare: geo.clamp(std.f32.sqrt(fast) * seconds * 0.5, SPARE_WAY, WIDE_WAY), wide: piece.motion() }
+    let half = round * 0.5 + pile.spare
+    let room = geo.vec3(half, half, half)
+    let boxes: Vec<(geo.Vec3, geo.Vec3)> = Vec.with_capacity(piece.corners.len() / 3)
+    let owned: Vec<bool> = Vec.filled(piece.at.len(), false)
+    let seen: std.Set<(u32, u32)> = std.Set.new()
+    // The bits 0 to 2 are for its grains, 3 to 5 for the threads that begin there.
+    let owns: Vec<u32> = Vec.with_capacity(piece.corners.len() / 3)
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (low, high, own) = (geo.vec3(std.f32.INFINITY, std.f32.INFINITY, std.f32.INFINITY), geo.vec3(std.f32.NEG_INFINITY, std.f32.NEG_INFINITY, std.f32.NEG_INFINITY), 0u32)
+        for k in 0u64..3 {
+            let (grain, next) = (piece.corners[i + k], piece.corners[i + (k + 1) % 3])
+            let at = piece.at[grain.to_u64()]
+            let end = at.add(piece.speed[grain.to_u64()].sub(goes).scale(seconds))
+            low = low.lower(at).lower(end)
+            high = high.higher(at).higher(end)
+            if !owned[grain.to_u64()] { owned[grain.to_u64()] = true; own |= 1u32 << k.to_u32() }
+            if seen.insert((std.num.min(grain, next), std.num.max(grain, next))) { own |= 8u32 << k.to_u32() }
+        }
+        boxes.push((low.sub(room), high.add(room)))
+        owns.push(own)
+        i += 3
+    }
+    bump.Tree.of(boxes).pairs(0.0, { a, b =>
+        let (a, b) = (std.num.min(a, b), std.num.max(a, b))
+        let (one, other) = (piece.corners_of(a), piece.corners_of(b))
+        for (here, there, own) in [(one, other, owns[a.to_u64()]), (other, one, owns[b.to_u64()])] {
+            for k in 0u64..3 {
+                if own >> k.to_u32() & 1 == 0 || there[0] == here[k] || there[1] == here[k] || there[2] == here[k] { continue }
+                let grains = [here[k], there[0], there[1], there[2]]
+                if piece.can_meet(piece.on_triangle(grains, round), seconds, pile.spare) { pile.grains.push(grains) }
+            }
+        }
+        for k in 0u64..3 {
+            if owns[a.to_u64()] >> (k + 3).to_u32() & 1 == 0 { continue }
+            for m in 0u64..3 {
+                if owns[b.to_u64()] >> (m + 3).to_u32() & 1 == 0 { continue }
+                let grains = [one[k], one[(k + 1) % 3], other[m], other[(m + 1) % 3]]
+                if grains[0] == grains[2] || grains[0] == grains[3] || grains[1] == grains[2] || grains[1] == grains[3] { continue }
+                if piece.can_meet(piece.across(grains, round).0, seconds, pile.spare) { pile.threads.push(grains) }
+            }
+        }
+        if !one.any({ (grain: u32) -> bool => other[0] == grain || other[1] == grain || other[2] == grain }) { pile.pairs.push((a, b)) }
+    })
+    pile
+}
+
+fn Piece.corners_of(piece: Piece, triangle: u32) -> [u32; 3] { let i = triangle.to_u64() * 3; [piece.corners[i], piece.corners[i + 1], piece.corners[i + 2]] }
+
+/// Of what was noted, what lies on each other now: for each grain the nearest triangle on each of its sides, and the threads that cross where no grain is near.
+fn Piece.look_close(piece: Piece, pile: Pile, seconds: f32) -> Vec<Fold> {
+    let folds: Vec<Fold> = []
+    let round = piece.layers()
+    let best: Vec<u32> = Vec.filled(piece.at.len() * 2, NONE)
+    for grains in pile.grains {
+        let fold = piece.on_triangle(grains, round)
+        if !piece.can_meet(fold, seconds, SPARE_WAY) { continue }
+        let a = piece.at[grains[1].to_u64()]
+        let front = piece.at[grains[3].to_u64()].sub(a).cross(piece.at[grains[2].to_u64()].sub(a))
+        let side = grains[0].to_u64() * 2 + if fold.normal.dot(front) >= 0.0 { 0u64 } else { 1 }
+        if best[side] == NONE { best[side] = folds.len().to_u32(); folds.push(fold) } else if fold.far < folds[best[side].to_u64()].far { folds[best[side].to_u64()] = fold }
+    }
+    for grains in pile.threads {
+        let (fold, inside) = piece.across(grains, round)
+        if inside && piece.can_meet(fold, seconds, SPARE_WAY) { folds.push(fold) }
+    }
+    if folds.is_empty() { return folds }
+    let caught = piece.tangled(folds, pile.pairs)
+    if !caught.is_empty() { folds.retain({ (fold: Fold) -> bool => !fold.grains.all({ (grain: u32) -> bool => caught[grain.to_u64()] }) }) }
+    folds
+}
+
+const NONE: u32 = 4294967295
+
+/// The first grain and the nearest place of the triangle of the other three.
+fn Piece.on_triangle(piece: Piece, grains: [u32; 4], round: f32) -> Fold {
+    let (at, a) = (piece.at[grains[0].to_u64()], piece.at[grains[1].to_u64()])
+    let (y, z) = (piece.at[grains[2].to_u64()].sub(a), piece.at[grains[3].to_u64()].sub(a))
+    let shares = shares_of(at.sub(a), y, z)
+    let way = at.sub(a.add(y.scale(shares.y)).add(z.scale(shares.z)))
+    let far = way.length()
+    Fold { grains, shares: [1.0, -shares.x, -shares.y, -shares.z], normal: if far > 1e-5 { way.scale(1.0 / far) } else { z.cross(y).normalized() }, round, far }
+}
+
+/// The places where two threads are nearest, and whether both of these are between their ends: otherwise a grain is nearer.
+fn Piece.across(piece: Piece, grains: [u32; 4], round: f32) -> (Fold, bool) {
+    let (from_, start) = (piece.at[grains[0].to_u64()], piece.at[grains[2].to_u64()])
+    let (along, over, between) = (piece.at[grains[1].to_u64()].sub(from_), piece.at[grains[3].to_u64()].sub(start), from_.sub(start))
+    let (aa, ab, bb, ac, bc) = (along.dot(along), along.dot(over), std.f32.max(over.dot(over), 1e-12), along.dot(between), over.dot(between))
+    let size = aa * bb - ab * ab
+    let flat = size <= aa * bb * 0.01
+    let s = if flat { 0.5 } else { geo.clamp((ab * bc - bb * ac) / size, 0.0, 1.0) }
+    let t = geo.clamp((ab * s + bc) / bb, 0.0, 1.0)
+    // When the other one ends first, this one is nearest elsewhere.
+    s = geo.clamp((ab * t - ac) / std.f32.max(aa, 1e-12), 0.0, 1.0)
+    let way = between.add(along.scale(s)).sub(over.scale(t))
+    let far = way.length()
+    (Fold { grains, shares: [1.0 - s, s, t - 1.0, -t], normal: way.scale(1.0 / std.f32.max(far, 1e-9)), round, far }, !flat && far > 1e-5 && s > 0.01 && s < 0.99 && t > 0.01 && t < 0.99)
+}
+
+/// The grains where a thread goes through a triangle all the same, or none. There nothing tells the right side, and layers that push each other would tremble for ever: they lie in each other until they are drawn apart.
+fn Piece.tangled(piece: Piece, folds: [Fold], pairs: [(u32, u32)]) -> Vec<bool> {
+    let caught: Vec<bool> = []
+    let near: Vec<bool> = Vec.filled(piece.at.len(), false)
+    for fold in folds { for grain in fold.grains { near[grain.to_u64()] = true } }
+    for (a, b) in pairs {
+        let (one, other) = (piece.corners_of(a), piece.corners_of(b))
+        for (here, there) in [(one, other), (other, one)] {
+            for k in 0u64..3 {
+                let (from_, to) = (here[k], here[(k + 1) % 3])
+                if !near[from_.to_u64()] || !near[to.to_u64()] || !goes_through(piece.at[from_.to_u64()], piece.at[to.to_u64()], piece.at[there[0].to_u64()], piece.at[there[1].to_u64()], piece.at[there[2].to_u64()]) { continue }
+                if caught.is_empty() { caught = Vec.filled(piece.at.len(), false) }
+                for grain in [from_, to, there[0], there[1], there[2]] { caught[grain.to_u64()] = true }
+            }
+        }
+    }
+    caught
+}
+
+fn goes_through(from_: geo.Vec3, to: geo.Vec3, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3) -> bool {
+    let (way, y, z, x) = (to.sub(from_), b.sub(a), c.sub(a), from_.sub(a))
+    let normal = y.cross(z)
+    let (on, size) = (way.dot(normal), normal.dot(normal))
+    if on == 0.0 { return false }
+    let part = -x.dot(normal) / on
+    if part <= 0.0 || part >= 1.0 { return false }
+    let at = x.add(way.scale(part))
+    let (v, w) = (at.cross(z).dot(normal), y.cross(at).dot(normal))
+    v > 0.0 && w > 0.0 && v + w < size
+}
+
+/// Whether the two places come together in this step, when each of them strays up to `spare`, and are not beside each other in the cloth as it was cut.
+fn Piece.can_meet(piece: Piece, fold: Fold, seconds: f32, spare: f32) -> bool {
+    if fold.far > fold.round + spare * 2.0 + fold.of(piece.speed).length() * seconds * 1.5 { return false }
+    let rest = fold.of(piece.rest).length()
+    rest > fold.round * 2.0 && fold.far - (spare - SPARE_WAY) * 2.0 < rest * BENT
+}
+
+/// From the other place to the first one.
+fn Fold.of(fold: Fold, at: [geo.Vec3]) -> geo.Vec3 {
+    let sum = geo.Vec3.ZERO
+    for k in 0u64..4 { sum = sum.add(at[fold.grains[k].to_u64()].scale(fold.shares[k])) }
+    sum
+}
+
+fn Fold.gives(fold: Fold, loose: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for k in 0u64..4 { sum += loose[fold.grains[k].to_u64()] * fold.shares[k] * fold.shares[k] }
+    sum
+}
+
+fn Piece.solve_fold(mut piece: Piece, fold: Fold, loose: [f32], mut before: [geo.Vec3], began: [geo.Vec3], h: f32) {
+    let way = fold.of(piece.at)
+    let gap = way.dot(fold.normal) - fold.round
+    let gives = fold.gives(loose)
+    if gap >= 0.0 || gives <= 0.0 { return }
+    let slid = way.sub(fold.of(began))
+    let into = slid.dot(fold.normal)
+    let deep = std.f32.min(-gap, OUT * h - into)
+    if deep <= 0.0 { return }
+    let along = slid.sub(fold.normal.scale(into))
+    let long = along.length()
+    let hard = fold.normal.scale(deep / gives)
+    if long > 1e-9 { hard = hard.sub(along.scale(std.f32.min(1.0, piece.grip * deep / long) / gives)) }
+    // What is more than the stop only moves the layers, and gives no speed.
+    let comes = geo.clamp(fold.of(before).sub(way).dot(fold.normal), 0.0, deep)
+    let still = fold.normal.scale((deep - comes) / gives)
+    for k in 0u64..4 {
+        let i = fold.grains[k].to_u64()
+        piece.at[i] = piece.at[i].add(hard.scale(loose[i] * fold.shares[k]))
+        before[i] = before[i].add(still.scale(loose[i] * fold.shares[k]))
+    }
+}
+
+/// Layers that lie on each other take over half of the difference in speed, so a heap does not tremble.
+fn Piece.calm_fold(mut piece: Piece, fold: Fold, loose: [f32]) {
+    let gives = fold.gives(loose)
+    if gives <= 0.0 || fold.of(piece.at).dot(fold.normal) > fold.round + 0.0005 { return }
+    let by = fold.of(piece.speed).scale(-0.5 / gives)
+    for k in 0u64..4 { let i = fold.grains[k].to_u64(); piece.speed[i] = piece.speed[i].add(by.scale(loose[i] * fold.shares[k])) }
+}

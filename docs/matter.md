@@ -37,6 +37,7 @@ fn bodies(mut me: Yard, mut app: bloodbit.App, step: |mut bump.Space, f32| -> ()
 | `heavy` | kilograms for each square metre: 0.05 silk, 0.2 a flag, 0.6 a sail, 3 a rug |
 | `stiff` | how hard it is to fold, from 0 for silk to 1 for leather |
 | `tears` | newtons that tear a piece one metre wide: 100 old linen, 2,500 a new flag. 0 never |
+| `folds` | lies on itself where it folds: for a blanket, a sail that is taken in, a cloth that falls in a heap. Without it, layers lie in each other |
 | `thick`, `grip` | how far it stays away from what it lies on, and how much it holds there |
 
 - **It hangs** where you say: `stuff.hang(lump, near)` holds one grain, `hang_side(lump, .Top)` a whole side, `tie` and `tie_side` hold it on a body and pull at the body. Each gives a `Hook`: `move_hook(hook, to)` takes it along, as a hand does, and `let_go(hook)` ends it.
@@ -78,6 +79,16 @@ Pieces that sleep need nothing. With `cell: 0.15` a flag of this size is still g
 So the way through the cloth from the place of the hit to each grain and to each hook is measured once in each small step: a grain that is farther behind than that way is long comes along, the stone pays for it with its speed, and it stops where the hooks hold the cloth.
 A stone that would go past half of its size in a small step gets up to four times as many of them. This begins when a body goes farther than its size in a step, or when its weight in grains times its way is more than the rounds can hold. All else is solved as before.
 While it catches a stone of 2.5 kg at 14 m/s, a cloth of 425 grains needs 3.5 ms for a step, and it needed 4.2 ms when the stone slipped through; a flag in the wind needs 0.6 ms (`blood bench packages/matter`, a Mac with a load of 9, where the same code differs by a quarter from run to run).
+
+**A cloth that lies on itself** (`folds: true`) looks in each step for its own triangles near each grain, and for threads that lie across each other where no grain is near. What is near in the cloth as it was cut does not count.
+When a grain goes elsewhere than its speed said, it looks again in the same step: a cloth that falls on the ground crumples within one. A cloth without `folds` pays nothing for it and keeps its numbers to the last bit. That is why it is off at first.
+
+| 425 grains, milliseconds for a step | Without `folds` | With it |
+| --- | --- | --- |
+| In a heap on the ground, kept awake | 0.7 | 2.0 |
+| A flag in a wind of 8 m/s | 0.8 | 4.6 |
+
+(One thread of an Apple M4 Pro with a load of 9 to 12, `blood bench packages/matter`.) A heap that sleeps needs nothing. Leave it off for flags and curtains, whose grains change their way all the time.
 
 ## Water that flows
 
@@ -145,7 +156,8 @@ Fire, sparks, dust and smoke in the open are cheaper as [particles](api.md), whi
 
 ## What it does not do
 
-- A cloth does not touch itself, so a very loose one can pass through its own folds.
+- Folds are not perfect: of 120 cloths of all kinds that fell from 1 to 4 m in a heap, 4 had one or two threads that went through a layer; without `folds` it was 74. Layers keep at least 0.3 of `cell` between them, so a thin cloth in many layers needs a small `cell`.
+- Some heaps in which many layers press each other tremble a little and do not sleep: 27 of those 120 after five seconds of calm, and 20 without `folds`.
 - Walkers and the lines of `bump.Space` do not see pieces. Use `stuff.ray`, and let a body without weight follow the player with `space.put`: it pushes cloth and cushions away.
 - A box of more than 20 kg at more than 20 m/s can still come through silk (0.05 kg for each square metre). Of 1,600 throws by chance, with 0.1 to 50 kg and 1 to 35 m/s at cloths of all kinds, 4 did, and 2 stones of 8 cm at 27 m/s went through a cloth with `cell` 0.13. Before `matter` caught them it was 156. Give silk `tears`.
 - A body that is smaller than half of `cell` can fall through: take a smaller `cell` for stones and coins.

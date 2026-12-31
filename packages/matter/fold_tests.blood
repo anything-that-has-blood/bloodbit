@@ -1,0 +1,84 @@
+namespace matter
+
+/// How many threads of a cloth go through its triangles.
+fn Stuff.pierced(stuff: Stuff, lump: Lump) -> u64 {
+    let piece = stuff.pieces[stuff.piece(lump) ?? return 0]
+    let count: u64 = 0
+    for link in piece.links {
+        if link.bends { continue }
+        let i: u64 = 0
+        while i + 2 < piece.corners.len() {
+            let (p, q, r) = (piece.corners[i], piece.corners[i + 1], piece.corners[i + 2])
+            i += 3
+            if p == link.one || q == link.one || r == link.one || p == link.other || q == link.other || r == link.other { continue }
+            if goes_through(piece.at[link.one.to_u64()], piece.at[link.other.to_u64()], piece.at[p.to_u64()], piece.at[q.to_u64()], piece.at[r.to_u64()]) { count += 1 }
+        }
+    }
+    count
+}
+
+/// A cloth on the floor whose left side goes over in a bow to the right one and is let go there.
+fn folded(folds: bool, cell: f32) -> (bump.Space, Stuff, Lump) {
+    let (space, stuff) = (floor(), Stuff {})
+    let sheet = stuff.cloth(Cloth { across: 1.6, down: 1.0, cell, folds }, geo.place(0.0, 0.02, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0))
+    let hooks = [stuff.hang(sheet, geo.place(-0.8, 0.02, -0.5 + i.to_f64() * 0.1)) for i in 0..11]
+    for step in 0..91 {
+        let turn = step.to_f32() / 90.0 * 3.0
+        for i in 0..11 { stuff.move_hook(hooks[i], geo.place((-geo.cos(turn) * 0.75).to_f64(), (0.06 + geo.sin(turn) * 0.75).to_f64(), -0.5 + i.to_f64() * 0.1)) }
+        run(mut stuff, mut space, bump.Wind {}, 0.02)
+    }
+    for hook in hooks { stuff.let_go(hook) }
+    (space, stuff, sheet)
+}
+
+test "a cloth that is folded over lies on itself and comes to rest" {
+    for cell in [0.1f32, 0.05] {
+        let (space, stuff, sheet) = folded(true, cell)
+        run(mut stuff, mut space, bump.Wind {}, 3.0)
+        assert stuff.pierced(sheet) == 0 && stuff.asleep(sheet) && stuff.longest(sheet) < 1.05
+        // Without it the two layers lie in each other.
+        let (space, stuff, sheet) = folded(false, cell)
+        run(mut stuff, mut space, bump.Wind {}, 3.0)
+        assert stuff.pierced(sheet) > 0
+    }
+}
+
+test "a cloth that falls in a heap does not go through itself" {
+    for (i, high, turn, stiff, thick) in [(0i32, 0.7f64, 0.1f32, 0.3f32, 0.015f32), (1, 1.5, 0.4, 0.0, 0.015), (2, 2.5, 1.0, 0.5, 0.03), (3, 3.5, 0.2, 0.2, 0.008)] {
+        let (space, stuff) = (floor(), Stuff {})
+        if i == 2 { let _ = space.add(bump.Shape.Box { size: geo.vec3(0.4, 0.5, 0.3) }, geo.place(0.1, 0.25, 0.0)) }
+        let sheet = stuff.cloth(Cloth { across: 1.2, down: 1.2, stiff, thick, folds: true }, geo.place(0.0, high, 0.0), geo.Quat.turned(geo.vec3(0.8, 0.6, 0.0), turn))
+        for _ in 0..15 {
+            run(mut stuff, mut space, bump.Wind {}, 0.2)
+            assert stuff.pierced(sheet) == 0 && stuff.longest(sheet) < 1.4
+        }
+        assert stuff.speed(sheet).length() < 0.1 && stuff.lowest(sheet) > -0.005
+    }
+}
+
+test "cloths that lie on themselves give the same numbers after a save and on all threads" {
+    let (space, stuff) = (floor(), Stuff {})
+    for i in 0..6 {
+        let at = geo.place(i.to_f64() * 4.0, 1.2, 0.0)
+        let _ = stuff.cloth(Cloth { across: 1.4, down: 1.2, cell: 0.08, folds: true, tears: if i == 4 { 900.0 } else { 0.0 } }, at, geo.Quat.turned(geo.Vec3.RIGHT, i.to_f32() * 0.3))
+        if i % 2 == 1 { let _ = space.add(bump.Shape.Ball { radius: 0.15 }, at.add(geo.vec3(0.0, 0.9, 0.0)), heavy: 3.0) }
+    }
+    // The save falls into the heap.
+    run(mut stuff, mut space, bump.Wind {}, 0.5)
+    let text = papers.text_of(stuff)
+    let paper = papers.read_paper("matter", std.bytes.of_str(text))
+    let back = papers.Kept.read<Stuff>(mut paper, 0)
+    assert paper.faults == [] && papers.text_of(back) == text
+    let paper = papers.read_paper("space", std.bytes.of_str(papers.text_of(space)))
+    let space_back = papers.Kept.read<bump.Space>(mut paper, 0)
+    let (wide, space_wide) = (stuff.clone(), space.clone())
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..60 {
+            space.step(TICK); stuff.step(mut space, bump.Wind {}, TICK)
+            space_back.step(TICK); back.step(mut space_back, bump.Wind {}, TICK)
+            space_wide.step(TICK); wide.step_wide(mut space_wide, bump.Wind {}, TICK)
+        }
+    }
+    assert papers.text_of(stuff) == papers.text_of(back) && papers.text_of(stuff) == papers.text_of(wide)
+    assert papers.text_of(space) == papers.text_of(space_back) && papers.text_of(space) == papers.text_of(space_wide)
+}
