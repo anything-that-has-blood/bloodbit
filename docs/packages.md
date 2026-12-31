@@ -84,7 +84,7 @@ cases: examples/faces/robot.model
 
 `package.blood` cannot say this: Blood 0.0.27 refuses an entry that it does not know.
 
-[crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples. `packages/fray/hall` has the fighters of steel and sinew once.
+[crosstown](../examples/crosstown/along.txt) takes the people of `tram`, [moonlet](../examples/moonlet/along.txt) the knight of `trek` and the fox of `prowl`, and the cases of [breach](../examples/breach/along.txt) and [farewell](../examples/farewell/along.txt) show models of other examples. `packages/fray/hall` has the fighters of steel and sinew once.
 
 **Two games with the same files**, such as [steel](../examples/steel/along.txt) and [sinew](../examples/sinew/along.txt), which had 31 MB each:
 
