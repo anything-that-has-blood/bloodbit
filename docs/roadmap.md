@@ -54,7 +54,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 - **Entities and threads**: tight arrays with rules on all threads ([ecs.md](ecs.md)), jobs with the same result on each number of threads ([jobs.md](jobs.md)).
 - **Figures**: clips that mix, a walk in guard to all sides, feet on the ground, a hand that reaches, a head that looks, faces, clothes, capes and coats, falls as a ragdoll, blows over a clip, limbs that come off, stains on the skin, states as text, motion matching, animals that walk without clips, bodies that keep their balance after a push and single limbs that hang limp ([balance.md](balance.md)), hair of single strands ([hair.md](hair.md)), and crowds in which no two look the same ([crowds.md](crowds.md)).
 - **Art from tools**: bones for a mesh, clips from another skeleton, from poses in words, from a sentence or from a video ([rigging.md](rigging.md)); models from pictures ([meshes.md](meshes.md)), in fine detail from a sentence ([sculpt.md](sculpt.md)), sprites, sounds and songs from words ([sprites.md](sprites.md)); search and download with licences ([assets.md](assets.md)); one copy of a file for several games ([packages.md](packages.md#files-that-several-games-share)).
-- **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); 256 colours ([retro.md](retro.md)).
+- **Two dimensions**: pixels, tiles, light that walls stop, a land to dig in; sharp pictures with atlases, layers and limbs ([drawn.md](drawn.md)); figures from outlines ([pen.md](pen.md)); shaded machines and rock to dig in, painted by code ([stipple.md](stipple.md)); 256 colours ([retro.md](retro.md)).
 - **Sound**: from a place, echo, muffled by walls, Doppler, music in layers, sounds made from numbers or while the game plays.
 - **Wheels, sticks and pens**: steering wheels, pedals, flight sticks and throttles by names, with force and settings of the player; the gyroscope, the touchpad and the light of a gamepad; pens with pressure and tilt; the microphone as loudness and as numbers, after the player agreed ([devices.md](devices.md)).
 - **Fights and ways over walls**: moves from a text file, zones, combos, block, parry, dodge, a lock on an enemy; weapons that shoot; hang on a ledge, pull up, jump over a low wall, climb, swim, slide, take cover ([feats.md](feats.md)).
@@ -271,6 +271,8 @@ Known problems of `tarn`:
   places in whole voxels could make it smaller still. `tools/bit` needs some hundred MB more for the same game, not examined yet.
 - **Water** stands still.
 - **Not tried yet**: a computer with Windows or macOS, a true phone, and the sounds and the tune by a person who listens.
+- **Words from the clipboard** ([menus.md](menus.md#copy-and-paste)): Tarn could give away its land as a line of words and take one in. First decide how a land with all its changes becomes short enough.
+- **Shaded pixel art and rock from code** ([stipple.md](stipple.md)): it is for games seen from the side in large pixels. In Tarn it could only paint the icons of the bag.
 
 ## Large goals
 

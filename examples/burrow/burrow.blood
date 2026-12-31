@@ -1,0 +1,143 @@
+/// A machine digs for crystals. The arrows or WASD drive, the left mouse button digs, the right one puts rock back, and Tab changes the kind of rock.
+/// Shows: Shaded pixel art from code. `stipple` paints the machine from a few shapes and materials, and rock with all its stones from a map of what is solid. A drill changes the map, and only that place is painted again.
+namespace burrow
+
+const WIDE: i32 = 960
+const HIGH: i32 = 540
+const CRYSTALS: u64 = 12
+/// Half of the width of a tunnel.
+const SIDE: f32 = 19.0
+
+const KINDS: [(str, stipple.Style); 7] = [("moss", stipple.MOSS), ("crags", stipple.CRAGS), ("ice", stipple.ICE), ("basalt", stipple.BASALT), ("spores", stipple.SPORES), ("bricks", stipple.BRICKS), ("earth", stipple.EARTH)]
+
+struct Burrow {
+    screen: pixel.Screen
+    art: Pictures
+    cave: stipple.Cave
+    rock: pixel.Art
+    /// The next kind of rock, while another thread paints it.
+    painting: Option<bloodbit.Away<stipple.Painting>> = .None
+    kind: u64 = 0
+    at: geo.Vec2 = geo.Vec2 { x: 270.0, y: 130.0 }
+    speed: geo.Vec2 = geo.Vec2.ZERO
+    angle: f32 = 0.3
+    turned: f32 = 0.0
+    dug: geo.Vec2 = geo.Vec2.ZERO
+    crystals: Vec<geo.Vec2>
+    dust: pixel.Dust = pixel.Dust {}
+}
+
+fn hollows() -> stipple.Ground {
+    let ground = stipple.ground(WIDE, HIGH)
+    ground.carve(stipple.points("70,70 250,50 330,100 320,190 200,215 80,190"), 9.0)
+    ground.carve(stipple.points("520,250 760,230 860,300 840,400 640,430 540,370"), 9.0, 2)
+    ground.carve(stipple.points("90,370 280,350 330,420 260,480 110,470"), 9.0, 3)
+    ground
+}
+
+fn site(move ground: stipple.Ground, kind: u64) -> stipple.Site {
+    stipple.Site { ground, style: KINDS[kind].1, lamps: [stipple.Lamp { at: geo.vec2(200.0, 110.0), reach: 150.0, colour: 0xffc878 }, stipple.Lamp { at: geo.vec2(690.0, 310.0), reach: 170.0, colour: 0x8ad0ff }] }
+}
+
+fn Burrow.lay(mut me: Burrow, area: stipple.Area) { if !area.is_empty() { me.rock.patch(me.cave.pixels(area), area.x, area.y) } }
+
+fn Burrow.dig(mut me: Burrow, mut app: bloodbit.App, at: geo.Vec2, radius: f32) {
+    let area = me.cave.dig(at, radius)
+    if area.is_empty() { return }
+    me.lay(area)
+    if radius > SIDE { return }
+    me.dust.burst(mut app.chance, at, count: 10, speed: 90.0, colour: me.cave.style.rock.warm[4], size: 2.0)
+}
+
+fn Burrow.drive(mut me: Burrow, mut app: bloodbit.App) {
+    let way = app.input.way()
+    let ahead = me.at.add(geo.Vec2.from_angle(me.angle).scale(24.0))
+    let is_rock = me.cave.ground.at(ahead.x.to_i32(), ahead.y.to_i32())
+    let wish = geo.vec2(way.x, -way.y).scale(if is_rock { 48.0 } else { 110.0 })
+    me.speed = me.speed.lerp(wish, 1.0 - geo.exp(-app.seconds * 7.0))
+    let next = me.at.add(me.speed.scale(app.seconds))
+    me.at = geo.vec2(geo.clamp(next.x, 30.0, WIDE.to_f32() - 30.0), geo.clamp(next.y, 30.0, HIGH.to_f32() - 30.0))
+    if way.length() < 0.2 { return }
+    let turn = geo.angle_between(me.angle, geo.atan2(wish.y, wish.x))
+    me.angle += geo.clamp(turn, -app.seconds * 7.0, app.seconds * 7.0)
+    me.turned += app.seconds * 14.0
+    if me.at.distance_to(me.dug) < 4.0 { return }
+    me.dug = me.at
+    let rough = app.chance.single() * 5.0
+    me.dig(mut app, me.at, SIDE + rough)
+    me.dig(mut app, me.at.add(geo.Vec2.from_angle(me.angle).scale(20.0)), 11.0 + rough)
+}
+
+/// The machine waits while the rock changes, so no hole is lost.
+fn Burrow.change(mut me: Burrow, mut app: bloodbit.App) {
+    if app.input.did("rock") && me.painting is .None {
+        me.kind = (me.kind + 1) % KINDS.len
+        me.painting = .Some(app.beside(stipple.painting(site(me.cave.ground.clone(), me.kind)), name: "rock"))
+    }
+    if me.painting is .Some(away) {
+        if move app.back(away) is .Some(back) {
+            let (painting, _) = move back
+            me.cave = move painting.cave
+            me.rock = pixel.frames(me.cave.picture().pixels())
+            me.painting = .None
+        }
+    }
+}
+
+fn Burrow.paint(mut me: Burrow, seconds: f32) {
+    let world = geo.vec2(WIDE.to_f32(), HIGH.to_f32())
+    me.screen.follow(me.at.add(me.speed.scale(0.3)), seconds, geo.Vec2.ZERO, world)
+    me.screen.clear(0)
+    me.screen.art(me.rock, world.scale(0.5))
+    for one in me.crystals { me.screen.art(me.art.crystal, one) }
+    let way = (me.angle / geo.TAU * WAYS.to_f32() + WAYS.to_f32() + 0.5).to_u32() % WAYS
+    let float = me.at.add(geo.vec2(0.0, geo.sin(me.screen.time * 2.5) * 1.5))
+    me.dust.paint(mut me.screen)
+    me.screen.art(me.art.drill, float, frame: way * STEPS + me.turned.to_u32() % STEPS)
+    me.screen.art(me.art.hull, float, frame: (me.screen.time * 9.0).to_u32() % 2, flip: geo.cos(me.angle) < 0.0)
+    me.screen.over()
+    let words = if me.painting is .Some(_) { "the rock changes" } else { "${CRYSTALS - me.crystals.len()} of $CRYSTALS crystals, ${KINDS[me.kind].0}" }
+    me.screen.say(words, geo.vec2(8.0, 8.0), shade: .Some(stipple.INK))
+}
+
+impl bloodbit.Game for Burrow {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Burrow" } }
+
+    fn job(box: u64) { let _ = bloodbit.work_on<stipple.Painting>(box) }
+
+    fn start(mut app: bloodbit.App) -> Burrow {
+        app.hints(true, way: "Drive")
+        app.action("rock", "Other rock", keys: [.Tab], pad: [.North])
+        app.action("dig", "Dig", mouse: [.Left])
+        app.action("fill", "Fill", mouse: [.Right])
+        let cave = stipple.cave(site(hollows(), 0))
+        let crystals: Vec<geo.Vec2> = []
+        while crystals.len() < CRYSTALS {
+            let at = geo.vec2i(app.chance.within(40, WIDE - 40), app.chance.within(40, HIGH - 40))
+            if cave.ground.at(at.x, at.y) { crystals.push(at.real()) }
+        }
+        Burrow { screen: pixel.screen(mut app, 480, 270), art: pictures(), rock: pixel.frames(cave.picture().pixels()), cave, crystals }
+    }
+
+    fn turn(mut me: Burrow, mut app: bloodbit.App) {
+        me.screen.fit(app, 270, 270)
+        me.change(mut app)
+        if me.painting is .None {
+            let mouse = me.screen.mouse(app)
+            if app.input.does("dig") { me.dig(mut app, mouse, 14.0) }
+            if app.input.does("fill") { me.lay(me.cave.fill(mouse, 14.0)) }
+            me.drive(mut app)
+        }
+        for i in 0..me.crystals.len() {
+            if me.crystals[i].distance_to(me.at) > 24.0 { continue }
+            let found = me.crystals.swap_remove(i) ?? break
+            me.dust.burst(mut app.chance, found, count: 20, speed: 120.0, colour: stipple.CRYSTAL[3])
+            break
+        }
+        me.dust.turn(app.seconds)
+        me.paint(app.seconds)
+        me.screen.show(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Burrow>() } }

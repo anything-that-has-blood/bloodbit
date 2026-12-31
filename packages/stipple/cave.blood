@@ -1,0 +1,176 @@
+/// Rock with all that belongs to it, painted whole from its ground, and again in small parts where somebody digs.
+namespace stipple
+
+/// What a cave is made from. Only the ground must be there: `stipple.cave(stipple.Site { ground })`.
+pub struct Site {
+    pub ground: Ground
+    pub style: Style = EARTH
+    /// Where ground is trodden and plants grow, as lines from the left to the right. `.None` takes each upper edge that is wide enough (`Ground.floors`), and an empty list none.
+    pub floors: Option<Vec<Vec<geo.Vec2>>> = .None
+    pub lamps: Vec<Lamp> = []
+    pub tints: Vec<Tint> = []
+    /// Paints the wall behind the open places. False leaves them clear, for a sky or a wall of the game.
+    pub wall: bool = true
+    /// So many pixels at the border fade into `surroundings`, for a cave inside of rock without an end.
+    pub margin: i32 = 0
+}
+
+pub struct Cave {
+    /// Change it, then call `repaint` with the place. `dig` and `fill` do both.
+    pub ground: Ground
+    pub style: Style
+    tints: Vec<Tint>
+    wall: bool
+    margin: i32
+    floors: Field
+    /// The distance to the edge of the rock, as it is and with lumps.
+    depth: Field
+    shape: Field
+    heap: Heap
+    bed: Bed
+    hangs: Vec<Hang>
+    glows: Vec<Glow>
+    /// All colours without the light of lamps. The highest byte is `ROCK`, `OPEN` or `BEHIND`, and 0 where the picture is clear.
+    bare: Canvas
+    shown: Canvas
+}
+
+const ROCK: u32 = 0xff000000
+const OPEN: u32 = 0xfe000000
+const BEHIND: u32 = 0xfd000000
+
+/// The finished picture.
+pub fn Cave.picture(me: Cave) -> view Canvas { me.shown }
+
+/// A part of the picture for the screen: `rock.patch(cave.pixels(area), area.x, area.y)`.
+pub fn Cave.pixels(me: Cave, area: Area) -> bloodbit.Pixels { me.shown.part(area) }
+
+fn field(wide: i32, high: i32) -> Field { Field { wide, high, values: Vec.filled(wide.to_u64() * high.to_u64(), 0.0) } }
+
+fn begun(move site: Site) -> Cave {
+    let Site { ground, style, floors, lamps, tints, wall, margin } = site
+    let (wide, high) = (ground.wide, ground.high)
+    let lines = floors_of(floors ?? ground.floors(), wide, high)
+    let glows: Vec<Glow> = [glow_of(ground, one) for one in lamps]
+    Cave {
+        ground: move ground, style, wall, margin, tints: move tints, floors: move lines, depth: field(wide, high), shape: field(wide, high)
+        heap: heap_of(wide, high, style.rock), bed: bed_of(style.rock, SIDE), hangs: [], glows: move glows, bare: canvas(wide, high), shown: canvas(wide, high)
+    }
+}
+
+fn Cave.whole(me: Cave) -> Area { Area { x: 0, y: 0, wide: me.ground.wide, high: me.ground.high } }
+
+@derive(Copy, Eq) enum Stage { Depth, Shape, Stones, Colours, Done }
+
+/// A cave that is painted on another thread, while the game goes on: `app.beside(stipple.painting(site))`, see `docs/jobs.md`. When it is back, `painting.cave` is ready.
+pub struct Painting { pub cave: Cave, stage: Stage = .Depth, row: i32 = 0 }
+
+/// How many rows one part of the work has.
+const BAND: i32 = 16
+
+pub fn painting(move site: Site) -> Painting { Painting { cave: begun(move site) } }
+
+impl bloodbit.Job for Painting {
+    fn work(mut me: Painting) {
+        let whole = me.cave.whole()
+        let band = Area { x: 0, y: me.row, wide: whole.wide, high: std.num.min(BAND, whole.high - me.row) }
+        match me.stage {
+            .Depth => { let _ = me.cave.depth.write(band, depths(me.cave.ground, band)) }
+            .Shape => { let _ = me.cave.shape.write(band, shapes(me.cave.depth, band, me.cave.style.rock)) }
+            .Stones => { let _ = me.cave.heap.lay(whole, me.cave.shape, me.cave.floors, me.cave.style); me.cave.hangs = hangs_in(me.cave.shape, whole, me.cave.style) }
+            .Colours => { let (bare, shown) = me.cave.painted(band); me.cave.keep(band, bare, shown) }
+            .Done => return
+        }
+        me.row += BAND
+        if me.stage != .Stones && me.row < whole.high { return }
+        me.row = 0
+        me.stage = match me.stage { .Depth => .Shape, .Shape => .Stones, .Stones => .Colours, _ => .Done }
+    }
+
+    fn more(me: Painting) -> bool { me.stage != .Done }
+}
+
+/// Paints everything at once, about half a second for each million of pixels. For a large cave take `painting`.
+pub fn cave(move site: Site) -> Cave {
+    let me = painting(move site)
+    while me.more() { me.work() }
+    let Painting { cave, .. } = me
+    cave
+}
+
+fn Cave.keep(mut me: Cave, area: Area, bare: [u32], shown: [u32]) {
+    for v in 0..area.high {
+        for u in 0..area.wide {
+            let (from_, to) = ((v * area.wide + u).to_u64(), ((area.y + v) * me.ground.wide + area.x + u).to_u64())
+            me.bare.dots[to] = bare[from_]
+            me.shown.dots[to] = shown[from_]
+        }
+    }
+}
+
+fn Cave.painted(me: Cave, area: Area) -> (Vec<u32>, Vec<u32>) {
+    let near: Vec<Hang> = me.hangs.filter { one => one.area().meets(area) }
+    let (bare, shown): (Vec<u32>, Vec<u32>) = (Vec.with_capacity(area.dots()), Vec.with_capacity(area.dots()))
+    for y in area.y..area.y + area.high {
+        for x in area.x..area.x + area.wide {
+            let colour = me.pixel(near, x, y)
+            bare.push(colour)
+            shown.push(me.lit_pixel(colour, x, y))
+        }
+    }
+    (bare, shown)
+}
+
+/// Whether the floor over this pixel is still open. Somebody can fill it with rock.
+fn Cave.is_bare(me: Cave, x: i32, y: i32, under: f32) -> bool { !me.ground.at(x, y - under.to_i32() - 1) }
+
+fn Cave.lit_pixel(me: Cave, bare: u32, x: i32, y: i32) -> u32 {
+    if bare == 0 { return 0 }
+    let share = outer_share(x, y, me.ground.wide, me.ground.high, me.margin)
+    let own = if share >= 1.0 { bare } else { me.under_lamps(bare, x, y) }
+    if share <= 0.0 { own } else { OPAQUE | mixed(own & COLOUR, me.bed.outside(me.style.rock, x, y) & COLOUR, share) }
+}
+
+fn Cave.under_lamps(me: Cave, bare: u32, x: i32, y: i32) -> u32 {
+    let kind = bare & ROCK
+    if kind == ROCK && me.shape.at(x, y) > 14.0 { return bare }
+    let (haze, gain) = if kind == ROCK { (0.02f32, 0.8f32) } else if kind == OPEN { (0.1f32, 0.9f32) } else { (0.09f32, 0.85f32) }
+    OPAQUE | lit(bare & COLOUR, me.glows, x, y, haze, gain)
+}
+
+fn Cave.pixel(me: Cave, hangs: [Hang], x: i32, y: i32) -> u32 {
+    let deep = me.shape.at(x, y)
+    if deep > 0.0 && !me.is_worn(x, y) { return ROCK | me.rock(x, y, deep) & COLOUR }
+    if me.grown(x, y) is .Some(colour) { return ROCK | colour & COLOUR }
+    for one in hangs {
+        if one.colour(x, y, me.style.ceiling) is .Some(colour) { return ROCK | colour & COLOUR }
+    }
+    if me.stands_beside(x, y) { return ROCK | EDGE }
+    if !me.wall { return 0 }
+    let (colour, is_behind) = wall_colour(me.tints, me.style, x, y)
+    if is_behind { BEHIND } else { OPEN } | scaled(colour, me.shadow(x, y, deep)) & COLOUR
+}
+
+/// The upper corners of a floor's end are worn off.
+fn Cave.is_worn(me: Cave, x: i32, y: i32) -> bool {
+    let under = me.floors.at(x, y)
+    if under < 0.0 || under > 3.0 { return false }
+    let by = 3 - under.to_i32()
+    !me.ground.at(x - by, y) && !me.ground.at(x - by, y + 3) || !me.ground.at(x + by, y) && !me.ground.at(x + by, y + 3)
+}
+
+fn Cave.grown(me: Cave, x: i32, y: i32) -> Option<u32> {
+    let under = me.floors.at(x, y)
+    if under >= 0.0 { return .None }
+    let up = (-under).to_i32()
+    if me.ground.at(x, y + up + 1) { plant(x, y, up, me.style.floor) } else { .None }
+}
+
+fn Cave.stands_beside(me: Cave, x: i32, y: i32) -> bool { me.shape.at(x, y - 1) > 0.0 || me.shape.at(x - 1, y) > 0.0 || me.shape.at(x + 1, y) > 0.0 || me.shape.at(x, y + 1) > 0.0 && me.floors.at(x, y + 1) > 14.0 }
+
+/// Rock throws a shadow on the wall behind it, a longer one below a ceiling.
+fn Cave.shadow(me: Cave, x: i32, y: i32, deep: f32) -> f32 {
+    if deep < -24.0 { return 1.0 }
+    let reach = if me.shape.out(x, y).y > 0.4 { 22.0 } else { 11.0 }
+    0.5 + 0.5 * stepped(geo.clamp(-deep / reach, 0.0, 1.0), 7.0, x, y)
+}

@@ -1,0 +1,130 @@
+/// Paints a place again after somebody changed the ground there. The result is the same as if all were painted anew.
+namespace stipple
+
+const TILE: i32 = 8
+
+/// Which tiles of a part of the picture have to be painted again.
+struct Marks { area: Area, wide: i32, high: i32, tiles: Vec<u8> }
+
+fn marks_of(area: Area) -> Marks {
+    let (wide, high) = (area.wide / TILE + 1, area.high / TILE + 1)
+    Marks { area, wide, high, tiles: Vec.filled(wide.to_u64() * high.to_u64(), 0) }
+}
+
+fn Marks.mark(mut me: Marks, area: Area) {
+    let part = Area { x: area.x - me.area.x, y: area.y - me.area.y, wide: area.wide, high: area.high }.within(me.area.wide, me.area.high)
+    if part.wide == 0 || part.high == 0 { return }
+    for j in part.y / TILE..=(part.y + part.high - 1) / TILE {
+        for i in part.x / TILE..=(part.x + part.wide - 1) / TILE { me.tiles[(j * me.wide + i).to_u64()] = 1 }
+    }
+}
+
+fn Marks.is_marked(me: Marks, i: i32, j: i32) -> bool { i >= 0 && i < me.wide && me.tiles[(j * me.wide + i).to_u64()] != 0 }
+
+/// Rows of marked tiles.
+fn Marks.marked(me: Marks, whole: Area) -> Vec<Area> {
+    let result: Vec<Area> = []
+    for j in 0..me.high {
+        for i in 0..me.wide {
+            if !me.is_marked(i, j) || me.is_marked(i - 1, j) { continue }
+            let run: i32 = 1
+            while me.is_marked(i + run, j) { run += 1 }
+            let tiles = Area { x: me.area.x + i * TILE, y: me.area.y + j * TILE, wide: TILE * run, high: TILE }.within(whole.wide, whole.high)
+            if tiles.wide > 0 && tiles.high > 0 { result.push(tiles) }
+        }
+    }
+    result
+}
+
+/// Takes a round hole out of the rock and paints the place again. Tells which part of the picture is new: it is empty when there was nothing to dig.
+pub fn Cave.dig(mut me: Cave, at: geo.Vec2, radius: f32) -> Area { me.change(at, radius, false) }
+
+/// Puts rock into a round place, and paints it again.
+pub fn Cave.fill(mut me: Cave, at: geo.Vec2, radius: f32) -> Area { me.change(at, radius, true) }
+
+fn Cave.change(mut me: Cave, at: geo.Vec2, radius: f32, rock: bool) -> Area {
+    let (x, y) = (geo.floor_whole(at.x - radius), geo.floor_whole(at.y - radius))
+    if me.ground.disc(at, radius, rock) == 0 { return Area { x, y, wide: 0, high: 0 } }
+    let side = geo.ceil_whole(radius * 2.0) + 1
+    me.repaint(Area { x, y, wide: side, high: side })
+}
+
+/// Call it after a change of `ground` inside of this place. Tells which part of the picture is new. The picture is the same as if all were painted anew with the same floors.
+pub fn Cave.repaint(mut me: Cave, hole: Area) -> Area {
+    let whole = me.whole()
+    let bent = me.reshape(hole.within(whole.wide, whole.high))
+    if bent.is_empty() { return Area { wide: 0, high: 0, ..hole } }
+    let marks = marks_of(bent.grown(LONGEST + me.style.rock.size.x.to_i32() * 2, LONGEST))
+    marks.mark(bent.grown(TALLEST + 2))
+    marks.mark(Area { high: hole.high + DEEPEST, ..hole })
+    for one in me.heap.lay(bent.grown(4), me.shape, me.floors, me.style) { marks.mark(one) }
+    for one in me.rehang(bent) { marks.mark(one.area()) }
+    let changed = Area { x: 0, y: 0, wide: 0, high: 0 }
+    for row in marks.marked(whole) {
+        let (bare, shown) = me.painted(row)
+        me.keep(row, bare, shown)
+        changed = changed.with(row)
+    }
+    let lighter = me.relight(hole).within(whole.wide, whole.high)
+    me.show(lighter)
+    changed.with(lighter)
+}
+
+/// Measures the rock near the hole again and tells where it is different now.
+fn Cave.reshape(mut me: Cave, hole: Area) -> Area {
+    let whole = me.whole()
+    let felt = hole.grown(FELT).within(whole.wide, whole.high)
+    let deeper = me.depth.write(felt, depths(me.ground, felt))
+    let near = deeper.grown(LONGEST + 4).within(whole.wide, whole.high)
+    deeper.with(me.shape.write(near, shapes(me.depth, near, me.style.rock)))
+}
+
+/// Hangs everything near a changed part again and tells what is new or gone.
+fn Cave.rehang(mut me: Cave, bent: Area) -> Vec<Hang> {
+    let whole = me.whole()
+    let near = bent.grown(5, LONGEST).within(whole.wide, whole.high)
+    let before: Vec<Hang> = me.hangs.filter { one => one.starts_in(near) }
+    let now = hangs_in(me.shape, near, me.style)
+    me.hangs = me.hangs.filter { one => !one.starts_in(near) }
+    let changed: Vec<Hang> = []
+    for one in before { if !now.contains(one) { changed.push(one) } }
+    for one in now {
+        if !before.contains(one) { changed.push(one) }
+        me.hangs.push(one)
+    }
+    me.hangs.sort_by { a, b => (a.x, a.y).cmp((b.x, b.y)) }
+    changed
+}
+
+/// Lets the light of the lamps near the hole run again and tells where it is different now.
+fn Cave.relight(mut me: Cave, hole: Area) -> Area {
+    let changed = Area { x: 0, y: 0, wide: 0, high: 0 }
+    for i in 0..me.glows.len() {
+        if !me.glows[i].pixels().meets(hole) { continue }
+        let now = glow_of(me.ground, me.glows[i].lamp)
+        changed = changed.with(difference(me.glows[i], now))
+        me.glows[i] = now
+    }
+    changed
+}
+
+fn difference(a: Glow, b: Glow) -> Area {
+    let changed = Area { x: 0, y: 0, wide: 0, high: 0 }
+    for j in 0..a.area.high {
+        for i in 0..a.area.wide {
+            let cell = (j * a.area.wide + i).to_u64()
+            if a.far[cell] != b.far[cell] { changed = changed.with(Area { x: (a.area.x + i) * STEP - STEP, y: (a.area.y + j) * STEP - STEP, wide: STEP * 3, high: STEP * 3 }) }
+        }
+    }
+    changed
+}
+
+/// Puts the light on the bare colours of a part.
+fn Cave.show(mut me: Cave, area: Area) {
+    for y in area.y..area.y + area.high {
+        for x in area.x..area.x + area.wide {
+            let i = (y * me.ground.wide + x).to_u64()
+            me.shown.dots[i] = me.lit_pixel(me.bare.dots[i], x, y)
+        }
+    }
+}

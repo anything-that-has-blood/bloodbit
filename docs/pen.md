@@ -2,6 +2,7 @@
 
 Flat paint inside one line of ink, like in a picture book. A figure is a list of points in the code, a movement is a rule, and the game draws all frames when it starts. No picture files, no models to download, and
 the result is sharp in every size. An agent can draw a whole family of people and animals this way that really look like one family.
+For machines, furniture and rock with light and shadow in large pixels take [`stipple`](stipple.md).
 
 [pasture](../examples/pasture/pasture.blood) is made of nothing else: a shepherd, a herd of deer, trees and hills.
 

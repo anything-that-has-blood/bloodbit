@@ -20,7 +20,7 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | **Own art** | A look that is yours alone | Any common file works. Agree on size, names and frames before the artist begins | [Bring files in](assets.md) |
 | **Found art** | A fast start, realistic materials, skies, everyday things | Free and often excellent, but others use it too, and pieces of different makers rarely fit together without work | [Find assets](assets.md) |
 | **Generated art** | Many things in one look, characters that nobody else has | Runs on your own computer. A graphics card with about 8 GB is enough. Someone must look at everything | The pages below |
-| **Art from code** | Props with worn edges, soft shapes, flat figures, small sounds | No files, sharp in every size, easy to change. Models have plain colours and no pictures | [Models](building.md#worn-edges), [flat figures](pen.md), [sounds](foley.md#sounds-from-numbers) |
+| **Art from code** | Props with worn edges, soft shapes, flat figures, shaded pixel art, rock, small sounds | No files, sharp in every size, easy to change. Models have plain colours and no pictures | [Models](building.md#worn-edges), [flat figures](pen.md), [sounds](foley.md#sounds-from-numbers) |
 
 ## What do you need?
 
@@ -28,6 +28,8 @@ Write the answers into `AGENTS.md` of the game, under "Art", so that nobody asks
 | --- | --- | --- |
 | A character in pixel art that runs and fights | [Sprites from words](sprites.md) | A bought or drawn sheet with [`pixel.file`](pixel.md#pictures-from-files) |
 | Flat cartoon people and animals | [Flat figures from outlines](pen.md) | Drawn limbs with [`drawn.puppet`](drawn.md#figures-made-of-limbs) |
+| A machine, a pipe, a wheel, a crate or an icon in pixel art | [Shaded pixel art from code](stipple.md): shapes and materials, and all of it has one light | [Sprites from words](sprites.md) |
+| Rock, caves and old walls in pixel art, also to dig in | [Rock from a map](stipple.md#rock-that-one-can-dig-in) | [Tiles from a file](pixel.md#pictures-from-files) |
 | Backgrounds, tiles, icons, letters | [Sprites from words](sprites.md) | [Found art](assets.md#where-assets-come-from) |
 | A crate, a door, a machine, a house | [Code with `build`](building.md#worn-edges), see [code before Blender](#code-before-blender) | [Blender from a picture](blender.md), [found art](assets.md) |
 | A creature, a person, a rock, food, a statue | [A mesh from a picture](meshes.md) | [Found art](assets.md) with clips |

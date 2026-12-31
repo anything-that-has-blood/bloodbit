@@ -188,6 +188,11 @@ water.numbers()                                                           // to 
 
 `examples/underbough` has all of it: break the wall of the basin in the `yard`.
 
+## Machines and rock without files
+
+[`stipple`](stipple.md) paints shaded pixel art in the code: machines, pipes and wheels from shapes and materials, and rock with stones, floors and icicles from a map of what is solid.
+`pixel.frames(page.pixels())` makes a sprite of it, and `art.patch(pixels, x, y)` changes a part of a large sprite, such as the place where somebody digs ([burrow](../examples/burrow/burrow.blood)).
+
 ## Pictures from files
 
 ```blood

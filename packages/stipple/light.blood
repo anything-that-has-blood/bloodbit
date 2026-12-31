@@ -1,0 +1,118 @@
+/// Light of the lamps. It runs through the open cave and never through rock.
+namespace stipple
+
+@derive(Copy) pub struct Lamp { pub at: geo.Vec2, pub reach: f32, pub colour: u32, pub strength: f32 = 1.0 }
+
+/// Size of a cell of the net that light runs through.
+const STEP: i32 = 6
+
+const DARK: u16 = 60000
+
+/// How far the light of a lamp has run to each cell. A step to the side is 5 long, one across a corner 7.
+struct Glow { lamp: Lamp, area: Area, far: Vec<u16> }
+
+fn is_open(ground: Ground, i: i32, j: i32) -> bool {
+    for y in j * STEP..j * STEP + STEP {
+        for x in i * STEP..i * STEP + STEP { if ground.at(x, y) { return false } }
+    }
+    true
+}
+
+/// The cells of the net round a lamp.
+fn cells_round(lamp: Lamp) -> Area {
+    let reach = (lamp.reach / STEP.to_f32()).to_i32() + 2
+    let (i, j) = cell_of(lamp.at, geo.vec2(STEP.to_f32(), STEP.to_f32()))
+    Area { x: i - reach, y: j - reach, wide: reach * 2 + 1, high: reach * 2 + 1 }
+}
+
+fn Glow.index(me: Glow, i: i32, j: i32) -> Option<u64> {
+    let (u, v) = (i - me.area.x, j - me.area.y)
+    if u < 0 || v < 0 || u >= me.area.wide || v >= me.area.high { .None } else { .Some((v * me.area.wide + u).to_u64()) }
+}
+
+/// The cell where light begins: that of the lamp, or the nearest open one when the lamp is set into rock.
+fn start_of(ground: Ground, area: Area) -> (i32, i32) {
+    let (i, j) = (area.x + area.wide / 2, area.y + area.high / 2)
+    let (best, least) = ((i, j), 200i32)
+    for b in j - 8..=j + 8 {
+        for a in i - 8..=i + 8 {
+            let far = (a - i) * (a - i) + (b - j) * (b - j)
+            if far < least && is_open(ground, a, b) { best = (a, b); least = far }
+        }
+    }
+    best
+}
+
+/// Runs from the lamp from cell to cell, the nearest first. Rock is lit but passes nothing on.
+fn glow_of(ground: Ground, lamp: Lamp) -> Glow {
+    let area = cells_round(lamp)
+    let glow = Glow { lamp, area, far: Vec.filled(area.dots(), DARK) }
+    let most = (lamp.reach * 1.2 / STEP.to_f32() * 5.0).to_u64() + 10
+    let waiting: Vec<Vec<(i32, i32)>> = [[] for _ in 0..most + 8]
+    let start = start_of(ground, area)
+    if glow.index(start.0, start.1) is .Some(cell) { glow.far[cell] = 0 }
+    waiting[0].push(start)
+    for far in 0..most {
+        for (i, j) in std.mem.take(mut waiting[far]) {
+            let .Some(cell) = glow.index(i, j) else { continue }
+            if glow.far[cell].to_u64() != far || far > 0 && !is_open(ground, i, j) { continue }
+            for b in j - 1..=j + 1 {
+                for a in i - 1..=i + 1 {
+                    let .Some(next) = glow.index(a, b) else { continue }
+                    let there = far + if a == i || b == j { 5 } else { 7 }
+                    if there >= glow.far[next].to_u64() { continue }
+                    glow.far[next] = there.to_u16()
+                    waiting[there].push((a, b))
+                }
+            }
+        }
+    }
+    glow
+}
+
+/// How far the light has run to a pixel. Straight ways count as they are, ways round a corner more.
+fn Glow.way(me: Glow, at: geo.Vec2) -> f32 {
+    let step = STEP.to_f32()
+    let (i, j) = (geo.floor_whole(at.x / step - 0.5), geo.floor_whole(at.y / step - 0.5))
+    let least: f32 = 1e9
+    for b in j..=j + 1 {
+        for a in i..=i + 1 {
+            let .Some(cell) = me.index(a, b) else { continue }
+            if me.far[cell] == DARK { continue }
+            let middle = geo.vec2((a.to_f32() + 0.5) * step, (b.to_f32() + 0.5) * step)
+            least = std.f32.min(least, me.far[cell].to_f32() * step / 5.0 + middle.distance_to(at))
+        }
+    }
+    let straight = me.lamp.at.distance_to(at)
+    straight + std.f32.max(least - straight * 1.09 - 11.0, 0.0) * 1.7
+}
+
+fn Glow.pixels(me: Glow) -> Area { Area { x: me.area.x * STEP, y: me.area.y * STEP, wide: me.area.wide * STEP, high: me.area.high * STEP } }
+
+/// The light of a lamp at a pixel in steps that one can see.
+fn Glow.light(me: Glow, at: geo.Vec2, rough: f32, x: i32, y: i32) -> f32 {
+    let far = std.f32.max(me.way(at) / me.lamp.reach + rough, 0.0)
+    if far >= 1.0 { 0.0 } else { stepped((1.0 - far) * (1.0 - far * 0.5), 12.0, x, y) * me.lamp.strength }
+}
+
+fn share(colour: u32, shift: u32) -> f32 { ((colour >> shift) & 255).to_f32() / 255.0 }
+
+fn whole(part: f32) -> u32 { (geo.clamp(part, 0.0, 1.0) * 255.0).to_u32() }
+
+/// A colour under all lamps: they multiply it and add a little of their own.
+fn lit(colour: u32, glows: [Glow], x: i32, y: i32, haze: f32, gain: f32) -> u32 {
+    let (red, green, blue) = (0.0f32, 0.0f32, 0.0f32)
+    let at = geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5)
+    let rough = (cloud(at.x / 16.0, at.y / 26.0, 81, 2) - 0.5) * 0.2
+    for glow in glows {
+        if at.distance_to(glow.lamp.at) > glow.lamp.reach * 1.12 { continue }
+        let light = glow.light(at, rough, x, y)
+        if light <= 0.0 { continue }
+        red += share(glow.lamp.colour, 16) * light
+        green += share(glow.lamp.colour, 8) * light
+        blue += share(glow.lamp.colour, 0) * light
+    }
+    if red + green + blue <= 0.0 { return colour }
+    let shone = tinted(colour, 1.0 + red * gain, 1.0 + green * gain, 1.0 + blue * gain)
+    added(shone, (whole(red * haze) << 16) | (whole(green * haze) << 8) | whole(blue * haze))
+}

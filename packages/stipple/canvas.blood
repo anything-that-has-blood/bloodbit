@@ -1,0 +1,95 @@
+/// A picture in memory that a game paints on, and the way from there to the screen.
+namespace stipple
+
+const OPAQUE: u32 = 0xff000000
+const COLOUR: u32 = 0xffffff
+
+/// `dots` go row after row, each as 0xAARRGGBB. A new one is clear.
+pub struct Canvas { pub wide: i32, pub high: i32, pub dots: Vec<u32> }
+
+pub fn canvas(wide: i32, high: i32) -> Canvas { Canvas { wide, high, dots: Vec.filled(wide.to_u64() * high.to_u64(), 0) } }
+
+pub fn Canvas.holds(me: Canvas, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < me.wide && y < me.high }
+
+/// The pixel as 0xAARRGGBB, and 0 outside of the canvas.
+pub fn Canvas.at(me: Canvas, x: i32, y: i32) -> u32 { if me.holds(x, y) { me.dots[(y * me.wide + x).to_u64()] } else { 0 } }
+
+/// Paints one pixel over what is there. The colour is 0xRRGGBB, as in all calls.
+pub fn Canvas.dot(mut me: Canvas, x: i32, y: i32, colour: u32, alpha: f32 = 1.0) {
+    if !me.holds(x, y) { return }
+    let i = (y * me.wide + x).to_u64()
+    me.dots[i] = over(me.dots[i], covered(colour, alpha))
+}
+
+/// Takes the paint away from a box.
+pub fn Canvas.clear(mut me: Canvas, x: i32, y: i32, wide: i32, high: i32) {
+    for v in y..y + high { for u in x..x + wide { if me.holds(u, v) { me.dots[(v * me.wide + u).to_u64()] = 0 } } }
+}
+
+/// Lays another canvas on this one, with its left upper corner at x and y.
+pub fn Canvas.put(mut me: Canvas, other: Canvas, x: i32, y: i32, flip: bool = false, alpha: f32 = 1.0) {
+    for v in 0..other.high {
+        for u in 0..other.wide {
+            let dot = other.at(if flip { other.wide - 1 - u } else { u }, v)
+            if dot >> 24 > 0 { me.dot(x + u, y + v, dot & COLOUR, (dot >> 24).to_f32() / 255.0 * alpha) }
+        }
+    }
+}
+
+/// The same thing far away: `haze` covers `share` of its colours.
+pub fn Canvas.distant(me: Canvas, haze: u32, share: f32) -> Canvas { Canvas { wide: me.wide, high: me.high, dots: [dot & OPAQUE | mixed(dot, haze, share) & COLOUR for dot in me.dots] } }
+
+/// For the screen: `pixel.frames(page.pixels())`, `board.frames(mut app, page.pixels())` or `app.scene.texture(page.pixels())`.
+pub fn Canvas.pixels(me: Canvas) -> bloodbit.Pixels { me.part(Area { x: 0, y: 0, wide: me.wide, high: me.high }) }
+
+/// Only a part of it, for example what `Cave.dig` painted again.
+pub fn Canvas.part(me: Canvas, area: Area) -> bloodbit.Pixels {
+    let bytes: Vec<u8> = Vec.with_capacity(area.dots() * 4)
+    for y in area.y..area.y + area.high { for x in area.x..area.x + area.wide { put_dot(mut bytes, me.at(x, y)) } }
+    bloodbit.Pixels { width: area.wide.to_u32(), height: area.high.to_u32(), bytes, single: true }
+}
+
+fn put_dot(mut bytes: Vec<u8>, dot: u32) { for shift in [16u32, 8, 0, 24] { bytes.push(((dot >> shift) & 255).to_u8()) } }
+
+/// Frames of one size side by side in one picture: `pixel.frames(stipple.sheet(frames), frames.len().to_u32())`.
+pub fn sheet(frames: [Canvas]) -> bloodbit.Pixels {
+    if frames.len() == 0 { return canvas(1, 1).pixels() }
+    let all = canvas(frames[0].wide * frames.len().to_i32(), frames[0].high)
+    for i in 0..frames.len() { all.put(frames[i], i.to_i32() * frames[0].wide, 0) }
+    all.pixels()
+}
+
+fn covered(colour: u32, alpha: f32) -> u32 { colour & COLOUR | (geo.clamp(alpha, 0.0, 1.0) * 255.0).to_u32() << 24 }
+
+/// `below` with a share of `above`, opaque.
+fn mixed(below: u32, above: u32, share: f32) -> u32 {
+    let part = (geo.clamp(share, 0.0, 1.0) * 256.0).to_u32()
+    let red = ((below >> 16) & 255) * (256 - part) + ((above >> 16) & 255) * part
+    let green = ((below >> 8) & 255) * (256 - part) + ((above >> 8) & 255) * part
+    let blue = (below & 255) * (256 - part) + (above & 255) * part
+    OPAQUE | (red >> 8) << 16 | (green >> 8) << 8 | blue >> 8
+}
+
+fn channel(colour: u32, shift: u32) -> u32 { (colour >> shift) & 255 }
+
+fn scaled(colour: u32, by: f32) -> u32 { tinted(colour, by, by, by) }
+
+fn tinted(colour: u32, red: f32, green: f32, blue: f32) -> u32 { (colour & OPAQUE) | brighter(colour, 16, red) | brighter(colour, 8, green) | brighter(colour, 0, blue) }
+
+fn brighter(colour: u32, shift: u32, by: f32) -> u32 { std.num.min((channel(colour, shift).to_f32() * by).to_u32(), 255u32) << shift }
+
+fn added(below: u32, above: u32) -> u32 {
+    let result = below & OPAQUE
+    for shift in [0u32, 8, 16] { result |= std.num.min(channel(below, shift) + channel(above, shift), 255u32) << shift }
+    result
+}
+
+fn over(below: u32, above: u32) -> u32 {
+    let (cover, under) = (above >> 24, below >> 24)
+    if cover == 0 { return below }
+    if cover == 255 || under == 0 { return above }
+    let whole = cover * 255 + under * (255 - cover)
+    let result = ((whole + 127) / 255) << 24
+    for shift in [0u32, 8, 16] { result |= ((channel(above, shift) * cover * 255 + channel(below, shift) * under * (255 - cover)) / whole) << shift }
+    result
+}

@@ -1,0 +1,156 @@
+/// Stones on a grid. Where one lies depends only on its place and on the rock round it, never on the order of the work.
+namespace stipple
+
+@derive(Copy, Eq) struct Stone { at: geo.Vec2, deep: f32, earth: f32, name: u32, there: bool }
+
+const NOWHERE: Stone = Stone { at: geo.Vec2.ZERO, deep: 0.0, earth: 0.0, name: 0, there: false }
+
+/// How many cells of the grid lie outside of the picture at each side.
+const RIM: i32 = 3
+
+struct Heap { wide: i32, high: i32, seats: Vec<Stone>, stones: Vec<Stone> }
+
+fn heap_of(wide: i32, high: i32, rock: Rock) -> Heap {
+    let (across, down) = ((wide.to_f32() / rock.size.x).to_i32() + 2 * RIM + 1, (high.to_f32() / rock.size.y).to_i32() + 2 * RIM + 1)
+    let cells = across.to_u64() * down.to_u64()
+    Heap { wide: across, high: down, seats: Vec.filled(cells, NOWHERE), stones: Vec.filled(cells, NOWHERE) }
+}
+
+fn Heap.index(me: Heap, i: i32, j: i32) -> Option<u64> { if i < -RIM || j < -RIM || i >= me.wide - RIM || j >= me.high - RIM { .None } else { .Some(((j + RIM) * me.wide + i + RIM).to_u64()) } }
+
+fn cell_of(at: geo.Vec2, size: geo.Vec2) -> (i32, i32) { (geo.floor_whole(at.x / size.x), geo.floor_whole(at.y / size.y)) }
+
+/// The middle of a cell before anything moves it. Rows of blocks are half a block apart.
+fn middle_of(i: i32, j: i32, name: u32, rock: Rock) -> geo.Vec2 {
+    let shift = if rock.form == .Blocks && j & 1 == 1 { 0.5 } else { 0.0 }
+    let loose = if rock.form == .Blocks { geo.Vec2.ZERO } else { geo.vec2(part_of(name, 0) - 0.5, part_of(name, 8) - 0.5).mul(rock.jitter) }
+    geo.vec2(i.to_f32() + 0.5 + shift, j.to_f32() + 0.5).add(loose).mul(rock.size)
+}
+
+/// Where the stone of a cell would lie: drawn to the middle of its row along the edge.
+fn seat(i: i32, j: i32, shape: Field, floors: Field, style: Style) -> Stone {
+    let rock = style.rock
+    let name = dice(i, j, 21)
+    let at = middle_of(i, j, name, rock)
+    let (x, y) = (geo.floor_whole(at.x), geo.floor_whole(at.y))
+    let deep = shape.at(x, y)
+    if deep < -6.0 || deep > rock.reach() { return NOWHERE }
+    let out = shape.out(x, y)
+    let first = if out.y < -0.6 && floors.near(at.add(out.scale(deep - 1.0))) < 14.0 { style.floor.deep } else { 0.0 }
+    let row = std.f32.floor(std.f32.max(deep - first, 0.0) / rock.size.y)
+    let wanted = first + (row + 0.5) * rock.size.y
+    Stone { at: at.add(out.scale((deep - wanted) * rock.rows)), deep: geo.mix(deep, wanted, rock.rows) - first, earth: first, name, there: true }
+}
+
+/// One stone of nine is a boulder: it leaves no room for its neighbours.
+fn is_large(one: Stone) -> bool { one.name & 0x7f000 < 0xe000 }
+
+/// A stone that lies on a stronger neighbour is left out, so the others are of uneven size.
+fn is_crushed(me: Heap, i: i32, j: i32, own: Stone, rock: Rock) -> bool {
+    for b in j - 1..=j + 1 {
+        for a in i - 1..=i + 1 {
+            let .Some(cell) = me.index(a, b) else { continue }
+            let other = me.seats[cell]
+            if !other.there || other.name == own.name { continue }
+            let is_stronger = if is_large(other) == is_large(own) { other.name > own.name } else { is_large(other) }
+            if is_stronger && other.at.sub(own.at).div(rock.size).length_squared() < if is_large(other) { 1.15 } else { 0.36 } { return true }
+        }
+    }
+    false
+}
+
+/// The first and last cells with stones that depend on a part. Cells outside of the picture follow its border.
+fn Heap.cells_near(me: Heap, area: Area, size: geo.Vec2, shape: Field) -> (i32, i32, i32, i32) {
+    let (left, top) = cell_of(geo.vec2(area.x.to_f32(), area.y.to_f32()).sub(size), size)
+    let (right, low) = cell_of(geo.vec2((area.x + area.wide).to_f32(), (area.y + area.high).to_f32()).add(size), size)
+    (if area.x <= 0 { -RIM } else { left }, if area.y <= 0 { -RIM } else { top }, if area.x + area.wide >= shape.wide { me.wide - RIM - 1 } else { right }, if area.y + area.high >= shape.high { me.high - RIM - 1 } else { low })
+}
+
+/// Lays the stones of these cells again and tells the part of the picture that this changes.
+fn Heap.lay(mut me: Heap, area: Area, shape: Field, floors: Field, style: Style) -> Vec<Area> {
+    let size = style.rock.size
+    let (left, top, right, low) = me.cells_near(area, size, shape)
+    for j in top..=low {
+        for i in left..=right {
+            if me.index(i, j) is .Some(cell) { me.seats[cell] = seat(i, j, shape, floors, style) }
+        }
+    }
+    let changed: Vec<Area> = []
+    for j in top - 1..=low + 1 {
+        for i in left - 1..=right + 1 {
+            let .Some(cell) = me.index(i, j) else { continue }
+            let own = me.seats[cell]
+            let now = if style.rock.form == .Stones && own.there && is_crushed(me, i, j, own, style.rock) { NOWHERE } else { own }
+            if me.stones[cell] == now { continue }
+            me.stones[cell] = now
+            changed.push(reach_of(i, j, size))
+        }
+    }
+    changed
+}
+
+/// How many pixels a place trembles before it looks for its stone, at most.
+const TREMBLE: f32 = 6.0
+
+/// All pixels that look at this cell.
+fn reach_of(i: i32, j: i32, size: geo.Vec2) -> Area {
+    let more = geo.vec2(TREMBLE * 0.5 + 1.0, TREMBLE * 0.5 + 1.0)
+    let low = geo.vec2((i - 1).to_f32(), (j - 1).to_f32()).mul(size).sub(more)
+    let high = geo.vec2((i + 2).to_f32(), (j + 2).to_f32()).mul(size).add(more)
+    Area { x: geo.floor_whole(low.x), y: geo.floor_whole(low.y), wide: geo.ceil_whole(high.x - low.x) + 1, high: geo.ceil_whole(high.y - low.y) + 1 }
+}
+
+/// A place on a stone: how far its rim is, the way to that rim (less than 1 long), and the stone.
+@derive(Copy) struct Face { stone: Stone, rim: f32, lean: geo.Vec2 }
+
+fn Heap.stone(me: Heap, i: i32, j: i32) -> Stone { if me.index(i, j) is .Some(cell) { me.stones[cell] } else { NOWHERE } }
+
+fn girth(name: u32, rock: Rock) -> f32 { (part_of(name, 24) - 0.5) * rock.size.x * rock.uneven + if name & 0x7f000 < 0xe000 { rock.size.x * 0.3 } else { 0.0 } }
+
+/// The cell of the plane between stones that holds a place, with round corners.
+fn Heap.face(me: Heap, at: geo.Vec2, rock: Rock) -> Option<Face> {
+    let (i, j) = cell_of(at, rock.size)
+    let flat = rock.size.x / rock.size.y
+    let near: [Stone; 9] = [me.stone(i - 1, j - 1), me.stone(i, j - 1), me.stone(i + 1, j - 1), me.stone(i - 1, j), me.stone(i, j), me.stone(i + 1, j), me.stone(i - 1, j + 1), me.stone(i, j + 1), me.stone(i + 1, j + 1)]
+    let best: f32 = 1e9
+    let own = NOWHERE
+    for one in near {
+        if !one.there { continue }
+        let way = geo.vec2(one.at.x - at.x, (one.at.y - at.y) * flat)
+        let far = way.length() - girth(one.name, rock)
+        if far < best { best = far; own = one }
+    }
+    if !own.there { return .None }
+    let from_ = geo.vec2(own.at.x - at.x, (own.at.y - at.y) * flat)
+    let round = geo.mix(5.0, 1.6, rock.angular)
+    let rim: f32 = 40.0
+    let lean = geo.Vec2.ZERO
+    let weight: f32 = 0.0
+    for one in near {
+        if !one.there || one.name == own.name { continue }
+        let way = geo.vec2(one.at.x - own.at.x, (one.at.y - own.at.y) * flat)
+        let long = std.f32.max(way.length(), 0.01)
+        let edge = way.dot(way.scale(0.5).add(from_)) / long + (girth(own.name, rock) - girth(one.name, rock)) * 0.5
+        rim = std.f32.min(rim, edge)
+        let share = std.f32.max(1.0 - edge / (round * 2.0), 0.0)
+        lean = lean.add(way.scale(share * share / long))
+        weight += share * share
+    }
+    .Some(Face { stone: own, rim: rim - weight * round * 0.12 + round * 0.12, lean: if weight > 1.0 { lean.over(weight) } else { lean } })
+}
+
+/// The cut block that holds a place. Some blocks are two halves.
+fn Heap.block(me: Heap, at: geo.Vec2, rock: Rock) -> Option<Face> {
+    let j = geo.floor_whole(at.y / rock.size.y)
+    let shift = if j & 1 == 1 { rock.size.x * 0.5 } else { 0.0 }
+    let i = geo.floor_whole((at.x - shift) / rock.size.x)
+    let own = me.stone(i, j)
+    if !own.there { return .None }
+    let halves = part_of(own.name, 24) > 0.6
+    let half = geo.vec2(rock.size.x * if halves { 0.25 } else { 0.5 }, rock.size.y * 0.5)
+    let way = at.sub(own.at)
+    let local = if halves { geo.vec2(way.x - if way.x > 0.0 { half.x } else { -half.x }, way.y) } else { way }
+    let (side, up) = (half.x - std.f32.abs(local.x), half.y - std.f32.abs(local.y))
+    let name = if halves && way.x > 0.0 { own.name ^ 0x5a5a5a5a } else { own.name }
+    .Some(Face { stone: Stone { name, ..own }, rim: std.f32.min(side, up), lean: if side < up { geo.vec2(geo.sign(local.x), 0.0) } else { geo.vec2(0.0, geo.sign(local.y)) } })
+}

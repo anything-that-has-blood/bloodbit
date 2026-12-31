@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Shaded pixel art from code**: the package `stipple` paints machines, pipes, wheels and icons from a few shapes and materials, all in one light. Its rock painter makes caves of stones, floors, icicles and lamps from a map of what is solid, in seven kinds or one of your own, and `dig` paints only the hole again. `Art.patch` and `Board.patch` bring a part of a picture to the screen ([stipple.md](stipple.md), example `burrow`).
+- **Copy and paste**: `app.pasted()` has what the player pasted with Ctrl+V, `app.paste_words()` behind a button asks for it, and fields copy and cut with Ctrl+C and Ctrl+X, on the desktop and in a browser. `tools/bit GAME paste WORDS` tries it ([menus.md](menus.md#copy-and-paste)).
 - **Roads and rivers on a round world**: `globe.Ways` cuts them into the ground of a planet, for the picture and for bodies. `globe.run_down` finds the way of the water to the sea, a river runs along its bed, a road climbs evenly, and `bridges` tells where it goes over a river ([globe.md](globe.md#roads-and-rivers), example `landfall`).
 - **People in a film scene find their own way** round walls and tables and through doors that the scene opens, and make room for each other, with `film.ways(map, doors)`. `Ada walks to window in 4` arrives in that time. What cannot be is told before the first picture ([cutscene.md](cutscene.md#ways-round-walls)).
 - **Lips follow the sound of a voice**, in film scenes by themselves and in a game with `app.lips` and `scene.speak`, also for a player who speaks into the microphone (`app.microphone_lips`). `tools/bit lips VOICE` writes the mouth as a text that you can change ([sound.md](sound.md#lips)).

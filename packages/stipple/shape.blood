@@ -1,0 +1,140 @@
+/// How far each pixel is from the edge of the rock. All of it depends only on the ground near a place.
+namespace stipple
+
+/// The most pixels that a change of the ground is felt.
+const FELT: i32 = 40
+
+/// How far below a ceiling its lumps look for room.
+const ROOM: f32 = 20.0
+/// A ledge is thin here and heavy there: the most of its lumps, and how far apart the heavy places are.
+const FULLEST: f32 = 2.2
+/// How far a boulder that sticks in the ledge hangs out below it, in lumps.
+const HUMP: f32 = 1.1
+const STRETCH: f32 = 58.0
+
+/// Part of a picture. `x` and `y` are its first pixel.
+@derive(Copy, Eq, std.Show) pub struct Area { pub x: i32, pub y: i32, pub wide: i32, pub high: i32 }
+
+pub fn Area.is_empty(me: Area) -> bool { me.wide <= 0 || me.high <= 0 }
+
+fn Area.grown(me: Area, by: i32, up: i32 = 0) -> Area { Area { x: me.x - by, y: me.y - by - up, wide: me.wide + by * 2, high: me.high + by * 2 + up } }
+
+fn Area.within(me: Area, wide: i32, high: i32) -> Area {
+    let (x, y) = (geo.clamp_whole(me.x, 0, wide), geo.clamp_whole(me.y, 0, high))
+    Area { x, y, wide: geo.clamp_whole(me.x + me.wide, x, wide) - x, high: geo.clamp_whole(me.y + me.high, y, high) - y }
+}
+
+fn Area.with(me: Area, other: Area) -> Area {
+    if me.wide == 0 || me.high == 0 { return other }
+    if other.wide == 0 || other.high == 0 { return me }
+    let (x, y) = (std.num.min(me.x, other.x), std.num.min(me.y, other.y))
+    Area { x, y, wide: std.num.max(me.x + me.wide, other.x + other.wide) - x, high: std.num.max(me.y + me.high, other.y + other.high) - y }
+}
+
+fn Area.meets(me: Area, other: Area) -> bool { me.x < other.x + other.wide && other.x < me.x + me.wide && me.y < other.y + other.high && other.y < me.y + me.high }
+
+fn Area.dots(me: Area) -> u64 { me.wide.to_u64() * me.high.to_u64() }
+
+/// Numbers for each pixel of a picture.
+struct Field { wide: i32, high: i32, values: Vec<f32> }
+
+fn Field.at(me: Field, x: i32, y: i32) -> f32 { me.values[(geo.clamp_whole(y, 0, me.high - 1) * me.wide + geo.clamp_whole(x, 0, me.wide - 1)).to_u64()] }
+
+fn Field.near(me: Field, at: geo.Vec2) -> f32 { me.at(geo.floor_whole(at.x), geo.floor_whole(at.y)) }
+
+/// The way out of the rock.
+fn Field.out(me: Field, x: i32, y: i32) -> geo.Vec2 { geo.vec2(me.at(x - 3, y) - me.at(x + 3, y), me.at(x, y - 3) - me.at(x, y + 3)).normalized() }
+
+/// Writes a part and tells which rows and columns of it are different now.
+fn Field.write(mut me: Field, area: Area, values: [f32]) -> Area {
+    let changed = Area { x: 0, y: 0, wide: 0, high: 0 }
+    for v in 0..area.high {
+        for u in 0..area.wide {
+            let i = ((area.y + v) * me.wide + area.x + u).to_u64()
+            let value = values[(v * area.wide + u).to_u64()]
+            if me.values[i] == value { continue }
+            me.values[i] = value
+            changed = changed.with(Area { x: area.x + u, y: area.y + v, wide: 1, high: 1 })
+        }
+    }
+    changed
+}
+
+/// How far the nearest pixel of the other kind is in the same column, for an area and `FELT` more columns at both sides.
+fn columns(ground: Ground, area: Area) -> Vec<i32> {
+    let wide = area.wide + 2 * FELT
+    let result: Vec<i32> = Vec.filled(wide.to_u64() * area.high.to_u64(), FELT)
+    for u in 0..wide {
+        let x = area.x - FELT + u
+        let (kind, run) = (ground.at(x, area.y - FELT), FELT)
+        for y in area.y - FELT..area.y + area.high {
+            if ground.at(x, y) == kind { run = std.num.min(run + 1, FELT) } else { kind = !kind; run = 1 }
+            if y >= area.y { result[((y - area.y) * wide + u).to_u64()] = run }
+        }
+        let low = area.y + area.high + FELT - 1
+        kind = ground.at(x, low)
+        run = FELT
+        for step in 0..area.high + FELT {
+            let y = low - step
+            if ground.at(x, y) == kind { run = std.num.min(run + 1, FELT) } else { kind = !kind; run = 1 }
+            if y < area.y + area.high {
+                let i = ((y - area.y) * wide + u).to_u64()
+                result[i] = std.num.min(result[i], run)
+            }
+        }
+    }
+    result
+}
+
+fn nearest(ground: Ground, ups: [i32], line: i32, x: i32, y: i32, u: i32) -> i32 {
+    let kind = ground.at(x, y)
+    let best = std.num.min(ups[(line + u).to_u64()], FELT)
+    best *= best
+    for step in 1..=FELT {
+        if step * step >= best { break }
+        for side in [-1i32, 1] {
+            let up = if ground.at(x + side * step, y) == kind { ups[(line + u + side * step).to_u64()] } else { 0 }
+            best = std.num.min(best, step * step + up * up)
+        }
+    }
+    best
+}
+
+/// The distance to the edge: more than 0 inside of the rock, less in the open, never more than `FELT`.
+fn depths(ground: Ground, area: Area) -> Vec<f32> {
+    let ups = columns(ground, area)
+    let wide = area.wide + 2 * FELT
+    let result: Vec<f32> = Vec.with_capacity(area.dots())
+    for y in area.y..area.y + area.high {
+        for x in area.x..area.x + area.wide {
+            let far = std.f32.sqrt(nearest(ground, ups, (y - area.y) * wide, x, y, x - area.x + FELT).to_f32()) - 0.5
+            result.push(if ground.at(x, y) { far } else { -far })
+        }
+    }
+    result
+}
+
+/// How far the rock bulges out here in lumps: most below ceilings, a little at walls, never on floors, and only where there is room.
+fn swelling(depth: Field, x: i32, y: i32, rock: Rock) -> f32 {
+    let far = depth.at(x, y)
+    if far < -rock.lumps * (FULLEST + HUMP) - 1.0 || far > 24.0 { return 0.0 }
+    let out = depth.out(x, y)
+    let down = geo.smooth_step(-0.35, 0.8, out.y)
+    if down <= 0.0 { return 0.0 }
+    let ahead = geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).add(out.scale(far + ROOM))
+    let room = geo.clamp((-depth.near(ahead) - 9.0) / 9.0, 0.0, 1.0)
+    let (u, v) = (x.to_f32() / rock.lump, y.to_f32() / rock.lump * 0.6)
+    let lump = noise(u, v, 11) * 0.75 + noise(u * 2.7, v, 12) * 0.25
+    let heavy = geo.mix(0.35, FULLEST, geo.smooth_step(0.36, 0.72, noise(x.to_f32() / STRETCH, y.to_f32() / STRETCH, 15)))
+    let hump = geo.smooth_step(0.48, 0.68, noise(x.to_f32() / 34.0, y.to_f32() / 60.0, 16)) * HUMP
+    down * room * (geo.clamp(lump * 1.5 - 0.3, 0.0, 1.0) * heavy + hump) * rock.lumps * (1.0 - std.f32.max(far, 0.0) / 24.0)
+}
+
+/// The rock as it is seen: the distance to its edge with lumps.
+fn shapes(depth: Field, area: Area, rock: Rock) -> Vec<f32> {
+    let result: Vec<f32> = Vec.with_capacity(area.dots())
+    for y in area.y..area.y + area.high {
+        for x in area.x..area.x + area.wide { result.push(depth.at(x, y) + if rock.lumps > 0.0 { swelling(depth, x, y, rock) } else { 0.0 }) }
+    }
+    result
+}

@@ -1,0 +1,95 @@
+/// The rock far from any edge: dim stones in clusters. The same square of it repeats in both directions without a seam.
+namespace stipple
+
+/// Side of the square that repeats, in pixels of the land.
+pub const SIDE: i32 = 512
+
+/// How many pixels at the border of a sector fade into the rock round it.
+const MARGIN: i32 = 48
+
+@derive(Copy) struct Lump { at: geo.Vec2, half: f32, name: u32 }
+
+/// The stones of one square.
+struct Bed { side: i32, across: i32, down: i32, size: geo.Vec2, angular: f32, lumps: Vec<Option<Lump>> }
+
+/// Noise that is the same again after so many cells.
+fn round_noise(x: f32, y: f32, across: i32, down: i32, seed: u32) -> f32 {
+    let (i, j) = (geo.floor_whole(x), geo.floor_whole(y))
+    let (u, v) = (geo.smooth_step(0.0, 1.0, x - i.to_f32()), geo.smooth_step(0.0, 1.0, y - j.to_f32()))
+    let (left, right, top, low) = (geo.wrap_whole(i, across), geo.wrap_whole(i + 1, across), geo.wrap_whole(j, down), geo.wrap_whole(j + 1, down))
+    geo.mix(geo.mix(chance(left, top, seed), chance(right, top, seed), u), geo.mix(chance(left, low, seed), chance(right, low, seed), u), v)
+}
+
+fn bed_of(rock: Rock, side: i32) -> Bed {
+    let (across, down) = ((side.to_f32() / rock.grit.x + 0.5).to_i32(), (side.to_f32() / rock.grit.y + 0.5).to_i32())
+    let size = geo.vec2(side.to_f32() / across.to_f32(), side.to_f32() / down.to_f32())
+    let lumps: Vec<Option<Lump>> = []
+    for j in 0..down {
+        for i in 0..across {
+            let name = dice(i, j, 92)
+            let crowd = round_noise(i.to_f32() * 6.0 / across.to_f32(), j.to_f32() * 8.0 / down.to_f32(), 6, 8, 91)
+            let at = geo.vec2(i.to_f32() + 0.5 + (part_of(name, 0) - 0.5) * 0.7, j.to_f32() + 0.5 + (part_of(name, 8) - 0.5) * 0.7).mul(size)
+            let is_there = part_of(name, 16) < crowd * 1.5 - 0.22
+            lumps.push(if is_there { .Some(Lump { at, half: size.x * (0.3 + part_of(name, 24) * 0.32), name }) } else { .None })
+        }
+    }
+    Bed { side, across, down, size, angular: rock.angular, lumps }
+}
+
+/// How far a place is from the middle of a stone: round, or with eight corners.
+fn girth_at(way: geo.Vec2, angular: f32) -> f32 {
+    let (across, up) = (std.f32.abs(way.x), std.f32.abs(way.y))
+    geo.mix(way.length(), std.f32.max(std.f32.max(across, up), (across + up) * 0.76), angular)
+}
+
+/// The light of the stone at a place from 0 to 1, and its number. Nothing between the stones.
+fn Bed.stone(me: Bed, x: i32, y: i32) -> Option<(f32, u32)> {
+    let (u, v) = (geo.wrap_whole(x, me.side), geo.wrap_whole(y, me.side))
+    let cells = me.side / 8
+    let (s, t) = (u.to_f32() * cells.to_f32() / me.side.to_f32(), v.to_f32() * cells.to_f32() / me.side.to_f32())
+    let at = geo.vec2(u.to_f32() + (round_noise(s, t, cells, cells, 93) - 0.5) * 5.0, v.to_f32() + (round_noise(s, t, cells, cells, 94) - 0.5) * 5.0)
+    let (i, j) = cell_of(at, me.size)
+    let (best, second) = (0.0f32, 0.0f32)
+    let (height, name) = (0.0f32, 0u32)
+    for b in j - 1..=j + 1 {
+        for a in i - 1..=i + 1 {
+            let (p, q) = (geo.wrap_whole(a, me.across), geo.wrap_whole(b, me.down))
+            let .Some(one) = me.lumps[(q * me.across + p).to_u64()] else { continue }
+            let way = at.sub(one.at.add(geo.vec2((a - p).to_f32(), (b - q).to_f32()).mul(me.size)))
+            let lean = (part_of(one.name, 4) - 0.5) * 0.8
+            let far = girth_at(geo.vec2(way.x + way.y * lean, (way.y - way.x * lean * 0.5) * 1.45), me.angular) - one.half
+            if far < best {
+                second = best
+                best = far
+                height = (-way.y * 1.45 - way.x * (0.3 + lean)) / one.half
+                name = one.name
+            } else if far < second { second = far }
+        }
+    }
+    let rim = std.f32.min(-best, (second - best) * 0.6)
+    if rim < 0.5 { return .None }
+    let face = if height > 0.32 { 0.26 } else if height < -0.3 { -0.2 } else { 0.0 }
+    .Some((0.46 + face + (part_of(name, 20) - 0.5) * 0.22 - if rim < 1.6 { 0.26 } else { 0.0 }, name))
+}
+
+/// The colour of rock that nobody lights. `strength` tells how clearly its stones are seen.
+fn Bed.colour(me: Bed, rock: Rock, x: i32, y: i32, strength: f32) -> u32 {
+    if strength < 0.04 { return rock.night }
+    let .Some((light, name)) = me.stone(x, y) else { return rock.night }
+    mixed(rock.night, shade(if part_of(name, 12) > 0.5 { rock.cold } else { rock.warm }, light, x, y), strength)
+}
+
+/// The rock round a sector: nearly dark.
+fn Bed.outside(me: Bed, rock: Rock, x: i32, y: i32) -> u32 { scaled(me.colour(rock, x, y, 0.08 + rock.glimmer * 0.15), 0.84) }
+
+/// A square of the rock round a sector. Lay it so that the dot of the land at (x, y) gets the dot (x mod side, y mod side): then no seam is seen, also not at the border of a cave when `side` is `SIDE`.
+pub fn surroundings(style: Style, side: i32 = SIDE) -> Canvas {
+    let bed = bed_of(style.rock, side)
+    Canvas { wide: side, high: side, dots: [OPAQUE | bed.outside(style.rock, i % side, i / side) & COLOUR for i in 0..side * side] }
+}
+
+/// How much of a pixel belongs to the rock round the sector: 1 at the border, 0 from `margin` pixels on.
+fn outer_share(x: i32, y: i32, wide: i32, high: i32, margin: i32) -> f32 {
+    let far = std.num.min(std.num.min(x, wide - 1 - x), std.num.min(y, high - 1 - y))
+    if far >= margin { 0.0 } else { 1.0 - geo.smooth_step(0.0, margin.to_f32(), far.to_f32()) }
+}

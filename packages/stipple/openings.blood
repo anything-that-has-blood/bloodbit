@@ -1,0 +1,103 @@
+/// Caves behind the wall: openings with broken edges, and shafts with layers of rock that fade into haze.
+namespace stipple
+
+/// Straight pieces between points of chance, from 0 to 1. `round` joins the ends after so many pieces.
+fn jagged(t: f32, row: i32, seed: u32, round: i32 = 1000000) -> f32 {
+    let i = geo.floor_whole(t)
+    geo.mix(chance(geo.wrap_whole(i, round), row, seed), chance(geo.wrap_whole(i + 1, round), row, seed), t - i.to_f32())
+}
+
+/// Teeth of stone along the upper side of an opening.
+fn teeth(x: f32) -> f32 {
+    let place = x / 31.0
+    let whole = std.f32.floor(place)
+    let t = 1.0 - std.f32.abs((place - whole) * 2.0 - 1.0)
+    t * t * geo.clamp(chance(whole.to_i32(), 0, 75) * 2.0 - 0.9, 0.0, 1.0) * 44.0
+}
+
+/// An opening at a place: how many pixels the place is inside of it, how thick the rock is that stands before its light, where round it the place is, its size and colour.
+@derive(Copy) struct Opening { wide: f32, shelf: f32, turn: f32, row: i32, small: f32, colour: u32 }
+
+const NO_OPENING: Opening = Opening { wide: -1e9, shelf: 0.0, turn: 0.0, row: 0, small: 0.0, colour: 0 }
+
+fn opening_of(one: Tint, row: i32, at: geo.Vec2) -> Opening {
+    let way = at.sub(one.at)
+    let place = geo.vec2(way.x, if way.y < 0.0 { way.y - teeth(at.x) } else { way.y * 0.72 }).div(one.reach)
+    let far = place.length()
+    if far > 1.9 { return NO_OPENING }
+    let turn = geo.atan2(place.y, place.x) / 6.2831853 + 0.5
+    let edge = 0.8 + (jagged(turn * 9.0, row, 76, 9) - 0.5) * 0.36 + (jagged(turn * 31.0, row, 77, 31) - 0.5) * 0.17
+    let small = std.f32.min(one.reach.x, one.reach.y)
+    let shelf = std.f32.max(jagged(turn * 9.0, row, 78, 9) * 0.5 - 0.14, 0.02) * small * (1.0 - geo.smooth_step(0.0, 0.5, place.y)) + jagged(turn * 41.0, row, 79, 41) * 8.0
+    Opening { wide: (edge - far) * small, shelf, turn, row, small, colour: one.colour }
+}
+
+/// The opening that is seen at a place. Rock stays between two of them.
+fn opening(tints: [Tint], at: geo.Vec2) -> Opening {
+    let best = NO_OPENING
+    let second: f32 = -1e9
+    for i in 0..tints.len() {
+        if tints[i].layers > 0 { continue }
+        let one = opening_of(tints[i], i.to_i32(), at)
+        if one.wide > best.wide {
+            second = best.wide
+            best = one
+        } else { second = std.f32.max(second, one.wide) }
+    }
+    if best.wide < -60.0 { return best }
+    let rib = 8.0 + jagged(at.y / 26.0, 0, 80) * 16.0
+    Opening { wide: std.f32.min(best.wide, (best.wide - second) * 0.6 - rib), ..best }
+}
+
+/// Bright faces of stone far behind, and a dark shelf of rock before them.
+fn cave_colour(one: Opening, light: f32, at: geo.Vec2, x: i32, y: i32, wall: Wall) -> u32 {
+    let inside = one.wide - one.shelf
+    if inside < 0.0 {
+        let rim = if inside > -1.3 { 0.5 } else if inside > -3.5 { 1.3 } else { 1.0 }
+        return scaled(mixed(one.colour, wall.cool[2], 0.7), (0.62 + (light - 0.42) * 0.7) * rim)
+    }
+    let shard = slab(geo.vec2(at.x + at.y * 0.16, at.y), geo.vec2(19.0, 58.0), 81)
+    let glint = if part_of(shard.name, 12) > 0.8 && shard.gap > 3.0 { 0.26 } else { 0.0 }
+    let depth = geo.clamp(inside / 60.0, 0.0, 1.0) * 0.1
+    scaled(mixed(one.colour, wall.cool[1], 0.18), stepped(0.62 + (light - 0.42) * 0.3 + shard.light * 0.16 + glint - depth, 14.0, x, y))
+}
+
+/// Arches of rock round an opening, one behind the other. Each is lit where it ends and dark behind the next.
+fn framed(plain: u32, cave: Opening, light: f32) -> u32 {
+    let from_ = 0.0f32
+    let far = -cave.wide
+    for k in 0..if cave.small > 90.0 { 3i32 } else { 2i32 } {
+        let row = cave.row * 4 + k
+        let thick = cave.small * (0.05 + jagged(cave.turn * 7.0, row, 82, 7) * 0.24 + jagged(cave.turn * 29.0, row, 85, 29) * 0.07)
+        if far < from_ + thick {
+            let place = (far - from_) / thick
+            if far - from_ < 1.3 { return scaled(plain, if k == 0 { 0.74 } else { 0.84 }) }
+            let glow = mixed(plain, cave.colour, 0.09 - k.to_f32() * 0.03)
+            let rim = if far - from_ < 3.2 { 0.34 } else { 0.0 }
+            return scaled(glow, 1.34 - place * 0.5 + (light - 0.42) * 0.7 + rim - k.to_f32() * 0.08)
+        }
+        from_ += thick
+    }
+    plain
+}
+
+/// Walls of a shaft, one behind the other, always paler: broad and soft. The haze between them goes from `colour` to `low`.
+fn shaft_colour(plain: u32, one: Tint, at: geo.Vec2) -> u32 {
+    let place = at.sub(one.at).div(one.reach)
+    let tall = std.f32.abs(place.y)
+    if tall >= 1.0 { return plain }
+    let across = std.f32.abs(place.x) / (1.0 - tall * tall * tall * tall)
+    let side = if place.x < 0.0 { 0i32 } else { 1i32 }
+    let layer: i32 = 0
+    while layer < one.layers {
+        let row = (layer * 2 + side).to_f32()
+        let bulge = (noise(at.y / 72.0, row * 7.3, 83) - 0.5) * 0.62 + (noise(at.y / 24.0, row * 5.1, 84) - 0.5) * 0.2 + (jagged(at.y / 9.0, layer * 2 + side, 86) - 0.5) * 0.05
+        if across > 1.06 - layer.to_f32() * 0.98 / one.layers.to_f32() + bulge { break }
+        layer += 1
+    }
+    if layer == 0 { return plain }
+    let share = layer.to_f32() / one.layers.to_f32()
+    let haze = mixed(one.colour, one.low, geo.smooth_step(-0.6, 0.9, place.y))
+    let patch = std.f32.floor(cloud(at.x / 38.0, at.y / 74.0, (87 + layer).to_u32(), 2) * 4.0) * 0.07 - 0.1
+    scaled(mixed(mixed(plain, one.colour, 0.2), haze, share * (0.2 + share * 0.72)), 1.0 + patch)
+}
