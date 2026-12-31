@@ -66,7 +66,7 @@ From 65 figures with clips on, small ones take a new pose less often. Their plac
 
 - `app.scene.sparing = .{ whole: 200, small: 0.05 }` says how many always move fully, and what counts as small. With `whole: 1000000` each figure moves in each turn.
 - The largest view counts when more than one camera shows the scene.
-- `gaze`, `reach`, `plant`, `sway` and `drape` do nothing in a turn in which the pose waits, so a game calls them in each turn as always. `stride`, `stepped`, `marked` and `moved` count in each turn, whatever the pose does.
+- `gaze`, `reach`, `plant`, `sway` and `drape` do nothing in a turn in which the pose waits, so a game calls them in each turn as always. `stride`, `stepped`, `marked` and `moved` count in each turn, whatever the pose does. The feet that `stride` holds on their spot are those of figures that move fully.
 - Where a hand or a foot of a small figure is depends on the camera then. A game whose rules ask for that, and that must be the same on several computers, sets `whole` high enough.
 - `app.scene.figures()` says how many figures take a new pose how often.
 

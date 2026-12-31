@@ -317,7 +317,7 @@ app.scene.stride(hero, me.pace)                     // the clips follow the spee
 app.scene.plant(hero, me.space)                     // a foot that stands does not slide
 ```
 
-`plant` holds a foot at its place while the clips change, and lifts one that a clip pulls along the floor. When the new pose is too far away, one foot takes a small step, and then the other. `tools/bit GAME check motion` finds feet that slide and limbs that jump.
+`stride` alone holds the feet of a person on even ground, also when the body turns round, stops or sets off at once: a foot that stands stays, and then one after the other takes a quick step. `plant` does it on steps and slopes, for figures with more than two feet, and while other clips change: it holds a foot at its place, and lifts one that a clip pulls along the floor. When the new pose is too far away, one foot takes a small step, and then the other. `tools/bit GAME check motion` finds feet that slide and limbs that jump.
 
 <details>
 <summary>All ways to movement, compared</summary>
