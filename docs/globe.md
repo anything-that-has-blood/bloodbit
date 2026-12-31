@@ -66,7 +66,7 @@ A type with the trait `globe.Ground` says it all. It runs on other threads, and 
 | --- | --- |
 | `height(site)` | metres over the sea |
 | `water(site)` | the height of the water there: 0 for the sea, another number for a lake, `globe.DRY` for none. Water shows where it is higher than the ground, and is as round as the planet |
-| `look(site, height, slope)` | `globe.Look`: colour, roughness, and how much small grain the ground has near the eye |
+| `look(site, height, slope)` | `globe.Look`: colour, roughness, how much small grain the ground has near the eye, and `flow`: where the water over it runs |
 | `files(tile)`, `read(bytes)` | the files that a tile needs, see [Tiles from files](#tiles-from-files) |
 
 - `site.way` is the way out of the planet, `site.place()` the same in metres for noise, `site.spot()` in degrees. `site.step` is how far the corners of this tile lie apart.
@@ -112,6 +112,37 @@ impl globe.Ground for Mixed {
 - **From packs and from a server**: `tools/bit pack` puts `.sheet` files into the [packs](packs.md), and with `packs` in `Window` they come [from a server](packs.md#from-a-server) when a tile needs them. Nothing changes in the code. `sheets.txt` stays a file of the game.
 - A file that is missing or broken counts nothing: the coarser sheets or your rules take its place.
 
+### Roads and rivers
+
+`globe.Ways` cuts them into the ground: a road gets an even bed with banks, and a river a valley with water that runs along it. The picture and the bodies have them alike, because both come from `height`.
+
+```blood
+struct Rules { seed: u32, ways: globe.Ways }                                                               // `globe.Ways.new(shape)`, filled once before `Globe.new`
+
+let bed = globe.run_down(shape, spring, { site => rock(site) }, { site, height => height < 0.0 })          // the way of the water, down to the sea
+ways.river(bed, { site => rock(site) }, half: 14.0, deep: 2.5, mouth: .Some(0.0), bends: 90.0)
+ways.road(towns, { site => rock(site) }, half: 3.5, climb: 0.08)
+for gap in ways.bridges() { .. }                                                                           // where the road goes over a river: put a bridge there
+
+fn read(mut me: Rules, tile: globe.Tile, move files: Vec<Vec<u8>>) { me.ways = me.ways.near(tile) }        // in the ground
+fn height(me: Rules, site: globe.Site) -> f32 { me.ways.height(site, rock(site)) }
+fn water(me: Rules, site: globe.Site) -> f32 { me.ways.water(site) ?? 0.0 }
+```
+
+| Call | Does |
+| --- | --- |
+| `globe.run_down(shape, spot, ground, ends, search)` | the way of water from a spring: down where it can, and out of a hollow over its lowest rim |
+| `ways.river(spots, ground, river)` | `globe.River`: `half` of its width, `deep`, `mouth` (the height of the sea or the lake at its end) and `bends`. The water never runs up; a hill in its way gets a valley |
+| `ways.road(spots, ground, road)` | `globe.Road`: `half`, `climb` and `lane`. It climbs evenly, through hills and over hollows. Add the rivers first: it stays 2.5 m over their water |
+| `ways.bridges()` | each `globe.Gap`: both ends with their heights, and half of the width. `lay_bridge` in [landfall](../examples/landfall/landfall.blood) puts boxes there |
+| `ways.add(lane, spots)` | a way with heights of your own |
+| `ways.height`, `ways.water` | for the functions of the ground, as above |
+| `ways.much(site, .Water)`, `ways.flow(site)` | for `look`: how much of this place is a way, for its colour, and where its water runs |
+| `ways.lane(site)` | the nearest way and how far its edge is, so that no tree and no house stands on it |
+| `ways.near(tile)` | only those that a tile needs. Without this line in `read` each place looks through all of them |
+
+Tiles whose corners lie farther apart than half of the width of a way (at least 5 m) show only its colour. The ends of a bridge, tunnels and a road that crosses another at a different height are the work of the game. Water does not push a body.
+
 ## Bodies
 
 `me.globe.carry(mut app, mut space, places)` puts the finest tiles below these places into the space, and answers whether all are there. Name the player and each thing that moves, and step the space only when it says yes. The triangles are those of the picture, to the bit.
@@ -136,4 +167,4 @@ A cube is blown up to a ball. Each side is one tile, each tile has four parts, a
 
 A tile with 18 layers of noise took 9.4 ms on one thread of an Intel Xeon at 2.3 GHz that was busy with other work (`blood bench packages/globe/globe_bench.blood`). The test from 3,000 km to the ground holds less than 400 MB with 1400 tiles, memory and card together.
 
-**What it cannot do**: caves and cliffs that hang over, ground that the player changes, plants and stones over the tiles, and waves that move a ship. The clouds and `land` stay flat.
+**What it cannot do**: caves and cliffs that hang over, ground that the player changes, plants and stones over the tiles, and waves that move a ship. The ways of map data (`lines` in `place.toml`) do not cut into the sheets yet. The clouds and `land` stay flat.

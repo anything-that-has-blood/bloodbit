@@ -36,7 +36,7 @@ This page lists only open work below the list "Have". A finished thing leaves th
 [tasks.md](tasks.md) has the part, the page and the example of each of these, and `tools/bit how WORDS` searches there.
 
 - **Shapes and looks**: ready shapes, own meshes, shapes from code with bevels and soft joins, solids and cuts of the path tracer without triangles; physically based materials with textures, unlit, clear, cut out, lacquer, cloth, drawn light, outlines, fur; own shaders that can tell their motion (`OLD_VERTEX`) and read the depth and the light of the screen. In rays: the paint in the corners of voxels, and a word from `tools/bit` when a shader looks otherwise there. Up to 256 sampled lamps that also shine on metal and lacquer.
-- **A round world**: a planet from space to the ground in tiles from rules or from files, with latitude and longitude, seas, lakes and bodies ([globe.md](globe.md)).
+- **A round world**: a planet from space to the ground in tiles from rules or from files, with latitude and longitude, seas, lakes, rivers, roads and bodies ([globe.md](globe.md)).
 - **The ground of a large land**: a look of your own over its paints, and tracks that stay ([land.md](land.md#a-look-of-your-own)).
 - **Light and shadow**: sun in up to four steps, point, spot, sky and area lights, all with shadows; 256 lamps by sampling; a sky with another light than its colours, HDR panoramas, reflection probes, baked lightmaps; beams in fog.
 - **A sky with true air**: its colours from the height of the sun and of the camera up to the edge of space, far mountains that fade, views of 200 km without flicker, the sun, the moon and the stars for a date and a place, and clouds to fly through from a map of the weather ([sky.md](sky.md)).
@@ -196,7 +196,7 @@ Core, because many games use them:
 
 Optional packages and a tool. They wait until a game needs them:
 
-- **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe` goes from space to the ground, with seas, lakes, degrees and bodies, from rules, from true map data and from a server ([globe.md](globe.md)). Left: roads and rivers in its ground, plants over its tiles, ground that the player changes, and the times on true cards.
+- **A round world** ([#108](https://github.com/anything-that-has-blood/bloodbit/issues/108)): the package `globe` goes from space to the ground, with seas, lakes, rivers, roads, degrees and bodies, from rules, from true map data and from a server ([globe.md](globe.md)). Left: the roads and rivers of map data in its ground, plants over its tiles, ground that the player changes, and the times on true cards.
 - **Flight** ([#109](https://github.com/anything-that-has-blood/bloodbit/issues/109)): the package `flight` has propellers, jets, gliders and floats, tested beside the books of four aircraft, and [airmail](../examples/airmail/airmail.blood) is a game with it ([flight.md](flight.md)). Open: a person who judges its cases in the sandbox, also with a true stick.
 - **True land from map data** ([#110](https://github.com/anything-that-has-blood/bloodbit/issues/110)): `tools/bit maps` has heights, uses of the ground, runways, roads, rails, rivers, houses, also for `layout`, and pictures from above ([maps.md](maps.md)). Also in degrees for a round world. Left: bridges that no map marks.
 

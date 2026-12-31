@@ -77,7 +77,7 @@ chart.place(land.Earth { lat: 46.5, lon: 9.84 })   // and back, at height 0
 - The named place is the middle of the world: x goes to the east, z to the south, y is the height above the sea in metres.
 - Between two heights of the files the ground is soft. Small bumps, stones, grass and trees come from the rules of the game: `terrain.use_of(x, z) == .Wood` says where trees stand.
 - **It fits to the metre.** `land.Frame` counts metres from the middle ("transverse Mercator" on the ellipsoid of GPS): 10 km away a metre is a millionth too long, 100 km away an eighth of a thousandth. `Frame.xy` and `Frame.earth` go there and back to a millimetre, also for UTM.
-- For a round world write `kind = "Globe"`: each height lies at its latitude and longitude, and near the rim the land goes over into the ground of your rules, see [Tiles from files](globe.md#tiles-from-files). The ways do not cut into this ground, and a river is a painted bed without water.
+- For a round world write `kind = "Globe"`: each height lies at its latitude and longitude, and near the rim the land goes over into the ground of your rules, see [Tiles from files](globe.md#tiles-from-files). The ways of the map do not cut into this ground yet, and its rivers are a painted bed without water. Those that your rules know do: [Roads and rivers](globe.md#roads-and-rivers).
 
 ## What it repairs
 

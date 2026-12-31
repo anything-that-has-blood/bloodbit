@@ -1,0 +1,407 @@
+/// Roads and rivers in the ground of a planet. A road gets a level bed with banks, and a river a valley with water that runs along it, as round as the planet.
+/// The picture and the bodies have them, because the ground of a game asks `height` and `water` here.
+namespace globe
+
+/// Tiles whose corners lie farther apart do not show a narrower way than that, only its colour.
+const WAY_STEP: f32 = 5.0
+/// Metres from the edge of a river to where its valley ends, and to where its dam does.
+const VALLEY: f32 = 80.0
+const DAM: f32 = 8.0
+/// A river has a height each so many metres.
+const BEND: f64 = 25.0
+/// The water lies so far below the edge of its bed.
+const BRIM: f32 = 0.25
+
+/// A straight part of a way. Both ends lie on the ball of `Site.place`, and the heights are over the sea. `still`: the water has the height of the sea or the lake at the mouth, so it needs no dam.
+@derive(Copy) struct Piece { lane: land.Lane, from_: geo.Place, to: geo.Place, low: f32, high: f32, half: f32, deep: f32, still: bool = false }
+
+/// A part of a road over a river: it has no bed there, so put a bridge from one place to the other. The heights are those of the road.
+@derive(Copy, std.Show) pub struct Gap { pub from_: Spot, pub to: Spot, pub half: f32 }
+
+/// The ways of a planet. Keep them in the ground of the game, and ask them in its functions:
+/// `me.ways = me.ways.near(tile)` in `read`, `me.ways.height(site, rock)` in `height`, `me.ways.water(site) ?? 0.0` in `water`, and `me.ways.lane(site)` or `me.ways.much(site, .Road)` in `look`.
+pub struct Ways {
+    radius: f64
+    pieces: Vec<Piece> = []
+    /// The pieces that come near each square of the level `deep`, in the order of the squares.
+    squares: Vec<(u64, u32)> = []
+    deep: u32
+    /// All of them lie inside of this ball, so that far places have their answer at once.
+    middle: geo.Place = geo.Place.ZERO
+    reach: f64 = -1.0
+    gaps: Vec<Gap> = []
+}
+
+/// How a river is. `half` is half of its width in metres, `deep` how deep its middle is, and `mouth` the height of the sea or of the lake into which it goes. It swings up to `bends` metres to both sides of its spots.
+@derive(Copy, std.Show) pub struct River { pub half: f32 = 8.0, pub deep: f32 = 1.5, pub mouth: Option<f32> = Option.None, pub bends: f32 = 0.0 }
+
+/// How a road is, or a rail or a path. `half` is half of its width in metres, and `climb` the steepest climb: 0.08 is 8 metres on 100.
+@derive(Copy, std.Show) pub struct Road { pub half: f32 = 3.5, pub climb: f32 = 0.08, pub lane: land.Lane = land.Lane.Road }
+
+/// No ways yet: `globe.Ways.new(globe.Shape.EARTH)`.
+pub fn Ways.new(shape: Shape) -> Ways {
+    let deep = 0u32
+    while deep < 18 && width(deep) * shape.wide > 400.0 { deep += 1 }
+    Ways { radius: shape.wide, deep }
+}
+
+pub fn Ways.is_empty(me: Ways) -> bool { me.pieces.is_empty() }
+
+/// Where a road goes over a river.
+pub fn Ways.bridges(me: Ways) -> Vec<Gap> { me.gaps.clone() }
+
+fn Piece.beside(me: Piece) -> f32 { me.half + (if me.lane == .Water { VALLEY } else { land.Cut.REACH }) }
+
+/// How far a place is from the middle of a piece, and the height there.
+fn Piece.near(me: Piece, at: geo.Place) -> (f32, f32) {
+    let (along, way) = (minus(me.to, me.from_), minus(at, me.from_))
+    let share = std.f64.clamp(dot(along, way) / std.f64.max(dot(along, along), 0.0001), 0.0, 1.0)
+    (long(minus(way, times(along, share))).to_f32(), me.low + (me.high - me.low) * share.to_f32())
+}
+
+/// Adds a way as it is: each spot has the height of its middle, or of the water of a river. `river` and `road` find these heights from the ground.
+pub fn Ways.add(mut me: Ways, lane: land.Lane, spots: [Spot], form: River = River {}) requires form.half > 0.0 {
+    for i in 1..std.num.max(spots.len(), 1) {
+        let (a, b) = (spots[i - 1], spots[i])
+        let parts = std.f64.ceil(long(minus(times(b.way(), me.radius), times(a.way(), me.radius))) / 100.0).to_u64()
+        for k in 0..parts { me.put(lane, between(a, b, k.to_f64() / parts.to_f64()), between(a, b, (k + 1).to_f64() / parts.to_f64()), form) }
+    }
+    me.sort()
+}
+
+fn Ways.put(mut me: Ways, lane: land.Lane, a: Spot, b: Spot, form: River) {
+    let still = if form.mouth is .Some(end) { std.f64.max(a.high, b.high) <= (end + BRIM).to_f64() } else { false }
+    let piece = Piece { lane, from_: times(a.way(), me.radius), to: times(b.way(), me.radius), low: a.high.to_f32(), high: b.high.to_f32(), half: form.half, deep: form.deep, still }
+    let number = me.pieces.len().to_u32()
+    me.pieces.push(piece)
+    let step = width(me.deep) * me.radius * 0.35
+    let along = minus(piece.to, piece.from_)
+    let far = piece.beside().to_f64() + step
+    let ahead = if long(along) > 0.0 { unit(along) } else { me.aside(a.way()) }
+    let side = cross(ahead, a.way())
+    let (rows, columns) = (std.f64.ceil((long(along) + far * 2.0) / step).to_i64(), std.f64.ceil(far * 2.0 / step).to_i64())
+    let last: Vec<u64> = []
+    for j in 0..=rows { for i in 0..=columns {
+        let (x, z) = ((long(along) + far * 2.0) * j.to_f64() / rows.to_f64() - far, far * 2.0 * i.to_f64() / columns.to_f64() - far)
+        let square = key(tile_of(unit(plus(piece.from_, plus(times(ahead, x), times(side, z)))), me.deep))
+        if !last.contains(square) { last.push(square); me.squares.push((square, number)) }
+    } }
+}
+
+/// Any way along the ground.
+fn Ways.aside(me: Ways, way: geo.Place) -> geo.Place { unit(cross(way, if std.f64.abs(way.y) < 0.9 { geo.place(0.0, 1.0, 0.0) } else { geo.place(1.0, 0.0, 0.0) })) }
+
+fn Ways.sort(mut me: Ways) {
+    me.squares.sort_by({ (a: (u64, u32), b: (u64, u32)) -> std.Ordering => if a.0 != b.0 { if a.0 < b.0 { .Less } else { .Greater } } else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal } })
+    if me.pieces.is_empty() { return }
+    let (low, high) = (me.pieces[0].from_, me.pieces[0].from_)
+    for piece in me.pieces { for one in [piece.from_, piece.to] {
+        low = geo.place(std.f64.min(low.x, one.x), std.f64.min(low.y, one.y), std.f64.min(low.z, one.z))
+        high = geo.place(std.f64.max(high.x, one.x), std.f64.max(high.y, one.y), std.f64.max(high.z, one.z))
+    } }
+    me.middle = times(plus(low, high), 0.5)
+    me.reach = long(minus(high, low)) * 0.5 + 300.0
+}
+
+/// Only the ways that a tile needs. Take it in `read`, or each place of the tile looks through all of them: `fn read(mut me: Rules, tile: globe.Tile, move files: Vec<Vec<u8>>) { me.ways = me.ways.near(tile) }`.
+pub fn Ways.near(me: Ways, tile: Tile) -> Ways {
+    let middle = times(tile.way(1, 1, 2), me.radius)
+    let far: f64 = 0.0
+    for (i, j) in [(-1i64, -1i64), (-1, 17), (17, -1), (17, 17)] { far = std.f64.max(far, long(minus(times(tile.way(i, j, 16), me.radius), middle))) }
+    let less = Ways { radius: me.radius, deep: me.deep }
+    let off = minus(me.middle, middle)
+    if me.pieces.is_empty() || long(off) > far + me.reach { return less }
+    let numbers: Vec<u32> = Vec.filled(me.pieces.len(), std.u32.MAX)
+    for i in 0..me.pieces.len() {
+        let piece = me.pieces[i]
+        if piece.near(middle).0.to_f64() > far + piece.beside().to_f64() { continue }
+        numbers[i] = less.pieces.len().to_u32()
+        less.pieces.push(piece)
+    }
+    if less.pieces.is_empty() { return less }
+    for (square, number) in me.squares { let one = numbers[number.to_u64()]; if one != std.u32.MAX { less.squares.push((square, one)) } }
+    less.middle = me.middle
+    less.reach = me.reach
+    less
+}
+
+/// The first and the last of `squares` that a place asks.
+fn Ways.about(me: Ways, site: Site, at: geo.Place) -> (u64, u64) {
+    let off = minus(at, me.middle)
+    if me.pieces.is_empty() || dot(off, off) > me.reach * me.reach { return (0, 0) }
+    let wish = key(tile_of(site.way, me.deep))
+    let (low, high) = (0u64, me.squares.len())
+    while low < high { let half = (low + high) / 2; if me.squares[half].0 < wish { low = half + 1 } else { high = half } }
+    let end = low
+    while end < me.squares.len() && me.squares[end].0 == wish { end += 1 }
+    (low, end)
+}
+
+/// Whether tiles with this step have the bed of a way.
+fn Piece.shows(me: Piece, step: f32) -> bool { step <= std.f32.max(me.half, WAY_STEP) }
+
+/// The river that is nearest to a place, by its edge: how far that is, the river, and the edge of its bed there.
+fn Ways.river_at(me: Ways, site: Site, at: geo.Place, first: u64, end: u64) -> Option<(f32, Piece, f32)> {
+    let best: Option<(f32, Piece, f32)> = Option.None
+    for i in first..end {
+        let piece = me.pieces[me.squares[i].1.to_u64()]
+        if piece.lane != .Water || !piece.shows(site.step) { continue }
+        let (far, high) = piece.near(at)
+        let off = far - piece.half
+        if off >= VALLEY { continue }
+        if best is .Some(one) { if one.0 <= off { continue } }
+        best = .Some((off, piece, high))
+    }
+    best
+}
+
+/// The ground with its ways, from the ground without them. Call it at the end of `height`.
+pub fn Ways.height(me: Ways, site: Site, height: f32) -> f32 {
+    let at = site.place()
+    let (first, end) = me.about(site, at)
+    if first == end { return height }
+    let high = height
+    if me.river_at(site, at, first, end) is .Some((off, river, edge)) {
+        let share = (off + river.half) / river.half
+        let bed = if off <= 0.0 { edge - river.deep * (1.0 - share * share) } else { edge + off * (0.12 + off * 0.01) }
+        high = std.f32.min(high, bed)
+        // The water has a bank also where the ground beside it is lower.
+        if off > 0.0 && !river.still { high = std.f32.max(high, edge + std.f32.min(off * 0.3, 0.3) - std.f32.max(off - DAM, 0.0) * 0.25) }
+    }
+    let cut = land.Cut {}
+    for i in first..end {
+        let piece = me.pieces[me.squares[i].1.to_u64()]
+        if piece.lane == .Water || !piece.shows(site.step) { continue }
+        let (far, there) = piece.near(at)
+        cut.meet(piece.half, far, there)
+    }
+    cut.height(high)
+}
+
+/// The height of the water of a river at a place, also a little beyond its shore. `.None` elsewhere: there the sea and the lakes of the game count.
+pub fn Ways.water(me: Ways, site: Site) -> Option<f32> {
+    let at = site.place()
+    let (first, end) = me.about(site, at)
+    if first == end { return .None }
+    let (off, _, edge) = me.river_at(site, at, first, end)?
+    if off < DAM { .Some(edge - BRIM) } else { .None }
+}
+
+/// Which way the water of a river runs at a place, in metres per second and in the axes of the planet: for `Look.flow`, so that its waves go along. It is faster where the bed is steeper.
+pub fn Ways.flow(me: Ways, site: Site) -> geo.Vec3 {
+    let at = site.place()
+    let (first, end) = me.about(site, at)
+    if first == end { return geo.Vec3.ZERO }
+    let (off, river, _) = me.river_at(site, at, first, end) ?? return geo.Vec3.ZERO
+    if off > -river.half * 0.1 { return geo.Vec3.ZERO }
+    let along = minus(river.to, river.from_)
+    let steep = (river.low - river.high) / std.f32.max(long(along).to_f32(), 0.1)
+    unit(along).vec3().scale(if river.still { 0.3 } else { 0.6 + std.f32.min(std.f32.max(steep, 0.0) * 60.0, 2.4) })
+}
+
+/// The nearest way and how many metres its edge is away, below 0 on the way itself. `.None` farther than some metres. So no tree stands on a road.
+pub fn Ways.lane(me: Ways, site: Site) -> Option<(land.Lane, f32)> {
+    let at = site.place()
+    let (first, end) = me.about(site, at)
+    let best: Option<(land.Lane, f32)> = Option.None
+    for i in first..end {
+        let piece = me.pieces[me.squares[i].1.to_u64()]
+        let off = piece.near(at).0 - piece.half
+        if off > land.Cut.REACH { continue }
+        if best is .Some(one) { if one.1 <= off { continue } }
+        best = .Some((piece.lane, off))
+    }
+    best
+}
+
+/// How much of the ground at a place is a way of this kind, from 0 to 1, for the colour in `look`: soft at its edge, and less when the way is narrower than a point of the picture. So a river is seen from far away too.
+pub fn Ways.much(me: Ways, site: Site, lane: land.Lane) -> f32 {
+    let at = site.place()
+    let (first, end) = me.about(site, at)
+    let most: f32 = 0.0
+    let point = site.step * 0.5
+    for i in first..end {
+        let piece = me.pieces[me.squares[i].1.to_u64()]
+        if piece.lane != lane { continue }
+        let off = piece.near(at).0 - piece.half
+        most = std.f32.max(most, std.f32.clamp(0.5 - off / point, 0.0, 1.0) * std.f32.min(piece.half * 2.0 / point, 1.0))
+    }
+    most
+}
+
+fn between(a: Spot, b: Spot, part: f64) -> Spot { if part <= 0.0 { a } else if part >= 1.0 { b } else { Spot { lat: a.lat + (b.lat - a.lat) * part, lon: a.lon + turned(b.lon - a.lon) * part, high: a.high + (b.high - a.high) * part } } }
+
+/// A line with a spot at least each `step` metres.
+fn finer_line(spots: [Spot], step: f64, radius: f64) -> Vec<Spot> {
+    let all: Vec<Spot> = []
+    for i in 0..spots.len() {
+        if i == 0 { all.push(spots[0]); continue }
+        let parts = std.f64.ceil(long(minus(spots[i].way(), spots[i - 1].way())) * radius / step).to_u64()
+        for k in 1..=parts { all.push(between(spots[i - 1], spots[i], k.to_f64() / parts.to_f64())) }
+    }
+    all
+}
+
+/// Each number as the mean of those round it.
+fn evened(numbers: [f64], reach: i64) -> Vec<f64> {
+    let last = numbers.len().to_i64() - 1
+    [{ let sum = 0.0f64; for k in -reach..=reach { sum += numbers[std.num.clamp(i + k, 0, last).to_u64()] }; sum / (reach * 2 + 1).to_f64() } for i in 0..=last]
+}
+
+/// The same line with bends in place of its corners. Both ends stay.
+fn rounded_line(line: [Spot]) -> Vec<Spot> {
+    let first = line[0].lon
+    let last = line.len() - 1
+    [if i == 0 || i == last { line[i] } else {
+        let reach = std.num.min(std.num.min(i, last - i), 5)
+        let (lat, lon) = (0.0f64, 0.0f64)
+        for k in i - reach..=i + reach { lat += line[k].lat; lon += turned(line[k].lon - first) }
+        let all = (reach * 2 + 1).to_f64()
+        Spot { lat: lat / all, lon: turned(first + lon / all) }
+    } for i in 0..line.len()]
+}
+
+/// A river through these spots, from its spring to its mouth. Its water never runs up: the heights are those of the ground without ways, and lower where the river comes from lower ground.
+/// Where it goes through a hill it cuts a valley. The last spot keeps its height when `mouth` says that of a lake or of the sea.
+pub fn Ways.river(mut me: Ways, spots: [Spot], ground: |Site| -> f32, river: River = River {}) requires spots.len() > 1 && river.half > 0.0 {
+    let line = me.bent_line(finer_line(spots, BEND, me.radius), river)
+    let highs: Vec<f64> = []
+    for one in line {
+        let high = ground(Site { way: one.way(), radius: me.radius, step: 20.0 }).to_f64() - 0.5
+        if highs.len() > 0 { high = std.f64.min(high, highs[highs.len() - 1]) }
+        highs.push(high)
+    }
+    let highs = evened(highs, 5)
+    if river.mouth is .Some(end) { for i in 0..highs.len() { highs[i] = std.f64.max(highs[i], end.to_f64() + BRIM.to_f64()) }; highs[highs.len() - 1] = (end + BRIM).to_f64() }
+    for i in 0..line.len() { line[i].high = highs[i] }
+    me.add(.Water, line, river)
+}
+
+/// The same line with bends that are about ten times as long as the river is wide. Both ends stay.
+fn Ways.bent_line(me: Ways, line: Vec<Spot>, river: River) -> Vec<Spot> {
+    if river.bends <= 0.0 { return line.clone() }
+    let wave = Swell { seed: line.len().to_u32(), metres: std.f64.max(river.half.to_f64() * 20.0, 160.0), layers: 1 }
+    let count = line.len()
+    [{
+        let way = line[i].way()
+        let ahead = minus(line[std.num.min(i + 1, count - 1)].way(), line[if i > 0 { i - 1 } else { 0 }].way())
+        let ends = std.f64.min(std.num.min(i, count - 1 - i).to_f64() * BEND / 300.0, 1.0)
+        let off = wave.at(geo.place(i.to_f64() * BEND, 0.5, 0.5)) * 2.0 * ends * river.bends.to_f64() / me.radius
+        if ahead == geo.Place.ZERO { line[i] } else { Spot.of_way(unit(plus(way, times(unit(cross(way, ahead)), off)))) }
+    } for i in 0..count]
+}
+
+/// A road through these spots that climbs evenly and never steeper than `climb`: it cuts into hills and goes over hollows on a dam. Add the rivers first: a road stays 2.5 m above their water, and `bridges` tells where it leaves the ground for them.
+pub fn Ways.road(mut me: Ways, spots: [Spot], ground: |Site| -> f32, road: Road = Road {}) requires spots.len() > 1 && road.climb > 0.0 && road.half > 0.0 {
+    let line = rounded_line(finer_line(spots, 15.0, me.radius))
+    let (count, step) = (line.len(), 15.0 * road.climb.to_f64())
+    let (over, wet): (Vec<f64>, Vec<bool>) = ([], [])
+    for one in line {
+        let site = Site { way: one.way(), radius: me.radius, step: 1.0 }
+        let high = std.f64.max(ground(Site { step: 10.0, ..site }).to_f64(), 1.0)
+        let (first, end) = me.about(site, site.place())
+        let river = me.river_at(site, site.place(), first, end)
+        if river is .Some((off, _, edge)) { high = std.f64.max(high, (edge + (if off < DAM + 4.0 { 2.5 } else { 0.0 })).to_f64()) }
+        over.push(high)
+        wet.push(if river is .Some((off, _, _)) { off < DAM } else { false })
+    }
+    // The mean of the lowest even road over all of this and of the highest one below it climbs no steeper than both of them.
+    let below = over.clone()
+    for k in 1..count { over[k] = std.f64.max(over[k], over[k - 1] - step); below[k] = std.f64.min(below[k], below[k - 1] + step) }
+    for k in 1..count { let i = count - 1 - k; over[i] = std.f64.max(over[i], over[i + 1] - step); below[i] = std.f64.min(below[i], below[i + 1] + step) }
+    let highs = evened([if wet.any({ one => one }) { over[i] } else { (over[i] + below[i]) * 0.5 } for i in 0..count], 2)
+    for i in 0..count { line[i].high = highs[i] }
+    let part: Vec<Spot> = []
+    let start: Option<Spot> = Option.None
+    for i in 0..count {
+        if wet[i] { if start is .None { start = .Some(line[if i > 0 { i - 1 } else { 0 }]) }; if part.len() > 1 { me.add(road.lane, part, River { half: road.half }) }; part.clear(); continue }
+        if start is .Some(from_) { me.gaps.push(Gap { from_, to: line[i], half: road.half }); start = .None }
+        part.push(line[i])
+    }
+    if part.len() > 1 { me.add(road.lane, part, River { half: road.half }) }
+}
+
+/// A place of the search in `run_down`: its height as the water would stand there, and the number of its square.
+@derive(Copy) struct Open { high: f64, number: u64 }
+fn Open.first(a: Open, b: Open) -> bool { a.high < b.high || a.high == b.high && a.number < b.number }
+
+fn push_open(mut heap: Vec<Open>, one: Open) {
+    heap.push(one)
+    let at = heap.len() - 1
+    while at > 0 {
+        let above = (at - 1) / 2
+        if !heap[at].first(heap[above]) { return }
+        let old = heap[above]
+        heap[above] = heap[at]
+        heap[at] = old
+        at = above
+    }
+}
+fn pop_open(mut heap: Vec<Open>) -> Option<Open> {
+    if heap.is_empty() { return .None }
+    let best = heap[0]
+    let last = heap[heap.len() - 1]
+    heap.truncate(heap.len() - 1)
+    if heap.is_empty() { return .Some(best) }
+    heap[0] = last
+    let at = 0u64
+    while true {
+        let next = at
+        for k in [at * 2 + 1, at * 2 + 2] { if k < heap.len() { if heap[k].first(heap[next]) { next = k } } }
+        if next == at { break }
+        let old = heap[next]
+        heap[next] = heap[at]
+        heap[at] = old
+        at = next
+    }
+    .Some(best)
+}
+
+/// How `run_down` looks for its way: it asks the ground each `step` metres, at no more than `most` places.
+@derive(Copy, std.Show) pub struct Search { pub step: f64 = 100.0, pub most: u64 = 40000 }
+
+/// The way that water takes from a spot over the ground, for `Ways.river`: down where it can, and out of a hollow over its lowest rim. It ends where `ends` says so, such as at the sea: `{ site, height => height < 0.0 }`.
+/// Empty when it does not come to an end within `most` places.
+pub fn run_down(shape: Shape, from_: Spot, ground: |Site| -> f32, ends: |Site, f32| -> bool, search: Search = Search {}) -> Vec<Spot> requires search.step > 0.0 {
+    let step = search.step
+    let frame = land.Frame.around(from_.earth())
+    let side = 4096i64
+    let heap: Vec<Open> = []
+    let came: std.Map<u64, u64> = std.Map.new()
+    let start = ((side / 2) * side + side / 2).to_u64()
+    push_open(mut heap, Open { high: 0.0, number: start })
+    let _ = came.insert(start, start)
+    let end: Option<u64> = Option.None
+    while came.len() < search.most {
+        let one = pop_open(mut heap) ?? break
+        let (column, row) = (one.number.to_i64() % side, one.number.to_i64() / side)
+        let site = Site { way: spot_in(frame, column - side / 2, row - side / 2, step).way(), radius: shape.wide, step: step.to_f32() }
+        if ends(site, ground(site)) { end = .Some(one.number); break }
+        for (x, z) in [(1i64, 0i64), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)] {
+            let (i, j) = (column + x, row + z)
+            if i < 0 || j < 0 || i >= side || j >= side { continue }
+            let number = (j * side + i).to_u64()
+            if came.contains(number) { continue }
+            let _ = came.insert(number, one.number)
+            let high = ground(Site { way: spot_in(frame, i - side / 2, j - side / 2, step).way(), radius: shape.wide, step: step.to_f32() }).to_f64()
+            push_open(mut heap, Open { high: std.f64.max(high, one.high), number })
+        }
+    }
+    let at = end ?? return []
+    let places: Vec<(f64, f64)> = []
+    while true {
+        places.push(((at.to_i64() % side - side / 2).to_f64() * step, (at.to_i64() / side - side / 2).to_f64() * step))
+        let above = came.lookup(at) ?? break
+        if above == at { break }
+        at = above
+    }
+    places.reverse()
+    // Corners of squares become bends.
+    for _ in 0..3u32 {
+        let soft = places.clone()
+        for i in 1..std.num.max(places.len(), 2) - 1 { soft[i] = ((places[i - 1].0 + places[i].0 * 2.0 + places[i + 1].0) * 0.25, (places[i - 1].1 + places[i].1 * 2.0 + places[i + 1].1) * 0.25) }
+        places = move soft
+    }
+    [{ let earth = frame.earth(one.0, one.1); Spot { lat: earth.lat, lon: earth.lon } } for one in places]
+}
+fn spot_in(frame: land.Frame, column: i64, row: i64, step: f64) -> Spot { let earth = frame.earth(column.to_f64() * step, row.to_f64() * step); Spot { lat: earth.lat, lon: earth.lon } }

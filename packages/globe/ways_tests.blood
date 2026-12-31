@@ -1,0 +1,138 @@
+namespace globe
+
+const EARTH: Shape = Shape.EARTH
+
+fn seen_at(spot: Spot, step: f32 = 1.0) -> Site { Site { way: spot.way(), radius: EARTH.wide, step } }
+
+/// A river down to a lake 40 m high, and a road over it.
+fn some_ways() -> Hills {
+    let hills = Hills {}
+    let ways = Ways.new(EARTH)
+    let bed = run_down(EARTH, Spot { lat: 46.62, lon: 8.03 }, { site => hills.bare(site) }, { site, _ => site.spot().lat < 46.585 }, step: 150.0)
+    assert bed.len() > 20
+    ways.river(bed, { site => hills.bare(site) }, half: 9.0, deep: 2.0, bends: 40.0)
+    ways.road([Spot { lat: 46.6, lon: 8.0 }, Spot { lat: 46.604, lon: 8.03 }, Spot { lat: 46.6, lon: 8.07 }], { site => hills.bare(site) }, half: 4.0, climb: 0.06)
+    hills.ways = .Some(move ways)
+    hills
+}
+
+/// Metres to the side of a place.
+fn beside(spot: Spot, along: geo.Place, metres: f64) -> Spot { Spot.of_way(unit(plus(spot.way(), times(unit(cross(spot.way(), along)), metres / EARTH.wide)))) }
+
+test "water runs down its bed and never up, lies over the bottom, and both banks are higher" {
+    let hills = some_ways()
+    let ways = hills.ways ?? return
+    let (last, count) = (std.f32.INFINITY, 0u64)
+    for piece in ways.pieces {
+        if piece.lane != .Water { continue }
+        count += 1
+        assert piece.low <= last && piece.high <= piece.low
+        last = piece.high
+        let (spot, along) = (Spot.of_way(unit(times(plus(piece.from_, piece.to), 0.5))), minus(piece.to, piece.from_))
+        if ways.lane(seen_at(spot)) is .Some((lane, _)) { if lane != .Water { continue } }
+        let near_road = ways.pieces.any({ one => one.lane == .Road && one.near(seen_at(spot).place()).0 < 60.0 })
+        if near_road { continue }
+        let site = seen_at(spot)
+        let water = ways.water(site) ?? DRY
+        assert Ground.height<Hills>(hills, site) < water - 1.2
+        for side in [-1.0f64, 1.0] {
+            let bank = seen_at(beside(spot, along, side * 12.0))
+            assert ways.water(bank) == .None || Ground.height<Hills>(hills, bank) > (ways.water(bank) ?? DRY)
+        }
+        assert ways.flow(site).dot(along.vec3()) > 0.0 && ways.much(site, .Water) == 1.0
+    }
+    assert count > 100
+}
+
+test "a road is even across and climbs no more than it may, and a bridge begins and ends on it" {
+    let hills = some_ways()
+    let ways = hills.ways ?? return
+    let count = 0u64
+    for piece in ways.pieces {
+        if piece.lane != .Road { continue }
+        count += 1
+        let along = minus(piece.to, piece.from_)
+        assert std.f32.abs(piece.high - piece.low) <= 0.0605 * long(along).to_f32() + 0.01
+        let spot = Spot.of_way(unit(times(plus(piece.from_, piece.to), 0.5)))
+        for side in [-3.5f64, 0.0, 3.5] { assert std.f32.abs(Ground.height<Hills>(hills, seen_at(beside(spot, along, side))) - (piece.low + piece.high) * 0.5) < 0.3 }
+    }
+    assert count > 200 && ways.bridges().len() >= 1
+    for gap in ways.bridges() {
+        for end in [gap.from_, gap.to] { assert std.f32.abs(Ground.height<Hills>(hills, seen_at(end)) - end.high.to_f32()) < 0.4 }
+        let middle = between(gap.from_, gap.to, 0.5)
+        let water = ways.water(seen_at(middle)) ?? { assert ways.bridges().len() == 0; return }
+        assert middle.high.to_f32() > water + 2.0
+    }
+}
+
+test "a tile has the bed and the water of a river, wide tiles only its colour" {
+    let hills = some_ways()
+    let ways = hills.ways ?? return
+    let spot = Spot.of_way(unit(ways.pieces[60].from_))
+    let made = shaped(tile_of(spot.way(), 18), EARTH, hills)
+    assert made.wet && !made.sunk
+    let wet = 0u64
+    for i in 0..made.mesh.corners() {
+        let above = made.mesh.normal(i).x
+        if above >= 0.0 { continue }
+        wet += 1
+        let place = made.origin.add(made.mesh.place(i))
+        let (way, high) = EARTH.under(place)
+        let water = ways.water(Site { way, radius: EARTH.wide, step: step_of(EARTH, 18).to_f32() }) ?? DRY
+        assert std.f32.abs(high.to_f32() - above - water) < 0.01
+    }
+    assert wet > 20
+    let far = seen_at(spot, 300.0)
+    assert ways.water(far) == .None && Ground.height<Hills>(hills, far) == hills.bare(far)
+    assert ways.much(far, .Water) > 0.05 && ways.much(far, .Water) < 0.3
+}
+
+fn away(site: Site) -> (f64, f64) { land.Frame.around(land.Earth { lat: 10.0, lon: 20.0 }).xy(site.spot().earth()) }
+
+test "water in a hollow finds the lowest way out of it" {
+    // A round wall of 50 m with a gap in the south, and a plain that goes down behind it.
+    let line = run_down(EARTH, Spot { lat: 10.0, lon: 20.0 }, { site =>
+        let (x, north) = away(site)
+        let far = std.f64.sqrt(x * x + north * north)
+        if far > 900.0 && far < 1200.0 { if north < -850.0 && std.f64.abs(x) < 160.0 { 12.0 } else { 50.0 } } else if far <= 900.0 { 5.0 } else { (4.0 - far * 0.001).to_f32() }
+    }, { site, _ => let (x, north) = away(site); x * x + north * north > 9000000.0 })
+    assert line.len() > 25 && std.f64.abs(line[0].lat - 10.0) < 0.000001
+    assert line.any({ spot => let (x, north) = away(seen_at(spot)); north < -950.0 && north > -1150.0 && std.f64.abs(x) < 200.0 })
+}
+
+test "no gap where a river and a road go through the tiles, and a box comes to rest on the road" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trip = bloodbit.trial<Trip>()
+        let hills = some_ways()
+        let ways = hills.ways ?? return
+        trip.game.globe.ground = hills.clone()
+        let road = ways.pieces.find({ one => one.lane == .Road }) ?? return
+        let spot = Spot.of_way(unit(times(plus(road.from_, road.to), 0.5)))
+        trip.game.at = LANDED.place(Spot { high: road.low.to_f64() + 1.7, ..spot })
+        for _ in 0..40 { trip.turn([]) }
+        check_gaps(mut trip)
+        trip.game.stands = true
+        trip.turn([])
+        assert trip.game.ready
+        let start = trip.game.at
+        let box = trip.game.space.add(.Box { size: geo.vec3(1.0, 1.0, 1.0) }, start, turn: LANDED.stand(start), heavy: 20.0)
+        for _ in 0..240 { trip.turn([]); trip.game.space.step(1.0 / 60.0) }
+        assert std.f64.abs(LANDED.high(trip.game.space.at(box)) - (road.low + road.high).to_f64() * 0.5 - 0.4) < 0.25
+    }
+}
+
+test "a tile keeps the ways that it needs, and all its places answer as before" {
+    let hills = some_ways()
+    let ways = hills.ways ?? return
+    let spot = Spot.of_way(unit(ways.pieces[60].from_))
+    for deep in [11u32, 14, 16, 18] {
+        let tile = tile_of(spot.way(), deep)
+        let less = ways.near(tile)
+        assert less.pieces.len() > 0 && (deep < 16 || less.pieces.len() < ways.pieces.len() / 4)
+        for i in -2i64..=66 { for j in -2i64..=66 {
+            let site = Site { way: tile.way(i, j, 64), radius: EARTH.wide, step: std.f64.min(step_of(EARTH, deep), 5.0).to_f32() }
+            assert less.height(site, 700.0) == ways.height(site, 700.0) && less.water(site) == ways.water(site) && less.much(site, .Road) == ways.much(site, .Road)
+        } }
+    }
+    assert ways.near(tile_of(Spot { lat: 10.0, lon: 8.0 }.way(), 12)).is_empty()
+}
