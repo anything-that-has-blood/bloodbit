@@ -97,3 +97,139 @@ test "bones that no picture takes do not fill the memory" {
         assert waits <= shown.bones.bytes.len()
     }
 }
+
+/// A queue in which each one wears a coat. It has a strap that the figure does not have.
+fn a_dressed_queue(count: u32) -> (Scene, Vec<Node>, Vec<Node>) {
+    let (scene, queue) = a_queue(count)
+    let cloth = an_arm()
+    cloth.limbs.push(assets.Limb { name: "strap", parent: .Some(2), at: vec3(0.1, 0.2, 0.0) })
+    cloth.skeletons[0].bones.push(3)
+    cloth.skeletons[0].rest.push(geo.transform(geo.Transform {}.basis, vec3(-0.1, -1.2, 0.0)))
+    cloth.clips.push(a_turn("Swing", 3, 0.3))
+    let coat = scene.keep_model(move cloth)
+    let coats: Vec<Node> = []
+    for one in queue { let made = scene.model(coat); scene.wear(one, made, Wear { hides: ["skin"] }); coats.push(made) }
+    (scene, queue, coats)
+}
+
+/// The pose that the picture shows is that of the limbs, or for a far figure one that nobody can tell from it.
+fn stands_as_shown(scene: Scene, shown: Shown, puppet: u64) -> bool {
+    let (own, seen) = (own_bones(scene, shown, puppet), shown_bones(shown, puppet))
+    for k in 0..own.len() { if std.f32.abs(own[k] - seen[k]) >= 0.04 { return false } }
+    lends(puppet, shown) || own == seen
+}
+
+fn puppet(scene: Scene, node: Node) -> u64 { scene.puppet_of(node) ?? 99999 }
+
+test "clothes of far figures share their poses, and rules, rays and near clothes stay to the last bit" {
+    provide { std.tasks.PoolTasks } {
+        let ((scene, queue, coats), (plain, _, _), (wide, _, _)) = (a_dressed_queue(120), a_dressed_queue(120), a_dressed_queue(120))
+        let (shown, to, shown_plain, to_plain, shown_wide, to_wide) = (Shown {}, stage.Stage {}, Shown {}, stage.Stage {}, Shown {}, stage.Stage {})
+        let far = 0u32
+        for turn in 0..100u32 {
+            scene.settle()
+            plain.settle()
+            wide.settle()
+            scene.advance(0.02)
+            plain.advance(0.02)
+            wide.advance_wide(0.02)
+            // Without this mark each limb of the clothes is touched.
+            for one in mut plain.puppets { one.clean = false }
+            scene.follow_clothes()
+            plain.follow_clothes()
+            assert turn == 0 || scene.near.strayed.len() > 100 && scene.near.strayed == plain.near.strayed
+            scene.set_stage(mut shown, mut to)
+            plain.set_stage(mut shown_plain, mut to_plain)
+            wide.set_stage_wide(mut shown_wide, mut to_wide)
+            assert scene.state(true) == plain.state(true) && scene.state(true) == wide.state(true)
+            assert shown.bones.bytes == shown_wide.bones.bytes
+            assert copies_of(shown, to).len() > 200
+            assert copies_of(shown, to) == copies_of(shown_plain, to_plain)
+            for i in 0..120u64 {
+                let (body, coat) = (puppet(scene, queue[i]), puppet(scene, coats[i]))
+                assert own_bones(plain, shown_plain, coat) == shown_bones(shown_plain, coat)
+                assert turn < 9 || lends(coat, shown) == lends(body, shown)
+                assert stands_as_shown(scene, shown, coat)
+                if lends(coat, shown) { far += 1 }
+            }
+        }
+        assert far > 5000 && bones_apart(shown.bones)
+        let forms = scene.forms(shown.bones).forms
+        assert forms[forms.len() - 1].lent && forms[forms.len() - 1].figures > 100 && scene.forms(shown.bones).lent_poses < 160
+    }
+}
+
+test "clothes get bones of their own when the game moves a limb of them or takes them off, and share again after that" {
+    let (scene, queue, coats) = a_dressed_queue(120)
+    let (shown, to) = (Shown {}, stage.Stage {})
+    for _ in 0..20 { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+    let coat = puppet(scene, coats[119])
+    assert lends(coat, shown) && lends(puppet(scene, queue[119]), shown) && !lends(puppet(scene, coats[0]), shown)
+    let strap = scene.find(coats[119], "strap") ?? Node.NONE
+    scene.turn_to(strap, x: 1.0)
+    for _ in 0..20 { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+    assert !lends(coat, shown) && lends(puppet(scene, queue[119]), shown) && own_bones(scene, shown, coat) == shown_bones(shown, coat)
+    scene.set_turn(strap, geo.Quat.IDENTITY)
+    for _ in 0..20 { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+    assert lends(coat, shown)
+    scene.take_off(coats[119])
+    scene.show(coats[119], true)
+    scene.set_stage(mut shown, mut to)
+    assert !lends(coat, shown) && own_bones(scene, shown, coat) == shown_bones(shown, coat)
+    // A hat has no bones, so there is nothing to share.
+    scene.wear(queue[119], coats[119], Wear { parts: ["hat"] })
+    for _ in 0..20 { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+    assert !lends(coat, shown) && shown.bones.seats[coat].long == 0
+    // Clips of its own, before and after a time in which the figure moved it.
+    scene.wear(queue[119], coats[119])
+    for _ in 0..2 {
+        for _ in 0..20 { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+        assert lends(coat, shown)
+        scene.play(coats[119], "Fall", Act { fade: 0.0 })
+        for _ in 0..9 {
+            scene.advance(0.02)
+            assert scene.poses_like_whole() is .Some(_)
+            scene.set_stage(mut shown, mut to)
+            assert stands_as_shown(scene, shown, coat)
+        }
+        scene.rest(coats[119], 0.0)
+    }
+    // A strap that its clip left askew is no pose for all.
+    for turns in 1..40 {
+        scene.play(coats[119], "Swing", Act { fade: 0.0 })
+        for _ in 0..turns { scene.advance(0.02); scene.set_stage(mut shown, mut to) }
+        scene.rest(coats[119], 0.0)
+        for _ in 0..20 {
+            scene.advance(0.02)
+            scene.set_stage(mut shown, mut to)
+            assert stands_as_shown(scene, shown, coat) && (!lends(coat, shown) || scene.leader(coat) == coat || scene.turn(strap) == geo.Quat.IDENTITY)
+        }
+    }
+}
+
+test "a dressed crowd that is saved and read shares poses again and goes on to the last bit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (app, next) = (some_app(), some_app())
+        app.files.known.insert("assets/arm.model", app.scene.keep_model(an_arm()))
+        next.files.known.insert("assets/arm.model", next.scene.keep_model(an_arm()))
+        let camp = Camp { fire: app.scene.camera(Lens { at: .{ y: 1.0 }, to: .{ y: 1.0, z: -10.0 }, angle: 60.0 }) }
+        for i in 0..100 {
+            let (one, coat) = (app.model("arm"), app.model("arm"))
+            app.scene.move_to(one, place(0.0, 0.0, -2.0 - i.to_f64()))
+            app.scene.play(one, "Bend", Act { fade: 0.0, start: (i % 7).to_f32() * 0.1 })
+            app.scene.wear(one, coat)
+            camp.stones.push(coat)
+        }
+        for _ in 0..30 { app.scene.advance(0.02); app.on_stage() }
+        let other = Camp {}
+        assert next.read_game(app.game_text(camp), mut other)
+        for _ in 0..30 {
+            app.scene.advance(0.02)
+            next.scene.advance(0.02)
+            app.on_stage()
+            next.on_stage()
+            assert next.scene.state(true) == app.scene.state(true)
+        }
+        assert lends(puppet(app.scene, camp.stones[99]), app.shown) && lends(puppet(next.scene, other.stones[99]), next.shown)
+    }
+}

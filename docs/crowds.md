@@ -98,8 +98,28 @@ What is left on the way to the stage belongs mostly to the 806 people who are ne
 
 - `app.scene.sparing.far = 0.0` gives each figure its own bones, a larger number begins nearer to the camera. A scene with no more figures than `whole` never does it.
 - Only the picture knows of it. The limbs in the scene stand as before, so a hat or a sword stays in its place, and the rules of a game see no difference.
-- A figure keeps its own bones while anything else than one or two clips moves it: a clip for a part, `gaze`, `reach`, a limb that the game turns, a face that shows something, a fall. Clothes of `scene.wear` keep theirs too.
+- A figure keeps its own bones while anything else than one or two clips moves it: a clip for a part, `gaze`, `reach`, a limb that the game turns, a face that shows something, a fall.
+- Clothes of `scene.wear` share poses as their figure does ([below](#clothes-of-far-figures)).
 - A flat picture for each figure was not made: people who all look different would need one each, and most of the work above is in the bones.
+
+### Clothes of far figures
+
+Clothes of `scene.wear` stand as the limbs of their figure, so those of far figures with the same clip and moment share a pose too. In a crowd the clothes of all figures, near ones too, also follow their node, and nobody looks at each of their limbs.
+
+The same 2,000 people, each with a hat, a cape, a coat and sleeves of a second model. Apple M4 Pro, a busy computer, before and after in turns, 240 turns, the median of five runs, without the drawing:
+
+| | Clothes with bones of their own | Shared |
+| --- | --- | --- |
+| Clothes take the stand of the limbs, one thread | 2.9 ms | 1.4 ms |
+| The bones | 5.0 ms | 2.8 ms |
+| The places of the copies | 10.1 ms | 3.3 ms |
+| All three, the mean of all turns | 12.2 ms | 5.9 ms |
+| Bytes of bones that go to the card in the last turn | 2.8 MB | 1.6 MB |
+
+500 people in such clothes in a picture of 1280 x 720: 4,372 pixels differ by more than 8 of 255 from those with bones of their own. From one turn to the next it is 92,755.
+
+- Clothes whose limb the game turns, or that play a clip themselves, keep bones of their own. So do those of a figure that does.
+- A limb that only the clothes have, such as a strap, must stand as in their model.
 
 ### Near: bones only for what is seen
 
@@ -128,7 +148,7 @@ The same 2,000 people as above. Intel Xeon with 2.3 GHz, a busy computer, before
 A clip of `people.model` moves 21 to 32 of its 76 limbs; most of the others only carry a hat, a coat or a sword. Limbs that no clip of a figure moves are not mixed, and a pose writes only the limbs that stand in another way than after the last one.
 All stand where they stood before, to the last bit, on each number of threads and after a saved game. A game that turns a limb itself gets it back into its clip with the next pose, as always.
 
-The clips of 2,000 people in the view of `square`, two of three walk, 819 poses in a turn. Apple M-series Mac, a busy computer, before and after in turns, the middle of 240 turns, the median of five runs:
+The clips of 2,000 people in the view of `square`, two of three walk, 819 poses in a turn. Apple M4 Pro, a busy computer, before and after in turns, the middle of 240 turns, the median of five runs:
 
 | | All limbs | Only those that move |
 | --- | --- | --- |
