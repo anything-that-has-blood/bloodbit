@@ -1,0 +1,155 @@
+/// A sale that a shop has confirmed, and the book of all sales: whose each one is, and whether the shop took it back.
+namespace till
+
+/// What a shop says about one thing that somebody bought. Times are in milliseconds since 1970, and 0 where there is none.
+@derive(Eq, std.Show) pub struct Sale {
+    pub shop: str
+    /// Under this number the sale counts once: that of Apple, for what stays the one of the first sale, or the purchase token of Google.
+    pub id: str
+    /// The single paper: a subscription has another one for each time that it is paid.
+    pub paper: str
+    pub product: str
+    pub count: u64
+    /// The account that the game named to the shop, empty when it named none.
+    pub account: str = ""
+    pub is_test: bool = false
+    pub bought: i64
+    pub signed: i64
+    /// Given back, or replaced by another one.
+    pub back: bool = false
+    /// The end of a subscription. 0 for all else.
+    pub until: i64 = 0
+    /// Until then the player keeps a subscription whose payment failed, and when Apple said so.
+    pub grace: i64 = 0
+    pub renewed: i64 = 0
+}
+
+/// How a sale stands. A subscription has an end; all else is `Active` until it is `Refunded`.
+@derive(Copy, Eq, std.Show) pub enum Standing { Active, Grace, Ended, Refunded }
+
+pub fn Sale.standing(me: Sale, now: i64) -> Standing {
+    if me.back { return .Refunded }
+    if me.until == 0 || now < me.until { return .Active }
+    if now < me.grace { .Grace } else { .Ended }
+}
+
+/// Whether `me` says something later than `old` about the same sale. An old paper from before a refund stays good for ever, so what was said last must win.
+fn Sale.is_newer(me: Sale, old: Sale) -> bool {
+    if me.until == 0 || me.paper == old.paper { return me.signed > old.signed || me.signed == old.signed && me.back }
+    me.bought > old.bought && (!old.back || me.signed > old.signed)
+}
+
+/// A line of the book. `who` is empty as long as only the shop spoke about the sale.
+@derive(Eq, std.Show) struct Entry { who: str, sale: Sale }
+
+/// What stands in the book is no secret of a player or a shop: numbers and keys are only there as SHA-256.
+struct BookOfSales { entries: std.Map<str, Entry> = std.Map.new(), read: bool = false }
+
+const BOOK: str = "sales.txt"
+const BOOK_HEAD: str = "bloodbit till 1"
+
+fn hash_of(words: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(words))) }
+
+fn Sale.key(me: Sale) -> str { hash_of("${me.shop} ${me.id}") }
+
+/// The account that belongs to a player, for `appAccountToken` of Apple and `obfuscatedExternalAccountId` of Google: a UUID that says nothing about the key of the player.
+pub fn account_of(player: str) -> str {
+    let hex = hash_of("bloodbit till account $player")
+    "${hex[0..8]}-${hex[8..12]}-8${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}"
+}
+
+fn Entry.line(me: Entry, key: str) -> str {
+    let sale = me.sale
+    "$key ${if me.who == "" { "-" } else { me.who.clone() }} ${sale.shop} ${sale.paper} ${sale.product} ${sale.count} ${if sale.is_test { "1" } else { "0" }} ${sale.bought} ${sale.signed} ${if sale.back { "1" } else { "0" }} ${sale.until} ${sale.grace} ${sale.renewed}"
+}
+
+fn entry_in(line: str) -> Option<(str, Entry)> {
+    let words = line.split(" ")
+    if words.len() != 13 || words[0].len() != 64 { return .None }
+    let numbers: Vec<i64> = []
+    for i in 5..13 { numbers.push(std.num.parse_i64(words[i]) ?? return .None) }
+    let sale = Sale { shop: words[2].clone(), id: "", paper: words[3].clone(), product: words[4].clone(), count: numbers[0].to_u64(), is_test: numbers[1] != 0, bought: numbers[2], signed: numbers[3], back: numbers[4] != 0, until: numbers[5], grace: numbers[6], renewed: numbers[7] }
+    .Some((words[0].clone(), Entry { who: if words[1] == "-" { "" } else { words[1].clone() }, sale }))
+}
+
+/// The book cannot be read or written. It never counts as an empty one: then each sale would count again.
+@derive(std.Show) pub struct BrokenBook { pub why: str }
+
+fn broken(why: str) -> BrokenBook { BrokenBook { why: why.clone() } }
+
+/// Reads the file once. A last line without its end was never answered, so it goes away.
+fn BookOfSales.open(mut me: BookOfSales, folder: str) needs { std.sys.Fs } fails { BrokenBook } {
+    if me.read { return }
+    let path = "$folder/$BOOK"
+    if !(std.sys.Fs.exists(path) ?? fail broken("it cannot be read")) {
+        std.sys.Fs.make_dir_all(folder) ?? fail broken("it cannot be made")
+        std.sys.Fs.write_durable(path, std.bytes.of_str("$BOOK_HEAD\n"), .Stable) ?? fail broken("it cannot be made")
+    }
+    let text = std.sys.Fs.read_text(path) ?? fail broken("it cannot be read")
+    let end = match try text.rfind("\n") { .Ok(at) => at + 1, .Err(_) => 0 }
+    let lines = text[0..end].lines()
+    if lines.len() == 0 || lines[0] != BOOK_HEAD { fail broken("it does not begin with `$BOOK_HEAD`") }
+    let entries: std.Map<str, Entry> = std.Map.new()
+    for i in 1..lines.len() {
+        let (key, entry) = entry_in(lines[i]) ?? fail broken("line ${i + 1} is no sale")
+        let _ = entries.insert(key, entry)
+    }
+    if end != text.len() { std.sys.Fs.write_durable(path, std.bytes.of_str(text[0..end]), .Stable) ?? fail broken("it cannot be written") }
+    me.entries = move entries
+    me.read = true
+}
+
+fn BookOfSales.write(mut me: BookOfSales, folder: str, key: str, move entry: Entry) needs { std.sys.Fs } fails { BrokenBook } {
+    // What is in the file and what is here could differ after a write that failed, so the next question reads the file again.
+    me.read = false
+    let file = std.sys.Fs.open("$folder/$BOOK", .Append) ?? fail broken("it cannot be written")
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, std.bytes.of_str("${entry.line(key)}\n")) ?? fail broken("it cannot be written")
+    std.sys.Fs.sync(file, .Stable) ?? fail broken("it cannot be written")
+    let _ = me.entries.insert(key.clone(), move entry)
+    me.read = true
+}
+
+/// What the book and the shop say together: the newest of both.
+fn merged(noted: Option<Entry>, sale: Sale) -> Entry {
+    let .Some(old) = noted else { return Entry { who: "", sale: sale.clone() } }
+    let now = Entry { who: old.who.clone(), sale: if sale.is_newer(old.sale) { sale.clone() } else { old.sale.clone() } }
+    let last = if sale.renewed > old.sale.renewed { sale } else { old.sale }
+    now.sale.grace = last.grace
+    now.sale.renewed = last.renewed
+    now.sale.id = ""
+    now
+}
+
+/// How the book answers a player.
+@derive(Eq, std.Show) pub enum Answer { Yes { sale: Sale, first: bool }, No(str) }
+
+/// Gives a confirmed sale to the first player who shows it. The same player may ask again; nobody else gets it.
+fn BookOfSales.claim(mut me: BookOfSales, folder: str, sale: Sale, product: str, player: str, now: i64) -> Answer needs { std.sys.Fs } fails { BrokenBook } {
+    me.open(folder)?
+    let (key, who) = (sale.key(), hash_of("player $player"))
+    let old = me.entries.lookup_str(key)
+    let entry = merged(old, sale)
+    let first = entry.who == ""
+    let why = if !first && entry.who != who { "another player has this sale" }
+        else if entry.sale.account != "" && entry.sale.account != account_of(player) || sale.account != "" && sale.account != account_of(player) { "another account bought it" }
+        else if sale.product != product || entry.sale.product != product { "the sale is for something else" }
+        else { match entry.sale.standing(now) { .Refunded => "the shop took it back", .Ended => "the subscription has ended", _ => "" } }
+    // A refused player does not get the sale, but what the shop said counts.
+    if why == "" { entry.who = who }
+    entry.sale.id = ""
+    entry.sale.account = ""
+    if old != .Some(entry.clone()) && (why == "" || !old.is_none() || entry.sale.back) { me.write(folder, key, entry.clone())? }
+    if why == "" { .Yes { sale: entry.sale, first } } else { .No(why.clone()) }
+}
+
+/// Notes what a shop says by itself.
+fn BookOfSales.note(mut me: BookOfSales, folder: str, sale: Sale) needs { std.sys.Fs } fails { BrokenBook } {
+    me.open(folder)?
+    let key = sale.key()
+    let old = me.entries.lookup_str(key)
+    let entry = merged(old, sale)
+    entry.sale.id = ""
+    entry.sale.account = ""
+    if old != .Some(entry.clone()) && (!old.is_none() || entry.sale.back || entry.sale.until > 0) { me.write(folder, key, entry)? }
+}

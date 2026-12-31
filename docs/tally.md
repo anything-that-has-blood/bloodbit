@@ -125,4 +125,4 @@ experiment cheap_hat
 
 ## What is missing
 
-- Purchases in the stores of phones are in [shipping.md](shipping.md). Those of Steam are open.
+- Purchases in the stores of phones are in [shipping.md](shipping.md). A server that checks them is in [till.md](till.md). Those of Steam are open.

@@ -1,0 +1,198 @@
+/// What Apple signed about a sale: a JWS with the algorithm ES256 and the three certificates of its key. It is checked here, without a question to Apple.
+/// https://developer.apple.com/documentation/appstoreserverapi/jwsdecodedheader
+namespace till
+
+/// "Apple Root CA - G3" from https://www.apple.com/certificateauthority/, with the SHA-256 63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179. It ends on 2039-04-30.
+const APPLE_ROOT: str = "MIICQzCCAcmgAwIBAgIILcX8iNLFS5UwCgYIKoZIzj0EAwMwZzEbMBkGA1UEAwwSQXBwbGUgUm9vdCBDQSAtIEczMSYwJAYDVQQLDB1BcHBsZSBDZXJ0aWZpY2F0aW9uIEF1dGhvcml0eTETMBEGA1UECgwKQXBwbGUgSW5jLjELMAkGA1UEBhMCVVMwHhcNMTQwNDMwMTgxOTA2WhcNMzkwNDMwMTgxOTA2WjBnMRswGQYDVQQDDBJBcHBsZSBSb290IENBIC0gRzMxJjAkBgNVBAsMHUFwcGxlIENlcnRpZmljYXRpb24gQXV0aG9yaXR5MRMwEQYDVQQKDApBcHBsZSBJbmMuMQswCQYDVQQGEwJVUzB2MBAGByqGSM49AgEGBSuBBAAiA2IABJjpLz1AcqTtkyJygRMc3RCV8cWjTnHcFBbZDuWmBSp3ZHtfTjjTuxxEtX/1H7YyYl3J6YRbTzBPEVoA/VhYDKX1DyxNB0cTddqXl5dvMVztK517IDvYuVTZXpmkOlEKMaNCMEAwHQYDVR0OBBYEFLuw3qFYM4iapIqZ3r6966/ayySrMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2gAMGUCMQCD6cHEFl4aXTQY2e3v9GwOAEZLuN+yRhHFD/3meoyhpmvOwgPUnPWTxnS4at+qIxUCMG1mihDK1A3UT82NQz60imOlM27jbdoXt2QfyFMm+YhidDkLF1vLUagM6BgD56KyKA=="
+
+/// The marks 1.2.840.113635.100.6.11.1 and 1.2.840.113635.100.6.2.1. Apple signs many other things below the same root, such as programs of developers, and their certificates do not have the first one.
+const SIGNS_SALES: [u8; 10] = [42, 134, 72, 134, 247, 99, 100, 6, 11, 1]
+const SIGNS_SIGNERS: [u8; 10] = [42, 134, 72, 134, 247, 99, 100, 6, 2, 1]
+
+const LONGEST_PAPER: u64 = 65536
+const LONGEST_CERTIFICATE: u64 = 8192
+/// The clock of this computer may be so far behind that of Apple, in milliseconds.
+const AHEAD: i64 = 300000
+
+fn apple_root() -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(APPLE_ROOT), .Standard) ?? [] }
+
+/// What does not count, and why. The words go to the game, so nothing of the paper stands in them.
+@derive(std.Show) pub struct Refused { pub why: str }
+
+@derive(std.Json) struct PaperHead { alg: str, x5c: Vec<str> }
+
+@derive(std.Json) struct AppleSale {
+    @std.Json(rename: "bundleId") app: str
+    @std.Json(rename: "environment") place: str
+    @std.Json(rename: "productId") product: str
+    @std.Json(rename: "transactionId") number: str
+    @std.Json(rename: "originalTransactionId") first: str
+    @std.Json(rename: "type") kind: str
+    @std.Json(rename: "quantity") count: u64 = 1
+    @std.Json(rename: "purchaseDate") bought: i64
+    @std.Json(rename: "signedDate") signed: i64
+    @std.Json(rename: "expiresDate") until: Option<i64>
+    @std.Json(rename: "revocationDate") revoked: Option<i64>
+    @std.Json(rename: "isUpgraded") upgraded: bool = false
+    @std.Json(rename: "appAccountToken") account: Option<str>
+}
+
+@derive(std.Json) struct AppleRenewal {
+    @std.Json(rename: "environment") place: str
+    @std.Json(rename: "originalTransactionId") first: str
+    @std.Json(rename: "signedDate") signed: i64
+    @std.Json(rename: "gracePeriodExpiresDate") grace: Option<i64>
+}
+
+@derive(std.Json) struct NoticeData {
+    @std.Json(rename: "bundleId") app: Option<str>
+    @std.Json(rename: "environment") place: str
+    @std.Json(rename: "signedTransactionInfo") sale: Option<str>
+    @std.Json(rename: "signedRenewalInfo") renewal: Option<str>
+}
+
+@derive(std.Json) struct Notice { @std.Json(rename: "notificationType") kind: str, data: Option<NoticeData>, @std.Json(rename: "signedDate") signed: i64 }
+
+@derive(Copy, std.Json) struct SignedWhen { @std.Json(rename: "signedDate") signed: i64 }
+
+fn refuse(why: str) -> Refused { Refused { why: why.clone() } }
+
+/// The words of a paper, once its signature leads to one of the `roots`. `now` is in milliseconds.
+fn signed_words(paper: str, roots: [Vec<u8>], now: i64) -> str fails { Refused } {
+    if paper.len() > LONGEST_PAPER { fail refuse("the proof is too long") }
+    let parts = paper.split(".")
+    if parts.len() != 3 { fail refuse("the proof has not the form of a signed sale") }
+    let head = std.enc.base64_decode_vec(std.bytes.of_str(parts[0]), .UrlNoPad) ?? fail refuse("the proof has not the form of a signed sale")
+    let head = std.json.decode_bytes<PaperHead>(head) ?? fail refuse("the proof has not the form of a signed sale")
+    if head.alg != "ES256" { fail refuse("the proof is not signed with ES256") }
+    let chain = chain_in(head.x5c, roots)?
+    chain.holds_at(now / 1000)?
+    let limits = jwt.Limits { max_token_bytes: LONGEST_PAPER, max_header_bytes: 32768, max_payload_bytes: LONGEST_PAPER }
+    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.empty(), now: now / 1000, require_exp: false, limits }
+    let said = jwt.verify_with(paper, ["ES256"], rules, 64) { _, words, mark => is_signed(chain.point, words, mark) } ?? fail refuse("the signature does not fit")
+    let when = std.json.decode<SignedWhen>(said.payload_json) ?? fail refuse("the proof does not say when it was signed")
+    if when.signed > now + AHEAD { fail refuse("the proof was signed in the future") }
+    chain.holds_at(when.signed / 1000)?
+    said.payload_json.clone()
+}
+
+/// The key that signs, and from when to when all three certificates hold, in seconds.
+struct Chain { point: Vec<u8>, from_: i64, until: i64 }
+
+fn Chain.holds_at(me: Chain, second: i64) fails { Refused } { if second < me.from_ || second > me.until { fail refuse("a certificate does not hold at this time") } }
+
+/// The three certificates: the one that signs sales, the one that signs it, and the root. A root that somebody sends counts only when it is one that this server has already.
+fn chain_in(texts: [str], roots: [Vec<u8>]) -> Chain fails { Refused } {
+    if texts.len != 3 { fail refuse("the proof has not three certificates") }
+    let raw: Vec<Vec<u8>> = []
+    for text in texts {
+        if text.len() > LONGEST_CERTIFICATE { fail refuse("a certificate is too long") }
+        raw.push(std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? fail refuse("a certificate cannot be read"))
+    }
+    if !roots.any({ one => one == raw[2] }) { fail refuse("the certificates do not lead to Apple") }
+    let root = tls.Cert.parse_anchor(raw[2]) ?? fail refuse("a certificate cannot be read")
+    let middle = tls.Cert.parse(raw[1]) ?? fail refuse("a certificate cannot be read")
+    let last = tls.Cert.parse(raw[0]) ?? fail refuse("a certificate cannot be read")
+    let good = root.ca && middle.ca && !last.ca && may_sign(root, true) && may_sign(middle, true) && may_sign(last, false) && signs(root, raw[2], middle, raw[1]) && signs(middle, raw[1], last, raw[0])
+    if !good { fail refuse("the certificates do not lead to Apple") }
+    if !has_mark(raw[1], SIGNS_SIGNERS) || !has_mark(raw[0], SIGNS_SALES) { fail refuse("the certificate is not for sales") }
+    let point = match last.key { .P256 { point } => part_of(raw[0], point).to_vec(), _ => fail refuse("the proof is not signed with ES256") }
+    Chain {
+        point
+        from_: std.num.max(root.not_before, std.num.max(middle.not_before, last.not_before))
+        until: std.num.min(root.not_after, std.num.min(middle.not_after, last.not_after))
+    }
+}
+
+fn part_of(bytes: [u8], span: std.bytes.Span) -> [u8] { bytes[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()] }
+
+/// A certificate without a word about its use may do nothing here.
+fn may_sign(one: tls.Cert, others: bool) -> bool {
+    let .Some(usage) = one.key_usage else { return false }
+    if others { usage.key_cert_sign } else { usage.digital_signature }
+}
+
+fn signs(above: tls.Cert, above_raw: [u8], below: tls.Cert, below_raw: [u8]) -> bool {
+    if part_of(above_raw, above.subject) != part_of(below_raw, below.issuer) { return false }
+    tls.verify_signature(below.sig_alg, above.key, above_raw, part_of(below_raw, below.tbs), part_of(below_raw, below.signature)) ?? { return false }
+    true
+}
+
+/// Whether a certificate that `tls` has read already carries an extension with this number.
+fn has_mark(raw: [u8], mark: [u8]) -> bool {
+    let found = try {
+        let outer = tls.DerReader.new(raw)
+        let whole = outer.enter(outer.expect(raw, 0x30)?)?
+        let body = whole.enter(whole.expect(raw, 0x30)?)?
+        let found = false
+        while !body.done() {
+            let item = body.next(raw)?
+            if item.tag != tls.der_context(3, true) { continue }
+            let inside = body.enter(item)?
+            let list = inside.enter(inside.expect(raw, 0x30)?)?
+            while !list.done() {
+                let one = list.enter(list.expect(raw, 0x30)?)?
+                if part_of(raw, tls.der_oid(raw, one.expect(raw, 0x06)?)?) == mark { found = true }
+            }
+        }
+        found
+    } catch { _ => false }
+    found
+}
+
+/// ES256: `mark` is r and s with 32 bytes each. The library reads them as DER.
+fn is_signed(point: [u8], words: [u8], mark: [u8]) -> bool {
+    if mark.len != 64 { return false }
+    let inside: Vec<u8> = []
+    for half in [mark[0..32], mark[32..64]] {
+        let start: u64 = 0
+        while start < 31 && half[start] == 0 { start += 1 }
+        let sign: u64 = if half[start] >= 128 { 1 } else { 0 }
+        inside.push(2)
+        inside.push((32 - start + sign).to_u8())
+        if sign == 1 { inside.push(0) }
+        for i in start..32 { inside.push(half[i]) }
+    }
+    let der: Vec<u8> = [48, inside.len().to_u8()]
+    for one in inside { der.push(one) }
+    tls.ecdsa_verify(.P256, point, std.crypto.sha256(words), der) ?? { return false }
+    true
+}
+
+/// Whether the plan takes sales from there. `Sandbox` are purchases for tests, which cost nothing.
+fn Plan.takes(me: Plan, place: str) -> bool { place == "Production" || place == "Sandbox" && me.tests }
+
+/// A sale out of a signed paper of Apple. What this app did not sell does not come through.
+pub fn apple_sale(plan: Plan, paper: str, now: i64) -> Sale fails { Refused } {
+    if plan.apple == "" { fail refuse("this server checks no sales of Apple") }
+    let said = std.json.decode<AppleSale>(signed_words(paper, plan.roots, now)?) ?? fail refuse("the proof is not about a sale")
+    if said.app != plan.apple { fail refuse("the sale is of another app") }
+    if !plan.takes(said.place) { fail refuse("the sale is only a test") }
+    let runs = said.kind == "Auto-Renewable Subscription"
+    // A kind that has an end in the shop but not in the paper cannot be judged.
+    if said.kind != "Consumable" && said.kind != "Non-Consumable" && !runs { fail refuse("this kind of sale is not checked here") }
+    if said.number == "" || said.first == "" || said.count == 0 || runs && said.until.is_none() { fail refuse("the proof is not about a sale") }
+    Sale {
+        shop: "apple", id: if said.kind == "Consumable" { said.number.clone() } else { said.first.clone() }, paper: said.number.clone(), product: said.product.clone(), count: said.count, account: said.account ?? "", is_test: said.place != "Production"
+        bought: said.bought, signed: said.signed, back: !said.revoked.is_none() || said.upgraded, until: if runs { said.until ?? 0 } else { 0 }
+    }
+}
+
+/// What a notification of Apple says about a sale: a refund, or a subscription that goes on. Nothing for one about something else.
+/// https://developer.apple.com/documentation/appstoreservernotifications/responsebodyv2decodedpayload
+pub fn apple_notice(plan: Plan, paper: str, now: i64) -> Option<Sale> fails { Refused } {
+    if plan.apple == "" { fail refuse("this server checks no sales of Apple") }
+    let notice = std.json.decode<Notice>(signed_words(paper, plan.roots, now)?) ?? fail refuse("the proof is no notification")
+    let .Some(data) = notice.data else { return .None }
+    if (data.app ?? "") != plan.apple { fail refuse("the sale is of another app") }
+    if !plan.takes(data.place) { fail refuse("the sale is only a test") }
+    let .Some(inner) = data.sale else { return .None }
+    let sale = apple_sale(plan, inner, now)?
+    if sale.until > 0 { if data.renewal is .Some(text) {
+        let renewal = std.json.decode<AppleRenewal>(signed_words(text, plan.roots, now)?) ?? fail refuse("the proof is no notification")
+        if renewal.first != sale.id || !plan.takes(renewal.place) || (renewal.place != "Production") != sale.is_test { fail refuse("the parts of the notification do not belong together") }
+        sale.grace = renewal.grace ?? 0
+        sale.renewed = renewal.signed
+    } }
+    .Some(sale)
+}

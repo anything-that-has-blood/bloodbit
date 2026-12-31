@@ -164,7 +164,7 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `glsl` 
 `peers` is optional too: two or more computers in one game, which send only what the players press, see [`docs/peers.md`](peers.md) and `examples/puck`.
 `realm` is optional too: a server that holds the state and sends each player only what they may see, see [`docs/realm.md`](realm.md) and `examples/cove`.
 `lobby` is optional too: rooms with a code for both of these, and the window for them, see [`docs/lobby.md`](lobby.md). Its server is `servers/hall`.
-`servers` has programs and packages that only a server needs, `gate` and `bridge`. They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
+`servers` has programs and packages that only a server needs, `gate`, `bridge`, `hub` and `till` (sales of phones, see [`docs/till.md`](till.md)). They stand outside `packages`, because each game takes all of `packages` into its workspace, and would then need their HTTP too.
 `tally` is optional too: statistics after a yes of the player, settings from a server and experiments, see [`docs/tally.md`](tally.md) and `examples/orchard`. `ledger` has its text and its numbers without a window, for the command and for `servers/hub`.
 `land` is optional too: large lands from a map of heights, see [`docs/land.md`](land.md).
 `globe` is optional too: a whole planet in tiles, see [`docs/globe.md`](globe.md) and `examples/landfall`. It stands on `land` for degrees, and on `bump`.

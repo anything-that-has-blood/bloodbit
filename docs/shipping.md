@@ -112,7 +112,7 @@ again = true
 
 **For tests** `BLOODBIT_SHOP=folder` sells what stands in `folder/offers.txt`, one in a line: `golden_hat 2,99 €`. `bought.txt` and `settled.txt` have the sales, and those that the game took.
 
-**Not here:** subscriptions, money back (the game keeps the thing), and a server that checks the sale. **Tried:** the whole way with the folder, and in the simulator the App Store answers that it does not sell the hat, and on an emulator without Google Play the hat has no price. **Not tried:** the sandbox of Apple, the test accounts of Google and a true purchase; there was no account.
+**A server that checks the sale**, before it gives something for money itself: [till.md](till.md). The engine does not hand it the proof of the shop yet. **Not here:** subscriptions, and money back (the game keeps the thing). **Tried:** the whole way with the folder, and in the simulator the App Store answers that it does not sell the hat, and on an emulator without Google Play the hat has no price. **Not tried:** the sandbox of Apple, the test accounts of Google and a true purchase; there was no account.
 
 ## Reports after a crash
 

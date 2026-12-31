@@ -1,0 +1,94 @@
+/// What comes in: questions about a sale, and notifications of Apple.
+namespace till
+
+const LONGEST_LETTER: u64 = 131072
+const HEAD: str = "bloodbit sale 1"
+/// So many questions wait for Google at the same time. A stranger can ask as well as a player.
+const MOST_ASKING: u32 = 4
+
+/// A question that has the right form: which shop, for what, who asks, and what the shop gave the phone.
+@derive(std.Show) struct Question { shop: str, product: str, player: str, proof: str }
+
+fn question_in(text: str) -> Option<Question> {
+    let lines = text.lines()
+    if lines.len() != 5 || lines[0] != HEAD { return .None }
+    let one = Question { shop: after(lines[1], "shop ") ?? return .None, product: after(lines[2], "product ") ?? return .None, player: after(lines[3], "player ") ?? return .None, proof: after(lines[4], "proof ") ?? return .None }
+    if one.shop != "apple" && one.shop != "google" || !is_app(one.product) || one.player.len() != 32 || !is_hex(one.player) || !is_plain(one.proof) { return .None }
+    .Some(one)
+}
+
+fn after(line: str, start: str) -> Option<str> { if line.starts_with(start) { .Some(line[start.len()..line.len()].clone()) } else { .None } }
+
+fn is_hex(text: str) -> bool { for one in std.bytes.of_str(text) { if !(one >= '0' && one <= '9' || one >= 'a' && one <= 'f') { return false } }; true }
+
+@derive(std.Json) struct Payload { @std.Json(rename: "signedPayload") paper: str }
+
+layer Post(plan: Plan): bl.server.Worker needs { bl.Log, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let book: std.sync.Mutex<BookOfSales> = std.sync.Mutex.new(BookOfSales {})
+    let pass: std.sync.Mutex<Pass> = std.sync.Mutex.new(Pass {})
+    let asking: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
+
+    fn respond(req: bl.Req) -> bl.Resp {
+        bl.access_log(req) { req =>
+            let answer = if req.path == "/healthz" && req.method == "GET" { bl.Health {}.healthz() }
+                else if req.method != "POST" || req.path != "/sales" && req.path != "/apple" { bl.Fail.NotFound.to_resp() }
+                else if req.body.len() > LONGEST_LETTER { bl.Resp.text(413, "The letter is too long.\n") }
+                else if req.path == "/apple" { take_notice(plan, book, req.body) }
+                else { take_question(plan, book, pass, asking, req.body) }
+            answer.with_default_header("cache-control", "no-store").with_default_header("x-content-type-options", "nosniff")
+        }
+    }
+}
+
+fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+/// 200 with `yes` or `no` when the shop has spoken. 422 for what is no question. 503 when Google does not answer: ask again later. 500 when the book cannot be written: nothing counts then.
+fn take_question(plan: Plan, book: std.sync.Mutex<BookOfSales>, pass: std.sync.Mutex<Pass>, asking: std.sync.Atomic<u32>, body: str) -> bl.Resp needs { bl.Log, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let one = question_in(body) ?? return bl.Resp.text(422, "This is no question about a sale.\n")
+    let sale = try { if one.shop == "apple" { apple_sale(plan, one.proof, now())? } else { from_google(plan, pass, asking, one.proof, one.product)? } } catch {
+        Refused { why } => return bl.Resp.text(200, "no $why\n")
+        Silent { why } => { bl.Log.error("Google: $why"); return bl.Resp.text(503, "The shop does not answer. Ask again later.\n") }
+    }
+    let answer = std.sync.Mutex.with<BookOfSales, Result<Answer, str>>(book) { mut book => match try book.claim(plan.folder, sale, one.product, one.player, now()) { .Ok(answer) => .Ok(answer), .Err(e) => .Err(e.why.clone()) } }
+    match answer {
+        .Ok(.No(why)) => bl.Resp.text(200, "no $why\n")
+        .Ok(.Yes { sale, first }) => bl.Resp.text(200, "yes ${sale.product} ${sale.count} ${if first { "new" } else { "known" }}${if sale.is_test { " test" } else { "" }}${ending(sale, now())}\n")
+        .Err(e) => { bl.Log.error("${plan.folder}/$BOOK: $e"); bl.Resp.text(500, "The sale could not be noted.\n") }
+    }
+}
+
+/// The end of a subscription, in seconds since 1970.
+fn ending(sale: Sale, now: i64) -> str { if sale.until == 0 { "" } else if sale.standing(now) is .Grace { " grace ${sale.grace / 1000}" } else { " until ${sale.until / 1000}" } }
+
+fn from_google(plan: Plan, pass: std.sync.Mutex<Pass>, asking: std.sync.Atomic<u32>, token: str, product: str) -> Sale needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused, Silent } {
+    if plan.google == "" { fail refuse("this server checks no sales of Google") }
+    if token.len() > LONGEST_TOKEN { fail refuse("the proof is too long") }
+    defer { let _ = asking.fetch_sub(1, .AcqRel) }
+    if asking.fetch_add(1, .AcqRel) >= MOST_ASKING { fail Silent { why: "too many questions at the same time" } }
+    // A right that Google took back early gets one more try with a new one.
+    for _ in 0..2 {
+        let right = std.sync.Mutex.with<Pass, Result<str, Silent>>(pass) { mut pass =>
+            if now() < pass.until { return .Ok(pass.right.clone()) }
+            match try plan.enter(now()) { .Ok(fresh) => { pass = move fresh; .Ok(pass.right.clone()) }, .Err(e) => .Err(e) }
+        }
+        let right = match right { .Ok(right) => right, .Err(e) => fail e }
+        let asked = now()
+        match plan.ask_google(right, token)? {
+            .Knows(text) => return google_sale(plan, text, token, product, asked)?
+            .Unknown => fail refuse("Google does not know the sale")
+            .Expired => std.sync.Mutex.with<Pass, ()>(pass) { mut pass => if pass.right == right { pass = Pass {} } }
+        }
+    }
+    fail Silent { why: "Google does not take its own right" }
+}
+
+/// Apple sends a notification again when the answer is not 200, see
+/// https://developer.apple.com/documentation/appstoreservernotifications/responding-to-app-store-server-notifications
+fn take_notice(plan: Plan, book: std.sync.Mutex<BookOfSales>, body: str) -> bl.Resp needs { bl.Log, std.sys.Fs, std.sys.Clock } {
+    let told = std.json.decode<Payload>(body) ?? return bl.Resp.text(422, "This is no notification.\n")
+    let sale = try { apple_notice(plan, told.paper, now())? } catch { Refused { why } => { bl.Log.error("A notification does not count: $why"); return bl.Resp.text(422, "This notification does not count.\n") } }
+    let .Some(sale) = sale else { return bl.Resp.empty(200) }
+    let failed = std.sync.Mutex.with<BookOfSales, str>(book) { mut book => match try book.note(plan.folder, sale) { .Ok(_) => "", .Err(e) => e.why.clone() } }
+    if failed != "" { bl.Log.error("${plan.folder}/$BOOK: $failed"); return bl.Resp.text(500, "The notification could not be noted.\n") }
+    bl.Resp.empty(200)
+}

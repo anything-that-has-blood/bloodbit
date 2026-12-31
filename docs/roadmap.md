@@ -210,7 +210,7 @@ Optional packages:
 
 - **Mods** ([#56](https://github.com/anything-that-has-blood/bloodbit/issues/56)): the Steam Workshop. [Content and safe code](mods.md) are there.
 - **Online services** ([#57](https://github.com/anything-that-has-blood/bloodbit/issues/57)): a direct way between two pages when there is one, so that the server carries less. [Rooms, strangers, messages and voice](lobby.md) are there and go through the server. Friends from a store are [#48](https://github.com/anything-that-has-blood/bloodbit/issues/48). The state of the game over a network is 14 below.
-- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). Open: purchases on Steam, subscriptions and a check of a purchase by a server.
+- **Live games** ([#58](https://github.com/anything-that-has-blood/bloodbit/issues/58)): `tally` works ([tally.md](tally.md)). A server checks sales of Apple and Google, and subscriptions of Apple ([till.md](till.md)). Open: a true transaction of either shop, the phone hands its proof to the game (StoreKit 2, the purchase token), subscriptions in the game, and purchases on Steam.
 
 ## Next for tarn
 

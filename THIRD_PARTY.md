@@ -46,7 +46,8 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [The skill of Blood](https://github.com/anomalyco/blood/tree/v0.0.27/skills/blood) | MIT | copy, by `tools/skill.sh` | `.claude/skills/blood`, for agents and in no game |
 | [Blood](https://github.com/anomalyco/blood) 0.0.27 and its packages `image`, `svg`, `xml`, `color`, `lua` | MIT | fetched and linked by `blood` | not in this repository |
 | [Bloodline](https://github.com/anything-that-has-blood/bloodline/tree/v0.19.0) 0.19.0 (`bl`, `bl.server`) | MIT | fetched and linked by `blood`, only for `servers/gate` | not in this repository, in no game |
-| [Blood packages `http`, `html`, `schedule`, `tls`](https://github.com/anomalyco/blood) 0.0.27 | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
+| [Blood packages `http`, `html`, `schedule`, `tls`, `jwt`, `crypto`](https://github.com/anomalyco/blood) 0.0.27 | MIT | fetched and linked by `blood`, only for `servers` | not in this repository, in no game |
+| [Apple Root CA - G3](https://www.apple.com/certificateauthority/) | a public certificate of Apple | in `servers/till`, to check what Apple signed; the certificate "Worldwide Developer Relations G6" is in its tests | `servers/till/apple.blood`, in no game |
 
 `tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
 [`reader`](https://github.com/anything-that-has-blood/bloodbit/releases/tag/reader) has the finished program with the texts of their licences. They are not in this

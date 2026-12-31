@@ -1,0 +1,106 @@
+/// A stand-in for Apple: its own root, and papers that it signs. The keys come out of words and are worth nothing.
+namespace till
+
+/// 2026-01-01, when the papers of the tests were signed, in milliseconds.
+const THEN: i64 = 1767225600000
+
+fn der(tag: u8, inside: [u8]) -> Vec<u8> {
+    let made: Vec<u8> = [tag]
+    if inside.len >= 256 { made.push(130); made.push((inside.len / 256).to_u8()); made.push((inside.len % 256).to_u8()) } else if inside.len >= 128 { made.push(129); made.push(inside.len.to_u8()) } else { made.push(inside.len.to_u8()) }
+    for one in inside { made.push(one) }
+    made
+}
+
+fn along(parts: [Vec<u8>]) -> Vec<u8> { let made: Vec<u8> = []; for part in parts { for one in part { made.push(one) } }; made }
+
+fn list(parts: [Vec<u8>]) -> Vec<u8> { der(0x30, along(parts)) }
+
+fn bits(first: u8, bytes: [u8]) -> Vec<u8> { der(3, along([[first], bytes.to_vec()])) }
+
+fn named(name: str) -> Vec<u8> { list([der(0x31, list([der(6, [85, 4, 3]), der(12, std.bytes.of_str(name))]))]) }
+
+/// What a certificate says. `ca` and `usage` are the two places that let it sign others. `mark` is the extension that Apple gives to those for sales.
+struct Card { name: str, above: str, from_: str = "250101000000Z", until: str = "491231000000Z", key: str, above_key: str, ca: bool = true, usage: bool = true, mark: Vec<u8> = [], small: bool = false }
+
+fn small_key(name: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str(name)) }
+
+fn wide_key(name: str) -> [u8; 48] { let made: [u8; 48] = [0; 48]; tls.hash_into(.Sha384, std.bytes.of_str(name), mut made); made[0] = 1; made }
+
+fn Card.raw(me: Card) -> Vec<u8> {
+    let point = std.bytes.Bytes.with_capacity(97)
+    if me.small { tls.p256_public(small_key(me.key), mut point) } else { tls.p384_public(wide_key(me.key), mut point) }
+    let curve: Vec<u8> = if me.small { [42, 134, 72, 206, 61, 3, 1, 7] } else { [43, 129, 4, 0, 34] }
+    let method = list([der(6, [42, 134, 72, 206, 61, 4, 3, 3])])
+    let yes = der(1, [255])
+    let more: Vec<Vec<u8>> = [
+        list([der(6, [85, 29, 19]), yes.clone(), der(4, if me.ca { list([yes.clone()]) } else { list([]) })])
+        list([der(6, [85, 29, 15]), yes.clone(), der(4, if me.usage { bits(1, [6]) } else { bits(7, [128]) })])
+    ]
+    if me.mark.len() > 0 { more.push(list([der(6, me.mark), der(4, [5, 0])])) }
+    let words = list([
+        der(0xa0, der(2, [2])), der(2, [7]), method.clone(), named(me.above), list([der(23, std.bytes.of_str(me.from_)), der(23, std.bytes.of_str(me.until))]), named(me.name)
+        list([list([der(6, [42, 134, 72, 206, 61, 2, 1]), der(6, curve)]), bits(0, point.view_of())]), der(0xa3, list(more))
+    ])
+    let digest: [u8; 48] = [0; 48]
+    tls.hash_into(.Sha384, words, mut digest)
+    list([words, method, bits(0, tls.ecdsa_p384_sign(wide_key(me.above_key), digest))])
+}
+
+fn root_card() -> Card { Card { name: "Root", above: "Root", key: "root", above_key: "root" } }
+fn middle_card() -> Card { Card { name: "Middle", above: "Root", key: "middle", above_key: "root", mark: SIGNS_SIGNERS.to_vec() } }
+fn last_card() -> Card { Card { name: "Sales", above: "Middle", key: "last", above_key: "middle", mark: SIGNS_SALES.to_vec(), ca: false, usage: false, small: true } }
+
+fn text_of(raw: [u8]) -> str { std.enc.base64_str(raw, .Standard) }
+
+fn true_chain() -> Vec<str> { [text_of(last_card().raw()), text_of(middle_card().raw()), text_of(root_card().raw())] }
+
+/// r and s with 32 bytes each, as ES256 wants them.
+fn mark_of(key: str, words: str) -> Vec<u8> {
+    let raw = tls.ecdsa_p256_sign(small_key(key), std.crypto.sha256(std.bytes.of_str(words)))
+    let made: Vec<u8> = []
+    let at: u64 = 2
+    for _ in 0..2 {
+        let size = raw[at + 1].to_u64()
+        let number = raw[at + 2..at + 2 + size]
+        for _ in 0..(if size < 32 { 32 - size } else { 0 }) { made.push(0) }
+        for one in number[(if size > 32 { size - 32 } else { 0 })..size] { made.push(one) }
+        at += 2 + size
+    }
+    made
+}
+
+fn head_with(alg: str, chain: [str]) -> str { "{\"alg\":\"$alg\",\"x5c\":[${std.text.join(["\"$one\"" for one in chain], ",")}]}" }
+
+fn in_letters(words: str) -> str { web_letters(std.bytes.of_str(words)) }
+
+fn signed_by(key: str, head: str, words: str) -> str {
+    let both = "${in_letters(head)}.${in_letters(words)}"
+    "$both.${web_letters(mark_of(key, both))}"
+}
+
+fn signed(words: str) -> str { signed_by("last", head_with("ES256", true_chain()), words) }
+
+/// Gems that somebody bought. The tests change single words of it.
+const GEMS: str = r#"{"transactionId":"2001","originalTransactionId":"2000","bundleId":"com.example.coins","productId":"gems","purchaseDate":1767225500000,"type":"Consumable","quantity":1,"environment":"Production","signedDate":1767225600000,"price":1990,"currency":"EUR","inAppOwnershipType":"PURCHASED"}"#
+const ADA: str = "0123456789abcdef0123456789abcdef"
+const BEN: str = "fedcba9876543210fedcba9876543210"
+
+fn a_plan() -> Plan { Plan { apple: "com.example.coins", roots: [root_card().raw()] } }
+
+/// Why a paper does not count, or nothing.
+fn why_not(plan: Plan, paper: str, now: i64 = THEN) -> str { match try apple_sale(plan, paper, now) { .Ok(_) => "", .Err(e) => e.why.clone() } }
+
+fn letter(shop: str, product: str, player: str, proof: str) -> str { "$HEAD\nshop $shop\nproduct $product\nplayer $player\nproof $proof\n" }
+
+fn answer_to(letter: str) -> str needs { bl.server.Worker } { let answer = bl.server.Worker.respond(bl.Req.post("/sales", letter.clone())); "${answer.status} ${answer.body}".trim().clone() }
+
+/// Why a sale with these certificates does not count.
+fn with_chain(chain: [str]) -> str { why_not(a_plan(), signed_by("last", head_with("ES256", chain), GEMS)) }
+
+/// The head and the words of a paper that names another algorithm.
+fn both(alg: str) -> str { "${in_letters(head_with(alg, true_chain()))}.${in_letters(GEMS)}" }
+
+fn plan_of(words: [(str, str)]) -> Option<Plan> {
+    let map = std.sys.EnvMap.from(words) ?? return .None
+    provide { bl.Log.Off, std.sys.Env.Fixed(move map) } { try plan() }
+}

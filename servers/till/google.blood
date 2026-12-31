@@ -1,0 +1,121 @@
+/// Google Play signs nothing that a server could check alone, so this one asks Google with the key of a service account.
+/// https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.productsv2/getproductpurchasev2
+namespace till
+
+const PUBLISHER: str = "https://androidpublisher.googleapis.com"
+const ENTRANCE: str = "https://oauth2.googleapis.com/token"
+const RIGHT: str = "https://www.googleapis.com/auth/androidpublisher"
+/// Seconds for one question.
+const PATIENCE: u64 = 10
+const LONGEST_TOKEN: u64 = 1024
+
+/// Google gave no answer that counts. The player is no cheat because of that: the game asks again later. `why` is for the log of the server.
+@derive(std.Show) pub struct Silent { pub why: str }
+
+/// The right to ask, and until when it holds, in milliseconds.
+struct Pass { right: str = "", until: i64 = 0 }
+
+@derive(std.Json) struct ServiceAccount { client_email: str, private_key: str }
+
+@derive(std.Json) struct Entered { access_token: str, expires_in: i64 }
+
+@derive(std.Json) struct GoogleSale {
+    @std.Json(rename: "productLineItem") lines: Vec<GoogleLine> = []
+    @std.Json(rename: "purchaseStateContext") state: Option<GoogleState>
+    @std.Json(rename: "testPurchaseContext") is_test: Option<std.json.Value>
+    @std.Json(rename: "obfuscatedExternalAccountId") account: Option<str>
+}
+
+@derive(std.Json) struct GoogleState { @std.Json(rename: "purchaseState") state: str = "" }
+@derive(std.Json) struct GoogleLine { @std.Json(rename: "productId") product: str = "", @std.Json(rename: "productOfferDetails") offer: Option<GoogleOffer> }
+@derive(Copy, std.Json) struct GoogleOffer { quantity: i64 = 1, @std.Json(rename: "refundableQuantity") left: i64 = 0 }
+
+/// Letters that can stand in a purchase token and in a right, and mean nothing to a program or an address.
+fn is_plain(text: str) -> bool {
+    for one in std.bytes.of_str(text) { if !(one >= 'a' && one <= 'z' || one >= 'A' && one <= 'Z' || one >= '0' && one <= '9' || one == '-' || one == '_' || one == '.' || one == '~' || one == '+' || one == '/' || one == '=') { return false } }
+    text != ""
+}
+
+/// Runs a program of this computer. What goes wrong is told without its words, because secrets could stand in them.
+fn run(program: str, words: [str]) -> str needs { std.sys.Process } fails { Silent } {
+    let command = std.sys.command(program)
+    command.args = words.to_vec()
+    command.timeout_ns = (PATIENCE + 5) * 1000000000
+    let out = std.sys.Process.run_status(command) ?? fail Silent { why: "`$program` does not run" }
+    if out.status != (.Code { code: 0 }) { fail Silent { why: "`$program` failed: ${out.status}" } }
+    "${out.stdout}"
+}
+
+/// A folder that only this user can read, for one question. No list of programs shows what stands in its files.
+fn in_secret<R>(work: |str| -> R fails E) -> R needs { std.sys.Process, std.sys.Fs } fails { Silent, E } {
+    let folder = run("mktemp", ["-d"])?.trim().clone()
+    defer { std.sys.Fs.remove_tree(folder) ?? {} }
+    work(folder)?
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { Silent } { std.sys.write_text(path, text) ?? fail Silent { why: "no file could be written for the question" } }
+
+/// Asks with curl, which checks the certificate of Google. `lines` are its settings. Gives the status and the text.
+fn curl(folder: str, lines: str) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Silent } {
+    put("$folder/question", "$lines\nsilent\nmax-time = $PATIENCE\nmax-filesize = 1000000\nwrite-out = \"\\n%{http_code}\"\n")?
+    let said = run("curl", ["-q", "--config", "$folder/question"])?
+    let end = said.rfind("\n") ?? fail Silent { why: "Google gave no answer" }
+    (said[end + 1..said.len()].trim().clone(), said[0..end].clone())
+}
+
+fn web_letters(words: [u8]) -> str { std.enc.base64_str(words, .UrlNoPad) }
+
+/// Gets a right to ask, for about an hour. https://developers.google.com/identity/protocols/oauth2/service-account
+/// Blood has no signature with RSA for this, so `openssl` makes it.
+fn Plan.enter(me: Plan, now: i64) -> Pass needs { std.sys.Process, std.sys.Fs } fails { Silent } {
+    let account = std.json.decode<ServiceAccount>(std.sys.Fs.read_text(me.google_key) ?? "") ?? fail Silent { why: "TILL_GOOGLE_KEY is no key of a service account" }
+    let entrance = if me.google_entrance == "" { ENTRANCE.clone() } else { me.google_entrance.clone() }
+    let second = now / 1000
+    let head = web_letters(std.bytes.of_str("{\"alg\":\"RS256\",\"typ\":\"JWT\"}"))
+    let claim = web_letters(std.bytes.of_str("{\"iss\":${std.json.encode(account.client_email)},\"scope\":\"$RIGHT\",\"aud\":\"$entrance\",\"iat\":$second,\"exp\":${second + 3000}}"))
+    in_secret { folder =>
+        put("$folder/secret", account.private_key)?
+        put("$folder/claim", "$head.$claim")?
+        let _ = run("openssl", ["dgst", "-sha256", "-sign", "$folder/secret", "-out", "$folder/mark", "$folder/claim"])?
+        let mark = web_letters(std.sys.Fs.read("$folder/mark") ?? fail Silent { why: "`openssl` made no signature" })
+        let (status, text) = curl(folder, "url = \"$entrance\"\ndata = \"grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=$head.$claim.$mark\"")?
+        if status != "200" { fail Silent { why: "Google does not let the service account in: $status" } }
+        let entered = std.json.decode<Entered>(text) ?? fail Silent { why: "Google gave no right that can be read" }
+        if !is_plain(entered.access_token) { fail Silent { why: "Google gave no right that can be read" } }
+        // A minute early, so that it does not end on the way.
+        Pass { right: entered.access_token.clone(), until: now + (entered.expires_in - 60) * 1000 }
+    }?
+}
+
+/// What came back about a purchase token. `Expired`: the right to ask does not hold any more.
+enum Told { Knows(str), Unknown, Expired }
+
+/// Asks Google about one purchase token.
+fn Plan.ask_google(me: Plan, right: str, token: str) -> Told needs { std.sys.Process, std.sys.Fs } fails { Silent } {
+    let root = if me.google_root == "" { PUBLISHER.clone() } else { me.google_root.clone() }
+    let safe = ""
+    std.url.encode_component(mut safe, token)
+    let (status, text) = in_secret { folder => curl(folder, "url = \"$root/androidpublisher/v3/applications/${me.google}/purchases/productsv2/tokens/$safe\"\nheader = \"Authorization: Bearer $right\"")? }?
+    match status {
+        "200" => .Knows(text)
+        "400" | "404" | "410" => .Unknown
+        "401" => .Expired
+        _ => fail Silent { why: "Google answers $status" }
+    }
+}
+
+/// A sale out of an answer of Google. `asked` is the time of the question.
+fn google_sale(plan: Plan, text: str, token: str, product: str, asked: i64) -> Sale fails { Refused, Silent } {
+    let said = std.json.decode<GoogleSale>(text) ?? fail Silent { why: "the answer of Google cannot be read" }
+    let state = match said.state { .Some(one) => one.state.clone(), .None => "" }
+    if state == "PENDING" { fail refuse("the payment is not there yet") }
+    if state != "PURCHASED" && state != "CANCELLED" { fail Silent { why: "Google does not say how the sale stands" } }
+    let is_test = !said.is_test.is_none()
+    if is_test && !plan.tests { fail refuse("the sale is only a test") }
+    let same = [one.clone() for one in said.lines if one.product == product]
+    if same.len() != 1 { fail refuse("the sale is for something else") }
+    let .Some(offer) = same[0].offer else { fail Silent { why: "Google does not say how many were sold" } }
+    // What can be given back no more was given back. Without a number nobody knows, and then it does not count.
+    let left = std.num.min(offer.quantity, offer.left)
+    Sale { shop: "google", id: token.clone(), paper: "1", product: product.clone(), count: std.num.max(left, 0).to_u64(), account: said.account ?? "", is_test, bought: 0, signed: asked, back: state == "CANCELLED" || left <= 0 }
+}

@@ -1,0 +1,145 @@
+/// Whose a sale is, what the book remembers, and what the server answers.
+namespace till
+
+test "a sale counts once, for one player, also after a new start of the server" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        let paper = signed(GEMS)
+        assert answer_to(letter("apple", "gems", ADA, paper)) == "200 yes gems 1 new"
+        assert answer_to(letter("apple", "gems", ADA, paper)) == "200 yes gems 1 known"
+        provide { Post(a_plan()) } { assert answer_to(letter("apple", "gems", ADA, paper)) == "200 yes gems 1 known" && answer_to(letter("apple", "gems", BEN, paper)) == "200 no another player has this sale" }
+        assert answer_to(letter("apple", "gems", BEN, paper)) == "200 no another player has this sale"
+        // The same sale in a paper that Apple signed again.
+        assert answer_to(letter("apple", "gems", BEN, signed(GEMS.replace("\"signedDate\":1767225600000", "\"signedDate\":1767225700000")))) == "200 no another player has this sale"
+        assert answer_to(letter("apple", "gems", BEN, signed(GEMS.replace("2001", "2002")))) == "200 yes gems 1 new"
+        let kept = std.sys.Fs.read_text("till/$BOOK")?
+        assert !kept.contains(ADA) && !kept.contains(paper) && kept.lines().len() == 4
+    }
+}
+
+test "a sale of one thing gives no other thing" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        assert answer_to(letter("apple", "castle", ADA, signed(GEMS))) == "200 no the sale is for something else"
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 yes gems 1 new"
+    }
+}
+
+test "what was given back does not count, also with a paper from before" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        let back = GEMS.replace("\"signedDate\":1767225600000", "\"signedDate\":1767225700000,\"revocationDate\":1767225690000,\"revocationReason\":0")
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 yes gems 1 new"
+        assert answer_to(letter("apple", "gems", ADA, signed(back))) == "200 no the shop took it back"
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 no the shop took it back"
+        // The server hears of the refund first, and nobody has the sale yet.
+        let other = back.replace("2001", "2002")
+        assert answer_to(letter("apple", "gems", ADA, signed(other))) == "200 no the shop took it back"
+        assert answer_to(letter("apple", "gems", BEN, signed(GEMS.replace("2001", "2002")))) == "200 no the shop took it back"
+        // Apple can take a refund back.
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS.replace("\"signedDate\":1767225600000", "\"signedDate\":1767225800000")))) == "200 yes gems 1 known"
+    }
+}
+
+/// A notification with a paper about a sale, and one about a subscription.
+fn notice(sale: str, renewal: str = "", app: str = "com.example.coins", place: str = "Production") -> str {
+    let more = if renewal == "" { "" } else { ",\"signedRenewalInfo\":\"${signed(renewal)}\"" }
+    "{\"signedPayload\":\"${signed("{\"notificationType\":\"REFUND\",\"notificationUUID\":\"1\",\"version\":\"2.0\",\"signedDate\":$THEN,\"data\":{\"bundleId\":\"$app\",\"environment\":\"$place\",\"signedTransactionInfo\":\"${signed(sale)}\"$more}}")}\"}"
+}
+
+fn tell(body: str) -> u16 needs { bl.server.Worker } { bl.server.Worker.respond(bl.Req.post("/apple", body.clone())).status }
+
+test "a notification of Apple takes a sale back, and nobody else can send one" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        let back = GEMS.replace("\"signedDate\":1767225600000", "\"signedDate\":1767225700000,\"revocationDate\":1767225690000")
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 yes gems 1 new"
+        let good = notice(back)
+        for wrong in ["", "{}", "{\"signedPayload\":\"\"}", "{\"signedPayload\":\"${signed(back)}\"}", notice(back, "", "com.example.other"), notice(back, "", "com.example.coins", "Sandbox"), notice(back.replace("com.example.coins", "com.example.other")), notice(back.replace("Production", "Sandbox")), good.replace("eyJ", "eyK")] { assert tell(wrong) == 422 }
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 yes gems 1 known"
+        for _ in 0..2 { assert tell(good) == 200 }
+        assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 no the shop took it back"
+        assert std.sys.Fs.read_text("till/$BOOK")?.lines().len() == 3
+        assert tell("{\"signedPayload\":\"${signed("{\"notificationType\":\"TEST\",\"signedDate\":$THEN,\"data\":{\"bundleId\":\"com.example.coins\",\"environment\":\"Production\"}}")}\"}") == 200
+    }
+}
+
+test "the account that the game named to the shop must be that of the player" {
+    let account = account_of(ADA)
+    assert account.len() == 36 && account != account_of(BEN) && !account.contains(ADA[0..8]) && account == account.lower()
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        let paper = signed(GEMS.replace("\"price\"", "\"appAccountToken\":\"$account\",\"price\""))
+        assert answer_to(letter("apple", "gems", BEN, paper)) == "200 no another account bought it"
+        assert answer_to(letter("apple", "gems", ADA, paper)) == "200 yes gems 1 new"
+    }
+}
+
+const CLUB: str = r#"{"transactionId":"3001","originalTransactionId":"3000","bundleId":"com.example.coins","productId":"club","purchaseDate":1767225600000,"expiresDate":1769904000000,"type":"Auto-Renewable Subscription","quantity":1,"environment":"Production","signedDate":1767225600000}"#
+const RENEWAL: str = r#"{"originalTransactionId":"3000","productId":"club","autoRenewStatus":1,"environment":"Production","isInBillingRetryPeriod":true,"gracePeriodExpiresDate":1770508800000,"signedDate":1769904001000}"#
+
+/// How the book stands to a paper at a time.
+fn BookOfSales.asked(mut me: BookOfSales, words: str, player: str, now: i64) -> str needs { std.sys.Fs } fails { Refused, BrokenBook } {
+    match me.claim("till", apple_sale(a_plan(), signed(words), now)?, "club", player, now)? { .Yes { sale, .. } => "${sale.standing(now)}".replace("Standing.", ""), .No(why) => why }
+}
+
+test "a subscription is active, in grace, ended or refunded" {
+    provide { std.sys.MemFs } {
+        let (day, end): (i64, i64) = (86400000, 1769904000000)
+        let book = BookOfSales {}
+        assert book.asked(CLUB, ADA, THEN)? == "Active" && book.asked(CLUB, ADA, end - 1)? == "Active" && book.asked(CLUB, ADA, end)? == "the subscription has ended"
+        // The payment fails, and Apple gives the player seven days.
+        let told = std.json.decode<Payload>(notice(CLUB, RENEWAL))?
+        book.note("till", apple_notice(a_plan(), told.paper, end + 2000)? ?? fail refuse("no sale"))?
+        assert book.asked(CLUB, ADA, end + 6 * day)? == "Grace" && book.asked(CLUB, ADA, end + 7 * day)? == "the subscription has ended"
+        assert book.asked(CLUB, BEN, end + 6 * day)? == "another player has this sale"
+        // The next month is paid. The paper of the first one stays worth nothing by itself.
+        let next = CLUB.replace("3001", "3002").replace("\"purchaseDate\":1767225600000", "\"purchaseDate\":1769904000000").replace("1769904000000,\"type", "1772323200000,\"type").replace("\"signedDate\":1767225600000", "\"signedDate\":1769990400000")
+        assert next.contains("\"expiresDate\":1772323200000") && book.asked(next, ADA, end + 10 * day)? == "Active" && book.asked(CLUB, ADA, end + 10 * day)? == "Active"
+        // A refund of the second month, then old papers.
+        let back = next.replace("\"signedDate\":1769990400000", "\"signedDate\":1770768000000,\"revocationDate\":1770767000000")
+        assert book.asked(back, ADA, end + 11 * day)? == "the shop took it back"
+        for old in [next.clone(), CLUB.clone(), CLUB.replace("\"signedDate\":1767225600000", "\"signedDate\":1770768100000"), next.clone()] { assert book.asked(old, ADA, end + 11 * day)? == "the shop took it back" }
+        // A purchase after that counts only when Apple signed it after the refund.
+        let third = next.replace("3002", "3003").replace("\"purchaseDate\":1769904000000", "\"purchaseDate\":1769990000000")
+        assert book.asked(third, ADA, end + 11 * day)? == "the shop took it back" && book.asked(third.replace("\"signedDate\":1769990400000", "\"signedDate\":1770768200000"), ADA, end + 11 * day)? == "Active"
+    }
+}
+
+test "the parts of a notification must belong together" {
+    for renewal in [RENEWAL.replace("3000", "4000"), RENEWAL.replace("Production", "Sandbox")] {
+        let told = std.json.decode<Payload>(notice(CLUB, renewal))?
+        assert (try apple_notice(Plan { tests: true, ..a_plan() }, told.paper, 1769904002000)) is .Err(_)
+    }
+}
+
+test "a book that cannot be read or written gives nothing" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test } {
+        provide { Post(a_plan()) } { assert answer_to(letter("apple", "gems", ADA, signed(GEMS))) == "200 yes gems 1 new" }
+        let kept = std.sys.Fs.read_text("till/$BOOK")?
+        // The computer went off in the middle of a line.
+        std.sys.Fs.write("till/$BOOK", std.bytes.of_str("$kept${kept.lines()[1][0..70]}"))?
+        provide { Post(a_plan()) } { assert answer_to(letter("apple", "gems", BEN, signed(GEMS))) == "200 no another player has this sale" }
+        assert std.sys.Fs.read_text("till/$BOOK")? == kept
+        for broken in ["", "$kept\n", kept.replace(" gems ", " "), "x$kept"] {
+            std.sys.Fs.write("till/$BOOK", std.bytes.of_str(broken))?
+            provide { Post(a_plan()) } { assert answer_to(letter("apple", "gems", BEN, signed(GEMS))).starts_with("500 ") }
+            assert std.sys.Fs.read_text("till/$BOOK")? == broken
+        }
+    }
+}
+
+test "what is no question gets no answer about a sale" {
+    provide { std.sys.MemFs, bl.Log.Off, std.sys.Clock.Live, std.sys.Process.Test, Post(a_plan()) } {
+        let good = letter("apple", "gems", ADA, "a.b.c")
+        assert answer_to(good) == "200 no the proof has not the form of a signed sale"
+        for (from_, to) in [("sale 1", "sale 2"), ("shop apple", "shop steam"), ("product gems", "product "), ("product gems", "product a b"), (ADA, ADA[0..31]), (ADA, "0123456789ABCDEF0123456789ABCDEF"), ("proof a.b.c", "proof "), ("proof a.b.c", "proof a\"b"), ("proof a.b.c", "proof a\nproof b"), ("shop apple\n", "")] { assert answer_to(good.replace(from_, to)).starts_with("422 ") }
+        assert answer_to("").starts_with("422 ") && answer_to(std.text.repeat("a", 140000)).starts_with("413 ")
+        assert answer_to(letter("google", "gems", ADA, "token")) == "200 no this server checks no sales of Google"
+        for path in ["/sales", "/apple", "/", "/sales.txt", "/../till/sales.txt"] { assert bl.server.Worker.respond(bl.Req.get(path)).status == 404 }
+        assert bl.server.Worker.respond(bl.Req.get("/healthz")).status == 200
+        assert !std.sys.Fs.exists("till/$BOOK")?
+    }
+}
+
+test "the environment makes the plan, and one that checks nothing does not start" {
+    let both = plan_of([("TILL_ADDRESS", "0.0.0.0"), ("TILL_PORT", "81"), ("TILL_FOLDER", "room"), ("TILL_APPLE", "com.example.coins"), ("TILL_GOOGLE", "com.example.coins"), ("TILL_GOOGLE_KEY", "key.json")]) ?? fail refuse("no plan")
+    assert both.address == [0, 0, 0, 0] && both.port == 81 && both.folder == "room" && both.apple == "com.example.coins" && both.google_key == "key.json" && !both.tests && both.roots == [apple_root()] && both.google_root == ""
+    let wrong: Vec<Vec<(str, str)>> = [[], [("TILL_APPLE", "")], [("TILL_APPLE", "a b")], [("TILL_GOOGLE", "com.example.coins")], [("TILL_GOOGLE_KEY", "key.json")], [("TILL_APPLE", "a"), ("TILL_PORT", "70000")], [("TILL_APPLE", "a"), ("TILL_TESTS", "true")], [("TILL_APPLE", "a"), ("TILL_ADDRESS", "1.2.3")]]
+    for words in wrong { assert plan_of(words).is_none() }
+}

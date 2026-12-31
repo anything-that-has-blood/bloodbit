@@ -1,0 +1,112 @@
+/// Google is played here by a small server on this computer. The true one was never asked.
+namespace till
+
+const BOUGHT: str = r#"{"kind":"androidpublisher#productPurchaseV2","productLineItem":[{"productId":"gems","productOfferDetails":{"offerTags":[],"quantity":3,"refundableQuantity":3,"consumptionState":"CONSUMPTION_STATE_YET_TO_BE_CONSUMED"}}],"purchaseStateContext":{"purchaseState":"PURCHASED"},"orderId":"GPA.1-2","regionCode":"DE","purchaseCompletionTime":"2026-01-01T00:00:00Z","acknowledgementState":"ACKNOWLEDGEMENT_STATE_PENDING"}"#
+
+fn g_plan() -> Plan { Plan { google: "com.example.coins", google_key: "key.json" } }
+
+/// What the server makes of an answer of Google.
+fn read_as(plan: Plan, text: str) -> str {
+    try { let sale = google_sale(plan, text, "token", "gems", THEN)?; "${sale.count}${if sale.back { " back" } else { "" }}${if sale.is_test { " test" } else { "" }}" } catch { Refused { why } => why, Silent { why } => "silent: $why" }
+}
+
+test "an answer of Google counts only when it says all that is needed" {
+    assert read_as(g_plan(), BOUGHT) == "3"
+    assert read_as(g_plan(), BOUGHT.replace("\"PURCHASED\"", "\"PENDING\"")) == "the payment is not there yet"
+    assert read_as(g_plan(), BOUGHT.replace("\"PURCHASED\"", "\"CANCELLED\"")) == "3 back"
+    assert read_as(g_plan(), BOUGHT.replace("\"refundableQuantity\":3", "\"refundableQuantity\":2")) == "2"
+    for left in ["\"refundableQuantity\":0,", ""] { assert read_as(g_plan(), BOUGHT.replace("\"refundableQuantity\":3,", left)) == "0 back" }
+    assert read_as(g_plan(), BOUGHT.replace("gems", "castle")) == "the sale is for something else"
+    let trial = BOUGHT.replace("\"orderId\"", "\"testPurchaseContext\":{\"fopType\":\"TEST\"},\"orderId\"")
+    assert read_as(g_plan(), trial) == "the sale is only a test" && read_as(Plan { tests: true, ..g_plan() }, trial) == "3 test"
+    for broken in ["", "[]", "{}", BOUGHT.replace("\"PURCHASED\"", "\"PURCHASE_STATE_UNSPECIFIED\""), BOUGHT.replace("purchaseStateContext", "other"), BOUGHT.replace("productOfferDetails", "other"), "$BOUGHT{}"] { assert read_as(g_plan(), broken).starts_with("silent: ") }
+}
+
+test "a token cannot change the address or the settings of curl" {
+    for bad in ["", "a b", "a\"b", "a\nurl", "a\\b", "a%2f", "a?b", "a#b", "ä"] { assert !is_plain(bad) }
+    assert is_plain("abc.AO-J1Oz_9")
+}
+
+/// What the stand-in heard, and the right that it takes now.
+struct Heard { asked: Vec<str> = [], entries: u64 = 0, right: str = "" }
+
+/// The stand-in: it lets in who shows a signature that `openssl` finds true, and knows some tokens.
+fn stand_in(folder: str, request: str, mut heard: Heard) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Silent } {
+    let end = request.find("\r\n\r\n") ?? 0
+    let body = request[end + 4..request.len()].clone()
+    let first = request.lines()[0].clone()
+    if first == "POST /token HTTP/1.1" {
+        let start = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion="
+        if !body.starts_with(start) { return ("400 Bad Request", "{}") }
+        let shown = body[start.len()..body.len()].clone()
+        let parts = shown.split(".")
+        put("$folder/heard", "${parts[0]}.${parts[1]}")?
+        std.sys.Fs.write("$folder/heard_mark", std.enc.base64_decode_vec(std.bytes.of_str(parts[2]), .UrlNoPad) ?? []) ?? fail Silent { why: "write" }
+        let _ = run("openssl", ["dgst", "-sha256", "-verify", "$folder/open", "-signature", "$folder/heard_mark", "$folder/heard"])?
+        heard.asked.push(std.text.from_utf8(std.enc.base64_decode_vec(std.bytes.of_str(parts[1]), .UrlNoPad) ?? []) ?? "")
+        heard.entries += 1
+        heard.right = "right-${heard.entries}"
+        return ("200 OK", "{\"access_token\":\"${heard.right}\",\"expires_in\":3599,\"token_type\":\"Bearer\"}")
+    }
+    let token = first.split(" ")[1]
+    heard.asked.push(token.clone())
+    if !request.contains("Authorization: Bearer ${heard.right}\r\n") { return ("401 Unauthorized", "{}") }
+    match token {
+        "/androidpublisher/v3/applications/com.example.coins/purchases/productsv2/tokens/good" => ("200 OK", BOUGHT.clone())
+        "/androidpublisher/v3/applications/com.example.coins/purchases/productsv2/tokens/moved" => ("302 Found\r\nLocation: /androidpublisher/v3/applications/com.example.coins/purchases/productsv2/tokens/good", "")
+        "/androidpublisher/v3/applications/com.example.coins/purchases/productsv2/tokens/ill" => ("500 Internal Server Error", "{}")
+        _ => ("404 Not Found", "{\"error\":{\"code\":404}}")
+    }
+}
+
+/// Answers one connection after the other until the test is over.
+fn play_google(listener: std.os.Fd, folder: str, over: std.sync.Atomic<bool>, heard: std.sync.Mutex<Heard>) needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    while !over.load(.Acquire) {
+        if !fileserver.heard(listener, 20000000)? { continue }
+        let socket = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move socket)
+        let bytes = std.bytes.Bytes.with_capacity(4096)
+        let head = fileserver.read_head(socket, mut bytes)? ?? continue
+        let text = std.text.from_utf8(bytes.view_of()[0..head].to_vec()) ?? continue
+        let more: u64 = 0
+        for line in text.lines() { if line.lower().starts_with("content-length: ") { more = std.num.parse_u64(line[16..line.len()].trim()) ?? 0 } }
+        while bytes.len() < head + more { if !fileserver.heard(socket, 1000000000)? || std.sys.Net.recv_upto(socket, mut bytes, 65536)? == 0 { break } }
+        let request = std.text.from_utf8(bytes.view_of().to_vec()) ?? continue
+        let (status, words) = std.sync.Mutex.with<Heard, (str, str)>(heard) { mut heard => stand_in(folder, request, mut heard) ?? ("403 Forbidden", "{}") }
+        std.sys.Net.send(socket, std.bytes.of_str("HTTP/1.1 $status\r\nContent-Length: ${words.len()}\r\nConnection: close\r\n\r\n$words"))?
+    }
+}
+
+test "Google is asked with a right from the service account, and what it says counts" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bl.Log.Off } {
+        let folder = run("mktemp", ["-d"])?.trim().clone()
+        defer { std.sys.Fs.remove_tree(folder) ?? {} }
+        let _ = run("openssl", ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "$folder/own"])?
+        let _ = run("openssl", ["pkey", "-in", "$folder/own", "-pubout", "-out", "$folder/open"])?
+        put("$folder/key.json", "{\"type\":\"service_account\",\"client_email\":\"till@example.com\",\"private_key\":${std.json.encode(std.sys.Fs.read_text("$folder/own")?)}}")?
+        let listener = fileserver.open(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let address = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let plan = Plan { google: "com.example.coins", google_key: "$folder/key.json", folder: "$folder/till", google_root: address.clone(), google_entrance: "$address/token" }
+        let over = std.sync.Atomic.new(false)
+        let heard = std.sync.Mutex.new(Heard {})
+        let told: Vec<str> = []
+        scope {
+            let server = fork { play_google(listener, folder, over, heard)? }
+            defer over.store(true, .Release)
+            provide { Post(plan) } {
+                for (player, product, token) in [(ADA, "gems", "good"), (ADA, "gems", "good"), (BEN, "gems", "good"), (ADA, "castle", "good"), (ADA, "gems", "bad"), (ADA, "gems", "ill"), (ADA, "gems", "moved"), (ADA, "gems", "a/../good")] { told.push(answer_to(letter("google", product, player, token))) }
+                // Google takes the right back before its end: the server gets a new one, once.
+                std.sync.Mutex.with<Heard, ()>(heard) { mut heard => heard.right = "gone" }
+                told.push(answer_to(letter("google", "gems", ADA, "good")))
+            }
+            over.store(true, .Release)
+            let _ = std.tasks.Task.join(move server)
+        }
+        let heard = std.sync.Mutex.into_inner(move heard)
+        let later = "503 The shop does not answer. Ask again later."
+        assert told == ["200 yes gems 3 new", "200 yes gems 3 known", "200 no another player has this sale", "200 no the sale is for something else", "200 no Google does not know the sale", later.clone(), later, "200 no Google does not know the sale", "200 yes gems 3 known"]
+        assert heard.entries == 2 && heard.asked[0].starts_with("{\"iss\":\"till@example.com\",\"scope\":\"$RIGHT\",\"aud\":\"$address/token\",\"iat\":")
+        assert heard.asked.contains("/androidpublisher/v3/applications/com.example.coins/purchases/productsv2/tokens/a%2F..%2Fgood")
+    }
+}
