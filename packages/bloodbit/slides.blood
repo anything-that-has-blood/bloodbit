@@ -12,13 +12,13 @@ const JUMPS: f32 = 0.12
 /// What the limbs of one figure did while somebody watched.
 struct Watched { node: Node, feet: Vec<u64>, tall: f32, was: Vec<geo.Place> = [], ways: Vec<f32> = [], older: Vec<f32> = [], place: geo.Place = geo.Place.ZERO, low: u64 = 0, slid: f32 = 0.0, went: f32 = 0.0, jump: Option<(u32, f32)> = Option.None }
 
-/// The figures of a scene over some turns: `watching.look(scene)` after each turn, then `watching.faults(scene)`.
+/// The figures of a scene over some turns: `watching.look(scene)` after each turn, then `watching.faults(scene)`. In a game with `space.pulls` it needs the space too: `watching.look(scene, space)`.
 pub struct Watching { seen: Vec<Watched> = [] }
 
 /// A figure that moves badly, and how.
 pub struct Slide { pub node: Node, pub text: str }
 
-pub fn Watching.look(mut me: Watching, scene: Scene) {
+pub fn Watching.look(mut me: Watching, scene: Scene, space: bump.Space = bump.Space {}) {
     for puppet in scene.puppets {
         if !scene.alive(puppet.node) || !scene.shown(puppet.node) || puppet.players.is_empty() || scene.kits[puppet.model.index.to_u64()].model.skeletons.is_empty() { continue }
         let at = me.seen.len()
@@ -32,29 +32,41 @@ pub fn Watching.look(mut me: Watching, scene: Scene) {
         let flies = if puppet.paces is .Some(paces) { paces.flies } else { false }
         // Small ones in a crowd wait with their limbs on purpose: see `Sparing`.
         if puppet.every > 1 { me.seen[at].forget(); continue }
-        me.seen[at].look(scene, puppet.limbs, flies)
+        me.seen[at].look(scene, puppet.limbs, scene.up_of(puppet, space, me.seen[at].tall), flies)
     }
 }
+
+/// The way up for a figure: as things fall at its body, or as `plant` and `prowl` found it when the space does not tell. Nothing where nothing pulls, because no foot stands there.
+fn Scene.up_of(me: Scene, puppet: Puppet, space: bump.Space, tall: f32) -> Option<geo.Vec3> {
+    if !space.pulls.is_empty() || space.gravity.x != 0.0 || space.gravity.z != 0.0 { return up_at(space, me.world_position(puppet.node).add(me.world_turn(puppet.node).apply(UP).scale(tall * 0.5))) }
+    let stands = if puppet.footing is .Some(footing) { footing.stands } else if puppet.treading is .Some(treading) { treading.stands } else { geo.Quat.IDENTITY }
+    .Some(if stands == geo.Quat.IDENTITY { UP } else { stands.apply(UP) })
+}
+
+/// How high a place is: over y = 0 as ever, and with another up over `from_`.
+fn altitude(at: geo.Place, from_: geo.Place, up: geo.Vec3) -> f64 { if up == UP { at.y } else { higher(at, from_, up) } }
 
 /// The next look begins anew, and what the figure did before still counts.
 fn Watched.forget(mut me: Watched) { me.was.clear(); me.older.clear(); me.ways.clear() }
 
-fn Watched.look(mut me: Watched, scene: Scene, limbs: [Node], flies: bool) {
+fn Watched.look(mut me: Watched, scene: Scene, limbs: [Node], upward: Option<geo.Vec3>, flies: bool) {
+    let up = upward ?? UP
     let place = scene.world_position(me.node)
     let now: Vec<geo.Place> = []
     for limb in limbs { now.push(if scene.alive(limb) { scene.world_position(limb) } else { place }) }
     let low: u64 = 0
-    let (lowest, highest) = (now[0].y, now[0].y)
-    for one in now { lowest = std.num.min(lowest, one.y); highest = std.num.max(highest, one.y) }
-    let stands = !flies && (highest - lowest).to_f32() > me.tall * UPRIGHT
-    for i in 1..me.feet.len() { if now[me.feet[i]].y < now[me.feet[low]].y { low = i } }
+    let heights = [altitude(one, place, up) for one in now]
+    let (lowest, highest) = (heights[0], heights[0])
+    for one in heights { lowest = std.num.min(lowest, one); highest = std.num.max(highest, one) }
+    let stands = !flies && upward.is_some() && (highest - lowest).to_f32() > me.tall * UPRIGHT
+    for i in 1..me.feet.len() { if heights[me.feet[i]] < heights[me.feet[low]] { low = i } }
     if me.was.len() == now.len() && place.distance_to(me.place) < me.tall * 0.5 {
         let ways: Vec<f32> = []
         for i in 0..now.len() { ways.push(now[i].sub(place).distance_to(me.was[i].sub(me.place)) / me.tall) }
         if me.older.len() == ways.len() { for i in 0..ways.len() { if me.ways[i] > JUMPS && me.older[i] < JUMPS * 0.25 && ways[i] < JUMPS * 0.25 && me.jump is .None { me.jump = .Some((i.to_u32(), me.ways[i] * me.tall)) } } }
         me.older = std.mem.replace(mut me.ways, move ways)
-        if stands && me.feet.len() > 1 && low == me.low && (now[me.feet[low]].y - place.y).to_f32() < me.tall * 0.1 { me.slid += now[me.feet[low]].sub(me.was[me.feet[low]]).with_y(0.0).length() }
-        me.went += place.sub(me.place).with_y(0.0).length()
+        if stands && me.feet.len() > 1 && low == me.low && (heights[me.feet[low]] - altitude(place, place, up)).to_f32() < me.tall * 0.1 { me.slid += flat(now[me.feet[low]].sub(me.was[me.feet[low]]), up).length() }
+        me.went += flat(place.sub(me.place), up).length()
     } else { me.older.clear(); me.ways.clear() }
     me.low = low
     me.place = place

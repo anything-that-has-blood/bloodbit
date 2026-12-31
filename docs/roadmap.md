@@ -191,7 +191,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 Core, because many games use them:
 
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): `app.lever` reads them, also several for one player, on the desktop and in browsers, the player sets them, and `app.grip` pushes back ([devices.md](devices.md)). Open: a person who tries it with a true wheel, also the force.
-- **Wind and gravity for each place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): there, with a small planet to walk on ([moonlet](../examples/moonlet/moonlet.blood)). Left: the check of motion knows only y as "down", and walls do not stop the wind by themselves.
+- **Wind and gravity for each place** ([#107](https://github.com/anything-that-has-blood/bloodbit/issues/107)): there, with a small planet to walk on ([moonlet](../examples/moonlet/moonlet.blood)). Left: walls do not stop the wind by themselves.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): the air, the clouds and the stars work ([sky.md](sky.md)), also in a picture of only rays and in probes. On an RTX 3070 `aloft` takes 2.6 ms. Open: phones.
 
 Optional packages and a tool. They wait until a game needs them:
