@@ -41,6 +41,7 @@ fn bodies(mut me: Yard, mut app: bloodbit.App, step: |mut bump.Space, f32| -> ()
 
 - **It hangs** where you say: `stuff.hang(lump, near)` holds one grain, `hang_side(lump, .Top)` a whole side, `tie` and `tie_side` hold it on a body and pull at the body. Each gives a `Hook`: `move_hook(hook, to)` takes it along, as a hand does, and `let_go(hook)` ends it.
 - **It feels `scene.wind`** with its gusts, draughts and calm places. The air pushes each triangle by the way that it faces, so a flag stands in a strong wind, flaps, and hangs down in a calm.
+- **It stops what flies into it**: a stone, a crate or a hull of any weight goes as far as the threads and the hooks let it, takes the cloth along in a cone, and stays on its side. A cloth with `tears` lets it through only where its threads tear.
 - **It tears** along the threads that are drawn too hard: a load, a storm, or a stone that flies through. `stuff.rips` has the places of the last step, for a sound; `stuff.hole(lump, at, radius)` is a shot or a burn.
 - **Any form**: `stuff.sheet(cloth, points, corners, at)` makes a cloth of your own triangles.
 - For the clothes of a figure take [`scene.drape`](rigging.md#a-face-hands-and-a-coat): it moves bones, costs much less and works for a crowd.
@@ -72,6 +73,11 @@ The best of 200 steps on an Intel Xeon with 2.3 GHz, one thread, while the compu
 | 24 flags and 24 cushions apart | 14,616 | 81,648 | 20 |
 
 Pieces that sleep need nothing. With `cell: 0.15` a flag of this size is still good from 10 metres away and needs less than half.
+
+**A heavy thing that hits a light cloth** gets more than that. A round hands a push on by one thread, and a stone of 2.5 kg weighs 2,000 times as much as a grain, so it drew the threads near it to three times their length and more before the hooks felt it, and then slipped between them.
+So the way through the cloth from the place of the hit to each grain and to each hook is measured once in each small step: a grain that is farther behind than that way is long comes along, the stone pays for it with its speed, and it stops where the hooks hold the cloth.
+A stone that would go past half of its size in a small step gets up to four times as many of them. This begins when a body goes farther than its size in a step, or when its weight in grains times its way is more than the rounds can hold. All else is solved as before.
+While it catches a stone of 2.5 kg at 14 m/s, a cloth of 425 grains needs 3.5 ms for a step, and it needed 4.2 ms when the stone slipped through; a flag in the wind needs 0.6 ms (`blood bench packages/matter`, a Mac with a load of 9, where the same code differs by a quarter from run to run).
 
 ## Water that flows
 
@@ -141,5 +147,5 @@ Fire, sparks, dust and smoke in the open are cheaper as [particles](api.md), whi
 
 - A cloth does not touch itself, so a very loose one can pass through its own folds.
 - Walkers and the lines of `bump.Space` do not see pieces. Use `stuff.ray`, and let a body without weight follow the player with `space.put`: it pushes cloth and cushions away.
-- A body that is much heavier than a cloth and very fast can still slip through a cloth that never tears. A stone of 1 kg at 14 m/s is caught by 0.7 kg of cloth, one of 2.5 kg only just. Give such a cloth `tears`.
+- A box of more than 20 kg at more than 20 m/s can still come through silk (0.05 kg for each square metre). Of 1,600 throws by chance, with 0.1 to 50 kg and 1 to 35 m/s at cloths of all kinds, 4 did, and 2 stones of 8 cm at 27 m/s went through a cloth with `cell` 0.13. Before `matter` caught them it was 156. Give silk `tears`.
 - A body that is smaller than half of `cell` can fall through: take a smaller `cell` for stones and coins.

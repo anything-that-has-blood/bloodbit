@@ -1,0 +1,222 @@
+/// A heavy thing that a light cloth stops. The links hand a push on by one grain in each round, so a stone was far past the cloth before the ties felt it.
+/// The way through the cloth from the place that it hits tells at once how far the ties let it go, and how far each grain can stay behind.
+namespace matter
+
+/// The first place where a body meets a cloth in this small step.
+struct Catch {
+    piece: u32
+    rock: u32
+    /// The place on the body, and the way out of it there, in the body.
+    inner: geo.Vec3
+    normal: geo.Vec3
+    /// How many metres of cloth lie between that place and each grain.
+    ways: Vec<f32> = []
+    /// Along `out` the cloth lets the place go to here.
+    out: geo.Vec3 = geo.Vec3.ZERO
+    last: f32 = std.f32.INFINITY
+}
+
+/// Only a body with so many times the weight of a grain needs this: the links carry a lighter one.
+const HEAVY: f32 = 40.0
+/// So many grains, each going as far as a thread is long in a step, are what the rounds stop without help.
+const HARD: f32 = 1500.0
+/// How much longer than at rest the way from the place of the hit to a grain can be.
+const DRAWN: f32 = 1.05
+/// At most so many times more small steps for a fast body.
+const FINEST: u64 = 4
+/// So far a cloth slides over the body in any small step, beside the way that the body goes in it.
+const SLIDE: f32 = 0.01
+
+/// How many times more small steps the isle needs, or 0 when the rounds are enough: no body goes past half of its size in a step, and none pushes so hard that the threads would have to stretch.
+/// In one small step no body goes farther than about half of its size, or a cloth would be past its middle before it is found.
+fn Isle.hits(isle: Isle, seconds: f32) -> u64 {
+    let most: u64 = 0
+    let goes = [piece.goes() for piece in isle.pieces]
+    for press in isle.presses {
+        let rock = isle.rocks[press.rock.to_u64()]
+        let k = press.piece.to_u64()
+        let grains = rock.heavy * isle.pieces[k].light[press.grains[0].to_u64()]
+        if rock.light == 0.0 || isle.pieces[k].inside.is_some() || grains < HEAVY { continue }
+        let way = rock.speed.sub(goes[k]).length() * seconds
+        let (at, _, _) = isle.pieces[k].place_of(press.grains, press.shares, isle.pieces[k].light, isle.pieces[k].at)
+        let deep = std.f32.max(rock.at.add(rock.turn.apply(press.inner)).sub(at).dot(rock.turn.apply(press.normal)), 0.0)
+        if way > rock.size() || grains * (way + deep) > HARD * isle.pieces[k].links[0].long {
+            most = std.num.max(most, std.num.clamp((way / (SMALL.to_f32() * rock.size())).to_u64() + 1, 1, FINEST))
+        }
+    }
+    most
+}
+
+/// How far its weight lies from its middle, along the axis where that is least: about two thirds of the radius of a ball.
+fn Rock.size(rock: Rock) -> f32 { std.f32.sqrt(rock.light / std.f32.max(rock.ease.x.x, std.f32.max(rock.ease.y.y, rock.ease.z.z))) }
+
+fn Isle.find_catches(isle: Isle, space: bump.Space, h: f32) -> Vec<Catch> {
+    let first: Vec<(u32, u32, f32, u64)> = []
+    for i in 0..isle.presses.len() {
+        let press = isle.presses[i]
+        let piece = isle.pieces[press.piece.to_u64()]
+        let rock = isle.rocks[press.rock.to_u64()]
+        if piece.inside.is_some() || rock.light == 0.0 || rock.heavy * piece.light[press.grains[0].to_u64()] < HEAVY { continue }
+        let (arm, normal) = (rock.turn.apply(press.inner), rock.turn.apply(press.normal))
+        let goes = rock.speed.add(rock.more)
+        let (at, speed, _) = piece.place_of(press.grains, press.shares, piece.light, piece.speed)
+        let gap = at.sub(rock.at.add(arm)).add(speed.sub(rock.goes_at(arm)).scale(h)).dot(normal) - press.round
+        if gap >= 0.0 { continue }
+        // The side that goes ahead counts, and below for a body that lies there.
+        let ahead = goes.add(isle.pulls[press.piece.to_u64()].scale(0.1)).dot(normal)
+        let known = false
+        for one in mut first { if one.0 == press.piece && one.1 == press.rock { known = true; if ahead > one.2 { one = (press.piece, press.rock, ahead, i) } } }
+        if !known { first.push((press.piece, press.rock, ahead, i)) }
+    }
+    [isle.catch_at(space, isle.presses[one.3], h) for one in first]
+}
+
+fn Isle.catch_at(isle: Isle, space: bump.Space, press: Press, h: f32) -> Catch {
+    let piece = isle.pieces[press.piece.to_u64()]
+    let rock = isle.rocks[press.rock.to_u64()]
+    let catch_ = Catch { piece: press.piece, rock: press.rock, inner: press.inner, normal: press.normal, out: rock.turn.apply(press.normal) }
+    let starts: Vec<(u32, u32, f32)> = []
+    if press.shares.x == 1.0 { starts.push((press.grains[0], 0, 0.0)) } else {
+        let on = piece.rest[press.grains[0].to_u64()].scale(press.shares.x).add(piece.rest[press.grains[1].to_u64()].scale(press.shares.y)).add(piece.rest[press.grains[2].to_u64()].scale(press.shares.z))
+        for grain in press.grains { starts.push((grain, 0, on.distance_to(piece.rest[grain.to_u64()]))) }
+    }
+    catch_.ways = [way.1 for way in piece.ways_from(starts)]
+    if piece.tears == 0.0 { catch_.last = piece.last_of(space, catch_.ways, rock.at.add(rock.turn.apply(press.inner)), catch_.out, rock.speed.add(rock.more).length() * h + SLIDE) }
+    catch_
+}
+
+/// How far along `out` the cloth can go at a place before the ties hold it. Each tie leaves a ball of room round it, and the cloth may slide sideways by `slide`: the end is the last height at which all the balls still share a place.
+fn Piece.last_of(piece: Piece, space: bump.Space, ways: [f32], at: geo.Vec3, out: geo.Vec3, slide: f32) -> f32 {
+    let x = (if std.f32.abs(out.x) < 0.6 { geo.Vec3.RIGHT } else { geo.Vec3.UP }).cross(out).normalized()
+    let y = out.cross(x)
+    // In each direction only the tie counts that holds first.
+    let tight: [(f32, geo.Vec3, f32); 8] = [(std.f32.INFINITY, geo.Vec3.ZERO, 0.0); 8]
+    for tie in piece.ties {
+        let long = ways[tie.grain.to_u64()] * SPARE
+        if long >= std.f32.INFINITY || tie.body != bump.Body.NONE && space.alive(tie.body) && space.weight(tie.body) > 0.0 { continue }
+        let from_ = piece.at[tie.grain.to_u64()].sub(at)
+        let one = geo.vec3(from_.dot(x), from_.dot(y), from_.dot(out))
+        let room = long * long - one.x * one.x - one.y * one.y
+        let lets = one.z + if room > 0.0 { std.f32.sqrt(room) } else { std.f32.sqrt(-room) * -1.0 }
+        let k = (if one.x > 0.0 { 1u64 } else { 0 }) + (if one.y > 0.0 { 2u64 } else { 0 }) + if std.f32.abs(one.x) > std.f32.abs(one.y) { 4u64 } else { 0 }
+        if lets < tight[k].0 { tight[k] = (lets, one, long) }
+    }
+    let balls = [(one.1, one.2) for one in tight if one.0 < std.f32.INFINITY]
+    if balls.is_empty() { return std.f32.INFINITY }
+    // It is somewhere below the one that holds first.
+    let high = std.f32.INFINITY
+    for (from_, long) in balls { high = std.f32.min(high, from_.z + long) }
+    // A cloth that is off to a side already slides farther, up to where the balls meet at all.
+    let wide = slide
+    for _ in 0..8 {
+        let (above, low) = (high, high)
+        for _ in 0..24 {
+            if share_place(balls, low, wide) {
+                for _ in 0..12 { let half = (low + above) * 0.5; if share_place(balls, half, wide) { low = half } else { above = half } }
+                return at.dot(out) + low
+            }
+            above = low
+            low -= std.f32.max(0.02, (high - low) * 0.25)
+        }
+        wide *= 2.0
+    }
+    std.f32.INFINITY
+}
+
+/// Whether balls have a place at this height in common. Then either one circle lies in all others, or two of them cross in all others.
+fn share_place(balls: [(geo.Vec3, f32)], height: f32, slide: f32) -> bool {
+    let circles: Vec<(geo.Vec2, f32)> = [(geo.Vec2.ZERO, slide)]
+    for (from_, long) in balls {
+        let room = long * long - (height - from_.z) * (height - from_.z)
+        if room < 0.0 { return false }
+        circles.push((geo.vec2(from_.x, from_.y), std.f32.sqrt(room)))
+    }
+    for i in 0..circles.len() {
+        let (a, r) = circles[i]
+        if in_all(circles, a) { return true }
+        for k in 0..i {
+            let (b, q) = circles[k]
+            let way = b.sub(a)
+            let far = way.length()
+            if far < 1e-6 || far > r + q { continue }
+            let along = (far * far + r * r - q * q) / (2.0 * far)
+            let side = r * r - along * along
+            if side < 0.0 { continue }
+            let (middle, by) = (a.add(way.scale(along / far)), geo.vec2(-way.y, way.x).scale(std.f32.sqrt(side) / far))
+            if in_all(circles, middle.add(by)) || in_all(circles, middle.sub(by)) { return true }
+        }
+    }
+    false
+}
+
+fn in_all(circles: [(geo.Vec2, f32)], at: geo.Vec2) -> bool { for (middle, long) in circles { if at.sub(middle).length() > long + 1e-4 { return false } }; true }
+
+/// The cloth goes where the body goes: no grain stays farther behind than the cloth between is long. The body loses what the grains get.
+fn Isle.drag(mut isle: Isle, catch_: Catch, loose: [f32], h: f32) {
+    let (p, r) = (catch_.piece.to_u64(), catch_.rock.to_u64())
+    let arm = isle.rocks[r].turn.apply(catch_.inner)
+    let on = isle.rocks[r].at.add(arm)
+    let given = geo.Vec3.ZERO
+    for i in 0..catch_.ways.len() {
+        let long = catch_.ways[i] * DRAWN + 0.01
+        if loose[i] == 0.0 || long == std.f32.INFINITY { continue }
+        let way = on.sub(isle.pieces[p].at[i])
+        let far = way.length()
+        if far <= long { continue }
+        let by = way.scale((far - long) / far)
+        isle.pieces[p].at[i] = isle.pieces[p].at[i].add(by)
+        given = given.add(by.scale(1.0 / loose[i]))
+    }
+    if given != geo.Vec3.ZERO { isle.rocks[r].push(given.neg(), geo.Vec3.ZERO, h, 1.0); isle.rocks[r].touched = true }
+}
+
+/// The body stops where the ties hold the cloth.
+fn Isle.hold_catch(mut isle: Isle, catch_: Catch, h: f32) {
+    let r = catch_.rock.to_u64()
+    let rock = isle.rocks[r]
+    let arm = rock.turn.apply(catch_.inner)
+    let on = rock.at.add(arm)
+    let gives = rock.gives(arm, catch_.out)
+    let goes = rock.goes_at(arm).dot(catch_.out)
+    // It is held where it is, and comes back slowly when it is too far already.
+    let over = std.f32.min(on.dot(catch_.out) - catch_.last, (goes + OUT) * h)
+    if over <= 0.0 { return }
+    isle.rocks[r].push(catch_.out.scale(-over / gives), arm, h, geo.clamp(goes * h / over, 0.0, 1.0))
+    isle.rocks[r].touched = true
+}
+
+/// The last word after all rounds: the cloth goes out of the body, whatever that draws at its threads, and what cannot move stops the body. True when it had to.
+fn Isle.clear_press(mut isle: Isle, press: Press, loose: [f32], h: f32) -> bool {
+    let (p, r) = (press.piece.to_u64(), press.rock.to_u64())
+    if isle.pieces[p].inside.is_some() { return false }
+    let rock = isle.rocks[r]
+    let (arm, normal) = (rock.turn.apply(press.inner), rock.turn.apply(press.normal))
+    let on = rock.at.add(arm)
+    let (at, _, gives) = isle.pieces[p].place_of(press.grains, press.shares, loose, isle.pieces[p].at)
+    let deep = press.round * 0.5 - at.sub(on).dot(normal)
+    if deep <= 0.0 { return false }
+    if gives > 0.0 { isle.pieces[p].move_by(press.grains, press.shares, loose, normal.scale(deep / gives)) }
+    let (at, _, _) = isle.pieces[p].place_of(press.grains, press.shares, loose, isle.pieces[p].at)
+    let left = press.round * 0.5 - at.sub(on).dot(normal)
+    if left > 1e-5 && rock.light > 0.0 {
+        let goes = rock.goes_at(arm).dot(normal)
+        isle.rocks[r].push(normal.scale(-left / rock.gives(arm, normal)), arm, h, geo.clamp(goes * h / left, 0.0, 1.0))
+        isle.rocks[r].touched = true
+    }
+    true
+}
+
+/// A cloth stops a body and takes it along, but gives it no more speed than it had against the cloth, and hardly any back.
+fn Rock.stay_calm(mut rock: Rock, more: geo.Vec3, whirl: geo.Vec3, goes: geo.Vec3) {
+    let (was, now) = (rock.speed.add(more).sub(goes), rock.speed.add(rock.more).sub(goes))
+    let fast = was.length()
+    let way = if fast > 1e-6 { was.scale(1.0 / fast) } else { geo.Vec3.ZERO }
+    let on = now.dot(way)
+    let left = now.sub(way.scale(std.f32.min(on + OUT, 0.0)))
+    let most = std.f32.max(fast, OUT)
+    let long = left.length()
+    if long > most { left = left.scale(most / long) }
+    rock.more = left.add(goes).sub(rock.speed)
+    let (spin, most) = (rock.spin.add(rock.whirl), std.f32.max(rock.spin.add(whirl).length(), fast / rock.size()))
+    if spin.length() > most { rock.whirl = spin.scale(most / spin.length()).sub(rock.spin) }
+}

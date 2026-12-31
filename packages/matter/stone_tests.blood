@@ -1,0 +1,140 @@
+namespace matter
+
+/// Whether a body went through a cloth in the last step, also between its begin and its end.
+fn Stuff.went_through(stuff: Stuff, lump: Lump, before: Stuff, at: geo.Place, was: geo.Place) -> bool {
+    let index = stuff.piece(lump) ?? return false
+    let (one, other) = (before.pieces[index].clone(), stuff.pieces[index].at.clone())
+    let start = one.at.clone()
+    let by = before.pieces[index].base.sub(stuff.pieces[index].base)
+    let last = before.seen_from(lump, was)
+    for k in 1..33 {
+        let part = k.to_f32() / 32.0
+        for i in 0..start.len() { one.at[i] = start[i].lerp(other[i].sub(by), part) }
+        let now = Stuff { pieces: Vec.filled(index + 1, one.clone()) }.seen_from(lump, was.add(at.sub(was).scale(part)))
+        if std.f32.abs(now - last) > 7.0 { return true }
+        last = now
+    }
+    false
+}
+
+/// How much of the view from a place a cloth fills, with a sign for its side: a way through the cloth, and no other one, changes it by 4 pi at once.
+fn Stuff.seen_from(stuff: Stuff, lump: Lump, at: geo.Place) -> f32 {
+    let piece = stuff.pieces[stuff.piece(lump) ?? return 0.0]
+    let here = at.sub(piece.base)
+    let sum: f32 = 0.0
+    let i: u64 = 0
+    while i + 2 < piece.corners.len() {
+        let (a, b, c) = (piece.at[piece.corners[i].to_u64()].sub(here), piece.at[piece.corners[i + 1].to_u64()].sub(here), piece.at[piece.corners[i + 2].to_u64()].sub(here))
+        i += 3
+        let (x, y, z) = (a.length(), b.length(), c.length())
+        sum += 2.0 * geo.atan2(a.dot(b.cross(c)), x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y)
+    }
+    sum
+}
+
+/// Throws one thing at a cloth. True when it went through while the cloth stayed whole.
+fn Stuff.lets_through(mut stuff: Stuff, sheet: Lump, mut space: bump.Space, stone: bump.Body, steps: i32) -> bool {
+    let was = stuff.seen_from(sheet, space.at(stone))
+    for _ in 0..steps {
+        let (old, stood) = (stuff.clone(), space.at(stone))
+        space.step(TICK); stuff.step(mut space, bump.Wind {}, TICK)
+        if !stuff.rips.is_empty() { return false }
+        let now = stuff.seen_from(sheet, space.at(stone))
+        if std.f32.abs(now - was) > 6.0 && stuff.went_through(sheet, old, space.at(stone), stood) { return true }
+        was = now
+    }
+    false
+}
+
+test "no stone goes through a cloth that stays whole, whatever its weight, its speed, its angle and the place that it hits" {
+    // The corner of four squares, the middle of an edge, the middle of a square, the middle of a triangle, and beside the middle of the cloth.
+    let places = [geo.vec2(0.0, 0.0), geo.vec2(0.04, 0.0), geo.vec2(0.04, 0.04), geo.vec2(0.0266, 0.0133), geo.vec2(0.33, -0.41)]
+    let k: u64 = 0
+    for sides in [4u64, 2, 1, 0] {
+        for heavy in [1.0f32, 2.5, 25.0] {
+            for fast in [7.0f32, 14.0, 28.0] {
+                for angle in [0.0f32, 0.5, 1.0] {
+                    k += 1
+                    let place = places[k % 5]
+                    let (space, stuff) = (floor(), Stuff {})
+                    let sheet = stuff.cloth(Cloth { across: 1.92, down: 1.76, cell: 0.08 }, geo.place(0.0, 1.6, 0.0))
+                    for side in [Side.Top, .Bottom, .Left, .Right][0..sides] { let _ = stuff.hang_side(sheet, side) }
+                    let way = geo.vec3(geo.sin(angle), 0.0, -geo.cos(angle))
+                    let aim = geo.place(place.x.to_f64(), 1.6 + place.y.to_f64(), 0.0)
+                    let stone = space.add(bump.Shape.Ball { radius: 0.09 }, aim.back(way.scale(0.4)), heavy: heavy, speed: way.scale(fast))
+                    assert !stuff.lets_through(sheet, mut space, stone, 30)
+                }
+            }
+        }
+    }
+}
+
+test "boxes, capsules and hulls of any weight stay on their side too, in cloth of any thread" {
+    for seed in 0i32..60 {
+        let chance = geo.Chance.new(seed)
+        let (space, stuff) = (floor(), Stuff {})
+        let cell = [0.05f32, 0.08, 0.1, 0.13][(chance.single() * 3.99).to_u64()]
+        let dense = [0.05f32, 0.2, 0.6][(chance.single() * 2.99).to_u64()]
+        let tears = [0.0f32, 0.0, 2500.0, 8000.0][(chance.single() * 3.99).to_u64()]
+        let flat = chance.single() < 0.3
+        let sheet = stuff.cloth(Cloth { across: 1.6, down: 1.5, cell, heavy: dense, tears }, geo.place(0.0, 2.0, 0.0), if flat { geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0) } else { geo.Quat.IDENTITY })
+        for side in [Side.Top, .Bottom, .Left, .Right][0..(chance.single() * 4.99).to_u64()] { let _ = stuff.hang_side(sheet, side) }
+        let size = 0.07 + chance.single() * 0.12
+        let corners = [geo.vec3(if i % 2 == 0 { -size } else { size }, if i / 2 % 2 == 0 { -size } else { size * 0.6 }, if i / 4 == 0 { -size } else { size * 0.8 }) for i in 0u32..8]
+        let shape = match seed % 3 { 0 => bump.Shape.Capsule { radius: size * 0.7, height: size * 3.0 }, 1 => bump.Shape.Box { size: geo.vec3(size * 2.0, size * 1.4, size * 1.7) }, _ => space.hull(corners) }
+        let way = (if flat { geo.vec3(chance.single() - 0.5, -1.0, chance.single() - 0.5) } else { geo.vec3(chance.single() * 2.0 - 1.0, chance.single() - 0.5, -1.0) }).normalized()
+        let aim = geo.place(0.0, 2.0, 0.0).add(if flat { geo.vec3(chance.single() - 0.5, 0.0, chance.single() - 0.5) } else { geo.vec3(chance.single() - 0.5, chance.single() - 0.5, 0.0) })
+        let stone = space.add(shape, aim.back(way.scale(0.5)), turn: geo.Quat.turned(geo.vec3(0.6, 0.0, 0.8), chance.single() * 3.0), heavy: geo.pow(10.0, chance.single() * 2.7 - 1.0), speed: way.scale(1.0 + chance.single() * 34.0))
+        assert !stuff.lets_through(sheet, mut space, stone, 50)
+    }
+}
+
+test "a stone of 12 kilograms is stopped where the cloth ends, without drawing it out like rubber or flying back" {
+    let (space, stuff) = (floor(), Stuff {})
+    let sheet = stuff.cloth(Cloth { across: 1.92, down: 1.76, cell: 0.08 }, geo.place(0.0, 1.6, 0.0))
+    for side in [Side.Top, .Bottom, .Left, .Right] { let _ = stuff.hang_side(sheet, side) }
+    let stone = space.add(bump.Shape.Ball { radius: 0.09 }, geo.place(0.0, 1.6, 0.5), heavy: 12.0, speed: geo.vec3(0.0, 0.0, -14.0))
+    let (deepest, drawn, back) = (0.0f64, 0.0f32, 0.0f32)
+    for _ in 0..60 {
+        space.step(TICK); stuff.step(mut space, bump.Wind {}, TICK)
+        deepest = std.f64.min(deepest, space.at(stone).z)
+        drawn = std.f32.max(drawn, stuff.longest(sheet))
+        back = std.f32.max(back, space.speed(stone).z)
+    }
+    assert deepest > -0.25 && drawn < 1.9 && back < 3.0
+}
+
+test "a heavy load lies in a cloth between four sides and comes to rest there" {
+    let (space, stuff) = (floor(), Stuff {})
+    let sheet = stuff.cloth(Cloth { across: 1.6, down: 1.6, cell: 0.1, heavy: 0.5 }, geo.place(0.0, 2.0, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0))
+    for side in [Side.Top, .Bottom, .Left, .Right] { let _ = stuff.hang_side(sheet, side) }
+    let load = space.add(bump.Shape.Box { size: geo.vec3(0.4, 0.3, 0.3) }, geo.place(0.1, 2.6, 0.0), heavy: 40.0)
+    assert !stuff.lets_through(sheet, mut space, load, 300)
+    assert space.at(load).y > 1.75 && space.speed(load).length() < 0.3
+}
+
+test "stones that hit cloths give the same numbers after a save and on all threads" {
+    let (space, stuff) = (floor(), Stuff {})
+    for i in 0..6 {
+        let at = geo.place(i.to_f64() * 4.0, 1.6, 0.0)
+        let sheet = stuff.cloth(Cloth { across: 1.92, down: 1.76, cell: 0.08, tears: if i % 3 == 2 { 900.0 } else { 0.0 } }, at)
+        for side in [Side.Top, .Bottom] { let _ = stuff.hang_side(sheet, side) }
+        let _ = space.add(bump.Shape.Ball { radius: 0.09 }, at.add(geo.vec3(0.05, 0.0, 0.9)), heavy: 2.5 + i.to_f32() * 3.0, speed: geo.vec3(0.0, 1.0, -14.0))
+    }
+    // The save falls into the hit.
+    for _ in 0..5 { space.step(TICK); stuff.step(mut space, bump.Wind {}, TICK) }
+    let paper = papers.read_paper("matter", std.bytes.of_str(papers.text_of(stuff)))
+    let back = papers.Kept.read<Stuff>(mut paper, 0)
+    let paper = papers.read_paper("space", std.bytes.of_str(papers.text_of(space)))
+    let space_back = papers.Kept.read<bump.Space>(mut paper, 0)
+    let (wide, space_wide) = (stuff.clone(), space.clone())
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..40 {
+            space.step(TICK); stuff.step(mut space, bump.Wind {}, TICK)
+            space_back.step(TICK); back.step(mut space_back, bump.Wind {}, TICK)
+            space_wide.step(TICK); wide.step_wide(mut space_wide, bump.Wind {}, TICK)
+        }
+    }
+    assert papers.text_of(stuff) == papers.text_of(back) && papers.text_of(stuff) == papers.text_of(wide)
+    assert papers.text_of(space) == papers.text_of(space_back) && papers.text_of(space) == papers.text_of(space_wide)
+}

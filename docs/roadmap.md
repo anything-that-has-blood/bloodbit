@@ -349,7 +349,7 @@ Use the same room and camera for each comparison. Measure time on the card and m
 ### Worlds
 
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
-12. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): cloth, soft bodies, water that flows, things that break and smoke are there ([matter.md](matter.md)).
+12. **Matter that moves** ([#42](https://github.com/anything-that-has-blood/bloodbit/issues/42)): cloth, soft bodies, water that flows, things that break and smoke are there ([matter.md](matter.md)). A cloth stops heavy and fast things and lets them through only where it tears.
     - Next: what a level with water still lacks: whirls behind pillars, water under a bridge that is its own ground, and a true jet; and the step of the water on all threads, when a game needs more than 64 x 64 m of it.
 13. **A server for a game over a network.** ([#43](https://github.com/anything-that-has-blood/bloodbit/issues/43), in the optional packages `peers` and `realm`) Built late, but nothing before it may make it impossible.
     The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
