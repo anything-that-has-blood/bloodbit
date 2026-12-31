@@ -200,3 +200,88 @@ test "of too many lamps the ones that count most throw shadows, and these come a
         ends_clean(mut renderer)
     }
 }
+
+/// Two rooms side by side with a door between them. The lamps know their rooms.
+fn two_halls(mut old: stage.Stage) -> stage.Stage {
+    let scene = a_stage(mut old)
+    scene.background = geo.Colour.BLACK
+    scene.sun = stage.Sun { energy: 0.0, shadow: false }
+    scene.ambient_energy = 0.0
+    scene.tone = .Clip
+    let _ = scene.still(stage.box(geo.Vec3.ONE), scene.material(scene.look(YARD_LOOK)))
+    turn_halls(mut scene, geo.Transform {})
+    scene
+}
+
+/// Turns and moves all of it, with the camera.
+fn turn_halls(mut scene: stage.Stage, turned: geo.Transform) {
+    let rows: Vec<f32> = []
+    for (at, size) in [(geo.vec3(0.0, -0.1, 0.0), geo.vec3(20.0, 0.2, 20.0)), (geo.vec3(-4.0, 1.5, 0.0), geo.vec3(0.2, 3.0, 8.2)), (geo.vec3(4.0, 1.5, 0.0), geo.vec3(0.2, 3.0, 8.2)), (geo.vec3(0.0, 1.5, -4.0), geo.vec3(8.0, 3.0, 0.2)), (geo.vec3(0.0, 1.5, 4.0), geo.vec3(8.0, 3.0, 0.2)), (geo.vec3(0.0, 1.5, -2.0), geo.vec3(0.2, 3.0, 3.8)), (geo.vec3(0.0, 1.5, 2.5), geo.vec3(0.2, 3.0, 2.8))] {
+        stage.push_instance(mut rows, turned.mul(geo.placed(at, geo.Quat.IDENTITY, size)), geo.Colour.WHITE, geo.Vec4 {})
+    }
+    scene.set_instances(0, move rows)
+    scene.camera = stage.Camera { place: turned.mul(geo.placed(geo.vec3(0.0, 9.5, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, -geo.PI / 2.0), geo.Vec3.ONE)), perspective: true, size: 60.0, near: 0.1, far: 100.0 }
+    let turn = geo.Quat.of_basis(turned.basis)
+    scene.lamps = [stage.Lamp { name: i + 1, at: turned.apply(geo.vec3(i.to_f32() * 4.0 - 2.0, 2.4, 1.0)), energy: 3.0, reach: 7.5, shadow: true, room: .Some(stage.LampRoom { box: geo.Aabb { at: geo.vec3(-1.9, -2.4, -4.9), size: geo.vec3(3.8, 2.9, 7.8) }, turn }) } for i in 0u32..2]
+}
+
+test "a lamp without a shadow picture lights all of its room and nothing behind the walls, however the house is turned" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades rooms")?
+        let old = stage.Stage {}
+        let scene = two_halls(mut old)
+        let first: Vec<u8> = []
+        for turned in [geo.Transform {}, geo.placed(geo.vec3(30.0, 4.0, -7.0), geo.Quat.turned(geo.vec3(0.2, 1.0, -0.4).normalized(), 2.1), geo.Vec3.ONE), geo.placed(geo.vec3(-3.0, 1.0, 9.0), geo.Quat.turned(geo.Vec3.RIGHT, geo.PI), geo.Vec3.ONE)] {
+            turn_halls(mut scene, turned)
+            scene.lamps = [scene.lamps[0]]
+            let mapped = renderer.pixels_of(mut scene)?
+            let bare = scene.lamps[0]
+            scene.lamps[0] = stage.Lamp { shadow: false, room: .None, ..bare }
+            let open = renderer.pixels_of(mut scene)?
+            scene.lamps[0] = stage.Lamp { shadow: false, ..bare }
+            let boxed = renderer.pixels_of(mut scene)?
+            let wide: u64 = 128
+            let (leaks, lit, less) = (0u32, 0u32, 0u32)
+            for i in 0..boxed.len() / 4 {
+                let right = i % wide > wide / 2 + wide / 16
+                if right { if open[i * 4] > 30 { leaks += 1 }; assert boxed[i * 4] == 0 }
+                if i % wide < wide / 2 - 1 && mapped[i * 4] > 20 { lit += 1; if boxed[i * 4].to_i32() < mapped[i * 4].to_i32() - 2 { less += 1 } }
+            }
+            assert leaks > 300 && lit > 1000
+            assert less == 0
+            if first.is_empty() { first = boxed.clone() }
+            // The same picture, but for single pixels on the rim of a wall.
+            let apart: u32 = 0
+            for i in 0..boxed.len() / 4 { if std.num.max(boxed[i * 4], first[i * 4]) - std.num.min(boxed[i * 4], first[i * 4]) > 3 { apart += 1 } }
+            assert apart < 40
+        }
+        ends_clean(mut renderer)
+    }
+}
+
+test "when a lamp gives its shadow picture to the next room, the light in both goes over in small steps" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("shades rooms")?
+        let old = stage.Stage {}
+        let scene = two_halls(mut old)
+        scene.many_lamps = true
+        scene.lamp_views = 6
+        let last: Vec<f32> = []
+        let start: Vec<f32> = []
+        let (most, share) = (0.0f32, 0.0f32)
+        for turn in 0u32..90 {
+            scene.time = turn.to_f32() / 60.0
+            // From the wall into the second room, once, and then the camera stands still.
+            scene.camera.place.origin = geo.vec3(if turn < 40 { -0.2 } else { 0.2 }, 2.8, 0.5)
+            let now = renderer.linear_picture(mut scene)?
+            if turn == 30 { assert renderer.lamps.list.any({ one => one.name == 1 }) && renderer.lamps.holder(1) is .Some(_) }
+            if turn > 40 { for i in 0..now.len() { most = std.f32.max(most, std.f32.abs(now[i] - last[i])) } }
+            if turn == 40 { start = now.clone() }
+            last = move now
+        }
+        for i in 0..last.len() { share = std.f32.max(share, std.f32.abs(last[i] - start[i])) }
+        assert renderer.lamps.holder(2) is .Some(_) && renderer.lamps.holder(1) is .None
+        assert share > 0.1 && most < share * 0.1 + 0.01
+        ends_clean(mut renderer)
+    }
+}

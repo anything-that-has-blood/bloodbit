@@ -31,6 +31,24 @@ What lies beyond the `reach` of a lamp is not in its pictures, so a short reach 
 
 `tools/bit GAME report` tells how many of these pictures a frame painted. `tools/bit suburb.cases level lamps look` shows eight rooms with a lamp in each.
 
+## Lamps that know their room
+
+There are pictures for 4 lamps, or for 8 with `scene.lamp_pictures = 48`. A lamp beyond them shines through walls, except when it knows its room:
+
+```blood
+let inside = geo.Aabb { at: geo.vec3(-2.0, -2.2, -2.0), size: geo.vec3(4.0, 2.6, 4.0) }
+app.scene.lamp(at: .{ y: 2.2 }, reach: 5.5, room: .Some(inside))
+```
+
+The box is seen from the lamp and ends at the faces of the walls, the floor and the ceiling. Behind them the light goes out within 8 cm, so a wall must be 10 cm thick or more. It turns and grows with the node of the lamp.
+
+- A lamp with a shadow picture does not use its room: things throw shadows, and light falls through doors. Without one no thing throws a shadow, and no light leaves the room.
+- With `scene.many_lamps` one goes over into the other in a third of a second, and the lamp of the room in which the camera stands has the first claim to a picture.
+- It costs a few steps for each pixel in reach of the lamp and no memory. What lies behind the walls is no longer shaded.
+- Of lamps in a room that is no box, only the box counts. A panel, a spot and a tube have none.
+
+The rooms of `quarters` and `layout` have theirs by themselves. `tools/bit suburb.cases level flats look` shows forty rooms with a lamp in each.
+
 ## Now: the card picks the copies
 
 Things with the same geometry and the same material are one draw. Before each frame a compute shader (`packages/render/shaders/sieve.glsl`) looks at

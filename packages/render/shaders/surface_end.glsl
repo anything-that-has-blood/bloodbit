@@ -603,6 +603,20 @@ void engine_shine() {
 #endif
 }
 
+// 1 in the room of a lamp and 0 behind its walls, for a place that is seen from the lamp. It ends inside the wall, between 1 and 8 centimetres behind its face. `room_numbers` packs the room.
+float engine_in_room(vec4 room, float last, float reach, vec3 from) {
+    vec3 high = floor(room.xyz / 4096.0);
+    vec3 low = room.xyz - high * 4096.0;
+    float upper = floor(room.w / 65536.0), third = floor(last / 256.0);
+    vec3 part = (vec3(room.w - upper * 65536.0, upper + (last - third * 256.0) * 256.0, third) - 1.0) / 32767.0 - 1.0;
+    float along = dot(part, part);
+    vec4 turn = vec4(2.0 * part, 1.0 - along) / (1.0 + along);
+    vec3 at = mat3(INV_VIEW_MATRIX) * from;
+    at += 2.0 * cross(turn.xyz, cross(turn.xyz, at) + turn.w * at);
+    vec3 behind = max(at - high * (reach / 4095.0), -at - low * (reach / 4095.0));
+    return clamp((0.08 - max(behind.x, max(behind.y, behind.z))) / 0.07, 0.0, 1.0);
+}
+
 void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
     LIGHT = way.xyz;
     ATTENUATION = 1.0;
@@ -619,15 +633,19 @@ void engine_lamp_of(vec4 place, vec4 way, vec4 colour, vec4 more) {
             ATTENUATION *= cone * cone;
         }
         if (ATTENUATION <= 0.0) return;
+        float room = place.w < 1.5 && more.x > 0.0 && (more.y < 0.0 || fract(more.y) > 0.0) ? engine_in_room(way, more.x, colour.w, lit_place - place.xyz) : 1.0;
 #ifdef DEEP_LIGHT
         if (more.y >= 0.0) engine_through += LIGHT_COLOR * engine_lamp_through(int(more.y), place.xyz, away, place.w < 1.5) * (ATTENUATION * engine_far_side() / PI);
 #endif
-        ENGINE_BEHIND(more.y >= 0.0 ? engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5) : 1.0);
+        ENGINE_BEHIND(more.y >= 0.0 ? engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5) : room);
 #ifdef MANY_LAMPS
-        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5), 1.0, fract(more.y) * 2.0));
+        if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(mix(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5), room, fract(more.y) * 2.0));
 #else
         if (more.y >= 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(engine_lamplight(int(more.y), more.z, place.xyz, lit_place, engine_lit_side(), away, place.w < 1.5));
 #endif
+        else if (more.y == -1.0) ATTENUATION *= room;
+        else if (more.y < 0.0 && ENGINE_LAMP_MAPS) ATTENUATION *= ENGINE_MAPPED(room);
+        if (ATTENUATION <= 0.0) return;
     }
     engine_shine();
 }

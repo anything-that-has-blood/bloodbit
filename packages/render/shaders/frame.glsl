@@ -66,7 +66,7 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_sky_top;
     vec4 engine_sky_middle;
     vec4 engine_sky_ground;
-    // Four for each lamp: place and kind; the way to it and the cosine of the rim; colour and reach; the softness, the first shadow picture, the size of its pixels.
+    // Four for each lamp: place and kind; the way to it and the cosine of the rim; colour and reach; the softness, the first shadow picture, the size of its pixels. A point has its room in place of the way, the rim and the softness, see `engine_in_room`.
     vec4 engine_lamps[256];
     mat4 engine_lamp_views[48];
     // From the world to where it was on the last picture.
