@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 sdk=${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}
-ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.2.12479018}
+ndk=${ANDROID_NDK_HOME:-$sdk/ndk/30.0.16248370}
 bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 gradle=9.9.4
 root=$(cd "$bloodbit" && pwd)/.tools/android

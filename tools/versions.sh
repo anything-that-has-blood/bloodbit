@@ -23,7 +23,7 @@ Android Gradle plugin|tools/mobile/android/build.gradle|'com.android.application
 Google Play In-App Review|tools/mobile/android/build.gradle|com.google.android.play:review:|maven|com/google/android/play/review|
 Google Play Games Services|tools/mobile/android/build.gradle|com.google.android.gms:play-services-games-v2:|maven|com/google/android/gms/play-services-games-v2|
 Google Play Billing|tools/mobile/android/build.gradle|com.android.billingclient:billing:|maven|com/android/billingclient/billing|
-Android SDK platform|tools/mobile/android/build.gradle|compileSdk = |android|platforms;android-|
+Android SDK platform|.github/workflows/phones.yml|platforms;android-|android|platforms;android-|
 Android SDK build tools|tools/mobile/android/build.gradle|buildToolsVersion = '|android|build-tools;|
 Android NDK|tools/mobile/android.sh|$sdk/ndk/|android|ndk;|
 Vulkan loader of LunarG|tools/software-vulkan.ps1|sdk.lunarg.com/sdk/download/|vulkan|windows|

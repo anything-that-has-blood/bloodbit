@@ -73,7 +73,7 @@ SDL, NRI and DLSS, which come by their Git tag, the file `extra-models` with DIN
 | --- | --- | --- |
 | [DLSS](https://github.com/NVIDIA/DLSS) 310.9.16 | [NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), closed | `tools/dlss.sh accept`, only by the wish of the user. **A game that is built with it contains it** and follows that licence |
 | Gradle 9.9.4, Android Gradle plugin 9.5.3 | Apache 2.0 | apps for Android, `tools/mobile/android.sh` |
-| Android NDK 27.2.12479018, Android SDK platform 36, Android SDK build tools 36.0.0 | [Android SDK License](https://developer.android.com/studio/terms.html) | the same. The user installs them, and small parts of the NDK are in each app |
+| Android NDK 30.0.16248370, Android SDK platform 37.2, Android SDK build tools 37.0.0 | [Android SDK License](https://developer.android.com/studio/terms.html) | the same. The user installs them, and small parts of the NDK are in each app |
 | [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.49.1 | MIT | the test with fingers on iOS, `tools/mobile/touch` |
 | [cache](https://github.com/actions/cache) 6.1.0 `55cc834`, [checkout](https://github.com/actions/checkout) 7.0.1 `3d3c42e`, [deploy-pages](https://github.com/actions/deploy-pages) 5.0.1 `368f825`, [download-artifact](https://github.com/actions/download-artifact) 8.0.2 `9000827`, [upload-artifact](https://github.com/actions/upload-artifact) 7.0.2 `cf430e0`, [upload-pages-artifact](https://github.com/actions/upload-pages-artifact) 5.0.1 `184611a` | MIT | GitHub Actions of the CI |
 | LLVM for the ready libraries 18, [LLVM](https://github.com/llvm/llvm-project) 20.1.8 on Windows | Apache 2.0 with LLVM exceptions | the compiler in `ready.yml` and `tools/windows/tools.ps1` |

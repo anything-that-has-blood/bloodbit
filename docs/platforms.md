@@ -148,7 +148,7 @@ The engine does this by itself in each game with a window. A browser tells no he
 After the usual setup install JDK 21 (or 17), zip, unzip, Clang with ARM64 support and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK.
 
 ```sh
-sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+sdkmanager 'platform-tools' 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370'
 # Without a phone, an emulator. Lavapipe, because SwiftShader gave a black picture:
 sdkmanager emulator 'system-images;android-35;google_apis;x86_64'
 avdmanager create avd -n bloodbit35 -d pixel_6 -k 'system-images;android-35;google_apis;x86_64'
