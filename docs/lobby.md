@@ -78,6 +78,39 @@ It is speech as on a telephone: 11,025 numbers a second in 4 bits each (IMA ADPC
 A voice comes about a fifth of a second late, beside the way through the network. On a Xeon at 2.3 GHz one second of speaking costs 0.5 ms of the processor, one second of hearing somebody as much, and ten seconds of six voices in a room of eight cost the hall about 1 ms, without the sockets.
 It is Blood alone, so it is the same in a program and in a page. Opus would need about half of the bytes, but it is a large library of others.
 
+### A direct way
+
+```blood
+rooms.direct = true                // in `start`, for a game of `peers`: the window gets `Connect directly to the others`
+```
+
+Then what the players press goes from one browser to the other, and no longer through the server. **It shows each player the internet address of the other one**, which tells roughly where somebody lives and can be used to disturb their connection. So nothing of it happens before all of these agree:
+
+- the game with `direct`, the server with `HALL_DIRECT=1` or `lobby.Rules { direct: true }`, and **both players**. The switch asks a question that says what the others will see, and its first answer is no.
+- A yes for a room with a code is kept for the next one, until the player turns it off. **A yes for friends is none for strangers**: in a room from the search the question is another one, its yes holds for that match only, and so does each room that began with strangers, also when somebody comes later with its code.
+- Block and report end the direct way at once, and there is no new one. The other player is not told why, only that the lines go through the server.
+
+**The window says which way it is**: `Connected directly`, or `Through the server, until all agree and a direct way is found`. `lobby.is_direct(seat)` tells it to the game, and `lobby.agree()` is for a window of your own that asks the same question.
+
+- **The match does not notice the change.** A line has all that the other one did not confirm, so it may come on both ways or on one. A new way carries the lines beside the server until it held for a second. When nothing was confirmed on it for a fifth of a second, all lines go through the server again, before a match has to wait (half a second).
+  While the direct way works, about four lines in a second still go through the server and keep that way open.
+- With more than two players each two have a way of their own. The server carries the lines until all others can be reached directly.
+- **Only what the players press goes there.** Messages, voices, names, reports and who won stay with the server. What comes directly counts only as hands of the seat at the other end, with the letters, the length and the rate that the server allows. A cheat can do there what they can do through the server, and no more.
+- **Only between two pages.** A program and an app for phones go through the server as before, also together with a page: the way of a browser (WebRTC) needs its own encryption (DTLS) and its own transport (SCTP), which Blood does not have, and the library of others for it is large.
+- A world of [`realm`](realm.md) stays on the server, because the server decides there. `direct` changes nothing in it.
+
+**A browser must learn its own address** to find a way out of a home. The server tells it, when you name a UDP port:
+
+```sh
+HALL_DIRECT=1 GATE_STUN=3478 HALL_GAMES=puck-1 HALL_PAGE=dist/puck-web dist/hall
+```
+
+- Open this UDP port in the firewall, beside the one of the page. **A proxy for HTTP does not carry it**: the port must reach this program directly. When it has another name than the page, write `GATE_STUN=stun.example.org:3478`.
+- Without `GATE_STUN` only players in the same network find each other directly. bloodbit names no server of others: such a server would learn who plays.
+- It answers one question of STUN (RFC 8489) and nothing else, over IPv4. An answer has 32 bytes for a question of 20 or more, an address gets 20 at once and then two in a second, and all together at most 960 in a second. Everything else gets no answer.
+- The server hands on an address only when it sees the player at the same one. So nobody can send the browser of another player to a stranger, and a player whose browser goes round their VPN does not show their true address: they stay with the server. Addresses inside of a home go only to somebody in the same home.
+- Some routers let no direct way through, often those of phone networks and companies. There is no relay beside the server, so these players go on through it.
+
 A code has only consonants, so no word comes out by chance, and no letter looks like a number. `lobby.code_in(text)` finds it also in small letters and with gaps.
 
 ## The server
@@ -130,15 +163,17 @@ A connection that breaks comes back by itself. The seat stays free for 20 second
 | How well they play, in each game | under the sum of their key, in memory and in the file of `GATE_KEEPS` | until they did not come for 90 days |
 | Whom they blocked, and until when they are quiet | the same | the same |
 | What they wrote | in memory: the last 20 lines, with who got them | 5 minutes, at most 6 |
+| That they agreed to a direct way | in memory | until they leave the room |
+| The addresses that two browsers tell each other for a direct way | nowhere: each line goes on at once | not at all |
 | What they said with their voice | nowhere: each line goes on at once | not at all |
 | A report: when, in which game, the sums of both keys, the name, the reason, and the lines that the reporter got | the file of `GATE_REPORTS` | 30 days |
 | The address of somebody who reported | in memory, so that three reports from one home count as one | a day |
 
-Without `GATE_KEEPS` and `GATE_REPORTS` nothing goes into a file. The log has none of it. **Write these lines into the words about privacy of your game**, and say who reads the reports. A player who deletes their key cannot be found again, not even by you. The server knows no account, no age and no e-mail address. Who deletes the data of the page, or the file of the key, is somebody new.
+With a direct way the other players see the address too, and what they do with it nobody can limit. Without `GATE_KEEPS` and `GATE_REPORTS` nothing goes into a file. The log has none of it. **Write these lines into the words about privacy of your game**, and say who reads the reports. A player who deletes their key cannot be found again, not even by you. The server knows no account, no age and no e-mail address. Who deletes the data of the page, or the file of the key, is somebody new.
 
 ## The lines
 
-The program or the page round the game carries each line that begins with `lobby`, `peers`, `realm`, `chat` or `voice` as it is, and says these itself:
+The program or the page round the game carries each line that begins with `lobby`, `peers`, `realm`, `chat`, `voice` or `direct` as it is, apart from those that the page itself needs, and says these itself:
 
 | Line | Who says it |
 | --- | --- |
@@ -153,6 +188,12 @@ The program or the page round the game carries each line that begins with `lobby
 | `lobby block 1`, `lobby unblock 1`, `lobby report 1 words` | The game: about the player in this seat. |
 | `lobby open`, `lobby room BCDFG 1 2`, `lobby here 0 1`, `lobby away 0`, `lobby out` | The server: it hears you; your room, your seat and how many there are; who is there; whose connection broke; you are in no room. |
 | `lobby no code`, `game`, `full`, `wait`, `busy`, `lobby elsewhere` | The server: why not. |
+| `direct can`, `direct may friends` | The page, to the game: it can connect directly. The server: this room may, and whether it is one of `friends` or `strangers`. |
+| `direct on friends`, `direct off` | The game: this player agrees for this kind of room, or not. |
+| `direct begin 1 7 offer 3478`, `direct end 1 7` | The server, to the page: connect to seat 1 (connection 7; the other page gets `answer`), and ask at this port for the own address. The game does not hear it. |
+| `direct to 1 7 self ...`, `direct to 1 7 at ADDRESS PORT` | The page, to the server, which says it to the other page as `direct from 0 7 ...`: the keys of the connection, and an address to try. Neither the game nor its tape has them. |
+| `direct up 1`, `direct down 1` | The page, to the game: the connection to seat 1 stands or is over. |
+| `direct send 1 81 79 peers ...`, `direct heard 1 80 81 peers ...` | The game, to the page, and back: a line for or from seat 1, with its number and the newest number from there. |
 | `lobby slow`, `lobby quiet`, `lobby reported` | The server: too many lines; this player can write and say nothing for a day; the report is written. |
 | `private name 1 Ada`, `private chat 1 Hello`, `private voice 1` with the letters, `private blocked 1 3` | The server: what somebody calls themselves, what they wrote and said, and whom this player blocked. Lines that begin with `private` are in `app.private_messages()` and on no tape. |
 
@@ -163,6 +204,8 @@ The program or the page round the game carries each line that begins with `lobby
 - Tried on one computer with Linux: two pages in a hidden Chrome with nothing in common, two programs with the bridge, players over sockets in `blood test`. The voice went from one page to another with the microphone that Chrome makes up, and nobody has judged it with their ears. Nobody tried it between two homes, on Windows or behind a proxy.
 - A player who deletes their key is new for the server: a block and a quiet day do not hold somebody who knows this. Only accounts can, and there are none.
 - One program holds all rooms. When it ends, the rooms are gone, and the games say so and go on with the computer.
-- Everything goes through the server, also when two players could reach each other directly. That works through each router and shows nobody the address of another one, but it costs the way there. A direct way with WebRTC exists only by hand, in [`ruckus`](../examples/ruckus/web/head.html).
+- Without a [direct way](#a-direct-way) everything goes through the server. That works through each router and shows nobody the address of another one, but it costs the way there.
+- The direct way was tried with two pages in one hidden Chrome on a Mac, with the server on the same computer: a line took 0.6 ms directly and 11 ms through the server (the middle one of 131 each, at about 22 pictures a second), because the server hands lines on 60 times a second. How much a true way saves depends on how far the server is.
+  **Nobody tried it through a true router, between two homes, in Firefox, in Safari or on a phone.** Chrome hides the addresses of a home behind names, and those names were not found on that Mac, also without bloodbit; the test had this turned off. When names are not found, two players in one home stay with the server.
 - Phone apps have no microphone yet, a page on a phone has one.
 - Friends from a store such as Steam need its program: that is [#48](https://github.com/anything-that-has-blood/bloodbit/issues/48).

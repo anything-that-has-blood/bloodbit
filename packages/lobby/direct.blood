@@ -1,0 +1,104 @@
+/// A direct way to another player, past the server: the side of the player. The page round the game holds the connection, and here stands which way each line takes.
+///
+/// A line of `peers` has all that the others did not confirm yet, so it may come on both ways or be lost on one. That makes the change safe: as long as a way is not proven, the lines go both ways, and the
+/// first gap sends them through the server again.
+namespace lobby
+
+/// A way without news for so many seconds is broken. A match goes on for half a second without a line, so nobody sees the change.
+const PATIENCE: f32 = 0.2
+/// So many seconds a way must hold without a gap before the lines go there alone.
+const PROOF: f32 = 1.0
+/// While all go directly, one line in so many seconds still goes through the server. It keeps that way open.
+const EACH_SERVER: f32 = 0.25
+const DIRECT: str = "direct"
+const MY_WAY: str = "lobby direct"
+
+/// How the players of a room came together. The agreement for one kind is none for the other.
+@derive(Copy, Eq, std.Show) enum Met { Nobody, Friends, Strangers }
+
+fn Met.word(met: Met) -> str { match met { .Nobody => "nobody", .Friends => "friends", .Strangers => "strangers" } }
+
+/// The open connection to one seat. Each line on it has a number, and the number of the newest line that came from there.
+@derive(Copy) struct Way { seat: u64, sent: u64 = 0, heard: u64 = 0
+    /// The newest of my lines that they have, and for how long that did not grow.
+    has: u64 = 0, quiet: f32 = PATIENCE, holds: f32 = 0.0 }
+
+fn Way.good(way: Way) -> bool { way.holds >= PROOF }
+
+fn Way.wait(mut way: Way, seconds: f32) { way.quiet += seconds; way.holds = if way.quiet < PATIENCE { way.holds + seconds } else { 0.0 } }
+
+/// Whether a line with these numbers is new. A late or doubled one is not.
+fn Way.take(mut way: Way, number: u64, has: u64) -> bool {
+    if number <= way.heard { return false }
+    way.heard = number
+    if has > way.has && has <= way.sent { way.has = has; way.quiet = 0.0 }
+    true
+}
+
+/// Whether a line is what the player in this seat pressed, and nothing else: they can speak for nobody else, and not for the server.
+fn is_hands(line: str, seat: u64) -> bool {
+    line.len() <= LONGEST && line.starts_with("peers $seat ") && std.bytes.of_str(line[6..]).all({ letter => letter >= '0' && letter <= '9' || letter == ' ' || letter == ',' || letter == '-' })
+}
+
+/// The lines of this turn with their ways: `direct send SEAT NUMBER HAS LINE` for the page, and the line itself for the server.
+fn Lobby.route(mut me: Lobby, lines: [str], seconds: f32) -> Vec<str> {
+    for way in mut me.ways { way.wait(seconds) }
+    me.rest -= seconds
+    if lines.is_empty() { return [] }
+    let serves = !me.all_direct() || me.rest <= 0.0
+    if serves { me.rest = EACH_SERVER }
+    let out: Vec<str> = []
+    for line in lines {
+        for way in mut me.ways { way.sent += 1; out.push("$DIRECT send ${way.seat} ${way.sent} ${way.heard} $line") }
+        if serves { out.push(line.clone()) }
+    }
+    out
+}
+
+/// The line of a match in `direct heard SEAT NUMBER HAS LINE`, when it is new and good.
+fn Lobby.hear_line(mut me: Lobby, line: str) -> Option<str> {
+    let words = line.splitn(" ", 6)
+    if words.len() != 6 { return .None }
+    let seat = std.num.parse_u64(words[2]) ?? return .None
+    let number = std.num.parse_u64(words[3]) ?? return .None
+    let has = std.num.parse_u64(words[4]) ?? return .None
+    let at = me.ways.find_index({ way => way.seat == seat }) ?? return .None
+    if !is_hands(words[5], seat) || !me.ways[at].take(number, has) { return .None }
+    .Some(words[5].clone())
+}
+
+/// What the page and the server say about direct ways.
+fn Lobby.hear_direct(mut me: Lobby, words: [str]) {
+    if words[1] == "can" { me.can_link = true }
+    if words.len() != 3 { return }
+    match words[1] {
+        "may" => {
+            me.agreed_there = .None
+            let met: Met = if words[2] == "friends" { .Friends } else if words[2] == "strangers" { .Strangers } else { return }
+            // The kept agreement is only for friends. Strangers need a new one each time.
+            if met != me.met { me.met = met; me.agrees = met == .Friends && me.agrees_friends }
+        }
+        "up" => { let seat = std.num.parse_u64(words[2]) ?? return; me.ways.retain({ way => way.seat != seat }); if me.agrees && seat != me.seat { me.ways.push(Way { seat }) } }
+        "down" => { let seat = std.num.parse_u64(words[2]) ?? return; me.ways.retain({ way => way.seat != seat }) }
+        _ => {}
+    }
+}
+
+/// Nobody is near any more, and no agreement goes into the next room.
+fn Lobby.part_ways(mut me: Lobby) { me.ways.clear(); me.met = .Nobody; me.agrees = false; me.agreed_there = .None }
+
+/// Whether the player can choose a direct way in this room: the game, the page and the server allow it.
+fn Lobby.may_link(me: Lobby) -> bool { me.direct && me.can_link && me.met != .Nobody && me.code != "" }
+
+/// The player agrees to a direct way to all in this room, or takes it back. The others then see the internet address of this player, so call it only for a button that says so.
+pub fn Lobby.agree(mut me: Lobby, yes: bool = true) {
+    if !me.may_link() { return }
+    me.agrees = yes
+    if me.met == .Friends { me.agrees_friends = yes }
+    if !yes { me.ways.clear() }
+}
+
+/// Whether what this player presses goes to somebody without the server just now.
+pub fn Lobby.is_direct(me: Lobby, seat: u64) -> bool { me.ways.any({ way => way.seat == seat && way.good() }) }
+
+fn Lobby.all_direct(me: Lobby) -> bool { me.others.len() > 1 && me.others.all({ one => one.seat == me.seat || me.is_direct(one.seat) }) }

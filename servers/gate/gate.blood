@@ -30,11 +30,13 @@ pub struct Plan {
     pub from_one: u64 = 32
     /// A proxy stands before this server and says in `X-Forwarded-For` who comes. Without a proxy each player could write there what they like, and with one all come from the same address when this is false.
     pub proxy: bool = false
+    /// For `lobby.Rules.direct`: a browser asks this server for its own address (STUN) at this UDP port, such as `3478`. `name:3478` when the pages reach that port under another name than the server, as behind some proxies. Empty for off.
+    pub stun: str = ""
     /// Other sites whose pages may connect, such as `https://example.org`. The pages of this server always may.
     pub origins: Vec<str> = []
 }
 
-/// The plan with what the environment says: `GATE_ADDRESS=0.0.0.0`, `GATE_PORT`, `GATE_KEEPS`, `GATE_REPORTS`, `GATE_MOST`, `GATE_FROM_ONE`, `GATE_PROXY=1`, and `GATE_ORIGINS` with a comma between two.
+/// The plan with what the environment says: `GATE_ADDRESS=0.0.0.0`, `GATE_PORT`, `GATE_KEEPS`, `GATE_REPORTS`, `GATE_MOST`, `GATE_FROM_ONE`, `GATE_PROXY=1`, `GATE_STUN=3478`, and `GATE_ORIGINS` with a comma between two.
 pub fn plan(move first: Plan = Plan {}) -> Plan needs { std.sys.Env, bl.Log } fails { WrongPlan } {
     if std.sys.Env.var("GATE_ADDRESS") is .Some(text) {
         let parts = [std.num.parse_u64(part) ?? 256 for part in text.split(".")]
@@ -49,6 +51,7 @@ pub fn plan(move first: Plan = Plan {}) -> Plan needs { std.sys.Env, bl.Log } fa
     if std.sys.Env.var("GATE_MOST") is .Some(text) { first.most = std.num.parse_u64(text) ?? fail wrong("GATE_MOST", text) }
     if std.sys.Env.var("GATE_FROM_ONE") is .Some(text) { first.from_one = std.num.parse_u64(text) ?? fail wrong("GATE_FROM_ONE", text) }
     if std.sys.Env.var("GATE_PROXY") is .Some(text) { first.proxy = if text == "1" { true } else if text == "0" { false } else { fail wrong("GATE_PROXY", text) } }
+    if std.sys.Env.var("GATE_STUN") is .Some(text) { if text != "" && stun_port(text) is .None { fail wrong("GATE_STUN", text) }; first.stun = text }
     if std.sys.Env.var("GATE_KEEPS") is .Some(text) { first.keeps = text }
     if std.sys.Env.var("GATE_REPORTS") is .Some(text) { first.reports = text }
     if std.sys.Env.var("GATE_ORIGINS") is .Some(text) { first.origins = [origin.trim().clone() for origin in text.split(",")] }
@@ -69,6 +72,7 @@ pub fn serve<W: realm.World<V> + papers.Kept + std.Storable, V: papers.Kept>(mov
     if !faults.is_empty() { fail refused(plan.keeps, faults) }
     world.computers = plan.computers
     world.most = plan.most
+    plan.stun = ""
     hold(mut world, plan)?
 }
 
@@ -90,6 +94,8 @@ fn hall_of(move rules: lobby.Rules, plan: Plan) -> lobby.Hall needs { bl.Log, st
 pub fn serve_rooms(move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
     rules.most = plan.most
     rules.worlds = false
+    if !rules.direct { plan.stun = "" }
+    rules.stun = plan.stun.clone()
     let relay = Relay { hall: hall_of(move rules, plan)? }
     hold(mut relay, plan)?
 }
@@ -98,6 +104,7 @@ pub fn serve_rooms(move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.
 pub fn serve_worlds<W: realm.World<V> + papers.Kept + std.Storable, V: papers.Kept>(first: fn() -> W, move rules: lobby.Rules, move plan: Plan) needs { bl.Web, bl.Log, Addresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, WrongWorld } {
     rules.most = plan.most
     rules.worlds = true
+    plan.stun = ""
     let worlds: Worlds<W, V> = Worlds { hall: hall_of(move rules, plan)?, first, computers: plan.computers }
     hold(mut worlds, plan)?
 }
@@ -108,6 +115,9 @@ fn hold<H: Held>(mut held: H, plan: Plan) needs { bl.Web, bl.Log, Addresses, std
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
     let a = plan.address
     let address = (a[0].to_u32() << 24) | (a[1].to_u32() << 16) | (a[2].to_u32() << 8) | a[3].to_u32()
+    let asked = Vec.new_linear<std.os.Fd>()
+    defer { for one in move asked { std.sys.Net.close_quiet(move one) } }
+    if stun_port(plan.stun) is .Some(port) { asked.push(open_stun(address, port)?); bl.Log.line("Browsers find their address at UDP port $port") }
     let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: address, port: plan.port, max_conns: plan.most + SPARE, drain_ms: 1000 }) catch { e => { bl.Log.error("The port ${plan.port} is not free, or not for this program: $e"); fail e } }
     defer handle.release()
     let arrived = std.sync.Channel.new<Arrived>(SPARE)
@@ -121,7 +131,7 @@ fn hold<H: Held>(mut held: H, plan: Plan) needs { bl.Web, bl.Log, Addresses, std
     match bound.send(move server) { .Ok(_) => {}, .Err(.Full { item }) => http.BoundServer.close(move item), .Err(.Closed { item }) => http.BoundServer.close(move item) }
     scope {
         let listens = fork { listen(bound, arrived, announced, plan.origins, handle) }
-        play(mut held, plan, arrived, announced, signals, handle)
+        play(mut held, plan, arrived, announced, asked, signals, handle)
         handle.shutdown()
         let _ = std.tasks.Task.join_ok(move listens)
     }
@@ -144,8 +154,9 @@ fn listen(bound: std.sync.Channel<http.BoundServer>, arrived: std.sync.Channel<A
 }
 
 /// The world, turn after turn, until the server stops.
-fn play<H: Held>(mut held: H, plan: Plan, arrived: std.sync.Channel<Arrived>, announced: std.sync.Channel<Announced>, signals: std.sys.SignalWatcher, handle: http.ServerHandle) needs { bl.Log, Addresses, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } {
+fn play<H: Held>(mut held: H, plan: Plan, arrived: std.sync.Channel<Arrived>, announced: std.sync.Channel<Announced>, asked: Vec<std.os.Fd>, signals: std.sys.SignalWatcher, handle: http.ServerHandle) needs { bl.Log, Addresses, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Fs, std.tasks.Tasks } {
     let limits = Limits { most: plan.from_one }
+    let asks = Asks {}
     let behind: Vec<Announced> = []
     let callers: Vec<Caller> = []
     let next: u64 = 1
@@ -177,6 +188,7 @@ fn play<H: Held>(mut held: H, plan: Plan, arrived: std.sync.Channel<Arrived>, an
             if caller.over || caller.leaves { Held.lose<H>(mut held, caller.wire) }
         }
         limits.step()
+        for one in asked { asks.answer_all(one) }
         if Held.wants_noise<H>(held) { Held.take_noise<H>(mut held, std.sys.Random.bytes(1024) ?? []) }
         Held.go<H>(mut held)
         if turns % 60 == 0 { Held.date<H>(mut held, (std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000).to_u64()) }

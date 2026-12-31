@@ -13,6 +13,10 @@ pub struct Rules {
     pub chats: bool = false
     /// Players may speak with each other, in the same way.
     pub talks: bool = false
+    /// Two players may send what they press directly to each other when both agree. It shows each one the internet address of the other one. Not with `worlds`.
+    pub direct: bool = false
+    /// Where a browser asks for its own address, for the direct way: a port of this server or `name:port`. Empty for none, then only players in one network find a way. `gate` sets it.
+    pub stun: str = ""
     /// Words that others see as stars, in small letters.
     pub rude: Vec<str> = []
     /// After reports from so many homes somebody can say nothing for a day. 0 is for never.
@@ -47,11 +51,15 @@ struct Person { wire: u64, who: str, from_: str, name: str = "", room: u64 = 0, 
     /// Whether they want to read and hear the others, how many lines they may still write, and what they wrote.
     chats: bool = false, talks: bool = false, lines: u64 = LINES, wrote: u64 = 0, last: Vec<Written> = []
     /// How many lines of their voice they may still send, when they spoke, and the wires of those who hear them.
-    voice: u64 = VOICES, voiced: u64 = 0, spoke: u64 = 0, ears: Option<Vec<u64>> = Option.None }
+    voice: u64 = VOICES, voiced: u64 = 0, spoke: u64 = 0, ears: Option<Vec<u64>> = Option.None
+    /// They agreed to direct ways in this room, and how many began.
+    direct: bool = false, begun: u64 = 0 }
 
 struct Room { number: u64, code: str, game: str, seats: u64, begun: bool = false
     /// The hall brought them together, and where most of them live. The turn in which the round began.
-    strangers: bool = false, area: str = "", round: u64 = 0 }
+    strangers: bool = false, area: str = "", round: u64 = 0
+    /// It began with strangers. They know the code, so this stays.
+    searched: bool = false }
 
 /// So many codes an address may still try, counted at this turn.
 struct Tries { from_: str, left: u64 = TRIES, since: u64 }
@@ -76,6 +84,8 @@ pub struct Hall {
     answers: Vec<(u64, str)> = []
     moves: Vec<Move> = []
     closed: Vec<u64> = []
+    pairs: Vec<Pair> = []
+    last_pair: u64 = 0
     memory: Memory = Memory {}
     left: Vec<Left> = []
     blames: Vec<Blame> = []
@@ -130,9 +140,10 @@ pub fn Hall.hear(mut hall: Hall, wire: u64, line: str) {
     if line.len() > LONGEST { return }
     let words = line.splitn(" ", 3)
     if words.len() < 2 { return }
-    if words[0] == "peers" { hall.carry(wire, line, words[1]); return }
+    if words[0] == "peers" { hall.carry(wire, line); return }
     if words[0] == "chat" { let at = hall.person_of(wire) ?? return; hall.hear_chat(at, words[1], if words.len() > 2 { words[2] } else { "" }); return }
     if words[0] == "voice" { let at = hall.person_of(wire) ?? return; if words.len() == 2 { hall.hear_voice(at, words[1]) }; return }
+    if words[0] == DIRECT { let at = hall.person_of(wire) ?? return; hall.hear_direct(at, words[1], if words.len() > 2 { words[2] } else { "" }); return }
     if words[0] != HEAD { return }
     let rest = if words.len() > 2 { words[2].clone() } else { "" }
     if words[1] == "hello" || words[1] == "again" { hall.welcome(wire, rest.trim(), words[1] == "again"); return }
@@ -207,7 +218,7 @@ fn Hall.new_room(mut hall: Hall, at: u64, game: str, seats: u64, strangers: bool
         let code = code_of(mut hall.noise) ?? break
         if hall.rooms.any({ room => room.code == code }) { continue }
         hall.last += 1
-        hall.rooms.push(Room { number: hall.last, code, game: game.clone(), seats, strangers })
+        hall.rooms.push(Room { number: hall.last, code, game: game.clone(), seats, strangers, searched: strangers })
         return .Some(hall.last)
     }
     hall.say(hall.people[at].wire, "no busy")
@@ -252,6 +263,8 @@ fn Hall.take_in(mut hall: Hall, at: u64, number: u64) {
     hall.people[at].room = number
     hall.people[at].seat = seat
     hall.people[at].sits = false
+    hall.people[at].direct = false
+    hall.people[at].begun = 0
     hall.people[at].looks = .None
     let room = hall.rooms.find_index({ room => room.number == number }) ?? return
     if !hall.rules.worlds && taken.len() + 1 == hall.rooms[room].seats { hall.rooms[room].begun = true; hall.rooms[room].round = hall.turn }
@@ -264,10 +277,11 @@ fn Hall.enter(mut hall: Hall, at: u64) {
     let (wire, number, seat) = (hall.people[at].wire, hall.people[at].room, hall.people[at].seat)
     let room = hall.rooms.find_index({ room => room.number == number }) ?? return
     hall.say(wire, "room ${hall.rooms[room].code} $seat ${hall.rooms[room].seats}")
+    if hall.rules.direct && !hall.rules.worlds { hall.say_raw(wire, "$DIRECT may ${hall.met_in(number).word()}") }
     if hall.rules.worlds { hall.say_raw(wire, "realm open"); hall.moves.push(.In { room: number, wire, key: hall.people[at].who.clone() }) }
     hall.show_room(number)
     for i in hall.those_in(number) { hall.show_blocked(i) }
-    if hall.rooms[room].begun { hall.sit(at) }
+    if hall.rooms[room].begun { hall.sit(at); hall.link(number) }
 }
 
 /// The match begins for a player who does not know it yet.
@@ -300,6 +314,7 @@ fn Hall.leave(mut hall: Hall, at: u64) {
     let number = hall.people[at].room
     if number == 0 { return }
     hall.count_flight(at)
+    hall.unlink(number)
     hall.people[at].ends = .None
     if !hall.people[at].last.is_empty() || hall.people[at].talks {
         hall.left.retain({ one => one.room != number || one.seat != hall.people[at].seat })
@@ -320,16 +335,17 @@ fn Hall.leave(mut hall: Hall, at: u64) {
         // The others wait in the room for somebody else with the code.
         hall.rooms[room].begun = false
         hall.rooms[room].strangers = false
+        // Whoever agreed to one stranger did not agree to the next one.
+        if hall.rooms[room].searched { for i in left { hall.people[i].direct = false } }
         for i in left { if hall.people[i].sits { hall.people[i].sits = false; hall.say_raw(hall.people[i].wire, "peers alone") } }
     }
     hall.show_room(number)
 }
 
 /// Carries the hands of a player to the others in the match. Nobody can speak for another seat, or send anything but numbers.
-fn Hall.carry(mut hall: Hall, wire: u64, line: str, seat: str) {
+fn Hall.carry(mut hall: Hall, wire: u64, line: str) {
     let at = hall.person_of(wire) ?? return
-    let bytes = std.bytes.of_str(line)
-    if !hall.people[at].sits || seat != "${hall.people[at].seat}" || !bytes[6..bytes.len()].all({ letter => letter >= '0' && letter <= '9' || letter == ' ' || letter == ',' || letter == '-' }) { return }
+    if !hall.people[at].sits || !is_hands(line, hall.people[at].seat) { return }
     for i in hall.those_in(hall.people[at].room) { if i != at && hall.people[i].sits { hall.say_raw(hall.people[i].wire, line) } }
 }
 

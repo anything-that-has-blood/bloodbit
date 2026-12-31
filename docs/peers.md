@@ -41,7 +41,7 @@ Lines can come late, twice, in another order or not at all: each one has all tha
 the others take 8 to 15 turns.
 
 The page of `puck` connects two windows of one browser ([`web/head.html`](../examples/puck/web/head.html)): open it twice, side by side, because a page in a hidden tab stands still. The page of `ruckus` also connects two computers with WebRTC
-([`web/head.html`](../examples/ruckus/web/head.html)): one player sends a link, the other one sends an answer back, and no server of yours is needed. For players who do not sit side by side, [a lobby](lobby.md) with a code of five letters is ready, with the program for the server. Two programs on one computer without it:
+([`web/head.html`](../examples/ruckus/web/head.html)): one player sends a link, the other one sends an answer back, and no server of yours is needed. For players who do not sit side by side, [a lobby](lobby.md) with a code of five letters is ready, with the program for the server, and with [a direct way](lobby.md#a-direct-way) between two pages when both players agree. Two programs on one computer without it:
 
 ```sh
 mkfifo a b

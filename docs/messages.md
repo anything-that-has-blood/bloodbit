@@ -15,6 +15,8 @@ app.post("clicked ada")                                    // to the outside
 - Messages are input, like keys: a tape has them, so `load`, `same` and a report after a crash play them again. A report shows them to whoever reads it, so send no secrets.
 - What other people wrote does not belong on a tape: a line that begins with `private ` is not among `app.messages()` but in `app.private_messages()`, without this word, and nothing keeps it. [The lobby](lobby.md) says the names of players this way.
 
+A package that carries lines on a way of its own, as the lobby does, hands them to the game with `app.pass_on(line)` in `before`, and takes the lines of the game with `app.take_posts("peers ")` in `after`. Each must follow from the messages alone, so that a tape plays the same.
+
 ## A program
 
 `BLOODBIT_MESSAGES=1` opens the door: standard input goes in, standard output comes out. Errors and notes of the engine go to standard error.

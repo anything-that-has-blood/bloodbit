@@ -1,0 +1,264 @@
+/// The change between the direct way and the server, and who may have a direct way at all.
+namespace lobby
+
+/// Each hand changes everything after it, so two games are the same only when no hand was lost, doubled or out of its order.
+@derive(std.Show) struct Marks { at: Vec<i64> = [1, 1] }
+impl peers.Rules for Marks { fn step(mut me: Marks, hands: [peers.Hand]) { for i in 0..2u64 { me.at[i] = (me.at[i] * 31 + me.at[1 - i] + hands[i].x.to_i64()) % 1000003 } } }
+
+/// What a player presses hangs only on the turn of their match, so a game through the server alone must end the same.
+fn pressed(seat: u64, turn: u64) -> peers.Hand { peers.Hand { x: ((turn / 7 * 37 + seat * 11) % 255).to_i32() - 127 } }
+
+/// Two games with both ways between them. Each way loses, delays and doubles lines as the test wants.
+struct Street { lobbies: Vec<Lobby>, games: Vec<peers.Match<Marks>>, clock: u64 = 0, chance: geo.Chance = geo.Chance.new(11)
+    /// When, to whom, which line.
+    roads: Vec<(u64, u64, str)> = []
+    /// Whether what this seat sends directly still comes, and which part of it is lost.
+    open: [bool; 2] = [true, true], lost: f32 = 0.0, late: u64 = 1, server: u64 = 3
+    served: u64 = 0, waited: u64 = 0
+    /// From this turn on nobody presses anything new, so each guess is right.
+    still: u64 = std.u64.MAX }
+
+fn street(direct: bool = true) -> Street {
+    let one = Street { lobbies: [open("marks-1"), open("marks-1")], games: [peers.begin(Marks {}), peers.begin(Marks {})] }
+    for i in 0..2u64 {
+        one.lobbies[i].direct = true
+        for line in ["direct can", "lobby open", "lobby room BCDFG $i 2", "direct may friends", "lobby here 0 1"] { one.lobbies[i].hear(line) }
+        one.games[i].hear("peers seat $i of 2")
+        if direct { one.lobbies[i].agree(); one.lobbies[i].hear("direct up ${1 - i}") }
+    }
+    one
+}
+
+fn Street.later(mut me: Street, turns: u64, to: u64, line: str) { me.roads.push((me.clock + turns, to, line.clone())) }
+
+fn Street.run(mut me: Street, turns: u64) {
+    for _ in 0..turns {
+        me.clock += 1
+        for one in std.mem.take(mut me.roads) {
+            if one.0 > me.clock { me.roads.push(one.clone()); continue }
+            if one.2.starts_with("direct ") { if me.lobbies[one.1].hear_line(one.2) is .Some(line) { me.games[one.1].hear(line) } } else { me.games[one.1].hear(one.2) }
+        }
+        for i in 0..2u64 {
+            let turn = std.num.min(me.games[i].turn, me.still)
+            me.games[i].step(pressed(i, turn))
+            if me.games[i].waits { me.waited += 1 }
+            for line in me.lobbies[i].route([me.games[i].tell()], 1.0 / 60.0) {
+                if !line.starts_with("direct send ") { me.served += 1; let long = me.server; me.later(long, 1 - i, line); continue }
+                assert line.starts_with("direct send ${1 - i} ")
+                if !me.open[i] || me.chance.single() < me.lost { continue }
+                let long = me.late + me.chance.below(me.late.to_i32()).to_u64()
+                me.later(long, 1 - i, "direct heard $i ${line[14..]}")
+                if me.chance.single() < 0.1 { me.later(long + 3, 1 - i, "direct heard $i ${line[14..]}") }
+            }
+        }
+    }
+}
+
+/// How many lines went through the server in this time.
+fn Street.serves(mut me: Street, turns: u64) -> u64 { let before = me.served; me.run(turns); me.served - before }
+
+/// Both games have the state that the hands alone give, turn for turn.
+fn Street.is_right(mut me: Street) -> bool {
+    me.still = std.num.max(me.games[0].turn, me.games[1].turn)
+    me.open = [true, true]
+    me.run(120)
+    for game in me.games {
+        let truth = Marks {}
+        // The first two turns have no hand yet.
+        for turn in 0..game.turn { let pressed_at = std.num.min(turn - std.num.min(turn, 2), me.still); peers.Rules.step<Marks>(mut truth, if turn < 2 { [peers.Hand {}, peers.Hand {}] } else { [pressed(0, pressed_at), pressed(1, pressed_at)] }) }
+        if game.now.at != truth.at || game.apart is .Some(_) || game.alone { return false }
+    }
+    true
+}
+
+test "proven ways take the lines from the server, and a cut or one deaf side gives them back without a stop" {
+    let street = street()
+    assert street.serves(30) == 60
+    street.run(60)
+    assert street.lobbies.all({ one => one.all_direct() })
+    // Four lines in a second for each keep the way through the server open.
+    let few = street.serves(300)
+    assert few >= 38 && few <= 42
+    for shut in [[false, false], [true, false], [false, true]] {
+        street.open = shut
+        street.run(20)
+        assert street.lobbies.all({ one => !one.is_direct(0) && !one.is_direct(1) })
+        assert street.serves(120) == 240
+        street.open = [true, true]
+        street.run(90)
+        assert street.serves(60) <= 10
+    }
+    assert street.waited == 0 && street.is_right() && street.games[0].turn > 800
+}
+
+test "lost, late and doubled lines and a way that comes and goes change no state" {
+    for (lost, late, server) in [(0.0f32, 1u64, 12u64), (0.2, 3, 3), (0.6, 6, 6), (0.95, 9, 4)] {
+        let street = street()
+        street.lost = lost
+        street.late = late
+        street.server = server
+        for turn in 0..20u64 {
+            street.run(97)
+            if turn % 4 == 1 { street.open = [false, turn % 8 == 1] } else { street.open = [true, true] }
+            if turn % 5 == 3 { for i in 0..2u64 { street.lobbies[i].hear("direct down ${1 - i}") } }
+            if turn % 5 == 4 { for i in 0..2u64 { street.lobbies[i].hear("direct up ${1 - i}") } }
+        }
+        assert street.waited == 0 && street.is_right() && street.games[0].turn > 1800
+    }
+}
+
+test "a line on the direct way counts only from its own seat, once, and only as hands" {
+    let street = street()
+    let one = std.mem.replace(mut street.lobbies[0], open("marks-1"))
+    let good = "peers 1 5 1 0,3 0,0 3 1,2,0"
+    for bad in ["direct heard", "direct heard 1", "direct heard 1 1 0", "direct heard 1 1 0 ", "direct heard 0 1 0 $good", "direct heard 2 1 0 $good", "direct heard 1 x 0 $good", "direct heard 1 1 -1 $good",
+        "direct heard 1 1 0 peers 0 5 1 0,3 0,0 3 1,2,0", "direct heard 1 1 0 peers seat 0 of 2", "direct heard 1 1 0 peers alone", "direct heard 1 1 0 peers 1 alone", "direct heard 1 1 0 lobby won 1", "direct heard 1 1 0 private chat 1 hello",
+        "direct heard 1 1 0 chat say hello", "direct heard 1 1 0 peers 1 ${std.text.repeat("1", LONGEST)}"] { assert one.hear_line(bad) is .None }
+    assert one.hear_line("direct heard 1 5 0 $good") == .Some(good.clone())
+    for late in [5u64, 4, 1, 0] { assert one.hear_line("direct heard 1 $late 0 $good") is .None }
+    // Who says to have lines that were never sent proves nothing.
+    for i in 6..200u64 { assert one.hear_line("direct heard 1 $i 99999 $good") is .Some(_); let _ = one.route([good.clone()], 1.0 / 60.0) }
+    assert !one.is_direct(1)
+}
+
+fn agreeing(count: u64 = 2, move rules: Rules = Rules { direct: true, stun: "3478" }) -> Party {
+    let party = party(move rules)
+    for i in 0..count {
+        let at = party.enter("puck-1", if i == 0 { "8.8.4.4" } else { "9.9.9.$i" }, "", true, count)
+        party.all[at].direct = true
+        party.all[at].can_link = true
+    }
+    party.all[0].make()
+    party.run()
+    let code = party.all[0].code.clone()
+    for i in 1..count { party.all[i].join(code) }
+    party.run()
+    party
+}
+
+fn Party.begins(me: Party, at: u64) -> u64 { let count: u64 = 0; for line in me.heard[at] { if line.starts_with("direct begin ") { count += 1 } }; count }
+fn Party.ends(me: Party, at: u64) -> u64 { let count: u64 = 0; for line in me.heard[at] { if line.starts_with("direct end ") { count += 1 } }; count }
+
+test "a direct way begins only when the server and both players want it, and one of them ends it" {
+    let party = agreeing()
+    assert party.all[0].met == .Friends && !party.all[0].agrees && party.begins(0) == 0
+    party.all[0].agree()
+    party.run()
+    assert party.begins(0) == 0 && party.begins(1) == 0
+    party.all[1].agree()
+    party.run()
+    assert party.heard[0].contains("direct begin 1 1 answer 3478") != party.heard[0].contains("direct begin 1 1 offer 3478") && party.begins(1) == 1
+    party.all[1].agree(false)
+    party.run()
+    assert party.heard[0].contains("direct end 1 1") && party.heard[1].contains("direct end 0 1")
+    let silent = agreeing(2, Rules {})
+    for one in mut silent.all { one.agree() }
+    silent.hall.hear(1, "direct on friends")
+    silent.hall.hear(2, "direct on friends")
+    silent.run()
+    assert !silent.all[0].agrees && !silent.heard[0].any({ line => line.starts_with("direct ") })
+}
+
+test "a block ends the direct way, and nobody is told why" {
+    for reports in [false, true] {
+        let party = agreeing()
+        for one in mut party.all { one.agree() }
+        party.run()
+        for i in 0..2u64 { party.all[i].hear("direct up ${1 - i}") }
+        if reports { party.all[1].report(0, "cheat") } else { party.all[1].block(0) }
+        assert party.all[1].ways.is_empty()
+        party.run()
+        assert party.ends(0) == 1 && party.ends(1) == 1 && !party.heard[0].any({ line => line.contains("block") && line != "private blocked " })
+        party.all[0].agree(false)
+        party.run()
+        party.all[0].agree()
+        party.run()
+        assert party.begins(0) == 1
+    }
+}
+
+test "strangers need an agreement of their own, for each of them anew" {
+    let party = party(Rules { direct: true })
+    for i in 0..3u64 { let at = party.enter("puck-1", "9.9.9.$i"); party.all[at].direct = true; party.all[at].can_link = true; party.all[at].agrees_friends = true }
+    for i in 0..2u64 { party.all[i].look() }
+    party.run(2 * SECOND)
+    assert party.all[0].code != "" && party.all[0].met == .Strangers && !party.all[0].agrees && !party.all[1].agrees
+    for wire in [1u64, 2] { party.hall.hear(wire, "direct on friends") }
+    party.run()
+    assert party.begins(0) == 0
+    for i in 0..2u64 { party.all[i].agree() }
+    party.run()
+    assert party.begins(0) == 1 && party.begins(1) == 1
+    // One of them goes, and somebody comes with the code: that is still nobody whom the other one knows.
+    let code = party.all[0].code.clone()
+    party.all[1].leave()
+    party.run()
+    assert party.ends(0) == 1 && party.ends(1) == 1 && !party.all[0].agrees && party.all[1].met == .Nobody
+    party.all[2].join(code)
+    party.run()
+    assert party.all[2].met == .Strangers && !party.all[2].agrees
+    party.all[2].agree()
+    party.run()
+    assert party.begins(2) == 0 && party.all[0].agrees_friends
+}
+
+test "a connection to the server that breaks leaves the direct way, and taking it back counts also then" {
+    let party = agreeing()
+    for one in mut party.all { one.agree() }
+    party.run()
+    party.hall.gone(2)
+    party.all[1].hear("lobby lost")
+    party.run()
+    assert party.ends(0) == 0
+    party.all[1].agree(false)
+    party.hall.meet(3, "9.9.9.1")
+    party.all.push(std.mem.replace(mut party.all[1], open("puck-1")))
+    party.heard.push([])
+    party.hall.hear(3, "lobby again the-key-of-player-1")
+    party.run(4)
+    assert party.ends(0) == 1 && party.ends(2) == 1 && party.begins(2) == 0
+}
+
+test "eight players have a way for each two, and it is over with the match" {
+    let party = agreeing(8)
+    for one in mut party.all { one.agree() }
+    party.run()
+    assert party.begins(0) == 7 && party.begins(7) == 7 && party.hall.pairs.len() == 28
+    party.all[3].leave()
+    party.run()
+    assert party.hall.pairs.is_empty() && party.ends(0) == 7 && party.ends(3) == 7
+}
+
+test "the hall carries only what two browsers need, only between the two, and only so much" {
+    let party = agreeing(3)
+    for i in 0..2u64 { party.all[i].agree() }
+    party.run()
+    let print = std.text.repeat("A0", 32)
+    let own = "self aB+/ ${std.text.repeat("p", 24)} $print"
+    let before = party.heard[1].len()
+    for bad in ["direct to", "direct to 1", "direct to 1 1", "direct to 1 1 self", "direct to 1 2 $own", "direct to 2 1 $own", "direct to 1 1 $own more", "direct to 1 1 self aB\r\na=x ${std.text.repeat("p", 24)} $print", "direct to 1 1 self aB:x ${std.text.repeat("p", 24)} $print"] { party.hall.hear(1, bad) }
+    party.hall.hear(3, "direct to 1 1 $own")
+    party.run()
+    assert party.heard[1].len() == before
+    party = agreeing()
+    for one in mut party.all { one.agree() }
+    party.run()
+    party.hall.hear(1, "direct to 1 1 $own")
+    for _ in 0..50 { party.hall.hear(1, "direct to 1 1 at 8.8.4.4 5000") }
+    party.run()
+    assert party.heard[1].contains("direct from 0 1 $own")
+    assert [line.clone() for line in party.heard[1] if line == "direct from 0 1 at 8.8.4.4 5000"].len() == MOST_SIGNS - 1
+    for _ in 0..200 { party.all[0].agree(false); party.run(1); party.all[0].agree(); party.run(1) }
+    assert party.begins(1) == MOST_LINKS
+}
+
+test "an address goes to the other one only when it is that of the player, or both are in one home" {
+    let name = "0a1b2c3d-1111-2222-3333-444455556666.local"
+    assert may_tell("8.8.4.4", "8.8.4.4", "9.9.9.9") && !may_tell("8.8.8.8", "8.8.4.4", "9.9.9.9") && !may_tell("8.8.4.4", "", "9.9.9.9") && !may_tell("8.8.4.4", "unknown", "unknown")
+    assert may_tell("2001:db8:1:2:3::4", "2001:db8:1:2::", "9.9.9.9") && !may_tell("2001:db8:1:3::4", "2001:db8:1:2::", "9.9.9.9") && !may_tell("2001:db8:1:2::4", "8.8.4.4", "9.9.9.9")
+    for home in [name, "192.168.1.5", "10.1.2.3", "172.20.0.1", "fd00::5"] {
+        assert may_tell(home, "8.8.4.4", "8.8.4.4") && may_tell(home, "192.168.1.5", "192.168.1.6") && may_tell(home, "127.0.0.1", "127.0.0.1")
+        assert !may_tell(home, "8.8.4.4", "9.9.9.9") && !may_tell(home, "", "") && !may_tell(home, "unknown", "unknown")
+    }
+    for bad in ["127.0.0.1", "0.0.0.0", "169.254.1.1", "224.0.0.251", "255.255.255.255", "::1", "::", "fe80::1", "ff02::1", "::ffff:8.8.4.4", "evil.example.org", "evil.local", "", ".local.", "8.8.4.4:53"] { assert !may_tell(bad, "8.8.4.4", "8.8.4.4") }
+}

@@ -1,6 +1,8 @@
 // The way of the package `lobby` to a server of `gate` with rooms. A page asks for it with `<meta name="bloodbit-lobby" content="wss://...">`.
 // Without an address there it is the server that this page came from, when `?rooms` stands in the address of the page, else none.
-const CARRIES = ["lobby ", "peers ", "realm ", "chat ", "voice "];
+import { directWays } from "./direct.js";
+
+const CARRIES = ["lobby ", "peers ", "realm ", "chat ", "voice ", "direct "];
 const KEY = "bloodbit lobby key";
 
 const address = () => {
@@ -49,6 +51,9 @@ export const open = async (door) => {
     const key = await ownKey();
     const before = door.onmessage;
     let wire = null, wait = 500, hello = "hello", elsewhere = false;
+    const say = (line) => { if (wire?.readyState === WebSocket.OPEN && wire.bufferedAmount < 65536) wire.send(line); };
+    const ways = directWays((line) => door.send(line), say, new URL(server).hostname);
+    if (ways.can) door.send("direct can");
     const connect = () => {
         wire = new WebSocket(server);
         wire.onopen = () => {
@@ -58,7 +63,11 @@ export const open = async (door) => {
         wire.onmessage = ({ data }) => {
             if (typeof data !== "string" || /[\r\n]/.test(data)) return;
             if (data === "lobby open") wait = 500;
-            elsewhere ||= data === "lobby elsewhere";
+            if (data === "lobby elsewhere") {
+                elsewhere = true;
+                ways.closeAll();
+            }
+            if (data.startsWith("direct ") && !data.startsWith("direct may ")) return ways.hear(data);
             door.send(data);
         };
         wire.onclose = () => {
@@ -72,7 +81,7 @@ export const open = async (door) => {
     };
     door.onmessage = (line) => {
         if (!CARRIES.some((head) => line.startsWith(head))) return before?.(line);
-        if (wire?.readyState === WebSocket.OPEN && wire.bufferedAmount < 65536) wire.send(line);
+        if (!ways.takes(line)) say(line);
     };
     connect();
 };

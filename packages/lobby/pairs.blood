@@ -1,0 +1,127 @@
+/// Direct ways between players: the side of the hall. It decides who may have one, and carries what two browsers must know of each other until they are connected.
+namespace lobby
+
+/// So many connections may begin for one player in a room: some for each of the others.
+const MOST_LINKS: u64 = 40
+/// So many lines each of the two may send for one connection: who it is, and its addresses.
+const MOST_SIGNS: u64 = 9
+
+/// Two in a room who both agreed.
+struct Pair { room: u64, number: u64, who: [str; 2], seats: [u64; 2], signs: [u64; 2] = [0, 0] }
+
+fn Pair.has(pair: Pair, who: str) -> bool { pair.who[0] == who || pair.who[1] == who }
+
+/// How the players of a room met. Once strangers were there it stays so, because they know the code.
+fn Hall.met_in(hall: Hall, room: u64) -> Met { for one in hall.rooms { if one.number == room { return if one.searched { .Strangers } else { .Friends } } }; .Nobody }
+
+fn Hall.hear_direct(mut hall: Hall, at: u64, what: str, rest: str) {
+    let room = hall.people[at].room
+    if !hall.rules.direct || hall.rules.worlds || room == 0 { return }
+    if what == "off" { hall.people[at].direct = false; hall.link(room) }
+    // The word says to what the player agreed, so nobody agrees to strangers by mistake.
+    if what == "on" && rest == hall.met_in(room).word() { hall.people[at].direct = true; hall.link(room) }
+    if what == "to" { hall.introduce(at, std.text.split_whitespace(rest)) }
+}
+
+/// Whether two in the same room may be connected: the match goes on, both agreed, and none blocked the other.
+fn Hall.links(hall: Hall, a: u64, b: u64) -> bool {
+    let agree = [a, b].all({ i => hall.people[i].sits && hall.people[i].direct })
+    agree && !hall.apart(hall.people[a].who, hall.people[b].who)
+}
+
+/// Ends the connections of a room that may not be any more, and begins those that may.
+fn Hall.link(mut hall: Hall, room: u64) {
+    if !hall.rules.direct { return }
+    let all = hall.those_in(room)
+    for pair in move std.mem.take(mut hall.pairs) {
+        let a = all.find_index({ i => hall.people[i].who == pair.who[0] })
+        let b = all.find_index({ i => hall.people[i].who == pair.who[1] })
+        let stays = pair.room != room || (if a is .Some(a) { if b is .Some(b) { hall.links(all[a], all[b]) } else { false } } else { false })
+        if stays { hall.pairs.push(move pair) } else { hall.end_pair(pair) }
+    }
+    for i in 0..all.len() {
+        for k in i + 1..all.len() {
+            let (a, b) = (all[i], all[k])
+            let who = [hall.people[a].who.clone(), hall.people[b].who.clone()]
+            if !hall.links(a, b) || hall.people[a].wire == 0 || hall.people[b].wire == 0 || hall.pairs.any({ pair => pair.has(who[0]) && pair.has(who[1]) }) { continue }
+            if hall.people[a].begun >= MOST_LINKS || hall.people[b].begun >= MOST_LINKS { continue }
+            hall.people[a].begun += 1
+            hall.people[b].begun += 1
+            hall.last_pair += 1
+            let (number, stun) = (hall.last_pair, if hall.rules.stun == "" { "-" } else { hall.rules.stun.clone() })
+            let seats = [hall.people[a].seat, hall.people[b].seat]
+            hall.say_raw(hall.people[a].wire, "direct begin ${seats[1]} $number offer $stun")
+            hall.say_raw(hall.people[b].wire, "direct begin ${seats[0]} $number answer $stun")
+            hall.pairs.push(Pair { room, number, who, seats })
+        }
+    }
+}
+
+/// Ends all connections of a room, because its match is over.
+fn Hall.unlink(mut hall: Hall, room: u64) { for pair in move std.mem.take(mut hall.pairs) { if pair.room == room { hall.end_pair(pair) } else { hall.pairs.push(move pair) } } }
+
+/// Both hear the same, so nobody learns who ended it.
+fn Hall.end_pair(mut hall: Hall, pair: Pair) {
+    for i in 0..2u64 { if hall.people.find_index({ one => one.who == pair.who[i] }) is .Some(at) { hall.say_raw(hall.people[at].wire, "direct end ${pair.seats[1 - i]} ${pair.number}") } }
+}
+
+/// Carries `SEAT NUMBER self NAME PASSWORD FINGERPRINT` or `SEAT NUMBER at ADDRESS PORT` to the other one of a pair.
+fn Hall.introduce(mut hall: Hall, at: u64, words: [str]) {
+    if words.len() < 5 { return }
+    let number = std.num.parse_u64(words[1]) ?? return
+    let p = hall.pairs.find_index({ pair => pair.number == number }) ?? return
+    let own = hall.pairs[p].who.find_index({ who => who == hall.people[at].who }) ?? return
+    let other = hall.people.find_index({ one => one.who == hall.pairs[p].who[1 - own] }) ?? return
+    if words[0] != "${hall.pairs[p].seats[1 - own]}" || hall.pairs[p].signs[own] >= MOST_SIGNS { return }
+    hall.pairs[p].signs[own] += 1
+    let good = match words[2] {
+        "self" => words.len() == 6 && is_secret(words[3], 4) && is_secret(words[4], 22) && words[5].len() == 64 && std.bytes.of_str(words[5]).all({ letter => letter >= '0' && letter <= '9' || letter >= 'A' && letter <= 'F' })
+        "at" => words.len() == 5 && (std.num.parse_u16(words[4]) ?? 0) > 0 && may_tell(words[3], hall.people[at].from_, hall.people[other].from_)
+        _ => false
+    }
+    if good { hall.say_raw(hall.people[other].wire, "direct from ${hall.people[at].seat} $number ${std.text.join(words[2..].to_vec(), " ")}") }
+}
+
+/// Letters that a browser makes up for one connection, and nothing that could be a line of its description.
+fn is_secret(text: str, least: u64) -> bool { text.len() >= least && text.len() <= 256 && std.bytes.of_str(text).all({ letter => letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter >= '0' && letter <= '9' || letter == '+' || letter == '/' }) }
+
+@derive(Copy, Eq) enum Reach { Nowhere, Home, World }
+
+/// Whether an address means something in a home, in the world, or to nobody else.
+fn reach_of(address: std.sys.IpAddr) -> Reach {
+    match address {
+        .V4(one) => {
+            let part = one.octets()
+            if part[0] == 0 || part[0] == 127 || part[0] >= 224 || part[0] == 169 && part[1] == 254 { return .Nowhere }
+            if part[0] == 10 || part[0] == 172 && part[1] >= 16 && part[1] < 32 || part[0] == 192 && part[1] == 168 || part[0] == 100 && part[1] >= 64 && part[1] < 128 { return .Home }
+            .World
+        }
+        .V6(one) => { let first = one.octets()[0]; if first & 0xfe == 0xfc { .Home } else if first >= 0x20 && first < 0x40 { .World } else { .Nowhere } }
+    }
+}
+
+/// Whether the other one may hear this address. An address of the world must be the one from which the server sees the player: so nobody sends the browser of somebody else to a stranger, and nobody whose
+/// browser goes round their VPN shows their true address. An address inside of a home goes only to somebody in the same one.
+fn may_tell(address: str, own: str, other: str) -> bool {
+    if address.ends_with(".local") { return address.len() <= 64 && std.bytes.of_str(address[..address.len() - 6]).all({ letter => letter >= '0' && letter <= '9' || letter >= 'a' && letter <= 'f' || letter == '-' }) && same_home(own, other) }
+    let one = std.sys.IpAddr.parse(address) ?? return false
+    match reach_of(one) {
+        .Nowhere => false
+        .Home => same_home(own, other)
+        .World => {
+            let seen = std.sys.IpAddr.parse(own) ?? return false
+            match one {
+                .V4(_) => std.sys.IpAddr.text(one) == std.sys.IpAddr.text(seen)
+                // The server counts the first half of such an address.
+                .V6(one) => if seen is .V6(seen) { one.octets()[..8].to_vec() == seen.octets()[..8].to_vec() } else { false }
+            }
+        }
+    }
+}
+
+/// Whether the server sees both at one address, or both in its own network.
+fn same_home(own: str, other: str) -> bool {
+    if own == other { return own != "" && own != "unknown" }
+    let (a, b) = (std.sys.IpAddr.parse(own) ?? return false, std.sys.IpAddr.parse(other) ?? return false)
+    reach_of(a) == .Home && reach_of(b) == .Home
+}

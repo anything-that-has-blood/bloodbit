@@ -105,3 +105,104 @@ test "a player speaks only after they turned it on and allowed the microphone, a
         }
     }
 }
+
+/// What the page does with the lines of one game: those for the direct way go to the other game when it is open, all others to the hall. `tape` has what each game heard.
+struct Pages { hall: lobby.Hall, games: Vec<bloodbit.Trial<Puck>>, tape: Vec<Vec<Vec<str>>> = [[], []], coming: Vec<Vec<str>> = [[], []], open: bool = false, cut: bool = false, served: u64 = 0 }
+
+fn Pages.run(mut me: Pages, turns: u64) needs { engine.Os } {
+    for _ in 0..turns {
+        for i in 0..2u64 {
+            for line in me.games[i].app.posted() {
+                if !line.starts_with("direct send ") { if line.starts_with("peers ") { me.served += 1 }; me.hall.hear(i + 1, line); continue }
+                if me.open && !me.cut { me.coming[1 - i].push("direct heard $i ${line[14..]}") }
+            }
+        }
+        me.hall.step()
+        for (wire, line) in me.hall.tell() {
+            if line.starts_with("direct begin ") { me.open = true; me.coming[wire - 1].push("direct up ${2 - wire}") } else if line.starts_with("direct end ") { me.open = false; me.coming[wire - 1].push("direct down ${2 - wire}") } else { me.coming[wire - 1].push(line.clone()) }
+        }
+        for i in 0..2u64 {
+            let lines = std.mem.take(mut me.coming[i])
+            let events: Vec<window.Event> = [.Message(line.clone()) for line in lines]
+            if me.tape[i].len() % 40 == 20 * i { events.push(.Key { key: bloodbit.Key.Up.number(), pressed: me.tape[i].len() % 80 < 40, echo: false, held: window.Held {} }) }
+            me.games[i].turn(events)
+            me.tape[i].push(move lines)
+        }
+    }
+}
+
+test "a match goes on when its direct way begins, breaks and ends, and its tape plays the same again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let pages = Pages { hall: lobby.Hall { rules: lobby.Rules { games: ["puck-1"], direct: true } }, games: [bloodbit.trial<Puck>(), bloodbit.trial<Puck>()] }
+        pages.hall.stock([(i % 200).to_u8() for i in 0..1000u64])
+        for i in 0..2u64 { pages.hall.meet(i + 1, "10.0.0.1"); pages.hall.hear(i + 1, "lobby hello the-key-of-player-$i"); pages.coming[i].push("direct can") }
+        pages.run(2)
+        pages.games[0].game.lobby.make()
+        pages.run(3)
+        let code = pages.games[0].game.lobby.code.clone()
+        pages.games[1].game.lobby.join(code)
+        pages.run(120)
+        assert !pages.open && !pages.games[0].game.lobby.is_direct(1)
+        for game in mut pages.games { game.game.lobby.agree() }
+        pages.run(120)
+        assert pages.games[0].game.lobby.is_direct(1) && pages.games[1].game.lobby.is_direct(0)
+        let before = pages.served
+        pages.run(240)
+        assert pages.served - before < 40
+        pages.cut = true
+        pages.run(60)
+        assert !pages.games[0].game.lobby.is_direct(1) && !pages.games[0].game.match_.waits
+        pages.cut = false
+        pages.run(120)
+        assert pages.games[1].game.lobby.is_direct(0)
+        pages.games[1].game.lobby.agree(false)
+        pages.run(120)
+        assert !pages.open && !pages.games[0].game.lobby.is_direct(1)
+        for i in 0..2u64 { assert pages.games[i].game.match_.apart is .None && !pages.games[i].game.match_.alone && pages.games[i].game.match_.turn > 700 && pages.games[i].game.match_.now.bats[i].y != -6.0 + 12.0 * i.to_f32() }
+        // The steps of a player are not on this tape, so the same calls stand here at the same turns.
+        for i in 0..2u64 {
+            let again = bloodbit.trial<Puck>()
+            for turn in 0..pages.tape[i].len() {
+                if turn == 2 && i == 0 { again.game.lobby.make() }
+                if turn == 5 && i == 1 { again.game.lobby.join(code) }
+                if turn == 125 { again.game.lobby.agree() }
+                if turn == 665 && i == 1 { again.game.lobby.agree(false) }
+                let events: Vec<window.Event> = [.Message(line.clone()) for line in pages.tape[i][turn]]
+                if turn % 40 == 20 * i { events.push(.Key { key: bloodbit.Key.Up.number(), pressed: turn % 80 < 40, echo: false, held: window.Held {} }) }
+                again.turn(events)
+            }
+            assert "${again.game.match_.now}" == "${pages.games[i].game.match_.now}" && again.game.match_.turn == pages.games[i].game.match_.turn && again.app.posted() == pages.games[i].app.posted()
+        }
+    }
+}
+
+/// Clicks on what has these words in its name.
+fn choose(mut trial: bloodbit.Trial<Puck>, words: str) needs { engine.Os } {
+    for spot in trial.app.spots() { if spot.name.contains(words) { trial.click(spot.place.at.x + 12.0, spot.place.at.y + spot.place.size.y * 0.5); break } }
+    trial.wait(0.1)
+}
+
+test "a direct way needs a yes to its question, and a yes for friends is none for strangers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (met, kept) in [("friends", true), ("strangers", false)] {
+            let trial = bloodbit.trial<Puck>()
+            trial.turn([.Message("direct can"), .Message("lobby open"), .Message("lobby room QWFPG 0 2"), .Message("direct may $met"), .Message("lobby here 0 1")])
+            trial.game.lobby.show_window(true)
+            trial.wait(0.1)
+            assert !trial.game.lobby.agrees && !trial.app.posted().any({ line => line.starts_with("direct on") })
+            choose(mut trial, "directly")
+            assert !trial.game.lobby.agrees && trial.app.spots().len() == 3
+            // Whoever only goes on stays with the server.
+            trial.press(.Enter)
+            trial.wait(0.1)
+            assert !trial.game.lobby.agrees
+            choose(mut trial, "directly")
+            choose(mut trial, "Yes")
+            assert trial.game.lobby.agrees && trial.app.posted().is_empty()
+            trial.turn([.Message("lobby out"), .Message("lobby room QWFPH 0 2"), .Message("direct may friends"), .Message("lobby here 0 1")])
+            assert trial.game.lobby.agrees == kept
+            trial.turn([.Message("lobby out"), .Message("lobby room QWFPJ 0 2"), .Message("direct may strangers"), .Message("lobby here 0 1")])
+            assert !trial.game.lobby.agrees
+        }
+    }
+}

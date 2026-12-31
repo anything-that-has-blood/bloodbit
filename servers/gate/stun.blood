@@ -1,0 +1,104 @@
+/// Tells a browser its own address as the internet sees it (STUN, RFC 8489), so that two players can find a direct way. Only the one question over UDP: no users, no passwords, no relay.
+///
+/// Whoever writes a false sender into a packet makes the server send its answer to somebody else. So an answer has only the address, 32 bytes for a question of at least 20, each address gets few of them,
+/// and all together have a limit. What is no such question gets no answer at all, also where the RFC would send an error.
+namespace gate
+
+const COOKIE: u32 = 0x2112a442
+/// So many answers one address gets at once, and after how many turns one more. A browser asks once or twice, and then each ten seconds.
+const MOST_ASKS: u64 = 20
+const EACH_ASK: u64 = 30
+/// So many packets are read, and so many answered, in one turn of 1/60 s for all together.
+const MOST_READ: u64 = 64
+const MOST_TOLD: u64 = 16
+/// So many addresses are counted at once. When there are more, new ones get no answer for a moment.
+const MOST_ASKERS: u64 = 1024
+/// The longest packet that a network carries whole.
+const PACKET: u64 = 1500
+const FINGERPRINT: u32 = 0x8028
+
+/// The port in `3478` or `name:3478`.
+fn stun_port(text: str) -> Option<u16> {
+    let parts = text.split(":")
+    if parts.len() > 2 || parts.len() == 2 && (parts[0] == "" || !std.bytes.of_str(parts[0]).all({ letter => letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' || letter == '.' || letter == '-' })) { return .None }
+    let port = std.num.parse_u16(parts[parts.len() - 1]) ?? return .None
+    if port == 0 { .None } else { .Some(port) }
+}
+
+fn open_stun(address: u32, port: u16) -> std.os.Fd needs { bl.Log, std.sys.Net } fails { std.sys.IoError } {
+    let socket = std.sys.bind_udp(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(address), port)) catch { e => { bl.Log.error("The UDP port $port is not free, or not for this program: $e"); fail e } }
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.set_nonblocking(socket, true)?
+    socket
+}
+
+fn pair_at(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() << 8 | bytes[at + 1].to_u32() }
+fn four_at(bytes: [u8], at: u64) -> u32 { pair_at(bytes, at) << 16 | pair_at(bytes, at + 2) }
+
+/// Whether these bytes are the question for an address, whole and with nothing in it that wants more than that.
+fn is_question(bytes: [u8]) -> bool {
+    if bytes.len() < 20 || bytes.len() % 4 != 0 || pair_at(bytes, 0) != 1 || pair_at(bytes, 2).to_u64() != bytes.len() - 20 || four_at(bytes, 4) != COOKIE { return false }
+    let at: u64 = 20
+    while at < bytes.len() {
+        let (kind, size) = (pair_at(bytes, at), pair_at(bytes, at + 2).to_u64())
+        let end = at + 4 + (size + 3) / 4 * 4
+        if end > bytes.len() { return false }
+        if kind == FINGERPRINT { return size == 4 && end == bytes.len() && four_at(bytes, at + 4) == std.hash.crc32(bytes[..at]) ^ 0x5354554e }
+        // Below 0x8000 stands what must be understood: names, sums and the words of ICE change no answer. All others, such as one that wants the answer elsewhere, do.
+        if kind < 0x8000 && kind != 0x0006 && kind != 0x0008 && kind != 0x001c && kind != 0x0024 && kind != 0x0025 { return false }
+        at = end
+    }
+    true
+}
+
+/// The answer to a question from this address, or nothing.
+fn stun_answer(bytes: [u8], from_: std.sys.SocketAddr) -> Option<Vec<u8>> {
+    if !is_question(bytes) { return .None }
+    let own: Vec<u8> = match from_.ip() { .V4(one) => one.octets()[..].to_vec(), .V6(one) => one.octets()[..].to_vec() }
+    let size = own.len().to_u8() + 4
+    let out: Vec<u8> = [1, 1, 0, size + 4]
+    out.append_copy(bytes[4..20].to_vec())
+    let port = from_.port().to_u32() ^ (COOKIE >> 16)
+    out.append_copy([0, 0x20, 0, size, 0, if own.len() == 4 { 1 } else { 2 }, (port >> 8).to_u8(), (port & 255).to_u8()])
+    // The address is mixed with the bytes after the first four, so that no router changes it on the way.
+    for i in 0..own.len() { out.push(own[i] ^ bytes[4 + i]) }
+    .Some(out)
+}
+
+/// What is left for one address.
+struct Asker { from_: str, left: u64 = MOST_ASKS }
+
+struct Asks { all: Vec<Asker> = [], turn: u64 = 0 }
+
+fn Asks.may(mut asks: Asks, from_: str) -> bool {
+    let at = asks.all.find_index({ one => one.from_ == from_ }) ?? {
+        if from_ == "" || asks.all.len() >= MOST_ASKERS { return false }
+        asks.all.push(Asker { from_: from_.clone() })
+        asks.all.len() - 1
+    }
+    if asks.all[at].left == 0 { return false }
+    asks.all[at].left -= 1
+    true
+}
+
+fn Asks.step(mut asks: Asks) {
+    asks.turn += 1
+    if asks.turn % EACH_ASK != 0 { return }
+    for one in mut asks.all { one.left += 1 }
+    asks.all.retain({ one => one.left < MOST_ASKS })
+}
+
+/// Answers what came since the last turn.
+fn Asks.answer_all(mut asks: Asks, socket: std.os.Fd) needs { std.sys.Net } {
+    asks.step()
+    let told: u64 = 0
+    for _ in 0..MOST_READ {
+        let came = std.bytes.Bytes.new()
+        let info = std.sys.Net.recv_from(socket, mut came, PACKET) catch { e => { if e.kind is .WouldBlock { return }; continue } }
+        if told >= MOST_TOLD { continue }
+        let answer = stun_answer(came.view_of(), info.addr) ?? continue
+        if !asks.may(counted(std.sys.IpAddr.text(info.addr.ip()))) { continue }
+        told += 1
+        let _ = std.sys.Net.send_to(socket, info.addr, answer) ?? 0
+    }
+}

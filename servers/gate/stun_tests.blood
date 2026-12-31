@@ -1,0 +1,107 @@
+namespace gate
+
+fn bytes_of(hex: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let half: Option<u8> = .None
+    for one in std.bytes.of_str(hex) {
+        if one == ' ' { continue }
+        let value = if one >= 'a' { one - 'a' + 10 } else { one - '0' }
+        if half is .Some(high) { out.push(high << 4 | value); half = .None } else { half = .Some(value) }
+    }
+    out
+}
+
+/// The question of RFC 5769, 2.1, with a name, sums and the words of ICE.
+fn sample() -> Vec<u8> {
+    bytes_of("00010058 2112a442 b7e7a701 bc34d686 fa87dfae 80220010 5354554e 20746573 7420636c 69656e74 00240004 6e0001ff 80290008 932ff9b1 51263b36 00060009 6576746a 3a683676 59202020 00080014 9aeaa70c bfd8cb56 781ef2b5 b2d3f249 c1b571a2 80280004 e57a3bcf")
+}
+
+fn from_(address: str) -> std.sys.SocketAddr fails { std.Malformed } { std.sys.SocketAddr.parse_ip(address, 32853)? }
+
+/// A question with nothing in it, as browsers send it.
+fn plain() -> Vec<u8> { let bytes = bytes_of("00010000 2112a442"); bytes.append_copy(sample()[8..20].to_vec()); bytes }
+
+test "the examples of RFC 5769: the question is read, and the address stands in the answer as there" {
+    // 2.2 and 2.3: 192.0.2.1 and 2001:db8:1234:5678:11:2233:4455:6677, both with port 32853, and XOR-MAPPED-ADDRESS as printed there.
+    assert stun_answer(sample(), from_("192.0.2.1")?) == .Some(bytes_of("0101000c 2112a442 b7e7a701 bc34d686 fa87dfae 00200008 0001a147 e112a643"))
+    assert stun_answer(plain(), from_("2001:db8:1234:5678:11:2233:4455:6677")?) == .Some(bytes_of("01010018 2112a442 b7e7a701 bc34d686 fa87dfae 00200014 0002a147 0113a9fa a5d3f179 bc25f4b5 bed2b9d9"))
+}
+
+test "only a whole question gets an answer, and a small one" {
+    let home = from_("192.0.2.1")?
+    assert (stun_answer(plain(), home) ?? []).len() == 32
+    // One wrong bit anywhere shows in the sum at the end. In the name of the sum itself it makes a question without one.
+    for i in 0..sample().len() { if i == 100 || i == 101 { continue }; let bytes = sample(); bytes[i] ^= 1; assert stun_answer(bytes, home) is .None }
+    for size in 0..sample().len() { assert stun_answer(sample()[..size], home) is .None }
+    for wrong in ["", "00", "GET / HTTP/1.1", "0101", "0011", "0003"] {
+        let bytes = plain()
+        let head = std.bytes.of_str(wrong)
+        if wrong.len() == 4 { for i in 0..2u64 { bytes[i] = bytes_of(wrong)[i] } } else { bytes = head }
+        assert stun_answer(bytes, home) is .None
+    }
+    // Words that want the answer from or to another place (CHANGE-REQUEST, RESPONSE-PORT), an unknown one that must be understood, and one that is longer than the packet.
+    for more in ["00030004 00000006", "00270004 00500000", "7fff0000", "80220008 41414141"] {
+        let bytes = plain()
+        bytes.append_move(bytes_of(more))
+        bytes[3] = (bytes.len() - 20).to_u8()
+        assert stun_answer(bytes, home) is .None
+    }
+}
+
+test "one address gets few answers, all together have a limit, and nothing of them stays" {
+    let asks = Asks {}
+    for _ in 0..MOST_ASKS { assert asks.may("10.0.0.1") }
+    assert !asks.may("10.0.0.1") && asks.may("10.0.0.2") && !asks.may("")
+    for _ in 0..EACH_ASK { asks.step() }
+    assert asks.may("10.0.0.1") && !asks.may("10.0.0.1")
+    for i in 0..5000u64 { let _ = asks.may("home $i") }
+    assert asks.all.len() == MOST_ASKERS && !asks.may("one more")
+    for _ in 0..EACH_ASK * (MOST_ASKS + 1) { asks.step() }
+    assert asks.all.is_empty()
+}
+
+test "a port or a name with a port, and nothing that could be more" {
+    assert stun_port("3478") == .Some(3478) && stun_port("play.example.org:3478") == .Some(3478)
+    for wrong in ["", "0", "70000", "x", ":3478", "a:b:1", "play.example.org", "turn/x:3478", "A B:1", "3478 "] { assert stun_port(wrong) is .None }
+    let said = std.sys.EnvMap.from([("GATE_STUN", "play.example.org:3478")])?
+    provide { bl.Log.Off, std.sys.Env.Fixed(move said) } { assert plan()?.stun == "play.example.org:3478" }
+    let bad = std.sys.EnvMap.from([("GATE_STUN", "3478/udp")])?
+    provide { bl.Log.Off, std.sys.Env.Fixed(move bad) } { let none: Option<Plan> = try plan(); assert none.is_none() }
+}
+
+/// Whether something comes to this socket in a twentieth of a second.
+fn hears(socket: std.os.Fd) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? {} }
+    std.sys.Poll.register_fd(mut poller, socket.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000))? > 0
+}
+
+test "over a socket a browser hears its own address, and a flood gets no more than its share" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, bl.Log.Off } {
+        let asker = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+        defer std.sys.Net.close_quiet(move asker)
+        std.sys.Net.set_nonblocking(asker, true)?
+        let free = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+        let port = std.sys.Net.local_port(free) ?? 0
+        std.sys.Net.close_quiet(move free)
+        let server = open_stun(0x7f000001, port)?
+        defer std.sys.Net.close_quiet(move server)
+        let _ = std.sys.Net.send_to(asker, std.sys.SocketAddr.localhost(port), std.bytes.of_str(std.text.repeat("x", 3000)))?
+        for _ in 0..200 { let _ = std.sys.Net.send_to(asker, std.sys.SocketAddr.localhost(port), plain())? }
+        let asks = Asks {}
+        while hears(server)? { asks.answer_all(server) }
+        assert asks.turn > 0 && asks.turn < EACH_ASK
+        let good = stun_answer(plain(), std.sys.SocketAddr.localhost(std.sys.Net.local_port(asker)?)) ?? []
+        let count: u64 = 0
+        while hears(asker)? {
+            let came = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_from(asker, mut came, PACKET)?
+            assert came.view_of().to_vec() == good
+            count += 1
+        }
+        assert count == MOST_ASKS
+    }
+}
