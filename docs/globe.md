@@ -216,7 +216,7 @@ A cube is blown up to a ball. Each side is one tile, each tile has four parts, a
 
 - **No gap and no jump.** Before a level ends, its corners slide to those of the wider one, on the card. Two tiles that meet use the same numbers for the places between them, to the last bit, also over the edges of the cube. A test takes all triangles of a view and looks for an edge that only one of them has.
 - **Nothing trembles.** Each tile counts from a middle of its own, and the engine takes the camera away from it before the card sees it. A test goes back from a corner one millimetre with each picture, near and far from the middle of the world: the mistake is under 0.1 mm.
-- **A turn stays short.** At most 16 tiles are asked for and 4 come in one turn. A tile that is late only makes the reach of its level shorter. After a jump to a far place all come at once, coarse ones first. `me.globe.is_whole(eye)` says when the last one is there: keep the picture dark until then.
+- **A turn stays short.** At most 16 tiles are asked for and 4 come in one turn. A tile that is late only makes the reach of its level shorter. After a jump all come at once, coarse ones first. A jump is a step of the eye that is longer than the tiles lie ready ahead (a tenth of its height over the ground or of the reach of the finest tiles) and more than twice as long as the one before it, so a fast flight is none. `me.globe.is_whole(eye)` says when all ground is as fine as it gets: keep the picture dark until then.
 
 A tile with 18 layers of noise took 9.4 ms on one thread of an Intel Xeon at 2.3 GHz that was busy with other work (`blood bench packages/globe/globe_bench.blood`). The test from 3,000 km to the ground holds less than 400 MB with 1400 tiles, memory and card together.
 
