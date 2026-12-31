@@ -42,22 +42,34 @@ static bool heard;
 /* The wish goes to the next turn of the game. A control that is gone, or cannot do it, wants nothing. */
 - (BOOL)ask:(uint32_t)wish value:(double)value for:(BOOL)able {
     if (!able || [parts indexOfObjectIdenticalTo:self] == NSNotFound) return NO;
-    window_asked(self.node, self.mark, wish, value);
+    window_asked(self.node, self.mark, wish, value, NULL, 0);
     return YES;
+}
+- (void)write:(NSString*)words {
+    if ([parts indexOfObjectIdenticalTo:self] == NSNotFound) return;
+    NSData* text = [words dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    window_asked(self.node, self.mark, WRITE, 0, text.bytes, text.length);
 }
 - (BOOL)presses { return self.kind == 2 || self.kind == 3; }
 - (BOOL)slides { return self.kind == 4; }
+- (BOOL)writes { return self.kind == 5; }
 - (BOOL)accessibilityPerformPress { return [self ask:PRESS value:0 for:self.presses]; }
 - (BOOL)accessibilityPerformIncrement { return [self ask:MORE value:0 for:self.slides]; }
 - (BOOL)accessibilityPerformDecrement { return [self ask:LESS value:0 for:self.slides]; }
 - (void)setAccessibilityFocused:(BOOL)yes { [self ask:KEYS value:0 for:yes]; }
 - (void)setAccessibilityValue:(id)value {
+    if (self.writes) {
+        if ([value isKindOfClass:NSAttributedString.class]) value = [value string];
+        if ([value isKindOfClass:NSString.class]) [self write:value];
+        return;
+    }
     const double to = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : -1;
     [self ask:SET value:to for:self.slides && to >= 0 && to <= 100];
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)what {
     if (what == @selector(accessibilityPerformPress)) return self.presses;
-    if (what == @selector(accessibilityPerformIncrement) || what == @selector(accessibilityPerformDecrement) || what == @selector(setAccessibilityValue:)) return self.slides;
+    if (what == @selector(accessibilityPerformIncrement) || what == @selector(accessibilityPerformDecrement)) return self.slides;
+    if (what == @selector(setAccessibilityValue:)) return self.slides || self.writes;
     if (what == @selector(setAccessibilityFocused:)) return YES;
     return [super isAccessibilitySelectorAllowed:what];
 }
@@ -107,13 +119,13 @@ static NSUInteger index_of(uint64_t node) {
     return NSNotFound;
 }
 
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length) {
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length, const uint8_t* words, uint64_t letters) {
     find_window();
     if (!place || kind < 1 || kind > 5 || numbers != 4) return;
     @autoreleasepool {
         if (!parts) parts = [NSMutableArray new];
         NSString* name = words_of(text, length);
-        NSNumber* number = kind == 3 || kind == 4 ? @(value) : nil;
+        id stand = kind == 1 ? name : kind == 5 ? words_of(words, letters) : kind == 3 || kind == 4 ? @(value) : nil;
         const NSUInteger at = index_of(node);
         BloodbitControl* part = at == NSNotFound ? nil : parts[at];
         if (part.kind != kind) {
@@ -122,7 +134,7 @@ void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, cons
             made.node = node, made.kind = kind;
             made.accessibilityRole = roles[kind - 1];
             made.accessibilityLabel = name;
-            made.stand = kind == 1 ? name : number;
+            made.stand = stand;
             if (kind == 4) made.accessibilityMinValue = @0, made.accessibilityMaxValue = @100;
             made.accessibilityParent = place.contentView;
             if (part && part == control) control = made;
@@ -133,12 +145,11 @@ void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, cons
         part.room = NSMakeRect(room[0], room[1], room[2], room[3]);
         if (![part.accessibilityLabel isEqualToString:name]) {
             part.accessibilityLabel = name;
-            if (kind == 1) part.stand = name;
             NSAccessibilityPostNotification(part, NSAccessibilityTitleChangedNotification);
             if (part == control) window_tell(text, length);
         }
-        if (number && ![number isEqual:part.stand]) {
-            part.stand = number;
+        if (stand && ![stand isEqual:part.stand]) {
+            part.stand = stand;
             NSAccessibilityPostNotification(part, NSAccessibilityValueChangedNotification);
         }
     }

@@ -13,7 +13,7 @@
 
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
 uint32_t window_listens(void) { return 0; }
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length; }
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length, const uint8_t* words, uint64_t letters) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length, (void)words, (void)letters; }
 void window_parts(const uint64_t* nodes, uint64_t count) { (void)nodes, (void)count; }
 void window_keyed(uint64_t node) { (void)node; }
 
@@ -39,8 +39,8 @@ int32_t window_wire(const uint8_t* place, uint64_t length) {
 /* The numbers of UI Automation. Its headers have them as variables, which a library would have to bring. */
 enum { ASKED = -25, OWN_IDENTITY = 3 };
 enum { FOCUS_MOVED = 20005 };
-enum { INVOKE = 10000, TOGGLE = 10015, RANGE = 10003 };
-enum { KIND = 30003, NAME = 30005, HAS_KEYS = 30008, TAKES_KEYS = 30009, ENABLED = 30010, CONTROL = 30016, CONTENT = 30017, OUT_OF_SIGHT = 30022, RANGE_VALUE = 30047, TOGGLE_STATE = 30086 };
+enum { INVOKE = 10000, TOGGLE = 10015, RANGE = 10003, VALUE = 10002 };
+enum { KIND = 30003, NAME = 30005, HAS_KEYS = 30008, TAKES_KEYS = 30009, ENABLED = 30010, CONTROL = 30016, CONTENT = 30017, OUT_OF_SIGHT = 30022, WORDS_INSIDE = 30045, RANGE_VALUE = 30047, TOGGLE_STATE = 30086 };
 enum { BUTTON = 50000, CHECK_BOX = 50002, FIELD = 50004, SLIDER = 50015, WORDS = 50020, WINDOW = 50032 };
 enum { IS_GONE = (int)0x80040201 };
 static const GUID unknown_id = {0x00000000, 0x0000, 0x0000, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
@@ -49,9 +49,10 @@ static const GUID fragment_id = {0xf7063da8, 0x8359, 0x439c, {0x92, 0x97, 0xbb, 
 static const GUID root_id = {0x620ce2a5, 0xab8f, 0x40a9, {0x86, 0xcb, 0xde, 0x3c, 0x75, 0x59, 0x9b, 0x58}};
 static const GUID invoke_id = {0x54fcb24b, 0xe18e, 0x47a2, {0xb4, 0xd3, 0xec, 0xcb, 0xe7, 0x75, 0x99, 0xa2}};
 static const GUID toggle_id = {0x56d00bd0, 0xc4f4, 0x433c, {0xa8, 0x36, 0x1a, 0x52, 0xa5, 0x7e, 0x08, 0x92}};
+static const GUID value_id = {0xc7935180, 0x6fb3, 0x4201, {0xb1, 0x74, 0x7d, 0xf7, 0x3a, 0xdb, 0xf6, 0x4a}};
 static const GUID range_id = {0x36dc7aef, 0x33e6, 0x4691, {0xaf, 0xe1, 0x2b, 0xe7, 0x27, 0x4b, 0x3d, 0x33}};
 
-/* The window (kind 0) or a control. `room` has its corner and its size in pixels of the window. */
+/* The window (kind 0) or a control. `room` has its corner and its size in pixels of the window, and `inside` are the words in a field. */
 typedef struct Part {
     IRawElementProviderSimple simple;
     IRawElementProviderFragment fragment;
@@ -59,12 +60,13 @@ typedef struct Part {
     IInvokeProvider invoke;
     IToggleProvider toggle;
     IRangeValueProvider range;
+    IValueProvider words;
     volatile LONG holders;
     uint64_t node;
     uint32_t mark, kind;
     double value;
     float room[4];
-    BSTR name;
+    BSTR name, inside;
 } Part;
 
 /* Windows asks from threads of its own, so all of a part is read and written with the lock. */
@@ -94,6 +96,7 @@ static HRESULT part_as(Part* part, REFIID id, void** to) {
     else if (IsEqualIID(id, &invoke_id) && part->kind == 2) *to = &part->invoke;
     else if (IsEqualIID(id, &toggle_id) && part->kind == 3) *to = &part->toggle;
     else if (IsEqualIID(id, &range_id) && part->kind == 4) *to = &part->range;
+    else if (IsEqualIID(id, &value_id) && part->kind == 5) *to = &part->words;
     if (!*to) return E_NOINTERFACE;
     InterlockedIncrement(&part->holders);
     return S_OK;
@@ -101,7 +104,7 @@ static HRESULT part_as(Part* part, REFIID id, void** to) {
 
 static ULONG part_free(Part* part) {
     const LONG left = InterlockedDecrement(&part->holders);
-    if (left == 0 && part != &whole) SysFreeString(part->name), HeapFree(GetProcessHeap(), 0, part);
+    if (left == 0 && part != &whole) SysFreeString(part->name), SysFreeString(part->inside), HeapFree(GetProcessHeap(), 0, part);
     return (ULONG)left;
 }
 
@@ -115,6 +118,7 @@ FACE(IRawElementProviderFragmentRoot, root)
 FACE(IInvokeProvider, invoke)
 FACE(IToggleProvider, toggle)
 FACE(IRangeValueProvider, range)
+FACE(IValueProvider, words)
 
 /* The place of a control in the order, or `count` when it is gone. With the lock. */
 static uint32_t index_of(const Part* part) {
@@ -134,6 +138,7 @@ static HRESULT STDMETHODCALLTYPE simple_pattern(IRawElementProviderSimple* me, P
     if (pattern == INVOKE && part->kind == 2) *to = (IUnknown*)&part->invoke;
     if (pattern == TOGGLE && part->kind == 3) *to = (IUnknown*)&part->toggle;
     if (pattern == RANGE && part->kind == 4) *to = (IUnknown*)&part->range;
+    if (pattern == VALUE && part->kind == 5) *to = (IUnknown*)&part->words;
     if (*to) InterlockedIncrement(&part->holders);
     return S_OK;
 }
@@ -237,15 +242,16 @@ static double value_of(Part* part) {
     return value;
 }
 /* The wish goes to the turn of the game, and these calls come back at once, as Windows wants it. A part that is gone asks for nothing. */
-static HRESULT ask(Part* part, uint32_t wish, double value) {
+static HRESULT ask_words(Part* part, uint32_t wish, double value, const uint8_t* text, uint64_t length) {
     AcquireSRWLockShared(&lock);
     const bool here = index_of(part) < count;
     const uint32_t mark = part->mark;
     ReleaseSRWLockShared(&lock);
     if (!here) return IS_GONE;
-    window_asked(part->node, mark, wish, value);
+    window_asked(part->node, mark, wish, value, text, length);
     return S_OK;
 }
+static HRESULT ask(Part* part, uint32_t wish, double value) { return ask_words(part, wish, value, NULL, 0); }
 static HRESULT STDMETHODCALLTYPE invoke_do(IInvokeProvider* me) { return ask(OWNER(me, invoke), PRESS, 0); }
 static HRESULT STDMETHODCALLTYPE toggle_do(IToggleProvider* me) { return ask(OWNER(me, toggle), PRESS, 0); }
 static HRESULT STDMETHODCALLTYPE toggle_state(IToggleProvider* me, enum ToggleState* to) { return *to = value_of(OWNER(me, toggle)) != 0 ? ToggleState_On : ToggleState_Off, S_OK; }
@@ -257,15 +263,33 @@ static HRESULT STDMETHODCALLTYPE range_least(IRangeValueProvider* me, double* to
 static HRESULT STDMETHODCALLTYPE range_far(IRangeValueProvider* me, double* to) { return (void)me, *to = 10, S_OK; }
 static HRESULT STDMETHODCALLTYPE range_near(IRangeValueProvider* me, double* to) { return (void)me, *to = 1, S_OK; }
 
+static HRESULT STDMETHODCALLTYPE words_set(IValueProvider* me, LPCWSTR words) {
+    const int count = words ? WideCharToMultiByte(CP_UTF8, 0, words, -1, NULL, 0, NULL, NULL) : 0;
+    char* text = count > 0 ? HeapAlloc(GetProcessHeap(), 0, (SIZE_T)count) : NULL;
+    if (!text) return words ? E_OUTOFMEMORY : E_INVALIDARG;
+    WideCharToMultiByte(CP_UTF8, 0, words, -1, text, count, NULL, NULL);
+    const HRESULT done = ask_words(OWNER(me, words), WRITE, 0, (const uint8_t*)text, (uint64_t)count - 1);
+    HeapFree(GetProcessHeap(), 0, text);
+    return done;
+}
+static HRESULT STDMETHODCALLTYPE words_get(IValueProvider* me, BSTR* to) {
+    AcquireSRWLockShared(&lock);
+    *to = SysAllocString(OWNER(me, words)->inside);
+    ReleaseSRWLockShared(&lock);
+    return *to ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE words_fixed(IValueProvider* me, BOOL* to) { return (void)me, *to = FALSE, S_OK; }
+
 static IRawElementProviderSimpleVtbl simple_calls = {simple_as, simple_hold, simple_free, simple_options, simple_pattern, simple_property, simple_host};
 static IRawElementProviderFragmentVtbl fragment_calls = {fragment_as, fragment_hold, fragment_free, fragment_walk, fragment_identity, fragment_room, fragment_inner, fragment_focus, fragment_top};
 static IRawElementProviderFragmentRootVtbl root_calls = {root_as, root_hold, root_free, root_at, root_focus};
 static IInvokeProviderVtbl invoke_calls = {invoke_as, invoke_hold, invoke_free, invoke_do};
 static IToggleProviderVtbl toggle_calls = {toggle_as, toggle_hold, toggle_free, toggle_do, toggle_state};
 static IRangeValueProviderVtbl range_calls = {range_as, range_hold, range_free, range_set, range_value, range_fixed, range_most, range_least, range_far, range_near};
+static IValueProviderVtbl words_calls = {words_as, words_hold, words_free, words_set, words_get, words_fixed};
 
 static void begin_part(Part* part) {
-    part->simple.lpVtbl = &simple_calls, part->fragment.lpVtbl = &fragment_calls, part->root.lpVtbl = &root_calls, part->invoke.lpVtbl = &invoke_calls, part->toggle.lpVtbl = &toggle_calls, part->range.lpVtbl = &range_calls;
+    part->simple.lpVtbl = &simple_calls, part->fragment.lpVtbl = &fragment_calls, part->root.lpVtbl = &root_calls, part->invoke.lpVtbl = &invoke_calls, part->toggle.lpVtbl = &toggle_calls, part->range.lpVtbl = &range_calls, part->words.lpVtbl = &words_calls;
     part->holders = 1;
 }
 
@@ -343,34 +367,36 @@ static bool add_part(Part* part) {
 }
 
 /* All events go out without the lock, because the library asks the part again before it returns. */
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length) {
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length, const uint8_t* words, uint64_t letters) {
     find_window();
     if (kind < 1 || kind > 5 || numbers != 4) return;
-    const BSTR name = wide(text, length);
-    if (!name) return;
+    const BSTR name = wide(text, length), inside = wide(words, letters);
+    if (!name || !inside) { SysFreeString(name), SysFreeString(inside); return; }
     const uint32_t at = place_of_node(node);
     Part* old = at < count ? parts[at] : NULL;
     if (old && old->kind == kind) {
         const bool listens = window_listens();
         const VARIANT name_before = {.vt = VT_BSTR, .bstrVal = old->name}, name_now = {.vt = VT_BSTR, .bstrVal = name};
+        const VARIANT inside_before = {.vt = VT_BSTR, .bstrVal = old->inside}, inside_now = {.vt = VT_BSTR, .bstrVal = inside};
         const double value_before = old->value;
         AcquireSRWLockExclusive(&lock);
-        old->name = name, old->value = value, old->mark = mark;
+        old->name = name, old->inside = inside, old->value = value, old->mark = mark;
         memcpy(old->room, room, sizeof(old->room));
         ReleaseSRWLockExclusive(&lock);
         if (listens && wcscmp(name_before.bstrVal, name) != 0) tell_change(&old->simple, NAME, name_before, name_now);
+        if (listens && wcscmp(inside_before.bstrVal, inside) != 0) tell_change(&old->simple, WORDS_INSIDE, inside_before, inside_now);
         if (listens && value_before != value) {
             VARIANT from = {.vt = VT_R8, .dblVal = value_before}, to = {.vt = VT_R8, .dblVal = value};
             if (kind == 3) from.vt = to.vt = VT_I4, from.lVal = value_before != 0, to.lVal = value != 0;
             tell_change(&old->simple, kind == 3 ? TOGGLE_STATE : RANGE_VALUE, from, to);
         }
-        SysFreeString(name_before.bstrVal);
+        SysFreeString(name_before.bstrVal), SysFreeString(inside_before.bstrVal);
         return;
     }
     Part* now = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Part));
-    if (!now) { SysFreeString(name); return; }
+    if (!now) { SysFreeString(name), SysFreeString(inside); return; }
     begin_part(now);
-    now->node = node, now->mark = mark, now->kind = kind, now->value = value, now->name = name;
+    now->node = node, now->mark = mark, now->kind = kind, now->value = value, now->name = name, now->inside = inside;
     memcpy(now->room, room, sizeof(now->room));
     if (!old) {
         if (!add_part(now)) part_free(now);

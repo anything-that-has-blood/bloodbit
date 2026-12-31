@@ -45,7 +45,7 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_place` | Puts the window with its frame at a place of the desktop. May do nothing |
 | `window_desk` | How the window stands (`window.Stand`), 1 when it has the keys, its place and size, and four numbers for each screen: what it leaves free, that of the window first. Gives how many numbers it wrote, and may give 0 |
 | `window_next` | The next thing that happened, as one `Happening`; 0 when there is none. See the list below. 2 stands for an event of a gamepad as SDL has it, in the second place, which [`pads.blood`](../packages/window/pads.blood) reads; a system without SDL never gives it and tells of its pads in the list, as the web does |
-| `window_typed` | The letters of the last `TEXT` |
+| `window_typed` | The letters of the last `TEXT`, or the words of a wish to write. Gives the whole length, also when the room is too small for them |
 | `window_write` | Shows (2), moves (1) or takes away (0) the keyboard on the screen, for a field at this place |
 | `window_capture` | Hides the pointer and keeps it. Its movements still come. May do nothing without a mouse |
 | `window_pointer` | The shape of the pointer: arrow, hand, text, move, cross. May do nothing |
@@ -67,10 +67,10 @@ Text goes over as bytes in UTF-8 with a length. A call that gives text fills the
 | `window_languages` | What the player reads, the best first: `de-DE en` |
 | `window_tell` | Words for a screen reader that stand nowhere. May do nothing |
 | `window_listens` | Whether a program asked what stands in the window, 0 or 1. The game tells nothing of its controls while it is 0. A port that cannot know it says 1 |
-| `window_part` | A control for a screen reader that is new or has something new: its number, its mark, words (1), a button (2), a check box with 0 or 1 (3), a slider from 0 to 100 (4) or a field (5), its corner and its size in pixels of the window (a size of 0 when the player must scroll to it), and its name. May do nothing |
+| `window_part` | A control for a screen reader that is new or has something new: its number, its mark, words (1), a button (2), a check box with 0 or 1 (3), a slider from 0 to 100 (4) or a field (5), its corner and its size in pixels of the window (a size of 0 when the player must scroll to it), its name, and the words in a field. May do nothing |
 | `window_parts` | The numbers of all controls in their order. Those that are not among them are gone. It comes after the parts, and only when the order is another one. May do nothing |
 | `window_keyed` | The number of the control that has the keys, or 0. May do nothing |
-| `window_asked` | The way back: a screen reader wants something of the control with this number and this mark. Press or switch it (1), a step less (2), a step more (3), go to a place from 0 to 100 (4), or give it the keys (5). It may come from any thread, returns at once, and `window_next` tells it as 21. A port calls it with the number and the mark that `window_part` gave last, and only for a control that is there. The game itself calls it only on Linux. May do nothing |
+| `window_asked` | The way back: a screen reader wants something of the control with this number and this mark. Press or switch it (1), a step less (2), a step more (3), go to a place from 0 to 100 (4), give it the keys (5), or write a field anew (6) with the text at the end. It may come from any thread, returns at once, and `window_next` tells it as 21; `window_typed` then has the text. A port calls it with the number and the mark that `window_part` gave last, and only for a control that is there. The game itself calls it only on Linux. May do nothing |
 | `window_wire` | Opens a line to a program on this computer, for the bus of the screen reader on Linux. -1 where there is none |
 | `window_ask` | Asks the system: a page (0), share (1), a review (2), remind (3), forget (4), send a file (5). 0 where it cannot |
 | `window_run_library` | Loads a library and calls `play_on`. Only for the work on a game: -1 |

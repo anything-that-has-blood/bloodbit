@@ -46,7 +46,7 @@ For the letters of each language see [Icons and languages](menus.md#icons-and-la
 
 ## Screen readers
 
-A screen reader says which part of a menu has the keys, with its label and its state, and what `app.announce("You found a key")` says. It knows all controls that the player can reach now, in their order. It can walk through them, give one the keys, and press, switch or move it itself. A game does nothing for it: `app.pause_menu()` and all of `app.menu` have it.
+A screen reader says which part of a menu has the keys, with its label and its state, and what `app.announce("You found a key")` says. It knows all controls that the player can reach now, in their order. It can walk through them, give one the keys, and press, switch or move it itself. It reads a field and writes it. A game does nothing for it: `app.pause_menu()`, all of `app.menu` and the question after F12 have it.
 Pressing Escape in `coins` gives "Paused, Go on, button", then "Settings, button" and "Sound, slider, 100 %".
 
 | | How | Tried with |
@@ -64,11 +64,13 @@ Pressing Escape in `coins` gives "Paused, Go on, button", then "Settings, button
   The look at a menu with 400 controls takes 0.1 ms in a turn on an M-series Mac, and nothing without a screen reader.
 - **What it wants goes the way of a key.** The wish waits with the keys for the next turn, on the thread of the game, and there it becomes Enter, or Left and Right for a slider; a place such as 40 % moves the slider itself, at least one of its steps. It stands on the tape as `did-ask`, so a replay does the same.
 - **A wish for a control that is gone does nothing.** Each one brings the number of the control and a mark of its words and its state. When the player cannot reach it by then (another menu lies over it, a dialog is open), or it says something else ("Buy" became "Sell", the box was switched), the game drops the wish. A press also gives the control the keys, and scrolls to it. Where a slider stands is not in the mark.
-- **What a screen reader cannot do**: write into a field. The player does it with the keys.
-- **To try it without one**: `tools/bit coins wait 1 press Escape reader hears press Down reader press reader set 40 look`, with `reader keys`, `press`, `less`, `more` and `set 40` for the control that has the keys, or for another one: `reader press on Settings`. `reader hears` lists all. `tools/bit browser dist/coins-web` knows them too, with `reader all` in place of `hears`, and uses the elements of the page.
+- **A field** tells its name (the label beside it, or else its hint) and its words. What a screen reader writes takes the place of all of them, in one line, as if the player had typed it: `menu.changed` tells the game. Words that are longer than the field takes are refused whole.
+  Where the pen stands in the field is not told, and no part of the words can be chosen. On Linux single letters go in and out too, but two such changes within one turn both begin from the words before it.
+- **No field hides what is typed**: `app.menu` has none for passwords, so the words of each field are told. One that hides them must give `App.spoken` no words.
+- **To try it without one**: `tools/bit coins wait 1 press Escape reader hears press Down reader press reader set 40 look`, with `reader keys`, `press`, `less`, `more`, `set 40` and `write WORD` for the control that has the keys, or for another one: `reader press on Settings`. `reader hears` lists all. `tools/bit browser dist/coins-web` knows them too, with `reader all` in place of `hears`, and uses the elements of the page.
 - **Why not AccessKit**, which has all three systems behind one C interface: it is written in Rust, so each release would need one more ready library for each system. For Linux alone it brings about 110 packages of others and 2 MB for each finished game.
   D-Bus is a socket with simple messages, so Blood speaks it itself, without a library. Windows and macOS have theirs built in, and the controls need only a few hundred lines there.
-- `sh tools/hidden.sh sh tools/speech/linux.sh dist/coins` asks the bus for all controls of the pause menu, as a screen reader does, gives one the keys, opens the settings, moves the slider and switches a check box. It needs `at-spi2-core` and `gdbus`. The CI runs it, and those for Windows and macOS, when a file for them changed (`speech.yml`).
+- `sh tools/hidden.sh sh tools/speech/linux.sh dist/coins dist/paint` asks the bus for all controls of the pause menu, as a screen reader does, gives one the keys, opens the settings, moves the slider and switches a check box, and then writes into the field of `paint`. It needs `at-spi2-core` and `gdbus`. The CI runs it, and those for Windows and macOS, when a file for them changed (`speech.yml`).
 - To hear a game yourself: `orca --debug-file=orca.log`, then the game. The lines with `SPEECH OUTPUT` in the log are what Orca said.
 
 ## Checks

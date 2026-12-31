@@ -19,6 +19,8 @@ static SDL_Window* window;
 static SDL_MetalView metal;
 #endif
 static char typed[256];
+/* What a screen reader writes, which can be long. */
+static char* wished;
 static float wheel_x, wheel_y;
 static Happening waiting[64];
 static int waiting_count;
@@ -26,12 +28,15 @@ static int waiting_count;
 void window_ask_paste(void) { if (waiting_count < (int)SDL_arraysize(waiting)) waiting[waiting_count++] = (Happening){.kind = PASTED}; }
 
 /* SDL keeps its events in a row that any thread may use, and a game that waits in `window_rest` wakes up. */
-void window_asked(uint64_t node, uint32_t mark, uint32_t wish, double value) {
+void window_asked(uint64_t node, uint32_t mark, uint32_t wish, double value, const uint8_t* text, uint64_t length) {
     Happening* one = SDL_malloc(sizeof(*one));
-    if (!one) return;
+    char* words = SDL_malloc(length + 1);
+    if (!one || !words) { SDL_free(one), SDL_free(words); return; }
+    if (length) memcpy(words, text, length);
+    words[length] = 0;
     *one = (Happening){.kind = ASKED, .button = wish, .clicks = mark, .key = (int64_t)node, .x = (float)value};
-    SDL_Event event = {.user = {.type = SDL_EVENT_USER, .data1 = one}};
-    if (!SDL_PushEvent(&event)) SDL_free(one);
+    SDL_Event event = {.user = {.type = SDL_EVENT_USER, .data1 = one, .data2 = words}};
+    if (!SDL_PushEvent(&event)) SDL_free(one), SDL_free(words);
 }
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -665,7 +670,7 @@ uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
 uint32_t window_listens(void) { return 0; }
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length; }
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length, const uint8_t* words, uint64_t count) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length, (void)words, (void)count; }
 void window_parts(const uint64_t* nodes, uint64_t count) { (void)nodes, (void)count; }
 void window_keyed(uint64_t node) { (void)node; }
 int32_t window_wire(const uint8_t* place, uint64_t length) { return (void)place, (void)length, -1; }
@@ -768,6 +773,7 @@ void window_rest(double seconds) {
 
 /* 1 for a thing that happened, 0 when there is none, and 2 for an event of a gamepad as SDL tells it, which `pads.blood` reads. */
 int32_t window_next(Happening* to, SDL_Event* pad) {
+    SDL_free(wished), wished = NULL;
     for (;;) {
         if (waiting_count > 0) {
             *to = waiting[0];
@@ -882,6 +888,7 @@ int32_t window_next(Happening* to, SDL_Event* pad) {
             case SDL_EVENT_USER:
                 *to = *(Happening*)event.user.data1;
                 SDL_free(event.user.data1);
+                wished = event.user.data2;
                 return 1;
             default:
                 if (event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
@@ -901,9 +908,9 @@ int32_t window_next(Happening* to, SDL_Event* pad) {
 }
 
 uint64_t window_typed(uint8_t* text, uint64_t room) {
-    uint64_t length = strlen(typed);
-    if (length > room) length = room;
-    memcpy(text, typed, length);
+    const char* words = wished ? wished : typed;
+    const uint64_t length = strlen(words);
+    memcpy(text, words, SDL_min(length, room));
     return length;
 }
 

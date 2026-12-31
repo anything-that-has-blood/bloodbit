@@ -1,9 +1,10 @@
 #!/bin/sh
-# Asks the system what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box: `sh tools/hidden.sh sh tools/speech/linux.sh [PROGRAM]`. Needs dbus-daemon, at-spi2-core and gdbus.
+# Asks the system what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box. Then it reads and writes the field of paint: `sh tools/hidden.sh sh tools/speech/linux.sh [COINS PAINT]`. Needs dbus-daemon, at-spi2-core and gdbus.
 # It has a bus of its own, so nothing on the desktop hears it. The screen reader comes when the game runs already.
 set -e
 cd "$(dirname "$0")/../.."
-program="${1:-dist/coins}"
+coins="${1:-dist/coins}"
+paint="${2:-dist/paint}"
 folder="$(mktemp -d)"
 trap 'kill $game $bus 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
 dbus-daemon --session --nofork --print-address=3 3> "$folder/address" 2> "$folder/log" &
@@ -12,8 +13,11 @@ for _ in $(seq 100); do [ -s "$folder/address" ] && break; sleep 0.1; done
 DBUS_SESSION_BUS_ADDRESS="$(cat "$folder/address")"
 export DBUS_SESSION_BUS_ADDRESS
 # The key that opens the menu comes from a file. All the rest the screen reader does itself.
-BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS=tools/speech/hands.txt BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
-game=$!
+play() {
+    BLOODBIT_EXAMPLE="$1" BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS=tools/speech/hands.txt BLOODBIT_SAVES="$folder/saves" "$2" > "$folder/game" 2>&1 &
+    game=$!
+}
+play coins "$coins"
 sleep 1
 properties=org.freedesktop.DBus.Properties
 face=org.a11y.atspi
@@ -93,3 +97,23 @@ for wanted in off has; do
     waits $wanted $box 16
 done
 echo "The screen reader switched the check box off and on."
+
+kill $game
+wait $game 2>/dev/null || true
+play paint "$paint"
+finds "entry|Give them a name" "slider|Colour" "slider|Rough" "slider|Metal" "check box|They turn" "push button|By chance"
+field="$(place 1)"
+# The end of a text is -1, which gdbus would take for an option.
+text() { becomes "('$1',)" $field $face.Text.GetText 0 1000; }
+text ""
+writes() { [ "$(ask $field "$@")" = "(true,)" ] || fail "Nobody can write into the field: $*"; }
+writes $face.EditableText.SetTextContents "'Ada Lovelace'"
+text "Ada Lovelace"
+becomes "(<12>,)" $field $properties.Get $face.Text CharacterCount
+becomes "('Lovelace', 4, 12)" $field $face.Text.GetStringAtOffset 6 'uint32 1'
+writes $face.EditableText.InsertText 4 "'of '" 3
+text "Ada of Lovelace"
+writes $face.EditableText.DeleteText 3 15
+text "Ada"
+finds "entry|Give them a name" "slider|Colour" "slider|Rough" "slider|Metal" "check box|They turn" "push button|By chance"
+echo "The screen reader wrote into the field and read it."

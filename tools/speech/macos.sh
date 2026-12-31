@@ -1,11 +1,12 @@
 #!/bin/sh
-# Asks macOS what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over the accessibility of the system: `sh tools/speech/macos.sh [PROGRAM]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
+# Asks macOS what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over the accessibility of the system. Then it reads and writes the field of paint: `sh tools/speech/macos.sh [COINS PAINT]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
 set -e
 cd "$(dirname "$0")/../.."
-program="${1:-dist/coins}"
+coins="${1:-dist/coins}"
+paint="${2:-dist/paint}"
 folder="$(mktemp -d)"
 trap 'kill $game 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
-# Each line: what a control is, its name, and the number of a slider or a check box.
+# Each line: what a control is, its name, and the number of a slider or a check box, or the words in a field.
 cat > "$folder/ask" <<'END'
 on run argv
     set found to ""
@@ -15,6 +16,7 @@ on run argv
         repeat with part in (UI elements of (first UI element of window 1 of game whose role is "AXGroup"))
             set found to found & (role of part) & "|" & (description of part)
             if role of part is in {"AXSlider", "AXCheckBox"} then set found to found & "|" & ((value of part) as integer)
+            if role of part is "AXTextField" then set found to found & "|" & (value of part)
             set found to found & linefeed
         end repeat
     end tell
@@ -30,7 +32,7 @@ on run argv
     end tell
 end run
 END
-# `ID NUMBER keys`, `ID NUMBER set 50`, `ID NUMBER at` or `ID NUMBER ACTION`: the number says which control it is, from 1.
+# `ID NUMBER keys`, `ID NUMBER set 50`, `ID NUMBER write WORDS`, `ID NUMBER at` or `ID NUMBER ACTION`: the number says which control it is, from 1.
 cat > "$folder/use" <<'END'
 on run argv
     tell application "System Events"
@@ -41,6 +43,8 @@ on run argv
             set focused of part to true
         else if deed is "set" then
             set value of part to ((item 4 of argv) as integer)
+        else if deed is "write" then
+            set value of part to item 4 of argv
         else if deed is "at" then
             set {x, y} to position of part
             set {wide, high} to size of part
@@ -53,8 +57,10 @@ end run
 END
 # A Mac draws 60 pictures a second, and one question takes a second.
 awk '{ $1 *= 8; print }' tools/speech/hands.txt > "$folder/hands"
-BLOODBIT_EXAMPLE=coins BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$folder/hands" BLOODBIT_SAVES="$folder/saves" "$program" > "$folder/game" 2>&1 &
-game=$!
+play() {
+    BLOODBIT_EXAMPLE="$1" BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100000 BLOODBIT_HANDS="$folder/hands" BLOODBIT_SAVES="$folder/saves" "$2" > "$folder/game" 2>&1 &
+    game=$!
+}
 fail() {
     echo "$1" >&2
     cat "$folder/error" "$folder/game" >&2
@@ -88,6 +94,7 @@ keys() {
 }
 use() { osascript "$folder/use" $game "$@"; }
 settings() { finds "AXSlider|Sound|$1" "AXButton|Picture" "AXButton|Screen ratio" "AXButton|Size of words" "AXButton|Language" "AXCheckBox|Whole screen|0" "AXCheckBox|Subtitles|$2" "AXButton|Back"; }
+play coins "$coins"
 finds "AXButton|Paused, Go on" "AXButton|Settings" "AXButton|Start again" "AXButton|Quit"
 keys "Coins|AXButton|Paused, Go on"
 under=0
@@ -114,3 +121,13 @@ settings 50 0
 keys "Coins|AXCheckBox|Subtitles"
 use 7 AXPress > /dev/null
 settings 50 1
+
+kill $game
+wait $game 2>/dev/null || true
+play paint "$paint"
+field() { finds "AXTextField|Give them a name|$1" "AXSlider|Colour|8" "AXSlider|Rough|26" "AXSlider|Metal|40" "AXCheckBox|They turn|1" "AXButton|By chance"; }
+field ""
+for words in "Ada Lovelace" "Zoë" ""; do
+    use 1 write "$words" > /dev/null
+    field "$words"
+done

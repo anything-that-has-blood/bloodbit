@@ -56,6 +56,8 @@ const ASKED = 21;
 const PRESS = 1;
 const SET = 4;
 const KEYS_TO = 5;
+const WRITE = 6;
+const REFUSED_MS = 500;
 /// The controls of the menu as elements, by the numbers of `window_part`.
 const PARTS = { 1: ["div"], 2: ["button", "button"], 3: ["input", "checkbox"], 4: ["input", "range"], 5: ["input", "text"] };
 /// A fifth of a second: the parts of a browser have 128 numbers.
@@ -424,15 +426,24 @@ export function windowCalls({ memory, canvas, files }) {
         const [tag, type] = PARTS[kind];
         const element = Object.assign(document.createElement(tag), { tabIndex: -1 }, type ? { type } : { role: "group" });
         const part = { kind, element };
-        const ask = (button, x = 0) => waiting.push({ kind: ASKED, key: node, clicks: part.mark, button, x });
+        const ask = (button, x = 0, text = "") => waiting.push({ kind: ASKED, key: node, clicks: part.mark, button, x, text });
+        // Here the words stay, so that quick ones after each other are not lost. When the game did not take them, they go.
+        const write = () => {
+            const to = element.value;
+            ask(WRITE, 0, to);
+            setTimeout(() => { if (element.value === to) element.value = part.inside; }, REFUSED_MS);
+        };
         // The game decides how it stands, so the page shows that until the game says something else.
         if (kind === 4) element.addEventListener("input", () => { const to = Number(element.value); element.value = part.value; ask(SET, to); });
-        else element.addEventListener("click", (event) => { event.preventDefault(); ask(PRESS); });
+        else if (kind === 5) {
+            // A language that builds its letters from several keys must finish first.
+            element.addEventListener("input", (event) => { if (!event.isComposing) write(); });
+            element.addEventListener("compositionend", write);
+        } else element.addEventListener("click", (event) => { event.preventDefault(); ask(PRESS); });
         element.addEventListener("focus", () => { if (!leading) ask(KEYS_TO); });
-        if (kind === 5) element.readOnly = true;
         return part;
     };
-    const layPart = (node, mark, kind, value, [x, y, width, height], name) => {
+    const layPart = (node, mark, kind, value, [x, y, width, height], name, inside) => {
         const old = parts.get(node);
         const part = old?.kind === kind ? old : makePart(node, kind);
         const { element } = part;
@@ -442,10 +453,11 @@ export function windowCalls({ memory, canvas, files }) {
             if (old) old.element.replaceWith(element);
             if (had) lead(element);
         }
-        Object.assign(part, { mark, value });
+        Object.assign(part, { mark, value, inside });
         element.ariaLabel = name;
         if (kind === 3) element.checked = value !== 0;
         if (kind === 4) element.value = value;
+        if (kind === 5 && element.value !== inside) element.value = inside;
         const { left, top } = canvas.getBoundingClientRect();
         const put = { left: left + x / density(), top: top + y / density(), width: Math.max(width / density(), 1), height: Math.max(height / density(), 1) };
         for (const [side, pixels] of Object.entries(put)) element.style[side] = `${pixels}px`;
@@ -687,7 +699,10 @@ export function windowCalls({ memory, canvas, files }) {
             memory.write(to, HAPPENING, next);
             return 1;
         },
-        window_typed: (to, room) => BigInt(memory.putText(to, room, typed)),
+        window_typed(to, room) {
+            memory.putText(to, room, typed);
+            return BigInt(new TextEncoder().encode(typed).length);
+        },
         window_copy(text, length) { navigator.clipboard?.writeText(memory.text(text, length)).catch(() => {}); },
         window_ask_paste() { navigator.clipboard?.readText?.().then(hearPasted, () => {}); },
         window_paste(to, room) {
@@ -699,7 +714,7 @@ export function windowCalls({ memory, canvas, files }) {
         window_tell: tell,
         /// No page learns whether a screen reader is there.
         window_listens: () => 1,
-        window_part: (node, mark, kind, value, room, numbers, text, length) => layPart(node, mark >>> 0, kind, value, new Float32Array(memory.bytes(room, numbers * 4).slice().buffer), memory.text(text, length)),
+        window_part: (node, mark, kind, value, room, numbers, text, length, words, letters) => layPart(node, mark >>> 0, kind, value, new Float32Array(memory.bytes(room, numbers * 4).slice().buffer), memory.text(text, length), memory.text(words, letters)),
         window_parts: (nodes, count) => layParts(new BigInt64Array(memory.bytes(nodes, count * 8).slice().buffer)),
         window_keyed: giveKeys,
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),

@@ -5,6 +5,7 @@
 
 typedef struct { uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift; int64_t key; float x, y, across, down; } Happening;
 int32_t window_next(Happening* to, SDL_Event* pad);
+uint64_t window_typed(uint8_t* text, uint64_t room);
 
 enum { ASKED = 21, BUTTON_KIND = 2, CHECK_KIND, SLIDER_KIND, FIELD_KIND };
 enum { WIDE = 320, HIGH = 200 };
@@ -19,11 +20,12 @@ static void want(bool good, const char* what) {
 
 static NSArray* children(void) { return view.accessibilityChildren; }
 
-/* A control as the game tells it. Those behind each other in a menu are 40 pixels apart. */
-static void tell(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name) {
+/* A control as the game tells it, with the words in it. Those behind each other in a menu are 40 pixels apart. */
+static void tell_field(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name, const char* inside) {
     const float room[] = {10, 20 + 40 * (float)(node - first), 100, 30};
-    window_part(node, mark, kind, value, room, 4, (const uint8_t*)name, strlen(name));
+    window_part(node, mark, kind, value, room, 4, (const uint8_t*)name, strlen(name), (const uint8_t*)inside, strlen(inside));
 }
+static void tell(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name) { tell_field(node, mark, kind, value, name, ""); }
 
 /* The only control of the menu, with the keys. */
 static id alone(uint32_t mark, uint32_t kind, double value, const char* name) {
@@ -43,6 +45,12 @@ static Happening wish(void) {
 
 static bool of(Happening one, uint64_t node, uint32_t mark, uint32_t what, float value) { return one.kind == ASKED && one.key == (int64_t)node && one.clicks == mark && one.button == what && one.x == value; }
 static bool is(Happening one, uint32_t mark, uint32_t what, float value) { return of(one, first, mark, what, value); }
+/* What the last wish writes. */
+static bool writes(const char* wanted) {
+    static uint8_t text[4096];
+    const uint64_t length = window_typed(text, sizeof(text));
+    return length == strlen(wanted) && memcmp(text, wanted, length) == 0;
+}
 static bool may(id part, SEL what) { return [part isAccessibilitySelectorAllowed:what]; }
 
 int main(void) {
@@ -96,12 +104,29 @@ int main(void) {
             && fabs(window.origin.y + view.bounds.size.height - 60 / dense - NSMaxY(there)) < 0.01, "a control says where it is on the screen");
         want([view accessibilityHitTest:NSMakePoint(NSMidX(there), NSMidY(there))] == all[2] && [view accessibilityHitTest:NSMakePoint(NSMaxX(there) + 5, NSMidY(there))] == view, "the control under the mouse is found");
         const float nowhere[4] = {0};
-        window_part(first + 1, 21, BUTTON_KIND, 0, nowhere, 4, (const uint8_t*)"Quit", 4);
+        window_part(first + 1, 21, BUTTON_KIND, 0, nowhere, 4, (const uint8_t*)"Quit", 4, NULL, 0);
         want([view accessibilityHitTest:NSMakePoint(NSMidX(there), NSMidY(there))] == view && NSEqualRects([all[2] accessibilityFrame], [view.window convertRectToScreen:view.bounds]), "one that the player must scroll to is not under the mouse, and has the place of the window");
 
         window_parts(menu, 1);
         want(children().count == 1 && ![slider accessibilityPerformIncrement] && ![all[2] accessibilityPerformPress] && wish().kind == 0, "controls that are gone do nothing");
+        tell_field(first, 30, FIELD_KIND, 0, "Your name", "Zoë");
+        window_parts(&first, 1);
+        NSAccessibilityElement* field = [children()[0] retain];
+        want([[field accessibilityLabel] isEqual:@"Your name"] && [[field accessibilityValue] isEqual:@"Zoë"] && [field.accessibilityRole isEqual:NSAccessibilityTextFieldRole], "a field has its name and the words in it");
+        [field setAccessibilityValue:@"Ada of the hill, größer"];
+        want(may(field, set) && !may(field, press) && is(wish(), 30, WRITE, 0) && writes("Ada of the hill, größer") && [[field accessibilityValue] isEqual:@"Zoë"], "a field is written, and shows it only when the game says so");
+        tell_field(first, 30, FIELD_KIND, 0, "Your name", "Ada");
+        want([[field accessibilityValue] isEqual:@"Ada"] && children()[0] == field, "the game says what is in the field");
+        NSString* far = [@"" stringByPaddingToLength:3000 withString:@"far " startingAtIndex:0];
+        [field setAccessibilityValue:far];
+        want(is(wish(), 30, WRITE, 0) && writes(far.UTF8String), "long words come whole");
+        [field setAccessibilityValue:@""];
+        want(is(wish(), 30, WRITE, 0) && writes(""), "a field is emptied");
+        [field setAccessibilityValue:@3], [field setAccessibilityValue:nil];
+        want(wish().kind == 0, "a number is no text for a field");
         window_parts(NULL, 0);
+        [field setAccessibilityValue:@"Late"];
+        want(wish().kind == 0, "a field that is gone takes no words");
         want(children().count == 0 && view.accessibilityFocusedUIElement == view, "without a menu the window alone is there");
         SDL_Quit();
     }

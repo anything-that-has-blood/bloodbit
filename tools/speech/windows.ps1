@@ -1,15 +1,23 @@
-# Asks Windows what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over UI Automation: `tools\speech\windows.ps1 [PROGRAM]`.
-param([string]$program = "dist\coins.exe")
+# Asks Windows what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over UI Automation. Then it reads and writes the field of paint: `tools\speech\windows.ps1 [COINS PAINT]`.
+param([string]$coins = "dist\coins.exe", [string]$paint = "dist\paint.exe")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $parts = [System.Windows.Automation.AutomationElement]
 $range = [System.Windows.Automation.RangeValuePattern]
 $invoke = [System.Windows.Automation.InvokePattern]
 $toggle = [System.Windows.Automation.TogglePattern]
+$value = [System.Windows.Automation.ValuePattern]
 $everything = [System.Windows.Automation.Condition]::TrueCondition
 $folder = Join-Path ([IO.Path]::GetTempPath()) "bloodbit-speech"
 # The key that opens the menu comes from a file. All the rest the screen reader does itself.
-$env:BLOODBIT_EXAMPLE = "coins"; $env:BLOODBIT_WINDOW = "1"; $env:BLOODBIT_FRAMES = "100000"; $env:BLOODBIT_SAVES = "$folder\saves"; $env:BLOODBIT_HANDS = "tools/speech/hands.txt"
+$env:BLOODBIT_WINDOW = "1"; $env:BLOODBIT_FRAMES = "100000"; $env:BLOODBIT_SAVES = "$folder\saves"; $env:BLOODBIT_HANDS = "tools/speech/hands.txt"
+
+function Start-Game($name, $program) {
+  $env:BLOODBIT_EXAMPLE = $name
+  Start-Process -FilePath $program -PassThru -NoNewWindow
+}
+
+function Stop-Game { if ($game -and -not $game.HasExited) { $game.Kill() }; if ($game) { $game.WaitForExit() } }
 
 function Get-Window {
   $game.Refresh()
@@ -46,8 +54,8 @@ function Wait-Until($what, [scriptblock]$true_when) {
   throw "Not so: $what"
 }
 
-$game = Start-Process -FilePath $program -PassThru -NoNewWindow
 try {
+  $game = Start-Game "coins" $coins
   $menu = Wait-Menu "Button|Paused, Go on", "Button|Settings", "Button|Start again", "Button|Quit"
   $window = Get-Window
   if ($window.Current.Name -ne "Coins") { throw "The window is $($window.Current.Name)" }
@@ -79,8 +87,17 @@ try {
     $box.Toggle()
     Wait-Until "The check box is $state" { "$($box.Current.ToggleState)" -eq $state }
   }
+  Stop-Game
+
+  $game = Start-Game "paint" $paint
+  $menu = Wait-Menu "Edit|Give them a name", "Slider|Colour", "Slider|Rough", "Slider|Metal", "CheckBox|They turn", "Button|By chance"
+  $field = $menu[0].GetCurrentPattern($value::Pattern)
+  if ($field.Current.Value -ne "" -or $field.Current.IsReadOnly) { throw "The field has `"$($field.Current.Value)`"" }
+  foreach ($words in "Ada Lovelace", "Zo$([char]0xeb)", "") {
+    $field.SetValue($words)
+    Wait-Until "The field has `"$words`"" { $field.Current.Value -ceq $words }
+  }
 } finally {
-  if (-not $game.HasExited) { $game.Kill() }
-  $game.WaitForExit()
+  Stop-Game
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $folder
 }
