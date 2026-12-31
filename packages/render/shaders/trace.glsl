@@ -11,7 +11,7 @@ layout(location = 0) out vec4 light;
 // The normal folded into two numbers, the name of the copy, and how far it is: below zero for mirrors and glass.
 // Where a smooth mirror shows a thing, the normal is that of the thing, and the name is below zero and of both.
 layout(location = 1) out vec4 guide;
-// How many pixels the place moved since the last picture, how far it was then, and how little its light depends on the eye.
+// How many pixels the place moved since the last picture, how far it was then (3 for what bent light shows, 2 for what lies behind flat glass, 1 for mirrors and glints), and how little its light depends on the eye.
 layout(location = 2) out vec4 drift;
 // The colour of the surface. The light is without it, so that the filter smooths only light.
 layout(location = 3) out vec4 surface;
@@ -699,6 +699,8 @@ Mirror a_mirror(int at, Hit hit, vec3 way, vec3 normal, vec3 old_place) {
 
 // A fainter light on a mirror is no glint.
 const float GLINT = 0.05;
+// On bent glass the edge of a wider one would show, because what lies beside it moves in another way.
+const float BENT_GLINT = 0.3;
 
 // A glint on a mirror or a glass moves like the picture of its lamp, and not like what the mirror shows. With a name of its own it leaves no tail there. A still picture has no tail and needs none of this.
 void follow_glint(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 plain) {
@@ -709,8 +711,102 @@ void follow_glint(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 plain
     drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, 0.25);
 }
 
+// A surface that turns the light from the eye, as it was in the last picture: how its normal changes on each way along it, and how much it bends the light, 0 for a mirror.
+struct Turn { vec3 place, normal, one, other, along_one, along_other; float index; };
+const int TURNS = 6;
+Turn turns[TURNS];
+int turned = 0;
+
+// False when the list is full, and for what has no such normals: joined solids, moving bones and bumps from a picture.
+bool add_turn(int at, Hit hit, vec3 point, Surface here, float index) {
+    if (turned == TURNS || hit.triangle < 0 || (int(rows[at+9].w) & BENT) != 0 || dot(here.normal, here.flat_normal) < 0.9999) return false;
+    int corners = corners_of(at, hit.triangle), normals = corners + 3 * int(rows[at+5].y);
+    vec3 n = unfolded(rows[normals].xy), one = unfolded(rows[normals+1].xy) - n, other = unfolded(rows[normals+2].xy) - n;
+    vec3 a = rows[corners].xyz, edge = rows[corners+1].xyz - a, side = rows[corners+2].xyz - a, up = cross(edge, side);
+    float area = max(dot(up, up), 1e-30);
+    // The way of normals from the mesh to the last picture, also for a thing that is stretched.
+    vec3 x = rows[at+6].xyz, y = rows[at+7].xyz, z = rows[at+8].xyz;
+    mat3 out_ = mat3(cross(y, z), cross(z, x), cross(x, y));
+    float size = 1.0 / dot(x, out_[0]);
+    n = (n + one * hit.bary.x + other * hit.bary.y) * out_;
+    float long_ = 1.0 / max(length(n), 1e-30);
+    turns[turned] = Turn(place_before(at, hit, point), n * long_, one * out_ * long_, other * out_ * long_, cross(side, up) * out_ * (size / area), cross(up, edge) * out_ * (size / area), index);
+    ++turned;
+    return true;
+}
+
+vec3 turn_of_normal(Turn turn, vec3 off) { return turn.one * dot(turn.along_one, off) + turn.other * dot(turn.along_other, off); }
+
+// Follows a ray of the last picture over all turns. Gives where it met the first one, and how far from `seen` it ended across `side` and `up`.
+bool follow_turns(vec3 eye, vec3 way, vec3 seen, vec3 side, vec3 up, out vec3 first, out vec2 miss) {
+    vec3 place = eye;
+    first = eye;
+    miss = vec2(0.0);
+    for (int i = 0; i < turned; ++i) {
+        Turn turn = turns[i];
+        float slope = dot(way, turn.normal);
+        if (abs(slope) < 0.001) return false;
+        float flat_ = dot(turn.place - place, turn.normal), far = flat_ / slope;
+        for (int j = 0; j < 2; ++j) {
+            vec3 off = place + way * far - turn.place;
+            far = (flat_ - 0.5 * dot(off, turn_of_normal(turn, off))) / slope;
+        }
+        if (far <= 0.0) return false;
+        place += way * far;
+        vec3 normal = normalize(turn.normal + turn_of_normal(turn, place - turn.place));
+        if (dot(normal, way) > 0.0) normal = -normal;
+        way = turn.index == 0.0 ? reflect(way, normal) : refract(way, normal, turn.index);
+        if (dot(way, way) < 0.5) return false;
+        if (i == 0) first = place;
+    }
+    vec3 ahead = cross(side, up);
+    float slope = dot(way, ahead);
+    if (abs(slope) < 0.01) return false;
+    vec3 off = place - seen;
+    off -= way * (dot(off, ahead) / slope);
+    miss = vec2(dot(off, side), dot(off, up));
+    return true;
+}
+
+// Where glass that bends the light had a thing in the last picture: the place on its first surface through which the eye saw it then.
+// `way` is that of the light at the end, `width` that of a pixel on the glass, and `fine` that of one so far away without glass. The steps of Newton begin where the glass itself was. False when they do not find it.
+bool glass_before(vec3 way, vec3 old_seen, float width, float fine, out vec3 first) {
+    vec4 x = vec4(screen_before[0].x, screen_before[1].x, screen_before[2].x, screen_before[3].x);
+    vec4 y = vec4(screen_before[0].y, screen_before[1].y, screen_before[2].y, screen_before[3].y);
+    vec4 w = vec4(screen_before[0].w, screen_before[1].w, screen_before[2].w, screen_before[3].w);
+    first = vec3(0.0);
+    float size = dot(w.xyz, cross(x.xyz, y.xyz));
+    if (size == 0.0) return false;
+    vec3 eye = -(w.w * cross(x.xyz, y.xyz) + x.w * cross(y.xyz, w.xyz) + y.w * cross(w.xyz, x.xyz)) / size;
+    vec3 middle = turns[0].place - eye;
+    vec3 right = normalize(cross(middle, abs(middle.y) < 0.9 * length(middle) ? vec3(0,1,0) : vec3(1,0,0))), top = normalize(cross(right, middle));
+    vec3 side = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0))), up = cross(side, way);
+    vec2 at = vec2(0.0), miss, one, other;
+    vec3 unused;
+    for (int i = 0; i < 3; ++i) {
+        vec3 to = middle + right * at.x + top * at.y;
+        if (!follow_turns(eye, normalize(to), old_seen, side, up, first, miss)) return false;
+        if (!follow_turns(eye, normalize(to + right * width), old_seen, side, up, unused, one)) return false;
+        if (!follow_turns(eye, normalize(to + top * width), old_seen, side, up, unused, other)) return false;
+        one -= miss;
+        other -= miss;
+        // The shortest step that brings the ray there. Near its focus glass shows one small place in all its pixels, which slides over the thing behind it. There the light beside the place has to do, and the step stays short.
+        float a = one.x * one.x + other.x * other.x + 0.001 * fine * fine, b = one.x * one.y + other.x * other.y, c = one.y * one.y + other.y * other.y + 0.001 * fine * fine;
+        vec2 left = vec2(b * miss.y - c * miss.x, b * miss.x - a * miss.y) / (a * c - b * b);
+        vec2 go = vec2(dot(one, left), dot(other, left));
+        if (i == 2) {
+            // At the rim, where a pixel is more than a tenth of a radian wide behind the glass, nothing stays long enough to follow it.
+            vec3 last = old_seen - turns[turned - 1].place;
+            if (max(dot(one, one), dot(other, other)) > 0.01 * dot(last, last)) return false;
+            return dot(go, go) < 0.25 || (dot(miss, miss) < 9.0 * fine * fine && max(dot(one, one), dot(other, other)) < fine * fine);
+        }
+        at += go * width;
+    }
+    return false;
+}
+
 // Takes what a smooth mirror shows in the place of the mirror, for the filter. It looks without the blur of the mirror, so that a pixel at an edge does not change what it shows.
-// It goes on through clear things that do not bend the light, and over up to three mirrors.
+// It goes on through clear things, also those that bend the light, and over up to three mirrors.
 void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface here, float spread, float width) {
     Mirror mirrors[3];
     float fars[3];
@@ -718,27 +814,46 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     // The last mirror, or the first clear thing, and the straight line from there.
     vec3 from = point, old_from = place_before(COPIES + COPY * hit.copy, hit, point), along = way;
     vec3 normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0), old_seen = vec3(0.0);
-    float far = 1e4, name = 1000000.0, kinds = 0.0, steady = 1.0;
+    float far = 1e4, name = 1000000.0, kinds = 0.0, steady = 1.0, pixel_width = width;
+    // `known`: all turns are in the list, so a bent way can be followed.
+    bool bent = false, glass = false, known = true;
+    turned = 0;
     for (int i = 0; i < 9; ++i) {
         int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
         float rough = clamp(here.rough * here.rough, 0.001, 1.0), bias = max(0.0003, 0.000002 * length(point));
         vec3 origin = point - face * bias;
-        bool thin = (kind & THIN) != 0;
+        bool thin = (kind & THIN) != 0 || rows[at+11].w > 0.0;
         if (thin && (here.alpha < 0.01 || (inside && (kind & BOTH) == 0))) {}
         else if (thin && here.alpha < 0.4) kinds = fract(kinds + rows[at+9].z * 0.61803399);
-        else if (thin || rows[at+11].w > 0.0) return;
+        else if (thin && here.alpha < 0.99) return;
         else if ((kind & GLASSY) != 0 && here.alpha < 1.0) {
             float index = abs(rows[at+9].y);
-            way = refract(way, here.normal, inside ? index : 1.0 / index);
-            if (dot(way, way) < 0.5) return;
-            colour *= mix(vec3(1.0), here.paint, here.alpha);
+            glass = true;
+            index = inside ? index : 1.0 / index;
+            vec3 through = refract(way, here.normal, index);
+            // It follows the brighter one of the two ways.
+            bool back = dot(through, through) < 0.5 || reflection(abs(rows[at+9].y), -dot(way, here.normal)) > 0.5;
+            known = known && add_turn(at, hit, point, here, back ? 0.0 : index);
+            if (back) {
+                way = reflect(way, here.normal);
+                origin = point + face * bias;
+                bent = true;
+            } else {
+                way = through;
+                colour *= mix(vec3(1.0), here.paint, here.alpha);
+            }
             kinds = fract(kinds + rows[at+9].z * 0.61803399);
         } else if (here.metal > 0.5 && rough < 0.06) {
-            if (count == 3 || rough >= 0.006 || dot(way, along) < 0.9995) return;
-            old_from = place_before(at, hit, point) + from + along * dot(point - from, along) - point;
-            if (count > 0) fars[count - 1] = dot(point - from, along);
-            mirrors[count] = a_mirror(at, hit, along, here.normal, old_from);
-            ++count;
+            if (rough >= 0.006) return;
+            bent = bent || dot(way, along) < 0.9995;
+            if (count == 3 && !bent) return;
+            known = known && add_turn(at, hit, point, here, 0.0);
+            if (!bent) {
+                old_from = place_before(at, hit, point) + from + along * dot(point - from, along) - point;
+                if (count > 0) fars[count - 1] = dot(point - from, along);
+                mirrors[count] = a_mirror(at, hit, along, here.normal, old_from);
+                ++count;
+            }
             if (i > 0) colour *= engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
             kinds = fract(kinds + rows[at+9].z * 0.61803399);
             way = reflect(way, here.normal);
@@ -746,7 +861,8 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
             along = way;
             origin = point + face * bias;
         } else {
-            if (i == 0 || dot(way, along) < 0.9995) return;
+            if (i == 0) return;
+            bent = bent || dot(way, along) < 0.9995;
             vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
             float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
             steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
@@ -755,14 +871,16 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
             far = dot(point - from, along);
             name = rows[at+9].z;
             // A pane of glass shows a thing a little beside its place.
-            old_seen = place_before(at, hit, point) + from + along * far - point;
+            old_seen = place_before(at, hit, point);
+            if (!bent) old_seen += from + along * far - point;
             break;
         }
         if (i == 8) return;
         hit = cast_ray(origin, way, 1e20, SEEN);
         if (hit.copy < 0) {
-            if (dot(way, along) < 0.9995) return;
-            old_seen = old_from + along * far;
+            bent = bent || dot(way, along) < 0.9995;
+            old_seen = bent ? point + way * far : old_from + along * far;
+            width += spread * far;
             break;
         }
         point = origin + way * hit.distance;
@@ -770,7 +888,11 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
         here = hit_surface(hit, way, width, face, inside);
         wetted(COPIES + COPY * hit.copy, point, distance(point, screen_world[3].xyz), here);
     }
-    for (int i = count - 1; i >= 0; --i) {
+    if (bent) {
+        vec3 first;
+        if (!known || !glass_before(way, old_seen, pixel_width, width, first)) return;
+        old_seen = first;
+    } else for (int i = count - 1; i >= 0; --i) {
         old_seen = image_before(mirrors[i], far, old_seen);
         if (i > 0) far = fars[i - 1] + distance(old_seen, mirrors[i].old_place);
     }
@@ -778,7 +900,7 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     if (before.w <= 0.0) return;
     guide.xyz = vec3(folded(normal), -1.0 - floor(kinds * 16.0) / 16.0 - name);
     // The lamps shine on the mirror itself too, and lie at another depth than what it shows, so no old picture counts without a look at those round it.
-    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, min(steady, 0.25));
+    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, bent ? 3.0 : glass ? 2.0 : 1.0, min(steady, 0.25));
     surface.rgb *= colour;
 }
 
@@ -909,7 +1031,7 @@ void main() {
         }
         if (!glass || !inside) {
             result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat));
-            if (bounce == 0 && guide.z < 0.0 && rows[7].w <= 0.0 && glint > GLINT && visibility(origin, glint_from.xyz, glint_from.w) > 0.0) follow_glint(at, hit, way, normal, point, clear ? vec3(1.0) : max(coat.matt + shine + here.glow, vec3(0.01)));
+            if (bounce == 0 && guide.z < 0.0 && rows[7].w <= 0.0 && glint > (drift.z == 3.0 ? BENT_GLINT : GLINT) && visibility(origin, glint_from.xyz, glint_from.w) > 0.0) follow_glint(at, hit, way, normal, point, clear ? vec3(1.0) : max(coat.matt + shine + here.glow, vec3(0.01)));
         }
         if (glass) {
             vec3 transmitted = refract(way, normal, inside ? index : 1.0 / index);

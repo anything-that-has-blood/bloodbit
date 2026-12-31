@@ -79,7 +79,11 @@ void main() {
         old_square += texelFetch(old_moments, at, 0).rg * w;
         total += w;
     }
-    if (total < 0.01) return;
+    if (total < 0.01) {
+        // What comes into view behind glass begins with the rays of all pixels round it that see the same thing.
+        if (here.z < 0.0 && drift.z >= 2.0) light = vec4(mean, min(count, 4.0));
+        return;
+    }
     old /= total;
     old_square /= total;
     bool mirror = here.w < 0.0 && here.z >= 0.0;
