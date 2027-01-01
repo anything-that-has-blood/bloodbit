@@ -13,6 +13,7 @@ let land = grit.land(1920, 640, stuffs(), { x, y => cell(x, y) })          // fo
 land.window = grit.Window { left: 400, top: 100, wide: 480, high: 270 }    // the cells of which each turn makes pictures
 
 for one in land.dig(at, 6.0, { _ => 0.3 }) { land.crumb(one.x, one.y, one.what) }   // takes ground away; the closure says how likely a cell goes in this turn
+land.hew(at, 6.0, { cell => if is_marked(cell.x, cell.y) { 0.3 } else { -1.0 } })   // the same for a shape that somebody drew: below 0 a cell stays
 land.put(at, 5.0, EARTH)                                                   // water there goes up
 land.pour(at, 20, geo.vec2(0.0, 40.0))                                     // drops with a speed; four of them fill a cell
 land.add_float(grit.Float { at, half: geo.vec2(6.0, 6.0), weight: 0.56 })  // 2.0 sinks
