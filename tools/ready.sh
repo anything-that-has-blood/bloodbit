@@ -23,7 +23,7 @@ sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 
 key() {
     case "$1" in
         parts) set -- tools/nri.sh tools/sdl.sh tools/parts.ps1 ;;
-        bit) set -- workspace.blood packages/bit/*.blood packages/papers/*.blood packages/bundle/*.blood packages/authors/*.blood $(find packages/bit/site -type f | sort) ;;
+        bit) set -- workspace.blood packages/bit/*.blood packages/papers/*.blood packages/bundle/*.blood packages/authors/*.blood packages/secrets/*.blood $(find packages/bit/site -type f | sort) ;;
         *) echo "Say parts or bit." >&2; exit 1 ;;
     esac
     cat "$@" | tr -d '\r' | sum | cut -c1-16

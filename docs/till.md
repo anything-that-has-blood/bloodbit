@@ -22,7 +22,7 @@ TILL_APPLE=com.example.coins TILL_GOOGLE=com.example.coins TILL_GOOGLE_KEY=key.j
 | `TILL_FOLDER` | the folder with `sales.txt`, `till` without it. One program for each folder |
 | `TILL_TESTS` | `yes` also takes purchases for tests, which cost nothing. The answer then ends with `test` |
 
-It speaks plain HTTP, so leave it on `127.0.0.1` beside your server. Only `/apple` must be reached from outside, through a proxy such as Caddy with a certificate. For Google it needs the programs `openssl` and `curl`: for each question the key or the right to ask lies for a moment in a folder that only the user of the till can read.
+It speaks plain HTTP, so leave it on `127.0.0.1` beside your server. Only `/apple` must be reached from outside, through a proxy such as Caddy with a certificate. For Google it needs the programs `openssl` and `curl` (Windows has `curl`, and takes `openssl` from Git for Windows): for each question the key or the right to ask lies for a moment in a folder that only the user of the till can read.
 
 **TestFlight and the review of Apple buy in the sandbox** with the same app that players get. With `TILL_TESTS=yes` those purchases work, and everybody with a test account gets things for nothing. Give them only what does no harm.
 

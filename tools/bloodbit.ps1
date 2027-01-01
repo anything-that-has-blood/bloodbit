@@ -122,7 +122,7 @@ function Start-Bit([string[]]$words) {
     if ($words.Count -gt 0 -and $words[0] -in "add", "search", "describe", "credits", "licences") { Start-Assets $words; return }
     if ($words.Count -gt 0 -and $words[0] -eq "update") { Start-Script "update.sh" @($words | Select-Object -Skip 1); return }
     $bit = "$tools\bit.exe"
-    $newest = Get-ChildItem -Recurse -File "$root\packages\bit", "$root\packages\bundle", "$root\packages\authors" | Sort-Object LastWriteTime | Select-Object -Last 1
+    $newest = Get-ChildItem -Recurse -File "$root\packages\bit", "$root\packages\bundle", "$root\packages\authors", "$root\packages\secrets" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not (Test-Path -LiteralPath $bit) -or $newest.LastWriteTime -gt (Get-Item -LiteralPath $bit).LastWriteTime) {
         Push-Location $root
         try { Start-Script "ready.sh" @("bit"); if ($LASTEXITCODE -ne 0) { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } } finally { Pop-Location }
