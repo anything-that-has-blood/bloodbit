@@ -1,0 +1,98 @@
+/// A few pictures of a film as one piece of work, which another thread does in parts.
+namespace vp8
+
+/// The cost of one tile, in steps of about a tenth of a microsecond: to read it, to soften its edges and to give it its colours. Each byte of the packet costs more, so a whole picture costs several times as much as the next one.
+const READ: u64 = 3
+const SOFTEN: u64 = 3
+const COLOUR: u64 = 1
+/// Five bytes cost so much.
+const BYTES: u64 = 3
+/// One part is about a millisecond.
+const PART: u64 = 10000
+
+/// What reading a picture costs: one that many tiles and bytes have.
+pub fn cost_of(width: u64, height: u64, bytes: u64, painted: bool) -> u64 { ((width + 15) / 16) * ((height + 15) / 16) * (READ + SOFTEN + if painted { COLOUR } else { 0 }) + bytes * BYTES / 5 }
+
+/// What the film has for one picture, and its place in the film. `painted`: somebody wants to see it, and it does not only help later ones.
+pub struct Packet { pub place: u64, pub bytes: Vec<u8>, pub painted: bool = true }
+
+/// A picture with red, green, blue and alpha for each pixel, and its mean colour.
+pub struct Picture { pub place: u64, pub width: u32, pub height: u32, pub bytes: Vec<u8>, pub shade: u32 }
+
+/// Reads the packets one after the other. It has all that it needs, so it can go to another thread and come back.
+pub struct Reading {
+    pub reader: Reader
+    pub packets: Vec<Packet>
+    /// The pictures that are done.
+    pub pictures: Vec<Picture> = []
+    /// What is wrong with the last packet that could not be read.
+    pub trouble: str = ""
+    at: u64 = 0
+    begun: bool = false
+    /// The colours of the picture, and how many rows of tiles have theirs.
+    colours: Option<Vec<u8>> = Option.None
+    row: u64 = 0
+}
+
+/// Whether a packet is left.
+pub fn Reading.more(me: Reading) -> bool { me.at < me.packets.len() }
+
+/// The next part: about a millisecond, so that more urgent work can go between two parts.
+pub fn Reading.work(mut me: Reading) { let _ = me.go_on(PART) }
+
+/// Goes on until so much is done, as `cost_of` counts it, and says how much it was: always whole rows of tiles, and less only at the end. A packet that cannot be read gives no picture.
+pub fn Reading.go_on(mut me: Reading, cost: u64) -> u64 {
+    let done: u64 = 0
+    while me.more() && done < cost { done += me.step() }
+    done
+}
+
+/// One row of tiles.
+fn Reading.step(mut me: Reading) -> u64 {
+    if move std.mem.take(mut me.colours) is .Some(colours) { me.colour(move colours); return me.reader.columns * COLOUR }
+    if !me.begun {
+        let fine = try { let _ = me.reader.begin(me.packets[me.at].bytes)?; true } catch { Error { message } => { me.trouble = message.clone(); false } }
+        if !fine { me.at += 1; return 1 }
+        me.begun = true
+    }
+    let cost = me.row_cost()
+    if me.reader.go_on(me.packets[me.at].bytes) { return cost }
+    me.begun = false
+    if me.packets[me.at].painted { me.colours = .Some(Vec.zeroed_u8(me.reader.width * me.reader.height * 4)); me.row = 0 } else { me.at += 1 }
+    cost
+}
+
+fn Reading.colour(mut me: Reading, move colours: Vec<u8>) {
+    me.reader.colour_rows(mut colours, me.row, me.row + 1)
+    me.row += 1
+    if me.row < me.reader.rows { me.colours = .Some(move colours); return }
+    me.pictures.push(Picture { place: me.packets[me.at].place, width: me.reader.width.to_u32(), height: me.reader.height.to_u32(), bytes: move colours, shade: me.reader.shade() })
+    me.at += 1
+}
+
+/// What the next row costs while a packet is read or softened.
+fn Reading.row_cost(me: Reading) -> u64 {
+    let row = if me.reader.begun is .Some(begun) { begun.row } else { 0 }
+    if row < me.reader.rows { me.reader.columns * READ + me.packets[me.at].bytes.len() * BYTES / 5 / me.reader.rows } else { me.reader.columns * SOFTEN }
+}
+
+/// About so much is left until the next picture that somebody wants to see. 0 when the reader does not know yet how large the pictures are.
+pub fn Reading.left(me: Reading) -> u64 {
+    let reader = me.reader
+    if !me.more() || reader.width == 0 { return 0 }
+    if me.colours is .Some(_) { return (reader.rows - me.row) * reader.columns * COLOUR }
+    let sum: u64 = 0
+    for i in me.at..me.packets.len() {
+        sum += cost_of(reader.width, reader.height, me.packets[i].bytes.len(), me.packets[i].painted)
+        if me.packets[i].painted { break }
+    }
+    let .Some(begun) = reader.begun else { return sum }
+    let (read, softened) = (std.num.min(begun.row, reader.rows), begun.row.saturating_sub(reader.rows))
+    sum.saturating_sub(read * reader.columns * READ + me.packets[me.at].bytes.len() * BYTES / 5 * read / reader.rows + softened * reader.columns * SOFTEN)
+}
+
+/// The place of the next picture that somebody wants to see, or of the last one before it.
+pub fn Reading.place(me: Reading) -> u64 {
+    for i in me.at..me.packets.len() { if me.packets[i].painted { return me.packets[i].place } }
+    me.packets[me.packets.len() - 1].place
+}

@@ -3,8 +3,10 @@ namespace reel
 
 /// So far the pictures and the sound may be apart, in seconds.
 const APART: f64 = 0.12
-/// So many pictures are read in one turn, when the film is late or after a jump.
+/// So many pictures are read at once, when the film is late or after a jump.
 const MOST: u64 = 12
+/// So many pictures are ready before their time.
+const AHEAD: u64 = 3
 
 pub struct Film {
     /// In pixels; 0 until the file is read.
@@ -25,9 +27,27 @@ pub struct Film {
     pub trouble: str = ""
     path: str
     file: Webm = Webm {}
-    eye: Vp8 = Vp8 {}
-    /// The next picture to read.
+    /// It is here between two pieces of work, and `away` while another thread reads. A page has one thread: there `here` goes on in each turn.
+    reader: Option<vp8.Reader> = Option.None
+    away: Option<bloodbit.Away<vp8.Reading>> = Option.None
+    here: Option<vp8.Reading> = Option.None
+    alone: bool = false
+    /// What reading all of it costs, as `vp8.cost_of` counts.
+    cost: f64 = 0.0
+    /// Pictures that are read, and whose time has not come.
+    waits: Vec<vp8.Picture> = []
+    /// Places only grow: when the film goes back, it begins another round, and the first picture has the place `round` times the count of all.
+    round: u64 = 0
+    /// The place that the last turn wanted, and the next one to read. Pictures before `least` belong to a place that the film left.
+    wanted: u64 = 0
     next: u64 = 0
+    least: u64 = 0
+    /// The place of the picture on the screen.
+    shown: u64 = 0
+    /// The size of the texture, 0 before the first picture, and the mean colour of what it shows.
+    drawn: [u32; 2] = [0, 0]
+    tint: u32 = 0
+    closed: bool = false
     sound: Option<bloodbit.Sound> = .None
     how: bloodbit.Playback = bloodbit.Playback {}
     voice: bloodbit.Voice = bloodbit.Voice {}
@@ -62,39 +82,58 @@ pub fn film(mut app: bloodbit.App, path: str) -> Film {
     let material = app.scene.shader(LOOK)
     app.scene.give_texture(material, "picture", picture)
     app.scene.shader_later(COVER)
-    let made = Film { path: path.clone(), picture, material }
-    let _ = made.open(mut app)
+    let made = Film { path: path.clone(), picture, material, alone: std.os.target() is .Wasm }
+    if made.open(mut app) {
+        let first = vp8.Reading { reader: vp8.Reader.new(), packets: [made.packet(0, true)] }
+        while first.more() { first.work() }
+        made.next = 1
+        made.keep(mut app, move first)
+        made.show(mut app)
+    }
     made
 }
 
 /// Whether the file is read.
 pub fn Film.ready(film: Film) -> bool { film.width > 0 }
 
+/// Reads the file, and what it says of itself. The pictures come later.
 fn Film.open(mut film: Film, mut app: bloodbit.App) -> bool {
-    if film.ready() || film.trouble != "" { return film.ready() }
+    if film.ready() || film.trouble != "" || film.closed { return film.ready() }
     let .Some(bytes) = app.bytes(film.path) else { return false }
     try {
-        if bytes.len() == 0 { fail Error { message: "the file is empty or not there" } }
+        if bytes.len() == 0 { fail vp8.Error { message: "the file is empty or not there" } }
         film.file = Webm.open(move bytes)?
-        film.eye = Vp8.new()
         let first = film.file.shots[0]
-        let _ = film.eye.read(film.file.bytes[first.at..first.at + first.size])?
-    } catch { Error { message } => { film.trouble = message.clone(); app.fault("${film.path}: $message"); return false } }
-    film.next = 1
+        let (width, height) = vp8.size_in(film.file.bytes[first.at..first.at + first.size])?
+        if width == 0 || height == 0 { fail vp8.Error { message: "its pictures have no pixels" } }
+        film.width = width.to_u32()
+        film.height = height.to_u32()
+    } catch { vp8.Error { message } => { film.fails(mut app, message); return false } }
     film.seconds = film.file.seconds
-    film.paint(mut app)
+    for shot in film.file.shots { film.cost += vp8.cost_of(film.width.to_u64(), film.height.to_u64(), shot.size, shot.shown).to_f64() }
     if film.file.sound.len() > 0 { film.sound = app.sounds.from_bytes(std.mem.take(mut film.file.sound)) }
     true
 }
 
-/// Puts the picture that was read last on its texture.
-fn Film.paint(mut film: Film, mut app: bloodbit.App) {
-    let (width, height) = (film.eye.width.to_u32(), film.eye.height.to_u32())
-    if width == film.width && height == film.height { app.scene.repaint(film.picture, film.eye.colours()); return }
+fn Film.fails(mut film: Film, mut app: bloodbit.App, message: str) {
+    film.trouble = message.clone()
+    film.width = 0
+    film.height = 0
+    app.sounds.stop(film.voice)
+    app.fault("${film.path}: $message")
+}
+
+/// Puts a picture on the texture.
+fn Film.paint(mut film: Film, mut app: bloodbit.App, move picture: vp8.Picture) {
+    let vp8.Picture { place, width, height, bytes, shade } = move picture
+    film.shown = place
+    film.tint = shade
+    if film.drawn == [width, height] { app.scene.repaint(film.picture, move bytes); return }
     let old = film.picture
+    film.drawn = [width, height]
     film.width = width
     film.height = height
-    film.picture = app.scene.texture(bloodbit.Pixels { width, height, bytes: film.eye.colours(), single: true })
+    film.picture = app.scene.texture(bloodbit.Pixels { width, height, bytes: move bytes, single: true })
     app.scene.give_texture(film.material, "picture", film.picture)
     if film.cover != bloodbit.Node.NONE { film.dress_cover(mut app) }
     app.scene.free_texture(old)
@@ -148,33 +187,130 @@ pub fn Film.turn(mut film: Film, mut app: bloodbit.App) {
 }
 
 /// The mean colour of the picture, for a lamp that shines with the film.
-pub fn Film.shade(film: Film) -> u32 { film.eye.shade() }
+pub fn Film.shade(film: Film) -> u32 { film.tint }
 
-/// Reads the pictures up to the present one. After a jump it begins at the last one that is whole.
-fn Film.look(mut film: Film, mut app: bloodbit.App) {
-    let wanted = film.shot_at(film.at)
-    if wanted + 1 == film.next { return }
-    let key = wanted
-    while key > 0 && !film.file.shots[key].key { key -= 1 }
-    if wanted < film.next || key > film.next { film.next = key }
-    let count: u64 = 0
-    let fresh = false
-    while film.next <= wanted && count < MOST {
-        let shot = film.file.shots[film.next]
-        fresh = (film.eye.read(film.file.bytes[shot.at..shot.at + shot.size]) ?? false) || fresh
-        film.next += 1
-        count += 1
-    }
-    if fresh { film.paint(mut app) }
+/// Ends the film and gives back its memory, its texture and its material. A film that `Game.enter` made goes away with its level by itself.
+pub fn Film.close(mut film: Film, mut app: bloodbit.App) {
+    if film.closed { return }
+    film.pause(mut app)
+    film.leave_window(mut app)
+    app.scene.free_texture(film.picture)
+    app.scene.free_material(film.material)
+    film.closed = true
+    film.width = 0
+    film.height = 0
+    film.file = Webm {}
+    film.reader = .None
+    film.here = .None
+    film.waits = []
 }
 
-/// The last picture that begins before a second of the film.
+/// Shows the picture of now and has the next ones read. Which turn shows which picture is the same each time, unless a window goes on before the other thread is done.
+fn Film.look(mut film: Film, mut app: bloodbit.App) {
+    let count = film.file.shots.len()
+    let wanted = film.round * count + film.shot_at(film.at)
+    if wanted < film.wanted { film.round += 1; wanted += count }
+    film.wanted = wanted
+    let key = wanted
+    while key % count > 0 && !film.file.shots[key % count].key { key -= 1 }
+    if film.away is .Some(away) {
+        if move app.back(away) is .Some(back) { let (reading, _) = move back; film.away = .None; film.keep(mut app, move reading) }
+        // A copy of this game took it.
+        else if !app.is_away(away) { film.away = .None; film.next = 0; film.waits = [] }
+    }
+    if key > film.next || film.next == 0 { film.begin_at(key) }
+    if film.alone { film.read_here(mut app) }
+    film.show(mut app)
+    if film.alone || film.away is .Some(_) || !film.ready() { return }
+    if move film.reading() is .Some(reading) {
+        film.away = app.read_film(move reading, film.picture)
+        if film.away is .None { film.closed = true; film.width = 0; film.height = 0; app.sounds.stop(film.voice) }
+    }
+}
+
+/// Goes on with a picture that is whole, and forgets what was read before.
+fn Film.begin_at(mut film: Film, key: u64) {
+    film.next = key
+    film.least = key
+    film.waits = []
+    if move std.mem.take(mut film.here) is .Some(left) { film.reader = .Some(move left.reader) }
+}
+
+/// Takes the pictures that are done.
+fn Film.keep(mut film: Film, mut app: bloodbit.App, move reading: vp8.Reading) {
+    let vp8.Reading { reader, pictures, trouble, .. } = move reading
+    film.reader = .Some(move reader)
+    if film.drawn[0] == 0 && pictures.is_empty() && trouble != "" { film.fails(mut app, trouble); return }
+    for one in move pictures { if one.place >= film.least { film.waits.push(move one) } }
+}
+
+/// The last picture whose time has come goes on the screen. Those before it are left out.
+fn Film.show(mut film: Film, mut app: bloodbit.App) {
+    let best: Option<vp8.Picture> = .None
+    for one in move std.mem.take(mut film.waits) { if one.place <= film.wanted { best = .Some(move one) } else { film.waits.push(move one) } }
+    if move best is .Some(picture) { film.paint(mut app, move picture) }
+}
+
+fn Film.packet(film: Film, place: u64, painted: bool) -> vp8.Packet {
+    let shot = film.file.shots[place % film.file.shots.len()]
+    vp8.Packet { place, bytes: film.file.bytes[shot.at..shot.at + shot.size].to_vec(), painted }
+}
+
+/// The next piece of work. A late film reads up to the present picture and paints only that one; otherwise some come before their time. Nothing when enough are ready.
+fn Film.reading(mut film: Film) -> Option<vp8.Reading> {
+    let (packets, place, count): (Vec<vp8.Packet>, u64, u64) = ([], film.next, film.file.shots.len())
+    let late = place <= film.wanted
+    while place <= film.wanted && packets.len() < MOST { packets.push(film.packet(place, false)); place += 1 }
+    for i in 0..packets.len() {
+        let last = packets.len() - 1 - i
+        if film.file.shots[packets[last].place % count].shown { packets[last].painted = true; break }
+    }
+    let more: u64 = if place <= film.wanted { 0 } else if late { 1 } else { std.num.min(AHEAD.saturating_sub(film.waits.len()), 2) }
+    while more > 0 && packets.len() < MOST * 2 && (film.repeat || place / count == film.wanted / count) {
+        let shown = film.file.shots[place % count].shown
+        packets.push(film.packet(place, shown))
+        place += 1
+        if shown { more -= 1 }
+    }
+    if packets.is_empty() { return .None }
+    film.next = place
+    .Some(vp8.Reading { reader: std.mem.take(mut film.reader) ?? vp8.Reader.new(), packets })
+}
+
+/// Without another thread each turn reads a part of the next pictures, so that no frame has all of it. The clock has no say in how much, so each run is the same.
+fn Film.read_here(mut film: Film, mut app: bloodbit.App) {
+    if film.here is .None { film.here = film.reading() }
+    let cost = film.share(app.seconds.to_f64() * film.how.pitch.to_f64())
+    while cost > 0 && film.ready() {
+        if film.here is .None { film.here = film.reading() }
+        let reading = (move std.mem.take(mut film.here)) ?? return
+        cost = cost.saturating_sub(reading.go_on(cost))
+        if reading.more() { film.here = .Some(move reading) } else { film.keep(mut app, move reading) }
+    }
+}
+
+/// How much this turn reads, in which the film goes on by so many seconds: what the whole film needs for them on average, and enough for a picture whose time comes. At most as much as for two pictures, also after a jump.
+fn Film.share(film: Film, seconds: f64) -> u64 {
+    let .Some(reading) = film.here else { return 0 }
+    let left = reading.left()
+    if left == 0 { return std.u64.MAX }
+    let (count, place) = (film.file.shots.len(), reading.place())
+    let steady = (film.cost * seconds / std.f64.max(film.seconds, 0.001) * if film.waits.len() < 2 { 1.25 } else { 1.0 }).to_u64()
+    let need = if place <= film.wanted { left } else if !film.playing { 0 } else {
+        let until = (place / count - film.wanted / count).to_f64() * film.seconds + film.file.shots[place % count].seconds - film.at
+        (left.to_f64() / std.f64.max(std.f64.floor(until / std.f64.max(seconds, 0.000001)), 1.0)).to_u64()
+    }
+    std.num.clamp(need, std.num.max(steady, 1), std.num.max((film.cost / count.to_f64()).to_u64(), steady) * 2)
+}
+
+/// The last picture that somebody sees and that begins before a second of the film.
 fn Film.shot_at(film: Film, seconds: f64) -> u64 {
     let (low, high) = (0u64, film.file.shots.len())
     while low + 1 < high {
         let middle = (low + high) / 2
         if film.file.shots[middle].seconds <= seconds + 0.0005 { low = middle } else { high = middle }
     }
+    while low > 0 && !film.file.shots[low].shown { low -= 1 }
     low
 }
 

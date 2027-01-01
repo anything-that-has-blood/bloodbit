@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Films cost the game no time**: another thread reads the pictures of `reel`, three before their time. The thread of the game had up to 32 ms of work in a turn for 1920x1080 and now has less than 0.1 ms. A page reads them in parts, so its longest turn is shorter. A game does nothing for it. After `film.jump` the picture comes a turn or more later, and `film.close(mut app)` gives back a film that ends before its level ([reel.md](reel.md#what-it-costs)).
 - **Two players send what they press directly to each other**: `direct` in the package `lobby`, between two pages, when the game, the server and both players agree, because each then sees the internet address of the other. The match goes through the server until a way is proven and again when it breaks, without a stop. `servers/hall` tells a browser its own address with `GATE_STUN=3478`, so no server of others is asked ([lobby.md](lobby.md#a-direct-way)).
 - **The box of the lobby can be read on a phone**: the hints and the stick are away while it is open, and a phone on its side shows all of it, also when it turns. A package with a window of its own does the same with `app.cover_hints`, and what the game chose with `app.hints` stays ([lobby.md](lobby.md)).
 - **Feet stand still when a person turns round, stops or sets off at once**: `scene.stride` holds a foot that stands, and one after the other takes a quick step to its new place, also in a crowd whose game never calls `scene.plant`. Where down is does not matter. A game does nothing for it. People of `bustle` turn no faster than their feet can step round.
@@ -371,6 +372,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ### Changed names
 
+- `reel.Vp8` is `vp8.Reader` now, and `reel.Error` is `vp8.Error`.
 - `fray.Noises` is `feats.Noises` now. `Feel.swing`, `cut`, `block`, `parry` and `fall` are `Feel.noises.whoosh`, `cut`, `knock`, `parry` and `fall`, most of them `Variants` with `play(mut app, ...)`.
 - `fray.Event` is `feats.Event` now, and `fray.Deed` is `feats.Deed`: `side` is `to`, `by` is new, and `limb` is the name in `zone` (`fray.limb_of(event.zone)`).
 - `feats.pass(...)` is `feats.swung(...)` now, or `space.swing` alone. `feats.Pass` is `bump.Swung`. `feats.line_to_line` and `feats.line_to_triangle` are gone: ask `space.touches` with `spare`.

@@ -1,0 +1,52 @@
+namespace bloodbit
+
+struct Projector {}
+impl Game for Projector { fn start(mut app: App) -> Projector { Projector {} } }
+
+fn short_film() -> vp8.Reading needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("packages/vp8/samples/first.ivf") ?? []
+    let (packets, at): (Vec<vp8.Packet>, u64) = ([], 32)
+    while at + 12 <= bytes.len() {
+        let size = std.bytes.load_u32_le(bytes, at).to_u64()
+        packets.push(vp8.Packet { place: packets.len(), bytes: bytes[at + 12..at + 12 + size].to_vec() })
+        at += 12 + size
+    }
+    vp8.Reading { reader: vp8.Reader.new(), packets }
+}
+
+test "another thread reads the pictures of a film for a game that names no job, and drops them when the texture is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let right = short_film()
+        while right.more() { right.work() }
+        let trial = trial<Projector>()
+        let screen = trial.app.scene.texture(Pixels { width: 1, height: 1, bytes: [0u8, 0, 0, 255] })
+        let lines = host.Lines.new()
+        let (same, ready) = (0u64, false)
+        scope {
+            let workers = fork { work_for<Projector>(lines) }
+            for round in 0..20u64 {
+                let away = trial.app.read_film(short_film(), screen) ?? break
+                while !ready {
+                    trial.app.work_beside<Projector>(lines)
+                    if move trial.app.back(away) is .Some(back) {
+                        let (reading, _) = move back
+                        ready = reading.pictures.len() == right.pictures.len()
+                        for i in 0..reading.pictures.len() { if reading.pictures[i].bytes == right.pictures[i].bytes { same += 1 } }
+                    }
+                }
+                trial.app.drop_footage(false)
+                if round < 19 { ready = false }
+            }
+            let left = trial.app.read_film(short_film(), screen)
+            trial.app.work_beside<Projector>(lines)
+            trial.app.scene.free_texture(screen)
+            while !trial.app.beside.footage.is_empty() { trial.app.work_beside<Projector>(lines); trial.app.drop_footage(false) }
+            if left is .Some(away) { ready = ready && away.take() is .None }
+            lines.hang_up()
+            std.tasks.Task.join_ok(move workers)
+        }
+        host.Lines.release(move lines)
+        assert ready && same == 20 * right.pictures.len() && trial.app.beside.done.is_empty()
+        assert trial.app.read_film(short_film(), screen) is .None
+    }
+}
