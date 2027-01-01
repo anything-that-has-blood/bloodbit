@@ -13,7 +13,7 @@ Decide this first, then read the whole page of that work before you change a fil
 
 | The work | Read | It ends with |
 | --- | --- | --- |
-| **The engine**: a feature, a repair, speed, a tool, an example | [docs/engine.md](docs/engine.md) | `sh tools/push.sh`, directly to `main`, without a question |
+| **The engine**: a feature, a repair, speed, a tool, an example | [docs/engine.md](docs/engine.md) | `sh tools/push.sh part`, directly to `main`, without a question |
 | **A game**: a new one, or one that uses bloodbit | [docs/games.md](docs/games.md) | the list "Done" there, in the repository of the game |
 
 - **You start agents for work on the engine, or a lead started you: read [Several agents at once](docs/engine.md#several-agents-at-once) first.** Each agent pushes with `sh tools/push.sh part`, and the lead alone runs the long checks.
