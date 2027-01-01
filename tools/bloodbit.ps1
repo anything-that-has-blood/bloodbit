@@ -165,7 +165,7 @@ try {
             $folders = @(git grep -l -E "^test ." -- packages examples recipes servers checks | ForEach-Object { ($_ -split "/")[0..1] -join "/" } | Sort-Object -Unique)
             # The last part has the tests that draw alone, as in tools/check.sh.
             $rest = @($folders | Where-Object { $_ -ne "packages/render" })
-            $mine = if ($part -eq $parts) { @("packages/render") } else { @(for ($i = $part - 1; $i -lt $rest.Count; $i += $parts - 1) { $rest[$i] }) }
+            $mine = @(if ($part -eq $parts) { "packages/render" } else { for ($i = $part - 1; $i -lt $rest.Count; $i += $parts - 1) { $rest[$i] } })
             Write-Host "Part ${part}/${parts}: $mine"
             blood test --release --all-reaching --slowest 15 @mine; Stop-OnFailure "blood test"
         }
