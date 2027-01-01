@@ -33,7 +33,34 @@ if me.away is .Some(away) { if move app.back(away) is .Some(back) { let (river, 
 - **Bodies with weight** need no job: `fn bodies` of the game comes after `turn` and steps a `bump.Space` on all threads, with the same numbers as on one ([bump.md](bump.md#bodies-with-weight-on-all-threads)).
 - In a test, without a window and for `tools/bit` the picture waits for all jobs, so the same input gives the same game.
 - A browser has one thread. Jobs with `now: true` are done before the picture, and the others in what is left of 5 ms in each frame, at least one part. So there a long job needs `more`.
-- A game of entities ([ecs](ecs.md)) has `job`, `worked` and `bodies` in `bloodbit.Crowd`.
+- A game of entities ([ecs](ecs.md)) has `job`, `rounds`, `worked` and `bodies` in `bloodbit.Crowd`.
+
+## One job on all threads
+
+`app.beside` gives a job to one thread. A job with too much work for one, such as water, light or a large picture, goes in **rounds**: `split` cuts the work, each `part` goes at the same time as the others, and `join` takes them back in order.
+
+```blood
+struct Strip { row: u64, heat: Vec<f32> = [] }
+
+impl bloodbit.Job for Plate { fn work(mut me: Plate) { me.rounds = 4 } }     // comes first, alone
+impl bloodbit.Rounds<Strip> for Plate {
+    fn split(mut me: Plate) -> Vec<Strip> { if me.rounds == 0 { [] } else { [Strip { row } for row in 0..me.rows.len()] } }   // alone. No parts: the job is done
+    fn part(me: Plate, mut part: Strip) { part.heat = me.warmed(part.row) }  // on all threads: reads the whole value, changes only its part
+    fn join(mut me: Plate, move parts: Vec<Strip>) { me.rows = [strip.heat.clone() for strip in parts]; me.rounds -= 1 }      // alone
+}
+
+fn rounds(step: bloodbit.RoundStep) -> bool { bloodbit.rounds_on<Plate, Strip>(step) }   // in the game, joined with ||. `job` does not name this kind
+```
+
+- **The same result with each number of threads**: a part changes only what it owns, and `join` has the parts in the order of `split`. So let the work say how many parts there are, never the computer. Dice go into the part: `geo.Chance.new(me.chance.below(1000000))` in `split`.
+- **Nothing is copied** when a part takes a list out of the value with `std.mem.take` in `split` and `join` puts it back. Lists that do not need each other, such as the speeds to the right and the speeds down, go at the same time in this way, each in a part. Until `join` nobody else can read such a list.
+- **A round costs about 20 microseconds** with 16 parts, so a round must have a tenth of a millisecond of work or more. 16 parts of 0.7 ms took 1.4 ms a round in place of 11 (Ryzen 7 5700X, 8 cores, 16 threads), 16 parts of 7 microseconds 0.03 ms in place of 0.11. A search that needs 50 short rounds is faster alone.
+- What `split` and `join` do counts whole: a job that is half of its time alone becomes at most twice as fast.
+- The rounds of one job follow each other at once. When work for the picture must come between, let `split` give one round for each `work`, and let `more` ask for the next.
+- A browser has one thread: it does the parts one after the other.
+- `bloodbit.go_round<Plate, Strip>(mut plate)` does all rounds of a value that is not away, in a test or a tool with `std.tasks.PoolTasks`. `go_alone` does the same on one thread, also in `start`.
+
+[`engadin`](../examples/engadin/paving.blood) makes its roads so.
 
 ## New ways for a crowd
 

@@ -1,0 +1,96 @@
+namespace bloodbit
+
+/// Heat on a strip of land: each round warms the strips from what all of them had before, and every third one adds them up.
+struct Hearth { heat: Vec<Vec<u64>>, round: u64 = 0, sum: u64 = 0, left: u64 = 2 }
+struct Row { number: u64, heat: Vec<u64> }
+
+fn Hearth.new(seed: u64) -> Hearth { Hearth { heat: [[(seed + y * 31 + x * 7) % 1000 for x in 0..64u64] for y in 0..24u64] } }
+
+impl Job for Hearth {
+    fn work(mut me: Hearth) { me.round = 0; me.left -= 1 }
+    fn more(me: Hearth) -> bool { me.left > 0 }
+}
+impl Rounds<Row> for Hearth {
+    fn split(mut me: Hearth) -> Vec<Row> { if me.round == 6 { [] } else { [Row { number: y, heat: [] } for y in 0..me.heat.len()] } }
+    fn part(me: Hearth, mut part: Row) {
+        let (above, here) = ((part.number + me.heat.len() - 1) % me.heat.len(), part.number)
+        part.heat = [(me.heat[above][x] * 48271 + me.heat[here][(x + 1) % 64] + me.round) % 2147483647 for x in 0..64u64]
+    }
+    fn join(mut me: Hearth, move parts: Vec<Row>) {
+        for row in parts { me.sum = (me.sum * 3 + row.heat[row.number]) % 1000003 }
+        me.heat = [row.heat.clone() for row in parts]
+        me.round += 1
+    }
+}
+
+/// A second kind of job in rounds, which the game names first.
+struct Forge { heat: u64, sum: u64 = 0 }
+struct Nail { number: u64, length: u64 = 0 }
+
+impl Job for Forge { fn work(mut me: Forge) { me.heat += 1 } }
+impl Rounds<Nail> for Forge {
+    fn split(mut me: Forge) -> Vec<Nail> { if me.sum > 0 { [] } else { [Nail { number } for number in 1..9u64] } }
+    fn part(me: Forge, mut part: Nail) { part.length = part.number * me.heat }
+    fn join(mut me: Forge, move parts: Vec<Nail>) { for nail in parts { me.sum = me.sum * 2 + nail.length } }
+}
+
+struct Village { forge: Option<Away<Forge>> = Option.None, hearth: Option<Away<Hearth>> = Option.None, stone: Option<Away<Stone>> = Option.None, sums: Vec<u64> = [], turns: u64 = 0 }
+
+impl Game for Village {
+    fn start(mut app: App) -> Village { Village {} }
+    fn job(box: u64) { let _ = work_on<Stone>(box) }
+    fn rounds(step: RoundStep) -> bool { rounds_on<Forge, Nail>(step) || rounds_on<Hearth, Row>(step) }
+    fn turn(mut me: Village, mut app: App) {
+        me.forge = .Some(app.beside(Forge { heat: me.turns }, now: true))
+        me.hearth = .Some(app.beside(Hearth.new(me.turns), now: true))
+        me.stone = .Some(app.beside(Stone { number: me.turns }, now: true))
+        me.turns += 1
+    }
+    fn worked(mut me: Village, mut app: App) {
+        if me.forge is .Some(away) { if move app.back(away) is .Some(back) { me.sums.push(back.0.sum) } }
+        if me.hearth is .Some(away) { if move app.back(away) is .Some(back) { me.sums.push(back.0.sum) } }
+        if me.stone is .Some(away) { if move app.back(away) is .Some(back) { me.sums.push(back.0.sum) } }
+    }
+}
+
+test "a job in rounds has the same result on all threads as on one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let wanted: Vec<u64> = []
+        for turn in 0..20u64 {
+            let hearth = Hearth.new(turn)
+            while true {
+                Job.work<Hearth>(mut hearth)
+                go_alone<Hearth, Row>(mut hearth)
+                if !hearth.more() { break }
+            }
+            wanted.push(hearth.sum)
+        }
+        let alone = trial<Village>()
+        for _ in 0..20 { alone.turn([]) }
+        let lines = host.Lines.new()
+        let together = trial<Village>()
+        scope {
+            let workers = fork { work_for<Village>(lines) }
+            for _ in 0..20 {
+                Village.turn(mut together.game, mut together.app)
+                together.app.work_beside<Village>(lines)
+                Village.worked(mut together.game, mut together.app)
+            }
+            lines.hang_up()
+            std.tasks.Task.join_ok(move workers)
+        }
+        host.Lines.release(move lines)
+        assert alone.game.sums.len() == 60
+        assert alone.game.sums[0] == 502 && [alone.game.sums[i * 3 + 1] for i in 0..20u64] == wanted
+        assert alone.game.sums == together.game.sums
+    }
+}
+
+test "the rounds of a value that is not away go on all threads too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (wide, alone) = (Hearth.new(5), Hearth.new(5))
+        go_round<Hearth, Row>(mut wide)
+        go_alone<Hearth, Row>(mut alone)
+        assert wide.sum == alone.sum && wide.heat == alone.heat
+    }
+}

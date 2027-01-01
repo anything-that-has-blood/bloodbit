@@ -1,0 +1,115 @@
+/// One job on all threads: it cuts its work into parts, they go at the same time, and it puts them together again.
+namespace bloodbit
+
+/// A job with so much work that one thread is too slow for it. After its `work` come rounds: `split`, each `part`, and `join`, until `split` has no parts any more.
+/// The result is the same with each number of threads, because a part changes only what it owns and `join` has the parts in the order of `split`.
+pub trait Rounds<P> {
+    /// The parts of the next round, or none when the work is done. It runs alone. What a part changes moves into it, so nothing is copied.
+    fn split(mut me: Self) -> Vec<P>
+    /// Does one part. Many run at once, and all of them read the same value.
+    fn part(me: Self, mut part: P)
+    /// Takes the parts back. It runs alone.
+    fn join(mut me: Self, move parts: Vec<P>)
+}
+
+/// What the engine asks of `Game.rounds`, in numbers, because only numbers can go through a game to other threads.
+@derive(Copy) pub struct RoundStep { phase: RoundPhase, box: u64, basket: u64 = 0 }
+@derive(Copy, Eq) enum RoundPhase { Split, Part, Join }
+
+/// The boxes of one round: the value, and for each part the part and a share of the value. `rest` is that of `Load`.
+struct Basket { whole: u64 = 0, parts: Vec<RoundStep> = [], rest: u64 = 0 }
+
+/// Lets a value that is away work and go through its rounds, when it has this type. A game with one such job writes `fn rounds(step: bloodbit.RoundStep) -> bool { bloodbit.rounds_on<World, Strip>(step) }`, and its `job` does not name it.
+pub fn rounds_on<T: Job + Rounds<P> + std.Portable + std.Shareable + std.Storable, P: std.Portable + std.Storable>(step: RoundStep) -> bool {
+    match step.phase {
+        .Split => begin_rounds<T, P>(step)
+        .Part => std.hot.try_with_box<std.sync.Shared<T>, bool>(step.basket) { whole =>
+            whole.with { value => std.hot.with_box_mut<P, bool>(step.box) { mut part => Rounds.part<T>(value, mut part); true } }
+        } ?? false
+        .Join => end_round<T, P>(step)
+    }
+}
+
+fn begin_rounds<T: Job + Rounds<P> + std.Portable + std.Shareable + std.Storable, P: std.Portable + std.Storable>(step: RoundStep) -> bool {
+    while true {
+        match move std.hot.try_box_claim<Load<T>>(step.box) {
+            .Claimed { value: load } => { let _ = std.hot.box_take<Basket>(step.basket); Job.work<T>(mut load.value); next_round<T, P>(step, move load); return true }
+            // Another job reads the value.
+            .Busy => {}
+            _ => return false
+        }
+    }
+    false
+}
+
+/// The box of the value stays empty until the last round is over, so nobody sees it between two rounds.
+fn next_round<T: Job + Rounds<P> + std.Portable + std.Shareable + std.Storable, P: std.Portable + std.Storable>(step: RoundStep, move load: Load<T>) {
+    let parts = Rounds.split<T>(mut load.value)
+    if parts.is_empty() {
+        std.hot.box_put(step.basket, Basket {})
+        (move load).lay_back(step.box)
+        return
+    }
+    let Load { value, rest } = move load
+    let whole = std.sync.Shared.new(move value)
+    let boxes: Vec<RoundStep> = []
+    for part in move parts { boxes.push(RoundStep { phase: .Part, box: std.hot.box_new_shared(move part), basket: boxed(whole.share()) }) }
+    std.hot.box_put(step.basket, Basket { whole: boxed(move whole), parts: move boxes, rest })
+}
+
+fn boxed<T: std.Portable + std.Shareable + std.Storable>(move whole: std.sync.Shared<T>) -> u64 {
+    match move std.hot.try_box_new_shared<std.sync.Shared<T>>(move whole) { .Ok(box) => box, .Err(whole) => { std.sync.Shared.release(move whole); 0 } }
+}
+
+fn end_round<T: Job + Rounds<P> + std.Portable + std.Shareable + std.Storable, P: std.Portable + std.Storable>(step: RoundStep) -> bool {
+    let box = std.hot.with_box<Basket, u64>(step.basket) { basket => basket.whole }
+    // The value of another kind of job stays in its box.
+    let whole = match move std.hot.try_box_into_inner<std.sync.Shared<T>>(box) { .Some(whole) => move whole, .None => return false }
+    let basket = std.hot.box_take<Basket>(step.basket)
+    let parts: Vec<P> = []
+    for one in basket.parts {
+        std.sync.Shared.release(std.hot.box_into_inner<std.sync.Shared<T>>(one.basket))
+        parts.push(std.hot.box_into_inner<P>(one.box))
+    }
+    match move std.sync.Shared.try_unwrap(move whole) {
+        .Ok(value) => { Rounds.join<T>(mut value, move parts); next_round<T, P>(step, Load<T> { value: move value, rest: basket.rest }) }
+        .Err(whole) => std.sync.Shared.release(move whole)
+    }
+    true
+}
+
+/// All rounds of a value that is not away: for tools and tests.
+pub fn go_round<T: Rounds<P> + std.Shareable, P: std.Portable + std.Storable>(mut it: T) needs { std.tasks.Tasks } {
+    while true {
+        let parts = Rounds.split<T>(mut it)
+        if parts.is_empty() { return }
+        std.tasks.par_for_chunks_mut(mut parts, 1) { _, mut some => for one in mut some { Rounds.part<T>(it, mut one) } }
+        Rounds.join<T>(mut it, move parts)
+    }
+}
+
+/// The same on this thread alone, where a game has no others: in `start`, and in a test that compares.
+pub fn go_alone<T: Rounds<P>, P: std.Storable>(mut it: T) {
+    while true {
+        let parts = Rounds.split<T>(mut it)
+        if parts.is_empty() { return }
+        for one in mut parts { Rounds.part<T>(it, mut one) }
+        Rounds.join<T>(mut it, move parts)
+    }
+}
+
+/// Does a job, alone or in rounds on all threads. The jobs of the engine itself come before those of the game.
+fn do_job<G: Game + std.Storable>(box: u64) needs { std.tasks.Tasks } {
+    if work_on<WaySearch>(box) || read_footage(box) { return }
+    let basket = std.hot.box_new_shared(Basket {})
+    let begin = RoundStep { phase: .Split, box, basket }
+    if Game.rounds<G>(begin) {
+        while true {
+            let parts = std.hot.with_box<Basket, Vec<RoundStep>>(basket) { basket => basket.parts.clone() }
+            if parts.is_empty() { break }
+            std.tasks.par_for_chunks_mut(mut parts, 1) { _, mut some => for part in some { let _ = Game.rounds<G>(part) } }
+            let _ = Game.rounds<G>(RoundStep { phase: .Join, ..begin })
+        }
+    } else { Game.job<G>(box) }
+    std.hot.box_drop<Basket>(basket)
+}
