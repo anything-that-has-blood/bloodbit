@@ -25,7 +25,7 @@ Places are in cells, `y` goes down, and speeds are in cells a second. A turn is 
 ## Ground
 
 - **`Stuff { falls: true }`** is sand: it always falls, and slides to a side that is lower.
-- **Other ground stays until it hangs on nothing.** `dig` and `put` follow each lump round the place. A lump that touches nothing breaks into grains, falls, and is firm again where it comes to rest. A lump of more than 7,000 cells holds itself, so the roof of a large cave stays. `land.most_lump` is this number: a mine seen from the side takes a smaller one, or the rock between two tunnels and two shafts falls.
+- **Other ground stays until it hangs on nothing.** `dig` and `put` follow each lump round the place. A lump that touches nothing breaks into grains, falls, and is firm again where it comes to rest. A lump of more than 7,000 cells holds itself, so the roof of a large cave stays. `land.most_lump` is this number: a mine seen from the side takes a smaller one, or the rock between two tunnels and two shafts falls. A save of the cells also keeps `land.is_loose(at)`, and `land.let_loose(at)` lets the same cells fall after loading.
 - **`Stuff { holds: true }`** is rock: it never falls, nobody digs it, and what touches it stays too.
 - A grain that falls into water changes places with it.
 - `land.reached(from, way, far)` is where a tool hits, `land.is_hard(x, y)` is a wall for a figure, and `land.is_loose(at)` is ground that falls now.

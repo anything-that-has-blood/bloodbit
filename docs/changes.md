@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A save in the middle of a fall**: `land.is_loose` of `grit` tells which cells fall now, and `land.let_loose` lets them fall again after loading ([grit.md](grit.md)).
 - **How large a lump may hang in `grit`**: `land.most_lump`, 7,000 cells before and without it. With a smaller number the rock that tunnels go round stays where it is ([grit.md](grit.md)).
 - **No grain stays in the air after a dig in `grit`**: each cell near the tool is asked now whether something holds it. Before, single grains between the places that were asked stayed there.
 - **A pit with straight walls in a land of cells**: `land.hew` of `grit` digs as `land.dig` does, and asks the game about the place of each cell, so a game can let somebody dig exactly what the player drew ([grit.md](grit.md)).
