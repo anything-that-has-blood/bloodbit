@@ -1,0 +1,113 @@
+/// What a shader needs to paint a part of the land: two pictures with a pixel for each cell.
+namespace grit
+
+/// A crumb of ground or a drop of spray (`SPRAY`) that flies for a moment. It is only for the eye.
+@derive(Copy) pub struct Crumb { pub x: f32, pub y: f32, pub u: f32, pub v: f32, pub what: u8, pub age: f32 = 0.0 }
+
+/// The cells of which a turn makes pictures. Without a width it makes none. `ground: false` leaves the picture of the ground out, for a game that makes its own.
+@derive(Copy) pub struct Window { pub left: i32 = 0, pub top: i32 = 0, pub wide: i32 = 0, pub high: i32 = 0, pub ground: bool = true }
+
+fn Land.move_crumbs(mut me: Land) {
+    for n in 0u64..me.crumbs.len() {
+        let crumb = me.crumbs[n]
+        crumb.age += 1.0 / 60.0
+        crumb.v += 5.0
+        let (x, y) = (geo.clamp(crumb.x + crumb.u / 60.0, 3.0, me.wide.to_f32() - 4.0), geo.clamp(crumb.y + crumb.v / 60.0, 3.0, me.high.to_f32() - 4.0))
+        if me.block[me.spot(x.to_i32(), y.to_i32())] == SOLID { crumb.u *= -0.3; crumb.v *= -0.35 } else { crumb.x = x; crumb.y = y }
+        if crumb.what == SPRAY { if crumb.age > 0.30 && me.is_wet(me.spot(crumb.x.to_i32(), crumb.y.to_i32())) { crumb.age = 9.0 } }
+        else if me.is_wet(me.spot(crumb.x.to_i32(), crumb.y.to_i32())) { crumb.u *= 0.9; crumb.v *= 0.8 }
+        me.crumbs[n] = crumb
+    }
+    me.crumbs.retain { crumb => crumb.age < 1.6 && (crumb.what != SPRAY || crumb.age < 0.08 || crumb.v != 0.0) }
+}
+
+/// Red: the number of the ground. Green: 255 for ground that falls now. Blue: the number of a crumb. Alpha: how fast water flows.
+pub fn Land.ground_picture(me: Land) -> Vec<u8> {
+    let (left, top, wide, high) = (me.window.left, me.window.top, me.window.wide, me.window.high)
+    let bytes = Vec.zeroed_u8((wide * high * 4).to_u64())
+    let to: u64 = 0
+    for y in top..top + high {
+        let first = me.spot(left, y)
+        for at in first..first + wide.to_u64() {
+            bytes[to] = me.ground[at]
+            if me.grains.loose[at] != 0 { bytes[to + 1] = 255 }
+            if me.block[at] == OPEN && me.is_wet(at) { bytes[to + 3] = me.haste_at(at) }
+            to += 4
+        }
+    }
+    for crumb in me.crumbs {
+        let (x, y) = (crumb.x.to_i32() - left, crumb.y.to_i32() - top)
+        if x >= 0 && y >= 0 && x < wide && y < high { bytes[((y * wide + x) * 4 + 2).to_u64()] = crumb.what }
+    }
+    bytes
+}
+
+/// How fast the water of a cell flows, from 0 to 250.
+pub fn Land.haste_at(me: Land, at: u64) -> u8 { (std.f32.min(std.f32.abs(me.u[at]) * 0.6 + std.f32.abs(me.v[at]), 250.0)).to_u8() }
+
+struct Sums { much: Vec<f32>, foam: Vec<f32>, tint: Vec<f32> }
+
+fn Sums.take(mut me: Sums, p: Drop, frame: Window) {
+    let (x, y) = (p.x - 0.5 - frame.left.to_f32(), p.y - 0.5 - frame.top.to_f32())
+    if x < 0.0 || y < 0.0 || x >= (frame.wide - 1).to_f32() || y >= (frame.high - 1).to_f32() { return }
+    let (jx, jy) = (x.to_i32(), y.to_i32())
+    let (gx, gy) = (x - jx.to_f32(), y - jy.to_f32())
+    for b in 0u64..2 { for a in 0u64..2 {
+        let w = share(gx, a) * share(gy, b)
+        let at = (jy * frame.wide + jx).to_u64() + a + b * frame.wide.to_u64()
+        me.much[at] += w
+        me.foam[at] += w * p.foam
+        me.tint[at] += w * p.tint
+    } }
+}
+
+/// Red: how much water. Green: foam. Blue: how deep below the surface. Alpha: a tint that flows along.
+pub fn Land.water_picture(me: Land) -> Vec<u8> {
+    let count = (me.window.wide * me.window.high).to_u64()
+    let sums = Sums { much: Vec.filled<f32>(count, 0.0), foam: Vec.filled<f32>(count, 0.0), tint: Vec.filled<f32>(count, 0.0) }
+    let (left, top, wide, high) = (me.window.left, me.window.top, me.window.wide, me.window.high)
+    let across = wide.to_u64()
+    for drop in me.drops { sums.take(drop, me.window) }
+    for py in top / PIECE..(top + high - 1) / PIECE + 1 { for px in left / PIECE..(left + wide - 1) / PIECE + 1 {
+        for drop in me.parked[(py * me.across + px).to_u64()] { sums.take(drop, me.window) }
+    } }
+    let bytes = Vec.zeroed_u8(count * 4)
+    let deep = Vec.filled<i32>(count, 0)
+    for x in 0i32..wide { let up = top; while up > 1 && top - up < 120 && me.is_wet(me.spot(left + x, up)) { up -= 1 }; deep[x.to_u64()] = top - up }
+    for y in 0i32..high { for x in 0i32..wide {
+        let n = (y * wide + x).to_u64()
+        let at = me.spot(left + x, top + y)
+        if me.whole[at] != 0 { sums.much[n] = 4.0; sums.tint[n] = 2.0; sums.foam[n] = 0.0 }
+        if me.block[at] == SOLID { continue }
+        let here = sums.much[n]
+        if here <= 0.01 { continue }
+        if here > 0.6 && y > 0 && x > 0 && x < wide - 1 { deep[n] = std.num.min(std.num.min(deep[n - across], std.num.min(deep[n - across - 1], deep[n - across + 1]) + 1) + 1, 127) }
+        bytes[n * 4] = (std.f32.min(here * 0.5, 1.0) * 255.0).to_u8()
+        bytes[n * 4 + 1] = (std.f32.min(sums.foam[n] / here, 1.0) * 255.0).to_u8()
+        bytes[n * 4 + 2] = (deep[n] * 2).to_u8()
+        bytes[n * 4 + 3] = (std.f32.min(sums.tint[n] / here, 1.0) * 255.0).to_u8()
+    } }
+    me.soak(mut bytes)
+    bytes
+}
+
+/// Water goes on for two cells inside of the ground, which hides it. Without that a gap shows at each bank.
+fn Land.soak(me: Land, mut bytes: Vec<u8>) {
+    let (wide, high) = (me.window.wide.to_u64(), me.window.high)
+    for _ in 0i32..2 {
+        let found: Vec<(u64, u64)> = []
+        for y in 1i32..high - 1 {
+        let first = me.spot(me.window.left, me.window.top + y)
+        for x in 1u64..wide - 1 {
+            if me.block[first + x] != SOLID { continue }
+            let n = y.to_u64() * wide + x
+            if bytes[n * 4] > 0 { continue }
+            let best = n
+            for next in [n - 1, n + 1, n - wide, n + wide] { if bytes[next * 4] > bytes[best * 4] { best = next } }
+            if best != n { found.push((n, best)) }
+        }
+        }
+        for (n, best) in found { for k in 0u64..4 { bytes[n * 4 + k] = bytes[best * 4 + k] } }
+    }
+}
+

@@ -1,0 +1,245 @@
+/// A land of cells from the side: ground that somebody can dig and that falls when nothing holds it, water that flows out of each hole, and things that float.
+/// One turn is 1/60 s. `bloodbit.rounds_on<grit.Land, grit.Deed>` does it on all threads.
+namespace grit
+
+/// The land is kept in pieces of 32 x 32 cells. A piece in which nothing moves costs nothing.
+pub const PIECE: i32 = 32
+
+/// No ground, and the number of a drop that flies, for a crumb.
+pub const AIR: u8 = 0
+pub const SPRAY: u8 = 255
+
+const OPEN: u8 = 0
+const SOLID: u8 = 1
+/// Water that sleeps. For water that moves it is like a wall.
+const FROZEN: u8 = 2
+
+/// A kind of ground. `falls`: it always falls, as sand does. `holds`: it never falls, and what touches it does not either, as the rock at the bottom of the land.
+@derive(Copy) pub struct Stuff { pub falls: bool = false, pub holds: bool = false }
+
+/// Where water fell or hit something in the last turn, and how hard, from 40 to 200: for mist and sounds.
+@derive(Copy) pub struct Splash { pub at: geo.Vec2, pub hard: f32 }
+
+/// A cell that `dig` took away.
+@derive(Copy) pub struct Dug { pub x: i32, pub y: i32, pub what: u8 }
+
+pub struct Land {
+    pub wide: i32, pub high: i32
+    row: u64, across: i32, beside: u64
+    pub stuffs: Vec<Stuff>
+    /// The number of the ground in each cell, 0 for none. Change it with `dig` and `put`.
+    pub ground: Vec<u8> = []
+    block: Vec<u8> = []
+    whole: Vec<u8> = []
+    filled: Vec<u8> = []
+    deep: Vec<u8> = []
+    drops: Vec<Drop> = []
+    parked: Vec<Vec<Drop>> = []
+    awake: Vec<u8> = []
+    wait: Vec<i32> = []
+    haste: Vec<f32> = []
+    /// How often calm water may still wake its neighbour because that one stands like a wall.
+    asks: Vec<i32> = []
+    live: Vec<u64> = []
+    u: Vec<f32> = []
+    v: Vec<f32> = []
+    u0: Vec<f32> = []
+    v0: Vec<f32> = []
+    mu: Vec<f32> = []
+    mv: Vec<f32> = []
+    dense: Vec<f32> = []
+    press: Vec<f32> = []
+    rank: Vec<u32> = []
+    wet: Vec<u64> = []
+    /// How many drops a whole cell has, about 4, and what was left over when whole cells became drops.
+    mass: Vec<f32> = []
+    left_over: f32 = 0.0
+    pub body: Body = Body {}
+    pub crumbs: Vec<Crumb> = []
+    pub splashes: Vec<Splash> = []
+    grains: Grains = Grains {}
+    pub floats: Vec<Float> = []
+    /// The oldest one goes when there are more.
+    pub most_floats: u64 = 16
+    chance: geo.Chance
+    /// What comes next in this turn, and how many steps of the water are left.
+    next: Next = Next.Done
+    steps: i32 = 0
+    /// What the pictures of the next turn show, and these pictures: see `ground_picture` and `water_picture`.
+    pub window: Window = Window {}
+    pub ground_bytes: Vec<u8> = []
+    pub water_bytes: Vec<u8> = []
+}
+
+/// A land of so many cells, in whole pieces of 32. `stuffs` are the kinds of ground, and the first one is the air. `cell` says for each place the number of its ground and whether water is there: `grit.land(1920, 640, KINDS, { x, y => (1, false) })`.
+/// Two cells at each rim of the land take no water and nobody can dig there.
+pub fn land(wide: i32, high: i32, stuffs: [Stuff], cell: |i32, i32| -> (u8, bool), seed: i32 = 5) -> Land {
+    let (across, down) = ((wide + PIECE - 1) / PIECE, (high + PIECE - 1) / PIECE)
+    let me = Land { wide: across * PIECE, high: down * PIECE, row: (across * PIECE).to_u64(), across, beside: across.to_u64(), stuffs: stuffs.to_vec(), chance: geo.Chance.new(seed) }
+    let (cells, pieces) = (me.row * me.high.to_u64(), (across * down).to_u64())
+    me.ground = Vec.zeroed_u8(cells)
+    me.block = Vec.zeroed_u8(cells)
+    me.whole = Vec.zeroed_u8(cells)
+    me.filled = Vec.zeroed_u8(cells)
+    me.deep = Vec.filled<u8>(cells, 9)
+    me.u = Vec.filled<f32>(cells, 0.0)
+    me.v = Vec.filled<f32>(cells, 0.0)
+    me.u0 = Vec.filled<f32>(cells, 0.0)
+    me.v0 = Vec.filled<f32>(cells, 0.0)
+    me.mu = Vec.filled<f32>(cells, 0.0)
+    me.mv = Vec.filled<f32>(cells, 0.0)
+    me.dense = Vec.filled<f32>(cells, 0.0)
+    me.press = Vec.filled<f32>(cells, 0.0)
+    me.mass = Vec.filled<f32>(cells, 0.0)
+    me.rank = Vec.filled<u32>(cells, 0)
+    me.awake = Vec.zeroed_u8(pieces)
+    me.wait = Vec.filled<i32>(pieces, 0)
+    me.haste = Vec.filled<f32>(pieces, 0.0)
+    me.asks = Vec.filled<i32>(pieces, 0)
+    for _ in 0u64..pieces { me.parked.push([]) }
+    me.grains = Grains { loose: Vec.zeroed_u8(cells), shakes: Vec.zeroed_u8(pieces), went: Vec.filled<u32>(cells, 0), seen: Vec.filled<u32>(cells, 0) }
+    let water = Vec.zeroed_u8(cells)
+    for y in 0i32..me.high { for x in 0i32..me.wide {
+        let at = me.spot(x, y)
+        let (what, wet) = cell(x, y)
+        me.ground[at] = what
+        if what != AIR || me.is_end(x, y) { me.block[at] = SOLID } else if wet { water[at] = 1 }
+    } }
+    me.pour_out(water)
+    me
+}
+
+/// A land without cells, for the place of one that is away: `app.beside(std.mem.replace(mut me.land, grit.no_land()), next: true)`.
+pub fn no_land() -> Land { land(0, 0, [], { _, _ => (AIR, false) }) }
+
+/// The number of a cell in the lists of the land.
+pub fn Land.spot(me: Land, x: i32, y: i32) -> u64 { (y * me.wide + x).to_u64() }
+
+fn Land.is_end(me: Land, x: i32, y: i32) -> bool { x < 2 || y < 2 || x >= me.wide - 2 || y >= me.high - 2 }
+
+fn Land.piece_at(me: Land, x: i32, y: i32) -> u64 { (y / PIECE * me.across + x / PIECE).to_u64() }
+
+fn Land.piece_of(me: Land, at: u64) -> u64 { at / me.row / 32 * me.beside + at % me.row / 32 }
+
+fn Land.first_of(me: Land, piece: u64) -> u64 { piece / me.beside * 32 * me.row + piece % me.beside * 32 }
+
+fn Land.is_rim(me: Land, piece: u64) -> bool { piece < me.beside || piece + me.beside >= me.awake.len() || piece % me.beside == 0 || piece % me.beside == me.beside - 1 }
+
+fn Land.falls(me: Land, what: u8) -> bool { what.to_u64() < me.stuffs.len() && me.stuffs[what.to_u64()].falls }
+
+/// Whether the ground of a cell is broken and falls now.
+pub fn Land.is_loose(me: Land, at: u64) -> bool { me.grains.loose[at] != 0 }
+
+fn Land.holds(me: Land, what: u8) -> bool { what.to_u64() < me.stuffs.len() && me.stuffs[what.to_u64()].holds }
+
+/// Water has a soft pattern that flows along with it. Near drops begin with near numbers.
+fn Land.tint_at(me: Land, x: f32, y: f32) -> f32 { (geo.Noise { seed: 7, wide: 9.0, layers: 1 }).flat(x, y) }
+
+/// The water of the first moment. It sleeps.
+fn Land.pour_out(mut me: Land, water: [u8]) {
+    for y in 2i32..me.high - 2 { for x in 2i32..me.wide - 2 {
+        let at = me.spot(x, y)
+        if water[at] == 0 { continue }
+        let skin = false
+        for n in 1u64..5 { let up = at - std.num.min(n, y.to_u64()) * me.row; if me.block[up] == OPEN && water[up] == 0 { skin = true } }
+        me.block[at] = FROZEN
+        me.deep[at] = if skin { 1 } else { 9 }
+        if skin { me.filled[at] = 1; for k in 0i32..4 { let drop = me.drop_in(x, y, k); me.parked[me.piece_at(x, y)].push(drop) } }
+        else { me.whole[at] = 1; me.mass[at] = FULL }
+    } }
+}
+
+/// The first ground on a way, or its end after `far` cells: where a tool hits.
+pub fn Land.reached(me: Land, from_: geo.Vec2, way: geo.Vec2, far: f32) -> geo.Vec2 {
+    let gone: f32 = 0.0
+    while gone < far {
+        let at = from_.add(way.scale(gone))
+        if me.is_hard(at.x.to_i32(), at.y.to_i32()) { return at }
+        gone += 0.7
+    }
+    from_.add(way.scale(far))
+}
+
+/// How fast the water at a place flows, in cells a second, and nothing where no water is.
+pub fn Land.current(me: Land, at: geo.Vec2) -> Option<geo.Vec2> {
+    let (x, y) = (at.x.to_i32(), at.y.to_i32())
+    if me.is_hard(x, y) || !me.is_wet(me.spot(x, y)) { return .None }
+    .Some(geo.vec2(me.u[me.spot(x, y)], me.v[me.spot(x, y)]))
+}
+
+/// Takes ground away round a place. `goes` says for each kind how likely it goes in this turn: 1 takes all of it at once, and less is a tool that needs time. Crumbs that hang by one side go too, and `holds` stays.
+/// What hangs on nothing afterwards falls. The answer has the cells that went, for crumbs, sounds and a bag.
+pub fn Land.dig(mut me: Land, at: geo.Vec2, wide: f32, goes: |u8| -> f32) -> Vec<Dug> {
+    let (mx, my, far) = (at.x.to_i32(), at.y.to_i32(), wide.to_i32() + 1)
+    me.stir(mx, my, far + 2)
+    let dug: Vec<Dug> = []
+    for y in my - far..my + far + 1 { for x in mx - far..mx + far + 1 {
+        if me.is_end(x, y) || geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).distance_to(at) > wide { continue }
+        let n = me.spot(x, y)
+        let what = me.ground[n]
+        if what == AIR || me.holds(what) || me.chance.single() > goes(what) && !me.hangs(n) { continue }
+        me.ground[n] = AIR
+        me.block[n] = OPEN
+        me.grains.loose[n] = 0
+        dug.push(Dug { x, y, what })
+    } }
+    if dug.len() > 0 { me.loosen(at, wide) }
+    dug
+}
+
+/// A crumb that touches the ground with one side or with none.
+fn Land.hangs(me: Land, at: u64) -> bool {
+    let held: i32 = 0
+    for next in [at - 1, at + 1, at - me.row, at + me.row] { if me.block[next] == SOLID { held += 1 } }
+    held < 2
+}
+
+/// Puts ground into the open cells round a place, but not into `body`. Water there goes up, and none is lost. A lump that touches nothing falls.
+pub fn Land.put(mut me: Land, at: geo.Vec2, wide: f32, what: u8) {
+    let (mx, my, far) = (at.x.to_i32(), at.y.to_i32(), wide.to_i32() + 1)
+    me.stir(mx, my, far + 2)
+    let moved = false
+    for y in my - far..my + far + 1 { for x in mx - far..mx + far + 1 {
+        if me.is_end(x, y) || geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).distance_to(at) > wide { continue }
+        let n = me.spot(x, y)
+        if me.block[n] == SOLID || me.is_body(x - 1, y) || me.is_body(x + 1, y) || me.is_body(x, y - 1) || me.is_body(x, y + 1) { continue }
+        if me.whole[n] != 0 { me.split(n) }
+        if me.filled[n] != 0 { moved = true }
+        me.ground[n] = what
+        me.grains.loose[n] = 0
+        me.block[n] = SOLID
+        me.filled[n] = 0
+    } }
+    me.loosen(at, wide - 1.6)
+    if !moved { return }
+    for n in 0u64..me.drops.len() {
+        let drop = me.drops[n]
+        let (x, y) = (drop.x.to_i32(), drop.y.to_i32())
+        if me.block[me.spot(x, y)] != SOLID { continue }
+        while y > 3 && me.block[me.spot(x, y)] == SOLID { y -= 1 }
+        drop.y = y.to_f32() + 0.5
+        me.drops[n] = drop
+    }
+}
+
+/// Lets water out at a place, so many drops, with a speed. Four drops fill a cell.
+pub fn Land.pour(mut me: Land, at: geo.Vec2, drops: i32, speed: geo.Vec2) {
+    me.stir(at.x.to_i32(), at.y.to_i32(), 8)
+    for _ in 0i32..drops {
+        let place = at.add(geo.Vec2.from_angle(me.chance.single() * geo.TAU).scale(me.chance.single() * 3.5))
+        let (x, y) = (place.x.to_i32(), place.y.to_i32())
+        if x < 4 || y < 4 || x >= me.wide - 4 || y >= me.high - 4 { continue }
+        let n = me.spot(x, y)
+        if me.block[n] == OPEN && me.whole[n] == 0 { let tint = me.chance.single(); me.drops.push(Drop { x: place.x, y: place.y, u: speed.x, v: speed.y, tint }) }
+    }
+}
+
+/// A crumb of ground flies away from a cell, for the eye.
+pub fn Land.crumb(mut me: Land, x: i32, y: i32, what: u8) {
+    if me.crumbs.len() > 1900 { return }
+    let (u, v) = ((me.chance.single() - 0.5) * 90.0, -me.chance.single() * 80.0)
+    me.crumbs.push(Crumb { x: x.to_f32() + 0.5, y: y.to_f32() + 0.5, u, v, what, age: me.chance.single() * 0.8 })
+}
+
+/// Whether all water and all ground lie still, so that a turn costs next to nothing.
+pub fn Land.rests(me: Land) -> bool { me.live.is_empty() && me.grains.live.is_empty() }

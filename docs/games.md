@@ -154,6 +154,7 @@ From `mayor`, a city with 60 free models that took many rounds:
 | Models, pictures, fonts and sounds from outside | [assets.md](assets.md#in-a-game) |
 | Walls, steps, hits, weight in 3D | [bump.md](bump.md) |
 | Large pixels in 2D | [pixel.md](pixel.md) |
+| Ground that falls and water that splashes in 2D | [grit.md](grit.md) |
 | Sharp drawings in 2D | [drawn.md](drawn.md) |
 | Thousands of equal things with rules | [ecs.md](ecs.md) |
 | Many lights, many nodes, large meshes | [drawing.md](drawing.md#in-a-game) |

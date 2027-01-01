@@ -1,0 +1,482 @@
+/// The water of the land. Deep calm water is whole cells, moving water and the skin of a lake are drops, and pieces at rest sleep.
+/// Places are in cells and time is in seconds. Each drop is a quarter of a cell.
+namespace grit
+
+const GRAVITY: f32 = 300.0
+const FULL: f32 = 4.0
+const BEAT: f32 = 0.008333333
+/// The pressure stays between these, or a closed pocket of water would load itself like a spring.
+const LEAST: f32 = -12.0
+const MOST: f32 = 380.0
+const ROUNDS: i32 = 24
+/// What water inside of a body of water keeps of its speed in a step.
+const CALM: f32 = 0.992
+/// So many turns without haste, and a piece sleeps.
+const REST: i32 = 40
+const HASTE: f32 = 12.0
+/// How far below the air a cell is whole water, and how near to the air it becomes drops again.
+const WHOLE: u8 = 6
+const SKIN: u8 = 3
+
+@derive(Copy, Eq) struct Drop { x: f32, y: f32, u: f32 = 0.0, v: f32 = 0.0, ux: f32 = 0.0, uy: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, foam: f32 = 0.0, tint: f32 = 0.5 }
+
+/// Somebody in the land, such as the figure of the player: water flows round them, no grain falls into them, and `put` leaves them free. `u` and `v` are the speed.
+@derive(Copy) pub struct Body { pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub low: f32 = 0.0, pub u: f32 = 0.0, pub v: f32 = 0.0 }
+
+fn Land.drop_in(mut me: Land, x: i32, y: i32, k: i32) -> Drop {
+    let (fx, fy) = (x.to_f32(), y.to_f32())
+    Drop { x: fx + 0.25 + (k % 2).to_f32() * 0.5 + (me.chance.single() - 0.5) * 0.2, y: fy + 0.25 + (k / 2 % 2).to_f32() * 0.5 + (me.chance.single() - 0.5) * 0.2, tint: me.tint_at(fx, fy) }
+}
+
+/// Whether water is in a cell, by its number.
+pub fn Land.is_wet(me: Land, at: u64) -> bool { me.whole[at] != 0 || me.filled[at] != 0 }
+
+fn Land.is_air(me: Land, at: u64) -> bool { me.block[at] == OPEN && me.whole[at] == 0 && me.filled[at] == 0 }
+
+/// All the water there is, in drops.
+pub fn Land.amount(me: Land) -> f64 {
+    let sum = me.left_over.to_f64() + me.drops.len().to_f64()
+    for list in me.parked { sum += list.len().to_f64() }
+    for at in 0u64..me.ground.len() { if me.whole[at] != 0 { sum += me.mass[at].to_f64() } }
+    sum
+}
+
+fn Land.wake(mut me: Land, piece: u64) {
+    me.wait[piece] = REST
+    if me.awake[piece] != 0 { return }
+    me.awake[piece] = 1
+    me.live.push(piece)
+    let first = me.first_of(piece)
+    for row in 0u64..32 { for at in first + row * me.row..first + row * me.row + 32 { if me.block[at] == FROZEN { me.block[at] = OPEN } } }
+    for drop in me.parked[piece] { me.drops.push(drop) }
+    me.parked[piece].clear()
+}
+
+/// Wakes all that lies in a square.
+pub fn Land.stir(mut me: Land, x: i32, y: i32, far: i32) {
+    for py in std.num.max(y - far, 0) / PIECE..std.num.min(y + far, me.high - 1) / PIECE + 1 { for px in std.num.max(x - far, 0) / PIECE..std.num.min(x + far, me.wide - 1) / PIECE + 1 { me.wake((py * me.across + px).to_u64()) } }
+}
+
+/// The pieces that had no haste for some time go to sleep, and the quick ones wake the water beside them.
+fn Land.rest(mut me: Land) {
+    let tired: u64 = 0
+    for n in 0u64..me.live.len() {
+        let piece = me.live[n]
+        let quick = me.haste[piece] > HASTE
+        me.wait[piece] = if quick { REST } else { me.wait[piece] - 1 }
+        if me.wait[piece] <= 0 { tired += 1 }
+        if quick { me.asks[piece] = 4 }
+        let (px, py) = (piece % me.beside, piece / me.beside)
+        if px > 0 && me.awake[piece - 1] == 0 && (quick || me.asks[piece] > 0 && me.stands(piece - 1, 31, true)) { me.asks[piece] -= 1; me.wake_water(piece - 1) }
+        if px < me.beside - 1 && me.awake[piece + 1] == 0 && (quick || me.asks[piece] > 0 && me.stands(piece + 1, 0, false)) { me.asks[piece] -= 1; me.wake_water(piece + 1) }
+        if quick && py > 0 { me.wake_water(piece - me.beside) }
+        if quick && py < me.awake.len() / me.beside - 1 { me.wake_water(piece + me.beside) }
+        me.haste[piece] = 0.0
+    }
+    if tired == 0 { return }
+    let old = std.mem.replace(mut me.live, [])
+    for piece in old { if me.wait[piece] > 0 { me.live.push(piece) } else { me.lull(piece) } }
+    let n: u64 = 0
+    while n < me.drops.len() {
+        let drop = me.drops[n]
+        let piece = me.piece_at(drop.x.to_i32(), drop.y.to_i32())
+        if me.awake[piece] != 0 { n += 1; continue }
+        me.parked[piece].push(Drop { x: drop.x, y: drop.y, tint: drop.tint })
+        let last = me.drops.len() - 1
+        me.drops[n] = me.drops[last]
+        let _ = me.drops.pop() catch { _ => drop }
+    }
+}
+
+fn Land.wake_water(mut me: Land, piece: u64) {
+    if me.awake[piece] != 0 { return }
+    let first = me.first_of(piece)
+    for row in 0u64..32 { for at in first + row * me.row..first + row * me.row + 32 { if me.block[at] == FROZEN { me.wake(piece); return } } }
+}
+
+/// Whether sleeping water stands like a wall beside an empty place: three wet cells above each other with air beside them.
+fn Land.stands(me: Land, piece: u64, column: u64, to_right: bool) -> bool {
+    let first = me.first_of(piece) + column
+    let run: i32 = 0
+    for row in 0u64..32 {
+        let at = first + row * me.row
+        let beside = if to_right { at + 1 } else { at - 1 }
+        run = if me.block[at] == FROZEN && me.is_air(beside) { run + 1 } else { 0 }
+        if run >= 3 { return true }
+    }
+    false
+}
+
+fn Land.lull(mut me: Land, piece: u64) {
+    me.awake[piece] = 0
+    let first = me.first_of(piece)
+    for row in 0u64..32 { for at in first + row * me.row..first + row * me.row + 32 {
+        me.u[at] = 0.0
+        me.v[at] = 0.0
+        if me.block[at] == OPEN && me.is_wet(at) { me.block[at] = FROZEN }
+    } }
+}
+
+/// Wakes the pieces into which drops came, and keeps the speeds of the last step.
+fn Land.begin_flow(mut me: Land) {
+    for n in 0u64..me.drops.len() { let p = me.drops[n]; let piece = me.piece_at(p.x.to_i32(), p.y.to_i32()); if me.awake[piece] == 0 { me.wake(piece) } }
+    for piece in me.live {
+        let first = me.first_of(piece)
+        for row in 0u64..32 { for at in first + row * me.row..first + row * me.row + 32 { me.u0[at] = me.u[at]; me.v0[at] = me.v[at]; me.filled[at] = 0 } }
+    }
+    for p in me.drops { me.filled[me.spot(p.x.to_i32(), p.y.to_i32())] = 1 }
+}
+
+/// Empties a list of the grid in the pieces that are awake and in the line of cells around them.
+fn Land.empty(me: Land, mut list: [f32]) {
+    for piece in me.live {
+        let first = me.first_of(piece)
+        let (px, py) = (piece % me.beside, piece / me.beside)
+        let left: u64 = if px > 0 { 1 } else { 0 }
+        let right: u64 = if px < me.beside - 1 { 33 } else { 32 }
+        let top = if py > 0 { first - me.row } else { first }
+        let low = if py < me.awake.len() / me.beside - 1 { first + me.row * 33 } else { first + me.row * 32 }
+        let line = top - left
+        while line + left < low {
+            for at in line..line + left + right { list[at] = 0.0 }
+            line += me.row
+        }
+    }
+}
+
+/// Some cells of a piece that is awake, or of the line around it.
+@derive(Copy) struct Patch { left: i32, top: i32, right: i32, low: i32, inside: bool }
+
+fn Land.patches(me: Land) -> Vec<Patch> {
+    let all: Vec<Patch> = []
+    for piece in me.live {
+        let (px, py) = ((piece % me.beside).to_i32(), (piece / me.beside).to_i32())
+        for dy in -1i32..2 { for dx in -1i32..2 {
+            let inside = dx == 0 && dy == 0
+            if px + dx < 0 || px + dx >= me.across || py + dy < 0 || py + dy >= me.high / PIECE { continue }
+            if !inside && me.awake[((py + dy) * me.across + px + dx).to_u64()] != 0 { continue }
+            let (left, top) = (px * PIECE, py * PIECE)
+            let (from_, to) = (if dx < 0 { left - 1 } else if dx == 0 { left } else { left + PIECE }, if dx < 0 { left } else if dx == 0 { left + PIECE } else { left + PIECE + 1 })
+            let (up, down) = (if dy < 0 { top - 1 } else if dy == 0 { top } else { top + PIECE }, if dy < 0 { top } else if dy == 0 { top + PIECE } else { top + PIECE + 1 })
+            all.push(Patch { left: std.num.max(from_, 2), top: std.num.max(up, 2), right: std.num.min(to, me.wide - 2), low: std.num.min(down, me.high - 2), inside })
+        } }
+    }
+    all
+}
+
+/// The speed through the left side of each cell: what the drops bring, the flow of whole water along itself, walls and the body of the player.
+/// A weight of 2 says that it is done.
+fn Land.flow_across(me: Land, mut u: [f32], mut weight: [f32]) {
+    me.empty(mut u)
+    me.empty(mut weight)
+    for p in me.drops {
+        let ix = p.x.to_i32()
+        let iy = (p.y - 0.5).to_i32()
+        let fx = p.x - ix.to_f32()
+        let fy = p.y - 0.5 - iy.to_f32()
+        for b in 0u64..2 { for a in 0u64..2 {
+            let w = share(fx, a) * share(fy, b)
+            let at = me.spot(ix, iy) + a + b * me.row
+            u[at] += w * (p.u + p.ux * (a.to_f32() - fx) + p.uy * (b.to_f32() - fy))
+            weight[at] += w
+        } }
+    }
+    let body = me.body
+    for patch in me.patches() { for y in patch.top..patch.low { for x in patch.left..patch.right {
+        let at = me.spot(x, y)
+        let (fx, fy, here) = (x.to_f32(), y.to_f32(), me.block[at])
+        if here != OPEN || me.block[at - 1] != OPEN { u[at] = 0.0; if here != OPEN && me.block[at - 1] != OPEN { weight[at] = 0.0 } }
+        else if me.whole[at] + me.whole[at - 1] > 0 {
+            let v = geo.clamp((me.v0[at] + me.v0[at - 1] + me.v0[at + me.row] + me.v0[at + me.row - 1]) * 0.25, -400.0, 400.0)
+            u[at] = me.between(me.u0, fx - geo.clamp(me.u0[at], -400.0, 400.0) * BEAT, fy - v * BEAT) * CALM
+            weight[at] = 2.0
+        }
+        else if weight[at] > 0.0 && weight[at] != 2.0 { u[at] = u[at] / weight[at]; weight[at] = 2.0 }
+        if weight[at] == 2.0 && here == OPEN && body.holds(fx, fy) { u[at] += (body.u - u[at]) * 0.12 }
+    } } }
+}
+
+/// The same for the upper side of each cell, with gravity.
+fn Land.flow_down(me: Land, mut v: [f32], mut weight: [f32]) {
+    me.empty(mut v)
+    me.empty(mut weight)
+    for p in me.drops {
+        let jx = (p.x - 0.5).to_i32()
+        let jy = p.y.to_i32()
+        let gx = p.x - 0.5 - jx.to_f32()
+        let gy = p.y - jy.to_f32()
+        for b in 0u64..2 { for a in 0u64..2 {
+            let w = share(gx, a) * share(gy, b)
+            let at = me.spot(jx, jy) + a + b * me.row
+            v[at] += w * (p.v + p.vx * (a.to_f32() - gx) + p.vy * (b.to_f32() - gy))
+            weight[at] += w
+        } }
+    }
+    let body = me.body
+    for patch in me.patches() { for y in patch.top..patch.low { for x in patch.left..patch.right {
+        let at = me.spot(x, y)
+        let (fx, fy, here) = (x.to_f32(), y.to_f32(), me.block[at])
+        if here != OPEN || me.block[at - me.row] != OPEN { v[at] = 0.0; if here != OPEN && me.block[at - me.row] != OPEN { weight[at] = 0.0 } }
+        else if me.whole[at] + me.whole[at - me.row] > 0 {
+            let u = geo.clamp((me.u0[at] + me.u0[at + 1] + me.u0[at - me.row] + me.u0[at - me.row + 1]) * 0.25, -400.0, 400.0)
+            v[at] = me.between(me.v0, fx - u * BEAT, fy - geo.clamp(me.v0[at], -400.0, 400.0) * BEAT) * CALM + GRAVITY * BEAT
+            weight[at] = 2.0
+        }
+        else if weight[at] > 0.0 && weight[at] != 2.0 { v[at] = v[at] / weight[at] + GRAVITY * BEAT; weight[at] = 2.0 }
+        if weight[at] == 2.0 && here == OPEN && body.holds(fx, fy) { v[at] += (body.v - v[at]) * 0.12 }
+    } } }
+}
+
+/// How close the drops lie, and which cells are wet.
+fn Land.crowd(me: Land, mut dense: [f32], mut press: [f32]) -> Vec<u64> {
+    me.empty(mut dense)
+    for p in me.drops {
+        let (jx, iy) = ((p.x - 0.5).to_i32(), (p.y - 0.5).to_i32())
+        let (gx, fy) = (p.x - 0.5 - jx.to_f32(), p.y - 0.5 - iy.to_f32())
+        for b in 0u64..2 { for a in 0u64..2 { dense[me.spot(jx, iy) + a + b * me.row] += share(gx, a) * share(fy, b) } }
+    }
+    let wet: Vec<u64> = []
+    for patch in me.patches() {
+        if !patch.inside { continue }
+        for y in patch.top..patch.low { for x in patch.left..patch.right {
+            let at = me.spot(x, y)
+            if me.block[at] == OPEN && (me.is_wet(at) || me.is_bubble(at)) { wet.push(at) } else { press[at] = 0.0 }
+        } }
+    }
+    wet
+}
+
+fn Body.holds(me: Body, x: f32, y: f32) -> bool { x >= me.left && x < me.right && y >= me.top && y < me.low }
+
+fn Land.between(me: Land, list: [f32], x: f32, y: f32) -> f32 {
+    let (ix, iy) = (x.to_i32(), y.to_i32())
+    let (fx, fy) = (x - ix.to_f32(), y - iy.to_f32())
+    let at = me.spot(ix, iy)
+    (list[at] * (1.0 - fx) + list[at + 1] * fx) * (1.0 - fy) + (list[at + me.row] * (1.0 - fx) + list[at + me.row + 1] * fx) * fy
+}
+
+/// A single empty cell inside of water. It counts as water, or the lake would boil there.
+fn Land.is_bubble(me: Land, at: u64) -> bool { me.deep[at] >= 2 && me.deep[at] < 9 && !me.is_air(at - 1) && !me.is_air(at + 1) && !me.is_air(at - me.row) && !me.is_air(at + me.row) }
+
+/// A wet cell for the search of the pressure: the numbers of its neighbours in the other colour, what flows in, and the share of each open side.
+@derive(Copy) struct Node { at: u64, left: u32, right: u32, up: u32, low: u32, flow: f32, part: f32 }
+
+/// The wet cells are in two colours, as on a chess board. A cell asks only cells of the other colour.
+/// Number 0 stands for the air, which has no pressure.
+fn Land.number_of(me: Land, at: u64) -> u32 { if me.block[at] == OPEN { me.rank[at] } else { 0 } }
+
+fn Land.board(me: Land, cells: [u64]) -> (Vec<Node>, Vec<f32>) {
+    let (nodes, press) = (Vec.with_capacity<Node>(cells.len() + 1), Vec.with_capacity<f32>(cells.len() + 1))
+    nodes.push(Node { at: 0, left: 0, right: 0, up: 0, low: 0, flow: 0.0, part: 0.0 })
+    press.push(0.0)
+    for at in cells {
+        let open: f32 = 0.0
+        for next in [at - 1, at + 1, at - me.row, at + me.row] { if me.block[next] == OPEN { open += 1.0 } }
+        let crowd = if me.whole[at] != 0 { geo.clamp(me.mass[at] - FULL, -2.0, 2.0) } else { std.f32.min(std.f32.max(me.dense[at] - FULL - 0.3, 0.0), 2.0) }
+        let flow = crowd * 5.0 - (me.u[at + 1] - me.u[at] + me.v[at + me.row] - me.v[at])
+        nodes.push(Node { at, left: me.number_of(at - 1), right: me.number_of(at + 1), up: me.number_of(at - me.row), low: me.number_of(at + me.row), flow, part: if open > 0.0 { 1.0 / open } else { 0.0 } })
+        press.push(me.press[at] * 0.92)
+    }
+    (move nodes, move press)
+}
+
+fn relax(nodes: [Node], other: [f32], mut press: [f32]) {
+    for k in 1u64..press.len() {
+        let node = nodes[k]
+        if node.part == 0.0 { continue }
+        let was = press[k]
+        let wants = (other[node.left.to_u64()] + other[node.right.to_u64()] + other[node.up.to_u64()] + other[node.low.to_u64()] + node.flow) * node.part
+        press[k] = geo.clamp(was + (wants - was) * 1.8, LEAST, MOST)
+    }
+}
+
+/// Finds the pressure that keeps the water as large as it is. It begins with the pressure of the last step.
+fn Land.solve(mut me: Land) {
+    let (even, odd): (Vec<u64>, Vec<u64>) = ([], [])
+    for at in me.wet {
+        if (at % me.row + at / me.row) % 2 == 0 { even.push(at); me.rank[at] = even.len().to_u32() } else { odd.push(at); me.rank[at] = odd.len().to_u32() }
+    }
+    let (a, press_a) = me.board(even)
+    let (b, press_b) = me.board(odd)
+    for _ in 0i32..ROUNDS { relax(a, press_b, mut press_a); relax(b, press_a, mut press_b) }
+    me.press_on(a, press_a)
+    me.press_on(b, press_b)
+    for at in me.wet { me.rank[at] = 0 }
+}
+
+fn Land.press_on(mut me: Land, nodes: [Node], all: [f32]) {
+    for n in 1u64..nodes.len() {
+        let (at, press) = (nodes[n].at, all[n])
+        me.press[at] = press
+        if me.block[at - 1] == OPEN { me.u[at] -= press }
+        if me.block[at + 1] == OPEN { me.u[at + 1] += press }
+        if me.block[at - me.row] == OPEN { me.v[at] -= press }
+        if me.block[at + me.row] == OPEN { me.v[at + me.row] += press }
+    }
+}
+
+fn share(part: f32, second: u64) -> f32 { if second == 0 { 1.0 - part } else { part } }
+
+/// Some of the drops, and what they do to others while they move.
+struct Flock { from_: u64, chance: geo.Chance, drops: Vec<Drop> = [], haste: Vec<f32> = [], swallowed: Vec<u64> = [], splashes: Vec<Splash> = [], crumbs: Vec<Crumb> = [] }
+
+/// So many drops move together on one thread.
+const FLOCK: u64 = 1024
+
+/// Takes the new speeds back and moves each drop. A drop that comes into whole water becomes part of it.
+fn Land.gather(me: Land, mut flock: Flock) {
+    let fade = geo.exp(-BEAT * 2.2)
+    flock.haste = Vec.filled<f32>(me.awake.len(), 0.0)
+    for n in flock.from_..std.num.min(flock.from_ + FLOCK, me.drops.len()) {
+        let p = me.drops[n]
+        let ix = p.x.to_i32()
+        let iy = (p.y - 0.5).to_i32()
+        let fx = p.x - ix.to_f32()
+        let fy = p.y - 0.5 - iy.to_f32()
+        let jx = (p.x - 0.5).to_i32()
+        let jy = p.y.to_i32()
+        let gx = p.x - 0.5 - jx.to_f32()
+        let gy = p.y - jy.to_f32()
+        let (u, v, mu, mv) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        let (ux, uy, vx, vy) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        for b in 0u64..2 {
+            for a in 0u64..2 {
+                let at = me.spot(ix, iy) + a + b * me.row
+                if me.mu[at] > 0.0 {
+                    let w = (if a == 0 { 1.0 - fx } else { fx }) * (if b == 0 { 1.0 - fy } else { fy })
+                    u += w * me.u[at]
+                    mu += w
+                    ux += me.u[at] * (if a == 0 { -share(fy, b) } else { share(fy, b) })
+                    uy += me.u[at] * (if b == 0 { -share(fx, a) } else { share(fx, a) })
+                }
+                let at2 = me.spot(jx, jy) + a + b * me.row
+                if me.mv[at2] > 0.0 {
+                    let w = (if a == 0 { 1.0 - gx } else { gx }) * (if b == 0 { 1.0 - gy } else { gy })
+                    v += w * me.v[at2]
+                    mv += w
+                    vx += me.v[at2] * (if a == 0 { -share(gy, b) } else { share(gy, b) })
+                    vy += me.v[at2] * (if b == 0 { -share(gx, a) } else { share(gx, a) })
+                }
+            }
+        }
+        u = if mu > 0.01 { u / mu } else { p.u }
+        v = if mv > 0.01 { v / mv } else { p.v + GRAVITY * BEAT }
+        if mu < 0.99 { ux = 0.0; uy = 0.0 }
+        if mv < 0.99 { vx = 0.0; vy = 0.0 }
+        u = geo.clamp(u, -400.0, 400.0)
+        v = geo.clamp(v, -400.0, 400.0)
+        let here = me.spot(ix, jy)
+        let airy = me.is_air(here - 1) || me.is_air(here + 1) || me.is_air(here - me.row) || me.is_air(here + me.row)
+        if !airy { u *= CALM; v *= CALM }
+        let jolt = std.f32.abs(u - p.u) + std.f32.abs(v - p.v)
+        let foam = std.f32.min(p.foam * fade + (if airy { std.f32.max(jolt - 16.0, 0.0) * 0.022 } else { 0.0 }), 1.0)
+        if airy && jolt > 40.0 { flock.splashes.push(Splash { at: geo.vec2(p.x, p.y - 2.0), hard: std.f32.min(jolt, 200.0) }) }
+        if airy && jolt > 32.0 && me.crumbs.len() + flock.crumbs.len() < 1400 && flock.chance.single() < 0.25 { flock.crumbs.push(Crumb { x: p.x, y: std.f32.max(p.y - 2.5, 3.0), u: (flock.chance.single() - 0.5) * 130.0 + u * 0.3, v: -flock.chance.single() * (60.0 + std.f32.min(jolt, 200.0) * 0.6), what: SPRAY, age: flock.chance.single() * 0.25 }) }
+        let x = geo.clamp(p.x + u * BEAT, 3.0, me.wide.to_f32() - 3.0)
+        let y = geo.clamp(p.y + v * BEAT, 3.0, me.high.to_f32() - 3.0)
+        if me.block[me.spot(x.to_i32(), y.to_i32())] != OPEN {
+            if me.block[me.spot(p.x.to_i32(), y.to_i32())] == OPEN { x = p.x; u = 0.0 }
+            else if me.block[me.spot(x.to_i32(), p.y.to_i32())] == OPEN { y = p.y; v = 0.0 }
+            else { x = p.x; y = p.y; u = 0.0; v = 0.0 }
+        }
+        let piece = me.piece_at(ix, jy)
+        flock.haste[piece] = std.f32.max(flock.haste[piece], std.f32.abs(u) + std.f32.abs(v))
+        if me.whole[me.spot(x.to_i32(), y.to_i32())] != 0 {
+            flock.swallowed.push(me.spot(x.to_i32(), y.to_i32()))
+            continue
+        }
+        flock.drops.push(Drop { x, y, u, v, ux: ux * 0.94, uy: uy * 0.94, vx: vx * 0.94, vy: vy * 0.94, foam, tint: p.tint })
+    }
+}
+
+fn Land.flocks(mut me: Land) -> Vec<Deed> { [Deed { kind: .Drops, flock: Flock { from_: n * FLOCK, chance: geo.Chance.new(me.chance.below(1000000000) + 1) } } for n in 0u64..(me.drops.len() + FLOCK - 1) / FLOCK] }
+
+fn Land.take_flock(mut me: Land, flock: Flock) {
+    for drop in flock.drops { me.drops.push(drop) }
+    for crumb in flock.crumbs { me.crumbs.push(crumb) }
+    for at in flock.swallowed { me.mass[at] += 1.0 }
+    for one in flock.splashes { me.splashes.push(one) }
+    for piece in me.live { me.haste[piece] = std.f32.max(me.haste[piece], flock.haste[piece]) }
+}
+
+/// Whole water gives drops to the cells that it flows into.
+fn Land.give(mut me: Land) {
+    for n in 0u64..me.wet.len() {
+        let at = me.wet[n]
+        if me.whole[at] == 0 { continue }
+        let (x, y) = ((at % me.row).to_f32(), (at / me.row).to_f32())
+        let piece = me.piece_at(x.to_i32(), y.to_i32())
+        me.haste[piece] = std.f32.max(me.haste[piece], std.f32.abs(me.u[at]) + std.f32.abs(me.v[at]))
+        for side in 0i32..4 {
+            let (next, speed) = if side == 0 { (at - 1, -me.u[at]) } else if side == 1 { (at + 1, me.u[at + 1]) } else if side == 2 { (at - me.row, -me.v[at]) } else { (at + me.row, me.v[at + me.row]) }
+            if speed <= 0.0 || me.block[next] != OPEN { continue }
+            let owed = std.f32.min(speed, 400.0) * BEAT * FULL
+            if me.whole[next] != 0 { let goes = std.f32.min(owed, me.mass[at] * 0.5); me.mass[at] -= goes; me.mass[next] += goes; continue }
+            while me.mass[at] >= 1.0 && me.chance.single() < owed {
+                owed -= 1.0
+                let (along, into) = (me.chance.single(), me.chance.single() * std.f32.min(speed * BEAT, 0.95) + 0.01)
+                let (u, v) = (if side < 2 { if side == 0 { -speed } else { speed } } else { me.u[at] }, if side < 2 { me.v[at] } else if side == 2 { -speed } else { speed })
+                let (px, py) = if side == 0 { (x - into, y + along) } else if side == 1 { (x + 1.0 + into, y + along) } else if side == 2 { (x + along, y - into) } else { (x + along, y + 1.0 + into) }
+                me.drops.push(Drop { x: px, y: py, u, v, tint: me.tint_at(px, py) })
+                me.mass[at] -= 1.0
+            }
+        }
+    }
+}
+
+fn Land.depth_of(me: Land, at: u64) -> u8 {
+    if me.block[at] == SOLID { return 9 }
+    if !me.is_wet(at) && !me.is_bubble(at) { return 0 }
+    let least = std.num.min(std.num.min(me.deep[at - 1], me.deep[at + 1]), std.num.min(me.deep[at - me.row], me.deep[at + me.row]))
+    if least >= 8 { 9 } else { least + 1 }
+}
+
+/// Measures how far each cell is from the air, and turns drops into whole water and back.
+fn Land.settle(mut me: Land) {
+    for back in [false, true] {
+        for piece in me.live {
+            let first = me.first_of(piece)
+            if me.is_rim(piece) { continue }
+            for n in 0u64..1024 {
+                let m = if back { 1023 - n } else { n }
+                let at = first + m / 32 * me.row + m % 32
+                me.deep[at] = me.depth_of(at)
+            }
+        }
+    }
+    let became = false
+    for n in 0u64..me.live.len() {
+        let piece = me.live[n]
+        if me.is_rim(piece) { continue }
+        let first = me.first_of(piece)
+        for m in 0u64..1024 {
+            let at = first + m / 32 * me.row + m % 32
+            if me.whole[at] != 0 { if me.deep[at] <= SKIN || me.mass[at] < 1.5 { me.split(at) } }
+            else if me.deep[at] >= WHOLE && me.deep[at] < 10 && me.block[at] == OPEN && me.filled[at] != 0 { me.whole[at] = 1; me.mass[at] = 0.0; became = true }
+        }
+    }
+    if !became { return }
+    let n: u64 = 0
+    while n < me.drops.len() {
+        let drop = me.drops[n]
+        let at = me.spot(drop.x.to_i32(), drop.y.to_i32())
+        if me.whole[at] == 0 { n += 1; continue }
+        me.mass[at] += 1.0
+        let last = me.drops.len() - 1
+        me.drops[n] = me.drops[last]
+        let _ = me.drops.pop() catch { _ => drop }
+    }
+}
+
+/// A cell of whole water becomes drops.
+fn Land.split(mut me: Land, at: u64) {
+    me.whole[at] = 0
+    me.filled[at] = 1
+    let held = me.mass[at] + me.left_over
+    let count = std.num.max(std.f32.floor(held + 0.5).to_i32(), 0)
+    me.left_over = held - count.to_f32()
+    me.mass[at] = 0.0
+    let (x, y) = ((at % me.row).to_i32(), (at / me.row).to_i32())
+    for k in 0i32..count { let drop = me.drop_in(x, y, k); drop.u = me.u[at]; drop.v = me.v[at]; me.drops.push(drop) }
+}
+

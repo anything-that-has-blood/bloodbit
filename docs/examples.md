@@ -136,6 +136,7 @@ The groups of [the examples on the site](https://anything-that-has-blood.github.
 - **[room](https://anything-that-has-blood.github.io/bloodbit/room/)**: a window behind the camera lights a room. Close the door and switch off the lamp to check how long the light stays ([code](../examples/room/room.blood)).
 - **[shafts](https://anything-that-has-blood.github.io/bloodbit/shafts/)** Slats cast shadows in local fog lit by sunlight and spotlights. ([code](../examples/shafts/shafts.blood))
 - **[signs](https://anything-that-has-blood.github.io/bloodbit/signs/)**: pictures on the ground and walls (decals), words in the world, and lines that show a plan ([code](../examples/signs/signs.blood))
+- **[silt](https://anything-that-has-blood.github.io/bloodbit/silt/)**: a lake above a cave: dig a hole into its bed, and the water shoots out, the sand slides after it and the crates go down with the lake ([code](../examples/silt/silt.blood))
 - **[sneak](https://anything-that-has-blood.github.io/bloodbit/sneak/)**: a house at night, and guards that see what is before them ([code](../examples/sneak/sneak.blood))
 - **[sparks](https://anything-that-has-blood.github.io/bloodbit/sparks/)**: fire, smoke and fireflies from particles, trees from sprites ([code](../examples/sparks/sparks.blood))
 - **[speed](https://anything-that-has-blood.github.io/bloodbit/speed/)**: motion blur, and views of what the renderer knows ([code](../examples/speed/speed.blood))

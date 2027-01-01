@@ -1,0 +1,184 @@
+/// Things with weight that fall, roll, float and carry somebody: crates, barrels and logs.
+namespace grit
+
+/// A box that turns. `half` is half of its size, and `weight` that of its cells, where water has 1: with 0.5 it floats with one half in the water, and with 2 it sinks. `kind` is a number for the game.
+@derive(Copy) pub struct Float {
+    pub at: geo.Vec2, pub half: geo.Vec2, pub weight: f32 = 0.56, pub kind: u8 = 0
+    pub speed: geo.Vec2 = geo.Vec2.ZERO, pub turn: f32 = 0.0, pub spin: f32 = 0.0
+    /// What stands on it, in cells of water, and where, from its middle.
+    pub load: f32 = 0.0, pub load_at: f32 = 0.0
+    /// The part of it that is in the water.
+    pub wet: f32 = 0.0
+}
+
+/// How heavy it is, in cells of water.
+pub fn Float.mass(me: Float) -> f32 { me.half.x * me.half.y * 4.0 * me.weight }
+
+fn Float.inertia(me: Float) -> f32 { me.mass() * (me.half.x * me.half.x + me.half.y * me.half.y) / 3.0 }
+
+/// A place from its middle, such as a corner, as a way in the land.
+pub fn Float.out(me: Float, part: geo.Vec2) -> geo.Vec2 { let (c, s) = (geo.cos(me.turn), geo.sin(me.turn)); geo.vec2(part.x * c - part.y * s, part.x * s + part.y * c) }
+
+/// The same back: a way in the land as the thing itself sees it.
+pub fn Float.into(me: Float, way: geo.Vec2) -> geo.Vec2 { let (c, s) = (geo.cos(me.turn), geo.sin(me.turn)); geo.vec2(way.x * c + way.y * s, way.y * c - way.x * s) }
+
+/// How fast a part of it moves.
+pub fn Float.speed_at(me: Float, arm: geo.Vec2) -> geo.Vec2 { me.speed.add(geo.vec2(-arm.y, arm.x).scale(me.spin)) }
+
+/// A push at a place beside the middle moves and turns it.
+pub fn Float.push(mut me: Float, arm: geo.Vec2, push: geo.Vec2) {
+    me.speed = me.speed.add(push.scale(1.0 / me.mass()))
+    me.spin += (arm.x * push.y - arm.y * push.x) / me.inertia()
+}
+
+/// The height of its upper side at a column, when it has one there.
+pub fn Float.deck(me: Float, x: f32) -> Option<f32> {
+    let best: Option<f32> = .None
+    let corners = [me.out(geo.vec2(-me.half.x, -me.half.y)), me.out(geo.vec2(me.half.x, -me.half.y)), me.out(me.half), me.out(geo.vec2(-me.half.x, me.half.y))]
+    for n in 0u64..4 {
+        let (a, b) = (me.at.add(corners[n]), me.at.add(corners[(n + 1) % 4]))
+        if std.f32.min(a.x, b.x) > x || std.f32.max(a.x, b.x) < x || std.f32.abs(b.x - a.x) < 0.01 { continue }
+        let y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)
+        best = .Some(std.f32.min(best ?? y, y))
+    }
+    best
+}
+
+/// The body whose upper side the feet pass on the way down, and its height there.
+pub fn Land.deck_under(me: Land, feet: geo.Vec2, low: f32) -> Option<(u64, f32)> {
+    for n in 0u64..me.floats.len() {
+        if me.floats[n].at.distance_to(feet) > 50.0 { continue }
+        if me.floats[n].deck(feet.x) is .Some(y) { if y >= feet.y - 2.5 && y <= low + 0.01 { return .Some((n, y)) } }
+    }
+    .None
+}
+
+/// Out of the ground at a place: away from the cells that are full.
+fn Land.way_out(me: Land, x: i32, y: i32) -> geo.Vec2 {
+    let sum = geo.Vec2.ZERO
+    for dy in -2i32..3 { for dx in -2i32..3 { if me.is_hard(x + dx, y + dy) { sum = sum.sub(geo.vec2(dx.to_f32(), dy.to_f32())) } } }
+    if sum.length() < 0.5 { geo.vec2(0.0, -1.0) } else { sum.normalized() }
+}
+
+/// Whether ground is at a place, or the end of the land.
+pub fn Land.is_hard(me: Land, x: i32, y: i32) -> bool { x < 2 || y < 2 || x >= me.wide - 2 || y >= me.high - 2 || me.block[me.spot(x, y)] == SOLID }
+
+fn rim_of(body: Float) -> Vec<geo.Vec2> {
+    let rim: Vec<geo.Vec2> = []
+    let (across, down) = ((body.half.x / 2.0).to_i32() + 1, (body.half.y / 2.0).to_i32() + 1)
+    for n in 0i32..across + 1 { let x = body.half.x * (n.to_f32() / across.to_f32() * 2.0 - 1.0); rim.push(geo.vec2(x, -body.half.y)); rim.push(geo.vec2(x, body.half.y)) }
+    for n in 1i32..down { let y = body.half.y * (n.to_f32() / down.to_f32() * 2.0 - 1.0); rim.push(geo.vec2(-body.half.x, y)); rim.push(geo.vec2(body.half.x, y)) }
+    rim
+}
+
+fn Land.move_floats(mut me: Land) {
+    for n in 0u64..me.floats.len() {
+        let body = me.floats[n]
+        let rim = rim_of(body)
+        for _ in 0i32..4 { me.float_step(mut body, rim, 1.0 / 240.0) }
+        for other in 0u64..n { me.meet(mut body, rim, other) }
+        me.floats[n] = body
+        if body.wet > 0.0 && body.speed.length() + std.f32.abs(body.spin) * 5.0 > 16.0 { me.stir(body.at.x.to_i32(), body.at.y.to_i32(), body.half.x.to_i32() + 3) }
+    }
+    me.float_on_water()
+}
+
+fn Land.float_step(me: Land, mut body: Float, rim: [geo.Vec2], seconds: f32) {
+    body.speed.y += GRAVITY * seconds
+    if body.load > 0.0 { let arm = body.out(geo.vec2(body.load_at, -body.half.y)); body.push(arm, geo.vec2(0.0, body.load * GRAVITY * seconds)) }
+    let wet: f32 = 0.0
+    let part = body.half.x * body.half.y * 4.0 / 21.0
+    for row in 0i32..3 { for column in 0i32..7 {
+        let arm = body.out(geo.vec2(body.half.x * ((column.to_f32() + 0.5) / 3.5 - 1.0), body.half.y * ((row.to_f32() + 0.5) / 1.5 - 1.0)))
+        let place = body.at.add(arm)
+        if me.is_hard(place.x.to_i32(), place.y.to_i32()) { continue }
+        let at = me.spot(place.x.to_i32(), place.y.to_i32())
+        if !me.is_wet(at) { continue }
+        wet += 1.0 / 21.0
+        let drag = geo.vec2(me.u[at], me.v[at]).sub(body.speed_at(arm)).scale(part * 2.4 * seconds)
+        body.push(arm, drag.add(geo.vec2(0.0, -part * GRAVITY * seconds)))
+    } }
+    body.wet = wet
+    let (out, touches) = (geo.Vec2.ZERO, 0.0f32)
+    for one in rim {
+        let arm = body.out(one)
+        let place = body.at.add(arm)
+        if !me.is_hard(place.x.to_i32(), place.y.to_i32()) { continue }
+        let normal = me.way_out(place.x.to_i32(), place.y.to_i32())
+        out = out.add(normal)
+        touches += 1.0
+        let speed = body.speed_at(arm)
+        let into = speed.dot(normal)
+        if into >= 0.0 { continue }
+        let side = geo.vec2(-normal.y, normal.x)
+        let lever = arm.x * normal.y - arm.y * normal.x
+        let push = -into * (if into < -40.0 { 1.25 } else { 1.0 }) / (1.0 / body.mass() + lever * lever / body.inertia())
+        let slide = geo.clamp(-speed.dot(side) * body.mass() * 0.35, -push * 0.5, push * 0.5)
+        body.push(arm, normal.scale(push).add(side.scale(slide)))
+    }
+    if touches > 0.0 {
+        body.at = body.at.add(out.scale(0.10 / touches))
+        if body.speed.length() < 6.0 { body.speed = body.speed.scale(0.90); body.spin *= 0.90 }
+    }
+    body.spin = geo.clamp(body.spin * (1.0 - seconds * 0.4), -14.0, 14.0)
+    if body.speed.length() > 260.0 { body.speed = body.speed.normalized().scale(260.0) }
+    body.at = body.at.add(body.speed.scale(seconds))
+    body.at = geo.vec2(geo.clamp(body.at.x, 8.0, me.wide.to_f32() - 9.0), geo.clamp(body.at.y, 4.0, me.high.to_f32() - 10.0))
+    body.turn += body.spin * seconds
+}
+
+/// Two bodies push each other apart where the rim of one is inside of the other.
+fn Land.meet(mut me: Land, mut body: Float, rim: [geo.Vec2], number: u64) {
+    let other = me.floats[number]
+    if body.at.distance_to(other.at) > body.half.length() + other.half.length() { return }
+    for turn in 0i32..2 {
+        let points = if turn == 0 { rim.to_vec() } else { rim_of(other) }
+        for one in points {
+            let place = if turn == 0 { body.at.add(body.out(one)) } else { other.at.add(other.out(one)) }
+            let host = if turn == 0 { other } else { body }
+            let inner = host.into(place.sub(host.at))
+            let (dx, dy) = (host.half.x - std.f32.abs(inner.x), host.half.y - std.f32.abs(inner.y))
+            if dx <= 0.0 || dy <= 0.0 { continue }
+            let local = if dx < dy { geo.vec2(if inner.x < 0.0 { -1.0 } else { 1.0 }, 0.0) } else { geo.vec2(0.0, if inner.y < 0.0 { -1.0 } else { 1.0 }) }
+            // The normal points from the other one to this one.
+            let normal = host.out(local).scale(if turn == 0 { 1.0 } else { -1.0 })
+            let (arm, arm2) = (place.sub(body.at), place.sub(other.at))
+            let apart = normal.scale(std.f32.min(dx, dy) * 0.08)
+            body.at = body.at.add(apart)
+            other.at = other.at.sub(apart)
+            let into = body.speed_at(arm).sub(other.speed_at(arm2)).dot(normal)
+            if into >= 0.0 { continue }
+            let (lever, lever2) = (arm.x * normal.y - arm.y * normal.x, arm2.x * normal.y - arm2.y * normal.x)
+            let push = -into / (1.0 / body.mass() + 1.0 / other.mass() + lever * lever / body.inertia() + lever2 * lever2 / other.inertia())
+            body.push(arm, normal.scale(push))
+            other.push(arm2, normal.scale(-push))
+        }
+    }
+    me.floats[number] = other
+}
+
+/// A body in the water takes the water along.
+fn Land.float_on_water(mut me: Land) {
+    for n in 0u64..me.floats.len() {
+        let body = me.floats[n]
+        if body.wet <= 0.0 || body.speed.length() < 8.0 { continue }
+        let far = body.half.length().to_i32()
+        for y in body.at.y.to_i32() - far..body.at.y.to_i32() + far { for x in body.at.x.to_i32() - far..body.at.x.to_i32() + far {
+            if me.is_hard(x, y) { continue }
+            let arm = geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).sub(body.at)
+            let inner = body.into(arm)
+            let at = me.spot(x, y)
+            if std.f32.abs(inner.x) > body.half.x || std.f32.abs(inner.y) > body.half.y || me.block[at] != OPEN || !me.is_wet(at) { continue }
+            let speed = body.speed_at(arm)
+            if me.block[at - 1] == OPEN { me.u[at] += (speed.x - me.u[at]) * 0.10 }
+            if me.block[at - me.row] == OPEN { me.v[at] += (speed.y - me.v[at]) * 0.10 }
+        } }
+    }
+}
+
+/// Puts a thing into the land. When there are too many, the oldest one goes.
+pub fn Land.add_float(mut me: Land, body: Float) {
+    if me.floats.len() >= me.most_floats { for n in 1u64..me.floats.len() { me.floats[n - 1] = me.floats[n] }; let _ = me.floats.pop() catch { _ => body } }
+    me.floats.push(body)
+}
+

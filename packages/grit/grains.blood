@@ -1,0 +1,184 @@
+/// Matter that falls: sand always, and earth or stone when nothing holds it any more. Each cell of it is a grain.
+namespace grit
+
+/// So many turns without a grain that moves, and a piece is firm again.
+const FIRM: u8 = 30
+/// A lump of ground with more cells than this holds itself.
+const LUMP: u64 = 7000
+/// How many cells a grain can fall in a turn.
+const FALL: i32 = 3
+
+struct Grains {
+    /// Whether the ground of a cell is broken, so that it falls like sand.
+    loose: Vec<u8> = []
+    /// For each piece, how many turns its grains still get.
+    shakes: Vec<u8> = []
+    live: Vec<u64> = []
+    /// Where the water of a cell went when a grain took its place, plus 1.
+    went: Vec<u32> = []
+    wet: Vec<u64> = []
+    seen: Vec<u32> = []
+    stamp: u32 = 0
+    odd: bool = false
+}
+
+/// The grains of the piece at a place get some turns to move.
+fn Land.shake(mut me: Land, x: i32, y: i32) {
+    if x < 0 || y < 0 || x >= me.wide || y >= me.high { return }
+    let piece = me.piece_at(x, y)
+    if me.grains.shakes[piece] == 0 { me.grains.live.push(piece) }
+    me.grains.shakes[piece] = FIRM
+}
+
+fn Land.shake_around(mut me: Land, x: i32, y: i32, far: i32) {
+    for dy in [-far, 0, far] { for dx in [-far, 0, far] { me.shake(x + dx, y + dy) } }
+}
+
+fn Land.is_grain(me: Land, at: u64) -> bool { me.falls(me.ground[at]) || me.grains.loose[at] != 0 }
+
+/// Whether the figure stands in a cell, so that no grain can go there.
+fn Land.is_body(me: Land, x: i32, y: i32) -> bool {
+    let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+    fx > me.body.left && fx < me.body.right && fy > me.body.top && fy < me.body.low
+}
+
+fn Land.takes_grain(me: Land, at: u64, x: i32, y: i32) -> bool { me.block[at] != SOLID && !me.is_body(x, y) }
+
+/// One grain goes from a cell to an open one. The water there takes the place that the grain leaves.
+fn Land.carry(mut me: Land, from_: u64, to: u64) {
+    if me.is_wet(to) { me.wake(me.piece_of(to)); me.wake(me.piece_of(from_)) }
+    for next in [from_ - 1, from_ + 1, from_ - me.row, from_ + me.row] { if me.block[next] == FROZEN { me.wake(me.piece_of(next)) } }
+    me.ground[to] = me.ground[from_]
+    me.grains.loose[to] = me.grains.loose[from_]
+    me.ground[from_] = AIR
+    me.grains.loose[from_] = 0
+    me.block[to] = SOLID
+    me.block[from_] = OPEN
+    if me.is_wet(to) {
+        me.whole[from_] = me.whole[to]
+        me.mass[from_] = me.mass[to]
+        me.filled[from_] = me.filled[to]
+        me.deep[from_] = me.deep[to]
+        me.grains.went[to] = from_.to_u32() + 1
+        me.grains.wet.push(to)
+    }
+    me.whole[to] = 0
+    me.mass[to] = 0.0
+    me.filled[to] = 0
+}
+
+/// A grain falls, or it slides to a side that is lower.
+fn Land.move_grain(mut me: Land, at: u64, x: i32, y: i32) -> bool {
+    let low = at + me.row
+    if me.takes_grain(low, x, y + 1) {
+        if me.is_wet(low) && me.chance.single() < 0.55 { return true }
+        me.carry(at, low)
+        return true
+    }
+    let first: i32 = if me.chance.single() < 0.5 { 1 } else { -1 }
+    let steep = !me.falls(me.ground[at])
+    for side in [first, -first] {
+        let beside = if side > 0 { at + 1 } else { at - 1 }
+        if !me.takes_grain(beside, x + side, y) { continue }
+        if me.is_body(x, y + 1) { me.carry(at, beside); return true }
+        if !me.takes_grain(beside + me.row, x + side, y + 1) { continue }
+        // Broken earth stays in a steeper heap than sand.
+        if steep && !me.takes_grain(beside + me.row * 2, x + side, y + 2) { continue }
+        if me.is_wet(beside) && me.chance.single() < 0.4 { return true }
+        me.carry(at, beside + me.row)
+        return true
+    }
+    false
+}
+
+/// All grains that can move go on by some cells, the lowest first.
+fn Land.fall(mut me: Land) {
+    if me.grains.live.len() == 0 { return }
+    for _ in 0i32..FALL {
+        me.grains.odd = !me.grains.odd
+        let pieces = me.grains.live.clone()
+        pieces.sort()
+        for n in 0u64..pieces.len() { me.fall_in(pieces[pieces.len() - 1 - n]) }
+        me.move_water()
+    }
+    let old = std.mem.replace(mut me.grains.live, [])
+    for piece in old {
+        me.grains.shakes[piece] -= 1
+        if me.grains.shakes[piece] > 0 { me.grains.live.push(piece); continue }
+        let first = me.first_of(piece)
+        for row in 0u64..32 { for at in first + row * me.row..first + row * me.row + 32 { me.grains.loose[at] = 0 } }
+    }
+}
+
+fn Land.fall_in(mut me: Land, piece: u64) {
+    let first = me.first_of(piece)
+    for back in 0u64..32 {
+        let row = 31 - back
+        let y = (piece / me.beside * 32 + row).to_i32()
+        if y < 3 || y > me.high - 4 { continue }
+        for n in 0u64..32 {
+            let column = if me.grains.odd { n } else { 31 - n }
+            let at = first + row * me.row + column
+            if me.ground[at] == AIR || !me.is_grain(at) { continue }
+            let x = (piece % me.beside * 32 + column).to_i32()
+            if x < 3 || x > me.wide - 4 { continue }
+            if me.move_grain(at, x, y) { for dx in [-1i32, 1] { me.shake(x + dx, y - 1); me.shake(x + dx, y + 2) } }
+        }
+    }
+}
+
+/// Drops in cells that are ground now go to where the water of that cell went.
+fn Land.move_water(mut me: Land) {
+    if me.grains.wet.len() == 0 { return }
+    for n in 0u64..me.drops.len() {
+        let drop = me.drops[n]
+        let at = me.spot(drop.x.to_i32(), drop.y.to_i32())
+        if me.block[at] != SOLID { continue }
+        let (to, tries) = (at, 0i32)
+        while me.block[to] == SOLID && me.grains.went[to] != 0 && tries < 200 { to = me.grains.went[to].to_u64() - 1; tries += 1 }
+        while me.block[to] == SOLID && to > me.row * 4 { to -= me.row }
+        drop.x += (to % me.row).to_f32() - (at % me.row).to_f32()
+        drop.y += (to / me.row).to_f32() - (at / me.row).to_f32()
+        drop.u = 0.0
+        drop.v = 0.0
+        me.filled[to] = 1
+        me.drops[n] = drop
+    }
+    for at in me.grains.wet { me.grains.went[at] = 0 }
+    me.grains.wet.clear()
+}
+
+/// After ground went away: each lump around the place that hangs on nothing breaks and falls.
+fn Land.loosen(mut me: Land, at: geo.Vec2, wide: f32) {
+    me.shake_around(at.x.to_i32(), at.y.to_i32(), wide.to_i32() + 2)
+    me.grains.stamp += 2
+    for n in 0i32..20 {
+        let place = at.add(geo.Vec2.from_angle(n.to_f32() * geo.TAU / 20.0).scale(wide + 1.6))
+        if place.x < 4.0 || place.y < 4.0 || place.x > me.wide.to_f32() - 5.0 || place.y > me.high.to_f32() - 5.0 { continue }
+        me.break_lump(me.spot(place.x.to_i32(), place.y.to_i32()))
+    }
+}
+
+/// Follows the ground from a cell. The mark of this search is the stamp, and stamp + 1 is ground that is known to hold.
+fn Land.break_lump(mut me: Land, start: u64) {
+    let stamp = me.grains.stamp
+    if me.block[start] != SOLID || me.grains.seen[start] >= stamp { return }
+    let lump: Vec<u64> = [start]
+    me.grains.seen[start] = stamp
+    let n: u64 = 0
+    let holds = false
+    while n < lump.len() && !holds {
+        let here = lump[n]
+        n += 1
+        if me.holds(me.ground[here]) || lump.len() > LUMP { holds = true }
+        for next in [here - 1, here + 1, here - me.row, here + me.row] {
+            if me.block[next] != SOLID { continue }
+            if me.grains.seen[next] == stamp + 1 { holds = true }
+            if me.grains.seen[next] >= stamp { continue }
+            me.grains.seen[next] = stamp
+            lump.push(next)
+        }
+    }
+    if holds { for one in lump { me.grains.seen[one] = stamp + 1 }; return }
+    for one in lump { me.grains.loose[one] = 1; me.shake((one % me.row).to_i32(), (one / me.row).to_i32()) }
+}

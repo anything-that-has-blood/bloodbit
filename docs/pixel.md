@@ -188,6 +188,8 @@ water.numbers()                                                           // to 
 
 `examples/underbough` has all of it: break the wall of the basin in the `yard`.
 
+This water is a height in each square. For water that shoots out of a hole and splashes, and for ground that falls like sand, take the package [`grit`](grit.md): it has no bodies of `flat`, and each pixel can be a cell.
+
 ## Machines and rock without files
 
 [`stipple`](stipple.md) paints shaded pixel art in the code: machines, pipes and wheels from shapes and materials, and rock with stones, floors and icicles from a map of what is solid.
