@@ -37,7 +37,7 @@ me.sight.show(mut app, me.fleet, me.space, me.beat.between())                   
 - **Wings**: each strip feels the way of the air where it is: the flight, the turning of the aircraft, the wind there, the stream behind the propeller, and what the other wings pull down. When one half stalls first, it drops, and with the pedals held that becomes a spin.
 - **Flaps and rudders** are parts of a strip. They give lift, cost drag and turn the nose, as thin wings do in theory.
 - **Propellers** are wings that turn: five places on each blade at four places of the round. The turning force on the aircraft, the pull to the left while the nose is high, the stream over the tail, the brake of a dead motor and the force of a gyroscope come from there.
-- **Jets** need seconds from idle to full, push less when they fly fast, and less high up, above 11,000 m as fast as the air gets thin.
+- **Jets** need seconds from idle to full, push less when they fly fast, more so the more air goes round their fire (`bypass`), and less high up, above 11,000 m as fast as the air gets thin.
 - **Near the ground** a wing carries more and pays less for it, so an aircraft that comes in too fast floats along the runway.
 - **Thin air**: the standard air of ICAO, colder and thinner with the height. `fleet.air.sea` says how high the sea is in the world, `fleet.air.warmer` makes a hot day. Motors lose power in it.
 - **The body** takes speed, is pushed from the side, and wants to turn across, which the tail must hold.
@@ -100,31 +100,35 @@ tools/bit GAME flight fly trainer   # a test flight: the lowest speed, climb, to
 
 The four ready kinds have the form and the numbers of true aircraft. Tests fly each of them in still air at the sea, with the weight that stands there, and none of these numbers may be more than 10 percent away:
 
-| | `trainer`: Cessna 172S, 1,157 kg | `glider`: Schleicher ASK 21, one person, 470 kg | `jet`: Aero L-39C, 4,616 kg | `floater`: Cessna 172M on floats, 1,006 kg |
+| | `trainer`: Cessna 172S, 1,157 kg | `glider`: Schleicher ASK 21, one person, 470 kg | `jet`: Aero L-39C, 4,300 kg | `floater`: Cessna 172M on floats, 1,006 kg |
 | --- | --- | --- | --- | --- |
-| Lowest speed | 27.3 m/s, here 26.7 | 18.1 m/s, here 17.7 | | |
-| The same with flaps | 24.7 m/s, here 24.2 | | 43.9 m/s, here 43.2 | 22.6 m/s, here 22.4 |
-| Climb | 3.7 m/s, here 3.6 | | 22 m/s, here 23.9 | 3.6 m/s, here 3.4 |
-| Top speed | 64.8 m/s, here 64.2 | | 194 m/s, here 195 | 52 m/s, here 53.3 |
-| Best glide | 9 to 1, here 9.2 | 34 to 1, here 34.7 | | |
+| Lowest speed | 27.3 m/s, here 26.7 | 18.1 m/s, here 17.7 | 51.2 m/s, here 50.1 | |
+| The same with flaps | 24.7 m/s, here 24.2 | | 41.3 m/s, here 41.9 | 22.6 m/s, here 22.4 |
+| Climb | 3.7 m/s, here 3.6 | | 22 m/s, here 22.5 | 3.6 m/s, here 3.4 |
+| Top speed | 64.8 m/s, here 64.2 | | 194 m/s, here 193 | 52 m/s, here 53.3 |
+| Best glide | 9 to 1, here 9.2 | 34 to 1, here 34.7 | 10 to 1, here 10.5 | |
+| Ceiling | 4,267 m, here 4,129 | | 11,500 m, here 11,244 | |
 | Slowest way down | | 0.65 m/s, here 0.6 | | |
-| Until it flies | 293 m, here 273 | | 480 m, here 499 | 493 m of water, here 525 |
-| Until it stands | 175 m, here 173 | | 600 m, here 598 | 179 m of water, here 190 |
+| Until it flies | 293 m, here 273 | | 480 m, here 507 | 493 m of water, here 525 |
+| Until it stands | 175 m, here 173 | | 600 m, here 643 | 179 m of water, here 190 |
 
-More tests beside numbers: the trainer cruises in 2,590 m at 124 knots and hardly climbs in 4,267 m, the jet makes 750 km/h in 5,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
+More tests beside numbers: the trainer cruises in 2,590 m at 124 knots the jet makes 750 km/h in 5,000 m and climbs 10.8 m/s in 6,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
 
-The ceiling of the jet: Aero gives 11,500 m, and here it still climbs 0.5 m/s in 12,350 m, 7 percent higher, at 70 m/s on the dial with full tanks. The likely reason: the page does not say for which weight and which climb its number is, and a true motor loses more of its push in very thin air than the simple rule here.
+A ceiling is the height where an aircraft still climbs 0.5 m/s. That of the jet holds only as its handbook flies it: it takes off with 4,300 kg, holds 500 km/h through the air (72.8 m/s on the dial at the top), and above 10,000 m its motor may only have the push that it can keep for hours, 1,500 of 1,720 kg. `ceiling_at` and `ceiling_gas` in `says` are these numbers. On the way up of 40 minutes it burns about 290 kg: our estimate from the push in the handbook and the 59 to 80 kg of fuel for a kilonewton in an hour, and it stands in `ceiling_weight`.
+
+Not as good high up: with its full push the jet climbs 3.8 m/s in 10,000 m and the handbook says 3.4. Its top speed there is 691 km/h in place of 737.
 
 Where the numbers are from:
 
 - **Cessna 172S**: Cessna, *Pilot's Operating Handbook, Skyhawk SP, Model 172S*, the pages about performance. The propeller at rest: the type certificate data sheet EA-9705 of Brazil, which gives a range. How strongly it comes back by itself, and how hard it is to turn: J. Roskam, *Airplane Flight Dynamics and Automatic Flight Controls*, the table for this aircraft. A test holds it in a stream of air and compares ten of them: those of the nose stay within 20 percent, those of a slip and a turn within 45.
 - **ASK 21**: *Jane's All the World's Aircraft 1988-89*. The book gives the glide for 600 kg at 90 km/h. With 470 kg the same angle comes at the root of the weights, 80 km/h.
-- **L-39C**: the page of Aero Vodochody about it, and 16.87 kN for its motor AI-25TL. How hard it is to turn is an estimate from its length and its weight.
+- **L-39C**: the [page of Aero Vodochody](https://aero.cz/en/l-39-albatros) about it, and 16.87 kN and a bypass of 2 for its motor AI-25TL. The lowest speeds, the glide, the climb high up, the ceiling with its conditions and the speed for the start: the flight manual (Moscow, 1988), as the [handbook of DCS: L-39](https://www.digitalcombatsimulator.com/upload/iblock/5b8/DCS_L-39_Flight_Manual_EN.pdf) gives it on its pages 90 and 279 to 285. Its lowest speeds are for 4,100 kg and grow here with the root of the weight. How hard it is to turn is an estimate from its length and its weight.
 - **172M on floats**: the page of the Cardinal Flyers about it. The form of the floats is a guess from their size: each carries 1.8 times the weight, as the rule asks for both.
 - **The wing**: I. Abbott and A. von Doenhoff, *Theory of Wing Sections*: NACA 2412 has no lift at -2.1 degrees and the most at 16. Behind the stall: S. Hoerner, *Fluid-Dynamic Drag*, a plate across the wind.
 - **Flaps**: H. Glauert, the theory of thin wings. A quarter of the depth counts as 61 percent of its angle. **Near the ground**: B. McCormick, *Aerodynamics, Aeronautics and Flight Mechanics*.
+- **Jets in a fast flight**: M. Bartel and T. Young, *Simplified Thrust and Fuel Consumption Models for Modern Two-Shaft Turbofan Engines*. They measured motors with a bypass from 3 to 9. At Mach 0.4 a bypass of 2 agrees within 4 percent with D. Poll and U. Schumann, *A simple model for the estimation of turbofan engine performance*.
 - **Motors in thin air**: the formula of Gagg and Farrar. The best that a propeller can do: Rankine and Froude, the law of momentum. **The air**: ICAO, the standard atmosphere. **Floats**: H. Wagner, the water that a wedge takes along.
 
-The drag of the bodies and of the water, the most lift of the wings and the brakes are set so that the aircraft fly their book. The rest follows from their form.
+The drag of the bodies and of the water, the most lift of the wings, how evenly the lift lies on that of the jet, and the brakes are set so that the aircraft fly their book. The rest follows from their form.
 
 What it leaves out: wings that bend, wheels that fold away, waves, ice, the shocks of the air near the speed of sound, and helicopters. For those with a rotor take `rides`.
