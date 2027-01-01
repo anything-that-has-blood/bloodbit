@@ -64,7 +64,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     concurrency: check-linux-${{ github.ref }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - *checkout
       - *packages
@@ -145,10 +145,11 @@ jobs:
           name: windows-linux
           path: dist/pictures
 
-  windows:
+  # The program with all examples, for the three jobs that paint and the one that plays.
+  build-windows:
     runs-on: windows-2025
-    concurrency: check-windows-${{ github.ref }}
-    timeout-minutes: 90
+    concurrency: check-build-windows-${{ github.ref }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -168,11 +169,6 @@ jobs:
           key: windows-${{ hashFiles('tools/bloodbit.ps1', 'tools/ready.txt') }}
       - &setup-windows
         run: tools\bloodbit.ps1 setup
-      - name: Make a page for browsers and play it
-        run: |
-          tools\bloodbit.ps1 bit web cube
-          if ($LASTEXITCODE -ne 0) { throw "no page ($LASTEXITCODE)" }
-          tools\bloodbit.ps1 bit browser dist/cube-web --software --picture dist/web-cube.png
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
@@ -191,20 +187,98 @@ jobs:
           tools\bloodbit.ps1 build entry_all
           tools\bloodbit.ps1 bit together remove
           tools\bloodbit.ps1 build cube
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built-windows
+          path: |
+            dist/*.exe
+            dist/*.dll
+            dist/*.pdb
+          retention-days: 5
+
+  # Three computers share the pictures, because one needs half an hour for them.
+  pictures-windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-2025
+    concurrency: check-pictures-windows-${{ matrix.part }}-${{ github.ref }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BLOOD_CPU: x86-64
+    steps:
+      - *checkout
+      - *cached-windows
+      - *setup-windows
+      - *vulkan-windows
+      - &built-windows
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built-windows
+          path: dist
       - name: Paint the pictures
         run: |
           New-Item -ItemType Directory -Force dist\pictures | Out-Null
           $env:BLOODBIT_SPARING = "1"
-          foreach ($name in (Get-ChildItem examples).Name) {
+          $names = @((Get-ChildItem examples).Name)
+          $mine = @(for ($i = ${{ matrix.part }}; $i -lt $names.Count; $i += ${{ strategy.job-total }}) { $names[$i] })
+          Add-Content $env:GITHUB_ENV "MINE=$mine"
+          foreach ($name in $mine) {
+            $began = Get-Date
             $env:BLOODBIT_EXAMPLE = $name
             $env:BLOODBIT_HANDS = "examples/$name/hands.txt"
             $env:BLOODBIT_PICTURE = "dist/pictures/$name.png"
             & .\dist\entry_all.exe
             if ($LASTEXITCODE -ne 0) { throw "$name failed ($LASTEXITCODE)" }
+            Write-Host "$name took $([math]::Round(((Get-Date) - $began).TotalSeconds)) seconds"
           }
-      - name: Keep the program for Wine
+      - name: Say where it crashed
+        if: failure()
+        continue-on-error: true
+        run: |
+          $env:BLOODBIT_PICTURE = "dist/pictures/crash.png"
+          $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (Test-Path $debugger) { & $debugger -g -G -lines -c "sxe av; g; .exr -1; r; kP 40; u @rip-20 @rip+10; lm; q" .\dist\cube.exe }
+      - name: Compare the pictures
+        run: |
+          $mine = $env:MINE -split " "
+          tools\bloodbit.ps1 bit compare dist/pictures @mine
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-windows-${{ matrix.part }}
+          path: dist/pictures
+      - name: Keep the shaders for Wine
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shaders-windows-${{ matrix.part }}
+          path: .cache/bloodbit/*.spv
+          include-hidden-files: true
+          retention-days: 1
+
+  # What tools/wine.sh takes: the program and all its shaders.
+  programs-windows:
+    needs: pictures-windows
+    if: ${{ !cancelled() && needs.pictures-windows.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built-windows
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shaders-windows-*
+          merge-multiple: true
+          path: .cache/bloodbit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: programs-windows
           path: |
@@ -212,6 +286,29 @@ jobs:
             .cache/bloodbit/*.spv
           include-hidden-files: true
           retention-days: 5
+
+  windows:
+    needs: build-windows
+    runs-on: windows-2025
+    concurrency: check-windows-${{ github.ref }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BLOOD_CPU: x86-64
+    steps:
+      - *checkout
+      - *cached-windows
+      - *setup-windows
+      - name: Make a page for browsers and play it
+        run: |
+          tools\bloodbit.ps1 bit web cube
+          if ($LASTEXITCODE -ne 0) { throw "no page ($LASTEXITCODE)" }
+          tools\bloodbit.ps1 bit browser dist/cube-web --software --picture dist/web-cube.png
+      - *vulkan-windows
+      - *built-windows
+      - run: New-Item -ItemType Directory -Force dist\pictures | Out-Null
       - name: Play the test of a game with the command for agents
         run: |
           $env:PATH = "$PWD\.tools\vulkan;$env:PATH"
@@ -222,15 +319,6 @@ jobs:
           tools\bloodbit.ps1 bit web tower
           if ($LASTEXITCODE -ne 0) { throw "no page ($LASTEXITCODE)" }
           tools\bloodbit.ps1 bit state compared to dist/pictures/state.txt
-      - name: Say where it crashed
-        if: failure()
-        continue-on-error: true
-        run: |
-          $env:BLOODBIT_PICTURE = "dist/pictures/crash.png"
-          $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          if (Test-Path $debugger) { & $debugger -g -G -lines -c "sxe av; g; .exr -1; r; kP 40; u @rip-20 @rip+10; lm; q" .\dist\cube.exe }
-      - name: Compare the pictures
-        run: tools\bloodbit.ps1 bit compare dist/pictures
       - name: Open a window
         run: |
           $env:BLOODBIT_WINDOW = "1"; $env:BLOODBIT_FRAMES = "600"; $env:BLOODBIT_MEASURE = "1"
@@ -307,6 +395,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pictures-*
       - name: The same input gives the same state on both systems
         run: |
           cat pictures-linux/state.txt
