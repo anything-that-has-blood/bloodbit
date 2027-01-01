@@ -2,7 +2,7 @@
 # Tests the present commit on Windows, on this Linux computer and before a push. "Windows at home" in docs/platforms.md has all about it.
 #   tools/on.sh windows setup          once: makes a hidden computer with Windows Server 2025 (evaluation, 180 days), about an hour and 60 GB. Needs KVM and QEMU
 #   tools/on.sh windows check          the tests, all pictures and a window; the pictures come to dist/windows
-#   tools/on.sh windows test [2/3]     only the tests, or a third of them
+#   tools/on.sh windows test [2/4]     only the tests, or a part of them
 #   tools/on.sh windows look [NAMES]   only the pictures of these examples, or of all
 #   tools/on.sh windows window         only the window with cube
 #   tools/on.sh windows run COMMAND    one command of PowerShell in the checkout there
