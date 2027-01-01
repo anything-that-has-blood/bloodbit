@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **No grain stays in the air after a dig in `grit`**: each cell near the tool is asked now whether something holds it. Before, single grains between the places that were asked stayed there.
 - **A pit with straight walls in a land of cells**: `land.hew` of `grit` digs as `land.dig` does, and asks the game about the place of each cell, so a game can let somebody dig exactly what the player drew ([grit.md](grit.md)).
 - **One job on all threads**: a job that is too much for one thread cuts its work with `split`, all threads do the parts, and `join` puts them together, as many rounds as it wants and with the same result on each number of threads. `bloodbit.Rounds`, and `fn rounds` in the game. The water of a 2D land takes 4.0 ms a turn in place of 6.0, and its light 0.35 in place of 1.2 (Ryzen 7 5700X) ([jobs.md](jobs.md#one-job-on-all-threads)). `bloodbit.visit` needs `std.tasks.Tasks` now.
 - **A land of cells that falls and flows**: the optional package `grit` has sand that falls, earth that breaks off when nothing holds it, water of drops that shoots out of each hole and splashes, and crates and logs that float, all on all threads and with the same result on each number of them. No drop and no grain is lost. What rests costs nothing ([grit.md](grit.md), [silt](../examples/silt/silt.blood)).
