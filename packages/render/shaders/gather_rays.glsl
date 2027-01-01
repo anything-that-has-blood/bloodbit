@@ -80,8 +80,8 @@ void main() {
         total += w;
     }
     if (total < 0.01) {
-        // What comes into view behind glass begins with the rays of all pixels round it that see the same thing.
-        if (here.z < 0.0 && drift.z >= 2.0) light = vec4(mean, min(count, 4.0));
+        // What comes into view begins with the rays of all pixels round it that see the same thing. A bright ray alone would stay a dot after the filter.
+        light = vec4(mean, min(count, 4.0));
         return;
     }
     old /= total;
@@ -90,12 +90,12 @@ void main() {
     bool mirror = here.w < 0.0 && here.z >= 0.0 && !follows;
     bool quiet = rows[2].w > 0.0 && !mirror;
     // The light itself may have changed, so what the pictures before say must be near what the rays say now.
-    // Few of the rays round a pixel meet a bright place, so a narrow band makes metal darker while something moves.
-    float band = follows ? 1.5 : 0.5;
+    // Few of the rays round a pixel meet a bright place, so a narrow band makes metal and glass darker while something moves. Behind glass and in mirrors a wide one leaves trails of shadows.
+    float band = follows || mirror ? 1.5 : here.z < 0.0 ? 1.0 : 0.5;
     if (!quiet) old.rgb = clamp(old.rgb, mean - band * spread, mean + band * spread);
     // Shine moves over a surface when the camera moves.
     else if (drift.w < 1.0) old.rgb = clamp(old.rgb, mean - 4.0 * drift.w * spread, mean + 4.0 * drift.w * spread);
-    float age = min(old.w + 1.0, quiet ? 64.0 * drift.w : mirror ? 8.0 : 10.0);
+    float age = min(old.w + 1.0, quiet ? 64.0 * drift.w : mirror ? 12.0 : 10.0);
     light = vec4(mix(old.rgb, now, 1.0 / age), age);
     moments = age < 4.0 ? around : mix(old_square, vec2(bright, bright * bright), 1.0 / age);
 }

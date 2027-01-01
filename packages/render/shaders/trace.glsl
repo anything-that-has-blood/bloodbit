@@ -866,7 +866,7 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
             vec3 matt = here.paint * (1.0 - here.metal), shine = engine_shine_of(base_of(here), sqrt(rough), max(-dot(here.normal, way), 0.0001));
             float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722));
             steady = mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * bright / max(bright + dot(matt, vec3(0.2126, 0.7152, 0.0722)), 0.0001)));
-            colour *= max(matt + shine + here.glow, vec3(0.01));
+            colour *= max(((kind & UNLIT) != 0 ? here.paint : matt + shine) + here.glow, vec3(0.01));
             normal = here.normal;
             far = dot(point - from, along);
             name = rows[at+9].z;
@@ -1024,7 +1024,7 @@ void main() {
             if (before.w > 0.0) drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, perspective ? before.w : far, mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * part)));
             // The rings in a puddle turn its shine in each picture.
             if (water > 0.0 && rows[RAIN].y > 0.0) drift.w = min(drift.w, 0.1);
-            if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
+            if (!clear) surface.rgb = max(((kind & UNLIT) != 0 ? here.paint : coat.matt + shine) + here.glow, vec3(0.01));
             surface.a = clearness;
             if (clear || (!thin && here.metal > 0.5 && rough < 0.006)) look_beyond(way, hit, point, face, inside, here, spread, width);
             else if (!thin && here.metal > 0.5 && rough < BLURRED && rows[7].w <= 0.0 && !(water > 0.0 && rows[RAIN].y > 0.0)) follow_shine(at, hit, way, normal, point, face);

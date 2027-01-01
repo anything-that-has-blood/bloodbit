@@ -329,7 +329,7 @@ The ordinary renderer can add one bounce from visible walls to the sky and envir
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
 8. **Path tracing for moving games** ([#164](https://github.com/anything-that-has-blood/bloodbit/issues/164)): the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
-   - Models play their clips in it, smooth mirrors, mirrors in mirrors, windows, glass that bends the light and metal with a `roughness` up to 0.5 follow what they show, and blocks of voxels have their colours. Still open: the rim of round glass, and shaders of a game beyond that.
+   - Models play their clips in it, smooth mirrors, mirrors in mirrors, windows, glass that bends the light and metal with a `roughness` up to 0.5 follow what they show, and blocks of voxels have their colours. Still open: a little flicker on the rim of round glass, and shaders of a game beyond that.
    - Without ray queries `rays` takes 11 ms of an M4 Pro at 800×450 while a ball rolls, 9.3 of them for "trace rays".
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin** ([#83](https://github.com/anything-that-has-blood/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
