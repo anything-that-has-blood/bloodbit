@@ -51,25 +51,27 @@ fn Busy.drop(mut me: Busy) {
     }
 }
 
-/// The same game three times: on one thread, on all, and on all in so many crews, however few bodies move.
-fn play_three(seed: i32, spread: f32, most: u64, count: u64) needs { std.tasks.Tasks } {
+/// Each share is as small as it can be.
+fn fine(threads: u64, crews: bool = false) -> Cut { Cut { threads, blocks: 1, ties: 1, bodies: 1, many: 0, crews } }
+
+/// The same game on one thread, and on many in each way, however few bodies move: all in waves, and heaps that do not touch in crews.
+fn play_all(seed: i32, spread: f32, most: u64, threads: u64) needs { std.tasks.Tasks } {
     let one = Busy.begin(seed, spread, most)
-    let (wide, crews) = (Busy.begin(seed, spread, most), Busy.begin(seed, spread, most))
+    let (wide, waves, crews) = (Busy.begin(seed, spread, most), Busy.begin(seed, spread, most), Busy.begin(seed, spread, most))
     let (rested, many): (u64, u64) = (0, 0)
     for i in 0..900u64 {
-        one.play()
-        wide.play()
-        crews.play()
+        one.play(); wide.play(); waves.play(); crews.play()
         one.space.step(TICK)
         wide.space.step_wide(TICK)
-        let awake = crews.space.awake()
-        if awake.len() * 2 < crews.bodies.len() { rested += 1 }
+        let awake = waves.space.awake()
+        if awake.len() * 2 < waves.bodies.len() { rested += 1 }
         if awake.len() > 60 { many += 1 }
-        crews.space.step_in_crews(TICK, awake, count)
-        assert one.space.trace() == wide.space.trace() && one.space.trace() == crews.space.trace()
-        let knocks = "${one.space.knocks}"
-        assert knocks == "${wide.space.knocks}" && knocks == "${crews.space.knocks}"
-        if i % 250 == 249 { let text = papers.text_of(one.space); assert text == papers.text_of(wide.space) && text == papers.text_of(crews.space) }
+        waves.space.step_cut(TICK, awake, fine(threads))
+        crews.space.step_cut(TICK, awake, fine(threads, true))
+        let (trace, knocks) = (one.space.trace(), "${one.space.knocks}")
+        assert trace == wide.space.trace() && trace == waves.space.trace() && trace == crews.space.trace()
+        assert knocks == "${wide.space.knocks}" && knocks == "${waves.space.knocks}" && knocks == "${crews.space.knocks}"
+        if i % 250 == 249 { let text = papers.text_of(one.space); assert text == papers.text_of(wide.space) && text == papers.text_of(waves.space) && text == papers.text_of(crews.space) }
     }
     assert many > 400 && rested > 0 && one.bodies.len() > 60
     assert one.space.at(one.bodies[0]).vec3().length() < 100000.0
@@ -77,8 +79,8 @@ fn play_three(seed: i32, spread: f32, most: u64, count: u64) needs { std.tasks.T
 
 test "a step on all threads gives the numbers of one thread, while bodies come, rest, hang together and go" {
     provide { std.tasks.PoolTasks } {
-        play_three(1, 60.0, 100, 2)
-        play_three(13, 9.0, 90, 7)
+        play_all(1, 60.0, 100, 2)
+        play_all(13, 9.0, 90, 7)
     }
 }
 
@@ -115,12 +117,59 @@ test "heaps that do not touch are shared out, and one heap is not" {
     for i in 0..12 { for k in 0..5 { let _ = space.add(Shape.Box { size: geo.Vec3.ONE }, geo.place(i.to_f64() * 3.0, 0.5 + k.to_f64(), 0.0), heavy: 5.0) } }
     space.step(TICK)
     let above = space.sleep(TICK)
-    let (crews, places) = space.crews(mut above, 4)
-    assert crews.len() == 4 && places[0] == 0
-    for crew in crews { assert crew.movers.len() == 15 && crew.contacts.len() == 15 }
+    let (crews, places) = space.crews(mut above, Cut { threads: 4 })
+    assert crews.len() == 12 && places[0] == 0
+    for crew in crews { assert crew.movers.len() == 5 && crew.contacts.len() == 5 }
     let heap = Space {}
     for k in 0..80 { let _ = heap.add(Shape.Box { size: geo.Vec3.ONE }, geo.place((k % 9).to_f64(), 0.0, (k / 9).to_f64()), heavy: 5.0) }
     heap.step(TICK)
     let together = heap.sleep(TICK)
-    assert heap.crews(mut together, 4).0.is_empty()
+    assert heap.crews(mut together, Cut { threads: 4 }).0.is_empty()
+}
+
+test "one large heap is solved in waves, with the bits of one thread" {
+    let chance = geo.Chance.new(5)
+    let heap = Space {}
+    let _ = heap.add(Shape.Box { size: geo.vec3(100.0, 2.0, 100.0) }, geo.place(0.0, -1.0, 0.0))
+    for i in 0..729 {
+        let at = geo.vec3((i % 9).to_f32() * 1.05 + chance.single() * 0.2, 0.55 + (i / 81).to_f32() * 1.05, (i / 9 % 9).to_f32() * 1.05 + chance.single() * 0.2)
+        let _ = heap.add(if i % 3 == 0 { Shape.Ball { radius: 0.5 } } else { Shape.Box { size: geo.Vec3.ONE } }, at.place(), heavy: 5.0, bounce: if i % 7 == 0 { 0.5 } else { 0.0 })
+    }
+    for _ in 0..45 { heap.step(TICK) }
+    provide { std.tasks.PoolTasks } {
+        heap.find_contacts(TICK)
+        let above = heap.sleep(TICK)
+        let by = Cut { threads: 8 }
+        assert heap.crews(mut above, by).0.is_empty()
+        let stages = stages_of(grouped(heap.contacts, [i.to_u32() for i in 0..heap.contacts.len()], heap.movers).1, by.blocks * LANES, by.threads, GROUPS)
+        assert stages.filter({ (stage: Stage) -> bool => stage.shares > 2 }).len() > 3
+        let one = heap.clone()
+        let motions = one.motions(TICK)
+        one.settle_alone(mut motions, TICK)
+        for threads in [2u64, 3, 5, 8] {
+            let wide = heap.clone()
+            let moved = wide.motions(TICK)
+            assert wide.settle_in_waves(mut moved, TICK, Cut { threads })
+            for i in 0..motions.len() { assert motions[i].cells() == moved[i].cells() }
+            assert papers.text_of(one) == papers.text_of(wide)
+        }
+    }
+}
+
+test "joints that hold one body come in different rows, in their order" {
+    let space = Space {}
+    let links: Vec<Body> = []
+    for i in 0..60 { links.push(space.add(Shape.Ball { radius: 0.2 }, geo.place((i % 12).to_f64(), 9.0, (i / 12).to_f64()), heavy: 2.0)) }
+    let chance = geo.Chance.new(3)
+    for _ in 0..90 { let at = chance.below(59).to_u64(); let _ = space.pin(links[at], links[at + 1], space.at(links[at])) }
+    let (order, ends) = rows_of(space.joints, space.movers)
+    assert order.len() == space.joints.len() && ends.len() > 4
+    let rows: Vec<u64> = Vec.filled(order.len(), 0)
+    for row in 0..ends.len() - 1 { for name in order[ends[row].to_u64()..ends[row + 1].to_u64()] { rows[name.to_u64()] = row } }
+    for i in 0..rows.len() { for k in i + 1..rows.len() {
+        let (a, b) = (space.joints[i], space.joints[k])
+        if a.one == b.one || a.one == b.other || a.other == b.one || a.other == b.other { assert rows[i] < rows[k] }
+    } }
+    let wide = space.clone()
+    provide { std.tasks.PoolTasks } { for _ in 0..40 { space.step(TICK); wide.step_cut(TICK, wide.awake(), fine(5)); assert space.trace() == wide.trace() } }
 }

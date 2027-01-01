@@ -138,7 +138,7 @@ fn bodies(mut me: Self, mut app: App, step: |mut bump.Space, f32| -> ()) {
 }
 ```
 
-A game of entities has the same function in `bloodbit.Crowd`, with its world: [ecs.md](ecs.md#in-a-game). A tool or a server that has its threads itself calls `space.step_wide(seconds)`. With little work, about 200 bodies that touch each other, both stay on one thread.
+A game of entities has the same function in `bloodbit.Crowd`, with its world: [ecs.md](ecs.md#in-a-game). A tool or a server that has its threads itself calls `space.step_wide(seconds)`. With little work, less than about 200 bodies that touch each other, both stay on one thread. One large heap gains too: with 1,000 bodies and eight threads a step takes about half the time.
 
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
 `Node.tagged(space.tag(hit.body))` is the node of a body that `scene.body` made. `examples/court` uses all of it.
@@ -174,7 +174,8 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - Joints between bodies that are tens of metres apart hold too: a light body that a long arm pulls hard is harder to turn in that step, and a joint that was torn apart comes back with at most 8 metres a second.
   Two welds between the same two bodies, or a ring of them, can tremble a little and then never sleep: take one.
 - On all threads: each body looks for its contacts alone, and they come together in the order of the bodies. Heaps that do not touch each other share nothing, so each thread takes some of them, with their joints.
-  One heap that has nearly all contacts is solved by one thread, because each group of contacts needs what the one before it left. At the end of a step all threads look where each body is, and one thread changes the tree of the boxes.
+  One heap that has most of the contacts is solved in waves. A wave is one group of contacts or one row of joints, and no two threads touch the same body in it. The next wave begins when the one before it is done, so each body feels its pushes in the order that one thread has.
+  A thread that waits takes what nobody began, so the step also ends when the others do not come. At most eight threads share a wave: with twelve it was slower. With fewer than about 800 contacts (a joint counts as three) one thread solves the heap, because it is as fast. At the end of a step all threads look where each body is, and one thread changes the tree of the boxes.
 - The contacts are solved eight at a time. `grouped` in `eight.blood` puts them in groups that share no body with weight, so the order in a group
   does not matter, and each system gets the same groups. Box2D 3 and [Fletch](https://jonathanperis.dev/fletch/) do it in this way too.
 - A space keeps the pairs of bodies that are near each other, and asks the tree only about bodies that got another place in it. The pairs change
@@ -214,6 +215,19 @@ The step on all threads, on an AMD Ryzen 7 5700X with 16 threads that other prog
 | 4,900 that rest, and 20 balls that roll | 0.34 ms | 0.40 ms | 0.37 ms | 0.43 ms |
 | 64 on one heap | 0.09 ms | 0.19 ms | one thread | one thread |
 
+These numbers are from before one heap was solved in waves. With waves, on an Apple M4 Pro with 12 cores, little else running: `BLOOD_THREADS=8 dist/rubble`, the mean of the first three seconds, the fastest of two or more runs.
+"Before" is the same program without waves, in the same minutes:
+
+| A step of | one thread | 2 threads | before | 4 threads | before | 8 threads | before |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 216 boxes and balls that fall on one heap | 0.29 ms | 0.25 ms | 0.25 ms | 0.22 ms | 0.23 ms | 0.22 ms | 0.23 ms |
+| 1,000 | 1.25 ms | 0.93 ms | 1.07 ms | 0.65 ms | 0.90 ms | 0.61 ms | 0.87 ms |
+| 2,744 | 3.80 ms | 2.66 ms | 3.11 ms | 1.79 ms | 2.53 ms | 1.47 ms | 2.37 ms |
+| 1,000 stones with twelve corners | 2.92 ms | 1.77 ms | 1.90 ms | 1.10 ms | 1.30 ms | 0.94 ms | 1.07 ms |
+| 3,200 in 400 heaps | 2.26 ms | 1.68 ms | 1.69 ms | 1.21 ms | 1.23 ms | 1.24 ms | 1.20 ms |
+
+Heaps that do not touch each other gain nothing from waves. A world of up to 64 bodies takes 1 to 3 µs longer than before, such as 61 in place of 58 µs for a tower of 54. What one thread still does: the places in the tree, the pairs and contacts in their order, and who hangs together with whom.
+
 While other programs use all threads of the computer, a step in `bodies` can also take a quarter longer than on one, because it waits for the last thread.
 
 Where the time of one thread goes in a heap: about 60 % for the search and the contacts, about 30 % for the pushes. In chains that touch nothing it is half for the joints and 40 % for the end of the step.
@@ -229,7 +243,7 @@ are none, and no loop over a list of three tuples in the innermost function.
 - A long thin body that is faster than about 50 m/s can end on the other side of a wall of triangles (`space.solid`). A land has no such fault.
 - Triangles do not meet triangles. For a moving thing take balls, boxes, capsules and hulls.
 - A body of triangles has no weight. Use a hull, or a group of hulls for a thing with hollows.
-- One large heap gains less from many threads than many small ones, and a browser has one thread. The step in two dimensions (`flat`) runs on one.
+- One large heap gains less from more than four threads, and a browser has one thread. The step in two dimensions (`flat`) runs on one.
 - Two bodies on one joint do not press on each other.
 - A muscle knows only its own joint. Balance and steps on two legs are the work of a [strider](stride.md), other ways to stand that of the game: `Fighter.stand` in [sinew](../examples/sinew/fighter.blood) steps under the weight and has a hidden hand on the hips.
 - A walker pushes only with `shove`. For things that come to it, such as balls that bounce off, give it a body and `carry` that along, as `examples/court` does.

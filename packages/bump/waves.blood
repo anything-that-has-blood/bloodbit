@@ -1,0 +1,324 @@
+/// Solves one step on many threads, with the numbers of one thread to the last bit, because each body feels its pushes in the same order.
+/// This is for a heap that hangs together. What one thread does in a row becomes a row of waves: in a wave no two threads touch the same body, and it begins when the one before it is done.
+namespace bump
+
+/// The cells of a motion.
+const CELL: u64 = 8
+/// A counter has so many places for itself, so that no two are in the same line of memory.
+const APART: u64 = 16
+/// More threads than this wait for each other longer than they help.
+const HANDS: u64 = 8
+/// So often a thread looks whether a wave is done before it takes the share of another one.
+const LOOKS: u64 = 400
+
+/// How the work is cut for so many threads, and what a share of a wave must have of blocks, joints or bodies to be worth a thread.
+/// With fewer contacts than `many`, or a third as many joints, one thread solves the whole step as fast. Without `crews` separate heaps go in waves too.
+@derive(Copy) struct Cut { threads: u64, blocks: u64 = 3, ties: u64 = 12, bodies: u64 = 128, many: u64 = 800, crews: bool = true }
+
+/// What happens in a wave. `Press` and `Tie` push with the way out of each other, `Calm` and `Slack` only stop.
+@derive(Copy, Eq) enum Deed { Build, Fall, Hang, Begin, Tie, Press, Go, Slack, Calm, Bounce }
+
+/// `stage` names contacts or joints that share no body. All shares before its end are `end`.
+@derive(Copy) struct Wave { deed: Deed, stage: u64 = 0, shares: u64, end: u64 = 0 }
+
+/// Groups of contacts, or rows of joints: one large one for many threads, or some small ones after each other for one.
+@derive(Copy) struct Stage { from_: u64, end: u64, shares: u64 }
+
+/// What one thread at a time has of the contacts and joints. `blocks_to` and `joints_to` are the ends of each stage.
+struct Share { blocks: Blocks, blocks_to: Vec<u64> = [], joints: Vec<Joint> = [], names: Vec<u32> = [], joints_to: Vec<u64> = [] }
+
+/// All that the threads see of a step while they solve it. `cells` are the motions: numbers that one thread writes while others read those of other bodies.
+struct Tide {
+    movers: Vec<Mover>, contacts: Vec<Contact>, motions: Vec<Motion>, pulls: Vec<geo.Vec3>, gravity: geo.Vec3, h: f32, answers: Answers
+    order: Vec<u32>, starts: Vec<u32>, stages: Vec<Stage>, waves: Vec<Wave>
+    cells: Vec<std.sync.Atomic<u64>>, claims: Vec<std.sync.Atomic<u64>>, done: std.sync.Atomic<u64>
+}
+
+@inline(always) fn two(first: f32, second: f32) -> u64 { first.to_bits().to_u64() | second.to_bits().to_u64() << 32 }
+@inline(always) fn first_of(both: u64) -> f32 { std.f32.from_bits((both & 0xFFFF_FFFF).to_u32()) }
+@inline(always) fn second_of(both: u64) -> f32 { std.f32.from_bits((both >> 32).to_u32()) }
+
+/// The two ways that begin at this cell.
+@inline(always)
+fn read_ways(cells: [std.sync.Atomic<u64>], at: u64) -> (geo.Vec3, geo.Vec3) {
+    let (a, b, c) = (cells[at].load(.Relaxed), cells[at + 1].load(.Relaxed), cells[at + 2].load(.Relaxed))
+    (geo.vec3(first_of(a), second_of(a), first_of(b)), geo.vec3(second_of(b), first_of(c), second_of(c)))
+}
+
+@inline(always)
+fn write_ways(cells: [std.sync.Atomic<u64>], at: u64, one: geo.Vec3, other: geo.Vec3) {
+    cells[at].store(two(one.x, one.y), .Relaxed)
+    cells[at + 1].store(two(one.z, other.x), .Relaxed)
+    cells[at + 2].store(two(other.y, other.z), .Relaxed)
+}
+
+/// Speed, spin, way, veer and turn of a body are its sixteen numbers, two in each cell.
+fn Motion.cells(motion: Motion) -> [u64; 8] {
+    [two(motion.speed.x, motion.speed.y), two(motion.speed.z, motion.spin.x), two(motion.spin.y, motion.spin.z), two(motion.way.x, motion.way.y), two(motion.way.z, motion.veer.x), two(motion.veer.y, motion.veer.z), two(motion.turn.x, motion.turn.y), two(motion.turn.z, motion.turn.w)]
+}
+
+fn read_motion(all: [std.sync.Atomic<u64>], body: u64) -> Motion {
+    let cells = all[body * CELL..body * CELL + CELL]
+    let ((speed, spin), (way, veer)) = (read_ways(cells, 0), read_ways(cells, 3))
+    let (a, b) = (cells[6].load(.Relaxed), cells[7].load(.Relaxed))
+    Motion { speed, spin, way, veer, turn: geo.Quat { x: first_of(a), y: second_of(a), z: first_of(b), w: second_of(b) } }
+}
+
+fn write_motion(all: [std.sync.Atomic<u64>], body: u64, motion: Motion) {
+    let cells = all[body * CELL..body * CELL + CELL]
+    let numbers = motion.cells()
+    for k in 0..CELL { cells[k].store(numbers[k], .Relaxed) }
+}
+
+/// The same bits as other lanes.
+@inline(always) fn as_numbers(bits: simd<u64, 4>) -> simd<f32, 8> { let bytes: [u8; 32] = [0; 32]; std.simd.u64x4.store(bits, mut bytes, 0); std.simd.f32x8.load(bytes, 0) }
+@inline(always) fn as_bits(numbers: simd<f32, 8>) -> simd<u64, 4> { let bytes: [u8; 32] = [0; 32]; std.simd.f32x8.store(numbers, mut bytes, 0); std.simd.u64x4.load(bytes, 0) }
+
+const LOW: u64 = 0xFFFF_FFFF
+
+/// This cell of eight bodies: the first numbers of all, and the second ones.
+@inline(always)
+fn gather(of: [[std.sync.Atomic<u64>]; 8], k: u64) -> (simd<f32, 8>, simd<f32, 8>) {
+    let even = std.simd.u64x4.from_array([of[0][k].load(.Relaxed), of[2][k].load(.Relaxed), of[4][k].load(.Relaxed), of[6][k].load(.Relaxed)])
+    let odd = std.simd.u64x4.from_array([of[1][k].load(.Relaxed), of[3][k].load(.Relaxed), of[5][k].load(.Relaxed), of[7][k].load(.Relaxed)])
+    let (low, high) = (std.simd.u64x4.splat(LOW), std.simd.u64x4.splat(LOW << 32))
+    (as_numbers((even & low) | (std.simd.u64x4.rotate_left(odd, 32) & high)), as_numbers((std.simd.u64x4.rotate_left(even, 32) & low) | (odd & high)))
+}
+
+@inline(always)
+fn gather_ways(of: [[std.sync.Atomic<u64>]; 8], k: u64) -> (Wide, Wide) {
+    let ((a, b), (c, d), (e, f)) = (gather(of, k), gather(of, k + 1), gather(of, k + 2))
+    (Wide { x: a, y: b, z: c }, Wide { x: d, y: e, z: f })
+}
+
+/// The other way round: the cells of the even bodies, and those of the odd ones.
+@inline(always)
+fn pairs_of(first: simd<f32, 8>, second: simd<f32, 8>) -> ([u64; 4], [u64; 4]) {
+    let (one, other) = (as_bits(first), as_bits(second))
+    let (low, high) = (std.simd.u64x4.splat(LOW), std.simd.u64x4.splat(LOW << 32))
+    (std.simd.u64x4.to_array((one & low) | (std.simd.u64x4.rotate_left(other, 32) & high)), std.simd.u64x4.to_array((std.simd.u64x4.rotate_left(one, 32) & low) | (other & high)))
+}
+
+@inline(always)
+fn cells_of(all: [std.sync.Atomic<u64>], body: u32) -> [std.sync.Atomic<u64>] { let at = body.to_u64() * CELL; all[at..at + CELL] }
+@inline(always)
+fn eight_of(all: [std.sync.Atomic<u64>], of: [u32; 8]) -> [[std.sync.Atomic<u64>]; 8] { [cells_of(all, of[0]), cells_of(all, of[1]), cells_of(all, of[2]), cells_of(all, of[3]), cells_of(all, of[4]), cells_of(all, of[5]), cells_of(all, of[6]), cells_of(all, of[7])] }
+
+/// As `Block.speeds`.
+@inline(always)
+fn Block.speeds_in(block: Block, all: [std.sync.Atomic<u64>]) -> Speeds {
+    let ((one, one_spin), (other, other_spin), zero) = (gather_ways(eight_of(all, block.one), 0), gather_ways(eight_of(all, block.other), 0), wide_zero())
+    Speeds { one: one.add(zero), one_spin: one_spin.add(zero), other: other.add(zero), other_spin: other_spin.add(zero) }
+}
+
+@inline(always)
+fn Block.gone_in(block: Block, all: [std.sync.Atomic<u64>]) -> Gone {
+    let ((way, veer_one), (other_way, veer_other)) = (gather_ways(eight_of(all, block.one), 3), gather_ways(eight_of(all, block.other), 3))
+    Gone { way: way.sub(other_way), one: veer_one, other: veer_other }
+}
+
+/// As `Block.back`.
+@inline(always)
+fn scatter(all: [std.sync.Atomic<u64>], of: [u32; 8], lights: simd<f32, 8>, speed: Wide, spin: Wide) {
+    let light = std.simd.f32x8.to_array(lights)
+    let (a, b, c) = (pairs_of(speed.x, speed.y), pairs_of(speed.z, spin.x), pairs_of(spin.y, spin.z))
+    for pair in 0..LANES / 2 {
+        if light[pair * 2] > 0.0 { let cells = cells_of(all, of[pair * 2]); cells[0].store(a.0[pair], .Relaxed); cells[1].store(b.0[pair], .Relaxed); cells[2].store(c.0[pair], .Relaxed) }
+        if light[pair * 2 + 1] > 0.0 { let cells = cells_of(all, of[pair * 2 + 1]); cells[0].store(a.1[pair], .Relaxed); cells[1].store(b.1[pair], .Relaxed); cells[2].store(c.1[pair], .Relaxed) }
+    }
+}
+
+@inline(always)
+fn Block.back_in(block: Block, speeds: Speeds, all: [std.sync.Atomic<u64>]) {
+    scatter(all, block.one, block.light_one, speeds.one, speeds.one_spin)
+    scatter(all, block.other, block.light_other, speeds.other, speeds.other_spin)
+}
+
+/// Where the share `k` of so many things begins.
+fn start_of(things: u64, shares: u64, k: u64) -> u64 { things * k / shares }
+
+/// Joints in rows that share no body, each joint in a later row than those before it that hold one of its bodies. All names in their order, and the ends of the rows.
+fn rows_of(joints: Vec<Joint>, movers: Vec<Mover>) -> (Vec<u32>, Vec<u32>) {
+    let last: Vec<u32> = Vec.filled(movers.len(), 0)
+    let rows: Vec<u32> = []
+    let ends: Vec<u32> = [0u32]
+    for joint in joints {
+        if joint.idle(movers) { rows.push(0); continue }
+        let row = std.num.max(last[joint.one.to_u64()], last[joint.other.to_u64()]) + 1
+        rows.push(row)
+        if joint.one != 0 { last[joint.one.to_u64()] = row }
+        if joint.other != 0 { last[joint.other.to_u64()] = row }
+        while ends.len() <= row.to_u64() { ends.push(0) }
+        ends[row.to_u64()] += 1
+    }
+    for i in 1..ends.len() { ends[i] += ends[i - 1] }
+    let places = ends.clone()
+    let order: Vec<u32> = Vec.filled(ends[ends.len() - 1].to_u64(), 0)
+    for i in 0..joints.len() { if rows[i] != 0 { let row = rows[i].to_u64() - 1; order[places[row].to_u64()] = i.to_u32(); places[row] += 1 } }
+    (move order, move ends)
+}
+
+/// Large groups get a stage each, and small ones in a row share one that a single thread does. So many things are `worth` a thread. What is left after all groups of contacts is for one thread.
+fn stages_of(ends: Vec<u32>, worth: u64, most: u64, groups: u64) -> Vec<Stage> {
+    let stages: Vec<Stage> = []
+    for i in 0..ends.len() - 1 {
+        let things = (ends[i + 1] - ends[i]).to_u64()
+        if things == 0 { continue }
+        let shares = if i >= groups { 1 } else { std.num.clamp(things / worth, 1, most) }
+        let last = stages.len()
+        if shares == 1 && last > 0 && stages[last - 1].shares == 1 { stages[last - 1].end = i + 1 } else { stages.push(Stage { from_: i, end: i + 1, shares }) }
+    }
+    stages
+}
+
+fn waves_of(stages: Vec<Stage>, ties: Vec<Stage>, all: u64, most: u64, bounces: bool) -> Vec<Wave> {
+    let waves: Vec<Wave> = [Wave { deed: .Build, shares: most }]
+    let add = [(Deed.Hang, true), (Deed.Begin, false), (Deed.Tie, true), (Deed.Press, false), (Deed.Go, false), (Deed.Slack, true), (Deed.Calm, false)]
+    for _ in 0..STEPS {
+        waves.push(Wave { deed: .Fall, shares: all })
+        for (deed, joints) in add {
+            if deed == .Go { waves.push(Wave { deed, shares: all }); continue }
+            let count = if joints { ties.len() } else { stages.len() }
+            for i in 0..count { let stage = if deed == .Slack { count - 1 - i } else { i }; waves.push(Wave { deed, stage, shares: if joints { ties[stage].shares } else { stages[stage].shares } }) }
+        }
+    }
+    if bounces { for stage in 0..stages.len() { waves.push(Wave { deed: .Bounce, stage, shares: stages[stage].shares }) } }
+    let end: u64 = 0
+    for wave in mut waves { end += wave.shares; wave.end = end }
+    waves
+}
+
+/// What `settle` does, in waves. False when nothing happened yet, because one thread is as fast.
+fn Space.settle_in_waves(mut space: Space, mut motions: Vec<Motion>, seconds: f32, by: Cut) -> bool needs { std.tasks.Tasks } {
+    let busy: Vec<u32> = []
+    let bounces = false
+    for i in 0..space.contacts.len() { if !space.rests(space.contacts[i]) { busy.push(i.to_u32()); if space.contacts[i].bounce > 0.0 { bounces = true } } }
+    let (names, rows) = rows_of(space.joints, space.movers)
+    if busy.len() + names.len() * 3 < by.many { return false }
+    let (h, most) = (seconds / STEPS.to_f32(), std.num.min(by.threads, HANDS))
+    let (order, starts) = grouped(space.contacts, busy, space.movers)
+    let (stages, ties) = (stages_of(starts, by.blocks * LANES, most, GROUPS), stages_of(rows, by.ties, most, names.len()))
+    let shares: Vec<std.sync.Mutex<Share>> = Vec.new_linear<std.sync.Mutex<Share>>()
+    for k in 0..most {
+        let share = Share { blocks: Blocks.room(busy.len() / most) }
+        for tie in ties {
+            if k < tie.shares {
+                let (first, all) = (rows[tie.from_].to_u64(), (rows[tie.end] - rows[tie.from_]).to_u64())
+                for name in names[first + start_of(all, tie.shares, k)..first + start_of(all, tie.shares, k + 1)] { share.names.push(name); share.joints.push(space.joints[name.to_u64()]) }
+            }
+            share.joints_to.push(share.joints.len())
+        }
+        shares.push_linear(std.sync.Mutex.new(move share))
+    }
+    let waves = waves_of(stages, ties, std.num.clamp(motions.len() / by.bodies, 1, most), most, bounces)
+    let cells: Vec<std.sync.Atomic<u64>> = Vec.with_capacity(motions.len() * CELL)
+    for motion in motions { for cell in motion.cells() { cells.push(std.sync.Atomic.new(cell)) } }
+    let pulls = space.pulls_on(space.movers)
+    let tide = Tide {
+        movers: std.mem.take(mut space.movers), contacts: std.mem.take(mut space.contacts), motions: std.mem.take(mut motions), pulls: move pulls, gravity: space.gravity, h, answers: Answers.of(h)
+        order: move order, starts: move starts, stages: move stages, waves: move waves
+        cells: move cells, claims: [std.sync.Atomic.new(0u64) for _ in 0..most * APART], done: std.sync.Atomic.new(0u64)
+    }
+    std.tasks.parallel_for(most, { me => tide.help(shares, me) })
+    motions = [read_motion(tide.cells, i) for i in 0..tide.motions.len()]
+    space.movers = std.mem.take(mut tide.movers)
+    space.contacts = std.mem.take(mut tide.contacts)
+    std.Vec.drain_with(move shares, { move one =>
+        let share = std.sync.Mutex.into_inner(move one)
+        for block in share.blocks.all { block.note(share.blocks.inner[block.first..block.first + block.count], mut space.contacts); block.keep(share.blocks.points, mut space.contacts) }
+        for i in 0..share.names.len() { space.joints[share.names[i].to_u64()] = share.joints[i] }
+    })
+    true
+}
+
+/// Goes through the waves with the other threads. Each has a share of its own, near what it did before, and then takes one that nobody began: so the work ends also when other threads never come.
+fn Tide.help(tide: Tide, shares: Vec<std.sync.Mutex<Share>>, me: u64) {
+    for w in 0..tide.waves.len() {
+        let wave = tide.waves[w]
+        if tide.done.load(.Acquire) >= wave.end { continue }
+        if me < wave.shares { tide.take(shares, me, w) }
+        let looks: u64 = 0
+        while tide.done.load(.Acquire) < wave.end {
+            looks += 1
+            if looks == LOOKS { for k in 1..wave.shares + 1 { tide.take(shares, (me + k) % wave.shares, w) } }
+        }
+    }
+}
+
+/// Does this share of the wave when nobody began it.
+fn Tide.take(tide: Tide, shares: Vec<std.sync.Mutex<Share>>, k: u64, w: u64) {
+    let claim = tide.claims[k * APART].load(.Relaxed)
+    if claim > w || !tide.claims[k * APART].compare_exchange(claim, w + 1, .AcqRel, .Relaxed).1 { return }
+    let all = shares.view_linear()
+    all[k].with { mut share => tide.surge(mut share, k, tide.waves[w]) }
+    let _ = tide.done.fetch_add(1, .AcqRel)
+}
+
+fn Tide.surge(tide: Tide, mut share: Share, k: u64, wave: Wave) {
+    match wave.deed {
+        .Build => tide.build(mut share, k),
+        .Fall => {
+            for i in std.num.max(start_of(tide.movers.len(), wave.shares, k), 1)..start_of(tide.movers.len(), wave.shares, k + 1) { tide.fall(i) }
+        },
+        .Go => {
+            for i in std.num.max(start_of(tide.movers.len(), wave.shares, k), 1)..start_of(tide.movers.len(), wave.shares, k + 1) { if !tide.movers[i].asleep { tide.go(i) } }
+        },
+        .Hang | .Tie | .Slack => {
+            let from_ = if wave.stage == 0 { 0 } else { share.joints_to[wave.stage - 1] }
+            let end = share.joints_to[wave.stage]
+            for i in from_..end { tide.tie(mut share.joints[if wave.deed == .Slack { end - 1 - (i - from_) } else { i }], wave.deed) }
+        },
+        .Begin | .Press | .Calm | .Bounce => {
+            for i in (if wave.stage == 0 { 0 } else { share.blocks_to[wave.stage - 1] })..share.blocks_to[wave.stage] { tide.press(mut share.blocks, i, wave.deed) }
+        },
+    }
+}
+
+fn Tide.fall(tide: Tide, i: u64) {
+    if tide.movers[i].light == 0.0 || tide.movers[i].asleep { return }
+    let motion = read_motion(tide.cells, i)
+    motion.fall(if tide.pulls.is_empty() { tide.gravity } else { tide.pulls[i] }, tide.h)
+    write_motion(tide.cells, i, motion)
+}
+
+fn Tide.go(tide: Tide, i: u64) {
+    let motion = read_motion(tide.cells, i)
+    motion.go(tide.h)
+    write_motion(tide.cells, i, motion)
+}
+
+fn Tide.build(tide: Tide, mut share: Share, k: u64) {
+    for stage in tide.stages {
+        if k < stage.shares {
+            for group in stage.from_..stage.end {
+                let (first, end) = (tide.starts[group].to_u64(), tide.starts[group + 1].to_u64())
+                let step = if group == GROUPS { 1 } else { LANES }
+                let count = (end - first + step - 1) / step
+                for i in start_of(count, stage.shares, k)..start_of(count, stage.shares, k + 1) {
+                    share.blocks.add(tide.order[first + i * step..std.num.min(first + (i + 1) * step, end)], tide.contacts, tide.movers, tide.motions, tide.answers)
+                }
+            }
+        }
+        share.blocks_to.push(share.blocks.all.len())
+    }
+}
+
+fn Tide.tie(tide: Tide, mut joint: Joint, deed: Deed) {
+    let (one, other) = (joint.one.to_u64(), joint.other.to_u64())
+    let pair = Pair.between(tide.movers, joint.one, joint.other, read_motion(tide.cells, one), read_motion(tide.cells, other))
+    if deed == .Hang { joint.start_on(mut pair, tide.h) } else { joint.solve_on(mut pair, tide.movers, firm_of(tide.h), tide.h, deed == .Tie) }
+    if joint.one != 0 { write_motion(tide.cells, one, pair.one) }
+    if joint.other != 0 { write_motion(tide.cells, other, pair.other) }
+}
+
+fn Tide.press(tide: Tide, mut blocks: Blocks, i: u64, deed: Deed) {
+    if deed == .Bounce && !blocks.all[i].bounces { return }
+    let speeds = blocks.all[i].speeds_in(tide.cells)
+    match deed {
+        .Begin => blocks.all[i].start_on(blocks.points, mut speeds),
+        .Bounce => blocks.all[i].bounce_on(mut blocks.points, mut speeds),
+        .Press => { let gone = blocks.all[i].gone_in(tide.cells); blocks.all[i].solve_on(mut blocks.points, mut speeds, gone, tide.h, true) },
+        _ => { let gone = blocks.all[i].gone_in(tide.cells); blocks.all[i].solve_on(mut blocks.points, mut speeds, gone, tide.h, false) },
+    }
+    blocks.all[i].back_in(speeds, tide.cells)
+}
