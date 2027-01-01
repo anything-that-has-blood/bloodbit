@@ -14,11 +14,13 @@ at_once=$(($(getconf _NPROCESSORS_ONLN) / 3))
 [ "$at_once" -ge 1 ] || at_once=1
 [ "$at_once" -le 6 ] || at_once=6
 # `in_groups FOLDERS -- OPTIONS`: each group has a store of its own, because runs that share one wait for each other, and a folder always comes into the same group, so the store knows it.
+# The stores lie in a cache of their own: in the one of all projects Blood keeps a few GB, and what other work builds would push them out within an hour.
 in_groups() (
     folders=
     bad=
     while [ "$1" != -- ]; do folders="$folders $1"; shift; done
     shift
+    if [ "$at_once" -gt 1 ]; then export BLOOD_CACHE_DIR="$HOME/.cache/bloodbit/check" BLOOD_CACHE_MAX_GB=20; fi
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     running=
