@@ -17,6 +17,8 @@ layout(location = 1) out vec2 old_moments;
 const int STEP = 2;
 #else
 layout(set = 0, binding = 3) uniform texture2D surfaces;
+layout(set = 0, binding = 4) uniform texture2D rays_;
+layout(set = 0, binding = 5) uniform texture2D drifts;
 const int STEP = 4;
 #endif
 
@@ -86,6 +88,12 @@ void main() {
     smooth_light();
 #ifdef WIDE
     painted.rgb *= texelFetch(surfaces, ivec2(gl_FragCoord.xy), 0).rgb;
+    float glint = texelFetch(rays_, ivec2(gl_FragCoord.xy), 0).a;
+    if (glint > 0.0) {
+        int shares = int(packHalf2x16(vec2(-texelFetch(drifts, ivec2(gl_FragCoord.xy), 0).z, 0.0)) & 0xffffu) - 1024;
+        vec2 share = vec2(shares / 175, shares % 175) / 174.0;
+        painted.rgb += glint * vec3(share, max(1.0 - share.r - share.g, 0.0));
+    }
 #ifdef AIR
     float far = abs(texelFetch(guides, ivec2(gl_FragCoord.xy), 0).w);
     if (far == 0.0) return;

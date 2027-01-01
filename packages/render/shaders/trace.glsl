@@ -7,11 +7,12 @@ layout(set = 0, binding = 3) uniform texture2DArray colours;
 layout(set = 0, binding = 4) uniform sampler tiled;
 layout(set = 0, binding = 5) uniform texture2D panorama;
 #ifndef HYBRID
+// The light without the glints, and how bright these are. They go round the filter: so they stay sharp, and no old picture has a part in them.
 layout(location = 0) out vec4 light;
 // The normal folded into two numbers, the name of the copy, and how far it is: below zero for mirrors and glass.
 // Where a smooth mirror shows a thing, the normal is that of the thing, and the name is below zero and of both.
 layout(location = 1) out vec4 guide;
-// How many pixels the place moved since the last picture, how far it was then (3 for what bent light shows, 2 for what lies behind flat glass, 1 for mirrors and glints, 0 for rougher metal, whose light follows what it shows), and how little its light depends on the eye.
+// How many pixels the place moved since the last picture, how far it was then (0 for metal and glass whose light follows what they show, and below it the colour of a glint), and how little its light depends on the eye.
 layout(location = 2) out vec4 drift;
 // The colour of the surface. The light is without it, so that the filter smooths only light.
 layout(location = 3) out vec4 surface;
@@ -366,20 +367,102 @@ vec2 medium(vec3 start, vec3 way, float limit) {
 
 float brightness_of(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
 
-// The way to the lamp or the sun that gives the most in the last `direct_light`, how far it is, and how bright without any shadow. Chance chooses among more than 8 lamps, so they are not in it.
-vec4 glint_from = vec4(0.0);
-float glint = 0.0;
+// The list of the lamps near a place: where it begins, or -1 for all lamps, and how long it is.
+ivec2 lamps_near(vec3 point) {
+    vec4 cells = rows[LAMP_CELLS];
+    if (cells.w > 0.0) {
+        ivec3 cell = ivec3(floor((point - cells.xyz) / cells.w)), many = ivec3(rows[LAMP_CELLS + 1].xyz);
+        if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, many))) {
+            int at = (cell.y * many.z + cell.z) * many.x + cell.x;
+            int list = int(rows[LAMP_CELLS + 2 + at / 4][at % 4]);
+            return ivec2(list / 512, list % 512);
+        }
+    }
+    return ivec2(-1, int(rows[0].z));
+}
 
-vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
+// The row of a lamp in such a list.
+int lamp_of(int first, int number) {
+    if (first >= 0) {
+        int place = first + number, two = int(rows[LAMP_CELLS + 514 + place / 8][place / 2 % 4]);
+        number = place % 2 == 0 ? two % 512 : two / 512;
+    }
+    return 8 + 3 * number;
+}
+
+// The way to a lamp, how far it is, and how much of its light comes here without a shadow.
+float lamp_reaches(vec3 lamp, float far, vec4 cone, vec3 point, out vec3 way, out float reach) {
+    way = lamp;
+    reach = 1e20;
+    if (far < 0.0) return 1.0;
+    if (cone.w < -2.0) {
+        vec3 across = normalize(cross(cone.xyz, abs(cone.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0)));
+        float radius = (-2.0 - cone.w) * sqrt(random_value());
+        float angle = 6.2831853 * random_value();
+        way += radius * (cos(angle) * across + sin(angle) * cross(cone.xyz, across));
+    }
+    way -= point;
+    reach = length(way);
+    if (reach >= far || reach <= 0.0001) return 0.0;
+    way /= reach;
+    float ratio = reach / far;
+    float fade = 1.0 - ratio * ratio * ratio * ratio;
+    float fall = fade * fade / max(reach * reach, 0.0001);
+    // The inverse area of a fixed-power emitter cancels the uniform area PDF.
+    if (cone.w < -2.0) return fall * max(0.0, dot(-way, cone.xyz));
+    return dot(-way, cone.xyz) < cone.w ? 0.0 : fall;
+}
+
+// A glint is the light of one lamp or of the sun on a smooth surface above this brightness.
+const float GLINT = 0.05;
+// A ray to a lamp costs much more than a look at it, so chance chooses among so many.
+#ifdef HYBRID
+const int LOOKS = 8;
+#else
+const int LOOKS = 16;
+
+// The light of all glints here. Each lamp has a place of its own on a smooth surface, so chance would miss most of them. Lamps with a surface are not in it, because chance chooses the place on them.
+vec3 glints_at(vec3 point, vec3 n, vec3 eye, Coat coat) {
+    vec3 sum = vec3(0.0);
+    ivec2 near = lamps_near(point);
+    float rays = 0.0, met = 0.0;
+    for (int i = -1; i < near.y; ++i) {
+        vec3 way = rows[1].xyz, value = SUN_LIGHT;
+        float reach = 1e20, shadow = rows[1].w;
+        if (i >= 0) {
+            int at = lamp_of(near.x, i);
+            vec4 lamp = rows[at], colour = rows[at+1], cone = rows[at+2];
+            if (cone.w < -2.0) continue;
+            value = colour.rgb * lamp_reaches(lamp.xyz, colour.w, cone, point, way, reach);
+            shadow = lamp.w;
+        }
+        value *= thrown(coat, n, eye, way);
+#ifdef AIR
+        if (i < 0 && brightness_of(value) > GLINT) value *= engine_air_sunlight(point);
+#endif
+        if (brightness_of(value) <= GLINT) continue;
+        // Where so many lamps meet that more rays would not pay, the others count as the first ones do.
+        float open = rays > 0.0 ? met / rays : 1.0;
+        if (shadow > 0.0 && rays < 8.0) {
+            open = transmission(lit_from(coat, point, way), way, reach, shadow > 1.0);
+            rays += 1.0;
+            met += open;
+        }
+        sum += value * (open * exp(-medium(point, way, reach).y));
+    }
+    return sum;
+}
+#endif
+
+// With `faint` without what `glints_at` has.
+vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat, bool faint) {
     vec3 light_here = vec3(0.0);
     vec3 sun = SUN_LIGHT * thrown(coat, n, eye, rows[1].xyz);
 #ifdef AIR
     // The light outside of the air, and what the air and the clouds leave of it here.
     if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) sun *= engine_air_sunlight(point);
 #endif
-    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(lit_from(coat, point, rows[1].xyz), rows[1].xyz, 1e20) : 1.0);
-    glint_from = vec4(rows[1].xyz, 1e4);
-    glint = brightness_of(light_here);
+    if (max(sun.r, max(sun.g, sun.b)) > UNSEEN && !(faint && brightness_of(sun) > GLINT)) light_here = sun * exp(-medium(point, rows[1].xyz, 1e20).y) * (rows[1].w > 0.0 ? visibility(lit_from(coat, point, rows[1].xyz), rows[1].xyz, 1e20) : 1.0);
     bool thick = coat.through.a > 0.0;
     if (thick && rows[1].w > 0.0) {
         vec3 inner = SUN_LIGHT * thrown_through(coat, n, rows[1].xyz);
@@ -388,57 +471,26 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
 #endif
         if (max(inner.r, max(inner.g, inner.b)) > UNSEEN) light_here += inner * part_through(coat, point, rows[1].xyz, 1e20) * exp(-medium(point, rows[1].xyz, 1e20).y);
     }
-    int count = int(rows[0].z), first = -1;
-    vec4 cells = rows[LAMP_CELLS];
-    if (cells.w > 0.0) {
-        ivec3 cell = ivec3(floor((point - cells.xyz) / cells.w)), many = ivec3(rows[LAMP_CELLS + 1].xyz);
-        if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, many))) {
-            int at = (cell.y * many.z + cell.z) * many.x + cell.x;
-            int list = int(rows[LAMP_CELLS + 2 + at / 4][at % 4]);
-            first = list / 512;
-            count = list % 512;
-        }
-    }
+    ivec2 near = lamps_near(point);
+    int count = near.y;
     if (count == 0) return light_here;
     // Keep one weighted light and trace one shadow ray, even for hundreds of lamps.
     vec3 chosen = vec3(0.0), chosen_inner = vec3(0.0), direction = vec3(0.0);
     float total = 0.0, distance = 0.0, target = 0.0;
     bool shadow = false, focused = false;
-    int tries = min(8, count);
+    int tries = min(LOOKS, count);
     for (int i = 0; i < tries; ++i) {
-        int number = count <= 8 ? i : min(int(random_value() * float(count)), count - 1);
-        if (first >= 0) {
-            int place = first + number, two = int(rows[LAMP_CELLS + 514 + place / 8][place / 2 % 4]);
-            number = place % 2 == 0 ? two % 512 : two / 512;
-        }
-        int at = 8 + 3 * number;
+        int at = lamp_of(near.x, count <= LOOKS ? i : min(int(random_value() * float(count)), count - 1));
         vec4 lamp = rows[at], colour = rows[at+1], cone = rows[at+2];
-        vec3 way = lamp.xyz;
-        float reach = 1e20, fall = 1.0;
-        if (colour.w >= 0.0) {
-            if (cone.w < -2.0) {
-                vec3 across = normalize(cross(cone.xyz, abs(cone.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0)));
-                float radius = (-2.0 - cone.w) * sqrt(random_value());
-                float angle = 6.2831853 * random_value();
-                way += radius * (cos(angle) * across + sin(angle) * cross(cone.xyz, across));
-            }
-            way -= point;
-            reach = length(way);
-            if (reach >= colour.w || reach <= 0.0001) continue;
-            way /= reach;
-            float ratio = reach / colour.w;
-            float fade = 1.0 - ratio * ratio * ratio * ratio;
-            fall = fade * fade / max(reach * reach, 0.0001);
-            // The inverse area of a fixed-power emitter cancels the uniform area PDF.
-            if (cone.w < -2.0) fall *= max(0.0, dot(-way, cone.xyz));
-            else if (dot(-way, cone.xyz) < cone.w) continue;
-        }
+        vec3 way;
+        float reach, fall = lamp_reaches(lamp.xyz, colour.w, cone, point, way, reach);
+        if (fall <= 0.0) continue;
         vec3 value = colour.rgb * thrown(coat, n, eye, way) * fall;
         vec3 inner = thick && lamp.w > 0.0 ? colour.rgb * thrown_through(coat, n, way) * fall : vec3(0.0);
+        if (faint && cone.w >= -2.0 && brightness_of(value) > GLINT) value = vec3(0.0);
         float weight = dot(value + inner, vec3(0.2126, 0.7152, 0.0722));
         if (weight <= UNSEEN) continue;
         total += weight;
-        if (weight > glint && count <= 8) { glint_from = vec4(way, reach); glint = weight; }
         if (random_value() * total < weight) {
             chosen = value;
             chosen_inner = inner;
@@ -456,6 +508,8 @@ vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) {
     }
     return light_here;
 }
+
+vec3 direct_light(vec3 point, vec3 n, vec3 eye, Coat coat) { return direct_light(point, n, eye, coat, false); }
 
 // A way in which a rough surface mirrors the eye, met as often as the eye sees such small mirrors.
 vec3 mirrored(vec3 n, vec3 eye, float rough) {
@@ -697,20 +751,6 @@ Mirror a_mirror(int at, Hit hit, vec3 way, vec3 normal, vec3 old_place) {
     return Mirror(bend_of(at, hit.triangle, normal), way, normal, old_place, normalize(vec3(dot(rows[at+6].xyz, own), dot(rows[at+7].xyz, own), dot(rows[at+8].xyz, own))));
 }
 
-// A fainter light on a mirror is no glint.
-const float GLINT = 0.05;
-// On bent glass the edge of a wider one would show, because what lies beside it moves in another way.
-const float BENT_GLINT = 0.3;
-
-// A glint on a mirror or a glass moves like the picture of its lamp, and not like what the mirror shows. With a name of its own it leaves no tail there. A still picture has no tail and needs none of this.
-void follow_glint(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 plain) {
-    vec4 before = screen_before * vec4(image_before(a_mirror(at, hit, way, normal, place_before(at, hit, point)), glint_from.w, point + reflect(way, normal) * glint_from.w), 1.0);
-    if (before.w <= 0.0) return;
-    guide.xyz = vec3(folded(normal), -60000.0);
-    surface.rgb = plain;
-    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 1.0, 0.25);
-}
-
 // A surface that turns the light from the eye, as it was in the last picture: how its normal changes on each way along it, and how much it bends the light, 0 for a mirror.
 struct Turn { vec3 place, normal, one, other, along_one, along_other; float index; };
 const int TURNS = 6;
@@ -816,7 +856,7 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     vec3 normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0), old_seen = vec3(0.0);
     float far = 1e4, name = 1000000.0, kinds = 0.0, steady = 1.0, pixel_width = width;
     // `known`: all turns are in the list, so a bent way can be followed.
-    bool bent = false, glass = false, known = true;
+    bool bent = false, known = true;
     turned = 0;
     for (int i = 0; i < 9; ++i) {
         int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
@@ -828,7 +868,6 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
         else if (thin && here.alpha < 0.99) return;
         else if ((kind & GLASSY) != 0 && here.alpha < 1.0) {
             float index = abs(rows[at+9].y);
-            glass = true;
             index = inside ? index : 1.0 / index;
             vec3 through = refract(way, here.normal, index);
             // It follows the brighter one of the two ways.
@@ -900,7 +939,7 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     if (before.w <= 0.0) return;
     guide.xyz = vec3(folded(normal), -1.0 - floor(kinds * 16.0) / 16.0 - name);
     // The lamps shine on the mirror itself too, and lie at another depth than what it shows, so no old picture counts without a look at those round it.
-    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, bent ? 3.0 : glass ? 2.0 : 1.0, min(steady, 0.25));
+    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 0.0, min(steady, 0.25));
     surface.rgb *= colour;
 }
 
@@ -928,6 +967,9 @@ void follow_shine(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 face)
     drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 0.0, max(drift.w, 0.25));
 }
 
+// On rougher metal and glass (the square of `roughness`) a lamp is no glint.
+const float SMOOTH_COAT = 0.07;
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float frames = rows[0].w;
@@ -951,6 +993,7 @@ void main() {
     int holes = 0;
     // The first choice between two ways: even over the neighbours and over the pictures, so it needs few of them.
     float choice = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + mod(frames, 1024.0) * 0.61803399);
+    vec3 sharp = vec3(0.0);
     guide = vec4(0.0);
     drift = vec4(0.0);
     surface = vec4(1.0);
@@ -1007,7 +1050,7 @@ void main() {
         // How often a ray follows the shine and not the matt part.
         float bright = dot(shine, vec3(0.2126, 0.7152, 0.0722)), matt = dot(coat.matt, vec3(0.2126, 0.7152, 0.0722));
         float part = bright / max(bright + matt, 0.0001);
-        bool clear = (thin && here.alpha < 0.99) || (kind & GLASSY) != 0;
+        bool clear = (thin && here.alpha < 0.99) || (kind & GLASSY) != 0, glass = (kind & GLASSY) != 0 && here.alpha < 1.0;
         if (!met) {
             met = true;
 #ifdef AIR
@@ -1037,6 +1080,13 @@ void main() {
             energy *= air_through;
         }
 #endif
+        bool smooth_ = bounce == 0 && coat.rough < SMOOTH_COAT && (clear || here.metal > 0.5);
+        if (smooth_ && !inside) {
+            Coat top = coat;
+            if (glass) { top.matt = vec3(0.0); top.base = vec3(reflection(abs(rows[at+9].y), 1.0)); }
+            // Chance says whether a ray goes through a thin thing, but a glint on it is there in each picture.
+            sharp += energy * (thin && clear ? here.alpha : 1.0) * glints_at(point + face * bias, normal, -way, top);
+        }
         if (thin) {
             bool through = choice >= here.alpha;
             choice = random_value();
@@ -1048,7 +1098,6 @@ void main() {
         if (!counted) result += energy * here.glow;
         origin = point + face * bias;
         vec3 eye = -way;
-        bool glass = (kind & GLASSY) != 0 && here.alpha < 1.0;
         float index = abs(rows[at+9].y);
         if (glass) { coat.matt = vec3(0.0); coat.base = vec3(reflection(index, 1.0)); }
         if (focused > 0 && !glass && matt > 0.0) {
@@ -1056,8 +1105,7 @@ void main() {
             focused = 0;
         }
         if (!glass || !inside) {
-            result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat));
-            if (bounce == 0 && guide.z < 0.0 && rows[7].w <= 0.0 && glint > (drift.z == 3.0 ? BENT_GLINT : GLINT) && visibility(origin, glint_from.xyz, glint_from.w) > 0.0) follow_glint(at, hit, way, normal, point, clear ? vec3(1.0) : max(coat.matt + shine + here.glow, vec3(0.01)));
+            result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat, smooth_ && !inside));
         }
         if (glass) {
             vec3 transmitted = refract(way, normal, inside ? index : 1.0 / index);
@@ -1106,7 +1154,13 @@ void main() {
             energy /= survive;
         }
     }
-    light = vec4(min(result / surface.rgb, vec3(65000.0)), 1.0);
+    light = vec4(min(result / surface.rgb, vec3(65000.0)), 0.0);
+    float all_ = sharp.r + sharp.g + sharp.b;
+    if (all_ <= 0.0) return;
+    // The shares of red and green as the bits of a number of 16 bits, which the card keeps as they are.
+    ivec2 share = ivec2(sharp.rg / all_ * 174.0 + 0.5);
+    light.a = min(all_, 65000.0);
+    drift.z = -unpackHalf2x16(uint(1024 + share.r * 175 + share.g)).x;
 }
 #endif
 #endif
