@@ -153,14 +153,14 @@ play convoy "$wait_long" far-5-from-the-store
 expect far-5-from-the-store ' 0 KB from the server, [1-9][0-9]* KB from the store.*way has 100 %'
 cp "$kept" "$code"
 
-# A day of one apple in the orchard, and three must land in the basket: nobody but the server says so. The apple can land in the basket by itself.
+# A day of five minutes in the orchard with a goal of 50 apples: nobody but the server says so. After a short day the question whether the game may send numbers would hide the goal.
 mkdir -p dist/far/settings
-sed -e 's/^apples = [0-9]*/apples = 1/' -e 's/^enough = [0-9]*/enough = 3/' examples/orchard/orchard.toml >dist/far/settings/orchard.toml
+sed -e 's/^apples = [0-9]*/apples = 60/' -e 's/^enough = [0-9]*/enough = 50/' -e 's/^pause = [0-9.]*/pause = 5.0/' examples/orchard/orchard.toml >dist/far/settings/orchard.toml
 serve dist/far 8124 settings/orchard.toml
 bring orchard
 play orchard "$wait_long" far-6-settings BLOODBIT_SERVER http://localhost:8124
 quiet
 if [ "$target" = android ]; then found=$(tesseract "$pictures/far-6-settings.png" - --psm 11 2>/dev/null | tr '\n' ' '); else found=$(swift tools/mobile/touch/words.swift "$pictures/far-6-settings.png"); fi
 echo "far-6-settings: $found"
-echo "$found" | grep -qE 'takes 3|of 3|done with 1 apples' || { echo "far-6-settings has not the values of the server"; status=1; }
+echo "$found" | grep -qE 'of ?[5S][0oO]' || { echo "far-6-settings has not the values of the server"; status=1; }
 exit "$status"
