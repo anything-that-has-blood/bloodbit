@@ -1,12 +1,12 @@
 #!/bin/sh
-# Asks the system what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box. Then it reads and writes the field of paint: `sh tools/hidden.sh sh tools/speech/linux.sh [COINS PAINT]`. Needs dbus-daemon, at-spi2-core and gdbus.
+# Asks the system what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box. Then it reads and writes the field of paint, and moves its caret: `sh tools/hidden.sh sh tools/speech/linux.sh [COINS PAINT]`. Needs dbus-daemon, at-spi2-core and gdbus.
 # It has a bus of its own, so nothing on the desktop hears it. The screen reader comes when the game runs already.
 set -e
 cd "$(dirname "$0")/../.."
 coins="${1:-dist/coins}"
 paint="${2:-dist/paint}"
 folder="$(mktemp -d)"
-trap 'kill $game $bus 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
+trap 'kill $game $bus $hears 2>/dev/null || true; wait 2>/dev/null || true; rm -r "$folder"' EXIT
 dbus-daemon --session --nofork --print-address=3 3> "$folder/address" 2> "$folder/log" &
 bus=$!
 for _ in $(seq 100); do [ -s "$folder/address" ] && break; sleep 0.1; done
@@ -28,7 +28,7 @@ fail() { echo "$1" >&2; cat "$folder/log" "$folder/game" >&2; exit 1; }
 ask() {
     to="$1" path="$2" method="$3"
     shift 3
-    gdbus call --address "$spoken" --dest "$to" --object-path "$path" --method "$method" "$@" 2>/dev/null < /dev/null || true
+    LC_ALL=C.UTF-8 gdbus call --address "$spoken" --dest "$to" --object-path "$path" --method "$method" "$@" 2>/dev/null < /dev/null || true
 }
 children() { ask "$1" "$2" $face.Accessible.GetChildren | grep -oE "'[^']*', *(objectpath )?'[^']*'" | sed -E "s/', *(objectpath )?'/ /; s/'//g"; }
 says() { echo "$(ask "$1" "$2" $face.Accessible.GetRoleName | cut -d"'" -f2)|$(ask "$1" "$2" $properties.Get $face.Accessible Name | cut -d"'" -f2)"; }
@@ -117,3 +117,38 @@ writes $face.EditableText.DeleteText 3 15
 text "Ada"
 finds "entry|Give them a name" "slider|Colour" "slider|Rough" "slider|Metal" "check box|They turn" "push button|By chance"
 echo "The screen reader wrote into the field and read it."
+
+# The fifth letter has four bytes, and two units in UTF-16. AT-SPI counts it as one.
+LC_ALL=C.UTF-8 gdbus monitor --address "$spoken" --dest "${app%% *}" > "$folder/heard" 2>&1 &
+hears=$!
+caret() { becomes "(<$1>,)" $field $properties.Get $face.Text CaretOffset; }
+waits grep -q "Monitoring signals" "$folder/heard"
+writes $face.EditableText.SetTextContents "'Zoë 💜 Ri'"
+becomes "(<8>,)" $field $properties.Get $face.Text CharacterCount
+becomes "(128156,)" $field $face.Text.GetCharacterAtOffset 4
+caret 8
+becomes "(0,)" $field $face.Text.GetNSelections
+writes $face.Text.SetCaretOffset 1
+caret 1
+writes $face.Text.AddSelection 4 6
+becomes "(1,)" $field $face.Text.GetNSelections
+becomes "(4, 6)" $field $face.Text.GetSelection 0
+caret 6
+writes $face.Text.RemoveSelection 0
+becomes "(0,)" $field $face.Text.GetNSelections
+# The caret stays behind what goes in.
+writes $face.EditableText.InsertText 7 "'o'" 1
+caret 8
+becomes "(111,)" $field $face.Text.GetCharacterAtOffset 7
+letter="$(ask $field $face.Text.GetCharacterExtents 0 'uint32 1' | sed 's/uint32//g; s/[^0-9-]/ /g')"
+room="$(ask $field $face.Component.GetExtents 'uint32 1' | sed 's/[^0-9-]/ /g')"
+set -- $letter $room
+[ $# = 8 ] && [ "$1" -ge "$5" ] && [ "$3" -gt 2 ] && [ "$3" -lt 40 ] && [ "$2" = "$6" ] || fail "The first letter is not in the field: $letter in $room"
+becomes "(0,)" $field $face.Text.GetOffsetAtPoint $(($1 + 1)) $(($2 + $4 / 2)) 'uint32 1'
+for event in "TextCaretMoved ('', 1, 0" "TextCaretMoved ('', 6, 0" "TextSelectionChanged (''" "TextChanged ('insert', 7, 1, <'o'>"; do
+    for _ in $(seq 100); do ! grep -qF "$event" "$folder/heard" || break; sleep 0.05; done
+    grep -qF "$event" "$folder/heard" || fail "Nobody heard $event in:
+$(cat "$folder/heard")"
+done
+kill $hears
+echo "The screen reader moved the caret, selected letters and heard of both."

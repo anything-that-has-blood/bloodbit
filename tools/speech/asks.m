@@ -11,7 +11,10 @@ enum { ASKED = 21, BUTTON_KIND = 2, CHECK_KIND, SLIDER_KIND, FIELD_KIND };
 enum { WIDE = 320, HIGH = 200 };
 static const uint64_t first = 1099511627790;
 static NSView* view;
-static int faults;
+static int faults, caret_moves;
+
+/* Stands before that of the system, which would not say what it was told. */
+void NSAccessibilityPostNotification(id part, NSAccessibilityNotificationName what) { caret_moves += part != nil && [what isEqual:NSAccessibilitySelectedTextChangedNotification]; }
 
 static void want(bool good, const char* what) {
     printf("%s %s\n", good ? "good " : "WRONG", what);
@@ -21,10 +24,11 @@ static void want(bool good, const char* what) {
 static NSArray* children(void) { return view.accessibilityChildren; }
 
 /* A control as the game tells it, with the words in it. Those behind each other in a menu are 40 pixels apart. */
-static void tell_field(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name, const char* inside) {
+static void tell_chosen(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name, const char* inside, uint32_t from, uint32_t pen, const float* edges, uint64_t count) {
     const float room[] = {10, 20 + 40 * (float)(node - first), 100, 30};
-    window_part(node, mark, kind, value, room, 4, (const uint8_t*)name, strlen(name), (const uint8_t*)inside, strlen(inside));
+    window_part(node, mark, kind, value, room, 4, (const uint8_t*)name, strlen(name), (const uint8_t*)inside, strlen(inside), from, pen, edges, count);
 }
+static void tell_field(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name, const char* inside) { tell_chosen(node, mark, kind, value, name, inside, 0, 0, NULL, 0); }
 static void tell(uint64_t node, uint32_t mark, uint32_t kind, double value, const char* name) { tell_field(node, mark, kind, value, name, ""); }
 
 /* The only control of the menu, with the keys. */
@@ -45,6 +49,7 @@ static Happening wish(void) {
 
 static bool of(Happening one, uint64_t node, uint32_t mark, uint32_t what, float value) { return one.kind == ASKED && one.key == (int64_t)node && one.clicks == mark && one.button == what && one.x == value; }
 static bool is(Happening one, uint32_t mark, uint32_t what, float value) { return of(one, first, mark, what, value); }
+static bool chooses(float from, float to) { const Happening one = wish(); return is(one, 30, CHOOSE, from) && one.y == to; }
 /* What the last wish writes. */
 static bool writes(const char* wanted) {
     static uint8_t text[4096];
@@ -104,7 +109,7 @@ int main(void) {
             && fabs(window.origin.y + view.bounds.size.height - 60 / dense - NSMaxY(there)) < 0.01, "a control says where it is on the screen");
         want([view accessibilityHitTest:NSMakePoint(NSMidX(there), NSMidY(there))] == all[2] && [view accessibilityHitTest:NSMakePoint(NSMaxX(there) + 5, NSMidY(there))] == view, "the control under the mouse is found");
         const float nowhere[4] = {0};
-        window_part(first + 1, 21, BUTTON_KIND, 0, nowhere, 4, (const uint8_t*)"Quit", 4, NULL, 0);
+        window_part(first + 1, 21, BUTTON_KIND, 0, nowhere, 4, (const uint8_t*)"Quit", 4, NULL, 0, 0, 0, NULL, 0);
         want([view accessibilityHitTest:NSMakePoint(NSMidX(there), NSMidY(there))] == view && NSEqualRects([all[2] accessibilityFrame], [view.window convertRectToScreen:view.bounds]), "one that the player must scroll to is not under the mouse, and has the place of the window");
 
         window_parts(menu, 1);
@@ -124,8 +129,37 @@ int main(void) {
         want(is(wish(), 30, WRITE, 0) && writes(""), "a field is emptied");
         [field setAccessibilityValue:@3], [field setAccessibilityValue:nil];
         want(wish().kind == 0, "a number is no text for a field");
+
+        /* The heart is two units of UTF-16 and one letter. Each letter is 10 pixels wide, and the field begins 4 pixels before the first one. */
+        const float edges[] = {4, 14, 24, 34, 44, 54, 64, 74, 84};
+        tell_chosen(first, 30, FIELD_KIND, 0, "Your name", "Zoë 💜 Ri", 8, 8, edges, 9);
+        want(field.accessibilityNumberOfCharacters == 9 && NSEqualRanges(field.accessibilitySelectedTextRange, NSMakeRange(9, 0)) && [field.accessibilitySelectedText isEqual:@""], "the caret stands behind the last letter");
+        caret_moves = 0;
+        tell_chosen(first, 30, FIELD_KIND, 0, "Your name", "Zoë 💜 Ri", 6, 4, edges, 9);
+        want(NSEqualRanges(field.accessibilitySelectedTextRange, NSMakeRange(4, 3)) && [field.accessibilitySelectedText isEqual:@"💜 "] && caret_moves == 1, "a letter of two units is chosen whole, also from behind");
+        want([[field accessibilityStringForRange:NSMakeRange(0, 3)] isEqual:@"Zoë"] && [[field accessibilityStringForRange:NSMakeRange(5, 1)] isEqual:@"💜"] && [[field accessibilityStringForRange:NSMakeRange(7, NSUIntegerMax - 7)] isEqual:@"Ri"]
+            && [[field accessibilityStringForRange:NSMakeRange(NSNotFound, 1)] isEqual:@""] && [[[field accessibilityAttributedStringForRange:NSMakeRange(2, 1)] string] isEqual:@"ë"], "the words are read in parts, and a place that there is not has none");
+        want(NSEqualRanges([field accessibilityRangeForIndex:5], NSMakeRange(4, 2)) && NSEqualRanges([field accessibilityRangeForIndex:9], NSMakeRange(9, 0)) && NSEqualRanges([field accessibilityRangeForLine:0], NSMakeRange(0, 9)) && [field accessibilityLineForIndex:4] == 0, "a letter says where it is, and all of them are one line");
+        const NSRect border = [field accessibilityFrame], heart = [field accessibilityFrameForRange:NSMakeRange(4, 2)];
+        want(fabs(heart.origin.x - border.origin.x - 44 / dense) < 0.01 && fabs(heart.size.width - 10 / dense) < 0.01 && NSMinY(heart) == NSMinY(border) && NSHeight(heart) == NSHeight(border), "a letter has its place on the screen");
+        want(NSEqualRanges([field accessibilityRangeForPosition:NSMakePoint(NSMidX(heart), NSMidY(heart))], NSMakeRange(4, 2)) && NSEqualRanges([field accessibilityRangeForPosition:NSMakePoint(NSMaxX(border), NSMidY(border))], NSMakeRange(9, 0)), "the letter under a point is found");
+        want(NSEqualRanges(field.accessibilityVisibleCharacterRange, NSMakeRange(0, 9)), "all letters are seen");
+        tell_chosen(first, 30, FIELD_KIND, 0, "Your name", "Zoë 💜 Ri", 6, 4, edges, 9);
+        want(caret_moves == 1, "the system hears of the caret only when it moves");
+        const float shifted[] = {-31, -21, -11, -1, 9, 19, 29, 100, 110};
+        tell_chosen(first, 30, FIELD_KIND, 0, "Your name", "Zoë 💜 Ri", 6, 4, shifted, 9);
+        want(NSEqualRanges(field.accessibilityVisibleCharacterRange, NSMakeRange(3, 5)), "letters that left the field are not seen");
+        [field setAccessibilitySelectedTextRange:NSMakeRange(4, 2)];
+        want(chooses(4, 5) && field.accessibilitySelectedTextRange.length == 3, "a screen reader chooses letters, and the field shows it only when the game says so");
+        [field setAccessibilitySelectedTextRange:NSMakeRange(7, 0)];
+        want(chooses(6, 6), "it moves the caret, and the game counts letters");
+        [field setAccessibilitySelectedTextRange:NSMakeRange(10, 0)];
+        want(wish().kind == 0, "a place behind the end is none for the caret");
+        [field setAccessibilitySelectedText:@"of "];
+        want(is(wish(), 30, WRITE, 2) && writes("Zoë of Ri"), "words take the place of the chosen ones, and the caret stays behind them");
+        want(may(field, @selector(accessibilitySelectedTextRange)) && may(field, @selector(setAccessibilitySelectedTextRange:)) && !may(all[2], @selector(accessibilitySelectedTextRange)) && !may(all[2], @selector(accessibilityStringForRange:)), "only a field has a caret");
         window_parts(NULL, 0);
-        [field setAccessibilityValue:@"Late"];
+        [field setAccessibilityValue:@"Late"], [field setAccessibilitySelectedTextRange:NSMakeRange(0, 1)], [field setAccessibilitySelectedText:@"x"];
         want(wish().kind == 0, "a field that is gone takes no words");
         want(children().count == 0 && view.accessibilityFocusedUIElement == view, "without a menu the window alone is there");
         SDL_Quit();

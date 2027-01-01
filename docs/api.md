@@ -367,7 +367,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Talks, choices and quests from a text file: `talk.open(mut app, "town")` in `start`, `call.part(mut me.talk, mut app)` in `fn parts` ([packages](packages.md)), or `me.talk.turn(mut app)` in `turn`, `me.talk.begin(mut app, "gate")`: [story.md](story.md), `examples/tale`. Styles in words: `"[b]bold[/] [#fc4]gold[/]"`.
 - Icons in words: `menu.icon("coin", "assets/coin.png")`, then `"12 [coin]"`. Arabic and Hebrew work at once, Chinese after `menu.letters_from("assets/noto.ttf")`.
 - Words in many languages from a file: `app.languages("words")`, `app.tell(label, "count", [("found", "3")])`, `app.word(name)`, `app.speak("de")`. Words for a sound: `app.subtitle(bark, "[A dog barks]")`.
-  Words for a screen reader: `app.announce(words)`. See [people.md](people.md).
+  Words for a screen reader: `app.announce(words)`. A test sees with `app.spots()` what one knows: `spot.caret_words()` says where the caret of a field stands and what is selected. See [people.md](people.md).
 - Ready: `app.pause_menu()` (go on, settings with sound, picture, screen ratio, language, size of words, subtitles and keys, start again, quit), `app.settings(panel)`, a check box of the game in them with `app.option("rain", "Rain")` and `app.chosen("rain")`, `menu.bag(panel, 6, 24)` with `menu.give`, `menu.take`, `menu.goods`, `menu.lay`,
   `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`, and arrows to what the camera does not see with `app.point_to(enemy, hero)`.
 

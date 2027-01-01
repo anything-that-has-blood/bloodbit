@@ -1,4 +1,4 @@
-# Asks Windows what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over UI Automation. Then it reads and writes the field of paint: `tools\speech\windows.ps1 [COINS PAINT]`.
+# Asks Windows what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over UI Automation. Then it reads and writes the field of paint, and moves its caret: `tools\speech\windows.ps1 [COINS PAINT]`.
 param([string]$coins = "dist\coins.exe", [string]$paint = "dist\paint.exe")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -7,6 +7,7 @@ $range = [System.Windows.Automation.RangeValuePattern]
 $invoke = [System.Windows.Automation.InvokePattern]
 $toggle = [System.Windows.Automation.TogglePattern]
 $value = [System.Windows.Automation.ValuePattern]
+$text = [System.Windows.Automation.TextPattern]
 $everything = [System.Windows.Automation.Condition]::TrueCondition
 $folder = Join-Path ([IO.Path]::GetTempPath()) "bloodbit-speech"
 # The key that opens the menu comes from a file. All the rest the screen reader does itself.
@@ -97,6 +98,43 @@ try {
     $field.SetValue($words)
     Wait-Until "The field has `"$words`"" { $field.Current.Value -ceq $words }
   }
+
+  # The fifth letter has two units of UTF-16.
+  $words = "Zo$([char]0xeb) $([char]0xd83d)$([char]0xdc9c) Ri"
+  $heart = $words.Substring(4, 2)
+  $inside = $menu[0].GetCurrentPattern($text::Pattern)
+  if ("$($inside.SupportedTextSelection)" -ne "Single") { throw "The field lets somebody select: $($inside.SupportedTextSelection)" }
+  # The events come on a thread without PowerShell, so a table of .NET takes them.
+  $heard = @{}
+  foreach ($kind in $text::TextSelectionChangedEvent, $text::TextChangedEvent) {
+    $heard[$kind.ProgrammaticName] = [System.Collections.Hashtable]::new()
+    $put = [Delegate]::CreateDelegate([System.Windows.Automation.AutomationEventHandler], $heard[$kind.ProgrammaticName], [System.Collections.Hashtable].GetMethod("set_Item"))
+    [System.Windows.Automation.Automation]::AddAutomationEventHandler($kind, $menu[0], [System.Windows.Automation.TreeScope]::Element, $put)
+  }
+  function Get-Selected { $inside.GetSelection()[0] }
+  function Get-Place($range) { $range.CompareEndpoints("Start", $inside.DocumentRange, "Start") }
+  $field.SetValue($words)
+  Wait-Until "The caret stands behind the last letter" { $inside.DocumentRange.GetText(-1) -ceq $words -and (Get-Selected).GetText(-1) -eq "" -and (Get-Place (Get-Selected)) -eq 9 }
+  $letter = Get-Selected
+  $steps = $letter.Move("Character", -4)
+  if ($steps -ne -4 -or (Get-Place $letter) -ne 4) { throw "4 letters back are $steps, to $(Get-Place $letter)" }
+  $letter.Select()
+  Wait-Until "The caret stands before the fifth letter" { (Get-Place (Get-Selected)) -eq 4 }
+  foreach ($unit in @("Character", $heart), @("Word", "$heart "), @("Line", $words)) {
+    $part = Get-Selected
+    $part.ExpandToEnclosingUnit($unit[0])
+    if ($part.GetText(-1) -cne $unit[1]) { throw "The $($unit[0]) at the caret is `"$($part.GetText(-1))`"" }
+  }
+  $letter.ExpandToEnclosingUnit("Character")
+  $letter.Select()
+  Wait-Until "The fifth letter is selected" { (Get-Selected).GetText(-1) -ceq $heart }
+  $first = $inside.DocumentRange
+  $first.ExpandToEnclosingUnit("Character")
+  $room = @($first.GetBoundingRectangles())
+  $around = $menu[0].Current.BoundingRectangle
+  if ($first.GetText(-1) -cne "Z" -or $room.Count -ne 1 -or $room[0].Width -lt 2 -or $room[0].Width -gt 40 -or -not $around.Contains($room[0])) { throw "The first letter `"$($first.GetText(-1))`" is at $room, and the field at $around" }
+  foreach ($kind in $heard.Keys) { Wait-Until "Somebody heard $kind" { $heard[$kind].Count -gt 0 } }
+  [System.Windows.Automation.Automation]::RemoveAllEventHandlers()
 } finally {
   Stop-Game
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $folder

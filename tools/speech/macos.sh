@@ -1,5 +1,5 @@
 #!/bin/sh
-# Asks macOS what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over the accessibility of the system. Then it reads and writes the field of paint: `sh tools/speech/macos.sh [COINS PAINT]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
+# Asks macOS what a screen reader finds in the pause menu of coins. It walks through the controls, gives one the keys, presses a button, moves a slider and switches a check box, over the accessibility of the system. Then it reads and writes the field of paint, also where its caret stands: `sh tools/speech/macos.sh [COINS PAINT]`. The terminal needs the right "Accessibility", and the game comes to the front. `inside.sh` needs neither.
 set -e
 cd "$(dirname "$0")/../.."
 coins="${1:-dist/coins}"
@@ -32,7 +32,7 @@ on run argv
     end tell
 end run
 END
-# `ID NUMBER keys`, `ID NUMBER set 50`, `ID NUMBER write WORDS`, `ID NUMBER at` or `ID NUMBER ACTION`: the number says which control it is, from 1.
+# `ID NUMBER keys`, `ID NUMBER set 50`, `ID NUMBER write WORDS`, `ID NUMBER insert WORDS` (at the caret, or for what is selected), `ID NUMBER count`, `ID NUMBER at` or `ID NUMBER ACTION`: the number says which control it is, from 1.
 cat > "$folder/use" <<'END'
 on run argv
     tell application "System Events"
@@ -45,6 +45,10 @@ on run argv
             set value of part to ((item 4 of argv) as integer)
         else if deed is "write" then
             set value of part to item 4 of argv
+        else if deed is "insert" then
+            set value of attribute "AXSelectedText" of part to item 4 of argv
+        else if deed is "count" then
+            return (value of attribute "AXNumberOfCharacters" of part as text) & "|" & (value of attribute "AXSelectedText" of part)
         else if deed is "at" then
             set {x, y} to position of part
             set {wide, high} to size of part
@@ -127,7 +131,12 @@ wait $game 2>/dev/null || true
 play paint "$paint"
 field() { finds "AXTextField|Give them a name|$1" "AXSlider|Colour|8" "AXSlider|Rough|26" "AXSlider|Metal|40" "AXCheckBox|They turn|1" "AXButton|By chance"; }
 field ""
-for words in "Ada Lovelace" "Zoë" ""; do
+for words in "Ada Lovelace" "Zoë" "" "Zoë 💜 Ri"; do
     use 1 write "$words" > /dev/null
     field "$words"
 done
+# The caret stands behind the last letter, and the system counts the heart as two.
+use 1 insert "o" > /dev/null
+field "Zoë 💜 Rio"
+got="$(use 1 count)"
+[ "$got" = "10|" ] || fail "The field has $got in place of 10 characters with none of them selected"

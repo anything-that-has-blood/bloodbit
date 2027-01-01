@@ -90,19 +90,20 @@ test "a screen reader reads a field letter by letter, and writes it" {
     assert words_of(told.gets("GetText", [0, 0xffffffff])) == "Zoë of Rio" && words_of(told.gets("GetText", [2, 4])) == "ë " && words_of(told.gets("GetText", [7, 3])) == ""
     assert told.gets("GetCharacterAtOffset", [2]) is .Some(letter) && number_at(letter.bytes.view_of(), 0) == 0xeb
     assert told.gets("GetCharacterAtOffset", [10]) is .Some(none) && number_at(none.bytes.view_of(), 0) == 0
-    for (name, at, size, wanted, from_, to) in [("GetStringAtOffset", 2u32, 0u32, "ë", 2u32, 3u32), ("GetStringAtOffset", 5, 1, "of ", 4, 7), ("GetStringAtOffset", 3, 3, "Zoë of Rio", 0, 10), ("GetStringAtOffset", 10, 1, "", 10, 10), ("GetTextAtOffset", 1, 2, "Zoë ", 0, 4), ("GetTextBeforeOffset", 5, 1, "Zoë ", 0, 4), ("GetTextAfterOffset", 5, 1, "Rio", 7, 10), ("GetTextBeforeOffset", 0, 0, "", 0, 0)] {
+    for (name, at, size, wanted, from_, to) in [("GetStringAtOffset", 2u32, 0u32, "ë", 2u32, 3u32), ("GetStringAtOffset", 5, 1, "of ", 4, 7), ("GetStringAtOffset", 3, 3, "Zoë of Rio", 0, 10), ("GetStringAtOffset", 10, 1, "", 10, 10), ("GetStringAtOffset", 10, 3, "Zoë of Rio", 0, 10), ("GetTextAfterOffset", 5, 5, "", 10, 10), ("GetTextBeforeOffset", 5, 5, "", 0, 0), ("GetTextAtOffset", 1, 2, "Zoë ", 0, 4), ("GetTextBeforeOffset", 5, 1, "Zoë ", 0, 4), ("GetTextAfterOffset", 5, 1, "Rio", 7, 10), ("GetTextBeforeOffset", 0, 0, "", 0, 0)] {
         let .Some(answer) = told.gets(name, [at, size]) else { assert false; return }
         let from = BusReader { bytes: answer.bytes.view_of().to_vec() }
         assert answer.shape == "sii" && from.text() == wanted && from.number() == from_ && from.number() == to
     }
     assert told.properties(names, .Control(field.clone()), TEXT).len() == 2 && told.answer(names, asked(path, TEXT, "GetNSelections", part(""))) is .Some(_)
-    assert told.wants("SetTextContents", words_part("Ada Lovelace")) is .Some((who, wish)) && who.node == 9 && wish == .Write("Ada Lovelace")
+    assert told.wants("SetTextContents", words_part("Ada Lovelace")) is .Some((who, wish)) && who.node == 9 && wish == .Write { words: "Ada Lovelace" }
     let more = part("isi")
     bus_number(mut more.bytes, 3)
     bus_text(mut more.bytes, "lä!")
     bus_number(mut more.bytes, 2)
-    assert told.wants("InsertText", move more) is .Some((_, inserted)) && inserted == .Write("Zoëlä of Rio")
-    assert told.wants("DeleteText", numbers_part([3, 0xffffffff])) is .Some((_, cut)) && cut == .Write("Zoë")
+    assert told.wants("InsertText", move more) is .Some((_, inserted)) && inserted == .Write { words: "Zoëlä of Rio", behind: 7 }
+    assert told.wants("DeleteText", numbers_part([3, 0xffffffff])) is .Some((_, cut)) && cut == .Write { words: "Zoë" }
+    assert told.wants("DeleteText", numbers_part([6, 4])) is .Some((_, turned)) && turned == .Write { words: "Zoë Rio".replace(" ", " of "), behind: 4 }
     assert told.wants("DeleteText", numbers_part([3])) is .None && told.wants("SetTextContents", part("")) is .None && told.wants("CutText", numbers_part([0, 2])) is .None
     let button = has(Told {}, [spot(9, .Button, "Go on")])
     assert button.wish(asked(path, EDITABLE_TEXT, "SetTextContents", words_part("Ada"))) is .None && button.answer(names, asked(path, TEXT, "GetText", numbers_part([0, 1]))) is .None
@@ -125,6 +126,39 @@ test "a screen reader hears which letters come into a field and go out of it" {
         assert std.text.join(heard, "; ") == wanted
     }
 }
+
+/// What a call about the words chooses, as `begin to pen`.
+fn Told.chooses(told: Told, name: str, numbers: [u32]) -> str {
+    let asks = asked("${CONTROL}9", TEXT, name, numbers_part(numbers))
+    let wanted = if told.wish(asks) is .Some((_, .Choose { from_, to })) { "$from_ $to" } else { "no" }
+    assert (answered(told, Names {}, asks) == 1) == (wanted != "no")
+    wanted
+}
+
+test "a screen reader knows where the caret of a field stands and what is selected, in letters, and sets both" {
+    let names = Names { me: ":1.5" }
+    // The field begins 4 pixels before its first letter, and the last letter is half out of sight.
+    let field = Spot { state: "Zoë 💜 Ri", from_: 6, pen: 4, edges: [4.0, 14.0, 24.0, 34.0, 44.0, 54.0, 64.0, 74.0, 84.0], place: geo.rect(100.0, 20.0, 79.0, 30.0), ..spot(9, .Field, "Your name") }
+    let told = has(Told { stands: geo.rect(1000.0, 500.0, 800.0, 600.0) }, [field.clone()])
+    assert field.caret_words() == "caret at 4 of 8, \"💜 \" selected" && spot(9, .Button, "Go on").caret_words() == ""
+    assert answered(told, names, asked("${CONTROL}9", TEXT, "GetNSelections", part(""))) == 1 && numbers(told.gets("GetSelection", [0])) == [4, 6]
+    let .Some(all) = told.answer(names, asked("${CONTROL}9", PROPERTIES, "Get", two_words(TEXT, "CaretOffset"))) else { assert false; return }
+    assert all.shape == "v" && number_at(all.bytes.view_of(), 4) == 4
+    assert told.state(.Control(field.clone())).1 == CAN_CHOOSE && told.state(.Control(field.clone())).0 & ONE_LINE != 0
+    for (name, asks, room) in [("GetCharacterExtents", [4u32, 1].to_vec(), [144i32, 20, 10, 30]), ("GetCharacterExtents", [7, 0], [1174, 520, 5, 30]), ("GetCharacterExtents", [8, 1], [179, 20, 0, 30]), ("GetRangeExtents", [0, 3, 1], [104, 20, 30, 30]), ("GetRangeExtents", [3, 0, 1], [134, 20, 0, 30])] { assert numbers(told.gets(name, asks)) == room }
+    for (x, letter) in [(145u32, 4i32), (101, 0), (178, 7), (99, -1)] { assert numbers(told.gets("GetOffsetAtPoint", [x, 30, 1])) == [letter] }
+    for (name, asks, wanted) in [("SetCaretOffset", [5u32].to_vec(), "5 5"), ("SetCaretOffset", [0xffffffff], "8 8"), ("SetCaretOffset", [], "no"), ("SetSelection", [0, 1, 3], "1 3"), ("SetSelection", [1, 1, 3], "no"), ("SetSelection", [0, 1], "no"), ("AddSelection", [1, 3], "no"), ("RemoveSelection", [0], "4 4"), ("RemoveSelection", [1], "no")] { assert told.chooses(name, asks) == wanted }
+    let bare = has(Told {}, [Spot { from_: 4, ..field.clone() }])
+    assert bare.chooses("AddSelection", [1, 99]) == "1 8" && bare.chooses("RemoveSelection", [0]) == "no" && numbers(bare.gets("GetNSelections", [])) == [0]
+    for (from_, pen, wanted) in [(6u64, 4u64, ""), (5, 4, "TextSelectionChanged"), (4, 4, "TextSelectionChanged"), (5, 5, "TextCaretMoved 5; TextSelectionChanged"), (4, 6, "TextCaretMoved 6")] {
+        let heard = [if one.name == "TextCaretMoved" { "${one.name} ${number_at(one.body, 8)}" } else { one.name.clone() } for one in told.events(names, .Part(Spot { from_, pen, ..field.clone() }))]
+        assert std.text.join(heard, "; ") == wanted
+    }
+    assert names_of(bare.events(names, .Part(Spot { from_: 5, pen: 5, ..field.clone() }))) == ["TextCaretMoved"]
+    assert has(Told {}, [spot(9, .Button, "Go on")]).chooses("SetCaretOffset", [0]) == "no"
+}
+
+fn two_words(one: str, other: str) -> Part { let both = part("ss"); bus_text(mut both.bytes, one); bus_text(mut both.bytes, other); both }
 
 test "a screen reader walks through all controls in their order, and hears which ones come and go" {
     let names = Names { me: ":1.5" }

@@ -28,13 +28,13 @@ static int waiting_count;
 void window_ask_paste(void) { if (waiting_count < (int)SDL_arraysize(waiting)) waiting[waiting_count++] = (Happening){.kind = PASTED}; }
 
 /* SDL keeps its events in a row that any thread may use, and a game that waits in `window_rest` wakes up. */
-void window_asked(uint64_t node, uint32_t mark, uint32_t wish, double value, const uint8_t* text, uint64_t length) {
+void window_asked(uint64_t node, uint32_t mark, uint32_t wish, double value, double until, const uint8_t* text, uint64_t length) {
     Happening* one = SDL_malloc(sizeof(*one));
     char* words = SDL_malloc(length + 1);
     if (!one || !words) { SDL_free(one), SDL_free(words); return; }
     if (length) memcpy(words, text, length);
     words[length] = 0;
-    *one = (Happening){.kind = ASKED, .button = wish, .clicks = mark, .key = (int64_t)node, .x = (float)value};
+    *one = (Happening){.kind = ASKED, .button = wish, .clicks = mark, .key = (int64_t)node, .x = (float)value, .y = (float)until};
     SDL_Event event = {.user = {.type = SDL_EVENT_USER, .data1 = one, .data2 = words}};
     if (!SDL_PushEvent(&event)) SDL_free(one), SDL_free(words);
 }
@@ -670,7 +670,7 @@ uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
 uint32_t window_listens(void) { return 0; }
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length, const uint8_t* words, uint64_t count) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length, (void)words, (void)count; }
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* name, uint64_t length, const uint8_t* words, uint64_t letters, uint32_t from, uint32_t pen, const float* edges, uint64_t count) { (void)node, (void)mark, (void)kind, (void)value, (void)room, (void)numbers, (void)name, (void)length, (void)words, (void)letters, (void)from, (void)pen, (void)edges, (void)count; }
 void window_parts(const uint64_t* nodes, uint64_t count) { (void)nodes, (void)count; }
 void window_keyed(uint64_t node) { (void)node; }
 int32_t window_wire(const uint8_t* place, uint64_t length) { return (void)place, (void)length, -1; }

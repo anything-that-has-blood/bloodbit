@@ -5,12 +5,16 @@
 #import <objc/runtime.h>
 #include <stdint.h>
 #include "said.h"
+#include "words.h"
 
 @interface BloodbitControl : NSAccessibilityElement
 @property uint64_t node;
 @property uint32_t mark, kind;
 @property NSRect room;
 @property(retain) id stand;
+/* In a field the ends of what is chosen, in units of UTF-16, and the place of each letter. */
+@property uint32_t from, pen;
+@property(retain) NSData* edges;
 @end
 
 static NSMutableArray<BloodbitControl*>* parts;
@@ -19,17 +23,28 @@ static NSWindow* place;
 static SDL_Window* shown;
 static bool heard;
 
+/* What only a field knows. Without this list the system would say that a button has words too. */
+static bool is_of_words(SEL what) {
+    const SEL all[] = {@selector(accessibilityNumberOfCharacters), @selector(accessibilitySelectedText), @selector(accessibilitySelectedTextRange), @selector(accessibilitySelectedTextRanges), @selector(accessibilityVisibleCharacterRange),
+        @selector(accessibilityInsertionPointLineNumber), @selector(accessibilityLineForIndex:), @selector(accessibilityRangeForLine:), @selector(accessibilityStyleRangeForIndex:), @selector(accessibilityStringForRange:),
+        @selector(accessibilityAttributedStringForRange:), @selector(accessibilityRangeForIndex:), @selector(accessibilityFrameForRange:), @selector(accessibilityRangeForPosition:),
+        @selector(setAccessibilitySelectedTextRange:), @selector(setAccessibilitySelectedTextRanges:), @selector(setAccessibilitySelectedText:)};
+    for (size_t i = 0; i < SDL_arraysize(all); i++) if (what == all[i]) return true;
+    return false;
+}
+
 @implementation BloodbitControl
 - (BOOL)isAccessibilityElement { return YES; }
 - (BOOL)isAccessibilityEnabled { return YES; }
 - (BOOL)isAccessibilityFocused { return self == control && place.keyWindow; }
 - (id)accessibilityValue { return self.stand; }
-- (void)dealloc { self.stand = nil; [super dealloc]; }
+- (void)dealloc { self.stand = nil, self.edges = nil; [super dealloc]; }
 
 /* The system wants points of the screen, which begin below. A control that the player must scroll to has the place of the whole view, because VoiceOver passes over what has no size. */
-- (NSRect)accessibilityFrame {
+- (NSRect)accessibilityFrame { return [self onScreen:self.room]; }
+- (NSRect)onScreen:(NSRect)room {
     NSView* view = place.contentView;
-    NSRect all = view.bounds, room = self.room;
+    NSRect all = view.bounds;
     const CGFloat dense = shown ? SDL_GetWindowPixelDensity(shown) : 1;
     if (!NSIsEmptyRect(room)) {
         room = NSMakeRect(room.origin.x / dense, room.origin.y / dense, room.size.width / dense, room.size.height / dense);
@@ -42,13 +57,14 @@ static bool heard;
 /* The wish goes to the next turn of the game. A control that is gone, or cannot do it, wants nothing. */
 - (BOOL)ask:(uint32_t)wish value:(double)value for:(BOOL)able {
     if (!able || [parts indexOfObjectIdenticalTo:self] == NSNotFound) return NO;
-    window_asked(self.node, self.mark, wish, value, NULL, 0);
+    window_asked(self.node, self.mark, wish, value, 0, NULL, 0);
     return YES;
 }
-- (void)write:(NSString*)words {
+/* So many letters stay behind the pen. */
+- (void)write:(NSString*)words behind:(uint32_t)letters {
     if ([parts indexOfObjectIdenticalTo:self] == NSNotFound) return;
     NSData* text = [words dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
-    window_asked(self.node, self.mark, WRITE, 0, text.bytes, text.length);
+    window_asked(self.node, self.mark, WRITE, letters, 0, text.bytes, text.length);
 }
 - (BOOL)presses { return self.kind == 2 || self.kind == 3; }
 - (BOOL)slides { return self.kind == 4; }
@@ -60,7 +76,7 @@ static bool heard;
 - (void)setAccessibilityValue:(id)value {
     if (self.writes) {
         if ([value isKindOfClass:NSAttributedString.class]) value = [value string];
-        if ([value isKindOfClass:NSString.class]) [self write:value];
+        if ([value isKindOfClass:NSString.class]) [self write:value behind:0];
         return;
     }
     const double to = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : -1;
@@ -71,7 +87,86 @@ static bool heard;
     if (what == @selector(accessibilityPerformIncrement) || what == @selector(accessibilityPerformDecrement)) return self.slides;
     if (what == @selector(setAccessibilityValue:)) return self.slides || self.writes;
     if (what == @selector(setAccessibilityFocused:)) return YES;
+    if (is_of_words(what)) return self.writes;
     return [super isAccessibilitySelectorAllowed:what];
+}
+
+/* The words of a field. The system counts units of UTF-16, and a place beyond the words is their end. */
+- (NSUInteger)units_inside { return self.writes ? [self.stand length] : 0; }
+- (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)self.units_inside; }
+- (NSRange)accessibilitySelectedTextRange { return NSMakeRange(MIN(self.from, self.pen), MAX(self.from, self.pen) - MIN(self.from, self.pen)); }
+- (NSArray<NSValue*>*)accessibilitySelectedTextRanges { return @[[NSValue valueWithRange:self.accessibilitySelectedTextRange]]; }
+- (NSString*)accessibilitySelectedText { return [self accessibilityStringForRange:self.accessibilitySelectedTextRange]; }
+- (NSInteger)accessibilityInsertionPointLineNumber { return 0; }
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index { return (void)index, 0; }
+- (NSRange)accessibilityRangeForLine:(NSInteger)line { return line == 0 ? NSMakeRange(0, self.units_inside) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)accessibilityStyleRangeForIndex:(NSInteger)index { return (void)index, NSMakeRange(0, self.units_inside); }
+- (NSString*)accessibilityStringForRange:(NSRange)range {
+    const NSRange whole = [self whole:range];
+    return self.writes ? [self.stand substringWithRange:whole] : nil;
+}
+- (NSAttributedString*)accessibilityAttributedStringForRange:(NSRange)range { return self.writes ? [[[NSAttributedString alloc] initWithString:[self accessibilityStringForRange:range]] autorelease] : nil; }
+- (NSRange)accessibilityRangeForIndex:(NSInteger)index {
+    const NSUInteger at = index < 0 ? NSNotFound : (NSUInteger)index;
+    return at < self.units_inside ? [self.stand rangeOfComposedCharacterSequenceAtIndex:at] : NSMakeRange(self.units_inside, 0);
+}
+- (NSRect)accessibilityFrameForRange:(NSRange)range {
+    const NSRange whole = [self whole:range];
+    NSRect room = self.room;
+    if (NSIsEmptyRect(room)) return NSZeroRect;
+    const CGFloat left = [self edge:whole.location];
+    /* The system takes a place without a width for none, and the caret is a line. */
+    room.size.width = MAX([self edge:NSMaxRange(whole)] - left, 1), room.origin.x = left;
+    return [self onScreen:room];
+}
+/* The letter under a point of the screen, or the end behind the last one. */
+- (NSRange)accessibilityRangeForPosition:(NSPoint)point {
+    const NSUInteger count = self.units_inside;
+    for (NSUInteger at = 0; at < count;) {
+        const NSRange letter = [self whole:NSMakeRange(at, 1)];
+        const NSRect room = [self accessibilityFrameForRange:letter];
+        if (point.x < NSMaxX(room)) return letter;
+        at = NSMaxRange(letter);
+    }
+    return NSMakeRange(count, 0);
+}
+- (NSRange)accessibilityVisibleCharacterRange {
+    const NSUInteger count = self.units_inside;
+    NSUInteger from = 0, to = count;
+    while (from < to && [self edge:from + 1] <= NSMinX(self.room)) from++;
+    while (to > from && [self edge:to - 1] >= NSMaxX(self.room)) to--;
+    return [self whole:NSMakeRange(from, to - from)];
+}
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+    if (!self.writes || range.location > self.units_inside || [parts indexOfObjectIdenticalTo:self] == NSNotFound) return;
+    const NSRange whole = [self whole:range];
+    window_asked(self.node, self.mark, CHOOSE, [self letter:whole.location], [self letter:NSMaxRange(whole)], NULL, 0);
+}
+- (void)setAccessibilitySelectedTextRanges:(NSArray<NSValue*>*)ranges { if (ranges.count == 1) [self setAccessibilitySelectedTextRange:ranges[0].rangeValue]; }
+- (void)setAccessibilitySelectedText:(NSString*)words {
+    if (!self.writes || ![words isKindOfClass:NSString.class]) return;
+    const NSRange chosen = self.accessibilitySelectedTextRange;
+    [self write:[self.stand stringByReplacingCharactersInRange:chosen withString:words] behind:[self letter:[self.stand length]] - [self letter:NSMaxRange(chosen)]];
+}
+
+/* The same range in the words, without half letters: one that is cut counts whole. */
+- (NSRange)whole:(NSRange)range {
+    const uint32_t count = (uint32_t)self.units_inside;
+    if (range.location >= count) return NSMakeRange(count, 0);
+    const uint32_t last = (uint32_t)(range.length > count - range.location ? count : NSMaxRange(range));
+    NSData* units = [self units];
+    const uint32_t from = words_place(units.bytes, count, (uint32_t)range.location);
+    uint32_t to = words_place(units.bytes, count, last);
+    if (to < last) to = words_next(units.bytes, count, A_LETTER, to);
+    return NSMakeRange(from, to - from);
+}
+- (NSData*)units { return [self.stand dataUsingEncoding:NSUTF16LittleEndianStringEncoding allowLossyConversion:YES]; }
+- (uint32_t)letter:(NSUInteger)at { return words_letter([self units].bytes, (uint32_t)[self.stand length], (uint32_t)at); }
+/* Where a letter begins in the window, as far as the player sees the field. */
+- (CGFloat)edge:(NSUInteger)at {
+    const uint32_t letter = [self letter:at];
+    if (letter >= self.edges.length / sizeof(float)) return NSMinX(self.room);
+    return NSMinX(self.room) + MIN(MAX(((const float*)self.edges.bytes)[letter], 0), NSWidth(self.room));
 }
 @end
 
@@ -119,7 +214,7 @@ static NSUInteger index_of(uint64_t node) {
     return NSNotFound;
 }
 
-void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length, const uint8_t* words, uint64_t letters) {
+void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, const float* room, uint64_t numbers, const uint8_t* text, uint64_t length, const uint8_t* words, uint64_t letters, uint32_t from, uint32_t pen, const float* edges, uint64_t count) {
     find_window();
     if (!place || kind < 1 || kind > 5 || numbers != 4) return;
     @autoreleasepool {
@@ -148,10 +243,19 @@ void window_part(uint64_t node, uint32_t mark, uint32_t kind, double value, cons
             NSAccessibilityPostNotification(part, NSAccessibilityTitleChangedNotification);
             if (part == control) window_tell(text, length);
         }
-        if (stand && ![stand isEqual:part.stand]) {
-            part.stand = stand;
-            NSAccessibilityPostNotification(part, NSAccessibilityValueChangedNotification);
+        const bool says = stand && ![stand isEqual:part.stand];
+        if (says) part.stand = stand;
+        bool moves = false;
+        if (kind == 5) {
+            NSData* units = part.units;
+            const uint32_t units_count = (uint32_t)[stand length];
+            from = words_unit(units.bytes, units_count, from), pen = words_unit(units.bytes, units_count, pen);
+            moves = part.from != from || part.pen != pen;
+            part.from = from, part.pen = pen;
+            part.edges = [NSData dataWithBytes:edges length:count * sizeof(float)];
         }
+        if (says) NSAccessibilityPostNotification(part, NSAccessibilityValueChangedNotification);
+        if (moves) NSAccessibilityPostNotification(part, NSAccessibilitySelectedTextChangedNotification);
     }
 }
 

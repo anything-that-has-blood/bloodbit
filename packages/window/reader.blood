@@ -7,15 +7,20 @@ namespace window
 /// A control that the player can reach. `state` are the words of the game for how it stands, where nobody has better ones, and those that stand in a field.
 /// `mark` comes back with each wish of a screen reader, so that the game knows a control that says something else by now.
 /// `place` is what the player sees of it, in pixels of the window, and `before` are words that came with the keys: "Paused".
-@derive(Eq) pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "", pub mark: u32 = 0, pub place: geo.Rect = geo.Rect {}, pub before: str = "" }
+/// In a field the pen stands before the letter `pen`, and the letters from there to `from_` are chosen. `edges` has the place where each letter begins and the end of the last one, in pixels to the right of `place`.
+@derive(Eq) pub struct Spot { pub node: u64, pub kind: Kind, pub name: str, pub state: str = "", pub mark: u32 = 0, pub place: geo.Rect = geo.Rect {}, pub before: str = "", pub from_: u64 = 0, pub pen: u64 = 0, pub edges: Vec<f32> = [] }
 
-/// What a screen reader wants of a control: press a button or switch a check box, move a slider a step down, a step up, or to a place from 0 to 100, give it the keys, or write a field anew.
-@derive(Eq) pub enum Wish { Press, Less, More, Set(f32), Keys, Write(str) }
+/// What a screen reader wants of a control: press a button or switch a check box, move a slider a step down, a step up, or to a place from 0 to 100, give it the keys, or write a field anew so that `behind` letters stay behind the pen.
+/// `Choose` marks letters of a field and puts the pen at `to`; the same place twice only moves the pen.
+@derive(Eq) pub enum Wish { Press, Less, More, Set(f32), Keys, Write { words: str, behind: u32 = 0 }, Choose { from_: u32, to: u32 } }
 
-pub fn Wish.number(wish: Wish) -> u32 { match wish { .Press => 1, .Less => 2, .More => 3, .Set(_) => 4, .Keys => 5, .Write(_) => 6 } }
-pub fn Wish.of(number: u32, value: f32, words: str) -> Wish { match number { 2 => .Less, 3 => .More, 4 => .Set(value), 5 => .Keys, 6 => .Write(words.clone()), _ => .Press } }
-pub fn Wish.value(wish: Wish) -> f32 { if wish is .Set(value) { value } else { 0.0 } }
-pub fn Wish.words(wish: Wish) -> str { if wish is .Write(words) { words.clone() } else { "" } }
+pub fn Wish.number(wish: Wish) -> u32 { match wish { .Press => 1, .Less => 2, .More => 3, .Set(_) => 4, .Keys => 5, .Write { .. } => 6, .Choose { .. } => 7 } }
+pub fn Wish.of(number: u32, value: f32, until: f32, words: str) -> Wish { match number { 2 => .Less, 3 => .More, 4 => .Set(value), 5 => .Keys, 6 => .Write { words: words.clone(), behind: whole(value) }, 7 => .Choose { from_: whole(value), to: whole(until) }, _ => .Press } }
+fn whole(value: f32) -> u32 { if value >= 0.0 && value < 4e9 { value.to_u32() } else { 0 } }
+pub fn Wish.value(wish: Wish) -> f32 { match wish { .Set(value) => value, .Write { behind, .. } => behind.to_f32(), .Choose { from_, .. } => from_.to_f32(), _ => 0.0 } }
+/// Where the pen goes when letters are chosen.
+pub fn Wish.until(wish: Wish) -> f32 { if wish is .Choose { to, .. } { to.to_f32() } else { 0.0 } }
+pub fn Wish.words(wish: Wish) -> str { if wish is .Write { words, .. } { words.clone() } else { "" } }
 
 /// The same control with its mark: its name, what it is, and whether a check box is on, as one number (FNV-1a). Where a slider stands and what is in a field are not in it, because it is still the one that was meant.
 pub fn Spot.marked(spot: Spot) -> Spot {
@@ -23,6 +28,17 @@ pub fn Spot.marked(spot: Spot) -> Spot {
     let mark = (2166136261u32 ^ kind).wrapping_mul(16777619)
     for one in std.bytes.of_str(spot.name) { mark = (mark ^ one.to_u32()).wrapping_mul(16777619) }
     Spot { mark, ..spot.clone() }
+}
+
+/// The letters of a field that are chosen, from the first to the one behind the last.
+pub fn Spot.chosen(spot: Spot) -> (u64, u64) { (std.num.min(spot.from_, spot.pen), std.num.max(spot.from_, spot.pen)) }
+
+/// Where the caret of a field stands and what is selected, in words: `caret at 4 of 10, "of" selected`. Empty for other controls.
+pub fn Spot.caret_words(spot: Spot) -> str {
+    if !(spot.kind is .Field) { return "" }
+    let letters = letters_of(spot.state)
+    let (from_, to) = spot.chosen()
+    "caret at ${spot.pen} of ${letters.len()}${if from_ < to && to <= letters.len() { ", \"${std.text.join(letters[from_..to].to_vec(), "")}\" selected" } else { "" }}"
 }
 
 /// What a screen reader learns, in this order in one turn. `Part`: a control is new, or something of it is. `Parts`: the numbers of all controls in their order, and those that are not among them are gone.
@@ -143,8 +159,10 @@ const SHOWN: u32 = 1 << 25
 const FOCUSABLE: u32 = 1 << 11
 const CHECKED: u32 = 1 << 4
 const EDITABLE: u32 = 1 << 7
-/// This one is in the second number.
+const ONE_LINE: u32 = 1 << 26
+/// These two are in the second number.
 const CHECKABLE: u32 = 1 << 9
+const CAN_CHOOSE: u32 = 1 << 6
 
 enum Thing { Program, Frame, Control(Spot) }
 
@@ -163,7 +181,7 @@ fn Told.state(told: Told, thing: Thing) -> (u32, u32) {
         .Control(spot) => {
             let keys = told.keys == spot.node
             let here = if told.spot(spot.node) is .None { FOCUSABLE } else { SEEN | FOCUSABLE | (if keys || spot.place.size.x > 0.0 { SHOWN } else { 0 }) | (if keys && told.keyed { FOCUSED } else { 0 }) }
-            match spot.kind { .Check(on) => (here | (if on { CHECKED } else { 0 }), CHECKABLE), .Field => (here | EDITABLE, 0), _ => (here, 0) }
+            match spot.kind { .Check(on) => (here | (if on { CHECKED } else { 0 }), CHECKABLE), .Field => (here | EDITABLE | ONE_LINE, CAN_CHOOSE), _ => (here, 0) }
         }
     }
 }
@@ -221,6 +239,7 @@ fn wish_for(spot: Spot, call: BusMessage) -> Option<Wish> {
     if call.face == COMPONENT && call.name == "GrabFocus" { return .Some(.Keys) }
     if call.face == ACTION && call.name == "DoAction" { return if Thing.Control(spot.clone()).press() is .Some(_) && asked.number() == 0 && !asked.broken { .Some(.Press) } else { .None } }
     if call.face == EDITABLE_TEXT && spot.kind is .Field { return written_anew(spot.state, call) }
+    if call.face == TEXT && spot.kind is .Field { return chosen_anew(spot, call) }
     if call.face != PROPERTIES || call.name != "Set" || !(spot.kind is .Slider(_)) || asked.text() != VALUE || asked.text() != "CurrentValue" || asked.shape() != "d" { return .None }
     let to = asked.real()
     if asked.broken || !(to >= 0.0 && to <= 100.0) { .None } else { .Some(.Set(to.to_f32())) }
@@ -251,26 +270,44 @@ fn edges_of(words: str) -> Vec<(u64, u64)> {
 /// The place of a letter that a call names. Less than 0 is the end.
 fn letter_at(number: u32, count: u64) -> u64 { let at = number.cast_signed(); if at < 0 { count } else { std.num.min(at.to_u64(), count) } }
 
-/// What stands in the field when a call to change it is done.
+/// What a call chooses in a field, or where it puts the pen. A field has one choice at most.
+fn chosen_anew(spot: Spot, call: BusMessage) -> Option<Wish> {
+    let asked = BusReader { bytes: call.body.clone() }
+    let count = letters_of(spot.state).len()
+    let chosen = spot.from_ != spot.pen
+    let (from_, to) = match call.name {
+        "SetCaretOffset" => { let at = letter_at(asked.number(), count); (at, at) }
+        "AddSelection" => { if chosen { return .None }; (letter_at(asked.number(), count), letter_at(asked.number(), count)) }
+        "SetSelection" => { if asked.number() != 0 { return .None }; (letter_at(asked.number(), count), letter_at(asked.number(), count)) }
+        "RemoveSelection" => { if asked.number() != 0 || !chosen { return .None }; (spot.pen, spot.pen) }
+        _ => return .None,
+    }
+    if asked.broken { .None } else { .Some(.Choose { from_: from_.to_u32(), to: to.to_u32() }) }
+}
+
+/// What stands in the field when a call to change it is done. The pen stays at the place of the change.
 fn written_anew(old: str, call: BusMessage) -> Option<Wish> {
     let asked = BusReader { bytes: call.body.clone() }
     let letters = letters_of(old)
     let count = letters.len()
+    let behind: u64 = 0
     let now = match call.name {
         "SetTextContents" => asked.text(),
         "InsertText" => {
             let at = letter_at(asked.number(), count)
             let more = letters_of(asked.text())
             let length = letter_at(asked.number(), more.len())
+            behind = count - at
             "${std.text.join(letters[0..at].to_vec(), "")}${std.text.join(more[0..length].to_vec(), "")}${std.text.join(letters[at..count].to_vec(), "")}"
         }
         "DeleteText" => {
             let (from_, to) = (letter_at(asked.number(), count), letter_at(asked.number(), count))
+            behind = count - std.num.max(from_, to)
             "${std.text.join(letters[0..from_].to_vec(), "")}${std.text.join(letters[std.num.max(from_, to)..count].to_vec(), "")}"
         }
         _ => return .None,
     }
-    if asked.broken { .None } else { .Some(.Write(now)) }
+    if asked.broken { .None } else { .Some(.Write { words: now, behind: behind.to_u32() }) }
 }
 
 /// The word round a letter, with the spaces behind it.
@@ -282,15 +319,29 @@ fn word_round(letters: [str], at: u64) -> (u64, u64) {
     (from_, to)
 }
 
-/// The letter (0), the word (1) or all of the field round a letter. Behind the last one there is nothing.
+/// The letter (0), the word (1) or all of the field round a letter. Behind the last one there is no letter and no word, but still the line.
 fn piece_round(letters: [str], at: u64, size: u32) -> (u64, u64) {
-    if at >= letters.len { (letters.len, letters.len) } else if size == 0 { (at, at + 1) } else if size == 1 { word_round(letters, at) } else { (0, letters.len) }
+    if size > 1 { (0, letters.len) } else if at >= letters.len { (letters.len, letters.len) } else if size == 0 { (at, at + 1) } else { word_round(letters, at) }
 }
 
-/// The answers about the words in a field, which has one line. Nobody hears where the pen of the player is, so it counts as at the end, and nothing is chosen.
-fn text_answer(words: str, call: BusMessage) -> Option<Part> {
+/// Where letters of a field are, as far as the player sees them, in a place that the field has.
+fn Spot.room_of(spot: Spot, whole: geo.Rect, from_: u64, to: u64) -> geo.Rect {
+    if to >= spot.edges.len() { return geo.Rect { at: whole.at } }
+    let (left, right) = (geo.clamp(spot.edges[from_], 0.0, whole.size.x), geo.clamp(spot.edges[to], 0.0, whole.size.x))
+    geo.rect(whole.at.x + left, whole.at.y, right - left, whole.size.y)
+}
+
+/// The letter at a place of a field, or the place behind the last one.
+fn Spot.letter_over(spot: Spot, x: f32) -> u64 {
+    for i in 1..spot.edges.len() { if x < spot.edges[i] { return i - 1 } }
+    letters_of(spot.state).len()
+}
+
+/// The answers about the words in a field, which has one line.
+fn Told.text_answer(told: Told, spot: Spot, call: BusMessage) -> Option<Part> {
     let asked = BusReader { bytes: call.body.clone() }
-    let letters = letters_of(words)
+    let letters = letters_of(spot.state)
+    let (first, last) = spot.chosen()
     let count = letters.len()
     match call.name {
         "GetText" => {
@@ -308,8 +359,8 @@ fn text_answer(words: str, call: BusMessage) -> Option<Part> {
             if call.name != "GetStringAtOffset" && size == 2 { size = 1 }
             let here = piece_round(letters, at, size)
             let (from_, to) = match call.name {
-                "GetTextBeforeOffset" => if here.0 == 0 { (0u64, 0u64) } else { piece_round(letters, here.0 - 1, size) },
-                "GetTextAfterOffset" => piece_round(letters, here.1, size),
+                "GetTextBeforeOffset" => if size > 1 || here.0 == 0 { (0u64, 0u64) } else { piece_round(letters, here.0 - 1, size) },
+                "GetTextAfterOffset" => if size > 1 { (count, count) } else { piece_round(letters, here.1, size) },
                 _ => here,
             }
             let one = part("sii")
@@ -318,8 +369,24 @@ fn text_answer(words: str, call: BusMessage) -> Option<Part> {
             bus_number(mut one.bytes, to.to_u32())
             .Some(one)
         }
-        "GetNSelections" => .Some(number_part("i", 0)),
-        "SetCaretOffset" | "AddSelection" | "RemoveSelection" | "SetSelection" => .Some(yes_part(false)),
+        "GetNSelections" => .Some(number_part("i", if first < last { 1 } else { 0 })),
+        "GetSelection" => { let one = part("ii"); let (from_, to) = if asked.number() == 0 { (first, last) } else { (0u64, 0u64) }; bus_number(mut one.bytes, from_.to_u32()); bus_number(mut one.bytes, to.to_u32()); .Some(one) }
+        "SetCaretOffset" | "AddSelection" | "RemoveSelection" | "SetSelection" => .Some(yes_part(told.wish(call) is .Some(_))),
+        "GetCharacterExtents" | "GetRangeExtents" => {
+            let from_ = letter_at(asked.number(), count)
+            let to = if call.name == "GetRangeExtents" { std.num.max(letter_at(asked.number(), count), from_) } else { std.num.min(from_ + 1, count) }
+            let room = spot.room_of(told.room(.Control(spot.clone()), asked.number()), from_, to)
+            let one = part("iiii")
+            for side in [room.at.x, room.at.y, room.size.x, room.size.y] { push_whole(mut one.bytes, side) }
+            .Some(one)
+        }
+        "GetOffsetAtPoint" => {
+            let point = geo.vec2(asked.number().cast_signed().to_f32(), asked.number().cast_signed().to_f32())
+            let room = told.room(.Control(spot.clone()), asked.number())
+            .Some(number_part("i", if asked.broken || !room.has(point) { 0xffffffff } else { spot.letter_over(point.x - room.at.x).to_u32() }))
+        }
+        "GetAttributeValue" => .Some(words_part("")),
+        "ScrollSubstringTo" | "ScrollSubstringToPoint" => .Some(yes_part(false)),
         "GetDefaultAttributes" | "GetDefaultAttributeSet" => .Some(list_part("a{ss}", 8) { mut _ => {} }),
         "GetAttributes" | "GetAttributeRun" => { let one = list_part("a{ss}ii", 8) { mut _ => {} }; bus_number(mut one.bytes, 0); bus_number(mut one.bytes, count.to_u32()); .Some(one) }
         _ => .None,
@@ -385,7 +452,7 @@ fn Told.placed(told: Told, names: Names, thing: Thing, call: BusMessage) -> Opti
 
 fn Told.properties(told: Told, names: Names, thing: Thing, face: str) -> Vec<(str, Part)> {
     if face == VALUE { return if thing is .Control(spot) && spot.kind is .Slider(at) { [("MinimumValue", real_part(0.0)), ("MaximumValue", real_part(100.0)), ("MinimumIncrement", real_part(0.0)), ("CurrentValue", real_part(at)), ("Text", words_part(spot.state))] } else { [] } }
-    if face == TEXT { return if thing is .Control(spot) && spot.kind is .Field { let count = letters_of(spot.state).len().to_u32(); [("CharacterCount", number_part("i", count)), ("CaretOffset", number_part("i", count))] } else { [] } }
+    if face == TEXT { return if thing is .Control(spot) && spot.kind is .Field { [("CharacterCount", number_part("i", letters_of(spot.state).len().to_u32())), ("CaretOffset", number_part("i", spot.pen.to_u32()))] } else { [] } }
     if face == ACTION { return if thing.press() is .Some(_) { [("NActions", number_part("i", 1))] } else { [] } }
     if face != ACCESSIBLE { return if thing is .Program { [("ToolkitName", words_part("bloodbit")), ("Version", words_part("")), ("ToolkitVersion", words_part("")), ("AtspiVersion", words_part("2.1")), ("InterfaceVersion", number_part("u", 1)), ("Id", number_part("i", 0))] } else { [] } }
     let (name, above) = match thing {
@@ -423,7 +490,7 @@ fn Told.answer(told: Told, names: Names, call: BusMessage) -> Option<Part> {
         }
     }
     if thing is .Control(spot) && spot.kind is .Field {
-        if call.face == TEXT { return text_answer(spot.state, call) }
+        if call.face == TEXT { return told.text_answer(spot, call) }
         if call.face == EDITABLE_TEXT { return .Some(yes_part(told.wish(call) is .Some(_))) }
     }
     if call.face == COMPONENT && !(thing is .Program) { return told.placed(names, thing, call) }
@@ -492,7 +559,11 @@ fn Told.news_of(told: Told, spot: Spot, mut all: Vec<BusMessage>) {
     let role = Thing.Control(spot.clone()).role().0
     if Thing.Control(was.clone()).role().0 != role { all.push(event(path, "Object", "PropertyChange", "accessible-role", 0, number_part("u", role))) }
     if was.called() != spot.called() { all.push(event(path, "Object", "PropertyChange", "accessible-name", 0, words_part(spot.called()))) }
-    if spot.kind is .Field && spot.state != was.state { new_words(path, was.state, spot.state, mut all) }
+    if spot.kind is .Field && was.kind is .Field {
+        if spot.state != was.state { new_words(path, was.state, spot.state, mut all) }
+        if spot.pen != was.pen { all.push(event(path, "Object", "TextCaretMoved", "", spot.pen.to_u32(), words_part(""))) }
+        if spot.chosen() != was.chosen() && (spot.from_ != spot.pen || was.from_ != was.pen) { all.push(event(path, "Object", "TextSelectionChanged", "", 0, words_part(""))) }
+    }
     if spot.kind != was.kind { match spot.kind { .Check(on) => all.push(changed(path, "checked", on)), .Slider(at) => all.push(event(path, "Object", "PropertyChange", "accessible-value", 0, real_part(at))), _ => {} } }
 }
 
@@ -581,7 +652,7 @@ fn serve(mut bus: Bus, reading: std.sync.Mutex<Reading>, buses: std.sync.Channel
     while !buses.is_closed() {
         for one in bus.read(.Some(LOOKS))? {
             if one.kind is .Call {
-                if told.wish(one) is .Some((spot, wish)) { Sdl.asked(spot.node, spot.mark, wish.number(), wish.value().to_f64(), std.bytes.of_str(wish.words())) }
+                if told.wish(one) is .Some((spot, wish)) { Sdl.asked(spot.node, spot.mark, wish.number(), wish.value().to_f64(), wish.until().to_f64(), std.bytes.of_str(wish.words())) }
                 bus.reply(told, names, one)?
             }
             if one.kind is .Answer && one.answers == hello {

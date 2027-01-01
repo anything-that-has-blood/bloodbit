@@ -52,11 +52,15 @@ const KNOB = 16;
 const PEN = 19;
 const PASTED = 20;
 const ASKED = 21;
+/// A page counts in UTF-16, where some letters have two units, and the game counts letters.
+const lettersOf = (text, units) => [...text.slice(0, units)].length;
+const unitsOf = (text, letters) => [...text].slice(0, letters).join("").length;
 /// The numbers of `window.Wish` that a page tells.
 const PRESS = 1;
 const SET = 4;
 const KEYS_TO = 5;
 const WRITE = 6;
+const CHOOSE = 7;
 const REFUSED_MS = 500;
 /// The controls of the menu as elements, by the numbers of `window_part`.
 const PARTS = { 1: ["div"], 2: ["button", "button"], 3: ["input", "checkbox"], 4: ["input", "range"], 5: ["input", "text"] };
@@ -422,16 +426,34 @@ export function windowCalls({ memory, canvas, files }) {
         element.focus({ preventScroll: true });
         leading = false;
     };
+    /// The same letters are chosen in the element as in the field of the game, and the caret stands at the same end.
+    const choose = ({ element, inside, from, pen }) => {
+        const [one, other] = [unitsOf(inside, from), unitsOf(inside, pen)];
+        const [start, end] = [Math.min(one, other), Math.max(one, other)];
+        const way = other < one ? "backward" : "forward";
+        if (element.selectionStart === start && element.selectionEnd === end && (start === end || element.selectionDirection === way)) return;
+        element.setSelectionRange(start, end, way);
+    };
+    /// Somebody moved the caret in the element, and not the game. While its words are not those of the game, they are on their way there.
+    const onChoice = () => {
+        const element = document.activeElement;
+        const part = [...parts.values()].find((one) => one.element === element);
+        if (part?.kind !== 5 || element.value !== part.inside) return;
+        const ends = [element.selectionStart, element.selectionEnd].map((units) => lettersOf(part.inside, units));
+        if (element.selectionDirection === "backward") ends.reverse();
+        if (ends[0] !== part.from || ends[1] !== part.pen) part.ask(CHOOSE, ends[0], "", ends[1]);
+    };
     const makePart = (node, kind) => {
         const [tag, type] = PARTS[kind];
         const element = Object.assign(document.createElement(tag), { tabIndex: -1 }, type ? { type } : { role: "group" });
         const part = { kind, element };
-        const ask = (button, x = 0, text = "") => waiting.push({ kind: ASKED, key: node, clicks: part.mark, button, x, text });
+        const ask = (button, x = 0, text = "", y = 0) => waiting.push({ kind: ASKED, key: node, clicks: part.mark, button, x, y, text });
+        part.ask = ask;
         // Here the words stay, so that quick ones after each other are not lost. When the game did not take them, they go.
         const write = () => {
             const to = element.value;
-            ask(WRITE, 0, to);
-            setTimeout(() => { if (element.value === to) element.value = part.inside; }, REFUSED_MS);
+            ask(WRITE, lettersOf(to.slice(element.selectionEnd), to.length), to);
+            setTimeout(() => { if (element.value === to && to !== part.inside) { element.value = part.inside; choose(part); } }, REFUSED_MS);
         };
         // The game decides how it stands, so the page shows that until the game says something else.
         if (kind === 4) element.addEventListener("input", () => { const to = Number(element.value); element.value = part.value; ask(SET, to); });
@@ -443,7 +465,7 @@ export function windowCalls({ memory, canvas, files }) {
         element.addEventListener("focus", () => { if (!leading) ask(KEYS_TO); });
         return part;
     };
-    const layPart = (node, mark, kind, value, [x, y, width, height], name, inside) => {
+    const layPart = (node, mark, kind, value, [x, y, width, height], name, inside, from, pen) => {
         const old = parts.get(node);
         const part = old?.kind === kind ? old : makePart(node, kind);
         const { element } = part;
@@ -453,11 +475,14 @@ export function windowCalls({ memory, canvas, files }) {
             if (old) old.element.replaceWith(element);
             if (had) lead(element);
         }
-        Object.assign(part, { mark, value, inside });
+        Object.assign(part, { mark, value, inside, from, pen });
         element.ariaLabel = name;
         if (kind === 3) element.checked = value !== 0;
         if (kind === 4) element.value = value;
-        if (kind === 5 && element.value !== inside) element.value = inside;
+        if (kind === 5) {
+            if (element.value !== inside) element.value = inside;
+            choose(part);
+        }
         const { left, top } = canvas.getBoundingClientRect();
         const put = { left: left + x / density(), top: top + y / density(), width: Math.max(width / density(), 1), height: Math.max(height / density(), 1) };
         for (const [side, pixels] of Object.entries(put)) element.style[side] = `${pixels}px`;
@@ -641,6 +666,7 @@ export function windowCalls({ memory, canvas, files }) {
     addEventListener("pagehide", dropSound);
     addEventListener("pageshow", comeBack);
     addEventListener("focus", comeBack);
+    document.addEventListener("selectionchange", onChoice);
     addEventListener("keydown", onKey);
     addEventListener("keyup", onKey);
     addEventListener("mouseup", onButton);
@@ -714,7 +740,7 @@ export function windowCalls({ memory, canvas, files }) {
         window_tell: tell,
         /// No page learns whether a screen reader is there.
         window_listens: () => 1,
-        window_part: (node, mark, kind, value, room, numbers, text, length, words, letters) => layPart(node, mark >>> 0, kind, value, new Float32Array(memory.bytes(room, numbers * 4).slice().buffer), memory.text(text, length), memory.text(words, letters)),
+        window_part: (node, mark, kind, value, room, numbers, text, length, words, letters, from, pen) => layPart(node, mark >>> 0, kind, value, new Float32Array(memory.bytes(room, numbers * 4).slice().buffer), memory.text(text, length), memory.text(words, letters), from, pen),
         window_parts: (nodes, count) => layParts(new BigInt64Array(memory.bytes(nodes, count * 8).slice().buffer)),
         window_keyed: giveKeys,
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),

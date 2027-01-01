@@ -123,7 +123,7 @@ A field in which the player writes shows Arabic letters unjoined and from left t
   `slider_on_drag_ended`, `line_edit_on_text_submitted`, `control_on_mouse_entered`, `control_on_mouse_exited`, and `control_on_mouse_pressed` for a panel or a drawing. `control_is_hovered`, `control_is_held` and `control_get_local_mouse_position` ask.
   With `control_set_mouse_filter(label, 1)` a label in a button gives the mouse on to the button. `control_set_mouse_default_cursor_shape(button, 2)` shows a hand.
 - **Words and icons**: `label_set_alignment`, `label_set_clip_text` and `label_set_text_overrun_behavior(label, 3)` (points at the end), `button_set_icon_alignment(button, 1, 0)` (the icon above the words),
-  `button_set_text_alignment`, `base_button_set_toggle_mode`, `line_edit_set_max_length` and `line_edit_select_all`.
+  `button_set_text_alignment`, `base_button_set_toggle_mode`, `line_edit_set_max_length`, `line_edit_select`, `line_edit_selection` and `line_edit_select_all`.
 - **Drawings**: `new_control` shows what `control_draw(node, strokes)` gives it, in points from its corner: `engine.Stroke` has `Disc`, `Box`, `Line`, `Shape`, `Path` (a line through points), `Lines` (many short ones, for a map), `Words`,
   `Picture` and `Frame` (a style box). Give new strokes only when something changed. A drawing feels no mouse until `control_set_mouse_filter(node, 0)`, and `control_set_clip(node, true)` cuts it off at its box.
 - **Colour and size of a whole panel**: `canvas_item_set_modulate(node, colour)` multiplies a control and all in it with a colour, `canvas_item_set_self_modulate` the control alone, and `control_set_scale` with `control_set_pivot_offset`
