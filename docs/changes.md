@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **How large a lump may hang in `grit`**: `land.most_lump`, 7,000 cells before and without it. With a smaller number the rock that tunnels go round stays where it is ([grit.md](grit.md)).
 - **No grain stays in the air after a dig in `grit`**: each cell near the tool is asked now whether something holds it. Before, single grains between the places that were asked stayed there.
 - **A pit with straight walls in a land of cells**: `land.hew` of `grit` digs as `land.dig` does, and asks the game about the place of each cell, so a game can let somebody dig exactly what the player drew ([grit.md](grit.md)).
 - **One job on all threads**: a job that is too much for one thread cuts its work with `split`, all threads do the parts, and `join` puts them together, as many rounds as it wants and with the same result on each number of threads. `bloodbit.Rounds`, and `fn rounds` in the game. The water of a 2D land takes 4.0 ms a turn in place of 6.0, and its light 0.35 in place of 1.2 (Ryzen 7 5700X) ([jobs.md](jobs.md#one-job-on-all-threads)). `bloodbit.visit` needs `std.tasks.Tasks` now.
