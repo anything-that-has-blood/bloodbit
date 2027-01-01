@@ -845,9 +845,13 @@ bool glass_before(vec3 way, vec3 old_seen, float width, float fine, out vec3 fir
     return false;
 }
 
+// The light of all glints that this pixel shows.
+vec3 sharp = vec3(0.0);
+
 // Takes what a smooth mirror shows in the place of the mirror, for the filter. It looks without the blur of the mirror, so that a pixel at an edge does not change what it shows.
 // It goes on through clear things, also those that bend the light, and over up to three mirrors.
-void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface here, float spread, float width) {
+// `energy`: how much of the light of the first thing comes to the eye. The glints on a second and a third mirror count here too.
+void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface here, float spread, float width, vec3 energy) {
     Mirror mirrors[3];
     float fars[3];
     int count = 0;
@@ -856,13 +860,20 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     vec3 normal = vec3(0.0, 0.0, 1.0), colour = vec3(1.0), old_seen = vec3(0.0);
     float far = 1e4, name = 1000000.0, kinds = 0.0, steady = 1.0, pixel_width = width;
     // `known`: all turns are in the list, so a bent way can be followed.
-    bool bent = false, known = true;
+    bool bent = false, known = true, only_mirrors = true;
     turned = 0;
     for (int i = 0; i < 9; ++i) {
         int at = COPIES + COPY * hit.copy, kind = int(rows[at+9].w);
         float rough = clamp(here.rough * here.rough, 0.001, 1.0), bias = max(0.0003, 0.000002 * length(point));
         vec3 origin = point - face * bias;
         bool thin = (kind & THIN) != 0 || rows[at+11].w > 0.0;
+        only_mirrors = only_mirrors && !thin && (kind & GLASSY) == 0 && here.metal > 0.5 && rough < 0.006;
+        if (only_mirrors && i < 3) {
+            Coat coat = coat_of(at, here.paint * (1.0 - here.metal), base_of(here), max(rough, 0.01 + spread), face, bias);
+            if (i > 0) sharp += energy * glints_at(point + face * bias, here.normal, -way, coat);
+            energy *= engine_shine_of(coat.base, sqrt(rough), max(-dot(here.normal, way), 0.0001));
+            spread += rough;
+        }
         if (thin && (here.alpha < 0.01 || (inside && (kind & BOTH) == 0))) {}
         else if (thin && here.alpha < 0.4) kinds = fract(kinds + rows[at+9].z * 0.61803399);
         else if (thin && here.alpha < 0.99) return;
@@ -922,6 +933,7 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
             width += spread * far;
             break;
         }
+        if (only_mirrors) energy *= exp(-medium(origin, way, hit.distance).y);
         point = origin + way * hit.distance;
         width += spread * hit.distance;
         here = hit_surface(hit, way, width, face, inside);
@@ -993,7 +1005,7 @@ void main() {
     int holes = 0;
     // The first choice between two ways: even over the neighbours and over the pictures, so it needs few of them.
     float choice = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + mod(frames, 1024.0) * 0.61803399);
-    vec3 sharp = vec3(0.0);
+    bool only_mirrors = true;
     guide = vec4(0.0);
     drift = vec4(0.0);
     surface = vec4(1.0);
@@ -1069,7 +1081,7 @@ void main() {
             if (water > 0.0 && rows[RAIN].y > 0.0) drift.w = min(drift.w, 0.1);
             if (!clear) surface.rgb = max(((kind & UNLIT) != 0 ? here.paint : coat.matt + shine) + here.glow, vec3(0.01));
             surface.a = clearness;
-            if (clear || (!thin && here.metal > 0.5 && rough < 0.006)) look_beyond(way, hit, point, face, inside, here, spread, width);
+            if (clear || (!thin && here.metal > 0.5 && rough < 0.006)) look_beyond(way, hit, point, face, inside, here, spread, width, energy);
             else if (!thin && here.metal > 0.5 && rough < BLURRED && rows[7].w <= 0.0 && !(water > 0.0 && rows[RAIN].y > 0.0)) follow_shine(at, hit, way, normal, point, face);
         }
 #ifdef AIR
@@ -1080,6 +1092,9 @@ void main() {
             energy *= air_through;
         }
 #endif
+        only_mirrors = only_mirrors && !thin && !clear && here.metal > 0.5 && rough < 0.006;
+        // `look_beyond` has the glints on a second and a third mirror.
+        bool beyond = only_mirrors && bounce > 0 && bounce < 3;
         bool smooth_ = bounce == 0 && coat.rough < SMOOTH_COAT && (clear || here.metal > 0.5);
         if (smooth_ && !inside) {
             Coat top = coat;
@@ -1105,7 +1120,7 @@ void main() {
             focused = 0;
         }
         if (!glass || !inside) {
-            result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat, smooth_ && !inside));
+            result += energy * (rows[3].rgb * coat.matt * here.open + direct_light(origin, normal, eye, coat, beyond || (smooth_ && !inside)));
         }
         if (glass) {
             vec3 transmitted = refract(way, normal, inside ? index : 1.0 / index);
