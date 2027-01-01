@@ -37,6 +37,7 @@ server=$!
 ) &
 # Else the first keyboard explains itself.
 xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+rm -f "$pictures"/report-2-sent-*.png "$pictures"/report-3-slept-*.png
 play others -only-testing:Touch/Touch/testCrashReport -only-testing:Touch/Touch/testKeyboard -only-testing:Touch/Touch/testPocket
 kill "$server" 2>/dev/null || true
 # Its second reminder would cover the count of coins.
@@ -48,6 +49,16 @@ expect() {
     found=$(swift "$here/words.swift" "$pictures/$1.png") || found=
     echo "$1: $found"
     echo "$found" | grep -qE "$2" || { echo "$1 does not show: $2"; status=1; }
+}
+# One of some pictures must show it.
+expect_some() {
+    for number in 1 2 3 4 5 6 7 8; do
+        found=$(swift "$here/words.swift" "$pictures/$1-$number.png") || found=
+        echo "$1-$number: $found"
+        if echo "$found" | grep -qE "$2"; then return; fi
+    done
+    echo "$1 never shows: $2"
+    status=1
 }
 expect touch-1-start '[0oO] ?of 12'
 expect touch-2-moved '[1-9] ?of 12'
@@ -63,10 +74,13 @@ expect touch-8-again '[0oO] ?von 12'
 grep -aE '^(bloodbit report 1|game: |version: |system: )' "$report" || true
 grep -aq '^bloodbit report 1' "$report" && grep -aq '^game: Coins' "$report" || { echo "No report came to the server"; status=1; }
 expect report-1-asked 'Send'
-expect report-2-sent 'Thank you'
-expect report-3-slept '[0oO] ?of 12'
-found=$(swift "$here/words.swift" "$pictures/report-3-slept.png") || found=
-! echo "$found" | grep -q 'Never ask' || { echo "A game that ended in its sleep asks for a report"; status=1; }
+expect_some report-2-sent 'Thank you'
+expect_some report-3-slept '[0oO] ?of 12'
+# Also later, so the last picture counts too.
+for number in 1 2 3 4 5 6 7 8; do
+    found=$(swift "$here/words.swift" "$pictures/report-3-slept-$number.png") || found=
+    ! echo "$found" | grep -q 'Never ask' || { echo "A game that ended in its sleep asks for a report"; status=1; break; }
+done
 expect keyboard-1-typed '[Mm]oon'
 # iOS once put its own "moon" behind the word.
 expect keyboard-2-closed '(^| )Moon( |$)'

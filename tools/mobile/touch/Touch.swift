@@ -33,6 +33,14 @@ final class Touch: XCTestCase {
         if !away { XCTAssertNotEqual(game.state, .notRunning, name) }
     }
 
+    /// Some pictures after each other, `name-1` to `name-8`, for what shows only a moment or comes late: a slow computer can stand still for half a minute. `run.sh` looks at all of them.
+    func keepSome(_ name: String) throws {
+        for number in 1...8 {
+            try keep("\(name)-\(number)")
+            sleep(2)
+        }
+    }
+
     func testFingersSleepAndSaves() throws {
         game.launch()
         sleep(6)
@@ -80,14 +88,13 @@ final class Touch: XCTestCase {
         sleep(6)
         try keep("report-1-asked")
         tapMenu(0, 63)
-        sleep(3)
-        try keep("report-2-sent")
+        try keepSome("report-2-sent")
         XCUIDevice.shared.press(.home)
         sleep(5)
         game.terminate()
         game.launch()
         sleep(6)
-        try keep("report-3-slept")
+        try keepSome("report-3-slept")
         game.terminate()
     }
 
