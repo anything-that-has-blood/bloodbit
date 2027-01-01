@@ -112,7 +112,7 @@ The four ready kinds have the form and the numbers of true aircraft. Tests fly e
 | Until it flies | 293 m, here 273 | | 480 m, here 507 | 493 m of water, here 525 |
 | Until it stands | 175 m, here 173 | | 600 m, here 643 | 179 m of water, here 190 |
 
-More tests beside numbers: the trainer cruises in 2,590 m at 124 knots the jet makes 750 km/h in 5,000 m and climbs 10.8 m/s in 6,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
+More tests beside numbers: the trainer cruises in 2,590 m at 124 knots, the jet makes 750 km/h in 5,000 m and climbs 10.8 m/s in 6,000 m, and the propeller of the trainer turns 2,300 to 2,400 times a minute at rest.
 
 A ceiling is the height where an aircraft still climbs 0.5 m/s. That of the jet holds only as its handbook flies it: it takes off with 4,300 kg, holds 500 km/h through the air (72.8 m/s on the dial at the top), and above 10,000 m its motor may only have the push that it can keep for hours, 1,500 of 1,720 kg. `ceiling_at` and `ceiling_gas` in `says` are these numbers. On the way up of 40 minutes it burns about 290 kg: our estimate from the push in the handbook and the 59 to 80 kg of fuel for a kilonewton in an hour, and it stands in `ceiling_weight`.
 
