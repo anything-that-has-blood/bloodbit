@@ -35,6 +35,7 @@ Places are in cells, `y` goes down, and speeds are in cells a second. A turn is 
 - `land.current(at)` is its speed at a place, and nothing where none is. `land.is_wet(land.spot(x, y))` asks one cell, and `land.amount()` counts all of it in drops.
 - `land.splashes` says where water hit something in the last turn and how hard: for mist and sounds.
 - `land.drain(at, wide, most)` takes at most so many drops away round a place and tells how many it got. Water behind a wall stays. With `pour` at another place it is a pump: `pour` tells how many drops found room, so a pump can give the rest back and no water is lost.
+- `land.water()` is all water as two lists of numbers for a save: runs of calm cells, and each moving drop with its speed. `land.fill(water)` brings it back into a land that was made without water.
 - Water deep below the surface is whole cells, and only the surface and streams are drops. A game sees no difference.
 
 ## Things that float
