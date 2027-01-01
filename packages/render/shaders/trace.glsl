@@ -11,7 +11,7 @@ layout(location = 0) out vec4 light;
 // The normal folded into two numbers, the name of the copy, and how far it is: below zero for mirrors and glass.
 // Where a smooth mirror shows a thing, the normal is that of the thing, and the name is below zero and of both.
 layout(location = 1) out vec4 guide;
-// How many pixels the place moved since the last picture, how far it was then (3 for what bent light shows, 2 for what lies behind flat glass, 1 for mirrors and glints), and how little its light depends on the eye.
+// How many pixels the place moved since the last picture, how far it was then (3 for what bent light shows, 2 for what lies behind flat glass, 1 for mirrors and glints, 0 for rougher metal, whose light follows what it shows), and how little its light depends on the eye.
 layout(location = 2) out vec4 drift;
 // The colour of the surface. The light is without it, so that the filter smooths only light.
 layout(location = 3) out vec4 surface;
@@ -904,6 +904,30 @@ void look_beyond(vec3 way, Hit hit, vec3 point, vec3 face, bool inside, Surface 
     surface.rgb *= colour;
 }
 
+// Metal that is rougher than this (the square of `roughness`) shows nothing that is worth a ray to follow it.
+const float BLURRED = 0.25;
+
+// A rougher metal shows things without sharp edges, so it keeps its own name, and only its light follows the thing in the middle of what it shows.
+void follow_shine(int at, Hit hit, vec3 way, vec3 normal, vec3 point, vec3 face) {
+    vec3 along = reflect(way, normal), start = point + face * max(0.0003, 0.000002 * length(point)), old_place = place_before(at, hit, point);
+    float far = 0.0;
+    Hit seen = Hit(-1, 0, 0.0, vec2(0.0));
+    for (int i = 0; i < 4; ++i) {
+        seen = cast_ray(start, along, 1e20, SEEN);
+        if (seen.copy < 0 || cover(seen) >= 0.01) break;
+        far += seen.distance + 0.0003;
+        start += along * (seen.distance + 0.0003);
+    }
+    vec3 old_seen = old_place + along * 1e4;
+    if (seen.copy >= 0) {
+        far += seen.distance;
+        old_seen = place_before(COPIES + COPY * seen.copy, seen, start + along * seen.distance);
+    } else far = 1e4;
+    vec4 before = screen_before * vec4(image_before(a_mirror(at, hit, way, normal, old_place), far, old_seen), 1.0);
+    if (before.w <= 0.0) return;
+    drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, 0.0, max(drift.w, 0.25));
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float frames = rows[0].w;
@@ -993,7 +1017,8 @@ void main() {
             energy *= air_through;
 #endif
             float far = perspective ? rows[7].x - dot(point - (screen_world * vec4(near, 1.0)).xyz, way) * view_ray.z : dot(point - (screen_world * vec4(near, 1.0)).xyz, way);
-            guide = vec4(folded(normal), rows[at+9].z, clear || (here.metal > 0.5 && rough < 0.06) ? -far : far);
+            // What blurs over some pixels may be smoothed over some pixels, so such metal is no mirror for the filter.
+            guide = vec4(folded(normal), rows[at+9].z, clear || (here.metal > 0.5 && rough < max(0.006, 3.0 * narrow)) ? -far : far);
             vec3 old_place = place_before(at, hit, point);
             vec4 before = screen_before * vec4(old_place, 1.0);
             if (before.w > 0.0) drift = vec4(gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * screen_size.xy, perspective ? before.w : far, mix(0.1, 1.0, max(smoothstep(0.1, 0.35, rough), 1.0 - 10.0 * part)));
@@ -1002,6 +1027,7 @@ void main() {
             if (!clear) surface.rgb = max(coat.matt + shine + here.glow, vec3(0.01));
             surface.a = clearness;
             if (clear || (!thin && here.metal > 0.5 && rough < 0.006)) look_beyond(way, hit, point, face, inside, here, spread, width);
+            else if (!thin && here.metal > 0.5 && rough < BLURRED && rows[7].w <= 0.0 && !(water > 0.0 && rows[RAIN].y > 0.0)) follow_shine(at, hit, way, normal, point, face);
         }
 #ifdef AIR
         else if (background) {

@@ -73,7 +73,7 @@ void main() {
         ivec2 at = base + step;
         if (any(lessThan(at, ivec2(0))) || any(greaterThan(at, last))) continue;
         vec4 there = texelFetch(old_guides, at, 0);
-        if (there.z != here.z || there.w * here.w <= 0.0 || (here.z >= 0.0 && abs(abs(there.w) - drift.z) > 0.03 * drift.z) || dot(unfolded(there.xy), normal) < 0.8) continue;
+        if (there.z != here.z || there.w * here.w <= 0.0 || (here.z >= 0.0 && drift.z > 0.0 && abs(abs(there.w) - drift.z) > 0.03 * drift.z) || dot(unfolded(there.xy), normal) < 0.8) continue;
         float w = (step.x == 1 ? part.x : 1.0 - part.x) * (step.y == 1 ? part.y : 1.0 - part.y);
         old += texelFetch(old_light, at, 0) * w;
         old_square += texelFetch(old_moments, at, 0).rg * w;
@@ -86,10 +86,13 @@ void main() {
     }
     old /= total;
     old_square /= total;
-    bool mirror = here.w < 0.0 && here.z >= 0.0;
+    bool follows = here.z >= 0.0 && drift.z == 0.0;
+    bool mirror = here.w < 0.0 && here.z >= 0.0 && !follows;
     bool quiet = rows[2].w > 0.0 && !mirror;
     // The light itself may have changed, so what the pictures before say must be near what the rays say now.
-    if (!quiet) old.rgb = clamp(old.rgb, mean - 0.5 * spread, mean + 0.5 * spread);
+    // Few of the rays round a pixel meet a bright place, so a narrow band makes metal darker while something moves.
+    float band = follows ? 1.5 : 0.5;
+    if (!quiet) old.rgb = clamp(old.rgb, mean - band * spread, mean + band * spread);
     // Shine moves over a surface when the camera moves.
     else if (drift.w < 1.0) old.rgb = clamp(old.rgb, mean - 4.0 * drift.w * spread, mean + 4.0 * drift.w * spread);
     float age = min(old.w + 1.0, quiet ? 64.0 * drift.w : mirror ? 8.0 : 10.0);

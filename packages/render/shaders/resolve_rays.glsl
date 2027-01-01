@@ -48,7 +48,7 @@ void smooth_light() {
     old_moments = texelFetch(moments, pixel, 0).rg;
 #endif
     painted = sample_at(pixel);
-    if (rows[7].z == 0.0 || here.w == 0.0 || (here.w < 0.0 && STEP > (here.z < 0.0 ? 2 : 1))) return;
+    if (rows[7].z == 0.0 || here.w == 0.0 || (here.w < 0.0 && STEP > 2)) return;
     ivec2 last = textureSize(samples, 0) - 1;
     float noise = 0.0, parts = 0.0;
     for (int y = -1; y <= 1; ++y) {
