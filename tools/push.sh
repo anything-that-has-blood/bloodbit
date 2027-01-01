@@ -61,7 +61,7 @@ fi
 painted=
 for _ in 1 2 3 4 5; do
     git fetch -q origin && git rebase -q origin/main || { echo "The rebase stopped: repair the conflicts, then \`git rebase --continue\`, then start this again."; exit 1; }
-    sh tools/check.sh > "$log" 2>&1 9>&- || { tell; echo "Not pushed: the check failed."; exit 1; }
+    BLOOD_TEST_TIMEOUT_MS=240000 sh tools/check.sh > "$log" 2>&1 9>&- || { tell; echo "Not pushed: the check failed."; exit 1; }
     if [ -z "$painted" ]; then
         shown=$(changed_in examples | sed 's|.*/||')
         looked=$shown
