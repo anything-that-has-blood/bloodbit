@@ -40,6 +40,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Climb a wall, hang on a ledge** (parkour, ledge grab, pull up, mantle, vault, jump over a fence, shimmy, free running, hands on the edge): `feats.Mover`, see [feats.md](feats.md#over-walls), [bailey](../examples/bailey/bailey.blood)
 - **Force feedback** (push back, road feel, vibration of the wheel, spring, damper): `app.grip`, see [devices.md](devices.md#force), [kart](../examples/kart/kart.blood)
 - **A camera** (follow, orbit, top view, zoom, shake, cut, collision, cinematic): `app.orbit`, `app.walk`, `bloodbit.Follow`, `scene.shake`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **Pixel art that turns and grows** (hard edges, blurry sprites, nearest filter, crisp pixels, lamps on pixel art): `board.hard` of `drawn`, see [drawn.md](drawn.md#pictures)
 - **A camera in 2D** (follow the hero, side view, scroll): `screen.follow`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood)
 - **A camera over a town** (strategy, rts, top down, bird, pan, city builder): `app.survey`, `app.look_to`, `app.look_after`, [knoll](../examples/knoll/knoll.blood), [mayor](../examples/mayor/mayor.blood)
 - **Several views** (split screen, minimap, mirror, portal, security camera, two players): `scene.split`, `scene.inset`, `scene.mirror`, `scene.portal`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)

@@ -1,7 +1,7 @@
 # Sharp pictures in two dimensions
 
 The package `drawn` is for games with detailed drawings: platform games, cards, puzzles. The card draws thousands of pictures in the resolution of the window.
-For large pixels take [`pixel`](pixel.md) instead. The physics of `flat` works with both, in the same measures: x is right, y is down.
+For large pixels take [`pixel`](pixel.md) instead, or `board.hard` [below](#pictures) when they turn, grow and stand in the light of lamps. The physics of `flat` works with both, in the same measures: x is right, y is down.
 The example is [`stroll`](../examples/stroll/stroll.blood).
 
 ```blood
@@ -33,6 +33,7 @@ A game puts everything again in each turn, as with `pixel`. What is not on the w
 - `x.normal.png` beside `x.png` are the directions of its surface. `--bumps` makes them for all others, as if each drawing swells from its edge to its middle.
 - A drawing that goes to the left and right end of its file can be laid beside itself without a seam: `board.row(art, at)` fills the width of the window with it.
 - `arts.reel(mut app, "run", 12.0)` takes `run-1`, `run-2` and so on; `board.art(reel.at(app.time), at)` shows the one of this moment.
+- **Pixel art**: `board.hard = true` before `board.arts`. Each pixel of the picture then keeps its hard edge at each size and turn, and nothing of its neighbours in the file shows at its border. Without it a small drawing that is laid larger becomes soft.
 - Labels of `Lay`: `size`, `stretch`, `turn`, `flip`, `colour` (is multiplied), `alpha`, `over` (what has more lies over what has less in one layer; for a game seen from above give the y of the feet).
 
 ## Layers and the window
