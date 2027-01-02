@@ -1,0 +1,78 @@
+/// A module of the page alone in a true browser, without a game and without a graphics card.
+namespace bit
+
+enum Move {
+    /// Opens one of the pages.
+    Open(str)
+    /// From now on the browser is that of a phone.
+    Phone
+    /// Runs code, as after a press of the player, and keeps nothing.
+    Press(str)
+    /// A finger comes down and lifts.
+    Tap(u32, u32)
+    /// Keeps the value of the code as soon as it is the wanted one, or the last one after 5 s.
+    Until(str, str)
+}
+
+fn Talk.moves(mut me: Talk, socket: std.os.Fd, port: u16, moves: [Move]) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let kept: Vec<str> = []
+    for one in moves {
+        match one {
+            .Open(page) => { let _ = me.ask(socket, "Page.navigate", "{\"url\":\"http://127.0.0.1:$port/$page\"}")? }
+            .Phone => {
+                let _ = me.ask(socket, "Emulation.setDeviceMetricsOverride", "{\"width\":844,\"height\":390,\"deviceScaleFactor\":1,\"mobile\":true}")?
+                let _ = me.ask(socket, "Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")?
+            }
+            .Press(code) => { let _ = me.ask(socket, "Runtime.evaluate", "{\"expression\":${in_json(code)},\"userGesture\":true}")? }
+            .Tap(x, y) => {
+                let _ = me.ask(socket, "Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$x,\"y\":$y}]}")?
+                let _ = me.ask(socket, "Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+            }
+            .Until(code, wanted) => {
+                let found = ""
+                for _ in 0..100u32 {
+                    found = me.value(socket, code)?
+                    if found == wanted { break }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                }
+                kept.push(move found)
+            }
+        }
+    }
+    kept
+}
+
+/// Hands out these pages beside the modules of the page of a game, and plays them. `.None` where no browser is.
+fn played_alone(pages: [(str, str)], moves: [Move]) -> Option<Vec<str>> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let program = find_browser() catch { Trouble { .. } => { say("not tried, because no Chrome is here"); return .None } }
+    let folder = std.testing.TempDir.new()?
+    defer try folder.close()
+    let (files, home) = ("${folder.path()}/pages", "${folder.path()}/home")
+    std.sys.Fs.make_dir_all(files)?
+    std.sys.Fs.make_dir_all(home)?
+    for (name, text) in pages { std.sys.write_text("$files/$name", text)? }
+    for name in names_in("packages/web/page", ".js") ?? [] { std.sys.Fs.write("$files/$name", std.sys.Fs.read("packages/web/page/$name")?)? }
+    let command = std.sys.command(program)
+    command.args = browser_words(home, true)
+    let listener = fileserver.open(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let over = std.sync.Atomic.new<bool>(false)
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .File { path: "$home/said" }, own_group: false, reset_sigpipe: false })?
+    let kept: Vec<str> = scope {
+        let served = fork { fileserver.serve(listener, files, fileserver.Weather {}, over) }
+        let kept: Vec<str> = try {
+            let (socket, talk) = greeted(mut child, home, 20 * A_SECOND)?
+            defer std.sys.Net.close_quiet(move socket)
+            talk.moves(socket, port, moves)?
+        } catch { Trouble { message } => [message.clone()], std.sys.IoError { path, kind } => ["$path: $kind"] }
+        over.store(true, .Release)
+        std.tasks.Task.join_ok(move served)
+        kept
+    }
+    std.sys.Process.kill(child.pid().to_u64(), 15) ?? {}
+    let _ = child.wait_within(5 * A_SECOND) ?? .None
+    std.sys.IoChild.abort(move child)
+    say(std.text.join(kept, ", "))
+    .Some(kept)
+}

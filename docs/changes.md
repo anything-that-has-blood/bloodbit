@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Phones in a page**: `app.fingers()` is true on a phone also while `app.touch` shows no button, as in the apps. In full screen the stick and the buttons stay on the glass: `app.full_screen(true)` takes the whole page and no longer the canvas alone. In the page of another site, such as itch.io, a tap gives the game the keys, so `app.desk.keyed` is true there and a game that pauses without the keys goes on. A game does nothing for it.
 - **Water in a save**: `land.water` of `grit` tells all water as numbers, each moving drop with its speed, and `land.fill` brings it back ([grit.md](grit.md)).
 - **A pump in a land of cells**: `land.drain` of `grit` takes water away round a place and tells how many drops, and `land.pour` lets them out somewhere else and tells how many found room ([grit.md](grit.md)).
 - **A save in the middle of a fall**: `land.is_loose` of `grit` tells which cells fall now, and `land.let_loose` lets them fall again after loading ([grit.md](grit.md)).
