@@ -357,7 +357,7 @@ function makeGlass(waiting, canvas) {
             Object.assign(element.style, { left: `${left + x}px`, top: `${top + y}px`, width: `${wide}px`, height: `${high}px` });
             pieces.set(number, { ...wish, element, round: kind !== "steer", side: SIDES_OF_KINDS[kind] });
         }
-        return Number(wishes.length > 0);
+        return 1;
     };
 }
 
@@ -659,6 +659,8 @@ export function windowCalls({ memory, canvas, files }) {
 
     for (const kind of ["pointerdown", "pointermove", "pointerup", "pointerleave"]) canvas.addEventListener(kind, onPen);
     for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) canvas.addEventListener(kind, onFinger, { passive: false });
+    // A finger gives a frame in the page of another site no keys, because the game keeps its touch from the browser. Some browsers allow this only when it lifts.
+    for (const kind of ["pointerdown", "pointerup"]) addEventListener(kind, () => { if (!document.hasFocus()) focus(); }, { capture: true });
     for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, startSound, { capture: true });
     // Safari sends a mouse after each finger, which would be a second tap.
     for (const kind of ["touchstart", "touchmove", "touchend"]) addEventListener(kind, (event) => { if (event.cancelable && event.target === canvas) event.preventDefault(); }, { passive: false });
@@ -804,7 +806,8 @@ export function windowCalls({ memory, canvas, files }) {
         window_shop_sale: () => 0n,
         window_shop_settle() {},
         window_change(how) {
-            if (how === 1 || how === 6) canvas.requestFullscreen?.().catch(() => {});
+            // The whole page, because the buttons for fingers lie beside the canvas.
+            if (how === 1 || how === 6) document.documentElement.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();
         },
         window_place() {},
