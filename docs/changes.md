@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **A model that the code of a game reads is the same in the finished game**: `assets.Model.read(bytes)` also reads a model that `tools/bit pack` cut into parts. Before, it failed there for the bytes of `app.bytes("assets/fox.model")`, and worked in each game with loose files.
 - **Water in a save**: `land.water` of `grit` tells all water as numbers, each moving drop with its speed, and `land.fill` brings it back ([grit.md](grit.md)).
 - **A pump in a land of cells**: `land.drain` of `grit` takes water away round a place and tells how many drops, and `land.pour` lets them out somewhere else and tells how many found room ([grit.md](grit.md)).
 - **A save in the middle of a fall**: `land.is_loose` of `grit` tells which cells fall now, and `land.let_loose` lets them fall again after loading ([grit.md](grit.md)).
