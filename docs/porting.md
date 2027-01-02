@@ -125,6 +125,7 @@ A call that gives `i32` says 0 when it is good. A thing of the card is one numbe
 | `gpu_texture`, `gpu_free_texture`, `gpu_texture_format` | A picture with its smaller copies and layers |
 | `gpu_buffer_view`, `gpu_texture_view`, `gpu_sampler`, `gpu_free_view` | How a shader sees a buffer or a part of a picture, and how it reads between pixels |
 | `gpu_layout`, `gpu_free_layout`, `gpu_graphics`, `gpu_compute`, `gpu_free_pipeline` | What a shader binds, and the shader made ready. Those that make something come from any thread |
+| `gpu_remember`, `gpu_fresh`, `gpu_keep` | Reads the pipelines of the last start from a file, counts those that are not in it, and writes it again, from any thread. May do nothing where the driver keeps them by itself |
 | `gpu_pool`, `gpu_free_pool`, `gpu_set`, `gpu_fill_set` | Groups of what a shader binds |
 | `gpu_allocator`, `gpu_free_allocator`, `gpu_restart`, `gpu_commands`, `gpu_free_commands`, `gpu_begin`, `gpu_finish` | The list of orders of one frame |
 | `gpu_fence`, `gpu_free_fence`, `gpu_submit` | Sends the list, with what it waits for and what it tells |

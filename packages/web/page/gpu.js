@@ -234,6 +234,9 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             return give(toQueue, queue);
         },
         gpu_close() { device.destroy(); },
+        gpu_remember: nothing,
+        gpu_fresh: nothing,
+        gpu_keep: nothing,
         /// 1 while a processor still draws the picture before: then the turn goes on without one. A page cannot wait, so a call that wants to wait long gets no answer.
         gpu_wait: (_fence, _value, tenths) => Number(tenths <= SHORT_WAIT && card.leavesOut && card.behind > 0),
         gpu_wait_all: nothing,

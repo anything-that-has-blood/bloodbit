@@ -1,4 +1,5 @@
 // NRI gives its functions as tables of pointers; Blood calls C by name.
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,9 @@ static NriStreamerInterface streams;
 static NriSwapChainInterface chains;
 static NriUpscalerInterface growers;
 static int trying;
+static NriPipelineCache* known;
+static atomic_uint fresh;
+static uint64_t kept;
 static uint32_t complaints;
 static _Thread_local char now[200];
 
@@ -80,7 +84,69 @@ int32_t gpu_open(uint32_t check, char* name, uint64_t name_room, NriDevice** dev
     return result;
 }
 
-void gpu_close(NriDevice* device) { nriDestroyDevice(device); }
+// The driver of a phone forgets all pipelines when the app ends, and those of a computer keep them by themselves.
+void gpu_remember(NriDevice* device, const char* path) {
+#ifdef __ANDROID__
+    NriPipelineCacheDesc desc = {NULL, 0};
+    void* data = NULL;
+    FILE* file = fopen(path, "rb");
+    if (file) {
+        fseek(file, 0, SEEK_END);
+        long size = ftell(file);
+        rewind(file);
+        data = size > 0 ? malloc((size_t)size) : NULL;
+        if (data && fread(data, 1, (size_t)size, file) == (size_t)size) {
+            desc.data = data;
+            desc.size = (uint64_t)size;
+            kept = desc.size;
+        }
+        fclose(file);
+    }
+    trying = 1;
+    if (core.CreatePipelineCache(device, &desc, &known) != NriResult_SUCCESS) {
+        NriPipelineCacheDesc empty = {NULL, 0};
+        known = NULL;
+        if (core.CreatePipelineCache(device, &empty, &known) != NriResult_SUCCESS) known = NULL;
+    }
+    trying = 0;
+    free(data);
+#else
+    (void)device, (void)path;
+#endif
+}
+
+uint32_t gpu_fresh(void) { return known ? atomic_load(&fresh) : 0; }
+
+void gpu_keep(const char* path) {
+    uint32_t count = atomic_load(&fresh);
+    uint64_t size = 0;
+    if (!known || count == 0 || core.GetPipelineCacheData(known, NULL, &size) != NriResult_SUCCESS || size == 0) return;
+    if (size == kept) {
+        atomic_fetch_sub(&fresh, count);
+        return;
+    }
+    void* data = malloc(size);
+    char beside[1024];
+    snprintf(beside, sizeof(beside), "%s.new", path);
+    if (data && core.GetPipelineCacheData(known, data, &size) == NriResult_SUCCESS) {
+        FILE* file = fopen(beside, "wb");
+        if (file) {
+            int whole = fwrite(data, 1, size, file) == size;
+            whole = fclose(file) == 0 && whole;
+            if (whole && rename(beside, path) == 0) {
+                atomic_fetch_sub(&fresh, count);
+                kept = size;
+            } else remove(beside);
+        }
+    }
+    free(data);
+}
+
+void gpu_close(NriDevice* device) {
+    if (known) core.DestroyPipelineCache(known);
+    known = NULL;
+    nriDestroyDevice(device);
+}
 
 int32_t gpu_buffer(NriDevice* device, uint32_t place, const NriBufferDesc* desc, NriBuffer** buffer) {
     return core.CreatePlacedBuffer(device, NULL, place, desc, buffer);
@@ -92,8 +158,18 @@ int32_t gpu_buffer_view(const NriBufferViewDesc* desc, NriDescriptor** view) { r
 int32_t gpu_texture_view(const NriTextureViewDesc* desc, NriDescriptor** view) { return core.CreateTextureView(desc, view); }
 int32_t gpu_sampler(NriDevice* device, const NriSamplerDesc* desc, NriDescriptor** sampler) { return core.CreateSampler(device, desc, sampler); }
 int32_t gpu_layout(NriDevice* device, const NriPipelineLayoutDesc* desc, NriPipelineLayout** layout) { return core.CreatePipelineLayout(device, desc, layout); }
-int32_t gpu_graphics(NriDevice* device, const NriGraphicsPipelineDesc* desc, NriPipeline** pipeline) { return core.CreateGraphicsPipeline(device, desc, pipeline); }
-int32_t gpu_compute(NriDevice* device, const NriComputePipelineDesc* desc, NriPipeline** pipeline) { return core.CreateComputePipeline(device, desc, pipeline); }
+int32_t gpu_graphics(NriDevice* device, const NriGraphicsPipelineDesc* desc, NriPipeline** pipeline) {
+    NriGraphicsPipelineDesc whole = *desc;
+    whole.cache = known;
+    atomic_fetch_add(&fresh, 1);
+    return core.CreateGraphicsPipeline(device, &whole, pipeline);
+}
+int32_t gpu_compute(NriDevice* device, const NriComputePipelineDesc* desc, NriPipeline** pipeline) {
+    NriComputePipelineDesc whole = *desc;
+    whole.cache = known;
+    atomic_fetch_add(&fresh, 1);
+    return core.CreateComputePipeline(device, &whole, pipeline);
+}
 int32_t gpu_pool(NriDevice* device, const NriDescriptorPoolDesc* desc, NriDescriptorPool** pool) { return core.CreateDescriptorPool(device, desc, pool); }
 int32_t gpu_set(NriDescriptorPool* pool, const NriPipelineLayout* layout, NriDescriptorSet** set) { return core.AllocateDescriptorSets(pool, layout, 0, set, 1, 0); }
 void gpu_fill_set(const NriUpdateDescriptorRangeDesc* ranges, uint32_t count) { core.UpdateDescriptorRanges(ranges, count); }
