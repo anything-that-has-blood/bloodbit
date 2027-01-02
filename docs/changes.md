@@ -10,6 +10,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- **Hard pixels in `drawn`**: with `board.hard = true` before `board.arts` pixel art keeps its hard edges at each size and turn, with the lamps and layers of the board ([drawn.md](drawn.md#pictures)).
 - **No black window on phones with a new card**: the card of a Pixel 8 takes pictures of 65,536 pixels, and the graphics library made 0 of that, so an app for Android painted nothing while it ran and sounded. Pack the app again, a game does nothing for it ([platforms.md](platforms.md#phones)).
 - **A loading screen in place of a black window**: with `app.starts_early = true` in `start` the first picture comes at once, without the things whose shaders are not there yet, and `app.loading()` counts those ([api.md](api.md)). Four threads get shaders ready now and not one, and an app for Android keeps them for its next start.
 - **Phones in a page**: `app.fingers()` is true on a phone also while `app.touch` shows no button, as in the apps. In full screen the stick and the buttons stay on the glass: `app.full_screen(true)` takes the whole page and no longer the canvas alone. In the page of another site, such as itch.io, a tap gives the game the keys, so `app.desk.keyed` is true there and a game that pauses without the keys goes on. A game does nothing for it.
