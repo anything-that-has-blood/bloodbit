@@ -21,8 +21,12 @@ cross() {
 if [ ! -f sdl-build/libSDL3.so ]; then
     cross SDL sdl-build -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF
 fi
-if [ ! -f NRI/_Bin/libNRI.a ]; then
-    [ -d NRI ] || git clone -q --depth 1 -b v192 https://github.com/NVIDIA-RTX/NRI NRI
+# The card of a Pixel 8 takes pictures of 65536 pixels, one more than NRI has room for in its 16 bits: that became 0, and nothing was painted.
+if [ ! -f NRI/_Bin/libNRI.a ] || ! grep -q 65535u NRI/Source/VK/DeviceVK.hpp; then
+    rm -rf NRI nri-build
+    git clone -q --depth 1 -b v192 https://github.com/NVIDIA-RTX/NRI NRI
+    sed -i 's/(Dim_t)std::min(\(limits\.maxFramebufferWidth, limits\.maxFramebufferHeight\));/(Dim_t)std::min({\1, 65535u});/; s/(Dim_t)\(limits\.max[A-Za-z0-9]*\);/(Dim_t)std::min(\1, 65535u);/' NRI/Source/VK/DeviceVK.hpp
+    [ "$(grep -c 65535u NRI/Source/VK/DeviceVK.hpp)" = 6 ] || { echo "NRI has other lines for the largest picture: look at them in DeviceVK.hpp" >&2; exit 1; }
     cross NRI nri-build -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_METAL_SUPPORT=OFF
 fi
 cd "$out"

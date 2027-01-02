@@ -111,7 +111,7 @@ From the [targets of Blood 0.0.27](https://github.com/anomalyco/blood/blob/v0.0.
 
 ## Phones
 
-The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). A game keeps its entry point, assets, actions and saves. Use `app.action`, `app.touch` and `app.fingers()` as on the web. **All of this was tried on the emulator of Android and in the iPhone simulator only, and nobody tried it on a true phone yet**: speed, heat, sound and the gyro there are not known.
+The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). A game keeps its entry point, assets, actions and saves. Use `app.action`, `app.touch` and `app.fingers()` as on the web. All of this was tried on the emulator of Android and in the iPhone simulator. On a true phone only the picture and the speed were tried, with a Pixel 8 Pro: `coins` takes 16.8 ms for a frame. **Nobody tried a true iPhone yet**, and long play, heat and the gyro are not known on any phone.
 
 ### What a phone does for a game
 
