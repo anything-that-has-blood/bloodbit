@@ -11,6 +11,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 ## Next
 
 - **Hard pixels in `drawn`**: with `board.hard = true` before `board.arts` pixel art keeps its hard edges at each size and turn, with the lamps and layers of the board ([drawn.md](drawn.md#pictures)).
+- **Layers of `drawn` keep their order**: with many changes between pictures and light, a layer could come before one that should cover it, such as a panel over its own signs.
 - **No black window on phones with a new card**: the card of a Pixel 8 takes pictures of 65,536 pixels, and the graphics library made 0 of that, so an app for Android painted nothing while it ran and sounded. Pack the app again, a game does nothing for it ([platforms.md](platforms.md#phones)).
 - **A low pass with a high cutoff no longer ends all sound**: `.LowPass` with a `cutoff_hz` above half of the rate, 22,050 Hz, gave numbers that are none, and the bus stayed silent until the next start. Now such a cutoff lets nearly all sound through. A game does nothing for it.
 - **A loading screen in place of a black window**: with `app.starts_early = true` in `start` the first picture comes at once, without the things whose shaders are not there yet, and `app.loading()` counts those ([api.md](api.md)). Four threads get shaders ready now and not one, and an app for Android keeps them for its next start.
