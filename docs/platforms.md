@@ -49,6 +49,7 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
   `window.js` gives the page in place of SDL. The game itself does not change.
 - `wasm-ld` comes with LLVM on Windows, with `apt install lld` on Ubuntu and with `brew install lld` on macOS. On Windows the command is `tools\bloodbit.ps1 bit web cube`.
 - `tools/bit web` turns the shaders into WGSL with the package [`glsl`](engine.md#the-compiler-of-shaders).
+- The graphics pipelines of the first picture compile side by side: the page keeps what the card would do with them until all are there. One that a game needs later compiles in that frame.
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 2.7 to 3 MB for an
   example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.

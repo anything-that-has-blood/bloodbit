@@ -96,7 +96,7 @@ async function patiently(coming) {
 const WAITING = ["page_bring", "page_sleep"];
 const LATERS = "later-files";
 
-function pageCalls(memory, files, times, given, waits) {
+function pageCalls(memory, files, times, given, waits, draw) {
     const variables = new URLSearchParams({ ...given, ...Object.fromEntries(new URLSearchParams(location.search)) });
     const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
     /// A name with a / at its end is a folder. Its text has a line for each thing in it, and a folder there has the / too.
@@ -125,8 +125,8 @@ function pageCalls(memory, files, times, given, waits) {
         },
         page_size: (path, length) => file(path, length)?.length ?? laters.get(name(path, length))?.size ?? -1,
         page_written: (path, length) => times.get(name(path, length)) ?? 0,
-        page_bring: (path, length) => (waits ? patiently(bringLater(name(path, length))) : bringLaterStanding(name(path, length))),
-        page_sleep: (milliseconds) => (waits ? new Promise((then) => setTimeout(then, milliseconds)) : undefined),
+        page_bring: (path, length) => (waits ? patiently(Promise.all([bringLater(name(path, length)), draw()])) : bringLaterStanding(name(path, length))),
+        page_sleep: (milliseconds) => (waits ? draw().then(() => new Promise((then) => setTimeout(then, milliseconds))) : undefined),
         page_remove(path, length) {
             files.delete(name(path, length));
             dropFile(name(path, length));
@@ -206,7 +206,7 @@ async function play() {
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
     const canWait = Boolean(waits) && "Suspending" in WebAssembly;
-    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, times, variables, canWait), ...windowCalls({ memory, canvas, files }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, times, variables, canWait, () => card.drawHeld()), ...windowCalls({ memory, canvas, files }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
     const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
     if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
     if (!canWait) for (const [path, bytes] of await bringPacked()) files.set(path, bytes);
@@ -219,6 +219,7 @@ async function play() {
     const game = await Promise.resolve().then(door("start")).catch((error) => { throw told(error, memory); });
     if (!game) throw new Error("The game did not start. The console says why.");
     await step(game);
+    await card.drawFirst();
     await card.device.queue.onSubmittedWorkDone();
     say("running");
     globalThis.turns = 0;

@@ -70,6 +70,33 @@ const COMPUTE_STAGE = 0x800;
 /// `Device.keeps_up` asks for so many tenths of a second.
 const SHORT_WAIT = 10;
 
+/// What a pass hears.
+const COMMANDS = ["setBindGroup", "setPipeline", "setVertexBuffer", "setIndexBuffer", "setViewport", "setScissorRect", "draw", "drawIndexed", "drawIndexedIndirect", "dispatchWorkgroups", "end"];
+
+/// Takes the commands of a picture down in place of an encoder, and tells them to a true one later. A function among their words gives its value only then.
+function notes() {
+    const calls = [];
+    const note = (name) => (...words) => { calls.push({ name, words }); };
+    const open = (name) => (...words) => {
+        const pass = notes();
+        calls.push({ name, words, pass });
+        return pass;
+    };
+    return {
+        ...Object.fromEntries(COMMANDS.map((name) => [name, note(name)])),
+        beginRenderPass: open("beginRenderPass"),
+        beginComputePass: open("beginComputePass"),
+        finish() { return this; },
+        tell(encoder) {
+            for (const { name, words, pass } of calls) {
+                const made = encoder[name](...words.map((word) => (typeof word === "function" ? word() : word)));
+                pass?.tell(made);
+            }
+            return encoder;
+        },
+    };
+}
+
 const samplesOf = (count) => (count > 1 ? 4 : 1);
 
 export async function openCard() {
@@ -118,15 +145,47 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         return held;
     };
     const nothing = () => 0;
+    const destroy = (handle) => {
+        const old = drop(handle);
+        later(() => old?.destroy());
+    };
+
+    /// Until the first picture all pipelines compile side by side, and what the card would do with them waits here in its order. Later ones come one at a time, when a game needs them.
+    let held = [];
+    let coming = [];
+    const later = (deed) => { if (held?.length) held.push(deed); else deed(); };
+    const lasting = (bytes) => (held?.length ? bytes.slice() : bytes);
+    const compile = (to, kind, wish) => {
+        if (!held) return give(to, device[`create${kind}Pipeline`](wish));
+        let made = null;
+        const at = keep(() => made);
+        const pending = things[at];
+        coming.push(device[`create${kind}PipelineAsync`](wish).then((one) => {
+            made = one;
+            if (things[at] === pending) things[at] = one;
+        }));
+        coming.at(-1).catch(nothing);
+        memory.put(to, "u64", at);
+        return 0;
+    };
+    /// Draws what waits, as soon as its pipelines are there: also for a program that waits itself, and shows a picture meanwhile.
+    card.drawHeld = async () => {
+        if (!held) return;
+        await Promise.all(coming).catch(({ message }) => { throw new Error(`gpu: ${message}`); });
+        const deeds = held;
+        [held, coming] = [[], []];
+        for (const deed of deeds) deed();
+    };
+    card.drawFirst = async () => {
+        await card.drawHeld();
+        held = null;
+    };
 
     const moduleOf = ({ code, size }) => {
         if (!modules.has(code)) modules.set(code, device.createShaderModule({ code: `diagnostic(off, derivative_uniformity);\n${memory.text(code, size)}` }));
         return modules.get(code);
     };
-    const seen = (handle) => {
-        const { texture, view } = thing(handle);
-        return view ?? (texture.now ??= context.getCurrentTexture().createView());
-    };
+    const seen = ({ texture, view }) => view ?? (texture.now ??= context.getCurrentTexture().createView());
     const blendOf = ({ source, target, alphaSource, alphaTarget }) => ({
         color: { srcFactor: FACTORS[source], dstFactor: FACTORS[target], operation: "add" },
         alpha: { srcFactor: FACTORS[alphaSource], dstFactor: FACTORS[alphaTarget], operation: "add" },
@@ -146,8 +205,8 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         const bytesPerRow = packed ? Math.ceil(region.width / 4) * 16 : region.width * PIXEL_BYTES[format];
         const rowsPerImage = packed ? Math.ceil(region.height / 4) : region.height;
         const size = packed ? [Math.ceil(region.width / 4) * 4, Math.ceil(region.height / 4) * 4, region.depth] : [region.width, region.height, region.depth];
-        const bytes = whole.has(texture) ? pointed(data, region.width * region.height * region.depth * 4) : memory.bytes(data, bytesPerRow * rowsPerImage * region.depth);
-        queue.writeTexture({ texture, mipLevel: region.mip, origin }, bytes, { bytesPerRow, rowsPerImage }, size);
+        const bytes = whole.has(texture) ? pointed(data, region.width * region.height * region.depth * 4) : lasting(memory.bytes(data, bytesPerRow * rowsPerImage * region.depth));
+        later(() => queue.writeTexture({ texture, mipLevel: region.mip, origin }, bytes, { bytesPerRow, rowsPerImage }, size));
     };
 
     return {
@@ -201,8 +260,11 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             const has = (bit, use) => (usage & bit ? use : 0);
             return give(to, device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | has(VERTEX_BUFFER, GPUBufferUsage.VERTEX) | has(INDEX_BUFFER, GPUBufferUsage.INDEX) | has(UNIFORM_BUFFER, GPUBufferUsage.UNIFORM) | has(STORAGE_BUFFER, GPUBufferUsage.STORAGE) | has(INDIRECT_BUFFER, GPUBufferUsage.INDIRECT) }));
         },
-        gpu_write(_, batch, to, offset, data, size) { queue.writeBuffer(thing(to), Number(offset), memory.bytes(data, Number(size))); },
-        gpu_free_buffer(handle) { drop(handle)?.destroy(); },
+        gpu_write(_, batch, to, offset, data, size) {
+            const [buffer, bytes] = [thing(to), lasting(memory.bytes(data, Number(size)))];
+            later(() => queue.writeBuffer(buffer, Number(offset), bytes));
+        },
+        gpu_free_buffer: destroy,
         gpu_buffer_view(desc, to) {
             const { buffer, offset, size } = memory.read(desc, BUFFER_VIEW);
             return give(to, { binding: { buffer: thing(buffer), offset, size } });
@@ -238,7 +300,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             return give(to, { view, binding: view });
         },
         gpu_write_texture(_, batch, to, region, data) { copyToTexture(thing(to), memory.read(region, REGION), data); },
-        gpu_free_texture(handle) { drop(handle)?.destroy(); },
+        gpu_free_texture: destroy,
         gpu_free_view: drop,
         gpu_free_fence: drop,
         gpu_free_pipeline: drop,
@@ -293,7 +355,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             const attributes = input ? memory.readAll(input.attributes, input.attributeCount, ATTRIBUTE) : [];
             const streams = input ? memory.readAll(input.streams, input.streamCount, STREAM) : [];
             const colours = memory.readAll(wish.colours, wish.colourCount, COLOUR);
-            return give(to, device.createRenderPipeline({
+            return compile(to, "Render", {
                 layout: thing(wish.layout).whole,
                 vertex: {
                     module: moduleOf(vertex),
@@ -320,16 +382,16 @@ export function gpuCalls({ memory, card, canvas, complain }) {
                     },
                 }),
                 multisample: { count: samplesOf(memory.read(wish.samples, SAMPLES).count) },
-            }));
+            });
         },
 
         gpu_compute(_, desc, to) {
             const wish = memory.read(desc, COMPUTE);
-            return give(to, device.createComputePipeline({ layout: thing(wish.layout).whole, compute: { module: moduleOf(wish.stage) } }));
+            return compile(to, "Compute", { layout: thing(wish.layout).whole, compute: { module: moduleOf(wish.stage) } });
         },
 
         gpu_begin(commands) {
-            thing(commands).encoder = device.createCommandEncoder();
+            thing(commands).encoder = held ? notes() : device.createCommandEncoder();
             return 0;
         },
         gpu_finish(commands) {
@@ -340,21 +402,24 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             const { colours, colourCount, depth } = memory.read(desc, PASS);
             const storeOp = ({ store }) => (store === STORE_DISCARD ? "discard" : "store");
             const loadOp = ({ load }) => (load === LOAD_CLEAR ? "clear" : "load");
-            const pass = thing(commands).encoder.beginRenderPass({
-                colorAttachments: memory.readAll(colours, colourCount, ATTACHMENT).map((colour) => ({
+            const painted = memory.readAll(colours, colourCount, ATTACHMENT).map((colour) => ({ ...colour, view: thing(colour.view), resolve: colour.resolve && thing(colour.resolve) }));
+            const far = depth.view && thing(depth.view);
+            const about = () => ({
+                colorAttachments: painted.map((colour) => ({
                     view: seen(colour.view),
                     loadOp: loadOp(colour),
                     storeOp: storeOp(colour),
                     clearValue: colour.clear,
                     ...(colour.resolve && { resolveTarget: seen(colour.resolve) }),
                 })),
-                ...(depth.view && {
+                ...(far && {
                     depthStencilAttachment: {
-                        view: seen(depth.view),
+                        view: seen(far),
                         ...(depth.store === STORE_NOTHING ? { depthReadOnly: true } : { depthLoadOp: loadOp(depth), depthStoreOp: storeOp(depth), depthClearValue: depth.clear[0] }),
                     },
                 }),
             });
+            const pass = thing(commands).encoder.beginRenderPass(held ? about : about());
             thing(commands).pass = pass;
         },
         gpu_end_pass(commands) { thing(commands).pass.end(); },
@@ -378,7 +443,9 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_copy_buffer: nothing,
         gpu_submit(_, desc) {
             const { commands, commandCount } = memory.read(desc, SUBMIT);
-            queue.submit(Array.from({ length: commandCount }, (_, i) => thing(memory.view.getBigUint64(commands + i * 8, true)).made));
+            const made = Array.from({ length: commandCount }, (_, i) => thing(memory.view.getBigUint64(commands + i * 8, true)).made);
+            if (held) held.push(() => queue.submit(made.map((one) => one.tell(device.createCommandEncoder()).finish())));
+            else queue.submit(made);
             if (card.leavesOut) {
                 card.behind++;
                 queue.onSubmittedWorkDone().then(() => card.behind--);
